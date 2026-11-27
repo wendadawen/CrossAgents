@@ -1,0 +1,582 @@
+import type {
+  ConnectionState,
+  CrossAgentsBridge,
+  HubResponse,
+  PairStep,
+  RemoteClientBridge,
+  RemoteClientSnapshot,
+  RemotePhase,
+  TunnelState,
+} from "../bridge";
+import {
+  disableWebPush,
+  enableWebPush,
+  forceRefreshPwa,
+  getCurrentPushEndpoint,
+  getPushSupport,
+  registerServiceWorker,
+  sendTestPush,
+} from "./push";
+import { clearPairing, loadPairing, savePairing } from "./storage";
+import {
+  connectTransport,
+  detectClientOs,
+  redeemInviteWasm,
+  runRelayDiagnostics,
+  TransportError,
+  type EventHandle,
+  type HubTransport,
+} from "./transport";
+import type { LinkStatus, PairingRecord } from "./types";
+
+const BACKOFF_MS = [1500, 3000, 5000, 10_000];
+
+function defaultDeviceName(platform: "android" | "web"): string {
+  if (platform === "android") return "我的 Android";
+  const os = detectClientOs();
+  if (os === "ios") return "我的 iPhone";
+  if (os === "android") return "我的 Android";
+  return "我的浏览器";
+}
+
+function toTunnelState(
+  phase: RemotePhase,
+  detail: string,
+  pairing: PairingRecord | null,
+  linkStatus?: LinkStatus,
+): TunnelState | undefined {
+  if (!pairing) return undefined;
+  switch (phase) {
+    case "connected":
+      return {
+        status: "connected",
+        path:
+          linkStatus?.kind === "p2p"
+            ? "direct"
+            : linkStatus?.kind === "relay"
+              ? "relay"
+              : undefined,
+      };
+    case "connecting":
+      return { status: "connecting", reason: detail };
+    case "revoked":
+      return { status: "offline", reason: detail, stopped: true };
+    case "offline":
+    case "unpaired":
+      return { status: "offline", reason: detail, stopped: false };
+  }
+}
+
+export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBridge {
+  if (window.crossagents) return window.crossagents;
+
+  let pairing: PairingRecord | null = loadPairing();
+  let phase: RemotePhase = pairing ? "connecting" : "unpaired";
+  let detail = pairing ? "正在连接中心…" : "尚未配对中心";
+  let linkStatus: LinkStatus | undefined;
+  let connectedRelay: string | undefined;
+
+  let transport: HubTransport | null = null;
+  let sseHandle: EventHandle | null = null;
+  let linkUnsub: (() => void) | null = null;
+  let reconnectTimer: number | null = null;
+  let backoffIdx = 0;
+  let connectEpoch = 0;
+  let lastSeq: number | undefined;
+  let eventsStarted = false;
+  let hiddenAt = 0;
+  let wakeChecking = false;
+
+  const eventListeners = new Set<(data: string) => void>();
+  const statusListeners = new Set<(status: string) => void>();
+  const connectionListeners = new Set<(state: ConnectionState) => void>();
+  const pairListeners = new Set<(step: PairStep) => void>();
+  const snapshotListeners = new Set<(snap: RemoteClientSnapshot) => void>();
+
+  let lastStatusEmitted = "";
+  let lastConnectionJson = "";
+
+  const devNameDefault = defaultDeviceName(platform);
+
+  function buildSnapshot(): RemoteClientSnapshot {
+    return {
+      platform,
+      phase,
+      detail,
+      pairing,
+      linkStatus,
+      connectedRelay,
+    };
+  }
+
+  function buildConnectionState(): ConnectionState {
+    return {
+      mode: "remote",
+      bundledHub: false,
+      defaultDeviceName: devNameDefault,
+      remote: pairing
+        ? {
+            target: { host: pairing.host },
+            via: pairing.mode === "iroh" ? "link" : "direct",
+            deviceName: pairing.deviceName,
+            deviceId: pairing.deviceId,
+            pairedAt: pairing.pairedAt,
+          }
+        : undefined,
+      tunnel: toTunnelState(phase, detail, pairing, linkStatus),
+    };
+  }
+
+  function currentStatusString(): string {
+    switch (phase) {
+      case "connected":
+        return "connected";
+      case "connecting":
+        return "connecting";
+      case "revoked":
+      case "offline":
+        return `offline: ${detail || "连接已断开"}`;
+      case "unpaired":
+        return "offline: 尚未配对中心";
+    }
+  }
+
+  function notifySnapshots() {
+    const snap = buildSnapshot();
+    snapshotListeners.forEach((cb) => {
+      try {
+        cb(snap);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  function notifyConnectionState(force = false) {
+    const state = buildConnectionState();
+    const key = JSON.stringify(state);
+    if (!force && key === lastConnectionJson) return;
+    lastConnectionJson = key;
+    connectionListeners.forEach((cb) => {
+      try {
+        cb(state);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  function emitStatus(force = false) {
+    const next = currentStatusString();
+    if (!force && next === lastStatusEmitted) return;
+    lastStatusEmitted = next;
+    statusListeners.forEach((cb) => {
+      try {
+        cb(next);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  function setState(nextPhase: RemotePhase, nextDetail: string, forceStatus = false) {
+    phase = nextPhase;
+    detail = nextDetail;
+    notifySnapshots();
+    notifyConnectionState();
+    emitStatus(forceStatus);
+  }
+
+  function clearReconnectTimer() {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
+  async function teardown() {
+    clearReconnectTimer();
+    linkUnsub?.();
+    linkUnsub = null;
+    linkStatus = undefined;
+    connectedRelay = undefined;
+    sseHandle?.cancel();
+    sseHandle = null;
+    const prev = transport;
+    transport = null;
+    if (prev) {
+      await prev.close().catch(() => {});
+    }
+  }
+
+  function markRevoked(reason: string) {
+    clearReconnectTimer();
+    sseHandle?.cancel();
+    sseHandle = null;
+    const msg = reason || "设备授权已在中心被吊销，请重新配对";
+    setState("revoked", msg, true);
+  }
+
+  function scheduleReconnect(recordEpoch: number) {
+    clearReconnectTimer();
+    if (!pairing || phase === "revoked" || recordEpoch !== connectEpoch) return;
+    const waitMs = BACKOFF_MS[Math.min(backoffIdx, BACKOFF_MS.length - 1)];
+    backoffIdx = Math.min(backoffIdx + 1, BACKOFF_MS.length - 1);
+    reconnectTimer = window.setTimeout(() => {
+      if (pairing && phase !== "revoked" && recordEpoch === connectEpoch) {
+        void connect(pairing);
+      }
+    }, waitMs);
+  }
+
+  function handleIncomingEvent(rawJson: string) {
+    try {
+      const parsed = JSON.parse(rawJson) as {
+        seq?: number;
+        type?: string;
+        data?: { device?: { id?: string } };
+      };
+      if (typeof parsed.seq === "number" && parsed.seq > (lastSeq ?? 0)) {
+        lastSeq = parsed.seq;
+      }
+      if (parsed.type === "device.revoked" && parsed.data?.device?.id === pairing?.deviceId) {
+        markRevoked("该设备授权已在中心被吊销，请重新扫码配对");
+        return;
+      }
+    } catch {
+      // pass raw JSON along even if shape inspection fails
+    }
+    eventListeners.forEach((cb) => {
+      try {
+        cb(rawJson);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  async function connect(record: PairingRecord) {
+    const epoch = ++connectEpoch;
+    await teardown();
+    if (epoch !== connectEpoch) return;
+
+    setState(
+      "connecting",
+      record.mode === "iroh" ? "正在经加密中继连接中心…" : `正在连接 ${record.host}…`,
+      true,
+    );
+
+    try {
+      const t = await connectTransport(record, (stage) => {
+        if (epoch === connectEpoch) {
+          setState("connecting", stage);
+        }
+      });
+      if (epoch !== connectEpoch) {
+        await t.close();
+        return;
+      }
+
+      transport = t;
+      linkStatus = t.linkStatus;
+      connectedRelay = t.connectedRelay;
+      linkUnsub =
+        t.onLinkStatusChange?.((status) => {
+          if (epoch !== connectEpoch) return;
+          linkStatus = status;
+          notifySnapshots();
+          notifyConnectionState();
+        }) ?? null;
+
+      if (record.mode === "iroh" && t.connectedRelay && t.connectedRelay !== record.relay) {
+        const updated: PairingRecord = { ...record, relay: t.connectedRelay };
+        pairing = updated;
+        savePairing(updated);
+      }
+
+      backoffIdx = 0;
+      setState("connected", "", true);
+
+      try {
+        const handle = await t.subscribeEvents(
+          lastSeq,
+          (raw) => {
+            if (epoch === connectEpoch) handleIncomingEvent(raw);
+          },
+          (err) => {
+            if (epoch !== connectEpoch) return;
+            if (err.code === "unauthorized") {
+              markRevoked(err.message);
+              return;
+            }
+            setState("offline", err.message || "实时连接已断开，正在重连…", true);
+            scheduleReconnect(epoch);
+          },
+        );
+        if (epoch !== connectEpoch) {
+          handle.cancel();
+          return;
+        }
+        sseHandle = handle;
+      } catch (err) {
+        if (epoch !== connectEpoch) return;
+        const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
+        if (te.code === "unauthorized") {
+          markRevoked(te.message);
+          return;
+        }
+        setState("offline", te.message || "实时事件流连接失败，正在重连…", true);
+        scheduleReconnect(epoch);
+      }
+    } catch (err) {
+      if (epoch !== connectEpoch) return;
+      const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
+      if (te.code === "unauthorized") {
+        markRevoked(te.message);
+      } else {
+        setState("offline", te.message || "连接中心失败，正在重连…", true);
+        scheduleReconnect(epoch);
+      }
+    }
+  }
+
+  async function reconnectNow() {
+    if (!pairing) {
+      setState("unpaired", "尚未配对中心", true);
+      return;
+    }
+    backoffIdx = 0;
+    await connect(pairing);
+  }
+
+  async function pairWithRecord(record: PairingRecord) {
+    pairing = record;
+    savePairing(record);
+    lastSeq = undefined;
+    backoffIdx = 0;
+    notifySnapshots();
+    notifyConnectionState(true);
+    await connect(record);
+  }
+
+  async function forgetPairing() {
+    connectEpoch++;
+    await teardown();
+    clearPairing();
+    pairing = null;
+    lastSeq = undefined;
+    backoffIdx = 0;
+    setState("unpaired", "尚未配对中心", true);
+  }
+
+  async function onWake(forceProbe: boolean) {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (platform === "web") {
+      void registerServiceWorker();
+    }
+    if (!pairing || phase === "revoked" || wakeChecking) return;
+    const cur = transport;
+    if (!cur || cur.isClosed()) {
+      await reconnectNow();
+      return;
+    }
+    const sleptMs = hiddenAt > 0 ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if ((forceProbe || sleptMs >= 3000) && cur.wakeCheck) {
+      wakeChecking = true;
+      try {
+        const result = await cur.wakeCheck();
+        if (transport !== cur) return;
+        if (result === "dead") {
+          await reconnectNow();
+          return;
+        }
+      } finally {
+        wakeChecking = false;
+      }
+    } else if (cur.linkStatus && cur.linkStatus.kind !== "p2p") {
+      void cur.retryP2p?.();
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    void onWake(false);
+  });
+  window.addEventListener("pageshow", () => {
+    void onWake(true);
+  });
+  window.addEventListener("online", () => {
+    void onWake(true);
+  });
+
+  if (platform === "web") {
+    void registerServiceWorker();
+    navigator.serviceWorker?.addEventListener("message", (ev: MessageEvent) => {
+      const msg = ev.data as { type?: string; question_id?: string; agent_id?: string; hash?: string } | undefined;
+      if (msg?.type !== "OPEN_QUESTION") return;
+      if (msg.hash) {
+        window.location.hash = msg.hash.replace(/^#/, "");
+      } else if (msg.agent_id && msg.question_id) {
+        window.location.hash = `/s/${encodeURIComponent(msg.agent_id)}/questions/${encodeURIComponent(msg.question_id)}`;
+      } else if (msg.agent_id) {
+        window.location.hash = `/s/${encodeURIComponent(msg.agent_id)}`;
+      }
+    });
+  }
+
+  const remoteClient: RemoteClientBridge = {
+    platform,
+    getSnapshot: buildSnapshot,
+    onSnapshot(listener) {
+      snapshotListeners.add(listener);
+      return () => snapshotListeners.delete(listener);
+    },
+    pairWithRecord,
+    reconnectNow,
+    async retryP2p() {
+      await transport?.retryP2p?.();
+    },
+    async pingP2p() {
+      return (await transport?.pingP2p?.()) ?? null;
+    },
+    runRelayDiagnostics: (preferredRelay) => runRelayDiagnostics(preferredRelay ?? pairing?.relay),
+    getPushSupport,
+    getCurrentPushEndpoint,
+    async enableWebPush() {
+      if (!transport) throw new Error("尚未连接中心");
+      return enableWebPush(transport);
+    },
+    async disableWebPush() {
+      await disableWebPush(transport);
+    },
+    async sendTestPush(endpoint) {
+      if (!transport) throw new Error("尚未连接中心");
+      return sendTestPush(transport, endpoint);
+    },
+    forceRefreshPwa,
+  };
+
+  const bridge: CrossAgentsBridge = {
+    connection: {
+      async get() {
+        return buildConnectionState();
+      },
+      async pair() {
+        throw new Error("移动端 / 网页端请使用配对码或扫码配对");
+      },
+      async pairCode(code, deviceName) {
+        const emitStep = (step: PairStep) => pairListeners.forEach((cb) => cb(step));
+        emitStep("redeem");
+        const record = await redeemInviteWasm(code.trim(), deviceName.trim() || devNameDefault);
+        emitStep("forward");
+        await pairWithRecord(record);
+        emitStep("check");
+        return buildConnectionState();
+      },
+      async use(mode) {
+        if (mode === "local") {
+          throw new Error("移动端 / 网页端不包含本机 Hub，只能连接远程中心");
+        }
+        await reconnectNow();
+        return buildConnectionState();
+      },
+      async reconnect() {
+        await reconnectNow();
+        return buildConnectionState();
+      },
+      async forget() {
+        await forgetPairing();
+        return buildConnectionState();
+      },
+      onState(listener) {
+        connectionListeners.add(listener);
+        return () => connectionListeners.delete(listener);
+      },
+      onPairStep(listener) {
+        pairListeners.add(listener);
+        return () => pairListeners.delete(listener);
+      },
+    },
+    async request(method, path, body): Promise<HubResponse> {
+      const cur = transport;
+      if (!cur || cur.isClosed()) {
+        if (pairing && phase !== "revoked" && phase !== "connecting") {
+          void connect(pairing);
+        }
+        throw new Error(detail || "尚未连接到中心");
+      }
+      let parsed: unknown = undefined;
+      if (body !== null) {
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          parsed = body;
+        }
+      }
+      try {
+        return await cur.request(method as "GET" | "POST" | "DELETE", path, parsed);
+      } catch (err) {
+        const te = err instanceof TransportError ? err : new TransportError("transport", String(err));
+        if (te.code === "unauthorized") {
+          markRevoked(te.message);
+        } else if (cur.isClosed() && pairing && phase !== "revoked") {
+          setState("offline", te.message || "连接已断开，正在重连…", true);
+          scheduleReconnect(connectEpoch);
+        }
+        throw new Error(te.message);
+      }
+    },
+    startEvents() {
+      eventsStarted = true;
+      emitStatus(true);
+      if (pairing && !transport && phase !== "connecting") {
+        void connect(pairing);
+      }
+    },
+    onEvent(listener) {
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
+    },
+    onStatus(listener) {
+      statusListeners.add(listener);
+      if (eventsStarted) {
+        try {
+          listener(currentStatusString());
+        } catch {
+          // ignore
+        }
+      }
+      return () => statusListeners.delete(listener);
+    },
+    async writeClipboard(text) {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      throw new Error("当前环境不支持剪贴板写入");
+    },
+    setTheme({ dark, background }) {
+      const systemDark = typeof matchMedia !== "undefined" ? matchMedia("(prefers-color-scheme: dark)").matches : false;
+      const isDark = dark === null ? systemDark : dark;
+      const color = background || (isDark ? "#111113" : "#f5f5f7");
+      let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]:not([media])');
+      if (!meta) {
+        meta = document.createElement("meta");
+        meta.name = "theme-color";
+        document.head.appendChild(meta);
+      }
+      meta.content = color;
+      return Promise.resolve(systemDark);
+    },
+    remoteClient,
+  };
+
+  window.crossagents = bridge;
+  if (pairing) {
+    void connect(pairing);
+  }
+  return bridge;
+}

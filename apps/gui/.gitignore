@@ -1,6 +1,9 @@
 node_modules/
 dist/
 dist-tauri/
+dist-android/
+dist-pwa/
 release/
+src/remote/wasm-pkg/
 src-tauri/gen/
 src-tauri/binaries/

@@ -1,7 +1,0 @@
-node_modules/
-dist/
-dist-android/
-wasm/target/
-src/wasm-pkg/
-src-tauri/target/
-src-tauri/gen/

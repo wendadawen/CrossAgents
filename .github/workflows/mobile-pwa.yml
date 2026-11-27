@@ -1,10 +1,12 @@
-name: Deploy Mobile PWA (WASM iroh)
+name: Deploy Unified Web & iOS PWA
 
 on:
   push:
     branches: [main]
     paths:
-      - "apps/mobile-web/**"
+      - "apps/gui/**"
+      - "apps/android/wasm/**"
+      - "bindings/**"
       - ".github/workflows/mobile-pwa.yml"
   workflow_dispatch:
 
@@ -24,32 +26,32 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain (wasm32)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+          rustc --version
 
       - name: Install clang and binaryen (wasm-opt) for wasm32 build
         run: sudo apt-get update && sudo apt-get install -y clang binaryen
 
       - name: Install wasm-bindgen-cli matching Cargo.lock
         run: |
-          WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' apps/mobile-web/wasm/Cargo.lock)
+          WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' apps/android/wasm/Cargo.lock)
           echo "Installing wasm-bindgen-cli v${WB_VER}..."
           curl -sSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WB_VER}/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl/wasm-bindgen"
           wasm-bindgen --version
 
       - name: Build crossagents-link-wasm
-        working-directory: apps/mobile-web/wasm
+        working-directory: apps/android/wasm
         run: |
-          rustup target add wasm32-unknown-unknown
           cargo build --release --target wasm32-unknown-unknown
-          mkdir -p ../src/wasm-pkg
+          mkdir -p ../../gui/src/remote/wasm-pkg
           wasm-bindgen \
             target/wasm32-unknown-unknown/release/crossagents_link_wasm.wasm \
             --target web \
-            --out-dir ../src/wasm-pkg \
+            --out-dir ../../gui/src/remote/wasm-pkg \
             --no-typescript
-          WASM_OUT=../src/wasm-pkg/crossagents_link_wasm_bg.wasm
+          WASM_OUT=../../gui/src/remote/wasm-pkg/crossagents_link_wasm_bg.wasm
           echo "WASM before wasm-opt: raw=$(wc -c < "$WASM_OUT") gzip=$(gzip -c "$WASM_OUT" | wc -c)"
           if wasm-opt -Os \
             --strip-debug --strip-producers \
@@ -71,12 +73,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
 
-      - name: Build Mobile PWA
-        working-directory: apps/mobile-web
+      - name: Build Unified Web & iOS PWA
+        working-directory: apps/gui
         run: |
           npm ci
-          npm run build
+          npm run build:pwa
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -84,7 +88,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/mobile-web/dist
+          path: apps/gui/dist-pwa
 
   deploy:
     environment:

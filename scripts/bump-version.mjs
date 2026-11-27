@@ -3,10 +3,9 @@
 // - Cargo.toml ([workspace.package].version)
 // - Cargo.lock (全部本地 workspace crossagents-* crate)
 // - apps/gui/package.json 与 apps/gui/package-lock.json
-// - apps/mobile-web/package.json 与 apps/mobile-web/package-lock.json
 //
 // 用法：
-//   node scripts/bump-version.mjs --check          # 仅校验六个文件版本号是否一致
+//   node scripts/bump-version.mjs --check          # 仅校验四个文件版本号是否一致
 //   node scripts/bump-version.mjs [--stage]        # 补丁位 +1（如 0.3.19 -> 0.3.20）
 //   node scripts/bump-version.mjs 0.4.0 [--stage]  # 指定目标版本号
 
@@ -24,12 +23,6 @@ const NODE_PACKAGES = [
     lockRel: "apps/gui/package-lock.json",
     pkgUrl: new URL("../apps/gui/package.json", import.meta.url),
     lockUrl: new URL("../apps/gui/package-lock.json", import.meta.url),
-  },
-  {
-    pkgRel: "apps/mobile-web/package.json",
-    lockRel: "apps/mobile-web/package-lock.json",
-    pkgUrl: new URL("../apps/mobile-web/package.json", import.meta.url),
-    lockUrl: new URL("../apps/mobile-web/package-lock.json", import.meta.url),
   },
 ];
 
@@ -184,7 +177,7 @@ if (state.mismatches.length > 0) {
 
 if (checkOnly) {
   console.log(
-    `version check ok: ${state.cargoVersion} (Cargo.toml + ${state.crateCount} Cargo.lock crates + apps/gui + apps/mobile-web)`,
+    `version check ok: ${state.cargoVersion} (Cargo.toml + ${state.crateCount} Cargo.lock crates + apps/gui)`,
   );
   process.exit(0);
 }
@@ -216,4 +209,4 @@ if (stage) {
   execFileSync("git", ["add", ...VERSION_FILES], { cwd: ROOT, stdio: "inherit" });
 }
 
-console.log(`bumped version: ${state.cargoVersion} -> ${nextVersion} (${state.crateCount} workspace crates + gui + mobile-web)`);
+console.log(`bumped version: ${state.cargoVersion} -> ${nextVersion} (${state.crateCount} workspace crates + gui)`);

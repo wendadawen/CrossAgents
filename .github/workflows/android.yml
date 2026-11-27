@@ -37,10 +37,10 @@ jobs:
         id: meta
         shell: bash
         run: |
-          version=$(node -p "require('./apps/mobile-web/package.json').version")
+          version=$(node -p "require('./apps/gui/package.json').version")
           if [ "${{ github.ref_type }}" = "tag" ]; then
             tag="${{ github.ref_name }}"
-            test "v${version}" = "${tag}" || { echo "apps/mobile-web/package.json 是 ${version}，但 tag 是 ${tag}"; exit 1; }
+            test "v${version}" = "${tag}" || { echo "apps/gui/package.json 是 ${version}，但 tag 是 ${tag}"; exit 1; }
           else
             tag="v${version}"
           fi
@@ -51,12 +51,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/mobile-web/package-lock.json
+          cache-dependency-path: apps/gui/package-lock.json
 
       - name: 构建 Android 前端资源
         run: |
-          npm --prefix apps/mobile-web ci
-          npm --prefix apps/mobile-web run build:android
+          npm --prefix apps/gui ci
+          npm --prefix apps/gui run build:android
 
       - uses: actions/setup-java@v4
         with:
@@ -84,17 +84,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/mobile-web/src-tauri
+          workspaces: apps/android/src-tauri
 
       - name: 生成 Android 工程与图标并配置权限
-        working-directory: apps/mobile-web
+        working-directory: apps/android
         run: |
           npx --yes @tauri-apps/cli@2.12.6 android init --ci --skip-targets-install
-          npx --yes @tauri-apps/cli@2.12.6 icon public/icon-512.png
+          npx --yes @tauri-apps/cli@2.12.6 icon ../gui/public-pwa/icon-512.png
           node scripts/patch-android-manifest.mjs
 
       - name: 编译 Android ARM64 APK
-        working-directory: apps/mobile-web
+        working-directory: apps/android
         shell: bash
         run: |
           export CC_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
@@ -113,9 +113,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           BT="${ANDROID_HOME}/build-tools/35.0.0"
-          APK_SRC=$(find apps/mobile-web/src-tauri/gen/android/app/build/outputs/apk -type f -name "*-release*.apk" | head -n 1)
+          APK_SRC=$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name "*-release*.apk" | head -n 1)
           if [ -z "$APK_SRC" ]; then
-            APK_SRC=$(find apps/mobile-web/src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+            APK_SRC=$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
           fi
           test -n "$APK_SRC" || { echo "找不到构建产物 APK"; exit 1; }
           echo "Found built APK: $APK_SRC"

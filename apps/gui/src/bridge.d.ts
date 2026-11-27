@@ -31,8 +31,8 @@ export type TunnelState = {
   /** Hole punching only: "direct" once it won, "relay" while the relay carries the traffic. */
   path?: "direct" | "relay";
 };
-/** How the remote hub is reached: an SSH tunnel, or the built-in hole punching (a pairing code). */
-export type Via = "ssh" | "link";
+/** How the remote hub is reached: an SSH tunnel, the built-in hole punching (a pairing code), or direct HTTPS. */
+export type Via = "ssh" | "link" | "direct";
 /** Local mode (this machine's hub) or remote mode (a paired hub elsewhere). Never carries the token. */
 export type ConnectionState = {
   mode: "local" | "remote";
@@ -244,6 +244,80 @@ export interface CrossAgentsBridge {
   command?(name: "drag" | "minimize" | "maximize" | "close" | "zoomIn" | "zoomOut" | "zoomReset" | "reload" | "devtools" | "fullscreen" | "quit"): void;
   /** This machine's Tailscale state and peers (src-tauri/src/remote.rs). Desktop only. */
   tailscale?: { status(): Promise<TailscaleStatus> };
+  /** Mobile / PWA / Android remote client extras (absent on desktop). */
+  remoteClient?: RemoteClientBridge;
+}
+
+export type RemotePhase = "unpaired" | "connecting" | "connected" | "offline" | "revoked";
+
+export interface RemotePairingRecord {
+  mode: "iroh" | "direct";
+  endpoint?: string;
+  relay?: string | null;
+  customRelay?: boolean;
+  addrs?: string[];
+  baseUrl?: string;
+  host: string;
+  deviceId: string;
+  deviceName: string;
+  token: string;
+  level?: string;
+  pairedAt: string;
+}
+
+export interface RemoteLinkStatus {
+  kind: "p2p" | "relay" | "direct";
+  p2pState: "idle" | "connecting" | "active" | "fallback";
+  p2pNote?: string;
+  p2pInfo?: {
+    rttMs: number;
+    localType: string;
+    remoteType: string;
+    ipFamily: "IPv6" | "IPv4" | "unknown";
+    hubCandidates: string[];
+    connectedAt: number;
+  };
+}
+
+export interface RemoteClientSnapshot {
+  platform: "android" | "web";
+  phase: RemotePhase;
+  detail: string;
+  pairing: RemotePairingRecord | null;
+  linkStatus?: RemoteLinkStatus;
+  connectedRelay?: string;
+}
+
+export interface RemoteRelayDiagItem {
+  url: string;
+  host: string;
+  httpOk: boolean;
+  httpMs: number;
+  httpDetail: string;
+  wsOk: boolean;
+  wsMs: number;
+  wsDetail: string;
+}
+
+export type RemotePushSupport =
+  | { supported: true; permission: NotificationPermission }
+  | { supported: false; reason: string };
+
+export interface RemoteClientBridge {
+  readonly platform: "android" | "web";
+  getSnapshot(): RemoteClientSnapshot;
+  onSnapshot(listener: (snapshot: RemoteClientSnapshot) => void): () => void;
+  pairWithRecord(record: RemotePairingRecord): Promise<void>;
+  reconnectNow(): Promise<void>;
+  retryP2p(): Promise<void>;
+  pingP2p(): Promise<number | null>;
+  runRelayDiagnostics(preferredRelay?: string | null): Promise<RemoteRelayDiagItem[]>;
+  getPushSupport(): RemotePushSupport;
+  getCurrentPushEndpoint(): Promise<string | null>;
+  enableWebPush(): Promise<string>;
+  disableWebPush(): Promise<void>;
+  sendTestPush(endpoint?: string | null): Promise<{ sent: number; failed: number }>;
+  forceRefreshPwa(): Promise<void>;
 }
 
 declare global {

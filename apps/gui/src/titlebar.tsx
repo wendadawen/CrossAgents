@@ -11,7 +11,10 @@ import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MenuBar } from "./menubar";
 
 /** Only the desktop app has a window to draw a title bar for. */
-export const inTauri = typeof window !== "undefined" && "__TAURI__" in window;
+export const inTauri =
+  typeof window !== "undefined" &&
+  "__TAURI__" in window &&
+  (typeof __TARGET__ === "undefined" || __TARGET__ === "desktop");
 export const inDesktop =
   typeof window !== "undefined" &&
   (inTauri || (__MOCK__ && new URLSearchParams(location.search).has("titlebar")));

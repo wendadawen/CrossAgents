@@ -3,17 +3,19 @@ import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import { api, getBridge } from "./api";
 import { useHubData, useVersionMismatch, type VersionMismatch } from "./hub";
-import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, isTermTab, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
+import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, isTermTab, openTool, routeTool, setRatio, toggleTools, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
+import { useMedia } from "./lib/media";
 import { FileViewerHost } from "./FileViewer";
 import { TabDragLayer } from "./tabs";
 import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { BrowserHost } from "./browser";
 import { startNew } from "./menubar";
+import { MobileBottomBar, MobileTopbar, RemoteStatusBanner } from "./MobileChrome";
 import { toggleRail } from "./rail";
 import { Sidebar, SidebarRail } from "./Sidebar";
 import { useSystemNotices } from "./notify";
-import { Titlebar, closeSidebarPeek, hoverSidebar, inDesktop, toggleSidebar, unhoverSidebar, useSidebar } from "./titlebar";
+import { COMPACT, Titlebar, closeSidebarPeek, hoverSidebar, inDesktop, toggleSidebar, unhoverSidebar, useSidebar } from "./titlebar";
 import { ToolColumn, useToolsFloat } from "./ToolColumn";
 import { BOTTOM, COLLAPSE, SIDEBAR, TOOLS, dragBottom, dragEdge, setBottomHeight, setSidebarWidth, setToolsWidth, useWidths } from "./lib/widths";
 import { HomeView } from "./views/Home";
@@ -103,14 +105,14 @@ export function runAgents(detail: RunDetail, agents: Agent[]): Agent[] {
 /** A split half dragged narrower than this closes on release. */
 const SPLIT_COLLAPSE = 180;
 
-/** The routed session, and a second one beside it when one is open. */
-function Sessions({ primary, question, messageId }: { primary: string; question?: string; messageId?: string }) {
+/** The routed session, and a second one beside it when one is open (single pane in mobile shell). */
+function Sessions({ primary, question, messageId, mobileShell }: { primary: string; question?: string; messageId?: string; mobileShell: boolean }) {
   const { beside, ratio } = usePanes();
   const { focus } = useLayout();
   const ref = useRef<HTMLDivElement>(null);
   const [doomed, setDoomed] = useState<"primary" | "beside" | null>(null);
   useEffect(() => { if (question || messageId) focusSession(primary); }, [primary, question, messageId]);
-  if (!beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} />;
+  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} />;
 
   /** The left half goes: the one beside becomes the routed session. */
   const closePrimary = () => {
@@ -199,6 +201,8 @@ export function App() {
   const { state, focus, peek } = useLayout();
 
   const sidebar = useSidebar();
+  const isCompact = useMedia(COMPACT);
+  const mobileShell = !inDesktop && isCompact;
   const floatTools = useToolsFloat();
   const widths = useWidths(sidebar.docked);
   // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
@@ -296,6 +300,7 @@ export function App() {
           primary={a}
           question={b === "questions" ? c : undefined}
           messageId={b === "m" ? c : undefined}
+          mobileShell={mobileShell}
         />
       ) : (
         <HomeView />
@@ -344,14 +349,18 @@ export function App() {
   // The route's task opens the right dock while the route lasts, unless its tab went below.
   const taskOnRight = !!routeTask && right.tabs.includes("task");
   const drawer = !!tools && (floatTools ? right.open || peek || taskOnRight : (right.open || taskOnRight) && right.tabs.some(shows));
-  const below = !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
+  const below = !mobileShell && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
+  const toggleMobileTools = () => {
+    if (drawer) closeTools();
+    else toggleTools();
+  };
   const app = (
     <div
-      className={`app ${drawer ? (floatTools ? "drawer-float" : "with-drawer") : ""} ${sidebar.docked ? "" : "no-sidebar"} ${widths.sidebar < 215 ? "sidebar-tight" : ""}`}
+      className={`app ${mobileShell ? "mobile-shell" : ""} ${drawer ? (floatTools ? "drawer-float" : "with-drawer") : ""} ${sidebar.docked ? "" : "no-sidebar"} ${widths.sidebar < 215 ? "sidebar-tight" : ""}`}
       style={{ "--sidebar-width": `${widths.sidebar}px`, "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
     >
-      {sidebar.docked ? <Sidebar route={route} /> : <SidebarRail route={route} onExpand={toggleSidebar} />}
-      {sidebar.docked ? (
+      {!mobileShell && (sidebar.docked ? <Sidebar route={route} /> : <SidebarRail route={route} onExpand={toggleSidebar} />)}
+      {!mobileShell && (sidebar.docked ? (
         <div
           className="col-edge sidebar-edge"
           role="separator"
@@ -392,7 +401,7 @@ export function App() {
           }}
           onDoubleClick={toggleSidebar}
         />
-      )}
+      ))}
       {sidebar.floating && (
         <>
           {/* Opened by a click: a click anywhere else puts it away. */}
@@ -403,7 +412,19 @@ export function App() {
         </>
       )}
       <div className="center-col">
+        {mobileShell && (
+          <>
+            <MobileTopbar
+              route={route}
+              hasTools={!!tools}
+              toolsOpen={drawer}
+              onToggleTools={toggleMobileTools}
+            />
+            <RemoteStatusBanner />
+          </>
+        )}
         <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>
+        {mobileShell && <MobileBottomBar route={route} />}
         {below && tools && (
           <>
             <div

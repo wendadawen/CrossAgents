@@ -252,6 +252,76 @@ jobs:
           fi
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
+  build-linux:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      RELEASES_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: 安装 Linux 编译依赖
+        run: |
+          if ! command -v cmake >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y cmake build-essential pkg-config
+          fi
+
+      - name: Rust（按 rust-toolchain.toml）
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: 编译无头版 crossagents 与 crossagents-link
+        run: cargo build --release --locked -p crossagents-cli -p crossagents-link
+
+      - name: 校验与打包 Linux 无头发行包
+        run: |
+          for bin in target/release/crossagents target/release/crossagents-link; do
+            test -x "$bin" || { echo "缺 $bin"; exit 1; }
+            out=$("$bin" --version)
+            echo "$out"
+            test "${out##* }" = "$VERSION" || { echo "$bin 版本不匹配 $VERSION: $out"; exit 1; }
+          done
+          mkdir -p dist-linux/stage dist-linux/upload
+          cp target/release/crossagents target/release/crossagents-link dist-linux/stage/
+          tar -czf "dist-linux/upload/CrossAgents-Headless-${VERSION}-linux-${ARCH}.tar.gz" -C dist-linux/stage crossagents crossagents-link
+          ls -lh dist-linux/upload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrossAgents-${{ needs.prepare.outputs.tag }}-linux-${{ matrix.arch }}
+          path: dist-linux/upload/*
+          if-no-files-found: error
+
+      - name: 上传 Linux 无头包到 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+          fi
+          gh release upload "$TAG" dist-linux/upload/* --repo "$RELEASES_REPO" --clobber
+
   publish-manifest:
     needs: [prepare, build-mac, build-win]
     if: needs.build-mac.outputs.signed == 'yes' || needs.build-win.outputs.signed == 'yes'

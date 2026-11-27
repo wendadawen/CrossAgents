@@ -4,11 +4,11 @@
 // token never reaches this page: pairing runs in the main process (`bridge.connection`), and a
 // switch reloads the window.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
-import type { ConnectionState, CrossAgentsBridge, PairStep } from "../bridge";
+import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../bridge";
 import { ApiError, api, errorText } from "../api";
 import { CopyButton, ErrorBox, Field } from "../components";
 import { connectionWords, targetWords } from "../lib/connection";
@@ -20,6 +20,19 @@ import { when } from "../lib/time";
 import { PairingQr } from "../PairingQr";
 
 type Bridge = NonNullable<CrossAgentsBridge["connection"]>;
+
+const LazyQrScannerModal = lazy(() =>
+  import("../remote/QrScannerModal").then((m) => ({ default: m.QrScannerModal })),
+);
+
+function relayHostLabel(url?: string | null): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
 
 export function ConnectionPage() {
   const bridge = window.crossagents?.connection;
@@ -42,9 +55,10 @@ export function ConnectionPage() {
 type Goal = "join" | "host";
 
 function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionState }) {
+  const remoteClient = window.crossagents?.remoteClient;
   const paired = state.remote;
   // A machine with its own hub and nothing paired is most likely the centre.
-  const canHost = state.mode === "local" && state.bundledHub;
+  const canHost = !remoteClient && state.mode === "local" && state.bundledHub;
   const [goal, setGoal] = useState<Goal>(canHost && !paired ? "host" : "join");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -66,23 +80,25 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
     <>
       <CurrentSection state={state} />
 
-      <section className="settings-section" data-section="guide">
-        <div className="settings-head">
-          <h2>要做什么</h2>
-        </div>
-        <div className="guide-goals" role="tablist" aria-label="要做什么">
-          <button type="button" role="tab" aria-selected={goal === "join"} className={goal === "join" ? "active" : ""} data-action="goal-join" onClick={() => setGoal("join")}>
-            <span className="guide-goal-title">连接主机</span>
-            <span className="guide-goal-hint">连到另一台电脑上的主机，并自动接入本机的 codex / claude 等 agent</span>
-          </button>
-          <button type="button" role="tab" aria-selected={goal === "host"} className={goal === "host" ? "active" : ""} data-action="goal-host" onClick={() => setGoal("host")}>
-            <span className="guide-goal-title">共享本机</span>
-            <span className="guide-goal-hint">将本机作为主机，生成配对码给其他设备</span>
-          </button>
-        </div>
-      </section>
+      {!remoteClient && (
+        <section className="settings-section" data-section="guide">
+          <div className="settings-head">
+            <h2>要做什么</h2>
+          </div>
+          <div className="guide-goals" role="tablist" aria-label="要做什么">
+            <button type="button" role="tab" aria-selected={goal === "join"} className={goal === "join" ? "active" : ""} data-action="goal-join" onClick={() => setGoal("join")}>
+              <span className="guide-goal-title">连接主机</span>
+              <span className="guide-goal-hint">连到另一台电脑上的主机，并自动接入本机的 codex / claude 等 agent</span>
+            </button>
+            <button type="button" role="tab" aria-selected={goal === "host"} className={goal === "host" ? "active" : ""} data-action="goal-host" onClick={() => setGoal("host")}>
+              <span className="guide-goal-title">共享本机</span>
+              <span className="guide-goal-hint">将本机作为主机，生成配对码给其他设备</span>
+            </button>
+          </div>
+        </section>
+      )}
 
-      {goal === "join" ? <JoinSection bridge={bridge} state={state} /> : <HostSection state={state} />}
+      {remoteClient || goal === "join" ? <JoinSection bridge={bridge} state={state} /> : <HostSection state={state} />}
       {bridge.importPairing && <PairingTransfer bridge={bridge} />}
 
       {paired && (
@@ -96,32 +112,36 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
                 <div className="setting-label">所在机器</div>
                 <div className="setting-hint mono">
                   {targetWords(paired.target)}
-                  {paired.via === "link" ? " · 配对码（内置打洞）" : " · SSH 隧道"}
+                  {paired.via === "link" ? " · 配对码（内置打洞）" : paired.via === "direct" ? " · HTTPS 直连" : " · SSH 隧道"}
                 </div>
               </div>
             </div>
-            <div className="setting-line">
-              <div>
-                <div className="setting-label">切回本机</div>
-                <div className="setting-hint">{state.bundledHub ? "换回这台电脑上的 hub。切换会整页重新加载。" : "这个安装包不带 hub，只能连接另一台电脑上的 hub"}</div>
-              </div>
-              <button disabled={busy || state.mode === "local" || !state.bundledHub} onClick={() => void act(() => bridge.use("local"))}>
-                切回本机
-              </button>
-            </div>
-            <div className="setting-line">
-              <div>
-                <div className="setting-label">连到 {targetWords(paired.target)}</div>
-                <div className="setting-hint">换回这台中心。切换会整页重新加载。</div>
-              </div>
-              <button disabled={busy || state.mode === "remote"} onClick={() => void act(() => bridge.use("remote"))}>
-                连到 {targetWords(paired.target)}
-              </button>
-            </div>
+            {!remoteClient && (
+              <>
+                <div className="setting-line">
+                  <div>
+                    <div className="setting-label">切回本机</div>
+                    <div className="setting-hint">{state.bundledHub ? "换回这台电脑上的 hub。切换会整页重新加载。" : "这个安装包不带 hub，只能连接另一台电脑上的 hub"}</div>
+                  </div>
+                  <button disabled={busy || state.mode === "local" || !state.bundledHub} onClick={() => void act(() => bridge.use("local"))}>
+                    切回本机
+                  </button>
+                </div>
+                <div className="setting-line">
+                  <div>
+                    <div className="setting-label">连到 {targetWords(paired.target)}</div>
+                    <div className="setting-hint">换回这台中心。切换会整页重新加载。</div>
+                  </div>
+                  <button disabled={busy || state.mode === "remote"} onClick={() => void act(() => bridge.use("remote"))}>
+                    连到 {targetWords(paired.target)}
+                  </button>
+                </div>
+              </>
+            )}
             <div className="setting-line">
               <div>
                 <div className="setting-label">重新连接</div>
-                <div className="setting-hint">{paired.via === "link" ? "连接断了、或中心刚开机，用这个立刻再试一次。" : "隧道断了、或你刚在中心的「设备」页放行了它，用这个立刻再试一次。"}</div>
+                <div className="setting-hint">{paired.via === "link" || paired.via === "direct" ? "连接断了、或中心刚开机，用这个立刻再试一次。" : "隧道断了、或你刚在中心的「设备」页放行了它，用这个立刻再试一次。"}</div>
               </div>
               <button disabled={busy || state.mode === "local"} onClick={() => void act(() => bridge.reconnect())}>
                 重新连接
@@ -187,6 +207,8 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
           {actionError && <ErrorBox error={actionError} />}
         </section>
       )}
+
+      {remoteClient && <RemoteClientExtras client={remoteClient} />}
     </>
   );
 }
@@ -253,7 +275,7 @@ function CurrentSection({ state }: { state: ConnectionState }) {
                 ? state.bundledHub
                   ? "本机的 hub：它就在这台电脑上，退出 GUI 也照常运行。"
                   : "这个安装包不带 hub，只能连接另一台电脑上的 hub"
-                : `配对的设备：${paired?.deviceName}${paired ? ` · 配对于 ${when(paired.pairedAt)}` : ""}${paired?.via === "link" ? " · 内置打洞" : ""}`}
+                : `配对的设备：${paired?.deviceName}${paired ? ` · 配对于 ${when(paired.pairedAt)}` : ""}${paired?.via === "link" ? " · 内置打洞" : paired?.via === "direct" ? " · HTTPS 直连" : ""}`}
             </div>
             {words.detail && <div className="setting-hint">{words.detail}</div>}
           </div>
@@ -289,9 +311,11 @@ function JoinSection({ bridge, state }: { bridge: Bridge; state: ConnectionState
 }
 
 function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionState }) {
+  const remoteClient = window.crossagents?.remoteClient;
   const [code, setCode] = useState("");
   const [name, setName] = useState(state.defaultDeviceName);
   const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [step, setStep] = useState<PairStep>();
   const [failure, setFailure] = useState<{ error: string; next: CodeFailure }>();
   const [now, setNow] = useState(() => new Date());
@@ -338,7 +362,14 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
             </div>
           </li>
           <li>
-            <div className="guide-step-title">把配对码粘贴到这里</div>
+            <div className="guide-step-title">把配对码粘贴到这里{remoteClient ? "，或点击扫码" : ""}</div>
+            {remoteClient && (
+              <div className="row" style={{ marginBottom: 8 }}>
+                <button type="button" className="ghost small" disabled={busy} onClick={() => setScanning(true)}>
+                  扫码填入配对码
+                </button>
+              </div>
+            )}
             <textarea
               data-field="code"
               className="mono code-input"
@@ -400,6 +431,17 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
           )}
         </div>
       </form>
+      {scanning && (
+        <Suspense fallback={null}>
+          <LazyQrScannerModal
+            onClose={() => setScanning(false)}
+            onScanned={(scanned) => {
+              setScanning(false);
+              setCode(scanned);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -656,7 +698,7 @@ function HostGuide() {
                     还剩 <strong>{left}</strong> 过期，只能用一次。
                   </div>
                   <div className="setting-hint">
-                    <strong>手机端（iPhone 免签 PWA / iOS App）</strong>：在 iPhone Safari 打开你的 CrossAgents 移动版 PWA 并「添加到主屏幕」，或在 iOS App 中点「扫码配对」扫描左侧二维码。
+                    <strong>手机端（Android / iPhone PWA）</strong>：在 iPhone Safari 打开你的 CrossAgents 网页版并「添加到主屏幕」，或在 Android 客户端点「扫码」扫描左侧二维码。
                   </div>
                   <div className="setting-hint">
                     <strong>电脑端</strong>：设置 →「连接」→「连接主机」，粘贴配对码后点「连接」。只发给你自己的设备。
@@ -671,5 +713,193 @@ function HostGuide() {
       </div>
       <div className="notice">连进来的电脑会出现在「设备」页，在那里可以随时切换权限级别（如把已连的 Mac 升为「管理」）或吊销。点「关闭」后谁都连不进来，没用掉的配对码也作废。</div>
     </section>
+  );
+}
+
+function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
+  const [snap, setSnap] = useState<RemoteClientSnapshot>(() => client.getSnapshot());
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagItems, setDiagItems] = useState<RemoteRelayDiagItem[] | null>(null);
+  const [p2pBusy, setP2pBusy] = useState(false);
+  const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState<string>();
+
+  useEffect(() => client.onSnapshot(setSnap), [client]);
+  useEffect(() => {
+    void client.getCurrentPushEndpoint().then(setPushEndpoint);
+  }, [client]);
+
+  const pushSupport = client.getPushSupport();
+  const isConnected = snap.phase === "connected";
+  const ls = snap.linkStatus;
+  const p2pDetail =
+    ls?.kind === "p2p" && ls.p2pInfo
+      ? [
+          ls.p2pInfo.ipFamily !== "unknown" ? ls.p2pInfo.ipFamily : null,
+          ls.p2pInfo.localType !== "unknown" || ls.p2pInfo.remoteType !== "unknown"
+            ? `${ls.p2pInfo.localType} ↔ ${ls.p2pInfo.remoteType}`
+            : null,
+          ls.p2pInfo.rttMs > 0 ? `${ls.p2pInfo.rttMs}ms` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : ls?.p2pNote;
+
+  async function togglePush() {
+    if (pushBusy || !isConnected) return;
+    setPushBusy(true);
+    setPushNote(undefined);
+    try {
+      if (pushEndpoint) {
+        await client.disableWebPush();
+        setPushEndpoint(null);
+        setPushNote("已关闭本机锁屏推送提醒。");
+      } else {
+        const ep = await client.enableWebPush();
+        setPushEndpoint(ep);
+        setPushNote("锁屏推送已开启！有待办审批或完成提醒时会自动推送。");
+      }
+    } catch (err) {
+      setPushNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function testPush() {
+    if (pushBusy || !isConnected) return;
+    setPushBusy(true);
+    setPushNote(undefined);
+    try {
+      const res = await client.sendTestPush(pushEndpoint);
+      setPushNote(
+        res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认中心网络可访问推送服务。",
+      );
+    } catch (err) {
+      setPushNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="settings-section" data-section="remote-diag">
+        <div className="settings-head">
+          <h2>传输与中继诊断</h2>
+        </div>
+        <div className="setting-card">
+          {snap.pairing?.relay && (
+            <div className="setting-line">
+              <div>
+                <div className="setting-label">当前中继节点</div>
+                <div className="setting-hint mono">{relayHostLabel(snap.connectedRelay ?? snap.pairing.relay)}</div>
+              </div>
+              {p2pDetail && <span className={`chip small ${ls?.kind === "p2p" ? "ok" : ""}`}>{p2pDetail}</span>}
+            </div>
+          )}
+          <div className="setting-line">
+            <div>
+              <div className="setting-label">链路测试与修复</div>
+              <div className="setting-hint">测量公共中继延迟，或尝试升级到更低延迟的 P2P 直连。</div>
+            </div>
+            <div className="row">
+              {snap.pairing?.mode === "iroh" && isConnected && (
+                <button
+                  type="button"
+                  disabled={p2pBusy || ls?.p2pState === "connecting"}
+                  onClick={async () => {
+                    setP2pBusy(true);
+                    try {
+                      await client.retryP2p();
+                    } finally {
+                      setP2pBusy(false);
+                    }
+                  }}
+                >
+                  {p2pBusy || ls?.p2pState === "connecting" ? "直连中…" : ls?.kind === "p2p" ? "测 RTT" : "尝试直连"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={diagBusy}
+                onClick={async () => {
+                  setDiagBusy(true);
+                  try {
+                    setDiagItems(await client.runRelayDiagnostics(snap.pairing?.relay));
+                  } finally {
+                    setDiagBusy(false);
+                  }
+                }}
+              >
+                {diagBusy ? "测速中…" : "测试中继连通性"}
+              </button>
+            </div>
+          </div>
+          {diagItems && (
+            <div className="pairing-diag-box mono" style={{ marginTop: 10 }}>
+              {diagItems.map((item) => (
+                <div key={item.url} className="pairing-diag-item">
+                  <div className="pairing-diag-host">{item.host}</div>
+                  <div style={{ color: item.wsOk ? "var(--ok-text)" : "var(--danger-text)" }}>
+                    HTTPS {item.httpOk ? `${item.httpMs}ms` : item.httpDetail} · WSS{" "}
+                    {item.wsOk ? `${item.wsMs}ms (${item.wsDetail})` : item.wsDetail}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {client.platform === "web" && (
+        <section className="settings-section" data-section="remote-push">
+          <div className="settings-head">
+            <h2>PWA 推送与更新</h2>
+          </div>
+          <div className="setting-card">
+            <div className="setting-line">
+              <div>
+                <div className="setting-label">免费锁屏审批提醒（Web Push）</div>
+                <div className="setting-hint">仅提示「有一项待处理」，不泄露命令或仓库隐私。</div>
+              </div>
+              <span className={`chip small ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>
+            </div>
+            {!pushSupport.supported ? (
+              <div className="notice">{pushSupport.reason}</div>
+            ) : (
+              <div className="setting-line">
+                <div className="setting-hint">{pushNote ?? "开启后在后台或锁屏时也能及时收到需要审批的操作通知。"}</div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className={pushEndpoint ? undefined : "primary"}
+                    disabled={pushBusy || !isConnected}
+                    onClick={() => void togglePush()}
+                  >
+                    {pushBusy ? "处理中…" : pushEndpoint ? "关闭推送" : "开启推送"}
+                  </button>
+                  {pushEndpoint && (
+                    <button type="button" disabled={pushBusy || !isConnected} onClick={() => void testPush()}>
+                      发送测试通知
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="setting-line">
+              <div>
+                <div className="setting-label">刷新前端缓存</div>
+                <div className="setting-hint">清空 Service Worker 页面缓存并强制加载最新版本（已配对凭据保留）。</div>
+              </div>
+              <button type="button" onClick={() => void client.forceRefreshPwa()}>
+                强制更新前端
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+    </>
   );
 }

@@ -1,13 +1,15 @@
 {
   "name": "crossagents-gui",
   "private": true,
-  "version": "0.3.23",
+  "version": "0.3.24",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "preview:mock": "vite --mode mock",
     "screenshot": "node scripts/screenshot.mjs",
     "build": "tsc --noEmit && vite build",
+    "build:android": "tsc --noEmit && vite build --mode android --outDir dist-android",
+    "build:pwa": "tsc --noEmit && vite build --mode pwa --outDir dist-pwa && node scripts/split-wasm.mjs dist-pwa/assets",
     "typecheck": "tsc --noEmit",
     "tauri:dev": "tauri dev",
     "tauri:build": "tsc --noEmit && vite build --mode tauri --outDir dist-tauri && cargo build --release --locked --manifest-path src-tauri/Cargo.toml",
@@ -40,6 +42,7 @@
   },
   "description": "CrossAgents desktop GUI (Tauri), a pure client of the hub API",
   "dependencies": {
-    "htm": "^3.1.1"
+    "htm": "^3.1.1",
+    "jsqr": "^1.4.0"
   }
 }

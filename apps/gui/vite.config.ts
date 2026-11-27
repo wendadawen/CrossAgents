@@ -90,14 +90,74 @@ function gitCommit(): string | undefined {
   }
 }
 
+const wasmStubPath = fileURLToPath(new URL("./src/remote/wasmStub.ts", import.meta.url));
+const VIRTUAL_WASM_URL_ID = "\0virtual:wasm-stub-url";
+
+function wasmStubPlugin(): Plugin {
+  return {
+    name: "crossagents-wasm-stub",
+    enforce: "pre",
+    resolveId(source) {
+      if (source.endsWith("crossagents_link_wasm.js")) {
+        return wasmStubPath;
+      }
+      if (source.endsWith("crossagents_link_wasm_bg.wasm?url")) {
+        return VIRTUAL_WASM_URL_ID;
+      }
+      return null;
+    },
+    load(id) {
+      if (id === VIRTUAL_WASM_URL_ID) {
+        return 'export default "";';
+      }
+      return null;
+    },
+  };
+}
+
+function remoteHtmlPlugin(target: "android" | "web"): Plugin {
+  const csp =
+    target === "web"
+      ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http: ws:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https: wss: http: ws:; object-src 'none'; base-uri 'none'; form-action 'none'";
+  const headTags = [
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />',
+    '    <meta name="apple-mobile-web-app-capable" content="yes" />',
+    '    <meta name="mobile-web-app-capable" content="yes" />',
+    '    <meta name="apple-mobile-web-app-title" content="CrossAgents" />',
+    '    <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" />',
+    '    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />',
+    '    <link rel="icon" type="image/png" href="./icon-192.png" />',
+    ...(target === "web"
+      ? [
+          '    <link rel="manifest" href="./manifest.webmanifest" />',
+          '    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />',
+        ]
+      : []),
+  ].join("\n");
+
+  return {
+    name: "crossagents-remote-html",
+    transformIndexHtml: (html: string) =>
+      html
+        .replace(/<meta[^>]*http-equiv="Content-Security-Policy"[^>]*>/i, `<meta http-equiv="Content-Security-Policy" content="${csp}" />`)
+        .replace(/<meta\s+name="viewport"[^>]*>/i, headTags),
+  };
+}
+
 export default defineConfig(({ command, mode }) => {
   // `npm run preview:mock` (or VITE_MOCK=1): the page answers itself with made-up data, no hub
   // needed (src/dev/). Everything behind `__MOCK__` is dropped from other builds.
-  const mock = mode === "mock" || process.env.VITE_MOCK === "1";
+  const target: "desktop" | "android" | "web" =
+    mode === "android" ? "android" : mode === "pwa" ? "web" : "desktop";
+  const mock = target === "desktop" && (mode === "mock" || process.env.VITE_MOCK === "1");
   return {
     // Relative asset URLs: the packaged app loads dist/index.html from a file:// URL.
     base: "./",
+    publicDir: target === "desktop" ? false : "public-pwa",
     plugins: [
+      ...(target !== "web" ? [wasmStubPlugin()] : []),
+      ...(target !== "desktop" ? [remoteHtmlPlugin(target)] : []),
       react(),
       ...(mock ? [] : [hubProxy()]),
       devCsp(),
@@ -110,6 +170,7 @@ export default defineConfig(({ command, mode }) => {
     ],
     define: {
       __MOCK__: JSON.stringify(mock),
+      __TARGET__: JSON.stringify(target),
       __BUILD__: JSON.stringify({
         version: JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8")).version,
         commit: gitCommit(),

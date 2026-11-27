@@ -2,12 +2,14 @@
 //! connected to a hub, or inspect and control connected remote nodes from the command line.
 
 use std::io::Read as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
+use chrono::Utc;
 use clap::Subcommand;
 use crossagents_api_types::{
     ListNodesResponse, NodeEditFileRequest, NodeEditFileResponse, NodeExecRequest,
@@ -19,6 +21,7 @@ use crossagents_api_types::{
 use crossagents_core::process::NoWindow;
 use crossagents_core::{CoreError, Driver, SessionSpec};
 use crossagents_hub::{HubConfig, Paths};
+use crossagents_link::{Event as LinkEvent, Invite, Target as LinkTarget};
 use crossagents_node::{
     DriverSource, NodeService, PluginSnapshot, RegisterInfo, Transport, TransportError,
     TransportServer,
@@ -26,7 +29,8 @@ use crossagents_node::{
 use crossagents_plugins::PluginRegistry;
 use futures::StreamExt;
 use tokio::process::Command;
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 use super::Context;
 use crate::output::{print_json, print_table};
@@ -38,6 +42,30 @@ const BACKOFF_SECS: &[u64] = &[1, 2, 5, 10, 30];
 
 #[derive(Debug, Subcommand)]
 pub enum NodeCommand {
+    /// Pair this machine with a central Hub via a `ca1-` invite code and connect as a node.
+    Join {
+        /// One-time pairing code (`ca1-...`) from the central Hub (`crossagents link invite`).
+        code: String,
+        /// Device name recorded on the Hub (defaults to this machine's hostname).
+        #[arg(long)]
+        name: Option<String>,
+        /// Default working directory for relative paths and commands (defaults to current dir).
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Save the pairing credentials without starting the node daemon right away.
+        #[arg(long)]
+        no_run: bool,
+    },
+    /// Reconnect this machine to the previously paired central Hub (`crossagents node join`).
+    Up {
+        /// Override the saved default working directory for this run.
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Show the central Hub pairing status saved on this machine.
+    Status,
+    /// Remove the saved central Hub pairing credentials on this machine.
+    Leave,
     /// Connect this machine to a CrossAgents hub as a remote execution node.
     Run {
         /// Hub base URL (e.g. `http://127.0.0.1:8321` over SSH/iroh tunnel, or a LAN URL).
@@ -116,6 +144,15 @@ pub enum NodeCommand {
 
 pub async fn run(ctx: &Context, cmd: NodeCommand) -> Result<()> {
     match cmd {
+        NodeCommand::Join {
+            code,
+            name,
+            cwd,
+            no_run,
+        } => join_hub(ctx, &code, name.as_deref(), cwd, no_run).await,
+        NodeCommand::Up { cwd } => up_hub(cwd).await,
+        NodeCommand::Status => link_status(ctx),
+        NodeCommand::Leave => leave_hub(ctx),
         NodeCommand::Run { hub, token, cwd } => run_daemon(&hub, &token, cwd).await,
         NodeCommand::List => {
             let client = ctx.client()?;
@@ -558,6 +595,15 @@ fn rewrite_remote_spec(
 
 /// Runs the outbound node daemon loop with automatic reconnect until Ctrl+C or token revocation.
 async fn run_daemon(hub: &str, token: &str, cwd: Option<PathBuf>) -> Result<()> {
+    run_daemon_with_cancel(hub, token, cwd, CancellationToken::new()).await
+}
+
+async fn run_daemon_with_cancel(
+    hub: &str,
+    token: &str,
+    cwd: Option<PathBuf>,
+    cancel: CancellationToken,
+) -> Result<()> {
     let base = hub.trim().trim_end_matches('/').to_owned();
     if base.is_empty() {
         bail!("--hub URL cannot be empty");
@@ -618,6 +664,10 @@ async fn run_daemon(hub: &str, token: &str, cwd: Option<PathBuf>) -> Result<()> 
     let mut attempt = 0usize;
 
     loop {
+        if cancel.is_cancelled() {
+            service_task.abort();
+            return Ok(());
+        }
         let cwd_str = default_cwd.to_string_lossy();
         let chats_str = chats_dir.to_string_lossy();
         let query = encode_query(&[
@@ -716,10 +766,18 @@ async fn run_daemon(hub: &str, token: &str, cwd: Option<PathBuf>) -> Result<()> 
                 loop {
                     tokio::select! {
                         _ = tokio::signal::ctrl_c() => {
+                            cancel.cancel();
                             let _ = close_tx.send(true);
                             writer_task.abort();
                             service_task.abort();
                             eprintln!("node shutting down");
+                            return Ok(());
+                        }
+                        _ = cancel.cancelled() => {
+                            let _ = close_tx.send(true);
+                            writer_task.abort();
+                            service_task.abort();
+                            eprintln!("node tunnel stopped");
                             return Ok(());
                         }
                         chunk = stream.next() => {
@@ -760,6 +818,7 @@ async fn run_daemon(hub: &str, token: &str, cwd: Option<PathBuf>) -> Result<()> 
                 eprintln!("disconnected from hub; reconnecting...");
             }
             Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => {
+                cancel.cancel();
                 service_task.abort();
                 let status = r.status();
                 let body = r.text().await.unwrap_or_default();
@@ -777,12 +836,301 @@ async fn run_daemon(hub: &str, token: &str, cwd: Option<PathBuf>) -> Result<()> 
         attempt += 1;
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
+                cancel.cancel();
+                service_task.abort();
+                return Ok(());
+            }
+            _ = cancel.cancelled() => {
                 service_task.abort();
                 return Ok(());
             }
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
         }
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct NodeLinkConfig {
+    host: String,
+    endpoint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<String>,
+    #[serde(default)]
+    custom_relay: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    addrs: Vec<String>,
+    device_id: String,
+    device_name: String,
+    token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<PathBuf>,
+    paired_at: String,
+}
+
+fn node_link_path() -> Result<PathBuf> {
+    Ok(Paths::from_env()?.home.join("node-link.json"))
+}
+
+fn save_node_link_config(cfg: &NodeLinkConfig) -> Result<PathBuf> {
+    let path = node_link_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).context("cannot create crossagents home directory")?;
+    }
+    let json = serde_json::to_string_pretty(cfg)?;
+    std::fs::write(&path, json).with_context(|| format!("cannot write {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
+}
+
+fn load_node_link_config() -> Result<Option<(PathBuf, NodeLinkConfig)>> {
+    let path = node_link_path()?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let cfg: NodeLinkConfig = serde_json::from_str(&text)
+        .with_context(|| format!("invalid node pairing file {}", path.display()))?;
+    Ok(Some((path, cfg)))
+}
+
+async fn join_hub(
+    ctx: &Context,
+    code: &str,
+    name: Option<&str>,
+    cwd: Option<PathBuf>,
+    no_run: bool,
+) -> Result<()> {
+    let invite = Invite::decode(code)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default();
+    if invite.expires <= now {
+        bail!("the pairing code has expired; generate a new one on the hub (`crossagents link invite`)");
+    }
+    let device_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(node_hostname);
+    let paired = crossagents_link::redeem(&invite, &device_name, Some(std::env::consts::OS), None)
+        .await?;
+    let device_id = paired["device"]["id"]
+        .as_str()
+        .context("hub reply missing device.id")?
+        .to_owned();
+    let saved_name = paired["device"]["name"]
+        .as_str()
+        .unwrap_or(&device_name)
+        .to_owned();
+    let token = paired["token"]
+        .as_str()
+        .context("hub reply missing device token")?
+        .to_owned();
+
+    let effective_cwd = match cwd.clone() {
+        Some(dir) => Some(dir),
+        None => std::env::current_dir().ok(),
+    };
+    let cfg = NodeLinkConfig {
+        host: if invite.host.is_empty() {
+            "CrossAgents Hub".to_owned()
+        } else {
+            invite.host.clone()
+        },
+        endpoint: invite.endpoint.clone(),
+        relay: invite.relay.clone(),
+        custom_relay: invite.custom_relay,
+        addrs: invite.addrs.clone(),
+        device_id: device_id.clone(),
+        device_name: saved_name.clone(),
+        token,
+        cwd: effective_cwd,
+        paired_at: Utc::now().to_rfc3339(),
+    };
+    let path = save_node_link_config(&cfg)?;
+    if no_run {
+        if ctx.json {
+            return print_json(&serde_json::json!({
+                "paired": true,
+                "host": cfg.host,
+                "device_id": cfg.device_id,
+                "device_name": cfg.device_name,
+                "endpoint": cfg.endpoint,
+                "relay": cfg.relay,
+                "paired_at": cfg.paired_at,
+                "config_path": path,
+            }));
+        }
+        println!(
+            "paired with hub '{}' as node '{}' ({}) -> {}",
+            cfg.host,
+            cfg.device_name,
+            cfg.device_id,
+            path.display()
+        );
+        return Ok(());
+    }
+    eprintln!(
+        "paired with hub '{}' as node '{}' ({}); starting node daemon...",
+        cfg.host, cfg.device_name, cfg.device_id
+    );
+    run_linked_daemon(&cfg, cwd).await
+}
+
+async fn up_hub(cwd: Option<PathBuf>) -> Result<()> {
+    let Some((_, cfg)) = load_node_link_config()? else {
+        bail!("this machine is not paired with any central hub yet; run `crossagents node join <ca1-...>` first");
+    };
+    run_linked_daemon(&cfg, cwd).await
+}
+
+fn link_status(ctx: &Context) -> Result<()> {
+    let loaded = load_node_link_config()?;
+    if ctx.json {
+        return match loaded {
+            Some((path, cfg)) => print_json(&serde_json::json!({
+                "paired": true,
+                "host": cfg.host,
+                "device_id": cfg.device_id,
+                "device_name": cfg.device_name,
+                "endpoint": cfg.endpoint,
+                "relay": cfg.relay,
+                "custom_relay": cfg.custom_relay,
+                "cwd": cfg.cwd,
+                "paired_at": cfg.paired_at,
+                "config_path": path,
+            })),
+            None => print_json(&serde_json::json!({ "paired": false })),
+        };
+    }
+    let Some((path, cfg)) = loaded else {
+        println!("not paired (run `crossagents node join <ca1-...>` to connect this machine to a hub)");
+        return Ok(());
+    };
+    println!("hub:         {}", cfg.host);
+    println!("node name:   {} ({})", cfg.device_name, cfg.device_id);
+    println!("endpoint:    {}", cfg.endpoint);
+    if let Some(relay) = &cfg.relay {
+        println!(
+            "relay:       {}{}",
+            relay,
+            if cfg.custom_relay { " (custom)" } else { "" }
+        );
+    }
+    if let Some(cwd) = &cfg.cwd {
+        println!("default cwd: {}", cwd.display());
+    }
+    println!("paired at:   {}", cfg.paired_at);
+    println!("config:      {}", path.display());
+    Ok(())
+}
+
+fn leave_hub(ctx: &Context) -> Result<()> {
+    let path = node_link_path()?;
+    let existed = path.is_file();
+    if existed {
+        std::fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+    }
+    if ctx.json {
+        return print_json(&serde_json::json!({ "removed": existed, "config_path": path }));
+    }
+    if existed {
+        println!("removed central hub pairing ({})", path.display());
+    } else {
+        println!("not paired ({})", path.display());
+    }
+    Ok(())
+}
+
+async fn run_linked_daemon(cfg: &NodeLinkConfig, cwd_override: Option<PathBuf>) -> Result<()> {
+    let mut target = LinkTarget::new(&cfg.endpoint, cfg.relay.as_deref())?;
+    target.custom_relay = cfg.custom_relay && target.relay.is_some();
+    target.addrs = cfg.addrs.iter().filter_map(|a| a.parse().ok()).collect();
+
+    let listen: SocketAddr = "127.0.0.1:0".parse().expect("valid loopback addr");
+    let cancel = CancellationToken::new();
+    let (port_tx, port_rx) = oneshot::channel::<u16>();
+    let port_slot = Arc::new(std::sync::Mutex::new(Some(port_tx)));
+    let err_cancel = cancel.clone();
+    let token_clone = cfg.token.clone();
+
+    let mut forward_handle = tokio::spawn(crossagents_link::forward_until(
+        target,
+        token_clone,
+        listen,
+        None,
+        cancel.clone(),
+        move |event| match event {
+            LinkEvent::Listening { port } => {
+                if let Some(tx) = port_slot.lock().ok().and_then(|mut g| g.take()) {
+                    let _ = tx.send(port);
+                }
+            }
+            LinkEvent::Connected { direct } => {
+                eprintln!(
+                    "iroh tunnel connected ({})",
+                    if direct { "direct" } else { "relay" }
+                );
+            }
+            LinkEvent::Path { direct } => {
+                eprintln!(
+                    "iroh tunnel path switched to {}",
+                    if direct { "direct" } else { "relay" }
+                );
+            }
+            LinkEvent::Unreachable { error } => {
+                eprintln!("iroh tunnel unreachable: {error}");
+            }
+            LinkEvent::Unauthorized { error } => {
+                eprintln!("hub rejected paired device token: {error}");
+                err_cancel.cancel();
+            }
+        },
+    ));
+
+    let port = tokio::select! {
+        _ = tokio::signal::ctrl_c() => {
+            cancel.cancel();
+            let _ = forward_handle.await;
+            return Ok(());
+        }
+        res = &mut forward_handle => {
+            match res {
+                Ok(Ok(())) => bail!("iroh forwarder stopped before opening local port"),
+                Ok(Err(err)) => return Err(err),
+                Err(err) => bail!("iroh forwarder task failed: {err}"),
+            }
+        }
+        res = tokio::time::timeout(Duration::from_secs(15), port_rx) => {
+            match res {
+                Ok(Ok(port)) => port,
+                Ok(Err(_)) => {
+                    cancel.cancel();
+                    let _ = forward_handle.await;
+                    bail!("iroh forwarder closed before reporting listening port");
+                }
+                Err(_) => {
+                    cancel.cancel();
+                    let _ = forward_handle.await;
+                    bail!("timed out waiting for iroh forwarder to listen");
+                }
+            }
+        }
+    };
+
+    let effective_cwd = cwd_override.or_else(|| cfg.cwd.clone());
+    let hub_url = format!("http://127.0.0.1:{port}");
+    let daemon_res =
+        run_daemon_with_cancel(&hub_url, &cfg.token, effective_cwd, cancel.clone()).await;
+    cancel.cancel();
+    let _ = forward_handle.await;
+    daemon_res
 }
 
 async fn handle_call(
