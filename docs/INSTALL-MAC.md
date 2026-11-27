@@ -163,33 +163,13 @@ Mac 和中心不在一个网络里时，两台都装 Tailscale（Mac 装 Tailsca
 
 ## 5. 更新
 
-**Apple 芯片的 Mac：用脚本。** 不用 clone 仓库：
+**应用内自动更新（推荐）：**
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh | bash                    # 现在更新
-curl -fsSL https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh | bash -s -- --install-agent  # 以后自动更新
-```
+由仓库 Actions 配置 Tauri 更新签名密钥后打包的正式版本，内置更新源 `https://github.com/wendadawen/CrossAgents/releases/latest/download/latest.json`。打开桌面端检测到新版本后会在后台下载并校验签名，在界面提示条或「设置」中点击重启即可完成更新（后台运行的 Hub 与 Agent 不会中断）。
 
-它查发布页的最新版，比 `/Applications/CrossAgents.app` 新就下载 arm64 的 zip，核对版本、签名和包里的 crossagents-link，
-退出正在运行的 CrossAgents、替换、去掉隔离标记，原来开着就重新打开。`--check` 只看不装。
-`--install-agent` 装一个 LaunchAgent，登录时和每天 9:00 各查一次；这时 CrossAgents 开着就跳过，不会在你用的时候把它关掉。
-日志在 `~/Library/Logs/CrossAgents-updater.log`，`--uninstall-agent` 卸掉。国内网络先设 `HTTPS_PROXY`，装 LaunchAgent 时会一起记下。
-发版时 Mac 包比 Windows 包晚几分钟（GitHub Actions 在打），这期间脚本会说「还没有 Mac 包」，下次再试。
+**手动更新（或从源码自建）：**
 
-**手动，或者 Intel Mac：**
-
-Mac 版不能自动更新（Squirrel.Mac 不接受 ad-hoc 签名的包），设置里的更新卡片也是这么写的，托盘里没有「检查更新」。中心升级以后，Apple 芯片的 Mac 到发布页下载同版本的 arm64 包；自己打包的，重新打包：
-
-```sh
-cd CrossAgents
-git pull
-npm --prefix apps/gui ci
-npm --prefix apps/gui run electron:build:mac
-```
-
-然后退出 CrossAgents（菜单栏图标 →「退出界面」），用新的 `CrossAgents.app` 替换「应用程序」里的旧版。配对信息不在 app 里，替换后还在；签名变了，钥匙串可能再问一次，选「始终允许」（要实测）。
-
-中心和 Mac 的接口版本对不上时，GUI 会显示说明页，按上面重新打包就好。
+到 [GitHub Releases](https://github.com/wendadawen/CrossAgents/releases) 下载最新版的 `CrossAgents-Tauri-<版本>-arm64.dmg`（或 `.app.tar.gz`），退出正在运行的 CrossAgents 后用新 `CrossAgents.app` 替换「应用程序」中的旧版；若从源码打包，运行 `npm --prefix apps/gui run tauri:bundle` 后替换即可。配对信息保存在本地数据目录中，替换后保留；若首次打开被系统拦截，按第 3 节清理隔离属性或放行。
 
 ## 6. 卸载
 

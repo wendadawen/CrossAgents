@@ -46,7 +46,12 @@ if (updateEndpoint || updatePubkey) {
 }
 if (!windows) {
   npm(["exec", "--", "tauri", "icon", "build/icon.png", "--output", "src-tauri/binaries/icons"]);
-  configs.push("--config", JSON.stringify({ bundle: { icon: ["binaries/icons/icon.icns", "../build/icon.png"] } }));
+  configs.push("--config", JSON.stringify({
+    bundle: {
+      icon: ["binaries/icons/icon.icns", "../build/icon.png"],
+      ...(process.env.APPLE_SIGNING_IDENTITY ? {} : { macOS: { signingIdentity: "-", hardenedRuntime: false } }),
+    },
+  }));
 }
 npm(["exec", "--", "tauri", "build", ...configs,
   "--features", "bundled-hub", "--bundles", windows ? "nsis" : "app,dmg", "--", "--locked"]);

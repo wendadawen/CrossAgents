@@ -2,8 +2,9 @@
 # Apple 芯片 Mac（arm64）与 Windows（x64）桌面客户端（内置本地 Hub），上传到本仓库 GitHub Releases。
 #
 # 默认使用工作流自带的 GITHUB_TOKEN 直接发布到当前仓库（无需额外 PAT）；
-# 若希望覆盖发布仓库或启用 Tauri 应用内自动更新签名，可按需配置 Variables / Secrets：
-#   - vars/secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY + secrets.TAURI_SIGNING_PRIVATE_KEY（可选，自动更新签名）
+# 仓库已配置 TAURI_SIGNING_PRIVATE_KEY + CROSSAGENTS_TAURI_UPDATE_PUBKEY 时，
+# 会自动为双端安装包签名（生成 .sig）并生成 latest.json，开启应用内自动更新。
+#   - secrets.TAURI_SIGNING_PRIVATE_KEY + vars/secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY（自动更新签名）
 #   - secrets.RELEASES_TOKEN（可选，默认使用 github.token）
 
 name: Release
@@ -107,6 +108,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
         run: |
+          unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW" ]; then
             export CROSSAGENTS_TAURI_UPDATE_ENDPOINT="https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json"
             export CROSSAGENTS_TAURI_UPDATE_PUBKEY="$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW"
@@ -116,7 +118,7 @@ jobs:
           npm run tauri:bundle
           ls -la src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
 
-      - name: 检查内置可执行文件（hub 与 crossagents-link）
+      - name: 检查内置可执行文件（hub 与 crossagents-link）及签名
         working-directory: apps/gui/src-tauri/target/release/bundle/macos
         run: |
           test "$(uname -m)" = arm64
@@ -125,6 +127,7 @@ jobs:
             test -x "$bin" || { echo "缺 $bin"; exit 1; }
             "$bin" --version
           done
+          codesign --verify --deep --strict CrossAgents.app
 
       - name: 整理 Mac 产物名
         id: pack
@@ -164,16 +167,6 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
         run: |
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
-
-      - name: 用 mac-update.sh 端到端验证安装
-        run: |
-          latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$RELEASES_REPO/releases/latest")
-          if [ "${latest##*/}" != "$TAG" ]; then echo "最新版是 ${latest##*/}，不是 $TAG，跳过"; exit 0; fi
-          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh --check
-          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh
-          test "$(defaults read /Applications/CrossAgents.app/Contents/Info CFBundleShortVersionString)" = "$VERSION"
-          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh | tee "$RUNNER_TEMP/again.log"
-          grep -q "已是最新" "$RUNNER_TEMP/again.log"
 
   build-win:
     needs: prepare
@@ -217,6 +210,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
         run: |
+          unset TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW" ]; then
             export CROSSAGENTS_TAURI_UPDATE_ENDPOINT="https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json"
             export CROSSAGENTS_TAURI_UPDATE_PUBKEY="$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW"
