@@ -50,29 +50,54 @@ function load(): ThemeChoice {
   }
 }
 
-const dark = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
+const mediaDark = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
+let systemDark = mediaDark();
+let syncSeq = 0;
 
 /** What the choice shows right now. */
-export function resolve(c: ThemeChoice, systemDark: boolean): Applied {
-  const isDark = c.mode === "dark" || (c.mode === "system" && systemDark);
+export function resolve(c: ThemeChoice, isSystemDark: boolean): Applied {
+  const isDark = c.mode === "dark" || (c.mode === "system" && isSystemDark);
   if (isDark) return "dark";
   return c.paper === "plain" || c.paper === "ink" ? "light" : `light-${c.paper}`;
 }
 
-function apply() {
-  const applied = resolve(choice, dark());
+function paint(): Applied {
+  const applied = resolve(choice, systemDark);
   document.documentElement.dataset.theme = applied;
   if (choice.paper === "ink") document.documentElement.dataset.accent = "ink";
   else delete document.documentElement.dataset.accent;
   if (choice.font && choice.font !== "sans") document.documentElement.dataset.font = choice.font;
   else delete document.documentElement.dataset.font;
-  // The window frame follows (desktop shell); read the colours the stylesheet now gives.
+  return applied;
+}
+
+function apply() {
+  const setWindowTheme = getBridge()?.setTheme;
+  if (!setWindowTheme && choice.mode === "system") {
+    systemDark = mediaDark();
+  }
+  const applied = paint();
+  // The window frame follows (desktop shell); pass `dark: null` in "跟随系统" mode so the
+  // native window resets its appearance override instead of trapping `prefers-color-scheme`.
   const css = getComputedStyle(document.documentElement);
-  getBridge()?.setTheme?.({
-    dark: applied === "dark",
+  const seq = ++syncSeq;
+  const result = setWindowTheme?.({
+    dark: choice.mode === "system" ? null : applied === "dark",
     background: css.getPropertyValue("--page").trim(),
     foreground: css.getPropertyValue("--text").trim(),
   });
+  if (result && typeof result.then === "function") {
+    void result
+      .then((actualDark) => {
+        if (seq !== syncSeq || choice.mode !== "system") return;
+        if (actualDark !== systemDark) {
+          systemDark = actualDark;
+          paint();
+          listeners.forEach((l) => l());
+        }
+      })
+      .catch(console.warn);
+  }
 }
 
 /** Applies the saved theme and follows the system's while the choice is "跟随系统". */
@@ -80,9 +105,14 @@ export function startTheme() {
   if (started) return;
   started = true;
   apply();
-  matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
-    if (choice.mode === "system") apply();
-  });
+  if (typeof matchMedia !== "undefined") {
+    matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", (event) => {
+      if (choice.mode !== "system") return;
+      systemDark = event.matches;
+      paint();
+      listeners.forEach((l) => l());
+    });
+  }
   // Another window of the app (or the mock preview's frame) changed it.
   window.addEventListener("storage", (e) => {
     if (e.key !== KEY) return;
@@ -110,4 +140,13 @@ export const useTheme = () =>
       return () => listeners.delete(l);
     },
     () => choice,
+  );
+
+export const useAppliedTheme = (): Applied =>
+  useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => resolve(choice, systemDark),
   );

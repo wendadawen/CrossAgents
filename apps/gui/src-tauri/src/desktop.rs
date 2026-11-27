@@ -31,10 +31,10 @@ pub fn write_clipboard(app: AppHandle, text: String) -> Result<(), String> {
 // and `WebviewWindow` extraction fails with "current webview is not a WebviewWindow".
 
 #[tauri::command]
-pub fn set_theme(window: Window, dark: bool) -> Result<(), String> {
-    window
-        .set_theme(Some(if dark { Theme::Dark } else { Theme::Light }))
-        .map_err(|err| err.to_string())
+pub fn set_theme(window: Window, dark: Option<bool>) -> Result<bool, String> {
+    let target = dark.map(|is_dark| if is_dark { Theme::Dark } else { Theme::Light });
+    window.set_theme(target).map_err(|err| err.to_string())?;
+    Ok(matches!(window.theme(), Ok(Theme::Dark)))
 }
 
 #[derive(Default)]

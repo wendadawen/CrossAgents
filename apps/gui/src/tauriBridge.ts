@@ -185,7 +185,7 @@ export function installTauriBridge() {
     pickFolder: () => invoke<string | null>("pick_folder", {}),
     openPath: (scope, path) => invoke<{ copy: boolean }>("open_path", { scope, path }),
     writeClipboard: (text) => invoke<void>("write_clipboard", { text }),
-    setTheme: ({ dark }) => { void invoke("set_theme", { dark }).catch(console.warn); },
+    setTheme: ({ dark }) => invoke<boolean>("set_theme", { dark }),
     command: (action) => { void invoke("window_command", { action }).catch(console.warn); },
     notify: (notice) => { void invoke("notify", { notice }).catch(console.warn); },
     onNoticeOpen(listener) {

@@ -19,7 +19,7 @@ import { useUpdateState } from "../lib/updates";
 import { groupModels, onlyModels, prettyModel, switchModels, vendorLabel } from "../lib/models";
 import { cursorFamilies, usesVariantReasoning } from "../lib/reasoning";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
-import { FONTS, MODES, PAPERS, resolve, setTheme, useTheme } from "../lib/theme";
+import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
 import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
@@ -81,7 +81,7 @@ export function SettingsView({ page }: { page?: string }) {
 
 function AppearancePage() {
   const theme = useTheme();
-  const dark = resolve(theme, matchMedia("(prefers-color-scheme: dark)").matches) === "dark";
+  const dark = useAppliedTheme() === "dark";
   return (
     <section className="settings-section">
       <ChatProfileSettings />

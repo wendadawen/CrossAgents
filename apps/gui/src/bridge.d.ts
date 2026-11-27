@@ -224,8 +224,8 @@ export interface CrossAgentsBridge {
    * `files/resolve` that the path is inside the workspace; rejects with the reason when not.
    */
   openPath?(scope: string, path: string): Promise<{ copy: boolean }>;
-  /** The page's theme changed: the window frame follows it. */
-  setTheme?(theme: { dark: boolean; background: string; foreground: string }): void;
+  /** The page's theme changed: the window frame follows it (`dark: null` restores OS system theme and returns whether OS is dark). */
+  setTheme?(theme: { dark: boolean | null; background: string; foreground: string }): Promise<boolean> | void;
   /**
    * A system notice (a toast). The main process drops it while the window is in front: with
    * the window focused the page already shows what happened.
