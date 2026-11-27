@@ -37,20 +37,32 @@ jobs:
           notify_issue() {
             local title="$1"
             local body_file="$2"
-            local existing
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                printf '## %s\n\n' "$title"
+                cat "$body_file"
+                printf '\n'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            local issues_json existing
+            if ! issues_json=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title 2>&1); then
+              echo "::warning::无法访问 GitHub Issues（${issues_json}），详情已写入本次运行的 Step Summary"
+              return 0
+            fi
             existing=$(
-              ISSUE_TITLE="$title" gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title | \
-                node -e '
-                  const fs = require("node:fs");
-                  const items = JSON.parse(fs.readFileSync(0, "utf8"));
-                  const hit = items.find((item) => item.title === process.env.ISSUE_TITLE);
-                  if (hit) process.stdout.write(String(hit.number));
-                '
+              ISSUE_TITLE="$title" node -e '
+                const fs = require("node:fs");
+                const items = JSON.parse(fs.readFileSync(0, "utf8"));
+                const hit = items.find((item) => item.title === process.env.ISSUE_TITLE);
+                if (hit) process.stdout.write(String(hit.number));
+              ' <<< "$issues_json"
             )
             if [ -n "$existing" ]; then
-              gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
+              gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file" \
+                || echo "::warning::更新 Issue #${existing} 失败，详情已写入 Step Summary"
             else
-              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file" \
+                || echo "::warning::创建 Issue 失败，详情已写入 Step Summary"
             fi
           }
 
