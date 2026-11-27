@@ -27,3 +27,10 @@ docs = "https://cursor.com/docs/cli/installation"
 id = "native"
 os = ["windows"]
 run = ["powershell", "-NoProfile", "-Command", "irm 'https://cursor.com/install?win32=true' | iex"]
+upgrade = ["agent", "update"]
+
+[[install.methods]]
+id = "native"
+os = ["macos", "linux"]
+run = ["bash", "-c", "curl -fsSL https://cursor.com/install | bash"]
+upgrade = ["agent", "update"]
