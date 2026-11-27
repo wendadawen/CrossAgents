@@ -141,7 +141,7 @@ fn shipped_executable() -> Result<PathBuf, String> {
 fn start(replace: Option<Running>) -> Result<(), String> {
     let home = hub_home()?;
     let shipped = shipped_executable()?;
-    let result = (|| -> std::io::Result<_> {
+    let (version, result) = (|| -> std::io::Result<_> {
         let version = match version_of(&shipped)? {
             Some(version) => version,
             None => return Err(std::io::Error::other("invalid bundled Hub version")),
@@ -158,16 +158,44 @@ fn start(replace: Option<Running>) -> Result<(), String> {
                 ));
             }
         }
-        run(&exe, &["hub", "start"], Some(&home))
+        let output = run(&exe, &["hub", "start"], Some(&home))?;
+        Ok((version, output))
     })()
     .map_err(|err| format!("无法启动随附的 Hub：{err}"))?;
     if result.status.success() {
+        prune_old_versions(&home.join("bin"), &version);
+        prune_old_versions(&home.join("shims"), &version);
         Ok(())
     } else {
         Err(format!(
             "无法启动随附的 Hub：{}",
             String::from_utf8_lossy(&result.stderr).trim()
         ))
+    }
+}
+
+/// Best-effort cleanup of older `<home>/bin/<ver>` and `<home>/shims/<ver>` directories after
+/// the current Hub version is up. Both must be removed together because `shims/<ver>` holds
+/// hard links to `bin/<ver>/crossagents`. Only directories named as a valid semver different from
+/// `keep` are removed; failures (for example a file held open on Windows) are ignored.
+fn prune_old_versions(parent: &Path, keep: &str) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name != keep && Version::parse(name).is_ok() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -224,4 +252,28 @@ fn run(exe: &Path, args: &[&str], home: Option<&Path>) -> std::io::Result<std::p
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
     command.output()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_old_versions_removes_only_other_semver_dirs() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        for dir in ["0.3.15", "0.3.16", "0.3.18", "custom"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+            fs::write(base.join(dir).join("marker"), b"x").unwrap();
+        }
+        fs::write(base.join("0.3.14"), b"file").unwrap();
+
+        prune_old_versions(base, "0.3.18");
+
+        assert!(!base.join("0.3.15").exists());
+        assert!(!base.join("0.3.16").exists());
+        assert!(base.join("0.3.18").is_dir());
+        assert!(base.join("custom").is_dir());
+        assert!(base.join("0.3.14").is_file());
+    }
 }

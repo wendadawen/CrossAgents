@@ -3,7 +3,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { api, errorText } from "../api";
 import { avatarFromFile, useAvatarGallery, useAvatarImage } from "../avatarImages";
-import { ErrorBox, Icon } from "../components";
+import { ErrorBox, Icon, SettingLabel } from "../components";
 
 const UPLOAD_BATCH = 50;
 
@@ -61,10 +61,7 @@ export function AvatarGallery() {
   return (
     <div className="setting-card">
       <div className="setting-line">
-        <div>
-          <div className="setting-label">头像图库</div>
-          <div className="setting-hint">没有自己头像的会话会从这里分到一张，优先用得最少的，分到后不再变。emoji 或文字头像不受影响。</div>
-        </div>
+        <SettingLabel label="头像图库" hint="没有自己头像的会话会从这里分到一张，优先用得最少的，分到后不再变。emoji 或文字头像不受影响。" />
         <button type="button" disabled={busy} onClick={() => input.current?.click()}>
           <Icon name="plus" size={14} />
           {busy ? "上传中…" : "上传图片"}

@@ -1481,6 +1481,36 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 }
 .setting-label { font-weight: 500; }
 .setting-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.setting-label-tip { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: default; outline: none; }
+.setting-label-tip-icon { display: inline-flex; color: var(--muted); opacity: 0.5; flex-shrink: 0; transition: opacity 0.12s ease; }
+.setting-label-tip:hover .setting-label-tip-icon,
+.setting-label-tip:focus-visible .setting-label-tip-icon { opacity: 0.9; }
+.setting-label-tip-bubble {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: max-content;
+  max-width: min(320px, 70vw);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: normal;
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.setting-label-tip:hover .setting-label-tip-bubble,
+.setting-label-tip:focus-visible .setting-label-tip-bubble {
+  opacity: 1;
+  transform: translateY(0);
+}
 /* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
 .device-row .setting-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .device-times { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

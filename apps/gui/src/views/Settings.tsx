@@ -10,7 +10,7 @@ import { api, errorText } from "../api";
 import { navigate } from "../App";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
-import { ErrorBox, FamilyMark, Icon, VendorMark, type IconName } from "../components";
+import { ErrorBox, FamilyMark, Icon, SettingLabel, VendorMark, type IconName } from "../components";
 import { useConnectionStatus, usePlugins } from "../hub";
 import { useFeatureSupport } from "../lib/features";
 import { buildTag } from "../lib/build";
@@ -87,10 +87,7 @@ function AppearancePage() {
       <ChatProfileSettings />
       <div className="setting-card">
         <div className="setting-line">
-          <div>
-            <div className="setting-label">主题</div>
-            <div className="setting-hint">跟随系统时，系统切到深色这里也跟着切。</div>
-          </div>
+          <SettingLabel label="主题" hint="跟随系统时，系统切到深色这里也跟着切。" />
           <div className="segmented" role="radiogroup" aria-label="主题">
             {MODES.map((m) => (
               <button key={m.key} role="radio" aria-checked={theme.mode === m.key} className={theme.mode === m.key ? "active" : ""} onClick={() => setTheme({ mode: m.key })}>
@@ -100,10 +97,10 @@ function AppearancePage() {
           </div>
         </div>
         <div className="setting-line">
-          <div>
-            <div className="setting-label">浅色底色</div>
-            <div className="setting-hint">{dark ? (theme.paper === "ink" ? "现在是深色；墨色的主操作在深色下也生效。" : "现在是深色；切回浅色时用这一套。") : "页面的底色，卡片和输入区浮在上面。"}</div>
-          </div>
+          <SettingLabel
+            label="浅色底色"
+            hint={dark ? (theme.paper === "ink" ? "现在是深色；墨色的主操作在深色下也生效。" : "现在是深色；切回浅色时用这一套。") : "页面的底色，卡片和输入区浮在上面。"}
+          />
           <div className="papers" role="radiogroup" aria-label="浅色底色">
             {PAPERS.map((p) => (
               <button key={p.key} role="radio" aria-checked={theme.paper === p.key} className={`paper ${theme.paper === p.key ? "on" : ""}`} onClick={() => setTheme({ paper: p.key })} title={p.hint}>
@@ -116,10 +113,10 @@ function AppearancePage() {
           </div>
         </div>
         <div className="setting-line">
-          <div>
-            <div className="setting-label">字体风格</div>
-            <div className="setting-hint">「柔和」优先苹方 / MiSans / 思源黑体并开启平滑抗锯齿；「衬线 · Claude」正文用 Source Serif + 思源宋体；代码保持等宽。</div>
-          </div>
+          <SettingLabel
+            label="字体风格"
+            hint="「柔和」优先苹方 / MiSans / 思源黑体并开启平滑抗锯齿；「衬线 · Claude」正文用 Source Serif + 思源宋体；代码保持等宽。"
+          />
           <div className="segmented" role="radiogroup" aria-label="对话字体">
             {FONTS.map((f) => (
               <button key={f.key} role="radio" aria-checked={theme.font === f.key} className={theme.font === f.key ? "active" : ""} onClick={() => setTheme({ font: f.key })}>
@@ -168,10 +165,7 @@ function PreferencesTransfer() {
   return (
     <div className="setting-card">
       <div className="setting-line">
-        <div>
-          <div className="setting-label">迁移个性化设置</div>
-          <div className="setting-hint">在旧客户端导出，再到新客户端导入。导入会覆盖本机的主题、聊天资料和布局。</div>
-        </div>
+        <SettingLabel label="迁移个性化设置" hint="在旧客户端导出，再到新客户端导入。导入会覆盖本机的主题、聊天资料和布局。" />
         <div className="row">
           <button type="button" onClick={download}>导出设置</button>
           <button type="button" onClick={() => picker.current?.click()}>导入设置</button>
@@ -217,10 +211,7 @@ function ChatProfileSettings() {
       <div className="setting-line">
         <div className="chat-profile-identity">
           <ChatAvatar image={profile.avatar} size={44} />
-          <div>
-            <div className="setting-label">我的聊天资料</div>
-            <div className="setting-hint">昵称和头像会自动同步到已连接的中心和其他设备。</div>
-          </div>
+          <SettingLabel label="我的聊天资料" hint="昵称和头像会自动同步到已连接的中心和其他设备。" />
         </div>
         <div className="row chat-profile-actions">
           <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "正在读取…" : "选择头像"}</button>

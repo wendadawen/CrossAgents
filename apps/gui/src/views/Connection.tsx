@@ -8,19 +8,16 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
-import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteTarget } from "../bridge";
+import type { ConnectionState, CrossAgentsBridge, PairStep } from "../bridge";
 import { ApiError, api, errorText } from "../api";
 import { CopyButton, ErrorBox, Field } from "../components";
-import { PAIR_STEPS, connectionWords, pairFailure, stepIndex, stepWords, targetWords, type PairFailure } from "../lib/connection";
+import { connectionWords, targetWords } from "../lib/connection";
 import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, pathWords, previewCode, type CodeFailure } from "../lib/link";
 import { useConnectionState } from "../lib/useConnection";
 import { useFeatureSupport } from "../lib/features";
 import { useArmed } from "../parts";
 import { when } from "../lib/time";
-import type { TailscaleStatus } from "../bridge";
-import { OsIcon } from "../osIcon";
 import { PairingQr } from "../PairingQr";
-import { peerAddress, sortPeers, tailscaleNote } from "../lib/tailscale";
 
 type Bridge = NonNullable<CrossAgentsBridge["connection"]>;
 
@@ -75,12 +72,12 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
         </div>
         <div className="guide-goals" role="tablist" aria-label="要做什么">
           <button type="button" role="tab" aria-selected={goal === "join"} className={goal === "join" ? "active" : ""} data-action="goal-join" onClick={() => setGoal("join")}>
-            <span className="guide-goal-title">连到别的电脑上的中心</span>
-            <span className="guide-goal-hint">连上中心，并自动接入本机的 codex / claude 等 agent</span>
+            <span className="guide-goal-title">连接主机</span>
+            <span className="guide-goal-hint">连到另一台电脑上的主机，并自动接入本机的 codex / claude 等 agent</span>
           </button>
           <button type="button" role="tab" aria-selected={goal === "host"} className={goal === "host" ? "active" : ""} data-action="goal-host" onClick={() => setGoal("host")}>
-            <span className="guide-goal-title">让别的电脑连进来</span>
-            <span className="guide-goal-hint">这台就是中心：生成配对码给另一台</span>
+            <span className="guide-goal-title">共享本机</span>
+            <span className="guide-goal-hint">将本机作为主机，生成配对码给其他设备</span>
           </button>
         </div>
       </section>
@@ -278,33 +275,16 @@ function CurrentSection({ state }: { state: ConnectionState }) {
 // Joining a centre.
 
 function JoinSection({ bridge, state }: { bridge: Bridge; state: ConnectionState }) {
-  const [method, setMethod] = useState<"code" | "ssh">(state.remote?.via === "ssh" ? "ssh" : "code");
-  const [host, setHost] = useState("");
   return (
-    <>
-      <section className="settings-section" data-section="join">
-        <div className="settings-head">
-          <h2>{state.remote ? "配对另一台中心" : "连到中心"}</h2>
-          <div className="segmented small" role="tablist" aria-label="怎么连">
-            <button type="button" role="tab" aria-selected={method === "code"} className={method === "code" ? "active" : ""} data-action="method-code" onClick={() => setMethod("code")}>
-              配对码（推荐）
-            </button>
-            <button type="button" role="tab" aria-selected={method === "ssh"} className={method === "ssh" ? "active" : ""} data-action="method-ssh" onClick={() => setMethod("ssh")}>
-              SSH
-            </button>
-          </div>
-        </div>
-        {method === "code" ? (
-          <CodePairForm bridge={bridge} state={state} />
-        ) : (
-          <SshPairForm bridge={bridge} state={state} host={host} setHost={setHost} />
-        )}
-        <div className="notice">
-          配对拿到的是 <strong>write（读写）</strong> 设备：write 能让 agent 在中心上执行命令（agent 默认自动执行），所以只配对你自己的机器。开终端、批准扩展、改 agent 权限要 <strong>admin（管理）</strong> 级别，write 设备在这些入口会被 hub 拒绝。
-        </div>
-      </section>
-      {method === "ssh" && <TailscaleSection onUse={setHost} disabled={false} />}
-    </>
+    <section className="settings-section" data-section="join">
+      <div className="settings-head">
+        <h2>{state.remote ? "配对另一台主机" : "连接主机"}</h2>
+      </div>
+      <CodePairForm bridge={bridge} state={state} />
+      <div className="notice">
+        配对拿到的是 <strong>write（读写）</strong> 设备：write 能让 agent 在中心上执行命令（agent 默认自动执行），所以只配对你自己的机器。开终端、批准扩展、改 agent 权限要 <strong>admin（管理）</strong> 级别，write 设备在这些入口会被 hub 拒绝。
+      </div>
+    </section>
   );
 }
 
@@ -352,9 +332,9 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
       <form className="form conn-form" onSubmit={pair}>
         <ol className="guide-steps">
           <li>
-            <div className="guide-step-title">在中心那台电脑上生成配对码</div>
+            <div className="guide-step-title">在主机那台电脑上生成配对码</div>
             <div className="setting-hint">
-              打开中心上的 CrossAgents → 设置 →「连接」→「让别的电脑连进来」，开启内置打洞后点「生成配对码」，再点「复制」。没有界面的中心，在终端运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
+              打开主机电脑上的 CrossAgents → 设置 →「连接」→「共享本机」，开启内置打洞后点「生成配对码」，再点「复制」。没有界面的主机，在终端运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
             </div>
           </li>
           <li>
@@ -416,120 +396,11 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
           {busy ? (
             <span className="setting-hint">打洞第一次连上可能要十几秒；打不通时会经中继。</span>
           ) : (
-            <span className="setting-hint">不用 SSH、不用开端口、不用装 Tailscale；配对码只能用一次。</span>
+            <span className="setting-hint">无需开端口、无需额外配置；配对码只能用一次。</span>
           )}
         </div>
       </form>
     </div>
-  );
-}
-
-function SshPairForm({ bridge, state, host, setHost }: { bridge: Bridge; state: ConnectionState; host: string; setHost: (host: string) => void }) {
-  const [user, setUser] = useState("");
-  const [port, setPort] = useState("");
-  const [name, setName] = useState(state.defaultDeviceName);
-  const [command, setCommand] = useState("");
-  const [advanced, setAdvanced] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState<PairStep>();
-  const [failure, setFailure] = useState<{ error: string; next: PairFailure }>();
-
-  // The device name the main process suggests can arrive with the first state.
-  useEffect(() => {
-    setName((current) => current || state.defaultDeviceName);
-  }, [state.defaultDeviceName]);
-
-  const target: RemoteTarget = {
-    host: host.trim(),
-    ...(user.trim() ? { user: user.trim() } : {}),
-    ...(port.trim() ? { sshPort: Number(port) } : {}),
-    ...(command.trim() ? { command: command.trim() } : {}),
-  };
-
-  async function pair(e: FormEvent) {
-    e.preventDefault();
-    if (!target.host || busy) return;
-    setBusy(true);
-    setFailure(undefined);
-    setStep(undefined);
-    const off = bridge.onPairStep(setStep);
-    try {
-      // On success the main process switches mode and reloads this window, so there is no
-      // state to keep here; a failure comes back as ssh's own words.
-      await bridge.pair(target, name.trim() || state.defaultDeviceName);
-    } catch (err) {
-      const error = errorText(err);
-      setFailure({ error, next: pairFailure(error, target) });
-    } finally {
-      off();
-      setStep(undefined);
-      setBusy(false);
-    }
-  }
-
-  const index = stepIndex(step);
-  return (
-    <>
-      <p className="settings-lead">
-        用 SSH 登录中心的这台电脑，在它上面签发一台本机设备，再把中心的回环端口转到本机。认证交给 ~/.ssh/config 与 ssh-agent，不在这里输口令。中心要先开好 OpenSSH Server（docs/MULTI-NODE.md §14）。
-      </p>
-      <div className="setting-card">
-        <form className="form conn-form" onSubmit={pair}>
-          <div className="conn-row">
-            <Field label="主机（必填）">
-              <input data-field="host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="centre.example 或 192.0.2.10" required disabled={busy} autoComplete="off" />
-            </Field>
-            <Field label="用户名">
-              <input data-field="user" value={user} onChange={(e) => setUser(e.target.value)} placeholder="不填就用 ssh 的默认用户" disabled={busy} autoComplete="off" />
-            </Field>
-            <Field label="SSH 端口">
-              <input data-field="port" value={port} onChange={(e) => setPort(e.target.value.replace(/[^0-9]/g, ""))} placeholder="22" inputMode="numeric" disabled={busy} />
-            </Field>
-          </div>
-          <div className="conn-row">
-            <Field label="设备名（在中心的「设备」页里认它）">
-              <input data-field="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} disabled={busy} />
-            </Field>
-          </div>
-          <label className="field-check">
-            <input type="checkbox" checked={advanced} onChange={(e) => setAdvanced(e.target.checked)} disabled={busy} />
-            高级
-          </label>
-          {advanced && (
-            <Field label="中心上的 crossagents 命令">
-              <input data-field="command" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="留空就用 PATH 里的 crossagents" disabled={busy} autoComplete="off" />
-            </Field>
-          )}
-          {busy && (
-            <div className="conn-steps" role="status">
-              <div>{stepWords(step) || "正在开始…"}</div>
-              <ol>
-                {PAIR_STEPS.map((s, i) => (
-                  <li key={s.key} className={i < index ? "done" : i === index ? "now" : ""}>
-                    {s.label}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {failure && (
-            <>
-              <ErrorBox error={failure.error} />
-              <div className="notice">
-                <strong>{failure.next.title}</strong>
-                <div className="setting-hint">{failure.next.next}</div>
-              </div>
-            </>
-          )}
-          <div className="row">
-            <button className="primary" type="submit" data-action="pair" disabled={busy || !host.trim()}>
-              {busy ? "配对中…" : "配对并连接"}
-            </button>
-            {busy && <span className="setting-hint">配对时要登录中心几次，可能要十几秒。</span>}
-          </div>
-        </form>
-      </div>
-    </>
   );
 }
 
@@ -542,10 +413,10 @@ function HostSection({ state }: { state: ConnectionState }) {
     return (
       <section className="settings-section" data-section="host">
         <div className="settings-head">
-          <h2>让别的电脑连进来</h2>
+          <h2>共享本机</h2>
         </div>
         <div className="notice">
-          这个窗口现在连的是远程中心 {state.remote ? targetWords(state.remote.target) : ""}。要让别的电脑也连进那台中心，在中心那台电脑上打开这一页；没有界面的中心，在它的终端里运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
+          这个窗口现在连的是远程主机 {state.remote ? targetWords(state.remote.target) : ""}。要让别的电脑也连进那台主机，在主机那台电脑上打开这一页；没有界面的主机，在它的终端里运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
         </div>
       </section>
     );
@@ -554,9 +425,9 @@ function HostSection({ state }: { state: ConnectionState }) {
     return (
       <section className="settings-section" data-section="host">
         <div className="settings-head">
-          <h2>让别的电脑连进来</h2>
+          <h2>共享本机</h2>
         </div>
-        <div className="notice">这个安装包不带 hub，这台电脑不能当中心。在跑 hub 的那台电脑上打开这一页生成配对码，再回到这里选「连到别的电脑上的中心」。</div>
+        <div className="notice">这个安装包不带 hub，这台电脑不能作为主机。在跑 hub 的那台电脑上打开这一页生成配对码，再回到这里选「连接主机」。</div>
       </section>
     );
   }
@@ -564,9 +435,9 @@ function HostSection({ state }: { state: ConnectionState }) {
     return (
       <section className="settings-section" data-section="host">
         <div className="settings-head">
-          <h2>让别的电脑连进来</h2>
+          <h2>共享本机</h2>
         </div>
-        <div className="notice">这台的 hub 版本没有内置打洞。更新 CrossAgents 后再来；在那之前可以用 SSH 方式让别的电脑连进来（docs/MULTI-NODE.md §14）。</div>
+        <div className="notice">这台的 hub 版本没有内置打洞，请更新 CrossAgents 后再来。</div>
       </section>
     );
   }
@@ -656,9 +527,9 @@ function HostGuide() {
   return (
     <section className="settings-section" data-section="host">
       <div className="settings-head">
-        <h2>让别的电脑连进来</h2>
+        <h2>共享本机</h2>
       </div>
-      <p className="settings-lead">不开端口、不用 SSH：开启内置打洞，生成一次性配对码，在另一台电脑上粘贴即可。</p>
+      <p className="settings-lead">无需开端口：开启内置打洞，生成一次性配对码，在另一台电脑上粘贴即可。</p>
       <ErrorBox error={error} />
       <div className="setting-card">
         <ol className="guide-steps host-steps">
@@ -788,7 +659,7 @@ function HostGuide() {
                     <strong>手机端（iPhone 免签 PWA / iOS App）</strong>：在 iPhone Safari 打开你的 CrossAgents 移动版 PWA 并「添加到主屏幕」，或在 iOS App 中点「扫码配对」扫描左侧二维码。
                   </div>
                   <div className="setting-hint">
-                    <strong>电脑端</strong>：设置 →「连接」→「连到别的电脑上的中心」→「配对码」，粘贴后点「连接」。只发给你自己的设备。
+                    <strong>电脑端</strong>：设置 →「连接」→「连接主机」，粘贴配对码后点「连接」。只发给你自己的设备。
                   </div>
                 </div>
               </div>
@@ -799,79 +670,6 @@ function HostGuide() {
         </ol>
       </div>
       <div className="notice">连进来的电脑会出现在「设备」页，在那里可以随时切换权限级别（如把已连的 Mac 升为「管理」）或吊销。点「关闭」后谁都连不进来，没用掉的配对码也作废。</div>
-    </section>
-  );
-}
-
-const TS_TITLES = { missing: "没装 Tailscale", "needs-login": "Tailscale 需要登录", stopped: "Tailscale 没在运行", running: "" } as const;
-
-/** The machines on this person's Tailscale network, and a way to fill one in as the host. */
-function TailscaleSection({ onUse, disabled }: { onUse: (address: string) => void; disabled: boolean }) {
-  const bridge = window.crossagents?.tailscale;
-  const [status, setStatus] = useState<TailscaleStatus>();
-  const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(false);
-  const refresh = () => {
-    if (!bridge) return;
-    setLoading(true);
-    setError(undefined);
-    bridge
-      .status()
-      .then(setStatus, (e) => setError(errorText(e)))
-      .finally(() => setLoading(false));
-  };
-  useEffect(refresh, [bridge]);
-  if (!bridge) return null;
-  const note = status ? tailscaleNote(status) : undefined;
-  return (
-    <section className="settings-section" data-section="tailscale">
-      <div className="settings-head">
-        <h2>Tailscale</h2>
-        <button type="button" className="ghost small" data-action="tailscale-refresh" disabled={loading} onClick={refresh}>
-          {loading ? "读取中…" : "刷新"}
-        </button>
-      </div>
-      <p className="settings-lead">同一个 Tailscale 账号下的机器可以直接互相访问：选一台，把它的地址填进上面的主机栏。</p>
-      <ErrorBox error={error} />
-      <div className="setting-card">
-        {!status ? (
-          <div className="setting-line">
-            <div className="setting-hint">{error ? "读不到 Tailscale 状态。" : "正在读取 Tailscale…"}</div>
-          </div>
-        ) : note ? (
-          <div className="setting-line">
-            <div>
-              <div className="setting-label">{TS_TITLES[status.state]}</div>
-              <div className="setting-hint">{note}</div>
-            </div>
-          </div>
-        ) : !status.peers.length ? (
-          <div className="setting-line">
-            <div className="setting-hint">这个账号下没有别的机器。在另一台机器上装 Tailscale 并登录同一个账号。</div>
-          </div>
-        ) : (
-          sortPeers(status.peers).map((peer) => {
-            const address = peerAddress(peer);
-            const away = peer.online ? "" : peer.lastSeen ? `离线 · ${when(peer.lastSeen)}` : "离线";
-            return (
-              <div key={peer.dnsName ?? peer.hostName} className="setting-line ts-peer" style={peer.online ? undefined : { opacity: 0.75 }}>
-                <div className="device-name">
-                  <div className="setting-label os-line">
-                    <OsIcon os={peer.os} size={15} />
-                    {peer.hostName}
-                    <span className={`dot ${peer.online ? "ok" : ""}`} title={peer.online ? "在线" : away} />
-                    {away && <span className="setting-hint">{away}</span>}
-                  </div>
-                  <div className="setting-hint mono ts-addr">{[peer.dnsName, peer.ips.find((ip) => ip.startsWith("100."))].filter(Boolean).join(" · ") || "没有地址"}</div>
-                </div>
-                <button type="button" data-action="use-address" disabled={disabled || !address} title={address ? `主机栏填 ${address}` : "这台机器没有可用的地址"} onClick={() => address && onUse(address)}>
-                  用这个地址
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
     </section>
   );
 }

@@ -139,14 +139,14 @@ export function Titlebar({ title }: { title?: string }) {
       onDoubleClick={onBarDoubleClick}
     >
       <div className="titlebar-nav">
+        <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} onMouseEnter={hoverSidebar} onMouseLeave={unhoverSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
+          <Icon name="sidebar" size={16} />
+        </button>
         <button className="tb-btn" onClick={() => history.back()} disabled={!back} title="后退（Alt+←）" aria-label="后退">
           <Icon name="back" size={16} />
         </button>
         <button className="tb-btn" onClick={() => history.forward()} disabled={!forward} title="前进（Alt+→）" aria-label="前进">
           <Icon name="forward" size={16} />
-        </button>
-        <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} onMouseEnter={hoverSidebar} onMouseLeave={unhoverSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
-          <Icon name="sidebar" size={16} />
         </button>
       </div>
       <MenuBar />

@@ -222,6 +222,22 @@ export function installTauriBridge() {
     },
   };
   window.crossagents = bridge;
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const link = target.closest<HTMLAnchorElement>("a[href][target='_blank']");
+    if (!link) return;
+    let url: URL;
+    try {
+      url = new URL(link.href, location.href);
+    } catch {
+      return;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+    event.preventDefault();
+    void invoke("browser_open_external", { url: url.href }).catch(console.warn);
+  });
   void getUpdate().then((state) => {
     if (state.state !== "manual") {
       setTimeout(() => void checkUpdate().catch(console.warn), 20_000);

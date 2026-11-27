@@ -162,6 +162,21 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
+/** Setting row label whose explanatory hint appears on hover/focus instead of occupying permanent vertical space. */
+export function SettingLabel({ label, hint }: { label: string; hint: string }) {
+  return (
+    <div className="setting-label setting-label-tip" tabIndex={0}>
+      <span>{label}</span>
+      <span className="setting-label-tip-icon" aria-hidden="true">
+        <Icon name="info" size={13} />
+      </span>
+      <span className="setting-label-tip-bubble" role="tooltip">
+        {hint}
+      </span>
+    </div>
+  );
+}
+
 export function List({ items, empty = "—" }: { items: string[]; empty?: string }) {
   if (!items.length) return <span className="muted">{empty}</span>;
   return (

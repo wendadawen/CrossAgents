@@ -54,7 +54,45 @@ pub fn ensure(paths: &Paths) -> Result<PathBuf> {
     for name in NAMES {
         place(&exe, &file(&dir, name))?;
     }
+    prune_old(&paths.home.join("shims"), env!("CARGO_PKG_VERSION"));
     Ok(dir)
+}
+
+/// Best-effort removal of older `<home>/shims/<version>` directories once the current version's
+/// shims are in place, so old hard links do not hold deleted `bin/<version>` inodes on disk after
+/// upgrades.
+fn prune_old(root: &Path, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name != keep && is_version_dir(name) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn is_version_dir(name: &str) -> bool {
+    let core = name.split(['-', '+']).next().unwrap_or_default();
+    let mut parts = core.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    [major, minor, patch]
+        .into_iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// `target` as `exe` itself: a hard link when the file system gives one, a copy otherwise.
@@ -290,5 +328,26 @@ mod tests {
         place(&exe, &target).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"the new executable");
         assert!(same_file(&exe, &target));
+    }
+
+    #[test]
+    fn ensure_prunes_old_version_dirs_and_keeps_current_and_non_versions() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temp.path());
+        let shims_root = temp.path().join("shims");
+        let old = shims_root.join("0.0.1");
+        let other = shims_root.join("notes");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(old.join("cargo"), b"stale").unwrap();
+        std::fs::write(other.join("keep.txt"), b"ok").unwrap();
+        std::fs::write(shims_root.join("0.0.2"), b"file").unwrap();
+
+        let dir = ensure(&paths).unwrap();
+
+        assert!(dir.is_dir());
+        assert!(!old.exists(), "old shim version dir should be pruned");
+        assert!(other.is_dir(), "non-version dir should stay untouched");
+        assert!(shims_root.join("0.0.2").is_file(), "plain files should stay untouched");
     }
 }
