@@ -1,3 +1,4 @@
+import { isTauriAndroid } from "./nativeBridge";
 import type { HubTransport } from "./transport";
 
 export function isIOS(): boolean {
@@ -17,6 +18,12 @@ export type PushSupportState =
 
 export function getPushSupport(): PushSupportState {
   if (typeof window === "undefined") return { supported: false, reason: "不支持浏览器环境" };
+  if (isTauriAndroid()) {
+    return {
+      supported: false,
+      reason: "Android 原生版暂不支持 Web Push，保持应用连接即可实时接收消息与待办。",
+    };
+  }
   if (isIOS() && !isStandalonePwa()) {
     return {
       supported: false,
@@ -56,7 +63,7 @@ export const PWA_BUILD_LABEL = "v13";
 let swReloadWired = false;
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (!("serviceWorker" in navigator)) return null;
+  if (isTauriAndroid() || !("serviceWorker" in navigator)) return null;
   try {
     const hadController = Boolean(navigator.serviceWorker.controller);
     if (!swReloadWired) {

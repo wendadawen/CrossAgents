@@ -2,12 +2,12 @@
 // 同步校验并自增 CrossAgents 全仓库版本号：
 // - Cargo.toml ([workspace.package].version)
 // - Cargo.lock (全部本地 workspace crossagents-* crate)
-// - apps/gui/package.json (.version)
-// - apps/gui/package-lock.json (.version 与 packages[""].version)
+// - apps/gui/package.json 与 apps/gui/package-lock.json
+// - apps/mobile-web/package.json 与 apps/mobile-web/package-lock.json
 //
 // 用法：
-//   node scripts/bump-version.mjs --check          # 仅校验四个文件版本号是否一致
-//   node scripts/bump-version.mjs [--stage]        # 补丁位 +1（如 0.3.17 -> 0.3.18）
+//   node scripts/bump-version.mjs --check          # 仅校验六个文件版本号是否一致
+//   node scripts/bump-version.mjs [--stage]        # 补丁位 +1（如 0.3.19 -> 0.3.20）
 //   node scripts/bump-version.mjs 0.4.0 [--stage]  # 指定目标版本号
 
 import { execFileSync } from "node:child_process";
@@ -15,17 +15,29 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const CARGO_TOML_PATH = new URL("../Cargo.toml", import.meta.url);
+const CARGO_LOCK_PATH = new URL("../Cargo.lock", import.meta.url);
+
+const NODE_PACKAGES = [
+  {
+    pkgRel: "apps/gui/package.json",
+    lockRel: "apps/gui/package-lock.json",
+    pkgUrl: new URL("../apps/gui/package.json", import.meta.url),
+    lockUrl: new URL("../apps/gui/package-lock.json", import.meta.url),
+  },
+  {
+    pkgRel: "apps/mobile-web/package.json",
+    lockRel: "apps/mobile-web/package-lock.json",
+    pkgUrl: new URL("../apps/mobile-web/package.json", import.meta.url),
+    lockUrl: new URL("../apps/mobile-web/package-lock.json", import.meta.url),
+  },
+];
+
 const VERSION_FILES = [
   "Cargo.toml",
   "Cargo.lock",
-  "apps/gui/package.json",
-  "apps/gui/package-lock.json",
+  ...NODE_PACKAGES.flatMap((entry) => [entry.pkgRel, entry.lockRel]),
 ];
-
-const CARGO_TOML_PATH = new URL("../Cargo.toml", import.meta.url);
-const CARGO_LOCK_PATH = new URL("../Cargo.lock", import.meta.url);
-const GUI_PKG_PATH = new URL("../apps/gui/package.json", import.meta.url);
-const GUI_LOCK_PATH = new URL("../apps/gui/package-lock.json", import.meta.url);
 
 const args = process.argv.slice(2);
 const checkOnly = args.includes("--check");
@@ -60,13 +72,8 @@ function readWorkspaceLockVersions(cargoLock) {
 function inspectAll() {
   const cargoToml = readFileSync(CARGO_TOML_PATH, "utf8");
   const cargoLock = readFileSync(CARGO_LOCK_PATH, "utf8");
-  const guiPkgText = readFileSync(GUI_PKG_PATH, "utf8");
-  const guiLockText = readFileSync(GUI_LOCK_PATH, "utf8");
-
   const cargoVersion = readCargoVersion(cargoToml);
   const lockCrates = readWorkspaceLockVersions(cargoLock);
-  const guiPkg = JSON.parse(guiPkgText);
-  const guiLock = JSON.parse(guiLockText);
 
   const mismatches = [];
   for (const crate of lockCrates) {
@@ -74,15 +81,23 @@ function inspectAll() {
       mismatches.push(`Cargo.lock(${crate.name})=${crate.version}`);
     }
   }
-  if (guiPkg.version !== cargoVersion) {
-    mismatches.push(`apps/gui/package.json=${guiPkg.version}`);
-  }
-  if (guiLock.version !== cargoVersion) {
-    mismatches.push(`apps/gui/package-lock.json(root)=${guiLock.version}`);
-  }
-  if (guiLock.packages?.[""]?.version !== cargoVersion) {
-    mismatches.push(`apps/gui/package-lock.json(packages[""])=${guiLock.packages?.[""]?.version}`);
-  }
+
+  const nodeStates = NODE_PACKAGES.map((entry) => {
+    const pkgText = readFileSync(entry.pkgUrl, "utf8");
+    const lockText = readFileSync(entry.lockUrl, "utf8");
+    const pkg = JSON.parse(pkgText);
+    const lock = JSON.parse(lockText);
+    if (pkg.version !== cargoVersion) {
+      mismatches.push(`${entry.pkgRel}=${pkg.version}`);
+    }
+    if (lock.version !== cargoVersion) {
+      mismatches.push(`${entry.lockRel}(root)=${lock.version}`);
+    }
+    if (lock.packages?.[""]?.version !== cargoVersion) {
+      mismatches.push(`${entry.lockRel}(packages[""])=${lock.packages?.[""]?.version}`);
+    }
+    return { ...entry, pkgText, lockText };
+  });
 
   return {
     cargoVersion,
@@ -90,8 +105,7 @@ function inspectAll() {
     mismatches,
     cargoToml,
     cargoLock,
-    guiPkgText,
-    guiLockText,
+    nodeStates,
   };
 }
 
@@ -132,33 +146,33 @@ function updateCargoLock(text, to) {
   return next;
 }
 
-function updateGuiPackageJson(text, from, to) {
+function updatePackageJson(text, rel, from, to) {
   const needle = `"version": "${from}"`;
   if (!text.includes(needle)) {
-    fail(`apps/gui/package.json 中找不到 ${needle}`);
+    fail(`${rel} 中找不到 ${needle}`);
   }
   const next = text.replace(needle, `"version": "${to}"`);
   if (JSON.parse(next).version !== to) {
-    fail("更新 apps/gui/package.json 后校验失败");
+    fail(`更新 ${rel} 后校验失败`);
   }
   return next;
 }
 
-function updateGuiPackageLock(text, from, to) {
+function updatePackageLock(text, rel, from, to) {
   const before = JSON.parse(text);
   let remaining = 2;
   const next = text.replaceAll(`"version": "${from}"`, (hit) =>
     remaining-- > 0 ? `"version": "${to}"` : hit,
   );
   if (remaining !== 0) {
-    fail(`apps/gui/package-lock.json 仅匹配到 ${2 - remaining}/2 处 "version": "${from}"`);
+    fail(`${rel} 仅匹配到 ${2 - remaining}/2 处 "version": "${from}"`);
   }
   const after = JSON.parse(next);
   const aligned = after.version === to && after.packages?.[""]?.version === to;
   after.version = from;
   after.packages[""].version = from;
   if (!aligned || JSON.stringify(after) !== JSON.stringify(before)) {
-    fail("更新 apps/gui/package-lock.json 时发生非预期改动");
+    fail(`更新 ${rel} 时发生非预期改动`);
   }
   return next;
 }
@@ -170,7 +184,7 @@ if (state.mismatches.length > 0) {
 
 if (checkOnly) {
   console.log(
-    `version check ok: ${state.cargoVersion} (Cargo.toml + ${state.crateCount} Cargo.lock crates + apps/gui/package.json + apps/gui/package-lock.json)`,
+    `version check ok: ${state.cargoVersion} (Cargo.toml + ${state.crateCount} Cargo.lock crates + apps/gui + apps/mobile-web)`,
   );
   process.exit(0);
 }
@@ -185,16 +199,21 @@ if (nextVersion === state.cargoVersion) {
 
 const nextCargoToml = updateCargoToml(state.cargoToml, state.cargoVersion, nextVersion);
 const nextCargoLock = updateCargoLock(state.cargoLock, nextVersion);
-const nextGuiPkg = updateGuiPackageJson(state.guiPkgText, state.cargoVersion, nextVersion);
-const nextGuiLock = updateGuiPackageLock(state.guiLockText, state.cargoVersion, nextVersion);
+const nextNodes = state.nodeStates.map((node) => ({
+  ...node,
+  nextPkg: updatePackageJson(node.pkgText, node.pkgRel, state.cargoVersion, nextVersion),
+  nextLock: updatePackageLock(node.lockText, node.lockRel, state.cargoVersion, nextVersion),
+}));
 
 writeFileSync(CARGO_TOML_PATH, nextCargoToml);
 writeFileSync(CARGO_LOCK_PATH, nextCargoLock);
-writeFileSync(GUI_PKG_PATH, nextGuiPkg);
-writeFileSync(GUI_LOCK_PATH, nextGuiLock);
+for (const node of nextNodes) {
+  writeFileSync(node.pkgUrl, node.nextPkg);
+  writeFileSync(node.lockUrl, node.nextLock);
+}
 
 if (stage) {
   execFileSync("git", ["add", ...VERSION_FILES], { cwd: ROOT, stdio: "inherit" });
 }
 
-console.log(`bumped version: ${state.cargoVersion} -> ${nextVersion} (${state.crateCount} workspace crates)`);
+console.log(`bumped version: ${state.cargoVersion} -> ${nextVersion} (${state.crateCount} workspace crates + gui + mobile-web)`);

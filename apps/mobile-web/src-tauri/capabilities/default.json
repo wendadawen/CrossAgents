@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "Default mobile permissions for CrossAgents Android",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

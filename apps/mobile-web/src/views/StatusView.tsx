@@ -20,6 +20,7 @@ import {
   sendTestPush,
 } from "../push";
 import { nodeDisplayName } from "../store";
+import { isTauriAndroid } from "../nativeBridge";
 import { FONTS, MODES, PAPERS, setTheme, useTheme } from "../theme";
 import { runRelayDiagnostics, type HubTransport, type LinkStatus, type RelayDiagItem } from "../transport";
 import type {
@@ -76,6 +77,7 @@ export function StatusView({
   const [diagItems, setDiagItems] = useState<RelayDiagItem[] | null>(null);
   const [p2pBusy, setP2pBusy] = useState(false);
 
+  const nativeAndroid = isTauriAndroid();
   const pushSupport = getPushSupport();
 
   useEffect(() => {
@@ -160,17 +162,21 @@ export function StatusView({
       <div className="nav-bar">
         <div className="nav-title-wrap">
           <h1 className="nav-title">概览</h1>
-          <div className="nav-subtitle">推送、外观、节点与额度 · PWA {PWA_BUILD_LABEL}</div>
+          <div className="nav-subtitle">
+            {nativeAndroid ? "外观、节点与额度 · Android 原生" : `推送、外观、节点与额度 · PWA ${PWA_BUILD_LABEL}`}
+          </div>
         </div>
-        <button
-          type="button"
-          className="secondary-btn"
-          style={{ height: 30, padding: "0 10px", fontSize: 12 }}
-          onClick={() => void forceRefreshPwa()}
-          title="清除缓存并强制检查前端更新"
-        >
-          检查更新
-        </button>
+        {!nativeAndroid && (
+          <button
+            type="button"
+            className="secondary-btn"
+            style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+            onClick={() => void forceRefreshPwa()}
+            title="清除缓存并强制检查前端更新"
+          >
+            检查更新
+          </button>
+        )}
         <button type="button" className="icon-btn" onClick={onRefresh} title="刷新数据">
           <RefreshCw size={16} />
         </button>
@@ -203,52 +209,56 @@ export function StatusView({
         </div>
 
         {/* Lock-Screen Web Push */}
-        <div className="section-label">锁屏审批推送</div>
-        <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <div>
-              <div style={{ fontSize: 14.5, fontWeight: 600 }}>免费 iOS 锁屏提醒</div>
-              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                锁屏仅提示「有一项待处理」，不泄露命令或仓库隐私
+        {!nativeAndroid && (
+          <>
+            <div className="section-label">锁屏审批推送</div>
+            <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 14.5, fontWeight: 600 }}>免费 iOS 锁屏提醒</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                    锁屏仅提示「有一项待处理」，不泄露命令或仓库隐私
+                  </div>
+                </div>
+                <span className={`chip ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>
               </div>
-            </div>
-            <span className={`chip ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>
-          </div>
 
-          {!pushSupport.supported ? (
-            <div className="chip accent" style={{ borderRadius: 8, padding: "8px 10px", whiteSpace: "normal", lineHeight: 1.45 }}>
-              {pushSupport.reason}
-            </div>
-          ) : (
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className={pushEndpoint ? "secondary-btn" : "primary-btn"}
-                style={pushEndpoint ? undefined : { flex: 1 }}
-                disabled={pushBusy || !transport || connection.kind !== "connected"}
-                onClick={() => void togglePush()}
-              >
-                {pushEndpoint ? <BellOff size={14} /> : <Bell size={15} />}
-                {pushBusy ? "处理中…" : pushEndpoint ? "关闭推送" : "开启免费锁屏推送"}
-              </button>
-              {pushEndpoint && (
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  disabled={pushBusy || !transport || connection.kind !== "connected"}
-                  onClick={() => void testPush()}
-                >
-                  <Send size={13} />
-                  发一条测试通知
-                </button>
+              {!pushSupport.supported ? (
+                <div className="chip accent" style={{ borderRadius: 8, padding: "8px 10px", whiteSpace: "normal", lineHeight: 1.45 }}>
+                  {pushSupport.reason}
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className={pushEndpoint ? "secondary-btn" : "primary-btn"}
+                    style={pushEndpoint ? undefined : { flex: 1 }}
+                    disabled={pushBusy || !transport || connection.kind !== "connected"}
+                    onClick={() => void togglePush()}
+                  >
+                    {pushEndpoint ? <BellOff size={14} /> : <Bell size={15} />}
+                    {pushBusy ? "处理中…" : pushEndpoint ? "关闭推送" : "开启免费锁屏推送"}
+                  </button>
+                  {pushEndpoint && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      disabled={pushBusy || !transport || connection.kind !== "connected"}
+                      onClick={() => void testPush()}
+                    >
+                      <Send size={13} />
+                      发一条测试通知
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {pushNote && (
+                <div style={{ fontSize: 12.5, color: "var(--text-2)", lineHeight: 1.5 }}>{pushNote}</div>
               )}
             </div>
-          )}
-
-          {pushNote && (
-            <div style={{ fontSize: 12.5, color: "var(--text-2)", lineHeight: 1.5 }}>{pushNote}</div>
-          )}
-        </div>
+          </>
+        )}
 
         {/* Appearance (1:1 aligned with Desktop Settings → 外观) */}
         <div className="section-label">外观与主题</div>

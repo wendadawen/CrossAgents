@@ -1,5 +1,11 @@
 import type { InvitePreview, PairingRecord } from "./types";
 import { WebRtcTransport, type WebRtcInfo } from "./webrtc";
+import {
+  isTauriAndroid,
+  nativeDecodeInvite,
+  nativeRedeemInvite,
+  TauriNativeIrohTransport,
+} from "./nativeBridge";
 import * as wasmBindings from "./wasm-pkg/crossagents_link_wasm.js";
 import wasmAssetUrl from "./wasm-pkg/crossagents_link_wasm_bg.wasm?url";
 
@@ -622,6 +628,9 @@ export function detectClientOs(): string {
 export async function decodeInviteLocal(code: string): Promise<InvitePreview> {
   const trimmed = code.trim();
   if (!trimmed) return { ok: false, error: "请输入或扫描配对码" };
+  if (isTauriAndroid()) {
+    return nativeDecodeInvite(trimmed);
+  }
   try {
     const mod = await loadWasm();
     return JSON.parse(mod.decode_invite(trimmed)) as InvitePreview;
@@ -659,8 +668,11 @@ export async function decodeInviteLocal(code: string): Promise<InvitePreview> {
 }
 
 export async function redeemInviteWasm(code: string, deviceName: string): Promise<PairingRecord> {
-  const mod = await loadWasm();
   const os = detectClientOs();
+  if (isTauriAndroid()) {
+    return nativeRedeemInvite(code, deviceName, os);
+  }
+  const mod = await loadWasm();
   const raw = await mod.redeem_invite(code.trim(), deviceName.trim() || "iPhone", os);
   const parsed = JSON.parse(raw) as {
     ok: boolean;
@@ -1262,6 +1274,9 @@ export async function connectTransport(
 ): Promise<HubTransport> {
   if (record.mode === "direct") {
     return new DirectHttpTransport(record);
+  }
+  if (isTauriAndroid()) {
+    return TauriNativeIrohTransport.connect(record, onStage);
   }
   const iroh = await IrohWasmTransport.connect(record, onStage);
   return new HybridTransport(iroh);

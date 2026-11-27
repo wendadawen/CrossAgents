@@ -1,11 +1,12 @@
 {
   "name": "crossagents-mobile-web",
   "private": true,
-  "version": "0.3.10",
+  "version": "0.3.20",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build && node scripts/split-wasm.mjs",
+    "build:android": "tsc --noEmit && vite build --mode android --outDir dist-android",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host"
   },

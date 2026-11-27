@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck } from "lucide-react";
 import { BrandMark } from "../brands";
 import { isIOS, isStandalonePwa } from "../push";
-import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics, type RelayDiagItem } from "../transport";
+import { decodeInviteLocal, detectClientOs, redeemInviteWasm, runRelayDiagnostics, type RelayDiagItem } from "../transport";
 import type { InvitePreview, PairingRecord } from "../types";
 import { QrScannerModal } from "../components/QrScannerModal";
 
@@ -16,9 +16,10 @@ function relayHostLabel(url?: string | null): string {
 }
 
 export function PairingScreen({ onPaired }: { onPaired: (record: PairingRecord) => void }) {
+  const defaultDeviceName = detectClientOs() === "android" ? "我的 Android" : "我的 iPhone";
   const [mode, setMode] = useState<"iroh" | "direct">("iroh");
   const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState("我的 iPhone");
+  const [deviceName, setDeviceName] = useState(defaultDeviceName);
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [scanning, setScanning] = useState(false);
 
@@ -86,7 +87,7 @@ export function PairingScreen({ onPaired }: { onPaired: (record: PairingRecord) 
       baseUrl: url,
       host,
       deviceId: "direct-client",
-      deviceName: deviceName.trim() || "我的 iPhone",
+      deviceName: deviceName.trim() || defaultDeviceName,
       token,
       pairedAt: new Date().toISOString(),
     });

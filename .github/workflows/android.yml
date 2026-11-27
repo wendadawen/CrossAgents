@@ -1,0 +1,175 @@
+# 推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，在云端编译并打包
+# Android（arm64-v8a）原生 Tauri 客户端（内置原生 Rust iroh QUIC 直连/中继）。
+#
+# 配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
+# ANDROID_KEY_PASSWORD Secrets 时，会使用永久发布证书签名；否则退回临时签名（仅测试用）。
+
+name: Android APK
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "是否顺带上传 APK 到对应 GitHub Release（v<版本号>）"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 确定版本号与校验 tag
+        id: meta
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/mobile-web/package.json').version")
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+            test "v${version}" = "${tag}" || { echo "apps/mobile-web/package.json 是 ${version}，但 tag 是 ${tag}"; exit 1; }
+          else
+            tag="v${version}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile-web/package-lock.json
+
+      - name: 构建 Android 前端资源
+        run: |
+          npm --prefix apps/mobile-web ci
+          npm --prefix apps/mobile-web run build:android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装 Android SDK 组件与 NDK 27
+        shell: bash
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: 配置 Rust（按 rust-toolchain.toml 并安装 aarch64-linux-android）
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mobile-web/src-tauri
+
+      - name: 生成 Android 工程与图标并配置权限
+        working-directory: apps/mobile-web
+        run: |
+          npx --yes @tauri-apps/cli@2.12.6 android init --ci --skip-targets-install
+          npx --yes @tauri-apps/cli@2.12.6 icon public/icon-512.png
+          node scripts/patch-android-manifest.mjs
+
+      - name: 编译 Android ARM64 APK
+        working-directory: apps/mobile-web
+        shell: bash
+        run: |
+          export CC_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          npx --yes @tauri-apps/cli@2.12.6 android build --apk --target aarch64
+
+      - name: 对齐并签名 APK
+        id: sign
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BT="${ANDROID_HOME}/build-tools/35.0.0"
+          APK_SRC=$(find apps/mobile-web/src-tauri/gen/android/app/build/outputs/apk -type f -name "*-release*.apk" | head -n 1)
+          if [ -z "$APK_SRC" ]; then
+            APK_SRC=$(find apps/mobile-web/src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          fi
+          test -n "$APK_SRC" || { echo "找不到构建产物 APK"; exit 1; }
+          echo "Found built APK: $APK_SRC"
+
+          mkdir -p dist-apk
+          OUT_APK="dist-apk/CrossAgents-Android-${VERSION}-arm64.apk"
+          "${BT}/zipalign" -f -p 4 "$APK_SRC" "${RUNNER_TEMP}/aligned.apk"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            PASS_KEY="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            export ANDROID_KEY_PASSWORD="$PASS_KEY"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.p12"
+            "${BT}/apksigner" sign \
+              --ks "${RUNNER_TEMP}/release.p12" \
+              --ks-type PKCS12 \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$OUT_APK" \
+              "${RUNNER_TEMP}/aligned.apk"
+            rm -f "${RUNNER_TEMP}/release.p12"
+          else
+            keytool -genkeypair -noprompt \
+              -keystore "${RUNNER_TEMP}/debug.p12" -storetype PKCS12 \
+              -keyalg RSA -keysize 2048 -validity 365 -alias androiddebug \
+              -storepass androiddebug -keypass androiddebug \
+              -dname "CN=CrossAgents Debug"
+            "${BT}/apksigner" sign \
+              --ks "${RUNNER_TEMP}/debug.p12" \
+              --ks-type PKCS12 \
+              --ks-key-alias androiddebug \
+              --ks-pass pass:androiddebug \
+              --key-pass pass:androiddebug \
+              --out "$OUT_APK" \
+              "${RUNNER_TEMP}/aligned.apk"
+            rm -f "${RUNNER_TEMP}/debug.p12"
+          fi
+
+          "${BT}/apksigner" verify --verbose "$OUT_APK"
+          ls -lh "$OUT_APK"
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrossAgents-Android-arm64
+          path: ${{ steps.sign.outputs.apk_path }}
+          if-no-files-found: error
+
+      - name: 上传 APK 到 GitHub Release（仅 tag 或勾选发布时）
+        if: github.ref_type == 'tag' || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          APK_PATH: ${{ steps.sign.outputs.apk_path }}
+          SHA: ${{ github.sha }}
+        run: |
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes
+          fi
+          gh release upload "$TAG" "$APK_PATH" --repo "${{ github.repository }}" --clobber

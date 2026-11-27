@@ -26,7 +26,7 @@ if [ -n "$HEAD_VER" ] && [ -n "$STAGED_VER" ] && [ "$HEAD_VER" != "$STAGED_VER" 
 fi
 
 # 若版本文件已有未暂存修改，拒绝自动改写以免覆盖工作区内容
-if ! git diff --quiet -- Cargo.toml Cargo.lock apps/gui/package.json apps/gui/package-lock.json; then
+if ! git diff --quiet -- Cargo.toml Cargo.lock apps/gui/package.json apps/gui/package-lock.json apps/mobile-web/package.json apps/mobile-web/package-lock.json; then
   echo "pre-commit: 版本文件存在未暂存修改，请先暂存或使用 SKIP_BUMP=1 跳过自动自增版本号。" >&2
   exit 1
 fi
