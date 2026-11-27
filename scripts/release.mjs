@@ -1,4 +1,4 @@
-// 发一个版本：对齐版本号 → 提交 → 打 tag → 打包并发到 CrossAgents-releases → 推 main 和 tag。
+// 发一个版本：对齐版本号 → 提交 → 打 tag → 打包并发到 wendadawen/CrossAgents → 推 main 和 tag。
 //
 // 用法：
 //   node scripts/release.mjs              # 补丁位 +1（0.1.21 → 0.1.22）
@@ -16,10 +16,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const RELEASES_REPO = "L1nkkkk/CrossAgents-releases";
+const RELEASES_REPO = process.env.CROSSAGENTS_RELEASES_REPO ?? "wendadawen/CrossAgents";
 const TAURI_UPDATE_ENDPOINT = `https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json`;
-const TAURI_UPDATE_PUBKEY =
-  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEMDE3NTNCN0RGODYzRjgKUldUNFkvaDlPM1VCN1FJOGlSaVczK2dHNzluVEdoYzFsZ2QwcTI3UUE5cjloL2dndW0wL1JnS08K";
+const TAURI_UPDATE_PUBKEY = process.env.CROSSAGENTS_TAURI_UPDATE_PUBKEY ?? "";
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -185,10 +184,13 @@ const signingKey = process.env.TAURI_SIGNING_PRIVATE_KEY ?? (existsSync(signingK
 if (!signingKey) {
   die(`找不到 Tauri 签名私钥（TAURI_SIGNING_PRIVATE_KEY 或 ${signingKeyPath}）`);
 }
+if (!TAURI_UPDATE_PUBKEY) {
+  die("找不到 Tauri 更新公钥（请设置 CROSSAGENTS_TAURI_UPDATE_PUBKEY）");
+}
 const tauriEnv = {
   ...buildEnv,
   CROSSAGENTS_TAURI_UPDATE_ENDPOINT: TAURI_UPDATE_ENDPOINT,
-  CROSSAGENTS_TAURI_UPDATE_PUBKEY: process.env.CROSSAGENTS_TAURI_UPDATE_PUBKEY ?? TAURI_UPDATE_PUBKEY,
+  CROSSAGENTS_TAURI_UPDATE_PUBKEY: TAURI_UPDATE_PUBKEY,
   TAURI_SIGNING_PRIVATE_KEY: signingKey,
 };
 try {

@@ -89,8 +89,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "L1nkkkk",
-        "repo": "CrossAgents-releases",
+        "owner": "wendadawen",
+        "repo": "CrossAgents",
         "releaseType": "release"
       }
     ],

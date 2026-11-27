@@ -1,14 +1,12 @@
-# 推 vX.Y.Z tag 时在 macOS runner 上打 Apple 芯片（arm64）的 dmg / zip，传到 CrossAgents-releases 的同名 release。
+# 推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，在云端自动编译并打包
+# Apple 芯片 Mac（arm64）与 Windows（x64）桌面客户端（内置本地 Hub），上传到本仓库 GitHub Releases。
 #
-# Windows 安装包仍由本机 `node scripts/release.mjs` 发：它先在 CrossAgents-releases 建好 release、传完安装包，
-# 最后才推 tag，所以这里触发时 release 已经在了。Mac 包不带 hub、ad-hoc 签名、不自动更新（docs/INSTALL-MAC.md）。
-#
-# 传到另一个仓库要一个 secret `RELEASES_TOKEN`：fine-grained PAT，只给 L1nkkkk/CrossAgents-releases 的 Contents: Read and write。
-# 没配这个 secret 时只打包，产物留在本次运行的 Artifacts 里。
-#
-# 只出 arm64：包里的 crossagents-link 按 runner 本机架构编，x64 的包里那份跑不起来。Intel Mac 仍按文档自己打包。
+# 默认使用工作流自带的 GITHUB_TOKEN 直接发布到当前仓库（无需额外 PAT）；
+# 若希望覆盖发布仓库或启用 Tauri 应用内自动更新签名，可按需配置 Variables / Secrets：
+#   - vars/secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY + secrets.TAURI_SIGNING_PRIVATE_KEY（可选，自动更新签名）
+#   - secrets.RELEASES_TOKEN（可选，默认使用 github.token）
 
-name: mac
+name: Release
 
 on:
   push:
@@ -16,27 +14,73 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要补 Mac 包的 tag，例如 v0.2.20"
-        required: true
+        description: "要构建发布的 tag（例如 v0.3.15；留空则按当前分支 apps/gui/package.json 的版本号构建）"
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: mac-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: macos-latest   # Apple 芯片；macos-14 已停用
-    timeout-minutes: 60
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      RELEASES_REPO: L1nkkkk/CrossAgents-releases
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.inputs.tag || github.sha }}
+
+      - name: 确定版本与 tag
+        id: meta
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/gui/package.json').version")
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v${version}"
+          fi
+          test "v${version}" = "${tag}" || { echo "apps/gui/package.json 是 ${version}，但 tag 是 ${tag}"; exit 1; }
+          sha=$(git rev-parse HEAD)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: 确保 GitHub Release 存在
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          RELEASES_REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes
+          fi
+
+  build-mac:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.pack.outputs.signed }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASES_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
 
       - name: Rust（按 rust-toolchain.toml）
         run: |
@@ -44,6 +88,10 @@ jobs:
           rustc --version
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/gui/src-tauri
 
       - uses: actions/setup-node@v4
         with:
@@ -51,93 +99,200 @@ jobs:
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
 
-      - name: 版本号与 tag 一致
-        run: |
-          v=$(node -p "require('./apps/gui/package.json').version")
-          test "v$v" = "$TAG" || { echo "apps/gui/package.json 是 $v，tag 是 $TAG"; exit 1; }
-
       - run: npm --prefix apps/gui ci
 
       - name: 打包（Tauri arm64）
         working-directory: apps/gui
         env:
-          CROSSAGENTS_TAURI_UPDATE_ENDPOINT: https://github.com/L1nkkkk/CrossAgents-releases/releases/latest/download/latest.json
-          CROSSAGENTS_TAURI_UPDATE_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEMDE3NTNCN0RGODYzRjgKUldUNFkvaDlPM1VCN1FJOGlSaVczK2dHNzluVEdoYzFsZ2QwcTI3UUE5cjloL2dndW0wL1JnS08K
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
         run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW" ]; then
+            export CROSSAGENTS_TAURI_UPDATE_ENDPOINT="https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json"
+            export CROSSAGENTS_TAURI_UPDATE_PUBKEY="$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW"
+          else
+            unset CROSSAGENTS_TAURI_UPDATE_ENDPOINT CROSSAGENTS_TAURI_UPDATE_PUBKEY TAURI_SIGNING_PRIVATE_KEY
+          fi
           npm run tauri:bundle
           ls -la src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
 
-      - name: 包里有 crossagents-link
+      - name: 检查内置可执行文件（hub 与 crossagents-link）
         working-directory: apps/gui/src-tauri/target/release/bundle/macos
         run: |
-          bin="CrossAgents.app/Contents/MacOS/crossagents-link"
-          test -x "$bin" || { echo "缺 $bin"; exit 1; }
-          "$bin" --version
+          test "$(uname -m)" = arm64
+          for name in crossagents crossagents-link; do
+            bin="CrossAgents.app/Contents/MacOS/$name"
+            test -x "$bin" || { echo "缺 $bin"; exit 1; }
+            "$bin" --version
+          done
 
       - name: 整理 Mac 产物名
+        id: pack
         working-directory: apps/gui/src-tauri/target/release/bundle
         run: |
+          shopt -s nullglob
           mkdir -p upload
-          dmg=$(find dmg -maxdepth 1 -name '*.dmg' | head -n 1)
-          test -f "$dmg"
-          cp "$dmg" "upload/CrossAgents-Tauri-${TAG#v}-arm64.dmg"
-          tar=$(find macos -maxdepth 1 -name '*.app.tar.gz' | head -n 1)
-          if [ -n "$tar" ] && [ -f "$tar" ] && [ -f "${tar}.sig" ]; then
-            cp "$tar" "upload/CrossAgents-Tauri-${TAG#v}-arm64.app.tar.gz"
-            cp "${tar}.sig" "upload/CrossAgents-Tauri-${TAG#v}-arm64.app.tar.gz.sig"
+          dmg_files=(dmg/*.dmg)
+          test "${#dmg_files[@]}" -ge 1 || { echo "找不到 dmg 产物"; exit 1; }
+          cp "${dmg_files[0]}" "upload/CrossAgents-Tauri-${VERSION}-arm64.dmg"
+
+          tar_files=(macos/*.app.tar.gz)
+          if [ "${#tar_files[@]}" -ge 1 ]; then
+            tar="${tar_files[0]}"
+            cp "$tar" "upload/CrossAgents-Tauri-${VERSION}-arm64.app.tar.gz"
+            if [ -f "${tar}.sig" ]; then
+              cp "${tar}.sig" "upload/CrossAgents-Tauri-${VERSION}-arm64.app.tar.gz.sig"
+              echo "signed=yes" >> "$GITHUB_OUTPUT"
+            else
+              echo "signed=no" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            test -d macos/CrossAgents.app || { echo "找不到 macos/CrossAgents.app"; exit 1; }
+            COPYFILE_DISABLE=1 tar -czf "upload/CrossAgents-Tauri-${VERSION}-arm64.app.tar.gz" -C macos CrossAgents.app
+            echo "signed=no" >> "$GITHUB_OUTPUT"
           fi
           ls -la upload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CrossAgents-${{ env.TAG }}-mac-arm64
+          name: CrossAgents-${{ needs.prepare.outputs.tag }}-mac-arm64
           path: apps/gui/src-tauri/target/release/bundle/upload/*
           if-no-files-found: error
 
-      - name: 传到 CrossAgents-releases
+      - name: 上传 Mac 产物到 GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::没有 RELEASES_TOKEN，只留在 Artifacts，没传到 $RELEASES_REPO"
-            exit 0
-          fi
-          gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1 \
-            || { echo "$RELEASES_REPO 还没有 $TAG：先跑 node scripts/release.mjs"; exit 1; }
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
-          tar_asset="apps/gui/src-tauri/target/release/bundle/upload/CrossAgents-Tauri-${TAG#v}-arm64.app.tar.gz"
-          if [ -f "$tar_asset" ]; then
-            node apps/gui/scripts/tauri-update-manifest.mjs \
-              "https://github.com/$RELEASES_REPO/releases/download/$TAG/" \
-              "darwin-aarch64=$tar_asset" > "$RUNNER_TEMP/mac-latest.json"
-            if gh release download "$TAG" --repo "$RELEASES_REPO" -p latest.json -O "$RUNNER_TEMP/win-latest.json" 2>/dev/null; then
-              node -e '
-                const fs = require("fs");
-                const win = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-                const mac = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-                win.platforms = { ...win.platforms, ...mac.platforms };
-                fs.writeFileSync(process.argv[3], JSON.stringify(win, null, 2) + "\n");
-              ' "$RUNNER_TEMP/win-latest.json" "$RUNNER_TEMP/mac-latest.json" "$RUNNER_TEMP/latest.json"
-            else
-              cp "$RUNNER_TEMP/mac-latest.json" "$RUNNER_TEMP/latest.json"
-            fi
-            gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$RELEASES_REPO" --clobber
-          fi
-          echo "UPLOADED=yes" >> "$GITHUB_ENV"
 
-      # 端到端测一遍 scripts/mac-update.sh：在这台干净的 runner 上从发布页装刚传上去的版本。
-      # 补旧 tag 时最新版不是它，跳过。
-      - name: 用 mac-update.sh 从发布页装一遍
-        if: env.UPLOADED == 'yes'
+      - name: 用 mac-update.sh 端到端验证安装
         run: |
           latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$RELEASES_REPO/releases/latest")
           if [ "${latest##*/}" != "$TAG" ]; then echo "最新版是 ${latest##*/}，不是 $TAG，跳过"; exit 0; fi
-          # 用 main 上的脚本：补旧 tag 时 checkout 出来的版本里可能还没有它。
-          s="$RUNNER_TEMP/mac-update.sh"
-          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/mac-update.sh" -o "$s"
-          bash "$s" --check
-          bash "$s"
-          test "$(defaults read /Applications/CrossAgents.app/Contents/Info CFBundleShortVersionString)" = "${TAG#v}"
-          bash "$s" | tee "$RUNNER_TEMP/again.log"
+          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh --check
+          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh
+          test "$(defaults read /Applications/CrossAgents.app/Contents/Info CFBundleShortVersionString)" = "$VERSION"
+          CROSSAGENTS_REPO="$RELEASES_REPO" bash ./scripts/mac-update.sh | tee "$RUNNER_TEMP/again.log"
           grep -q "已是最新" "$RUNNER_TEMP/again.log"
+
+  build-win:
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      signed: ${{ steps.pack.outputs.signed }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASES_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Rust（按 rust-toolchain.toml）
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/gui/src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+
+      - run: npm --prefix apps/gui ci
+
+      - name: 打包（Tauri Windows x64）
+        shell: bash
+        working-directory: apps/gui
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW" ]; then
+            export CROSSAGENTS_TAURI_UPDATE_ENDPOINT="https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json"
+            export CROSSAGENTS_TAURI_UPDATE_PUBKEY="$CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW"
+          else
+            unset CROSSAGENTS_TAURI_UPDATE_ENDPOINT CROSSAGENTS_TAURI_UPDATE_PUBKEY TAURI_SIGNING_PRIVATE_KEY
+          fi
+          npm run tauri:bundle
+
+      - name: 整理 Windows 产物名
+        id: pack
+        shell: bash
+        working-directory: apps/gui/src-tauri/target/release/bundle
+        run: |
+          shopt -s nullglob
+          mkdir -p upload
+          exe_files=(nsis/*_"${VERSION}"_x64-setup.exe)
+          if [ "${#exe_files[@]}" -eq 0 ]; then
+            exe_files=(nsis/*.exe)
+          fi
+          test "${#exe_files[@]}" -ge 1 || { echo "找不到 nsis 安装包"; exit 1; }
+          exe="${exe_files[0]}"
+          cp "$exe" "upload/CrossAgents-Tauri-${VERSION}-x64-setup.exe"
+          if [ -f "${exe}.sig" ]; then
+            cp "${exe}.sig" "upload/CrossAgents-Tauri-${VERSION}-x64-setup.exe.sig"
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+          fi
+          ls -la upload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrossAgents-${{ needs.prepare.outputs.tag }}-win-x64
+          path: apps/gui/src-tauri/target/release/bundle/upload/*
+          if-no-files-found: error
+
+      - name: 上传 Windows 产物到 GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+        run: |
+          gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
+
+  publish-manifest:
+    needs: [prepare, build-mac, build-win]
+    if: needs.build-mac.outputs.signed == 'yes' || needs.build-win.outputs.signed == 'yes'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASES_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: 生成并上传 latest.json
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+        run: |
+          args=()
+          mac_tar="release-artifacts/CrossAgents-Tauri-${VERSION}-arm64.app.tar.gz"
+          win_exe="release-artifacts/CrossAgents-Tauri-${VERSION}-x64-setup.exe"
+          if [ -f "$mac_tar" ] && [ -f "${mac_tar}.sig" ]; then
+            args+=("darwin-aarch64=$mac_tar")
+          fi
+          if [ -f "$win_exe" ] && [ -f "${win_exe}.sig" ]; then
+            args+=("windows-x86_64=$win_exe")
+          fi
+          test "${#args[@]}" -ge 1 || { echo "没有找到已签名的更新产物"; exit 1; }
+          node apps/gui/scripts/tauri-update-manifest.mjs \
+            "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/" \
+            "${args[@]}" > latest.json
+          gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber

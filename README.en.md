@@ -5,7 +5,7 @@
   <p>Strong models plan & review · Fast models build in isolated Git worktrees · The Hub runs deterministic checks</p>
   <p>
     <a href="README.md">简体中文</a> ·
-    <a href="https://github.com/L1nkkkk/CrossAgents-releases/releases/latest">Download Releases</a> ·
+    <a href="https://github.com/wendadawen/CrossAgents/releases/latest">Download Releases</a> ·
     <a href="docs/DESIGN.md">Architecture</a> ·
     <a href="docs/AGENT-WORKSPACE.md">Workspace Model</a> ·
     <a href="docs/EXTENSIONS.md">Extensions</a>
@@ -45,7 +45,7 @@ Every task runs in its own isolated `git worktree`. When an agent finishes a tas
 
 ## Download & Installation
 
-Prebuilt installers are published on [CrossAgents-releases](https://github.com/L1nkkkk/CrossAgents-releases/releases/latest):
+Prebuilt installers are published on [GitHub Releases](https://github.com/wendadawen/CrossAgents/releases/latest):
 
 | Platform | Package | Notes |
 |---|---|---|

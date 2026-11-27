@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 从本仓库取得完整的 `extensions/debug/` 目录（包含 `extension.toml`、`gui/index.js` 和本文件）。发布版用户没有仓库时，可以从 [CrossAgents 源码仓库](https://github.com/L1nkkkk/CrossAgents)下载包含该目录的源码压缩包，或克隆仓库后复制该目录；要选择实际包含此扩展的版本。
+1. 从本仓库取得完整的 `extensions/debug/` 目录（包含 `extension.toml`、`gui/index.js` 和本文件）。发布版用户没有仓库时，可以从 [CrossAgents 源码仓库](https://github.com/wendadawen/CrossAgents)下载包含该目录的源码压缩包，或克隆仓库后复制该目录；要选择实际包含此扩展的版本。
 2. 把整个目录复制为 `<home>/extensions/debug/`。`<home>` 是 `CROSSAGENTS_HOME`，未设置时为 `~/.crossagents`。无需重新启动 hub；它每两秒检查源目录。
 3. 在 GUI「扩展」页检查待批准的文件差异和权限，再批准该指纹。工具列提供「事件流」标签；选择一个会话即可查看。更新文件后也要检查并批准新版本。
 

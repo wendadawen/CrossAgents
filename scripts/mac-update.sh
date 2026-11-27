@@ -1,5 +1,5 @@
 #!/bin/bash
-# 把 Apple 芯片 Mac 上的 CrossAgents 更新到 CrossAgents-releases 的最新版。
+# 把 Apple 芯片 Mac 上的 CrossAgents 更新到 wendadawen/CrossAgents 的最新版。
 #
 # Mac 包是 ad-hoc 签名，Squirrel.Mac 不肯装，GUI 自己更新不了；这个脚本做的就是手动那几步：
 # 查最新版 → 下载 arm64 zip → 核对 → 退出旧版 → 替换 /Applications 里的 → 去掉隔离标记 → 原来开着就重新打开。
@@ -11,13 +11,13 @@
 #   ./scripts/mac-update.sh --uninstall-agent
 #
 # 也可以不 clone 仓库直接跑：
-#   curl -fsSL https://raw.githubusercontent.com/L1nkkkk/CrossAgents/main/scripts/mac-update.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh | bash
 #
 # 要走代理时先设 HTTPS_PROXY（装 LaunchAgent 时会把当前的 HTTPS_PROXY / HTTP_PROXY / ALL_PROXY 记进去）。
 
 set -euo pipefail
 
-REPO="L1nkkkk/CrossAgents-releases"
+REPO="${CROSSAGENTS_REPO:-wendadawen/CrossAgents}"
 APP="/Applications/CrossAgents.app"
 LABEL="dev.crossagents.updater"
 AGENT_DIR="$HOME/Library/Application Support/CrossAgents-updater"
@@ -28,7 +28,7 @@ say() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { say "错误：$*" >&2; exit 1; }
 
 usage() {
-  if [ -f "$0" ]; then sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; else echo "用法见 https://github.com/L1nkkkk/CrossAgents/blob/main/scripts/mac-update.sh"; fi
+  if [ -f "$0" ]; then sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; else echo "用法见 https://github.com/wendadawen/CrossAgents/blob/main/scripts/mac-update.sh"; fi
   exit 0
 }
 
@@ -59,7 +59,7 @@ if [ "$mode" = install ]; then
   script="$AGENT_DIR/mac-update.sh"
   # 从 curl | bash 跑的时候 $0 不是文件，就从仓库取一份。
   if [ -f "$0" ]; then cp "$0" "$script"; else
-    curl -fsSL "https://raw.githubusercontent.com/L1nkkkk/CrossAgents/main/scripts/mac-update.sh" -o "$script"
+    curl -fsSL "https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh" -o "$script"
   fi
   chmod +x "$script"
   env_xml=""

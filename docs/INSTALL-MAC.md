@@ -4,7 +4,7 @@ Mac 上装的是一个**不带 hub** 的桌面 GUI：hub 和 agent 跑在另一�
 
 先说清楚几点：
 
-- 发布页（[CrossAgents-releases](https://github.com/L1nkkkk/CrossAgents-releases/releases)）有 Apple 芯片的 Mac 包（`CrossAgents-<版本>-arm64.dmg` / `.zip`，推 tag 时由 GitHub Actions 打）。Apple 芯片的 Mac 直接下载，跳过第 1、2 节；Intel Mac 没有现成的包，按第 1、2 节自己打。
+- 发布页（[GitHub Releases](https://github.com/wendadawen/CrossAgents/releases)）有 Apple 芯片的 Mac 包（`CrossAgents-<版本>-arm64.dmg` / `.zip`，推 tag 时由 GitHub Actions 打）。Apple 芯片的 Mac 直接下载，跳过第 1、2 节；Intel Mac 没有现成的包，按第 1、2 节自己打。
 - 包是 ad-hoc 签名（没有 Apple 开发者证书），不能自动更新。更新就是重新下载（或重新打包）、替换，见第 5 节。
 - 包里没有 hub，也不连这台 Mac 上另外运行的 hub，只能连另一台电脑上的 hub。
 - 标了「要实测」的地方还没在 Mac 上跑过；实际结果不一样的，记下来改这份文档。
@@ -25,7 +25,7 @@ Mac 上：
 ## 2. 打包
 
 ```sh
-git clone https://github.com/L1nkkkk/CrossAgents.git
+git clone https://github.com/wendadawen/CrossAgents.git
 cd CrossAgents
 npm --prefix apps/gui ci
 npm --prefix apps/gui run electron:build:mac
@@ -166,8 +166,8 @@ Mac 和中心不在一个网络里时，两台都装 Tailscale（Mac 装 Tailsca
 **Apple 芯片的 Mac：用脚本。** 不用 clone 仓库：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/L1nkkkk/CrossAgents/main/scripts/mac-update.sh | bash                    # 现在更新
-curl -fsSL https://raw.githubusercontent.com/L1nkkkk/CrossAgents/main/scripts/mac-update.sh | bash -s -- --install-agent  # 以后自动更新
+curl -fsSL https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh | bash                    # 现在更新
+curl -fsSL https://raw.githubusercontent.com/wendadawen/CrossAgents/main/scripts/mac-update.sh | bash -s -- --install-agent  # 以后自动更新
 ```
 
 它查发布页的最新版，比 `/Applications/CrossAgents.app` 新就下载 arm64 的 zip，核对版本、签名和包里的 crossagents-link，

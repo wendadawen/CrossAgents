@@ -19,7 +19,7 @@ type Command = Parameters<NonNullable<CrossAgentsBridge["command"]>>[0];
 
 type Entry = { label: string; keys?: string; on?: boolean; disabled?: boolean; run: () => void } | "-" | { heading: string };
 
-const REPO = "https://github.com/L1nkkkk/CrossAgents";
+const REPO = "https://github.com/wendadawen/CrossAgents";
 
 /** Starts something new on the start page in `mode` (the page listens when already open). */
 export function startNew(mode: "chat" | "run") {

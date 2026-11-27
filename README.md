@@ -5,7 +5,7 @@
   <p>强模型统筹拆解与代码审查 · 多模型在独立 Git Worktree 中并行实现 · Hub 亲自执行验收命令</p>
   <p>
     <a href="README.en.md">English</a> ·
-    <a href="https://github.com/L1nkkkk/CrossAgents-releases/releases/latest">下载安装包</a> ·
+    <a href="https://github.com/wendadawen/CrossAgents/releases/latest">下载安装包</a> ·
     <a href="docs/DESIGN.md">架构设计</a> ·
     <a href="docs/AGENT-WORKSPACE.md">工作区与协作模型</a> ·
     <a href="docs/EXTENSIONS.md">扩展开发</a>
@@ -46,7 +46,7 @@ CrossAgents 是一个本地优先的多 Agent 编码编排器与桌面工作台�
 
 ## 下载与安装
 
-预编译安装包发布在 [CrossAgents-releases](https://github.com/L1nkkkk/CrossAgents-releases/releases/latest)：
+预编译安装包发布在 [GitHub Releases](https://github.com/wendadawen/CrossAgents/releases/latest)：
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
