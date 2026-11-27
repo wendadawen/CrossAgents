@@ -1,5 +1,6 @@
-# 推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，在云端编译并打包
-# Android（arm64-v8a）原生 Tauri 客户端（内置原生 Rust iroh QUIC 直连/中继）。
+# 推送/合入 main 分支、推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
+# 在云端编译并打包 Android（arm64-v8a）原生 Tauri 客户端（内置原生 Rust iroh QUIC 直连/中继），
+# 并发布到对应 GitHub Release。
 #
 # 配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
 # ANDROID_KEY_PASSWORD Secrets 时，会使用永久发布证书签名；否则退回临时签名（仅测试用）。
@@ -8,6 +9,7 @@ name: Android APK
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -15,14 +17,14 @@ on:
         description: "是否顺带上传 APK 到对应 GitHub Release（v<版本号>）"
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
 
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-android:
@@ -162,8 +164,8 @@ jobs:
           path: ${{ steps.sign.outputs.apk_path }}
           if-no-files-found: error
 
-      - name: 上传 APK 到 GitHub Release（仅 tag 或勾选发布时）
-        if: github.ref_type == 'tag' || inputs.publish_release == true
+      - name: 上传 APK 到 GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref_type == 'tag' || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
@@ -172,6 +174,6 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes
+            gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
           fi
           gh release upload "$TAG" "$APK_PATH" --repo "${{ github.repository }}" --clobber

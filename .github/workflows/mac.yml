@@ -1,5 +1,6 @@
-# 推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，在云端自动编译并打包
-# Apple 芯片 Mac（arm64）与 Windows（x64）桌面客户端（内置本地 Hub），上传到本仓库 GitHub Releases。
+# 推送/合入 main 分支、推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
+# 在云端自动编译并打包 Apple 芯片 Mac（arm64）与 Windows（x64）桌面客户端（内置本地 Hub），
+# 上传到本仓库 GitHub Releases。
 #
 # 默认使用工作流自带的 GITHUB_TOKEN 直接发布到当前仓库（无需额外 PAT）；
 # 仓库已配置 TAURI_SIGNING_PRIVATE_KEY + CROSSAGENTS_TAURI_UPDATE_PUBKEY 时，
@@ -11,6 +12,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -23,8 +25,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   prepare:
@@ -55,18 +57,6 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
-
-      - name: 确保 GitHub Release 存在
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
-          RELEASES_REPO: ${{ github.repository }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          SHA: ${{ steps.meta.outputs.sha }}
-        run: |
-          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes
-          fi
 
   build-mac:
     needs: prepare
@@ -165,7 +155,11 @@ jobs:
       - name: 上传 Mac 产物到 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
         run: |
+          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+          fi
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
   build-win:
@@ -251,7 +245,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
         run: |
+          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+          fi
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
   publish-manifest:
@@ -275,6 +273,7 @@ jobs:
       - name: 生成并上传 latest.json
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           args=()
           mac_tar="release-artifacts/CrossAgents-Tauri-${VERSION}-arm64.app.tar.gz"
@@ -289,4 +288,7 @@ jobs:
           node apps/gui/scripts/tauri-update-manifest.mjs \
             "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/" \
             "${args[@]}" > latest.json
+          if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+          fi
           gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber
