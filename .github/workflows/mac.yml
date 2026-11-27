@@ -70,7 +70,7 @@ jobs:
 
   build-mac:
     needs: prepare
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     outputs:
       signed: ${{ steps.pack.outputs.signed }}
