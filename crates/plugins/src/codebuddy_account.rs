@@ -299,12 +299,13 @@ impl CodebuddyAccounts {
 /// The login's billing summary (`data` of the answer). The token goes into this request's
 /// header and nowhere else; errors name the origin, never the token.
 async fn billing_summary(token: &str, uid: &str, proxy: Option<&str>) -> Result<Value, String> {
-    let http = crate::http_client_for_proxy(
+    let http = crate::http_client_for_proxy_async(
         proxy,
         BILLING_TIMEOUT,
         // Without one the API answers "请求不合法" (code 10085).
         Some(concat!("CrossAgents/", env!("CARGO_PKG_VERSION"))),
-    )?;
+    )
+    .await?;
     let mut failures = Vec::new();
     for origin in BILLING_ORIGINS {
         let answer = http

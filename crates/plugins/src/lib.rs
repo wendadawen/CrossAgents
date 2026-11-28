@@ -126,8 +126,8 @@ pub(crate) fn split_login_env(
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
-/// Fails closed if a proxy is invalid or requires SOCKS (unsupported in reqwest here) instead of
-/// falling back to a direct unproxied connection.
+/// Fails closed if a proxy is invalid or requires SOCKS (unsupported synchronously in reqwest here;
+/// prefer [`http_client_for_proxy_async`] for SOCKS5 bridge support) instead of falling back direct.
 pub fn http_client_for_proxy(
     proxy: Option<&str>,
     timeout: std::time::Duration,
@@ -143,27 +143,30 @@ pub fn http_client_for_proxy(
             builder = builder.no_proxy();
         }
         Some(r) => {
+            let redacted_raw = crossagents_drivers::process::redact_proxy_url(r);
             let url = crossagents_drivers::process::normalize_proxy_url(r)
-                .ok_or_else(|| format!("代理地址无效：{r:?}，为防直连泄露已拒绝请求"))?;
+                .ok_or_else(|| format!("代理地址无效：{redacted_raw:?}，为防直连泄露已拒绝请求"))?;
+            let redacted = crossagents_drivers::process::redact_proxy_url(&url);
             if url.starts_with("http://") || url.starts_with("https://") {
-                let p =
-                    reqwest::Proxy::all(&url).map_err(|e| format!("无法应用代理 {url:?}：{e}"))?;
+                let p = reqwest::Proxy::all(&url)
+                    .map_err(|e| format!("无法应用代理 {redacted:?}：{e}"))?;
                 builder = builder.no_proxy().proxy(p);
             } else {
                 return Err(format!(
-                    "内置用量接口暂不支持 SOCKS 代理（{url}），为防直连泄露已拒绝绕过代理；请改用 http:// 代理端口"
+                    "内置用量接口暂不支持 SOCKS 代理（{redacted}），为防直连泄露已拒绝绕过代理；请改用 http:// 代理端口"
                 ));
             }
         }
         None => {
             if let Some(sys) = crossagents_drivers::process::effective_proxy_url(&[]) {
+                let redacted = crossagents_drivers::process::redact_proxy_url(&sys);
                 if sys.starts_with("http://") || sys.starts_with("https://") {
                     let p = reqwest::Proxy::all(&sys)
-                        .map_err(|e| format!("无法应用系统代理 {sys:?}：{e}"))?;
+                        .map_err(|e| format!("无法应用系统代理 {redacted:?}：{e}"))?;
                     builder = builder.no_proxy().proxy(p);
                 } else {
                     return Err(format!(
-                        "检测到系统/环境 SOCKS 代理（{sys}），内置用量接口暂不支持 SOCKS，为防直连泄露已拒绝直连"
+                        "检测到系统/环境 SOCKS 代理（{redacted}），内置用量接口暂不支持 SOCKS，为防直连泄露已拒绝直连"
                     ));
                 }
             } else {
@@ -174,6 +177,32 @@ pub fn http_client_for_proxy(
     builder
         .build()
         .map_err(|e| format!("无法创建 HTTP 客户端：{e}"))
+}
+
+/// Async counterpart of [`http_client_for_proxy`] that bridges `socks5://` / `socks5h://` / `socks://`
+/// through a local authenticated HTTP CONNECT bridge first so `reqwest` works seamlessly over SOCKS5.
+pub async fn http_client_for_proxy_async(
+    proxy: Option<&str>,
+    timeout: std::time::Duration,
+    user_agent: Option<&str>,
+) -> Result<reqwest::Client, String> {
+    let bridged = match proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) if r.eq_ignore_ascii_case("direct") => Some(r.to_owned()),
+        Some(r) => Some(
+            crossagents_drivers::socks5_bridge::resolve_cli_proxy(r)
+                .await
+                .map_err(|e| e.to_string())?,
+        ),
+        None => match crossagents_drivers::process::effective_proxy_url(&[]) {
+            Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => Some(
+                crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
+                    .await
+                    .map_err(|e| e.to_string())?,
+            ),
+            _ => None,
+        },
+    };
+    http_client_for_proxy(bridged.as_deref(), timeout, user_agent)
 }
 
 /// What `CliInfo.described_by` says for one of the built-in descriptions, and for an entry
@@ -888,6 +917,25 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn http_client_for_proxy_async_bridges_socks5_and_redacts_errors() {
+        let client = http_client_for_proxy_async(
+            Some("socks5://bob:s3cr3t@127.0.0.1:31080"),
+            std::time::Duration::from_secs(5),
+            None,
+        )
+        .await;
+        assert!(client.is_ok(), "{client:?}");
+        let err = http_client_for_proxy(
+            Some("socks5://bob:s3cr3t@127.0.0.1:31080"),
+            std::time::Duration::from_secs(5),
+            None,
+        )
+        .unwrap_err();
+        assert!(!err.contains("s3cr3t"), "password leaked: {err}");
+        assert!(err.contains("bob:***@127.0.0.1:31080"), "{err}");
     }
 
     #[test]

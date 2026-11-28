@@ -1104,13 +1104,44 @@ impl Runner {
             .env("CROSSAGENTS_TOKEN", token)
             .env("CROSSAGENTS_EXTENSION_DATA", &enabled.data);
         if let Some(default_proxy) = self.network.get().and_then(|n| n.default_proxy()) {
-            crossagents_drivers::process::apply_proxy_env(&mut cmd, Some(&default_proxy));
+            let bridged =
+                match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&default_proxy).await
+                {
+                    Ok(url) => url,
+                    Err(err) => {
+                        return Outcome::NotStarted {
+                            why: format!("cannot start {program}: {err}"),
+                        };
+                    }
+                };
+            crossagents_drivers::process::apply_proxy_env(&mut cmd, Some(&bridged));
         } else if !self.proxy.is_empty() {
-            for (k, v) in &self.proxy {
+            let mut proxy_env = self.proxy.clone();
+            if let Err(err) =
+                crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut proxy_env).await
+            {
+                return Outcome::NotStarted {
+                    why: format!("cannot start {program}: {err}"),
+                };
+            }
+            for (k, v) in &proxy_env {
                 cmd.env(k, v);
             }
         } else {
-            crossagents_drivers::process::apply_proxy_env(&mut cmd, None);
+            let bridged = match crossagents_drivers::process::effective_proxy_url(&[]) {
+                Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => {
+                    match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await {
+                        Ok(url) => Some(url),
+                        Err(err) => {
+                            return Outcome::NotStarted {
+                                why: format!("cannot start {program}: {err}"),
+                            };
+                        }
+                    }
+                }
+                _ => None,
+            };
+            crossagents_drivers::process::apply_proxy_env(&mut cmd, bridged.as_deref());
         }
         let (mut child, mut tree) = match spawn_tree_strict(&mut cmd) {
             Ok(started) => started,

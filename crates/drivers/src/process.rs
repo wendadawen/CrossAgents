@@ -317,6 +317,12 @@ pub fn redact_proxy_url(raw: &str) -> String {
     trimmed.to_owned()
 }
 
+/// Whether `raw` names a SOCKS5/SOCKS proxy URL (`socks5://`, `socks5h://`, `socks://`).
+pub fn is_socks_proxy_url(raw: &str) -> bool {
+    ProxyUrl::parse(raw)
+        .is_some_and(|p| matches!(p.scheme.as_str(), "socks5" | "socks5h" | "socks"))
+}
+
 /// Whether `proxy` names an explicit proxy URL (neither empty/`None` nor `"direct"`).
 pub fn is_explicit_proxy_url(proxy: Option<&str>) -> bool {
     proxy
@@ -667,17 +673,53 @@ pub fn effective_proxy_url(overrides: &[(String, String)]) -> Option<String> {
     effective_proxy(overrides).map(|proxy| proxy.url)
 }
 
+fn percent_decode(raw: &str) -> Vec<u8> {
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
 fn proxy_auth_header(auth: Option<&str>) -> String {
     let Some(creds) = auth.filter(|s| !s.is_empty()) else {
         return String::new();
     };
-    let encoded = STANDARD.encode(creds.as_bytes());
+    let decoded = match creds.split_once(':') {
+        Some((user, pass)) => {
+            let mut buf = percent_decode(user);
+            buf.push(b':');
+            buf.extend_from_slice(&percent_decode(pass));
+            buf
+        }
+        None => percent_decode(creds),
+    };
+    let encoded = STANDARD.encode(&decoded);
     format!("Proxy-Authorization: Basic {encoded}\r\n")
 }
 
 /// Performs a SOCKS5 greeting (supporting no-auth and RFC 1929 username/password auth)
 /// and opens a `CONNECT` tunnel to `target_host:target_port`.
-async fn socks5_connect(
+pub(crate) async fn socks5_connect(
     stream: &mut TcpStream,
     auth: Option<&str>,
     target_host: &str,
@@ -686,10 +728,12 @@ async fn socks5_connect(
     let creds = match auth.filter(|s| !s.is_empty()) {
         Some(raw) => {
             let (user, pass) = raw.split_once(':').unwrap_or((raw, ""));
+            let user = percent_decode(user);
+            let pass = percent_decode(pass);
             if user.len() > 255 || pass.len() > 255 {
                 return Err("SOCKS5 username/password exceeds 255 bytes".to_owned());
             }
-            Some((user.as_bytes(), pass.as_bytes()))
+            Some((user, pass))
         }
         None => None,
     };
@@ -721,9 +765,9 @@ async fn socks5_connect(
             let mut auth_req = Vec::with_capacity(3 + user.len() + pass.len());
             auth_req.push(0x01);
             auth_req.push(user.len() as u8);
-            auth_req.extend_from_slice(user);
+            auth_req.extend_from_slice(&user);
             auth_req.push(pass.len() as u8);
-            auth_req.extend_from_slice(pass);
+            auth_req.extend_from_slice(&pass);
             stream
                 .write_all(&auth_req)
                 .await
@@ -1052,19 +1096,19 @@ fn format_redacted_auth(creds: &str) -> String {
 
 /// A proxy URL as the CLIs are given it, split up so it can be probed.
 #[derive(Debug)]
-struct ProxyUrl {
+pub(crate) struct ProxyUrl {
     /// Canonical URL (`<scheme>://[user:pass@]<host>:<port>`).
-    url: String,
+    pub(crate) url: String,
     /// Lowercased: `http` can be asked to `CONNECT`, the others need their own handshake.
-    scheme: String,
-    host: String,
-    port: u16,
+    pub(crate) scheme: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
     /// Optional `user:pass` credentials.
-    auth: Option<String>,
+    pub(crate) auth: Option<String>,
 }
 
 impl ProxyUrl {
-    fn parse(raw: &str) -> Option<Self> {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
         let raw = raw.trim();
         if raw.is_empty() || raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
             return None;
@@ -1121,7 +1165,7 @@ impl ProxyUrl {
         })
     }
 
-    fn redacted_url(&self) -> String {
+    pub(crate) fn redacted_url(&self) -> String {
         let host_part = if self.host.contains(':') {
             format!("[{}]", self.host)
         } else {
@@ -1677,6 +1721,17 @@ mod tests {
             proxy_auth_header(Some("alice:wonderland")),
             "Proxy-Authorization: Basic YWxpY2U6d29uZGVybGFuZA==\r\n"
         );
+        assert_eq!(
+            proxy_auth_header(Some("alice%40org:p%3Ass")),
+            format!(
+                "Proxy-Authorization: Basic {}\r\n",
+                STANDARD.encode(b"alice@org:p:ss")
+            )
+        );
+        assert!(is_socks_proxy_url("socks5://127.0.0.1:1080"));
+        assert!(is_socks_proxy_url("socks5h://user:pass@example.com:31080"));
+        assert!(!is_socks_proxy_url("http://127.0.0.1:7890"));
+        assert!(!is_socks_proxy_url("direct"));
     }
 
     #[tokio::test]

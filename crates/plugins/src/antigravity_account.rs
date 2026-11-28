@@ -165,6 +165,21 @@ impl AntigravityAccounts {
         };
         #[cfg(not(windows))]
         let (stdout, stderr, success) = {
+            let resolved_proxy = match account.proxy.as_deref() {
+                Some(p) => Some(
+                    crossagents_drivers::socks5_bridge::resolve_cli_proxy(p)
+                        .await
+                        .map_err(|e| e.to_string())?,
+                ),
+                None => match crossagents_drivers::process::effective_proxy_url(&[]) {
+                    Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => Some(
+                        crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
+                            .await
+                            .map_err(|e| e.to_string())?,
+                    ),
+                    _ => None,
+                },
+            };
             let mut child = tokio::process::Command::new(resolve_program(program));
             child
                 .args(rest)
@@ -173,7 +188,7 @@ impl AntigravityAccounts {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
-            apply_proxy_env(&mut child, account.proxy.as_deref());
+            apply_proxy_env(&mut child, resolved_proxy.as_deref());
             prepare_query(&mut child);
             let output = tokio::time::timeout(CLI_TIMEOUT, child.output())
                 .await

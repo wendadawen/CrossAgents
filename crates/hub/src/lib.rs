@@ -474,6 +474,9 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         web_push,
         webrtc: webrtc.clone(),
     });
+    state
+        .self_check
+        .watch(bus.clone(), state.cli_runs.clone(), accounts.clone());
     // The hole-punching entrance, when the person left it on (docs/MULTI-NODE.md §14).
     state.link.resume(&state, addr).await;
     let link = state.link.clone();

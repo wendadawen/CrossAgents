@@ -150,7 +150,11 @@ impl QoderAccounts {
                 status.as_of = Some(Utc::now());
             }
             Err(err) => {
-                status.note = Some(format!("cannot read quota: {err}"));
+                if err.to_string().contains("did not answer") {
+                    status.note = Some("Qoder CLI 当前版本暂未开放独立额度查询".into());
+                } else {
+                    status.note = Some(format!("cannot read quota: {err}"));
+                }
             }
         }
         (status, models)

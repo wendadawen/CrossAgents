@@ -746,7 +746,7 @@ impl Accounts {
         changed.then_some(id)
     }
 
-    fn store(&self) -> &Arc<dyn Store> {
+    pub(crate) fn store(&self) -> &Arc<dyn Store> {
         self.bus.store()
     }
 
@@ -1671,7 +1671,21 @@ impl Accounts {
                 manual: Some(steps),
             });
         }
-        let login = provider.login_command(&account);
+        let mut login = provider.login_command(&account);
+        for (key, value) in &mut login.env {
+            if crossagents_drivers::process::is_proxy_env_key(key) && !value.trim().is_empty() {
+                *value = crossagents_drivers::socks5_bridge::resolve_cli_proxy(value).await?;
+            }
+        }
+        let resolved_proxy = match account.proxy.as_deref() {
+            Some(p) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(p).await?),
+            None => match crossagents_drivers::process::effective_proxy_url(&[]) {
+                Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => {
+                    Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?)
+                }
+                _ => None,
+            },
+        };
         let (program, args) = login
             .command
             .split_first()
@@ -1686,7 +1700,7 @@ impl Accounts {
             command.env_remove(key);
         }
         command.envs(&login.env);
-        crossagents_drivers::process::apply_proxy_env(&mut command, account.proxy.as_deref());
+        crossagents_drivers::process::apply_proxy_env(&mut command, resolved_proxy.as_deref());
         command
             .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
             .env("DISABLE_AUTOUPDATER", "1")
@@ -1774,6 +1788,7 @@ impl Accounts {
                 ));
             }
             let exit = login.child.wait().await.ok();
+            provider.forget_status(&account);
             let status = provider.status(&account).await;
             record_status(&statuses, &id_owned, status.clone());
             let ok = exit.is_some_and(|e| e.success()) && status.logged_in;
@@ -3380,6 +3395,96 @@ mod login_tests {
                 Some("https://cursor.com/loginDeepControl?challenge=def".to_owned()),
                 Some(false)
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_login_clears_cached_logged_out_status_before_checking() {
+        struct CachedLogin {
+            logged_in: Arc<AtomicBool>,
+            cached_logged_in: std::sync::Mutex<Option<bool>>,
+            url: &'static str,
+        }
+
+        #[async_trait::async_trait]
+        impl AccountProvider for CachedLogin {
+            fn name(&self) -> &str {
+                "cached-cli"
+            }
+            fn default_home(&self) -> Option<PathBuf> {
+                None
+            }
+            async fn status(&self, _account: &Account) -> AccountStatus {
+                let mut cache = self.cached_logged_in.lock().unwrap();
+                let value = *cache.get_or_insert_with(|| self.logged_in.load(Ordering::SeqCst));
+                AccountStatus {
+                    logged_in: value,
+                    auth_mode: None,
+                    email: None,
+                    plan: None,
+                    subscription_until: None,
+                    rate_limits: Vec::new(),
+                    limit_reached: false,
+                    credits: None,
+                    limits: Vec::new(),
+                    reset_credits: Vec::new(),
+                    source: Some(DataSource::Live),
+                    as_of: Some(Utc::now()),
+                    note: None,
+                }
+            }
+            async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
+                Ok(Vec::new())
+            }
+            async fn models(&self, _account: &Account) -> Vec<ModelInfo> {
+                Vec::new()
+            }
+            fn login_command(&self, _account: &Account) -> LoginCommand {
+                let command = if cfg!(windows) {
+                    vec![
+                        "cmd.exe".into(),
+                        "/c".into(),
+                        format!("echo Open this page: {}", self.url),
+                    ]
+                } else {
+                    vec![
+                        "sh".into(),
+                        "-c".into(),
+                        format!("printf '%s\\n' 'Open this page: {}'", self.url),
+                    ]
+                };
+                LoginCommand {
+                    command,
+                    env: BTreeMap::new(),
+                    env_remove: Vec::new(),
+                    serves: None,
+                    opens_browser: false,
+                }
+            }
+            fn forget_status(&self, _account: &Account) {
+                *self.cached_logged_in.lock().unwrap() = None;
+            }
+            fn agent_env(&self, _account: &Account) -> Vec<(String, String)> {
+                Vec::new()
+            }
+        }
+
+        let logged_in = Arc::new(AtomicBool::new(false));
+        let url = "https://qoder.com/device/selectAccounts?challenge=xyz";
+        let (accounts, bus, _dir, account) = accounts_with_any(Arc::new(CachedLogin {
+            logged_in: logged_in.clone(),
+            cached_logged_in: std::sync::Mutex::new(None),
+            url,
+        }))
+        .await;
+        assert!(!accounts.status(&account.id).await.unwrap().logged_in);
+        logged_in.store(true, Ordering::SeqCst);
+
+        let mut events = bus.subscribe();
+        accounts.login(&account.id).await.unwrap();
+        assert_eq!(
+            wait_for_login(&mut events).await,
+            (Some(url.to_owned()), Some(true))
         );
     }
 }

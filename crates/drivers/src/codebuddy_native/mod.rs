@@ -386,6 +386,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
+    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let mut child = Command::new(program);
     for key in prepare_env(&mut process_env) {
         child.env_remove(key);

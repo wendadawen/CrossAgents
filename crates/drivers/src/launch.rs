@@ -262,6 +262,7 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             }
         }
     }
+    crate::socks5_bridge::rewrite_proxy_env(&mut spec.env).await?;
     if let Some(owner) = &spec.owner
         && let Some(settings) = host::settings()
     {

@@ -471,7 +471,7 @@ impl CodexAccounts {
                 .build()
                 .unwrap_or_default()
         } else {
-            crate::http_client_for_proxy(proxy, Duration::from_secs(10), None)?
+            crate::http_client_for_proxy_async(proxy, Duration::from_secs(10), None).await?
         };
         let mut request = http.get(&self.usage_url).bearer_auth(token).header(
             "user-agent",

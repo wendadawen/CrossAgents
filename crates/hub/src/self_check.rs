@@ -71,6 +71,56 @@ impl SelfCheck {
         }
     }
 
+    /// Drops a stored `auth_required` per-account self-check result once that account logs in.
+    pub fn clear_account_auth_required(&self, account_id: &str) -> bool {
+        let mut results = self.account_results.lock().unwrap();
+        if results
+            .get(account_id)
+            .is_some_and(|record| record.status == "auth_required")
+        {
+            results.remove(account_id);
+            return true;
+        }
+        false
+    }
+
+    /// Clears stale `auth_required` self-check banners for the account and its plugin whenever a
+    /// sign-in finishes with `ok == true`.
+    pub fn watch(
+        self: &Arc<Self>,
+        bus: Arc<EventBus>,
+        cli_runs: Arc<CliRuns>,
+        accounts: Arc<Accounts>,
+    ) {
+        let mut events = bus.subscribe();
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let event = match events.recv().await {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                };
+                if let EventKind::AccountLoginFinished { id, ok: true, .. } = &event.kind {
+                    if this.clear_account_auth_required(id) {
+                        let _ = bus
+                            .publish(EventKind::AccountQuotaUpdated { id: id.clone() })
+                            .await;
+                    }
+                    if let Ok(account) = accounts.store().get_account(id).await
+                        && cli_runs.clear_auth_required(&account.provider)
+                    {
+                        let _ = bus
+                            .publish(EventKind::PluginChanged {
+                                name: account.provider,
+                            })
+                            .await;
+                    }
+                }
+            }
+        });
+    }
+
     /// Starts an end-to-end check of `driver`'s CLI in the background; false when one is
     /// already running for it or the CLI reports no version to record against.
     pub async fn start(
@@ -488,6 +538,7 @@ fn output_error_reason(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossagents_core::Store as _;
 
     #[tokio::test]
     async fn a_plugin_without_a_cli_is_not_checked() {
@@ -534,5 +585,77 @@ mod tests {
                 .await
         );
         assert!(!check.running("acp").await);
+    }
+
+    #[tokio::test]
+    async fn login_finished_clears_stale_auth_required_in_self_check_and_cli_runs() {
+        let store = Arc::new(
+            crossagents_store_sqlite::SqliteStore::open_in_memory()
+                .await
+                .unwrap(),
+        );
+        let account = crossagents_core::Account {
+            id: "qoder-work".into(),
+            provider: "qoder".into(),
+            label: "qoder-work".into(),
+            home: PathBuf::from("/tmp/qoder-work"),
+            codebuddy_site: None,
+            egress: None,
+            proxy: None,
+            created_at: Utc::now(),
+        };
+        store.insert_account(&account).await.unwrap();
+        let bus = Arc::new(EventBus::new(store as Arc<dyn crossagents_core::Store>));
+        let accounts = Arc::new(Accounts::new(bus.clone(), Vec::new(), std::env::temp_dir()));
+        let runs = Arc::new(CliRuns::in_memory());
+        runs.record_self_check(
+            "qoder",
+            "/usr/local/bin/qodercli",
+            "1.1.101",
+            "auth_required",
+            Some("Not logged in"),
+            Some(150),
+        );
+        let check = Arc::new(SelfCheck::new());
+        check.account_results.lock().unwrap().insert(
+            account.id.clone(),
+            SelfCheckRecord {
+                status: "auth_required".into(),
+                message: Some("Not logged in".into()),
+                checked_at: Utc::now(),
+                latency_ms: Some(150),
+            },
+        );
+
+        let mut events = bus.subscribe();
+        check.watch(bus.clone(), runs.clone(), accounts);
+        tokio::task::yield_now().await;
+        bus.publish(EventKind::AccountLoginFinished {
+            id: account.id.clone(),
+            ok: true,
+            message: None,
+        })
+        .await
+        .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut saw_plugin_changed = false;
+            while !saw_plugin_changed {
+                if let Ok(ev) = events.recv().await
+                    && matches!(ev.kind, EventKind::PluginChanged { ref name } if name == "qoder")
+                {
+                    saw_plugin_changed = true;
+                }
+            }
+        })
+        .await
+        .expect("plugin.changed should be emitted when cli_runs auth_required clears");
+
+        assert!(check.account_state(&account.id).is_none());
+        assert!(
+            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.101", false)
+                .self_check
+                .is_none()
+        );
     }
 }

@@ -119,13 +119,16 @@ impl CursorAccounts {
             .ok_or_else(|| "empty Cursor command".to_owned())?;
         let mut child = tokio::process::Command::new(resolve_program(program));
         child.args(rest).args(args);
-        let env = crate::proxy_env_with_base(
+        let mut env = crate::proxy_env_with_base(
             system_proxy_env()
                 .into_iter()
                 .chain(self.env_for(account))
                 .collect(),
             account.proxy.as_deref(),
         );
+        crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut env)
+            .await
+            .map_err(|e| e.to_string())?;
         for (key, value) in &env {
             if value.is_empty() {
                 child.env_remove(key);
@@ -273,11 +276,12 @@ impl CursorAccounts {
         team_id: Option<i64>,
     ) -> Result<Value, String> {
         let token = self.read_access_token(account).await?;
-        let http = crate::http_client_for_proxy(
+        let http = crate::http_client_for_proxy_async(
             account.proxy.as_deref(),
             CLI_TIMEOUT,
             Some(USER_AGENT),
-        )?;
+        )
+        .await?;
         let body = match team_id {
             Some(id) => serde_json::json!({ "teamId": id, "includePooledUsage": true }),
             None => serde_json::json!({}),

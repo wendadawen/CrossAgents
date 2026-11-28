@@ -32,7 +32,7 @@ use crate::process::{check_proxy, hide_console, system_proxy_env, without_intern
 /// How long `qodercli status -o json` and `qodercli --list-models` may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long [`probe_usage`] waits for `initialize` and `get_usage_info`.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Built-in Qoder model preset keys (`qodercli --list-models` prints their display names).
 const PRESETS: [(&str, &str); 5] = [
@@ -306,6 +306,12 @@ pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option
     let (program, extra) = command.split_first()?;
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));
+    if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
+        .await
+        .is_err()
+    {
+        return None;
+    }
     let remove = prepare_env(&mut process_env);
     let mut cmd = Command::new(program);
     for key in remove {
@@ -337,6 +343,7 @@ pub async fn list_models(
         .ok_or_else(|| CoreError::Agent("empty qodercli launch command".into()))?;
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));
+    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let remove = prepare_env(&mut process_env);
     let mut cmd = Command::new(program);
     for key in remove {
@@ -448,6 +455,7 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
+    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let remove = prepare_env(&mut process_env);
     let mut child = Command::new(program);
     for key in remove {

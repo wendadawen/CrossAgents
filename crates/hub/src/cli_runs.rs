@@ -155,6 +155,28 @@ impl CliRuns {
         });
     }
 
+    /// Clears stored `auth_required` self-check outcomes for `plugin` once any account finishes
+    /// logging in, so stale auth banners disappear without forcing a manual re-check.
+    pub fn clear_auth_required(&self, plugin: &str) -> bool {
+        let mut records = self.records.write().unwrap();
+        let mut changed = false;
+        for record in records.values_mut() {
+            if record.plugin == plugin
+                && record
+                    .last_self_check
+                    .as_ref()
+                    .is_some_and(|check| check.status == "auth_required")
+            {
+                record.last_self_check = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist(&records);
+        }
+        changed
+    }
+
     fn update(&self, plugin: &str, path: &str, version: &str, change: impl FnOnce(&mut Record)) {
         let mut records = self.records.write().unwrap();
         let record = records
@@ -166,8 +188,12 @@ impl CliRuns {
                 ..Record::default()
             });
         change(record);
+        self.persist(&records);
+    }
+
+    fn persist(&self, records: &BTreeMap<String, Record>) {
         let Some(file) = &self.path else { return };
-        match serde_json::to_vec_pretty(&*records) {
+        match serde_json::to_vec_pretty(records) {
             Ok(bytes) => {
                 if let Err(err) = crate::paths::write_atomic(file, &bytes) {
                     tracing::warn!("cannot write {}: {err}", file.display());
@@ -502,5 +528,57 @@ mod tests {
         let standing = runs.standing("claude", "/w", "2.1.0", false);
         assert_eq!(standing.status, "protocol_failed");
         assert_eq!(standing.last_good_version.as_deref(), Some("2.0.0"));
+    }
+
+    #[test]
+    fn clear_auth_required_drops_only_auth_errors_for_matching_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = CliRuns::load(dir.path().join("cli-runs.json"));
+        runs.record_self_check(
+            "qoder",
+            "/usr/local/bin/qodercli",
+            "1.1.101",
+            "auth_required",
+            Some("Not logged in"),
+            Some(150),
+        );
+        runs.record_self_check(
+            "qoder",
+            "/usr/local/bin/qodercli",
+            "1.1.100",
+            "ok",
+            None,
+            Some(900),
+        );
+        runs.record_self_check(
+            "claude",
+            "/usr/local/bin/claude",
+            "2.1.332",
+            "auth_required",
+            Some("Not logged in"),
+            Some(120),
+        );
+
+        assert!(runs.clear_auth_required("qoder"));
+        assert!(!runs.clear_auth_required("qoder"));
+        assert!(
+            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.101", false)
+                .self_check
+                .is_none()
+        );
+        assert_eq!(
+            runs.standing("qoder", "/usr/local/bin/qodercli", "1.1.100", false)
+                .self_check
+                .unwrap()
+                .status,
+            "ok"
+        );
+        assert_eq!(
+            runs.standing("claude", "/usr/local/bin/claude", "2.1.332", false)
+                .self_check
+                .unwrap()
+                .status,
+            "auth_required"
+        );
     }
 }

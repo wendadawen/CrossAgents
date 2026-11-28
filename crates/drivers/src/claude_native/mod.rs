@@ -38,6 +38,9 @@ use crate::process::{
 pub const ENTRYPOINT: &str = "crossagents";
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// `qodercli >= 1.1.101` silently ignores `control_request` (`initialize`) in headless
+/// `-p --input-format stream-json`, so probe briefly before falling back to no-control mode.
+const QODER_INIT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// For interrupting and reading the quota after a turn.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -256,6 +259,8 @@ struct Shared {
     exited: AtomicBool,
     /// We are stopping the process: its exit is not a failure.
     closing: AtomicBool,
+    /// `qodercli >= 1.1.101` silently ignores `control_request` in headless stream-json.
+    control_unsupported: AtomicBool,
     /// The CLI's name, for messages.
     program: &'static str,
     flavor: Flavor,
@@ -358,6 +363,7 @@ impl Shared {
             permissions: spec.permissions.clone(),
             exited: AtomicBool::new(false),
             closing: AtomicBool::new(false),
+            control_unsupported: AtomicBool::new(false),
             program: flavor.program(),
             flavor,
             replay: Mutex::default(),
@@ -886,7 +892,9 @@ impl ClaudeSession {
     /// it). Supported by Claude Code and Qoder CLI; CodeBuddy does not know the request.
     /// Best effort.
     async fn refresh_context(&self) {
-        if !matches!(self.flavor, Flavor::Claude | Flavor::Qoder) {
+        if !matches!(self.flavor, Flavor::Claude | Flavor::Qoder)
+            || self.shared.control_unsupported.load(Ordering::SeqCst)
+        {
             return;
         }
         let request = json!({ "subtype": "get_context_usage" });
@@ -1030,16 +1038,32 @@ impl ClaudeSession {
                 rx
             });
         tokio::spawn(read(shared.clone(), stdout, tail.clone(), process.watch()));
+        let init_timeout = if flavor == Flavor::Qoder {
+            QODER_INIT_TIMEOUT
+        } else {
+            INIT_TIMEOUT
+        };
         if let Err(err) = shared
-            .control(json!({ "subtype": "initialize" }), INIT_TIMEOUT)
+            .control(json!({ "subtype": "initialize" }), init_timeout)
             .await
         {
-            shared.closing.store(true, Ordering::SeqCst);
-            process.start_kill();
-            return Err(CoreError::Agent(
-                tail.describe(&format!("{} did not start ({err})", flavor.program()))
-                    .await,
-            ));
+            let qoder_headless_no_control = flavor == Flavor::Qoder
+                && !shared.exited.load(Ordering::SeqCst)
+                && err.to_string().contains("no answer");
+            if qoder_headless_no_control {
+                shared.control_unsupported.store(true, Ordering::SeqCst);
+                tracing::debug!(
+                    %session_id,
+                    "qodercli stayed running without answering initialize; continuing without control protocol (1.1.101+)"
+                );
+            } else {
+                shared.closing.store(true, Ordering::SeqCst);
+                process.start_kill();
+                return Err(CoreError::Agent(
+                    tail.describe(&format!("{} did not start ({err})", flavor.program()))
+                        .await,
+                ));
+            }
         }
         if let Some(replayed) = replayed
             && tokio::time::timeout(REPLAY_TIMEOUT, replayed)
@@ -1121,6 +1145,9 @@ impl ClaudeSession {
 
     /// Reads every limit and the plan, at most once a minute. Best effort.
     async fn refresh_limits(&self) {
+        if self.shared.control_unsupported.load(Ordering::SeqCst) {
+            return;
+        }
         {
             let mut last = self.last_limits.lock().expect("limits lock");
             if last.is_some_and(|at| at.elapsed() < LIMITS_EVERY) {
@@ -1255,6 +1282,10 @@ impl DriverSession for ClaudeSession {
                 turn.interrupt_requests.push(id.clone());
             }
         }
+        if self.shared.control_unsupported.load(Ordering::SeqCst) {
+            self.process.start_kill();
+            return Ok(());
+        }
         let _ = self
             .shared
             .control_with_id(json!({ "subtype": "interrupt" }), CLEANUP_TIMEOUT, id)
@@ -1321,6 +1352,12 @@ impl DriverSession for ClaudeSession {
 
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
         self.check_open()?;
+        if self.shared.control_unsupported.load(Ordering::SeqCst) {
+            return Err(CoreError::Agent(
+                "当前 Qoder CLI 版本不支持会话内切换模型，请新建会话或在 Agent 设置中修改模型"
+                    .into(),
+            ));
+        }
         if self.flavor == Flavor::Qoder {
             if let Some(model) = model {
                 let mut request = json!({ "subtype": "set_model", "model": model });
@@ -1402,12 +1439,19 @@ impl Drop for ClaudeSession {
 /// `claude auth status` for a config directory (`env` carries its `CLAUDE_CONFIG_DIR`):
 /// logged in or not, how, the email and the plan. `None` when `claude` cannot run.
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
+    let mut process_env = system_proxy_env();
+    process_env.extend(without_internal_env(env));
+    if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
+        .await
+        .is_err()
+    {
+        return None;
+    }
     let mut command = Command::new(program);
     command
         .args(["auth", "status"])
-        .env("DISABLE_AUTOUPDATER", "1")
-        .envs(system_proxy_env());
-    crate::process::apply_env_with_proxy_overrides(&mut command, &without_internal_env(env));
+        .env("DISABLE_AUTOUPDATER", "1");
+    crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
     command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
@@ -1432,6 +1476,7 @@ pub async fn probe_account(
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
+    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let mut command = Command::new(program);
     command
         .args([
@@ -1596,6 +1641,7 @@ mod interrupt_tests {
             permissions: None,
             exited: AtomicBool::new(false),
             closing: AtomicBool::new(false),
+            control_unsupported: AtomicBool::new(false),
             program: "claude",
             flavor: Flavor::Claude,
             replay: Mutex::default(),

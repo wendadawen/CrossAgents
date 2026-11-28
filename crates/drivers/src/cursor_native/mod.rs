@@ -127,6 +127,7 @@ impl Driver for CursorNativeDriver {
         check_proxy(&spec.env, None, egress).await?;
         let mut process_env = system_proxy_env();
         process_env.extend(without_internal_env(&spec.env));
+        crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
         let mut create = Command::new(program);
         create
             .args(&args)

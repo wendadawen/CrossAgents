@@ -32,3 +32,4 @@ pub mod locate;
 pub mod mcp_config;
 pub mod process;
 pub mod qoder_native;
+pub mod socks5_bridge;
