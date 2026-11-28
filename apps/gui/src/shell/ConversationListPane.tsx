@@ -3,9 +3,9 @@ import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Work } from "@bindings/Work";
 import { useDelivery, useUnread } from "../activity";
-import { api } from "../api";
-import { Avatar, agentTone, ago, displayName, sessionLabel } from "../components";
-import { useConnectionStatus, useHubData, useHubInfo } from "../hub";
+import { Avatar, agentTone, ago, displayName, sessionLabel, useAgents } from "../components";
+import { useConnectionStatus, useHubInfo, useWorks } from "../hub";
+import { useFeatureSupport } from "../lib/features";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { prettyModel } from "../lib/models";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
@@ -94,16 +94,9 @@ function ConvRowInner({
 export function ConversationListPane() {
   const route = useRoute();
   const [section, activeId] = route;
-  const agents = useHubData(
-    () => api.listAgents().then((r) => r.agents),
-    [],
-    (e) => e.type.startsWith("agent."),
-  );
-  const works = useHubData(
-    () => api.listWorks().then((r) => r.works),
-    [],
-    (e) => e.type.startsWith("work.") || e.type.startsWith("run."),
-  );
+  const workSupport = useFeatureSupport("work");
+  const agents = useAgents();
+  const works = useWorks(!workSupport.known || (workSupport.show && !workSupport.disabled));
   const nodes = useNodes();
   const hubInfo = useHubInfo();
   const questions = useQuestions();

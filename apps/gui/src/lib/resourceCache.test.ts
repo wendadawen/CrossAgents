@@ -83,3 +83,46 @@ test("returning to an expired catalog revalidates while retaining usable models"
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(cache.snapshot().data, ["updated"]);
 });
+
+test("invalidate keeps rendered data while forcing background revalidation on next ensure", async () => {
+  let reads = 0;
+  const inflight = deferred<string[]>();
+  const nextRead = deferred<string[]>();
+  const cache = new ResourceCache(() => {
+    reads++;
+    return reads === 1 ? Promise.resolve(["initial"]) : reads === 2 ? inflight.promise : nextRead.promise;
+  }, 60_000);
+  await cache.refresh();
+  assert.deepEqual(cache.snapshot().data, ["initial"]);
+
+  // Start a read right before disconnect, then invalidate on disconnect.
+  const dropped = cache.refresh();
+  await Promise.resolve();
+  cache.invalidate();
+  inflight.resolve(["stale-pre-disconnect"]);
+  await dropped;
+
+  // Data stays visible without blanking, and stale in-flight payload was discarded.
+  assert.deepEqual(cache.snapshot().data, ["initial"]);
+
+  // Reconnect triggers revalidation even though maxAgeMs = 60s.
+  cache.ensure();
+  await Promise.resolve();
+  assert.equal(reads, 3);
+  nextRead.resolve(["fresh-after-reconnect"]);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(cache.snapshot().data, ["fresh-after-reconnect"]);
+});
+
+test("seed populates initial data synchronously and skips cold read while fresh", async () => {
+  let reads = 0;
+  const cache = new ResourceCache(async () => {
+    reads++;
+    return ["fetched"];
+  }, 60_000);
+  cache.seed(["seeded"]);
+  assert.deepEqual(cache.snapshot(), { data: ["seeded"], loading: false });
+  cache.ensure();
+  await Promise.resolve();
+  assert.equal(reads, 0);
+});

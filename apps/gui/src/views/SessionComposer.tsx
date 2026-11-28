@@ -17,6 +17,7 @@ import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
+import { useIsTouch } from "../lib/useInputMode";
 import { isImeEvent } from "../lib/ime";
 import { mentionsFor, useMention } from "../mention";
 import { ModelEffortPicks } from "../modelPick";
@@ -145,6 +146,7 @@ export function Composer({
   const support = capabilities?.attachments ?? null;
   const files = useHeld(setError, support, driver);
   const note = supportNote(support, driver);
+  const touch = useIsTouch();
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -288,7 +290,7 @@ export function Composer({
             mention.sync();
           }}
           onKeyDown={(e) => slash.onKeyDown(e) || mention.onKeyDown(e) || onKey(e)}
-          placeholder={composerPlaceholder({ name: displayName(agent), state: delivery.state, steer, platform: shortcutPlatform })}
+          placeholder={composerPlaceholder({ name: displayName(agent), state: delivery.state, steer, platform: shortcutPlatform, touch })}
         />
         <div className="bar">
           {agent.plugin === "external" ? (
@@ -317,10 +319,18 @@ export function Composer({
           )}
         </div>
       </div>
-      <div className="composer-hint">
-        {note && <span>{note} · </span>}
-        {compact.busy ? "压缩中…" : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform })}
-      </div>
+      {(() => {
+        const hintText = compact.busy
+          ? "压缩中…"
+          : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
+        if (!note && !hintText) return null;
+        return (
+          <div className="composer-hint">
+            {note && <span>{note}{hintText ? " · " : ""}</span>}
+            {hintText}
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -7,8 +7,10 @@ import { useState } from "react";
 import { api, errorText } from "../../api";
 import { ErrorBox, Icon } from "../../components";
 import type { HubEvent } from "../../hub";
-import { useHubData } from "../../hub";
+import { useSharedHubResource } from "../../hub";
 import type { ProjectInfo } from "../../lib/expertise";
+import { projectDirPlaceholder } from "../../lib/perspective";
+import { useHubPerspective } from "../../lib/usePerspective";
 import { shortId } from "../../lessons/lessons";
 
 const relevant = (e: HubEvent) => e.type === "run.created" || e.type === "lesson.created" || e.type === "lesson.updated";
@@ -32,6 +34,8 @@ function ProjectRow({
 }) {
   const [remote, setRemote] = useState("");
   const [path, setPath] = useState("");
+  const perspective = useHubPerspective();
+  const dirPlaceholder = projectDirPlaceholder(perspective);
   return (
     <li className="project-row">
       <div className="project-head">
@@ -86,8 +90,8 @@ function ProjectRow({
           <input
             value={path}
             onChange={(e) => setPath(e.target.value)}
-            placeholder="本机目录（会把该目录改绑到这个项目）"
-            aria-label="本机目录"
+            placeholder={dirPlaceholder}
+            aria-label={dirPlaceholder}
           />
           <button type="submit" disabled={busy || (!remote.trim() && !path.trim())}>
             绑定
@@ -101,7 +105,7 @@ function ProjectRow({
 /** The projects, what identifies them, and the two decisions only a person can make. */
 export function ProjectsPanel() {
   const [tick, setTick] = useState(0);
-  const projects = useHubData(() => api.projects(), [tick], relevant);
+  const projects = useSharedHubResource(`lessonProjects:${tick}`, () => api.projects(), relevant);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();

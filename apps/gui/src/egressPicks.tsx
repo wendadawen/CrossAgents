@@ -3,6 +3,9 @@ import type { Agent } from "@bindings/Agent";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import { RefreshCw } from "lucide-react";
 import { api, errorText } from "./api";
+import { onHubReset } from "./hub";
+import { egressScanTitle, formatEgressLabel, type HubPerspective } from "./lib/perspective";
+import { useHubPerspective } from "./lib/usePerspective";
 
 /** `config.proxy` on an agent: `"direct"`, a proxy URL, or `null` (follow account/system). */
 export function proxyOf(agent: Pick<Agent, "config">): string | null {
@@ -17,13 +20,17 @@ export function shortProxyLabel(proxy: string | null | undefined): string {
   return proxy.replace(/^https?:\/\//i, "");
 }
 
-export function formatCandidateOption(c: EgressCandidate): string {
+export function formatCandidateOption(
+  c: EgressCandidate,
+  perspective: HubPerspective = { remote: false },
+): string {
+  const label = formatEgressLabel(c.label, c.source, perspective);
   if (c.ip) {
     const region = c.country ? `[${c.country}] ` : "";
     const rtt = c.latency_ms != null ? ` (${c.latency_ms}ms)` : "";
-    return `${region}${c.ip} · ${c.label}${rtt}`;
+    return `${region}${c.ip} · ${label}${rtt}`;
   }
-  return `${c.label}（无法探测出口 IP）`;
+  return `${label}（无法探测出口 IP）`;
 }
 
 let cachedCandidates: EgressCandidate[] | undefined;
@@ -34,6 +41,12 @@ function notifyAll(list: EgressCandidate[]) {
   cachedCandidates = list;
   for (const fn of listeners) fn(list);
 }
+
+onHubReset(() => {
+  cachedCandidates = undefined;
+  inflight = undefined;
+  for (const fn of listeners) fn([]);
+});
 
 export function useEgressCandidates() {
   const [candidates, setCandidates] = useState<EgressCandidate[]>(cachedCandidates ?? []);
@@ -92,6 +105,7 @@ export function EgressPicker({
   title?: string;
   compact?: boolean;
 }) {
+  const perspective = useHubPerspective();
   const { candidates, loading, error, reload, update } = useEgressCandidates();
   const [adding, setAdding] = useState(false);
   const [customUrl, setCustomUrl] = useState("");
@@ -163,7 +177,7 @@ export function EgressPicker({
           {!hasCurrent && <option value={current}>{current}（当前已配）</option>}
           {candidates.map((c) => (
             <option key={c.value} value={c.value}>
-              {formatCandidateOption(c)}
+              {formatCandidateOption(c, perspective)}
             </option>
           ))}
         </select>
@@ -172,7 +186,7 @@ export function EgressPicker({
           className="ghost small"
           disabled={loading || disabled}
           onClick={() => void reload()}
-          title="重新扫描本机代理端口并探测各出口的真实 IP 与国家/地区"
+          title={egressScanTitle(perspective)}
         >
           <span className="row" style={{ gap: 4 }}>
             <RefreshCw size={12} className={loading ? "spin" : undefined} />

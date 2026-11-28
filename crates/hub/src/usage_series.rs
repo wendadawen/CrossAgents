@@ -193,35 +193,25 @@ fn notes_of(
 ) -> Vec<String> {
     let mut notes = vec![match granularity {
         UsageGranularity::Request => format!(
-            "Per request: every model call counts on the day it was made, in this machine's \
-             local time zone (UTC{}); turns counts the calls and max_request is the largest \
-             one's input plus output.",
+            "按单次请求统计（UTC{}），每次调用计入当天。",
             Local::now().offset()
         ),
-        UsageGranularity::Session => "Per session: at least one source's logs do not time \
-             every model call, so each session counts on the day it started, in this \
-             machine's local time zone; turns and max_request are not available."
-            .to_owned(),
+        UsageGranularity::Session => {
+            "部分来源无逐次时间戳，改按会话开始日统计；轮数与最大单次暂不可用。".to_owned()
+        }
     }];
-    notes.push(
-        "Costs use a built-in USD price table per million tokens, matched by model id \
-         prefix; cache writes count as new input."
-            .into(),
-    );
+    notes.push("API 等价按公开单价估算，缓存写入计入新输入。".into());
     if !unpriced.is_empty() {
         notes.push(format!(
-            "{} model(s) have no known price: their tokens are counted, their cost is not \
-             (see unpriced_models).",
+            "{} 个模型暂无公开单价，仅统计 Token。",
             unpriced.len()
         ));
     }
     if failed > 0 {
-        notes.push(format!(
-            "{failed} source(s) could not be read and are left out of the figures (see sources)."
-        ));
+        notes.push(format!("{failed} 个来源读取失败，未计入统计。"));
     }
     if granularity == UsageGranularity::Request && turns == 0 {
-        notes.push("No model call was recorded in this window.".into());
+        notes.push("当前时间范围内暂无调用记录。".into());
     }
     notes
 }
@@ -594,7 +584,7 @@ mod tests {
         assert_eq!(series.granularity, UsageGranularity::Session);
         assert_eq!(series.total.turns, None);
         assert_eq!(series.total.max_request, None);
-        assert!(series.notes.iter().any(|n| n.contains("Per session")));
+        assert!(series.notes.iter().any(|n| n.contains("按会话开始日统计")));
         // The coarse session counts on its start day.
         let day29 = series.days.iter().find(|d| d.date == "2026-10-29").unwrap();
         assert_eq!(day29.new_input, 500);

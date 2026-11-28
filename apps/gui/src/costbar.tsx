@@ -11,6 +11,7 @@ import { ErrorBox, colorOf, hueOf, useAgents } from "./components";
 import { useHubData } from "./hub";
 import { prettyModel } from "./lib/models";
 import { compactUsage } from "./lib/usage";
+import { useIsTouch } from "./lib/useInputMode";
 import "./costbar.css";
 
 /** Dollars, keeping a third decimal only when the amount is under ten cents. */
@@ -34,6 +35,7 @@ function hueOfSlice(slice: RunCostSlice, agents?: Agent[]) {
 export function RunCostBar({ runId }: { runId: string }) {
   const cost = useHubData(() => api.runCost(runId), [runId], (e) => e.type === "agent.usage");
   const agents = useAgents();
+  const touch = useIsTouch();
   const [hover, setHover] = useState<number>();
   const data = cost.data;
   const slices = data?.slices ?? [];
@@ -110,7 +112,9 @@ export function RunCostBar({ runId }: { runId: string }) {
                 </span>
               </>
             ) : (
-              <span className="muted small">悬停或聚焦一段，看金额与 token</span>
+              <span className="muted small">
+                {touch ? "点按一段，看金额与 token" : "悬停或聚焦一段，看金额与 token"}
+              </span>
             )}
           </div>
           <ul className="costbar-legend">

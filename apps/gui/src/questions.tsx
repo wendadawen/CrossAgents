@@ -6,7 +6,7 @@ import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import { api, errorText } from "./api";
 import { Avatar, ErrorBox, displayName, sessionHref } from "./components";
-import { useHubData } from "./hub";
+import { useSharedQuestions } from "./hub";
 import { remaining } from "./lib/policy";
 import { navigate } from "./App";
 
@@ -16,7 +16,7 @@ const RECENT_MS = 24 * 3600 * 1000;
 const FIT = 3;
 
 export function useQuestions() {
-  return useHubData(() => api.questions(true), [], (e) => e.type.startsWith("human."));
+  return useSharedQuestions();
 }
 
 /** Open questions and notices, newest first, then recent defaults. */

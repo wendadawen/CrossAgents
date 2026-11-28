@@ -488,7 +488,7 @@ impl Accounts {
             };
             let account = Account {
                 id,
-                label: format!("本机 {} 登录", capitalize(name)),
+                label: format!("{} 默认账号", capitalize(name)),
                 ..probe
             };
             self.store().insert_account(&account).await?;

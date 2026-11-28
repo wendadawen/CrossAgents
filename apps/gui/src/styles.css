@@ -1481,54 +1481,85 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 }
 .setting-label { font-weight: 500; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .setting-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.setting-label-tip { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: default; outline: none; }
 .title-with-tip { position: relative; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .field-label { position: relative; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.info-tip { position: relative; display: inline-flex; align-items: center; cursor: default; outline: none; }
-.title-with-tip > .info-tip,
-.field-label > .info-tip,
-.guide-step-title > .info-tip,
-.guide-goal-title > .info-tip { position: static; }
 .guide-step-title,
 .guide-goal-title { position: relative; }
-.setting-label-tip-icon { display: inline-flex; align-items: center; color: var(--muted); opacity: 0.55; flex-shrink: 0; transition: opacity 0.12s ease; }
-.setting-label-tip:hover .setting-label-tip-icon,
-.setting-label-tip:focus-visible .setting-label-tip-icon,
-.setting-label-tip:focus-within .setting-label-tip-icon,
-.info-tip:hover .setting-label-tip-icon,
-.info-tip:focus-visible .setting-label-tip-icon,
-.info-tip:focus-within .setting-label-tip-icon { opacity: 0.95; }
-.setting-label-tip-bubble {
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 40;
+.info-tip,
+button.info-tip-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -3px -4px -3px -2px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button.info-tip-btn:hover:not(:disabled),
+.info-tip-btn:hover,
+.info-tip-btn.is-open {
+  background: transparent;
+  color: var(--text);
+}
+button.info-tip-btn:focus-visible,
+.info-tip-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.setting-label-tip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.6;
+  transition: opacity 0.12s ease;
+}
+.info-tip-btn:hover .setting-label-tip-icon,
+.info-tip-btn.is-open .setting-label-tip-icon,
+.info-tip-btn:focus-visible .setting-label-tip-icon {
+  opacity: 1;
+}
+.info-tip-portal {
+  position: fixed;
+  z-index: 1100;
   width: max-content;
-  max-width: min(320px, 70vw);
-  padding: 6px 10px;
+  padding: 7px 11px;
   border-radius: var(--radius-sm);
   background: var(--text);
   color: var(--surface);
   font-size: 12px;
   font-weight: 400;
   letter-spacing: normal;
-  line-height: 1.45;
+  line-height: 1.48;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: left;
   box-shadow: var(--shadow-float);
   pointer-events: none;
-  opacity: 0;
-  transform: translateY(-2px);
-  transition: opacity 0.12s ease, transform 0.12s ease;
+  animation: info-tip-in 0.12s ease both;
 }
-.setting-label-tip:hover .setting-label-tip-bubble,
-.setting-label-tip:focus-visible .setting-label-tip-bubble,
-.setting-label-tip:focus-within .setting-label-tip-bubble,
-.info-tip:hover .setting-label-tip-bubble,
-.info-tip:focus-visible .setting-label-tip-bubble,
-.info-tip:focus-within .setting-label-tip-bubble {
-  opacity: 1;
-  transform: translateY(0);
+.info-tip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: var(--text);
+  transform: rotate(45deg);
+}
+.info-tip-portal.place-bottom .info-tip-arrow { top: -3px; }
+.info-tip-portal.place-top .info-tip-arrow { bottom: -3px; }
+@keyframes info-tip-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .inline-rename { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .inline-rename input { width: min(220px, 55vw); min-height: 28px; padding: 3px 8px; font-size: 13px; }
@@ -1625,10 +1656,11 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 
 /* Subscription overview */
 .quota-section { container-type: inline-size; gap: 14px; }
-.quota-header, .quota-filters { flex-wrap: wrap; }
+.quota-header { flex-wrap: wrap; }
 .quota-header > .muted { white-space: nowrap; }
-.quota-filters { display: flex; align-items: center; gap: 8px; }
-.quota-filters select { width: auto; max-width: 100%; font-size: 12px; }
+.quota-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
+.quota-toolbar select { width: auto; max-width: 100%; font-size: 12.5px; }
+.quota-add-btn { flex: 0 0 auto; white-space: nowrap; }
 .quota-no-match { padding: 16px 0; }
 
 .accounts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -1637,10 +1669,8 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
   .accounts-deck .account-row.open { grid-column: 1 / -1; }
   .accounts-deck .account-row.open .account-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
 }
-.accounts-list { gap: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .account-row { display: flex; flex-direction: column; min-width: 0; }
 .accounts-deck .account-row { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.accounts-list .account-row + .account-row { border-top: 1px solid var(--border); }
 .accounts-deck .account-row.is-risk { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
 .accounts-deck .account-row.is-blocked { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
 

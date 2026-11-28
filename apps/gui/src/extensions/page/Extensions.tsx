@@ -12,7 +12,7 @@ import { useState } from "react";
 import type { ExtensionInfo } from "@bindings/ExtensionInfo";
 import { api, errorText } from "../../api";
 import { ErrorBox, InfoTip } from "../../components";
-import { useHubData } from "../../hub";
+import { useSharedHubResource } from "../../hub";
 import * as draft from "../../lib/draft";
 import { startNew } from "../../menubar";
 import { useExtensions } from "../defaults";
@@ -23,7 +23,7 @@ import { enableState, pluginRequestDraft } from "./model.ts";
 import { NarrowBackButton } from "../../shell/BackButton";
 
 export function ExtensionsView() {
-  const list = useHubData(() => api.listExtensions().then((r) => r.extensions), [], (e) => e.type === "extension.changed");
+  const list = useSharedHubResource("extensions", () => api.listExtensions().then((r) => r.extensions), (e) => e.type === "extension.changed");
   const snapshot = useExtensions();
   const safe = useSafeMode();
   const [want, setWant] = useState("");

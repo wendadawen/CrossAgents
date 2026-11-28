@@ -7,7 +7,7 @@ import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import { ACTIVE_RUN, useRunTree } from "./App";
 import { api } from "./api";
-import { useHubData } from "./hub";
+import { useSharedHubResource } from "./hub";
 import { homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "./lib/projectView";
 export { homeOf, isChat, wsKey, wsName } from "./lib/projectView";
 import { useAgents } from "./components";
@@ -52,11 +52,14 @@ export function useWorkspaces() {
 
 /** All project runs, including old runs and those without a source or plan. */
 export function useProjectRuns(key: string) {
-  return useHubData(async () => {
-    if (!key) return [];
-    const { runs } = await api.listRuns();
-    return Promise.all(runs.filter((run) => wsKey(run.repo) === wsKey(key)).map((run) => api.getRun(run.id)));
-  }, [key], (e) => e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off");
+  return useSharedHubResource(
+    key ? `projectRuns:${key}` : null,
+    async () => {
+      const { runs } = await api.listRuns();
+      return Promise.all(runs.filter((run) => wsKey(run.repo) === wsKey(key)).map((run) => api.getRun(run.id)));
+    },
+    (e) => e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off",
+  );
 }
 
 /** The group of chats outside any project; not a repository, so never offered as a workspace. */

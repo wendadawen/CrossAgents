@@ -13,8 +13,8 @@ import { deliveryOf, lastError, markAllSeen, useActivity, useDelivery, useUnread
 import { api, errorText } from "./api";
 import type { DevHub } from "./bridge";
 import { buildTag, compareBuilds } from "./lib/build";
-import { Avatar, BrandMark, Icon, ModelMark, VendorMark, ago, displayName, isAgent, relationText, sessionHref, sessionLabel } from "./components";
-import { useHubData, useHubInfo, useConnectionStatus, onHubEvent } from "./hub";
+import { Avatar, BrandMark, Icon, ModelMark, VendorMark, ago, displayName, isAgent, relationText, sessionHref, sessionLabel, useAgents } from "./components";
+import { useWorks, useHubInfo, useConnectionStatus, onHubEvent } from "./hub";
 import { ChatAvatar } from "./ChatAvatar";
 import { useChatProfile } from "./lib/chatProfile";
 import { vendorLabel } from "./lib/models";
@@ -104,7 +104,7 @@ const CRAWL_PX_PER_MS = 0.04;
 const CRAWL_MIN_PX = 8;
 /** Minimalist 44px collapsed icon rail: expand, new, search, live/waiting session avatars, tools popover, settings. */
 export function SidebarRail({ route, onExpand }: { route: string[]; onExpand: () => void }) {
-  const agents = useHubData(() => api.listAgents().then((r) => r.agents), [], (e) => e.type.startsWith("agent."));
+  const agents = useAgents();
   const questions = useQuestions();
   const unread = useUnread();
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -267,25 +267,6 @@ const labelOf = (a: Agent) => sessionLabel(a);
 const WORKS_PER_PROJECT = 3;
 /** The fold of the work groups no project claims. */
 const OTHER_WORKS = "__other_works";
-
-/**
- * The work groups (docs/tasks/G1.md §3.5): one row each, however many rounds they have had.
- * This is the list only — one request — so every group can be placed under its project without
- * reading each group's rounds. `WorkDetails` below reads those, and only for a row that opens.
- * `enabled` is false on a hub that does not have the page (an older hub, or one whose token may
- * not read it), which this then does not even ask.
- */
-function useWorks(enabled: boolean) {
-  return useHubData(
-    async () => {
-      if (!enabled) return [];
-      const { works } = await api.listWorks();
-      return works.slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    },
-    [enabled],
-    (e) => e.type.startsWith("work.") || e.type.startsWith("run."),
-  );
-}
 
 /** Work details are shared by the sidebar: read on a row's fold, refreshed while it stays open. */
 const workDetails = new WorkDetails();

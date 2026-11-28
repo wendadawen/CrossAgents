@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const srcDir = new URL("..", import.meta.url).pathname;
+const repoRoot = join(srcDir, "../../..");
+
+function readGui(rel: string): string {
+  return readFileSync(join(srcDir, rel), "utf8");
+}
+
+function walkFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+test("Usage view uses unified InfoTip instead of local Info popover", () => {
+  const usageTsx = readGui("views/Usage.tsx");
+  const usageCss = readGui("usage.css");
+  assert.equal(/\bfunction\s+Info\s*\(/.test(usageTsx), false);
+  assert.equal(/\.usage-info\b/.test(usageCss), false);
+});
+
+test("Quota keeps card view only and removes legacy list switcher", () => {
+  const quotaTsx = readGui("views/Quota.tsx");
+  const stylesCss = readGui("styles.css");
+  assert.equal(/accounts-list/.test(quotaTsx), false);
+  assert.equal(/aria-label="账号视图"/.test(quotaTsx), false);
+  assert.equal(/\.accounts-list\b/.test(stylesCss), false);
+});
+
+test("Home composer removes verbose remote path placeholder chip copy", () => {
+  const homeTsx = readGui("views/Home.tsx");
+  assert.equal(homeTsx.includes("输入中心上的路径"), false);
+});
+
+test("Agents view uses dynamic perspective copy and friendly role label", () => {
+  const agentsTsx = readGui("views/Agents.tsx");
+  assert.equal(agentsTsx.includes("开场说明"), false);
+  assert.equal(agentsTsx.includes("<h2>本机的 CLI</h2>"), false);
+});
+
+test("Hub usage notes backend and frontend omit raw English Per request / Per session prose", () => {
+  const rustUsage = readFileSync(join(repoRoot, "crates/hub/src/usage_series.rs"), "utf8");
+  assert.equal(rustUsage.includes("Per request:"), false);
+  assert.equal(rustUsage.includes("Per session:"), false);
+});
+
+test("every CSS custom property referenced without a fallback is defined", () => {
+  const files = walkFiles(srcDir);
+  const defs = new Set<string>(["--sidebar-width"]);
+  const cssFiles: string[] = [];
+
+  for (const f of files) {
+    if (!/\.(css|tsx?)$/.test(f)) continue;
+    const text = readFileSync(f, "utf8");
+    for (const m of text.matchAll(/(?:--[a-zA-Z0-9_-]+)\s*:/g)) {
+      defs.add(m[0].replace(/\s*:$/, ""));
+    }
+    for (const m of text.matchAll(/["'](--[a-zA-Z0-9_-]+)["']/g)) {
+      defs.add(m[1]);
+    }
+    if (f.endsWith(".css")) cssFiles.push(f);
+  }
+
+  const missing: string[] = [];
+  for (const f of cssFiles) {
+    const css = readFileSync(f, "utf8");
+    for (const m of css.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)\s*\)/g)) {
+      if (!defs.has(m[1])) missing.push(`${f}: ${m[1]}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});

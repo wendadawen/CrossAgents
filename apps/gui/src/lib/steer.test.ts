@@ -77,7 +77,7 @@ test("a session that runs outside the hub is not promised a start it will never 
   assert.match(held, /自己来取/);
   assert.doesNotMatch(held, /自动启动/);
   const starting = composerHint({ platform: "other", state: "starting", steer: false, interrupt: false });
-  assert.match(starting, /正在启动/);
+  assert.match(starting, /准备中/);
 });
 
 test("the placeholder says what Enter will do with what is typed", () => {
@@ -90,5 +90,16 @@ test("the placeholder says what Enter will do with what is typed", () => {
   const held = composerPlaceholder({ platform: "other", name: "Ada", state: "held", steer: false });
   assert.match(held, /不在 hub 里运行/);
   assert.match(held, /自己来取/);
-  assert.match(composerPlaceholder({ platform: "other", name: "Ada", state: "starting", steer: false }), /正在启动/);
+  assert.match(composerPlaceholder({ platform: "other", name: "Ada", state: "starting", steer: false }), /准备中/);
+});
+
+test("touch mode omits desktop keyboard shortcuts cleanly", () => {
+  for (const state of ["idle", "starting", "held", "turn"] as const) {
+    const hint = composerHint({ platform: "other", state, steer: true, interrupt: true, touch: true });
+    const ph = composerPlaceholder({ platform: "mac", name: "Ada", state, steer: true, touch: true });
+    assert.doesNotMatch(hint, /Enter|Ctrl|⌘|⇧|Esc/i);
+    assert.doesNotMatch(ph, /Enter|Ctrl|⌘|⇧|Esc/i);
+  }
+  assert.equal(composerHint({ platform: "other", state: "idle", steer: true, interrupt: true, touch: true }), "");
+  assert.equal(composerPlaceholder({ platform: "mac", name: "Ada", state: "idle", steer: true, touch: true }), "给 Ada 发消息…");
 });

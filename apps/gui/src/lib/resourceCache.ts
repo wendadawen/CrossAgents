@@ -9,9 +9,24 @@ export class ResourceCache<T> {
 
   private load: () => Promise<T>;
   private maxAgeMs: number;
-  constructor(load: () => Promise<T>, maxAgeMs = 30_000) {
+  private formatError: (err: unknown) => string;
+
+  constructor(
+    load: () => Promise<T>,
+    maxAgeMs = 30_000,
+    formatError: (err: unknown) => string = String,
+  ) {
     this.load = load;
     this.maxAgeMs = maxAgeMs;
+    this.formatError = formatError;
+  }
+
+  get subscriberCount(): number {
+    return this.listeners.size;
+  }
+
+  setLoader(load: () => Promise<T>) {
+    this.load = load;
   }
 
   subscribe = (listener: () => void) => {
@@ -21,13 +36,39 @@ export class ResourceCache<T> {
   snapshot = () => this.state;
   private emit() { this.listeners.forEach((listener) => listener()); }
 
+  /** Populates data synchronously (e.g. from handshake `/v1/info`) without triggering a redundant read. */
+  seed = (data: T) => {
+    this.epoch++;
+    this.flight = undefined;
+    this.dirty = false;
+    this.readAt = Date.now();
+    this.state = { data, loading: false };
+    this.emit();
+  };
+
   /** A different connection must never receive the old connection's response or list. */
   reset = () => {
     this.epoch++;
     this.flight = undefined;
     this.dirty = false;
+    this.readAt = 0;
     this.state = { loading: true };
     this.emit();
+  };
+
+  /**
+   * Transient disconnect or out-of-band staleness on the same hub: discards stale in-flight
+   * reads and marks `readAt = 0` so the next `ensure()` revalidates while keeping rendered `data`.
+   */
+  invalidate = () => {
+    this.epoch++;
+    this.flight = undefined;
+    this.dirty = false;
+    this.readAt = 0;
+    if (this.state.data === undefined && !this.state.loading) {
+      this.state = { loading: true };
+      this.emit();
+    }
   };
 
   refresh = (): Promise<void> => {
@@ -36,14 +77,19 @@ export class ResourceCache<T> {
       return this.flight;
     }
     const epoch = this.epoch;
-    this.flight = Promise.resolve().then(this.load).then(
+    const load = this.load;
+    this.flight = Promise.resolve().then(load).then(
       (data) => {
         if (epoch === this.epoch) {
           this.readAt = Date.now();
           this.state = { data, loading: false };
         }
       },
-      (error) => { if (epoch === this.epoch) this.state = { ...this.state, error: String(error), loading: false }; },
+      (error) => {
+        if (epoch === this.epoch) {
+          this.state = { ...this.state, error: this.formatError(error), loading: false };
+        }
+      },
     ).then(() => {
       if (epoch !== this.epoch) return;
       this.flight = undefined;
@@ -58,6 +104,11 @@ export class ResourceCache<T> {
 
   /** Mounts share the current request and keep a usable list when a page returns. */
   ensure = () => {
-    if (!this.flight && (this.state.data === undefined || Date.now() - this.readAt >= this.maxAgeMs)) void this.refresh();
+    if (
+      !this.flight &&
+      (this.state.data === undefined || this.readAt === 0 || Date.now() - this.readAt >= this.maxAgeMs)
+    ) {
+      void this.refresh();
+    }
   };
 }

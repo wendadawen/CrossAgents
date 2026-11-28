@@ -43,9 +43,33 @@ export function canSteer(capabilities: { steer: boolean } | null | undefined): b
  * session that runs outside the hub (`held`) never starts a turn of its own, so the old
  * "agent 离线时会自动启动" would be a lie there.
  */
-export function composerHint({ state, steer, interrupt, platform }: { state: DeliveryState; steer: boolean; interrupt: boolean; platform: ShortcutPlatform }): string {
+export function composerHint({
+  state,
+  steer,
+  interrupt,
+  platform,
+  touch = false,
+}: {
+  state: DeliveryState;
+  steer: boolean;
+  interrupt: boolean;
+  platform: ShortcutPlatform;
+  touch?: boolean;
+}): string {
+  if (touch) {
+    switch (state) {
+      case "idle":
+        return "";
+      case "starting":
+        return "会话准备中，可直接发送";
+      case "held":
+        return "外部会话，发消息将等待接收";
+      case "turn":
+        return "处理中，新消息将排队";
+    }
+  }
   if (state === "idle") return `Enter 发送 · ${shortcut(platform, "Shift+Enter")} 换行 · agent 离线时会自动启动`;
-  if (state === "starting") return `Enter 排队 · ${shortcut(platform, "Shift+Enter")} 换行 · 它的会话正在启动，起来后按顺序发`;
+  if (state === "starting") return `Enter 排队 · ${shortcut(platform, "Shift+Enter")} 换行 · 会话准备中，起来后按顺序发`;
   if (state === "held") return `Enter 排队 · ${shortcut(platform, "Shift+Enter")} 换行 · 它不在 hub 里跑，会自己来取消息`;
   const keys = [
     "Enter 排队",
@@ -58,13 +82,37 @@ export function composerHint({ state, steer, interrupt, platform }: { state: Del
   return keys.join(" · ");
 }
 
-/** What the empty box says: while messages wait, what typing and Enter will do with it. */
-export function composerPlaceholder({ name, state, steer, platform }: { name: string; state: DeliveryState; steer: boolean; platform: ShortcutPlatform }): string {
+/** What the empty box says: while messages wait, what typing and sending will do with it. */
+export function composerPlaceholder({
+  name,
+  state,
+  steer,
+  platform,
+  touch = false,
+}: {
+  name: string;
+  state: DeliveryState;
+  steer: boolean;
+  platform: ShortcutPlatform;
+  touch?: boolean;
+}): string {
+  if (touch) {
+    switch (state) {
+      case "idle":
+        return `给 ${name} 发消息…`;
+      case "starting":
+        return "会话准备中，可直接发消息…";
+      case "held":
+        return `${name} 在外部运行，发消息将等待接收…`;
+      case "turn":
+        return `${name} 处理中，发消息将排队…`;
+    }
+  }
   switch (state) {
     case "idle":
       return `给 ${name} 发消息，@ 点名协作者或模型，/ 看指令`;
     case "starting":
-      return `${name} 的会话正在启动，Enter 排队，起来后按顺序发`;
+      return `${name} 的会话准备中，Enter 排队，起来后按顺序发`;
     case "held":
       return `${name} 不在 hub 里运行，消息会等它自己来取`;
     case "turn":

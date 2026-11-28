@@ -19,7 +19,7 @@ import {
   sessionHref,
   useAgents,
 } from "../components";
-import { onHubEvent, useHubData, usePlugins } from "../hub";
+import { onHubEvent, usePlugins, useSharedHubResource } from "../hub";
 import { useArmed } from "../parts";
 import { AvatarChoice } from "./AvatarGallery";
 import { ConnectExternal, ConnectInstructions } from "./External";
@@ -28,6 +28,8 @@ import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reason
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../lib/installState";
 import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { useOperation } from "../lib/features";
+import { cliSectionTitle, hubSubject } from "../lib/perspective";
+import { useHubPerspective } from "../lib/usePerspective";
 import { EgressPicker, proxyOf } from "../egressPicks";
 import { PermissionPicks } from "../permissionPicks";
 import { unusableOf } from "../lib/unusable";
@@ -36,9 +38,9 @@ import type { CliInfo } from "@bindings/CliInfo";
 
 export function AgentsPage() {
   const agents = useAgents();
-  const runs = useHubData(
+  const runs = useSharedHubResource(
+    "runIds",
     () => api.listRuns().then((r) => new Set(r.runs.map((x) => x.id))),
-    [],
     (e) => e.type.startsWith("run."),
   );
   const [editing, setEditing] = useState<"external" | Agent>();
@@ -155,6 +157,7 @@ const PROBE_POLLS = 40;
  * so a CLI installed in a terminal shows up without restarting the hub.
  */
 function VendorClis() {
+  const perspective = useHubPerspective();
   const plugins = usePlugins();
   const [confirm, setConfirm] = useState<Job>();
   const [jobs, setJobs] = useState<Record<string, Progress>>({});
@@ -278,7 +281,7 @@ function VendorClis() {
   return (
     <section className="settings-section">
       <div className="settings-head">
-        <h2>本机的 CLI</h2>
+        <h2>{cliSectionTitle(perspective)}</h2>
         <span className="chip">
           {installed} / {list.length} 已安装
         </span>
@@ -566,7 +569,7 @@ function InstallProgress({ job }: { job: Progress }) {
 
 /** Notes the agents keep across runs (note_write with scope "team"). */
 function TeamNotes() {
-  const notes = useHubData(() => api.notes("team"), [], (e) => e.type === "note.written");
+  const notes = useSharedHubResource("teamNotes", () => api.notes("team"), (e) => e.type === "note.written");
   const list = notes.data?.notes ?? [];
   if (!list.length) return null;
   return (
@@ -654,6 +657,7 @@ function SessionRow({
 
 /** Edits an agent's card: name, face, persona, model. Agents are made by the start page or by a lead. */
 export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent; onDone: () => void; focusPermission?: boolean }) {
+  const perspective = useHubPerspective();
   const plugins = usePlugins();
   const [profile, setProfile] = useState<AgentProfile>(agent.profile);
   const [model, setModel] = useState<string>();
@@ -758,12 +762,19 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         </div>
       </div>
 
-      <Field label="开场说明" hint="专长与工作方式，不填也可。">
+      <Field label="角色设定" hint="专长、语气或长期规则，不填也可。">
         <textarea rows={4} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="可选" />
       </Field>
 
       <ModelField value={modelValue} models={reasoningModels(agent.plugin, models, modelValue)} plugin={agent.plugin} onChange={setModel} />
-      <Field label="网络出口" hint="修改代理后，空闲会话将重启生效。">
+      <Field
+        label="网络出口"
+        hint={
+          perspective.remote
+            ? `决定 ${hubSubject(perspective)} 访问模型 API 的网络出口；修改后空闲会话重启生效。`
+            : "修改代理后，空闲会话将重启生效。"
+        }
+      >
         <EgressPicker
           value={proxy}
           onChange={setProxy}
@@ -806,7 +817,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
       </div>
       <p className="muted small" style={{ margin: 0 }}>
         @{agent.name} · {agent.plugin}
-        {agent.driver ? ` · ${agent.driver}` : ""} · 新的开场说明在它下次开会话时生效；模型从下一轮起生效。
+        {agent.driver ? ` · ${agent.driver}` : ""} · 新的角色设定在下次开会话时生效；模型从下一轮起生效。
       </p>
 
       <ErrorBox error={error ?? plugins.error} />

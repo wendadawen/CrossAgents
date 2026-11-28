@@ -2,17 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import type { Agent } from "@bindings/Agent";
 import type { ImportableSession } from "@bindings/ImportableSession";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { SessionCandidate } from "@bindings/SessionCandidate";
 import { api, ApiError, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
 import { navigate } from "../App";
 import { Avatar, BrandMark, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
-import { useHubData } from "../hub";
+import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, normalizeNodeOs, selectNode, useNodePlugins, useNodes, useSelectedNode } from "../nodes";
 import { OsIcon } from "../osIcon";
-import { useConnectionState } from "../lib/useConnection";
+import { formatAccountLabel, hubSubject } from "../lib/perspective";
+import { useHubPerspective } from "../lib/usePerspective";
 import { t } from "../lib/i18n";
 import { isImeEvent } from "../lib/ime";
 import { modelDisplay } from "../lib/modelDisplay";
@@ -131,9 +131,10 @@ export function HomeView() {
   const current = scope ? list.find((w) => w.key === scope || w.key === wsKey(scope)) : undefined;
   const fallbackScopePath = scope && scope !== CHATS && /[\\/]/.test(scope) ? scope : undefined;
   const [folder, setFolder] = useState<string>();
+  const perspective = useHubPerspective();
   // A remote hub or a remote execution node has its folders on that machine: there is no
   // local system dialog for them, so the person types the path on that machine.
-  const remote = useConnectionState()?.mode === "remote";
+  const remote = perspective.remote;
   const manualOnly = remote || isRemoteNode;
   const [pathEntry, setPathEntry] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
@@ -179,7 +180,7 @@ export function HomeView() {
   };
   const accountLabel = (id?: string) => {
     const a = quota.data?.accounts.find((x) => x.account.id === id);
-    return a ? a.account.label || a.account.id : undefined;
+    return a ? formatAccountLabel(a.account.label, a.account.id, perspective) : undefined;
   };
   // Archived conversations are not picked again.
   const everyone = machineAgents;
@@ -260,12 +261,9 @@ export function HomeView() {
   const sessionRepo = cwd ?? (mode === "run" && picked?.kind !== "model" ? baseLeadAgent?.cwd : undefined);
   // A chat with no workspace carries on one of the standalone chats, each in its own directory.
   const chatsOnly = !sessionRepo && mode === "chat";
-  const sessions = useHubData(
-    () =>
-      sessionRepo || chatsOnly
-        ? api.sessionCandidates(sessionRepo).then((r) => r.sessions)
-        : Promise.resolve([] as SessionCandidate[]),
-    [sessionRepo, chatsOnly],
+  const sessions = useSharedHubResource(
+    sessionRepo || chatsOnly ? `sessionCandidates:${sessionRepo ?? ""}:${chatsOnly ? "1" : "0"}` : null,
+    () => api.sessionCandidates(sessionRepo).then((r) => r.sessions),
     (e) => e.type.startsWith("agent.") || e.type === "run.status_changed" || e.type === "task.handed_off",
   );
   const [importAllDirs, setImportAllDirs] = useState(false);
@@ -273,12 +271,12 @@ export function HomeView() {
   const [chatWorktree, setChatWorktree] = useState(false);
   const [modelOpenSignal, setModelOpenSignal] = useState(0);
   const favorites = useModelFavorites();
-  const importable = useHubData(
+  const importable = useSharedHubResource(
+    !isRemoteNode ? `importableSessions:${importAllDirs ? "*" : sessionRepo ?? ""}` : null,
     () =>
-      isRemoteNode
-        ? Promise.resolve([] as ImportableSession[])
-        : api.importableSessions(importAllDirs ? undefined : sessionRepo).then((r) => r.candidates.filter((c) => !c.existing_agent_id)),
-    [sessionRepo, importAllDirs, isRemoteNode],
+      api
+        .importableSessions(importAllDirs ? undefined : sessionRepo)
+        .then((r) => r.candidates.filter((c) => !c.existing_agent_id)),
     (e) => e.type === "agent.created" || e.type === "agent.removed",
   );
   useEffect(() => {
@@ -759,7 +757,13 @@ export function HomeView() {
     const favItems: MenuItem[] = [];
     const grouped = offered.flatMap((p: PluginInfo): MenuItem[] => {
       const logins = accountsOf(p.name);
-      const groups = logins.length > 1 ? logins.map((a) => ({ account: a.account.id, title: `${vendorLabel(p.name)} · ${a.account.label || a.account.id}` })) : [{ account: undefined, title: vendorLabel(p.name) }];
+      const groups =
+        logins.length > 1
+          ? logins.map((a) => ({
+              account: a.account.id,
+              title: `${vendorLabel(p.name)} · ${formatAccountLabel(a.account.label, a.account.id, perspective)}`,
+            }))
+          : [{ account: undefined, title: vendorLabel(p.name) }];
       return groups.flatMap(({ account, title }): MenuItem[] => [
         { kind: "header", key: `h-${p.name}-${account ?? ""}`, label: title },
         ...reasoningModels(p.name, modelsFor(p, account), modelsFor(p, account).find((m) => isOn({ plugin: p.name, model: m, ...(account ? { account } : {}) }))).map((m): MenuItem => {
@@ -1022,9 +1026,9 @@ export function HomeView() {
                 placeholder={
                   isRemoteNode
                     ? `${activeRemote.name} 上的路径，例如 ${activeRemote.default_cwd || "/Users/you/project"}`
-                    : "中心上的路径，例如 /home/me/project 或 C:\\work\\project"
+                    : `${hubSubject(perspective)}上的路径，例如 /home/me/project 或 C:\\work\\project`
                 }
-                aria-label={isRemoteNode ? `${activeRemote.name} 上的路径` : "中心上的路径"}
+                aria-label={isRemoteNode ? `${activeRemote.name} 上的路径` : `${hubSubject(perspective)}上的路径`}
                 autoFocus
               />
               <button type="button" className="primary small" onClick={useManualPath} disabled={!manualPath.trim()}>
@@ -1065,7 +1069,7 @@ export function HomeView() {
               )}
               <ChipMenu
                 icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current!.path))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
-                label={wsLabel ?? (isRemoteNode ? `${activeRemote.name} · 随便聊聊` : remote ? "输入中心上的路径" : t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace"))}
+                label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
                 title={folder ?? current?.path}
                 items={wsItems}
                 up

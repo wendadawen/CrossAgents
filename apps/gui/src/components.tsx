@@ -54,7 +54,9 @@ import type { AgentStatus } from "@bindings/AgentStatus";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { api, errorText } from "./api";
-import { useHubData } from "./hub";
+import { useSharedAgents } from "./hub";
+import { InfoTip } from "./InfoTip";
+export { InfoTip };
 import { parseBlocks, parseInline, softBreaks, type Block, type Inline, type InlineMediaKind } from "./lib/markdown";
 import { MediaCard } from "./MediaCard";
 import { codeFileTarget, docLinkPath } from "./lib/filelinks";
@@ -172,46 +174,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
-/** Compact inline info icon whose concise hint appears on hover, focus, or tap. */
-export function InfoTip({ text, focusable = true }: { text: string; focusable?: boolean }) {
-  return (
-    <span
-      className="info-tip"
-      tabIndex={focusable ? 0 : undefined}
-      aria-label={text}
-      onClick={
-        focusable
-          ? (e) => {
-              e.stopPropagation();
-            }
-          : undefined
-      }
-    >
-      <span className="setting-label-tip-icon" aria-hidden="true">
-        <Icon name="info" size={13} />
-      </span>
-      <span className="setting-label-tip-bubble" role="tooltip">
-        {text}
-      </span>
-    </span>
-  );
-}
-
-/** Setting row label whose explanatory hint appears on hover/focus instead of occupying permanent vertical space. */
+/** Setting row label whose concise explanation opens on hover, focus, or tap without taking extra row height. */
 export function SettingLabel({ label, hint, children }: { label: string; hint?: string; children?: ReactNode }) {
   return (
-    <div className={hint ? "setting-label setting-label-tip" : "setting-label"} tabIndex={hint ? 0 : undefined}>
+    <div className="setting-label">
       <span>{label}</span>
-      {hint && (
-        <>
-          <span className="setting-label-tip-icon" aria-hidden="true">
-            <Icon name="info" size={13} />
-          </span>
-          <span className="setting-label-tip-bubble" role="tooltip">
-            {hint}
-          </span>
-        </>
-      )}
+      {hint && <InfoTip text={hint} />}
       {children}
     </div>
   );
@@ -238,11 +206,7 @@ export const ago = when;
 
 /** All agents, kept fresh by agent events; for showing names instead of ids. */
 export function useAgents() {
-  return useHubData(
-    () => api.listAgents().then((r) => r.agents),
-    [],
-    (e) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed",
-  );
+  return useSharedAgents();
 }
 
 export function agentName(agents: Agent[] | undefined, id: string | null): string {

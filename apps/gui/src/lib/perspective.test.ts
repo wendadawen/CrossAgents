@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  autoDiscoverHint,
+  cliSectionTitle,
+  egressScanTitle,
+  formatAccountLabel,
+  formatEgressLabel,
+  hubSubject,
+  projectDirPlaceholder,
+  scanLoginHint,
+} from "./perspective.ts";
+
+const LOCAL = { remote: false, hubName: "m5pro" };
+const REMOTE = { remote: true, hubName: "m5pro" };
+const REMOTE_UNNAMED = { remote: true };
+
+test("hubSubject adapts between local and remote", () => {
+  assert.equal(hubSubject(LOCAL), "本机");
+  assert.equal(hubSubject(REMOTE), "m5pro");
+  assert.equal(hubSubject(REMOTE_UNNAMED), "中心");
+});
+
+test("section titles and hints never call remote hub '本机'", () => {
+  assert.equal(cliSectionTitle(LOCAL), "本机的 CLI");
+  assert.equal(cliSectionTitle(REMOTE), "m5pro 的 CLI");
+  assert.match(autoDiscoverHint(REMOTE), /m5pro已登录/);
+  assert.doesNotMatch(scanLoginHint(REMOTE), /本机/);
+  assert.doesNotMatch(egressScanTitle(REMOTE), /本机/);
+  assert.doesNotMatch(projectDirPlaceholder(REMOTE), /本机/);
+});
+
+test("formatAccountLabel rewrites legacy local labels for remote view and preserves custom names", () => {
+  assert.equal(formatAccountLabel("本机 Claude 登录", "claude", REMOTE), "Claude（m5pro）");
+  assert.equal(formatAccountLabel("本机的 Antigravity", "agy", REMOTE), "Antigravity（m5pro）");
+  assert.equal(formatAccountLabel("本机 Claude 登录", "claude", LOCAL), "Claude（本机）");
+  assert.equal(formatAccountLabel("工作主号", "claude-work", REMOTE), "工作主号");
+  assert.equal(formatAccountLabel(null, "codex", REMOTE), "codex");
+});
+
+test("formatEgressLabel makes Hub egress unambiguous on phone", () => {
+  assert.equal(formatEgressLabel("直连 (Direct)", "direct", REMOTE), "m5pro 直连");
+  assert.equal(formatEgressLabel("直连 (Direct)", "direct", LOCAL), "直连");
+  assert.equal(formatEgressLabel("本机 :7890", "local", REMOTE), "m5pro :7890");
+  assert.equal(formatEgressLabel("本机 :7890", "local", LOCAL), "本机 :7890");
+  assert.equal(formatEgressLabel("系统代理 (http://127.0.0.1:7890)", "system", REMOTE), "m5pro 系统代理 (http://127.0.0.1:7890)");
+  assert.equal(formatEgressLabel("HK 节点 (http://127.0.0.1:7891)", "custom", REMOTE), "HK 节点 (http://127.0.0.1:7891)");
+});

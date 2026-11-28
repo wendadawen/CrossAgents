@@ -11,6 +11,7 @@ import type { LinkStatus } from "@bindings/LinkStatus";
 import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteClientBridge, RemoteRelayDiagItem } from "../bridge";
 import { ApiError, api, errorText } from "../api";
 import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../components";
+import { useHubInfo } from "../hub";
 import { connectionWords, targetWords } from "../lib/connection";
 import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, pathWords, previewCode, type CodeFailure } from "../lib/link";
 import { useConnectionState } from "../lib/useConnection";
@@ -57,7 +58,13 @@ type Goal = "join" | "host";
 
 function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionState }) {
   const remoteClient = window.crossagents?.remoteClient;
-  const paired = state.remote;
+  const hubInfo = useHubInfo();
+  const liveHost = state.mode === "remote" ? hubInfo.data?.machine?.hostname?.trim() : undefined;
+  const effectiveState: ConnectionState =
+    state.remote && liveHost && liveHost !== state.remote.target.host
+      ? { ...state, remote: { ...state.remote, target: { ...state.remote.target, host: liveHost } } }
+      : state;
+  const paired = effectiveState.remote;
   // A machine with its own hub and nothing paired is most likely the centre.
   const canHost = !remoteClient && state.mode === "local" && state.bundledHub;
   const [goal, setGoal] = useState<Goal>(canHost && !paired ? "host" : "join");
@@ -79,7 +86,7 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
 
   return (
     <>
-      <CurrentSection state={state} />
+      <CurrentSection state={effectiveState} />
 
       {!remoteClient && (
         <section className="settings-section" data-section="guide">
@@ -103,7 +110,7 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
         </section>
       )}
 
-      {remoteClient || goal === "join" ? <JoinSection bridge={bridge} state={state} /> : <HostSection state={state} />}
+      {remoteClient || goal === "join" ? <JoinSection bridge={bridge} state={effectiveState} /> : <HostSection state={effectiveState} />}
 
       {paired && (
         <section className="settings-section">

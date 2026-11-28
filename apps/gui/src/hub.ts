@@ -3,9 +3,15 @@
 // responses stay the source of truth. Unknown event types are ignored.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Agent } from "@bindings/Agent";
 import type { Event as HubEvent } from "@bindings/Event";
+import type { HubInfo } from "@bindings/HubInfo";
+import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
+import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
+import type { Work } from "@bindings/Work";
 import { api, errorText, getBridge, refuseRequests } from "./api";
 import { ResourceCache } from "./lib/resourceCache";
+import { HubCacheRegistry, type HubCacheEntryOptions } from "./lib/hubCache";
 import { catalogEvent } from "./lib/catalogEvents";
 
 export type { HubEvent };
@@ -42,10 +48,11 @@ function setStatus(next: ConnectionStatus) {
 function setTransport(next: ConnectionStatus) {
   clearTimeout(pluginRefresh);
   pluginRefresh = undefined;
-  // A reconnect may reach a restarted or different hub. Discard old in-flight reads too.
+  // Transient reconnect on the same hub keeps stale lists rendered and forces revalidation once up.
   if (next !== "connected") {
     connectionEpoch++;
-    pluginCatalog.reset();
+    pluginCatalog.invalidate();
+    hubCache.invalidateAll();
   }
   transport = next;
   const mine = ++checks;
@@ -58,11 +65,17 @@ function setTransport(next: ConnectionStatus) {
         if (info.api === API_VERSION) {
           mismatch = undefined;
           refuseRequests(undefined);
-          return setStatus("connected");
+          hubCache.seed(HUB_INFO_KEY, info, loadHubInfo, { pinned: true });
+          setStatus("connected");
+          prewarmCoreResources(info);
+          return;
         }
         mismatch = { hub: info.api, gui: API_VERSION };
         const reason = `hub API ${info.api}, GUI API ${API_VERSION}: update both to the same version`;
         refuseRequests(reason);
+        connectionEpoch++;
+        pluginCatalog.reset();
+        hubCache.resetAll();
         setStatus(`offline: ${reason}`);
       },
       (err) => {
@@ -107,6 +120,7 @@ export function startEvents() {
         identity = next;
         connectionEpoch++;
         pluginCatalog.reset();
+        hubCache.resetAll();
         setTransport(transport);
       }
     };
@@ -194,7 +208,94 @@ export function useVersionMismatch(): VersionMismatch | undefined {
 
 export type Loaded<T> = { data?: T; error?: string; loading: boolean; reload: () => void };
 
-const pluginCatalog = new ResourceCache(() => api.listPlugins().then((r) => r.plugins));
+export type SharedResourceOptions = HubCacheEntryOptions & {
+  enabled?: boolean;
+  canLoad?: () => boolean;
+  debounceMs?: number;
+};
+
+export const HUB_INFO_KEY = "hubInfo";
+export const AGENTS_KEY = "agents";
+export const NODES_KEY = "nodes";
+export const WORKS_KEY = "works";
+export const QUESTIONS_KEY = "questions";
+export const QUOTA_KEY = "quota";
+
+const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
+const isAgentEvent = (e: HubEvent) =>
+  e.type === "agent.created" ||
+  e.type === "agent.updated" ||
+  e.type === "agent.removed" ||
+  e.type === "agent.status_changed";
+const isNodeEvent = (e: HubEvent) =>
+  e.type === "node.changed" ||
+  e.type === "device.created" ||
+  e.type === "device.updated" ||
+  e.type === "device.revoked";
+const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
+const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
+
+const loadHubInfo = (): Promise<HubInfo> => api.info();
+const loadAgents = (): Promise<Agent[]> => api.listAgents().then((r) => r.agents);
+const loadNodes = (): Promise<RemoteNodeInfo[]> => api.listNodes().then((r) => r.nodes);
+const loadWorks = async (): Promise<Work[]> => {
+  const { works } = await api.listWorks();
+  return works.slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+};
+const loadQuestions = (): Promise<ListQuestionsResponse> => api.questions(true);
+
+type ResourceSnapshot<T> = { data?: T; error?: string; loading: boolean };
+const EMPTY_SNAPSHOT: ResourceSnapshot<never> = { loading: false };
+const emptySnapshot = <T,>(): ResourceSnapshot<T> => EMPTY_SNAPSHOT;
+const NOOP_SUBSCRIBE = () => () => {};
+const NOOP_RELOAD = () => {};
+
+type ActiveWatch = {
+  relevant: (event: HubEvent) => boolean;
+  canLoad: () => boolean;
+  debounceMs?: number;
+};
+
+const hubCache = new HubCacheRegistry({ formatError: errorText });
+const activeWatchers = new Map<string, Set<ActiveWatch>>();
+const fallbackPredicates = new Map<string, (event: HubEvent) => boolean>();
+
+export function onHubReset(listener: () => void): () => void {
+  return hubCache.onReset(listener);
+}
+
+onHubEvent((event) => {
+  for (const key of fallbackPredicates.keys()) {
+    const entry = hubCache.peek(key);
+    if (!entry) continue;
+    const watchers = activeWatchers.get(key);
+    if (watchers && watchers.size > 0) {
+      let matched = false;
+      let canRefresh = false;
+      let debounceMs: number | undefined;
+      for (const watch of watchers) {
+        if (!watch.relevant(event)) continue;
+        matched = true;
+        if (watch.canLoad()) {
+          canRefresh = true;
+          if (watch.debounceMs !== undefined) {
+            debounceMs = debounceMs === undefined ? watch.debounceMs : Math.min(debounceMs, watch.debounceMs);
+          }
+        }
+      }
+      if (!matched) continue;
+      if (canRefresh && entry.subscriberCount > 0 && status === "connected") {
+        hubCache.scheduleRefresh(key, debounceMs);
+      } else {
+        hubCache.invalidate(key);
+      }
+    } else if (fallbackPredicates.get(key)?.(event)) {
+      hubCache.invalidate(key);
+    }
+  }
+});
+
+const pluginCatalog = new ResourceCache(() => api.listPlugins().then((r) => r.plugins), 30_000, errorText);
 let pluginRefresh: ReturnType<typeof setTimeout> | undefined;
 function schedulePlugins() {
   if (status !== "connected") return;
@@ -217,6 +318,106 @@ onHubEvent((event) => {
 statusListeners.add(() => { if (status === "connected") pluginCatalog.ensure(); });
 const refreshPlugins = () => status === "connected" ? pluginCatalog.refresh() : Promise.resolve();
 
+/** Warms essential shared lists right after handshake so navigation between tabs renders immediately. */
+function prewarmCoreResources(info: HubInfo) {
+  fallbackPredicates.set(HUB_INFO_KEY, isHubInfoEvent);
+  pluginCatalog.ensure();
+  prefetchHubResource(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
+  prefetchHubResource(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
+  prefetchHubResource(QUESTIONS_KEY, loadQuestions, isQuestionEvent, { pinned: true });
+  if (info.features?.includes("work")) {
+    prefetchHubResource(WORKS_KEY, loadWorks, isWorkEvent, { pinned: true });
+  }
+}
+
+export function refreshHubResource(key: string): Promise<void> {
+  if (status !== "connected") return Promise.resolve();
+  return hubCache.refresh(key);
+}
+
+export function prefetchHubResource<T>(
+  key: string,
+  load: () => Promise<T>,
+  relevant: (event: HubEvent) => boolean,
+  options?: { maxAgeMs?: number; pinned?: boolean; canLoad?: () => boolean; debounceMs?: number },
+): void {
+  fallbackPredicates.set(key, relevant);
+  if (status !== "connected" || options?.canLoad?.() === false) return;
+  hubCache.ensure(key, load, { maxAgeMs: options?.maxAgeMs, pinned: options?.pinned });
+}
+
+/**
+ * Reads a keyed resource from the shared SWR hub cache, keeping stale data visible across remounts
+ * and brief reconnects while revalidating in the background and on matching hub events.
+ */
+export function useSharedHubResource<T>(
+  key: string | null | undefined,
+  load: () => Promise<T>,
+  relevant: (event: HubEvent) => boolean,
+  options?: SharedResourceOptions,
+): Loaded<T> {
+  const enabled = options?.enabled !== false && Boolean(key);
+  const relevantRef = useRef(relevant);
+  relevantRef.current = relevant;
+  const canLoadRef = useRef(options?.canLoad);
+  canLoadRef.current = options?.canLoad;
+
+  const cache = enabled && key
+    ? hubCache.getOrCreate<T>(key, load, {
+        maxAgeMs: options?.maxAgeMs,
+        pinned: options?.pinned,
+      })
+    : undefined;
+
+  const state = useSyncExternalStore<ResourceSnapshot<T>>(
+    cache ? cache.subscribe : NOOP_SUBSCRIBE,
+    cache ? cache.snapshot : emptySnapshot,
+  );
+
+  useEffect(() => {
+    if (!enabled || !key || !cache) return;
+    fallbackPredicates.set(key, (e) => relevantRef.current(e));
+    const watch: ActiveWatch = {
+      relevant: (e) => relevantRef.current(e),
+      canLoad: () => canLoadRef.current?.() !== false,
+      debounceMs: options?.debounceMs,
+    };
+    let set = activeWatchers.get(key);
+    if (!set) {
+      set = new Set();
+      activeWatchers.set(key, set);
+    }
+    set.add(watch);
+    const tryEnsure = () => {
+      if (status === "connected" && canLoadRef.current?.() !== false) {
+        cache.ensure();
+      }
+    };
+    tryEnsure();
+    let prev = status;
+    const onStatus = () => {
+      if (status === "connected" && prev !== "connected") tryEnsure();
+      prev = status;
+    };
+    statusListeners.add(onStatus);
+    return () => {
+      statusListeners.delete(onStatus);
+      set.delete(watch);
+      if (set.size === 0) activeWatchers.delete(key);
+    };
+  }, [enabled, key, cache, options?.debounceMs]);
+
+  const reload = useCallback(() => {
+    if (!enabled || !key || status !== "connected" || canLoadRef.current?.() === false) return;
+    void hubCache.refresh(key);
+  }, [enabled, key]);
+
+  if (!enabled) {
+    return { data: undefined, error: undefined, loading: false, reload: NOOP_RELOAD };
+  }
+  return { ...state, reload };
+}
+
 /** A shared model list for every picker; no empty flash when Home is mounted again. */
 export function usePlugins() {
   const state = useSyncExternalStore(pluginCatalog.subscribe, pluginCatalog.snapshot);
@@ -224,19 +425,40 @@ export function usePlugins() {
   return { ...state, reload: refreshPlugins };
 }
 
-/** Hub metadata that reloads automatically when the hub name changes or reconnects. */
-export function useHubInfo(deps: unknown[] = [], canLoad?: () => boolean) {
-  return useHubData(
-    () => api.info(),
-    deps,
-    (e) => e.type === "node.changed" || e.type === "hub.started",
+/** Shared hub metadata that reloads automatically when the hub name changes or reconnects. */
+export function useHubInfo(_deps: unknown[] = [], canLoad?: () => boolean) {
+  return useSharedHubResource<HubInfo>(HUB_INFO_KEY, loadHubInfo, isHubInfoEvent, {
     canLoad,
-  );
+    pinned: true,
+  });
+}
+
+/** Shared work groups list, enabled only when the hub supports `work`. */
+export function useWorks(enabled = true) {
+  return useSharedHubResource<Work[]>(WORKS_KEY, loadWorks, isWorkEvent, {
+    enabled,
+    pinned: true,
+  });
+}
+
+/** Canonical shared hooks used across multiple views. */
+export function useSharedAgents() {
+  return useSharedHubResource<Agent[]>(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
+}
+
+export function useSharedNodes() {
+  return useSharedHubResource<RemoteNodeInfo[]>(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
+}
+
+export function useSharedQuestions() {
+  return useSharedHubResource<ListQuestionsResponse>(QUESTIONS_KEY, loadQuestions, isQuestionEvent, {
+    pinned: true,
+  });
 }
 
 /**
- * Loads a resource, then re-loads it (debounced) whenever `relevant` accepts an event and
- * whenever the event stream (re)connects.
+ * Loads a view-local resource, then re-loads it (debounced) whenever `relevant` accepts an event
+ * and whenever the event stream (re)connects. Preserves rendered data across brief reconnects.
  */
 export function useHubData<T>(
   load: () => Promise<T>,
@@ -276,13 +498,18 @@ export function useHubData<T>(
       timer = setTimeout(reload, 250);
     };
     const offEvent = onHubEvent((e) => relevantRef.current(e) && schedule());
+    const offReset = onHubReset(() => {
+      clearTimeout(timer);
+      applied.current = generation.current;
+      setState({ loading: true });
+    });
     let prev = status;
     const onStatus = () => {
       if (status !== "connected") {
         clearTimeout(timer);
-        // Even a version recheck without a transport drop invalidates pending reads.
         applied.current = generation.current;
-        setState({ loading: true });
+        // Keep rendered data across transient mobile disconnects; onHubReset wipes on hub switch.
+        setState((s) => (s.data !== undefined ? s : { loading: true }));
       }
       if (status === "connected" && prev !== "connected") schedule();
       prev = status;
@@ -291,6 +518,7 @@ export function useHubData<T>(
     return () => {
       clearTimeout(timer);
       offEvent();
+      offReset();
       statusListeners.delete(onStatus);
     };
   }, [reload]);

@@ -3,7 +3,7 @@
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import type { EgressPolicy } from "@bindings/EgressPolicy";
 import type { PluginInfo } from "@bindings/PluginInfo";
@@ -21,13 +21,15 @@ import { useUpdateState } from "../lib/updates";
 import { groupModels, onlyModels, prettyModel, switchModels, vendorLabel } from "../lib/models";
 import { cursorFamilies, usesVariantReasoning } from "../lib/reasoning";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
+import { formatAccountLabel } from "../lib/perspective";
+import { useHubPerspective } from "../lib/usePerspective";
 import { formatApkSize } from "../remote/androidUpdater";
 import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
 import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
-import { useQuota } from "./Quota";
+import { prefetchQuota, useQuota } from "./Quota";
 
 const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
@@ -42,7 +44,7 @@ const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
     key: "connection",
     label: "连接",
     icon: "connection",
-    hint: "管理本机连接方式，或生成配对码供其他设备接入。",
+    hint: "管理连接方式，配对远程中心或开启本机共享。",
   },
   {
     key: "devices",
@@ -64,6 +66,13 @@ export function SettingsView({ page }: { page?: string }) {
   const current = pages.find((p) => p.key === page) ?? pages[0];
   const isNarrow = useIsNarrow();
   const isSubpage = Boolean(page);
+  const activeKey = isNarrow && !isSubpage ? undefined : current.key;
+  const connStatus = useConnectionStatus();
+
+  // Warm quota when opening Settings so 模型's 出站网络策略 renders immediately with no jump.
+  useEffect(() => {
+    if (connStatus === "connected") prefetchQuota();
+  }, [connStatus]);
 
   return (
     <>
@@ -94,11 +103,12 @@ export function SettingsView({ page }: { page?: string }) {
           <nav className="settings-nav" aria-label="设置分类">
             {pages.map((p) => {
               const off = p.key === "devices" && devices.disabled;
+              const isActive = p.key === activeKey;
               return (
                 <button
                   key={p.key}
-                  className={p.key === current.key ? "on" : ""}
-                  aria-current={p.key === current.key ? "page" : undefined}
+                  className={isActive ? "on" : ""}
+                  aria-current={isActive ? "page" : undefined}
                   aria-disabled={off || undefined}
                   title={off ? devices.reason : undefined}
                   disabled={off}
@@ -422,6 +432,7 @@ function UpdateCard() {
 
 function AccountEgressCard() {
   const quota = useQuota();
+  const perspective = useHubPerspective();
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -463,16 +474,17 @@ function AccountEgressCard() {
               ? "proxy_only"
               : "allow_direct");
           const busy = busyId === account.id;
+          const displayLabel = formatAccountLabel(account.label, account.id, perspective);
           return (
-            <div key={account.id} className="setting-line">
+            <div key={account.id} className="setting-line egress-policy-line">
               <div className="row" style={{ gap: 8, minWidth: 0 }}>
                 <VendorMark plugin={account.provider} size={15} />
                 <div style={{ minWidth: 0 }}>
-                  <div className="setting-label truncate">{account.label || account.id}</div>
+                  <div className="setting-label truncate" title={displayLabel}>{displayLabel}</div>
                   <div className="setting-hint mono">{account.id}</div>
                 </div>
               </div>
-              <div className="segmented small" role="group" aria-label={`${account.label || account.id} 出站策略`}>
+              <div className="segmented small" role="group" aria-label={`${displayLabel} 出站策略`}>
                 <button
                   type="button"
                   disabled={busy}

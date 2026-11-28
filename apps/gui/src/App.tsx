@@ -9,7 +9,7 @@ import {
 } from "react";
 import { ChevronLeft, Cpu, FolderKanban, Inbox, MessageSquare, Settings as SettingsIcon } from "lucide-react";
 import { api, getBridge } from "./api";
-import { useHubData, useVersionMismatch, type VersionMismatch } from "./hub";
+import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
 import { FileViewerHost } from "./FileViewer";
@@ -57,14 +57,15 @@ export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"]
 
 /** Recent runs with their tasks, for grouping sessions by run. */
 export function useRunTree() {
-  return useHubData(
+  return useSharedHubResource(
+    "runTree",
     async () => {
       const { runs } = await api.listRuns();
       const recent = runs.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, SIDEBAR_RUNS);
       return Promise.all(recent.map((r) => api.getRun(r.id)));
     },
-    [],
     (e) => e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off",
+    { pinned: true },
   );
 }
 
@@ -73,13 +74,13 @@ export function useRunTree() {
  * handoffs, which must not depend on how many runs the sidebar lists.
  */
 export function useRunsLedBy(agent: string | undefined) {
-  return useHubData(
+  return useSharedHubResource(
+    agent ? `runsLed:${agent}` : null,
     async () => {
       if (!agent) return [];
       const { runs } = await api.listRuns();
       return Promise.all(runs.filter((r) => r.planner === agent).map((r) => api.getRun(r.id)));
     },
-    [agent],
     (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
   );
 }

@@ -14,7 +14,7 @@ import { ErrorBox, ago, time } from "../components";
 import { ChangeStat, DiffView } from "../diffview";
 import { openFile } from "../FileViewer";
 import { GitGraphView } from "../gitgraph";
-import { useHubData, type HubEvent } from "../hub";
+import { useSharedHubResource, type HubEvent } from "../hub";
 import { parseDiff } from "../lib/diff";
 import "../git.css";
 
@@ -47,7 +47,7 @@ async function loadProjects(): Promise<Projects> {
 }
 
 export function GitView({ path }: { path?: string }) {
-  const projects = useHubData(loadProjects, [], (e) => e.type === "agent.created" || e.type === "run.created");
+  const projects = useSharedHubResource("gitProjects", loadProjects, (e) => e.type === "agent.created" || e.type === "run.created");
   const current = path || projects.data?.paths[0];
 
   return (
@@ -82,7 +82,7 @@ function entryWord(e: GitStatusEntry): string {
 
 /** Branch, upstream, ahead/behind, and how many changes are not committed. */
 function StatusBar({ path }: { path: string }) {
-  const status = useHubData(() => gitRequest(api.gitStatus(path)), [path], relevant);
+  const status = useSharedHubResource(`gitStatus:${path}`, () => gitRequest(api.gitStatus(path)), relevant);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
   if (status.error && !status.data) return <span className="chip warn small" title={status.error}>{status.error}</span>;
@@ -117,8 +117,8 @@ function StatusBar({ path }: { path: string }) {
 }
 
 function Repository({ path, agents }: { path: string; agents: Agent[] }) {
-  const branches = useHubData(() => gitRequest(api.gitBranches(path)), [path], relevant);
-  const graph = useHubData(() => gitRequest(api.gitGraph(path, 300)), [path], relevant);
+  const branches = useSharedHubResource(`gitBranches:${path}`, () => gitRequest(api.gitBranches(path)), relevant);
+  const graph = useSharedHubResource(`gitGraph:${path}`, () => gitRequest(api.gitGraph(path, 300)), relevant);
   const [picked, setPicked] = useState<string>();
   // Until something is picked, the commit HEAD is at.
   const shown = picked ?? branches.data?.head_sha ?? graph.data?.commits[0]?.sha;
@@ -169,8 +169,8 @@ function BranchList({ title, list, picked, onPick }: { title: string; list: GitB
 }
 
 function CommitDetail({ path, sha, known, onPick, fileScope }: { path: string; sha: string; known: Set<string>; onPick: (sha: string) => void; fileScope?: FileScope }) {
-  const commit = useHubData(() => gitRequest(api.gitCommit(path, sha)), [path, sha], () => false);
-  const changes = useHubData(() => gitRequest(api.gitCommitDiff(path, sha)), [path, sha], () => false);
+  const commit = useSharedHubResource(`gitCommit:${path}:${sha}`, () => gitRequest(api.gitCommit(path, sha)), () => false);
+  const changes = useSharedHubResource(`gitCommitDiff:${path}:${sha}`, () => gitRequest(api.gitCommitDiff(path, sha)), () => false);
   const files = useMemo(() => (changes.data ? parseDiff(changes.data.diff) : []), [changes.data]);
   const c = commit.data;
   const body = c ? c.message.slice(c.subject.length).trim() : "";

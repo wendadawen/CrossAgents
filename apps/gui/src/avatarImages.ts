@@ -3,7 +3,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "./api";
-import { useHubData } from "./hub";
+import { useSharedHubResource } from "./hub";
 
 const RETRY_MS = 30_000;
 const urls = new Map<string, string>();
@@ -64,7 +64,7 @@ export function useAvatarImage(id: string | null | undefined): string | undefine
 
 /** The gallery's picture ids, for the settings page and the profile editor. */
 export function useAvatarGallery() {
-  return useHubData(() => api.listAvatars().then((r) => r.avatars), [], () => false);
+  return useSharedHubResource("avatars", () => api.listAvatars().then((r) => r.avatars), () => false);
 }
 
 const AVATAR_SIZE = 128;

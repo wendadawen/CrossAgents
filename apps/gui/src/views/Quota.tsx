@@ -12,39 +12,81 @@ import type { TokenTotals } from "@bindings/TokenTotals";
 import { api, errorText } from "../api";
 import { DayColumns, RankBars, compact, dailySeries } from "../charts";
 import { ErrorBox, Field, Icon, VendorMark, ago, vendorName } from "../components";
-import { useHubData } from "../hub";
+import { QUOTA_KEY, prefetchHubResource, refreshHubResource, useSharedHubResource, type HubEvent } from "../hub";
 import { creditText, egressOf, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prettyModel } from "../lib/models";
 import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
 import { EgressPicker } from "../egressPicks";
-import { useConnectionState } from "../lib/useConnection";
+import {
+  autoDiscoverHint,
+  copyLoginOptionLabel,
+  formatAccountLabel,
+  hubSubject,
+  localLoginOptionLabel,
+  missingLoginHint,
+  scanLoginHint,
+  sharedKeychainHint,
+  type HubPerspective,
+} from "../lib/perspective";
+import { useHubPerspective } from "../lib/usePerspective";
 import { useArmed } from "../parts";
 
 /** Live figures are cached by the hub for a minute; re-read about as often. */
 const REFRESH_MS = 60_000;
 
-function quotaWindowActive() {
-  return document.visibilityState === "visible" && document.hasFocus();
+function quotaVisible() {
+  return typeof document === "undefined" || document.visibilityState === "visible";
+}
+
+const loadQuota = () => api.quota();
+const isQuotaEvent = (e: HubEvent) => e.type.startsWith("account.");
+let quotaSubscribers = 0;
+let quotaTimer: ReturnType<typeof setInterval> | undefined;
+
+function ensureQuotaIfVisible() {
+  if (!quotaVisible()) return;
+  prefetchHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
+    maxAgeMs: REFRESH_MS,
+    canLoad: quotaVisible,
+    pinned: true,
+  });
+}
+
+function periodicQuotaRefresh() {
+  if (quotaVisible()) void refreshHubResource(QUOTA_KEY);
+}
+
+export function prefetchQuota() {
+  ensureQuotaIfVisible();
 }
 
 export function useQuota() {
   // Even the sidebar's quota summary can start vendor CLIs through the hub.
-  const quota = useHubData(() => api.quota(), [], (e) => e.type.startsWith("account."), quotaWindowActive);
+  const quota = useSharedHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
+    maxAgeMs: REFRESH_MS,
+    canLoad: quotaVisible,
+    pinned: true,
+  });
   useEffect(() => {
-    const reload = quota.reload;
-    const timer = setInterval(reload, REFRESH_MS);
-    window.addEventListener("focus", reload);
-    document.addEventListener("visibilitychange", reload);
+    quotaSubscribers++;
+    if (quotaSubscribers === 1 && typeof window !== "undefined" && typeof document !== "undefined") {
+      quotaTimer = setInterval(periodicQuotaRefresh, REFRESH_MS);
+      window.addEventListener("focus", ensureQuotaIfVisible);
+      document.addEventListener("visibilitychange", ensureQuotaIfVisible);
+    }
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", reload);
-      document.removeEventListener("visibilitychange", reload);
+      quotaSubscribers = Math.max(0, quotaSubscribers - 1);
+      if (quotaSubscribers === 0 && typeof window !== "undefined" && typeof document !== "undefined") {
+        clearInterval(quotaTimer);
+        quotaTimer = undefined;
+        window.removeEventListener("focus", ensureQuotaIfVisible);
+        document.removeEventListener("visibilitychange", ensureQuotaIfVisible);
+      }
     };
-  }, [quota.reload]);
+  }, []);
   return quota;
 }
 
-type ViewLayout = "deck" | "list";
 type MeterMode = "remain" | "used";
 type AccountHealth = Level | "unknown";
 
@@ -63,9 +105,9 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 
 export function QuotaSection() {
   const quota = useQuota();
+  const perspective = useHubPerspective();
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string>();
-  const [layout, setLayout] = useState<ViewLayout>("deck");
   const [meterMode, setMeterMode] = useState<MeterMode>("remain");
   const [statusFilter, setStatusFilter] = useState<AccountHealth | "all">("all");
   const [vendorFilter, setVendorFilter] = useState("all");
@@ -83,22 +125,33 @@ export function QuotaSection() {
         <h2>订阅与额度</h2>
         {accounts.length > 0 && <span className="muted small">{accounts.length} 个账号</span>}
         <div className="spacer" />
-        {accounts.length > 0 && (
-          <div className="segmented small" role="group" aria-label="账号视图">
-            <button className={layout === "deck" ? "active" : ""} aria-pressed={layout === "deck"} onClick={() => setLayout("deck")}>卡片</button>
-            <button className={layout === "list" ? "active" : ""} aria-pressed={layout === "list"} onClick={() => setLayout("list")}>列表</button>
+        {accounts.length > 0 ? (
+          <div className="segmented small" role="group" aria-label="额度显示方式">
+            <button className={meterMode === "remain" ? "active" : ""} aria-pressed={meterMode === "remain"} onClick={() => setMeterMode("remain")}>剩余</button>
+            <button className={meterMode === "used" ? "active" : ""} aria-pressed={meterMode === "used"} onClick={() => setMeterMode("used")}>已用</button>
           </div>
+        ) : (
+          !adding && (
+            <button className="primary quota-add-btn" onClick={() => setAdding(true)}>
+              添加账号
+            </button>
+          )
         )}
-        {!adding && <button className="primary" onClick={() => setAdding(true)}>添加账号</button>}
       </div>
       <ErrorBox error={quota.error} />
-      {adding && <AddAccount providers={quota.data?.providers ?? []} onDone={() => (setAdding(false), quota.reload())} />}
+      {adding && (
+        <AddAccount
+          providers={quota.data?.providers ?? []}
+          perspective={perspective}
+          onDone={() => (setAdding(false), quota.reload())}
+        />
+      )}
       {quota.data && !accounts.length && !adding && (
-        <p className="muted">暂无账号，可手动添加；本机已登录 CLI 会自动识别。</p>
+        <p className="muted">{autoDiscoverHint(perspective)}</p>
       )}
       {accounts.length > 0 && (
         <>
-          <div className="quota-filters">
+          <div className="quota-toolbar">
             {vendors.length > 1 && (
               <select aria-label="按服务筛选" value={vendor} onChange={(e) => setVendorFilter(e.target.value)}>
                 <option value="all">全部服务</option>
@@ -112,18 +165,20 @@ export function QuotaSection() {
               ))}
             </select>
             <div className="spacer" />
-            <div className="segmented small" role="group" aria-label="额度显示方式">
-              <button className={meterMode === "remain" ? "active" : ""} aria-pressed={meterMode === "remain"} onClick={() => setMeterMode("remain")}>剩余</button>
-              <button className={meterMode === "used" ? "active" : ""} aria-pressed={meterMode === "used"} onClick={() => setMeterMode("used")}>已用</button>
-            </div>
+            {!adding && (
+              <button className="primary quota-add-btn" onClick={() => setAdding(true)}>
+                添加账号
+              </button>
+            )}
           </div>
 
           {visible.length > 0 ? (
-            <div className={`accounts accounts-${layout}`}>
+            <div className="accounts accounts-deck">
               {visible.map((a) => (
                 <AccountRow
                   key={a.account.id}
                   quota={a}
+                  perspective={perspective}
                   color={seriesColor(accounts.indexOf(a))}
                   meterMode={meterMode}
                   open={open === a.account.id}
@@ -133,7 +188,7 @@ export function QuotaSection() {
               ))}
             </div>
           ) : <p className="muted quota-no-match">没有匹配的账号。</p>}
-          <AllUsage accounts={accounts} />
+          <AllUsage accounts={accounts} perspective={perspective} />
         </>
       )}
     </section>
@@ -182,6 +237,7 @@ function QuotaMeter({ window: w, reached, mode, group }: { window: RateWindow; r
 }
 function AccountRow({
   quota,
+  perspective,
   color,
   meterMode,
   open,
@@ -189,6 +245,7 @@ function AccountRow({
   onChange,
 }: {
   quota: AccountQuota;
+  perspective: HubPerspective;
   color: string;
   meterMode: MeterMode;
   open: boolean;
@@ -199,7 +256,7 @@ function AccountRow({
   const [login, setLogin] = useState<LoginStarted>();
   const [error, setError] = useState<string>();
   const remove = useArmed();
-  const name = account.label || account.id;
+  const name = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
   const credits = status.credits;
   const balance = credits && (credits.has_credits || credits.unlimited)
@@ -422,13 +479,22 @@ function AccountRow({
 }
 
 /** Every account's tokens per day in one chart, stacked by account in the accounts' colours. */
-function AllUsage({ accounts }: { accounts: AccountQuota[] }) {
+function AllUsage({ accounts, perspective }: { accounts: AccountQuota[]; perspective: HubPerspective }) {
   const [metric, setMetric] = useState<Metric>("output");
   const ids = accounts.map((a) => a.account.id);
-  const usage = useHubData(() => Promise.all(ids.map((id) => api.accountUsage(id, "day"))), [ids.join(",")], (e) => e.type === "agent.usage");
+  const idsKey = ids.join(",");
+  const usage = useSharedHubResource(
+    ids.length ? `accountUsageAll:${idsKey}` : null,
+    () => Promise.all(ids.map((id) => api.accountUsage(id, "day"))),
+    (e) => e.type === "agent.usage",
+  );
   const metrics = metricsFor(usage.data?.map((u) => u.total) ?? []);
   const m = metrics.find((x) => x.key === metric) ?? metrics[0];
-  const series = accounts.map((a, i) => ({ key: a.account.id, label: `${vendorName(a.account.provider)} · ${a.account.label || a.account.id}`, color: seriesColor(i) }));
+  const series = accounts.map((a, i) => ({
+    key: a.account.id,
+    label: `${vendorName(a.account.provider)} · ${formatAccountLabel(a.account.label, a.account.id, perspective)}`,
+    color: seriesColor(i),
+  }));
   const data = usage.data ? dailySeries(usage.data.map((u) => u.rows.map((r) => ({ day: r.key, value: m.of(r.totals) })))) : [];
   const total = usage.data?.reduce((s, u) => s + m.of(u.total), 0) ?? 0;
   return (
@@ -502,7 +568,11 @@ function TokenUsage({ id }: { id: string }) {
   const [by, setBy] = useState<AccountUsageGroup>("day");
   const [metric, setMetric] = useState<Metric>("output");
   const [table, setTable] = useState(false);
-  const usage = useHubData(() => api.accountUsage(id, by), [id, by], (e) => e.type === "agent.usage");
+  const usage = useSharedHubResource(
+    `accountUsage:${id}:${by}`,
+    () => api.accountUsage(id, by),
+    (e) => e.type === "agent.usage",
+  );
   const rows = usage.data?.by === by ? usage.data.rows : undefined;
   const n = (x: number) => x.toLocaleString();
   const metrics = metricsFor(rows?.map((r) => r.totals) ?? []);
@@ -590,9 +660,16 @@ function TokenUsage({ id }: { id: string }) {
   );
 }
 
-function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => void }) {
-  const connection = useConnectionState();
-  const isRemote = connection?.mode === "remote";
+function AddAccount({
+  providers,
+  perspective,
+  onDone,
+}: {
+  providers: string[];
+  perspective: HubPerspective;
+  onDone: () => void;
+}) {
+  const isRemote = perspective.remote;
   const [provider, setProvider] = useState("");
   const [id, setId] = useState("");
   const [label, setLabel] = useState("");
@@ -660,7 +737,7 @@ function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => 
     <form className="card form" onSubmit={submit}>
       {isRemote && (
         <div className="notice">
-          当前处于远程模式，这里管理的是中心电脑的账号（需管理权限）。
+          当前处于远程模式，这里管理的是 {hubSubject(perspective)} 上的账号（需管理权限）。
         </div>
       )}
       <div className="row" style={{ alignItems: "flex-start" }}>
@@ -689,20 +766,20 @@ function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => 
           <input type="radio" checked={source === "new"} onChange={() => setSource("new")} /> 新的独立登录（会打开浏览器登录）
         </label>}
         <label>
-          <input type="radio" checked={source === "local"} onChange={() => setSource("local")} /> 使用本机已有的登录（与本机共用）
+          <input type="radio" checked={source === "local"} onChange={() => setSource("local")} /> {localLoginOptionLabel(perspective)}
         </label>
         {!sharedLogin && <label>
-          <input type="radio" checked={source === "copy"} onChange={() => setSource("copy")} /> 从本机登录复制一份到独立目录
+          <input type="radio" checked={source === "copy"} onChange={() => setSource("copy")} /> {copyLoginOptionLabel(perspective)}
         </label>}
       </div>
-      {sharedLogin && <p className="muted small">与本机 CLI 共用系统钥匙串，重新登录会同步切换本机账号。</p>}
+      {sharedLogin && <p className="muted small">{sharedKeychainHint(perspective)}</p>}
       {source === "copy" && (
         <div className="choice">
           {!candidates ? (
-            <p className="muted small">正在查找本机的 Codex 与 Claude 登录…</p>
+            <p className="muted small">{scanLoginHint(perspective)}</p>
           ) : !candidate ? (
             <p className="muted small">
-              本机没有找到 {chosen} 的登录。可以导入 Codex（~/.codex/auth.json）与 Claude（~/.claude/.credentials.json）的登录。
+              {missingLoginHint(chosen, perspective)}
             </p>
           ) : (
             <>

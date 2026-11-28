@@ -10,7 +10,7 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import { ApiError, api, errorText } from "../api";
 import { ErrorBox, SettingLabel } from "../components";
-import { onHubEvent, useHubData, useHubInfo } from "../hub";
+import { onHubEvent, useHubInfo, useSharedHubResource } from "../hub";
 import { normalizeNodeOs, useNodes } from "../nodes";
 import { isOnline, isRevoked, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
 import { OsIcon, osName } from "../osIcon";
@@ -23,9 +23,9 @@ import { useArmed } from "../parts";
 export function DevicesPage() {
   // `device.created` / `device.updated` / `device.revoked` arrive for what another window (or
   // the CLI) did, so the list follows them without a reload.
-  const devices = useHubData(
+  const devices = useSharedHubResource(
+    "devices",
     () => api.listDevices().then((r) => r.devices),
-    [],
     (e) => e.type === "device.created" || e.type === "device.updated" || e.type === "device.revoked",
   );
   // A 403 is kept by features.ts per operation (api.ts notes it): revoking, renaming, or changing level

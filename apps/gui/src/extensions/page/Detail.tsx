@@ -13,8 +13,8 @@ import type { ExtensionDiffResponse } from "@bindings/ExtensionDiffResponse";
 import type { ExtensionInfo } from "@bindings/ExtensionInfo";
 import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import { api, errorText } from "../../api";
-import { ErrorBox, Icon } from "../../components";
-import { useHubData } from "../../hub";
+import { ErrorBox, Icon, useAgents } from "../../components";
+import { useSharedHubResource } from "../../hub";
 import { navigate } from "../../router";
 import { NarrowBackButton } from "../../shell/BackButton";
 import { useExtensions } from "../defaults";
@@ -35,7 +35,7 @@ import {
 } from "./model.ts";
 
 export function ExtensionDetail({ name }: { name: string }) {
-  const list = useHubData(() => api.listExtensions().then((r) => r.extensions), [], (e) => e.type === "extension.changed");
+  const list = useSharedHubResource("extensions", () => api.listExtensions().then((r) => r.extensions), (e) => e.type === "extension.changed");
   const snapshot = useExtensions();
   const safe = useSafeMode();
   const info = list.data?.find((x) => x.name === name);
@@ -75,7 +75,7 @@ function ExtensionBody({ info, page, reload }: { info: ExtensionInfo; page?: Ext
   const [diffError, setDiffError] = useState<string>();
   const pendingFp = info.pending?.version.fingerprint;
   const requesterId = info.pending?.requested_by;
-  const agents = useHubData(() => (requesterId ? api.listAgents().then((r) => r.agents) : Promise.resolve([])), [requesterId], () => false);
+  const agents = useAgents();
   const requester = agents.data?.find((a) => a.id === requesterId)?.name;
 
   // The fingerprint this screen opened with: it is what the approve button sends. A later

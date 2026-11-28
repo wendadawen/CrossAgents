@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
-import { useHubData, usePlugins } from "./hub";
+import { usePlugins, useSharedHubResource, useSharedNodes } from "./hub";
 import { CENTRE_MACHINE } from "./lib/sidebarTree";
 
 export type NodeOs = "windows" | "macos" | "linux" | undefined;
@@ -26,15 +26,7 @@ export function agentMachineKey(agent: { node?: string | null }): string {
 }
 
 export function useNodes() {
-  return useHubData(
-    () => api.listNodes().then((r) => r.nodes),
-    [],
-    (e) =>
-      e.type === "node.changed" ||
-      e.type === "device.created" ||
-      e.type === "device.updated" ||
-      e.type === "device.revoked",
-  );
+  return useSharedNodes();
 }
 
 /**
@@ -44,11 +36,10 @@ export function useNodes() {
 export function useNodePlugins(nodeId?: string | null) {
   const remoteId = isRemoteNodeId(nodeId) ? nodeId.trim() : "";
   const local = usePlugins();
-  const remote = useHubData(
-    () => (remoteId ? api.listPlugins(remoteId).then((r) => r.plugins) : Promise.resolve([])),
-    [remoteId],
+  const remote = useSharedHubResource(
+    remoteId ? `nodePlugins:${remoteId}` : null,
+    () => api.listPlugins(remoteId).then((r) => r.plugins),
     (e) => e.type === "node.changed" || e.type === "device.revoked",
-    () => !!remoteId,
   );
   return remoteId ? remote : local;
 }
