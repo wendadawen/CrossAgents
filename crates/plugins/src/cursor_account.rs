@@ -241,7 +241,7 @@ impl CursorAccounts {
             account.proxy.as_deref(),
             CLI_TIMEOUT,
             Some(USER_AGENT),
-        );
+        )?;
         let answer = tokio::time::timeout(CLI_TIMEOUT, async {
             let response = http
                 .post(USAGE_URL)

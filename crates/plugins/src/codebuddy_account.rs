@@ -294,7 +294,7 @@ async fn billing_summary(token: &str, uid: &str, proxy: Option<&str>) -> Result<
         BILLING_TIMEOUT,
         // Without one the API answers "请求不合法" (code 10085).
         Some(concat!("CrossAgents/", env!("CARGO_PKG_VERSION"))),
-    );
+    )?;
     let mut failures = Vec::new();
     for origin in BILLING_ORIGINS {
         let answer = http

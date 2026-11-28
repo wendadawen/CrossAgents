@@ -17,8 +17,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
-    MessageId, PermissionDecision, PermissionHandler, PermissionPolicy, Prompt, SessionEvent,
-    SessionEventKind, SessionSpec, TokenUsage, TurnOutcome,
+    EgressPolicy, MessageId, PermissionDecision, PermissionHandler, PermissionPolicy, Prompt,
+    SessionEvent, SessionEventKind, SessionSpec, TokenUsage, TurnOutcome,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -27,6 +27,7 @@ use self::wire::{ThreadSettings, TurnEnd, method};
 use crate::jsonrpc::{RpcError, RpcHandler, RpcPeer};
 use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
+use crate::process::{check_proxy, system_proxy_env};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Control requests answer quickly; turns are awaited separately.
@@ -328,10 +329,23 @@ impl AppServer {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty codex launch command".into()))?;
+        let egress = EgressPolicy::from_env(&key.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&key.env, None, egress).await?;
+        let mut launch_env = system_proxy_env();
+        launch_env.extend(key.env.iter().cloned());
+        let mut launch_args = args.to_vec();
+        if launch_args.first().map(String::as_str) == Some("app-server")
+            && !launch_args
+                .iter()
+                .any(|a| a.contains("check_for_update_on_startup"))
+        {
+            launch_args.push("-c".into());
+            launch_args.push("check_for_update_on_startup=false".into());
+        }
         let launched = launch::launch(LaunchSpec {
             program: PathBuf::from(program),
-            args: args.to_vec(),
-            env: key.env.clone(),
+            args: launch_args,
+            env: launch_env,
             // Not a session directory: on Windows a process's working directory cannot be
             // deleted, and worker directories come and go. Threads carry their own cwd.
             cwd: std::env::temp_dir(),

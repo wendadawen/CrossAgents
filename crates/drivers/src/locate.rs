@@ -1127,6 +1127,8 @@ impl Cli {
         command
             .args(rest)
             .args(args)
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+            .env("DISABLE_AUTOUPDATER", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

@@ -245,6 +245,10 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
     {
         spec.env
             .retain(|(key, _)| !crate::process::is_proxy_env_key(key));
+        spec.env
+            .retain(|(key, _)| !key.eq_ignore_ascii_case("NO_PROXY"));
+        spec.env.push(("no_proxy".to_owned(), "*".to_owned()));
+        spec.env.push(("NO_PROXY".to_owned(), "*".to_owned()));
         for key in [
             "HTTPS_PROXY",
             "HTTP_PROXY",

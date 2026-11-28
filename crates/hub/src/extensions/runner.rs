@@ -382,6 +382,7 @@ pub struct Runner {
     bus: Option<Arc<EventBus>>,
     home: PathBuf,
     url: OnceLock<String>,
+    network: OnceLock<Arc<crate::network::NetworkService>>,
     limits: Limits,
     /// Proxy variables of the hub, handed to every tool (`claude.com` and the like are not
     /// reachable without them).
@@ -433,6 +434,7 @@ impl Runner {
             bus,
             home,
             url: OnceLock::new(),
+            network: OnceLock::new(),
             limits,
             proxy,
             counts: Mutex::default(),
@@ -454,6 +456,11 @@ impl Runner {
     /// Where tools reach the hub (`CROSSAGENTS_URL`); known once the listener is bound.
     pub fn set_url(&self, url: String) {
         let _ = self.url.set(url);
+    }
+
+    /// Hub network settings (`default_proxy`) applied to spawned extension tools.
+    pub fn set_network(&self, network: Arc<crate::network::NetworkService>) {
+        let _ = self.network.set(network);
     }
 
     /// The extension and level a token was issued for, if its call is still running.
@@ -1096,8 +1103,14 @@ impl Runner {
             )
             .env("CROSSAGENTS_TOKEN", token)
             .env("CROSSAGENTS_EXTENSION_DATA", &enabled.data);
-        for (k, v) in &self.proxy {
-            cmd.env(k, v);
+        if let Some(default_proxy) = self.network.get().and_then(|n| n.default_proxy()) {
+            crossagents_drivers::process::apply_proxy_env(&mut cmd, Some(&default_proxy));
+        } else if !self.proxy.is_empty() {
+            for (k, v) in &self.proxy {
+                cmd.env(k, v);
+            }
+        } else {
+            crossagents_drivers::process::apply_proxy_env(&mut cmd, None);
         }
         let (mut child, mut tree) = match spawn_tree_strict(&mut cmd) {
             Ok(started) => started,

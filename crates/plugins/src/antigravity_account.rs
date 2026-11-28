@@ -30,6 +30,8 @@ use crossagents_drivers::antigravity_native::wire::parse_models;
 use crossagents_drivers::locate::Cli;
 #[cfg(not(windows))]
 use crossagents_drivers::process::apply_proxy_env;
+#[cfg(windows)]
+use crossagents_drivers::process::proxy_env_for;
 use crossagents_drivers::process::{explicit_proxy_env, resolve_program};
 use serde_json::Value;
 
@@ -124,7 +126,7 @@ impl AntigravityAccounts {
         let (stdout, stderr, success) = {
             let mut all_args: Vec<String> = rest.to_vec();
             all_args.extend(args.iter().map(|s| (*s).to_owned()));
-            let mut env = explicit_proxy_env(account.proxy.as_deref());
+            let mut env = proxy_env_for(account.proxy.as_deref());
             env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
             let mut launched = crossagents_drivers::launch::launch(
                 crossagents_drivers::launch::LaunchSpec {

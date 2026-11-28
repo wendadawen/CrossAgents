@@ -314,6 +314,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let extension_runner =
         extensions::Runner::new(extensions.clone(), Some(bus.clone()), paths.home.clone());
     extension_runner.set_url(format!("http://{addr}"));
+    extension_runner.set_network(network.clone());
     let orchestrator = Orchestrator::new(
         store.clone() as Arc<dyn Store>,
         bus.clone(),

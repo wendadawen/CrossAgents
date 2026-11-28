@@ -14,7 +14,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use crossagents_core::{
     AttachmentKind, AttachmentSupport, Capabilities, CoreError, Driver, DriverKind, DriverSession,
-    FileChange, McpServerSpec, OutputStream, PermissionPolicy, Prompt, SessionEvent,
+    EgressPolicy, FileChange, McpServerSpec, OutputStream, PermissionPolicy, Prompt, SessionEvent,
     SessionEventKind, SessionSpec, StopReason, ToolDetail, ToolStatus, TurnOutcome,
 };
 use serde_json::Value;
@@ -22,7 +22,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use self::wire::{method, *};
 use crate::jsonrpc::{RpcError, RpcHandler, RpcPeer};
-use crate::process::resolve_program;
+use crate::process::{check_proxy, resolve_program, system_proxy_env};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -83,8 +83,11 @@ impl Driver for AcpDriver {
     }
 
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
+        let egress = EgressPolicy::from_env(&spec.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&spec.env, None, egress).await?;
         let command = spec.command.clone().unwrap_or_else(|| self.command.clone());
         let mut launch = AcpLaunch::from_command(&command, spec.agent.cwd.clone())?;
+        launch.env = system_proxy_env();
         if let (Some(var), Some(model)) = (&self.model_env, &spec.agent.model) {
             launch.env.push((var.clone(), model.clone()));
         }

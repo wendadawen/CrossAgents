@@ -54,10 +54,9 @@ const AUTH_ENV_VARS: [&str; 4] = [
 /// The `qoder-native` driver for one Profile.
 pub struct QoderNativeDriver {
     inner: ClaudeNativeDriver,
-    cli: Cli,
     /// Models explicitly pinned by configuration: skip replacing with `--list-models`.
     pinned: bool,
-    /// Model ids discovered from `qodercli --list-models` during [`Driver::probe_cli`].
+    /// Model ids discovered for `qodercli`.
     discovered_models: Mutex<Option<Vec<String>>>,
     /// What to say when a session is asked of a CLI this machine does not have.
     missing: Option<String>,
@@ -71,8 +70,7 @@ impl QoderNativeDriver {
         let name = name.into();
         let missing = cli.missing_message(&name);
         Self {
-            inner: ClaudeNativeDriver::with_flavor(name, cli.clone(), models, Flavor::Qoder),
-            cli,
+            inner: ClaudeNativeDriver::with_flavor(name, cli, models, Flavor::Qoder),
             pinned: false,
             discovered_models: Mutex::new(None),
             missing,
@@ -133,24 +131,10 @@ impl Driver for QoderNativeDriver {
         Some(self.inner.status().await)
     }
 
-    /// Asked at hub startup, in the background: `/v1/plugins` never waits for it.
+    /// Asked at hub startup, in the background: local `--version` only (model queries run
+    /// through the account provider with per-account proxy enforcement).
     async fn probe_cli(&self) {
         self.inner.probe_cli().await;
-        if self.pinned {
-            return;
-        }
-        let Some(command) = self.cli.command() else {
-            return;
-        };
-        if let Ok(models) = list_models(&command, &[]).await
-            && !models.is_empty()
-        {
-            let ids = models.into_iter().map(|(id, _)| id).collect();
-            *self
-                .discovered_models
-                .lock()
-                .expect("discovered_models lock") = Some(ids);
-        }
     }
 
     /// Forward every default-implemented method so takeover, refresh, and lookup reports work.
@@ -328,6 +312,7 @@ pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option
         cmd.env_remove(key);
     }
     cmd.args(extra).args(["status", "-o", "json"]);
+    cmd.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
     cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
@@ -358,6 +343,7 @@ pub async fn list_models(
         cmd.env_remove(key);
     }
     cmd.args(extra).arg("--list-models");
+    cmd.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
     cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
@@ -477,6 +463,7 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
         "--setting-sources",
         wire::DEFAULT_SETTING_SOURCES,
     ]);
+    child.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
     child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())

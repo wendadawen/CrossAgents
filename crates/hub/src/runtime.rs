@@ -3076,7 +3076,12 @@ impl Runtime {
             Some(setup) if !external => setup.environment(&agent).await.unwrap_or_default(),
             _ => Vec::new(),
         };
-        env.extend(resume::proxy_env(kind));
+        if !env
+            .iter()
+            .any(|(k, _)| crossagents_drivers::process::is_proxy_env_key(k))
+        {
+            env.extend(resume::proxy_env(kind));
+        }
         let session_file = match (kind, &session_id) {
             (Some(kind), Some(id)) => resume::claude_config_dir(kind, &env)
                 .and_then(|dir| resume::find_session_file(&dir, id)),

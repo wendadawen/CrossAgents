@@ -20,12 +20,13 @@ const CONFIG_DIRS: [&str; 4] = [
     "QODER_CONFIG_DIR",
 ];
 /// Proxies, as the hub hands them to the CLI.
-const PROXIES: [&str; 5] = [
+const PROXIES: [&str; 6] = [
     "HTTPS_PROXY",
     "https_proxy",
     "HTTP_PROXY",
     "http_proxy",
     "ALL_PROXY",
+    "all_proxy",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -314,8 +315,7 @@ pub fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<P
 }
 
 /// The proxy the hub hands a CLI of `kind`: its own when it was started with one (children
-/// inherit it), else for Claude-flavoured CLIs the system proxy it passes on
-/// (`crossagents_drivers::process::system_proxy_env`).
+/// inherit it), else the system proxy it passes on (`crossagents_drivers::process::system_proxy_env`).
 pub fn proxy_env(kind: Option<DriverKind>) -> Vec<(String, String)> {
     let own: Vec<(String, String)> = PROXIES
         .iter()
@@ -326,7 +326,7 @@ pub fn proxy_env(kind: Option<DriverKind>) -> Vec<(String, String)> {
                 .map(|v| ((*k).to_owned(), v))
         })
         .collect();
-    if !own.is_empty() || !is_claude_flavor(kind) {
+    if !own.is_empty() || kind.is_none() {
         return own;
     }
     crossagents_drivers::process::system_proxy_env()

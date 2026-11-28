@@ -471,7 +471,7 @@ impl CodexAccounts {
                 .build()
                 .unwrap_or_default()
         } else {
-            crate::http_client_for_proxy(proxy, Duration::from_secs(10), None)
+            crate::http_client_for_proxy(proxy, Duration::from_secs(10), None)?
         };
         let mut request = http.get(&self.usage_url).bearer_auth(token).header(
             "user-agent",
@@ -727,6 +727,8 @@ impl AccountProvider for CodexAccounts {
                 "-y".into(),
                 "@openai/codex".into(),
                 "login".into(),
+                "-c".into(),
+                "check_for_update_on_startup=false".into(),
             ],
             env,
             env_remove,

@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crossagents_core::{CoreError, Driver, DriverKind};
+use crossagents_core::{CoreError, Driver, DriverKind, EGRESS_ENV, EgressPolicy};
 use crossagents_drivers::acp::AcpDriver;
 use crossagents_drivers::antigravity_native::AntigravityDriver;
 use crossagents_drivers::claude_native::ClaudeNativeDriver;
@@ -81,6 +81,13 @@ pub(crate) fn proxy_env_with_base(
             && !key.eq_ignore_ascii_case("NO_PROXY")
     });
     env.extend(pairs);
+    if crossagents_drivers::process::is_explicit_proxy_url(proxy) {
+        env.retain(|(key, _)| !key.eq_ignore_ascii_case(EGRESS_ENV));
+        env.push((
+            EGRESS_ENV.to_owned(),
+            EgressPolicy::ProxyOnly.as_str().to_owned(),
+        ));
+    }
     env
 }
 
@@ -104,6 +111,9 @@ pub(crate) fn split_login_env(
     let mut env_remove = Vec::new();
     let mut env = BTreeMap::new();
     for (key, value) in pairs {
+        if key.eq_ignore_ascii_case(EGRESS_ENV) {
+            continue;
+        }
         if value.is_empty() {
             env_remove.push(key);
         } else {
@@ -116,39 +126,54 @@ pub(crate) fn split_login_env(
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
+/// Fails closed if a proxy is invalid or requires SOCKS (unsupported in reqwest here) instead of
+/// falling back to a direct unproxied connection.
 pub fn http_client_for_proxy(
     proxy: Option<&str>,
     timeout: std::time::Duration,
     user_agent: Option<&str>,
-) -> reqwest::Client {
+) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder().timeout(timeout);
     if let Some(ua) = user_agent {
         builder = builder.user_agent(ua);
     }
-    let normalized = proxy.and_then(crossagents_drivers::process::normalize_proxy_url);
-    match normalized.as_deref() {
-        Some("direct") => {
+    let raw = proxy.map(str::trim).filter(|s| !s.is_empty());
+    match raw {
+        Some(r) if r.eq_ignore_ascii_case("direct") => {
             builder = builder.no_proxy();
         }
-        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
-            if let Ok(p) = reqwest::Proxy::all(url) {
+        Some(r) => {
+            let url = crossagents_drivers::process::normalize_proxy_url(r)
+                .ok_or_else(|| format!("代理地址无效：{r:?}，为防直连泄露已拒绝请求"))?;
+            if url.starts_with("http://") || url.starts_with("https://") {
+                let p =
+                    reqwest::Proxy::all(&url).map_err(|e| format!("无法应用代理 {url:?}：{e}"))?;
                 builder = builder.no_proxy().proxy(p);
+            } else {
+                return Err(format!(
+                    "内置用量接口暂不支持 SOCKS 代理（{url}），为防直连泄露已拒绝绕过代理；请改用 http:// 代理端口"
+                ));
             }
         }
-        Some(_) => {
-            // reqwest in this workspace enables rustls without the `socks` feature.
-        }
         None => {
-            if let Some(sys) = crossagents_drivers::process::system_proxy_url()
-                .and_then(|s| crossagents_drivers::process::normalize_proxy_url(&s))
-                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                && let Ok(p) = reqwest::Proxy::all(&sys)
-            {
-                builder = builder.proxy(p);
+            if let Some(sys) = crossagents_drivers::process::effective_proxy_url(&[]) {
+                if sys.starts_with("http://") || sys.starts_with("https://") {
+                    let p = reqwest::Proxy::all(&sys)
+                        .map_err(|e| format!("无法应用系统代理 {sys:?}：{e}"))?;
+                    builder = builder.no_proxy().proxy(p);
+                } else {
+                    return Err(format!(
+                        "检测到系统/环境 SOCKS 代理（{sys}），内置用量接口暂不支持 SOCKS，为防直连泄露已拒绝直连"
+                    ));
+                }
+            } else {
+                builder = builder.no_proxy();
             }
         }
     }
-    builder.build().unwrap_or_default()
+    builder
+        .build()
+        .map_err(|e| format!("无法创建 HTTP 客户端：{e}"))
 }
 
 /// What `CliInfo.described_by` says for one of the built-in descriptions, and for an entry
@@ -832,6 +857,56 @@ mod tests {
                 .driver
                 .kind(),
             DriverKind::AcpGeneric
+        );
+    }
+
+    #[test]
+    fn http_client_for_proxy_rejects_socks_and_invalid_urls_without_direct_fallback() {
+        let socks = http_client_for_proxy(
+            Some("socks5://127.0.0.1:1080"),
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        assert!(socks.is_err(), "SOCKS must fail closed");
+        let invalid = http_client_for_proxy(
+            Some("://bad"),
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        assert!(invalid.is_err(), "invalid proxy URL must fail closed");
+        let client = http_client_for_proxy(
+            Some("http://127.0.0.1:7890"),
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        assert!(client.is_ok());
+        assert!(
+            http_client_for_proxy(
+                Some("direct"),
+                std::time::Duration::from_secs(5),
+                None,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn proxy_env_with_base_marks_explicit_proxy_as_proxy_only() {
+        let env = proxy_env_with_base(vec![], Some("http://127.0.0.1:7890"));
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == EGRESS_ENV && v == "proxy_only"),
+            "{env:?}"
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "https_proxy" && v == "http://127.0.0.1:7890"),
+            "{env:?}"
+        );
+        let direct = proxy_env_with_base(vec![], Some("direct"));
+        assert!(
+            !direct.iter().any(|(k, _)| k == EGRESS_ENV),
+            "direct must not force proxy_only: {direct:?}"
         );
     }
 

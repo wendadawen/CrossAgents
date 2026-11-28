@@ -986,6 +986,7 @@ impl ClaudeSession {
                 ("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()),
             ],
         };
+        env.push(("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()));
         env.extend(system_proxy_env());
         env.extend(spec.env.iter().cloned());
         // The account's egress policy travels in this environment (set by the hub, which
@@ -1402,7 +1403,10 @@ impl Drop for ClaudeSession {
 /// logged in or not, how, the email and the plan. `None` when `claude` cannot run.
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
     let mut command = Command::new(program);
-    command.args(["auth", "status"]).envs(system_proxy_env());
+    command
+        .args(["auth", "status"])
+        .env("DISABLE_AUTOUPDATER", "1")
+        .envs(system_proxy_env());
     crate::process::apply_env_with_proxy_overrides(&mut command, &without_internal_env(env));
     command
         .current_dir(std::env::temp_dir())
@@ -1422,6 +1426,12 @@ pub async fn probe_account(
     program: &Path,
     env: &[(String, String)],
 ) -> Result<(Value, Value), CoreError> {
+    let api_host = Flavor::Claude.api_host(env);
+    let egress = EgressPolicy::from_env(env).unwrap_or(EgressPolicy::AllowDirect);
+    let direct = check_proxy(env, Some(&api_host), egress).await?;
+    let mut process_env = system_proxy_env();
+    process_env.extend(without_internal_env(env));
+    process_env.extend(direct);
     let mut command = Command::new(program);
     command
         .args([
@@ -1435,8 +1445,8 @@ pub async fn probe_account(
             "--setting-sources",
             wire::DEFAULT_SETTING_SOURCES,
         ])
-        .envs(system_proxy_env());
-    crate::process::apply_env_with_proxy_overrides(&mut command, &without_internal_env(env));
+        .env("DISABLE_AUTOUPDATER", "1");
+    crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
     command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())

@@ -244,28 +244,32 @@ fn windows_no_inherit() {
 }
 
 /// Proxy settings for vendor CLIs that do not read the system proxy themselves (Claude
-/// Code): the Windows system proxy as `HTTPS_PROXY` / `HTTP_PROXY`, with local addresses
-/// exempt so agents still reach the hub. Empty when there is no system proxy and the hub's
-/// own environment names none; when it does name one, children inherit it and only the
-/// loopback exemption is added.
+/// Code): the Windows/macOS system proxy as both uppercase and lowercase `HTTPS_PROXY` /
+/// `HTTP_PROXY` / `ALL_PROXY`, with local addresses exempt so agents still reach the hub.
+/// Empty when there is no system proxy and the hub's own environment names none; when it does
+/// name one, children inherit it and only the loopback exemption is added.
 pub fn system_proxy_env() -> Vec<(String, String)> {
     if names_a_proxy() {
         // The proxy is inherited, but loopback still has to bypass it: the agent's MCP
         // server is `crossagents mcp` talking to the hub on 127.0.0.1.
-        return no_proxy_env();
+        return no_proxy_env_both();
     }
     let Some(proxy) = system_proxy() else {
         return Vec::new();
     };
     let mut env = vec![
+        ("https_proxy".into(), proxy.clone()),
+        ("http_proxy".into(), proxy.clone()),
+        ("all_proxy".into(), proxy.clone()),
         ("HTTPS_PROXY".into(), proxy.clone()),
         ("HTTP_PROXY".into(), proxy.clone()),
+        ("ALL_PROXY".into(), proxy),
     ];
-    env.extend(no_proxy_env());
+    env.extend(no_proxy_env_both());
     env
 }
 
-/// The Windows system proxy URL when enabled, or `None`.
+/// The Windows/macOS system proxy URL when enabled, or `None`.
 pub fn system_proxy_url() -> Option<String> {
     system_proxy()
 }
@@ -294,6 +298,13 @@ pub fn normalize_proxy_url(raw: &str) -> Option<String> {
     })
 }
 
+/// Whether `proxy` names an explicit proxy URL (neither empty/`None` nor `"direct"`).
+pub fn is_explicit_proxy_url(proxy: Option<&str>) -> bool {
+    proxy
+        .and_then(normalize_proxy_url)
+        .is_some_and(|u| u != "direct")
+}
+
 /// Proxy environment variables for an explicit proxy choice (`"direct"` or a proxy URL);
 /// empty when `proxy` is `None` (follow default). Empty values on proxy keys mark variables
 /// to remove from the child environment when `"direct"` is selected.
@@ -303,25 +314,29 @@ pub fn explicit_proxy_env(proxy: Option<&str>) -> Vec<(String, String)> {
     };
     if raw.eq_ignore_ascii_case("direct") {
         return vec![
-            ("HTTPS_PROXY".into(), String::new()),
-            ("HTTP_PROXY".into(), String::new()),
-            ("ALL_PROXY".into(), String::new()),
             ("https_proxy".into(), String::new()),
             ("http_proxy".into(), String::new()),
             ("all_proxy".into(), String::new()),
+            ("HTTPS_PROXY".into(), String::new()),
+            ("HTTP_PROXY".into(), String::new()),
+            ("ALL_PROXY".into(), String::new()),
+            ("no_proxy".into(), "*".into()),
             ("NO_PROXY".into(), "*".into()),
         ];
     }
     let Some(url) = normalize_proxy_url(raw) else {
         return Vec::new();
     };
-    let mut env = vec![
+    vec![
+        ("https_proxy".into(), url.clone()),
+        ("http_proxy".into(), url.clone()),
+        ("all_proxy".into(), url.clone()),
         ("HTTPS_PROXY".into(), url.clone()),
         ("HTTP_PROXY".into(), url.clone()),
         ("ALL_PROXY".into(), url),
-    ];
-    env.extend(no_proxy_env());
-    env
+        ("no_proxy".into(), LOCAL_BYPASS.into()),
+        ("NO_PROXY".into(), LOCAL_BYPASS.into()),
+    ]
 }
 
 /// Proxy environment variables for a child process: [`explicit_proxy_env`] when `proxy` is
@@ -373,6 +388,7 @@ fn names_a_proxy() -> bool {
         "HTTP_PROXY",
         "http_proxy",
         "ALL_PROXY",
+        "all_proxy",
     ]
     .iter()
     .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
@@ -395,6 +411,17 @@ fn no_proxy_env() -> Vec<(String, String)> {
         Some((key, value)) => vec![(key.to_owned(), no_proxy_value(Some(&value)))],
         None => vec![("NO_PROXY".to_owned(), no_proxy_value(None))],
     }
+}
+
+/// Sets both `no_proxy` and `NO_PROXY` so child processes reading either case see [`LOCAL_BYPASS`].
+fn no_proxy_env_both() -> Vec<(String, String)> {
+    let inherited = ["NO_PROXY", "no_proxy"].iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
+    let merged = no_proxy_value(inherited.as_deref());
+    vec![("no_proxy".to_owned(), merged.clone()), ("NO_PROXY".to_owned(), merged)]
 }
 
 fn no_proxy_value(inherited: Option<&str>) -> String {
@@ -1399,5 +1426,66 @@ mod tests {
         let flag = format!("--require={}", script.display());
         assert!(opts.starts_with("--max-old-space-size=4096 "), "{opts}");
         assert_eq!(opts.matches(&flag).count(), 1, "{opts}");
+    }
+
+    #[test]
+    fn explicit_proxy_sets_both_cases_and_strict_loopback_no_proxy() {
+        assert!(!is_explicit_proxy_url(None));
+        assert!(!is_explicit_proxy_url(Some("")));
+        assert!(!is_explicit_proxy_url(Some("direct")));
+        assert!(is_explicit_proxy_url(Some("127.0.0.1:7890")));
+        assert!(is_explicit_proxy_url(Some("socks5://127.0.0.1:1080")));
+
+        let env = explicit_proxy_env(Some("127.0.0.1:7890"));
+        for key in [
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+        ] {
+            assert!(
+                env.iter()
+                    .any(|(k, v)| k == key && v == "http://127.0.0.1:7890"),
+                "missing {key} in {env:?}"
+            );
+        }
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "NO_PROXY" && v == "localhost,127.0.0.1,::1"),
+            "{env:?}"
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "no_proxy" && v == "localhost,127.0.0.1,::1"),
+            "{env:?}"
+        );
+    }
+
+    #[test]
+    fn direct_proxy_clears_all_six_keys_and_sets_both_no_proxy_wildcards() {
+        let env = explicit_proxy_env(Some("direct"));
+        for key in [
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+        ] {
+            assert!(
+                env.iter().any(|(k, v)| k == key && v.is_empty()),
+                "missing clear marker for {key} in {env:?}"
+            );
+        }
+        assert!(
+            env.iter().any(|(k, v)| k == "NO_PROXY" && v == "*"),
+            "{env:?}"
+        );
+        assert!(
+            env.iter().any(|(k, v)| k == "no_proxy" && v == "*"),
+            "{env:?}"
+        );
     }
 }

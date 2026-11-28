@@ -25,7 +25,6 @@ pub mod wire;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,8 +32,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
-    OutputStream, PermissionPolicy, Prompt, SessionEvent, SessionEventKind, SessionSpec,
-    StopReason, TokenUsage, ToolDetail, ToolStatus, TurnOutcome,
+    EgressPolicy, OutputStream, PermissionPolicy, Prompt, SessionEvent, SessionEventKind,
+    SessionSpec, StopReason, TokenUsage, ToolDetail, ToolStatus, TurnOutcome,
 };
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -44,7 +43,7 @@ use tokio::sync::{Notify, mpsc};
 use crate::acp::{AcpLaunch, AcpOptions, AcpSession, ImageTurnOptions};
 use crate::launch::{BoxWrite, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::{StderrTail, hide_console, resolve_program, system_proxy_env};
+use crate::process::{StderrTail, check_proxy, hide_console, system_proxy_env};
 use wire::{Event, Step};
 
 const ATTACHMENTS: AttachmentSupport = AttachmentSupport {
@@ -53,15 +52,12 @@ const ATTACHMENTS: AttachmentSupport = AttachmentSupport {
     text: true,
 };
 
-/// How long `agy models` gets.
-const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the process gets to exit once its output has ended.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Windows' `agy` updater launches its own visible `agy --version` console.
-/// Skip that updater for background queries while still letting the query run.
+/// Disables the `agy` CLI background auto-updater across all platforms (so it does not
+/// spawn `--bg-updater` outside session/account proxy control) and hides Windows consoles.
 pub fn prepare_query(command: &mut Command) {
-    #[cfg(windows)]
     command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     hide_console(command);
 }
@@ -183,69 +179,6 @@ impl AntigravityDriver {
             Arc::clone(&self.listed),
         )))
     }
-
-    /// Asks the CLI which models the signed-in account may use. Best effort: the
-    /// description's list stands in until it answers (and it needs a sign-in to answer).
-    async fn list_models(&self) {
-        let Some(command) = self.cli.command() else {
-            return;
-        };
-        let Some((program, extra)) = command.split_first() else {
-            return;
-        };
-        let output = if cfg!(windows) {
-            let mut args: Vec<String> = extra.to_vec();
-            args.push("models".into());
-            let mut env = system_proxy_env();
-            env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
-            let Ok(mut launched) = crate::launch::launch(LaunchSpec {
-                program: resolve_program(program),
-                args,
-                cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-                env,
-                label: "agy models".into(),
-                ..LaunchSpec::default()
-            })
-            .await
-            else {
-                tracing::debug!("agy models failed to start");
-                return;
-            };
-            drop(launched.stdin);
-            let mut buf = Vec::new();
-            let read = tokio::time::timeout(
-                MODEL_LIST_TIMEOUT,
-                tokio::io::AsyncReadExt::read_to_end(&mut launched.stdout, &mut buf),
-            )
-            .await;
-            launched.process.start_kill();
-            if read.is_err() {
-                tracing::debug!("agy models did not answer");
-                return;
-            }
-            buf
-        } else {
-            let mut child = Command::new(resolve_program(program));
-            child
-                .args(extra)
-                .arg("models")
-                .envs(system_proxy_env())
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
-            prepare_query(&mut child);
-            let Ok(Ok(output)) = tokio::time::timeout(MODEL_LIST_TIMEOUT, child.output()).await
-            else {
-                tracing::debug!("agy models did not answer");
-                return;
-            };
-            output.stdout
-        };
-        let models = wire::parse_models(&String::from_utf8_lossy(&output));
-        if !models.is_empty() {
-            *self.listed.lock().expect("model list") = models;
-        }
-    }
 }
 
 #[async_trait]
@@ -316,10 +249,10 @@ impl Driver for AntigravityDriver {
         Some(self.cli.status().await)
     }
 
-    /// Asked at hub startup, in the background: the version, then the model list.
+    /// Asked at hub startup, in the background: local `--version` only (model queries run
+    /// through the account provider with per-account proxy enforcement).
     async fn probe_cli(&self) {
         let _ = self.cli.version().await;
-        self.list_models().await;
     }
 
     fn refresh_cli(&self) {
@@ -731,9 +664,10 @@ impl AntigravitySession {
         let args = self.args();
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Antigravity launch command".into()))?;
+        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&self.env, None, egress).await?;
         let mut env = system_proxy_env();
         env.extend(self.env.iter().cloned());
-        #[cfg(windows)]
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
         let launched = crate::launch::launch(LaunchSpec {
             program,
@@ -1062,9 +996,10 @@ impl AntigravitySession {
         if self.permission == PermissionPolicy::Bypass {
             launch.args.push("--dangerously-skip-permissions".into());
         }
+        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&self.env, None, egress).await?;
         launch.env = system_proxy_env();
         launch.env.extend(self.env.iter().cloned());
-        #[cfg(windows)]
         launch
             .env
             .push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));

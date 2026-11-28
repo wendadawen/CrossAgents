@@ -248,14 +248,32 @@ impl Accounts {
             return Ok(());
         };
         let proxy = crossagents_drivers::process::effective_proxy_url(env);
-        // A direct fallback or NO_PROXY can make the configured proxy differ from the
-        // vendor's route. Do not present an unrelated echo as the session's exit.
-        let no_proxy = env
+        // A direct fallback or non-loopback NO_PROXY can make the configured proxy differ from
+        // the vendor's route. Do not present an unrelated echo as the session's exit.
+        let has_external_bypass = |raw: &str| {
+            raw.split(',').any(|entry| {
+                let trimmed = entry.trim();
+                !trimmed.is_empty()
+                    && !trimmed.eq_ignore_ascii_case("localhost")
+                    && trimmed != "127.0.0.1"
+                    && trimmed != "::1"
+                    && trimmed != "[::1]"
+            })
+        };
+        let env_no_proxy: Vec<&str> = env
             .iter()
-            .any(|(key, value)| key.eq_ignore_ascii_case("NO_PROXY") && !value.is_empty())
-            || ["NO_PROXY", "no_proxy"]
-                .iter()
-                .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty()));
+            .filter(|(key, value)| key.eq_ignore_ascii_case("NO_PROXY") && !value.is_empty())
+            .map(|(_, value)| value.as_str())
+            .collect();
+        let no_proxy = if !env_no_proxy.is_empty() {
+            env_no_proxy.into_iter().any(has_external_bypass)
+        } else {
+            ["NO_PROXY", "no_proxy"].iter().any(|key| {
+                std::env::var(key)
+                    .ok()
+                    .is_some_and(|value| !value.is_empty() && has_external_bypass(&value))
+            })
+        };
         let certain_proxy = EgressPolicy::from_env(env)
             .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
             == EgressPolicy::ProxyOnly
@@ -1278,9 +1296,10 @@ impl Accounts {
         by_model
     }
 
-    /// Environment for an agent: account isolation env, resolved proxy (`account.proxy` >
-    /// Hub `default_proxy` > auto/system), plus `AllowDirect` egress marker (CN-direct protection
-    /// is enforced upfront via [`Self::verify_session_exit`]).
+    /// Environment for an agent: account isolation env, resolved proxy (`agent.config.proxy` >
+    /// `account.proxy` > Hub `default_proxy` > auto/system), plus fail-closed `ProxyOnly` egress
+    /// marker whenever an explicit proxy URL is active (otherwise `AllowDirect` after
+    /// [`Self::verify_session_exit`] checked CN-direct rules).
     pub async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         let agent_proxy = agent
             .config
@@ -1288,6 +1307,7 @@ impl Accounts {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let mut resolved_proxy = agent_proxy.map(str::to_owned);
         let mut env = match account_of(agent) {
             Some(id) => {
                 let account = self.store().get_account(&id).await?;
@@ -1296,6 +1316,7 @@ impl Accounts {
                     && let Some(proxy) = self.effective_proxy_for(&account)
                 {
                     apply_proxy_pairs(&mut env, &proxy);
+                    resolved_proxy = Some(proxy);
                 }
                 env
             }
@@ -1312,6 +1333,7 @@ impl Accounts {
                     && let Some(proxy) = proxy
                 {
                     apply_proxy_pairs(&mut env, &proxy);
+                    resolved_proxy = Some(proxy);
                 }
                 env
             }
@@ -1319,10 +1341,13 @@ impl Accounts {
         if let Some(proxy) = agent_proxy {
             apply_proxy_pairs(&mut env, proxy);
         }
-        env.push((
-            EGRESS_ENV.to_owned(),
-            EgressPolicy::AllowDirect.as_str().to_owned(),
-        ));
+        let policy = if crossagents_drivers::process::is_explicit_proxy_url(resolved_proxy.as_deref())
+        {
+            EgressPolicy::ProxyOnly
+        } else {
+            EgressPolicy::AllowDirect
+        };
+        env.push((EGRESS_ENV.to_owned(), policy.as_str().to_owned()));
         Ok(env)
     }
 
@@ -1482,10 +1507,10 @@ impl Accounts {
             command.env_remove(key);
         }
         command.envs(&login.env);
-        if let Some(proxy) = account.proxy.as_deref() {
-            crossagents_drivers::process::apply_proxy_env(&mut command, Some(proxy));
-        }
+        crossagents_drivers::process::apply_proxy_env(&mut command, account.proxy.as_deref());
         command
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+            .env("DISABLE_AUTOUPDATER", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

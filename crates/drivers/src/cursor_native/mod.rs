@@ -19,8 +19,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
-    McpServerSpec, PermissionPolicy, Prompt, SessionEvent, SessionEventKind, SessionSpec,
-    StopReason, TokenUsage, TurnOutcome,
+    EgressPolicy, McpServerSpec, PermissionPolicy, Prompt, SessionEvent, SessionEventKind,
+    SessionSpec, StopReason, TokenUsage, TurnOutcome,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -29,7 +29,9 @@ use tokio::sync::mpsc;
 
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::without_internal_env;
+use crate::process::{
+    apply_env_with_proxy_overrides, check_proxy, system_proxy_env, without_internal_env,
+};
 use wire::{ChatArgs, Line, Turn};
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -121,15 +123,19 @@ impl Driver for CursorNativeDriver {
         let command = self.command(&spec)?;
         let (program, args) = crate::argv::launch_command(&command, vec!["create-chat".into()])
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
+        let egress = EgressPolicy::from_env(&spec.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&spec.env, None, egress).await?;
+        let mut process_env = system_proxy_env();
+        process_env.extend(without_internal_env(&spec.env));
         let mut create = Command::new(program);
         create
             .args(&args)
             .current_dir(&spec.agent.cwd)
-            .envs(without_internal_env(&spec.env))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_env_with_proxy_overrides(&mut create, &process_env);
         // spawn_tree also hides the console window on Windows.
         let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut create)
             .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;
@@ -338,12 +344,16 @@ impl CursorSession {
         });
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
+        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
+        check_proxy(&self.env, None, egress).await?;
+        let mut env = system_proxy_env();
+        env.extend(self.env.iter().cloned());
         self.emit(SessionEventKind::TurnStarted { turn_id: None });
         let launched = crate::launch::launch(LaunchSpec {
             program,
             args: all_args,
             cwd: self.cwd.clone(),
-            env: self.env.clone(),
+            env,
             label: "Cursor agent".into(),
             ..LaunchSpec::default()
         })

@@ -135,9 +135,15 @@ fn with_project_env(
             a == b
         }
     };
+    let is_proxy_override = |key: &str| {
+        crossagents_drivers::process::is_proxy_env_key(key) || key.eq_ignore_ascii_case("NO_PROXY")
+    };
+    let account_sets_proxy = account.iter().any(|(n, _)| is_proxy_override(n));
     for (name, value) in project {
         if same(&name, EGRESS_ENV) {
             tracing::warn!(%name, "the hub sets it; the project's value is not used");
+        } else if is_proxy_override(&name) && account_sets_proxy {
+            tracing::warn!(%name, "the account/hub sets proxy; the project's value is not used");
         } else if account.iter().any(|(n, _)| same(n, &name)) {
             tracing::warn!(%name, "the account sets it; the project's value is not used");
         } else {

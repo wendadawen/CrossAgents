@@ -114,6 +114,7 @@ impl SignIn {
         cmd.args(args)
             .arg("acp")
             .arg("--login")
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
