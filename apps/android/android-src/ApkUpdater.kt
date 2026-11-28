@@ -80,6 +80,16 @@ class ApkUpdater(
         .put("current", currentVersionName())
         .toString()
 
+    init {
+        executor.execute {
+            try {
+                cleanupStaleApks(currentVersionName())
+            } catch (_: Exception) {
+                // ignore best-effort cache sweep on startup
+            }
+        }
+    }
+
     private fun isRepoConfigured(): Boolean {
         val repo = DEFAULT_REPO.trim()
         return repo.isNotEmpty() && !repo.contains("__") && repo.contains("/")
@@ -112,6 +122,9 @@ class ApkUpdater(
                 val cmp = compareSemver(manifest.version, current)
                 if (cmp <= 0) {
                     pendingManifest = null
+                    downloadedApk = null
+                    downloadedVersion = null
+                    cleanupStaleApks(current)
                     emitState(
                         JSONObject()
                             .put("state", "latest")
@@ -546,6 +559,30 @@ class ApkUpdater(
         val dir = File(activity.cacheDir, "updates")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    private fun cleanupStaleApks(current: String) {
+        if (downloading.get() || current.isBlank() || current == "0.0.0") return
+        val dir = File(activity.cacheDir, "updates")
+        if (!dir.exists() || !dir.isDirectory) return
+        dir.listFiles()?.forEach { child ->
+            if (!child.isFile) return@forEach
+            val name = child.name
+            if (name.endsWith(".part")) {
+                if (!downloading.get()) child.delete()
+                return@forEach
+            }
+            if (name.startsWith("CrossAgents-Android-") && name.endsWith(".apk")) {
+                val ver = name.removePrefix("CrossAgents-Android-").removeSuffix(".apk")
+                if (ver.isNotEmpty() && compareSemver(ver, current) <= 0) {
+                    child.delete()
+                }
+            }
+        }
+        if (downloadedApk?.exists() == false) {
+            downloadedApk = null
+            downloadedVersion = null
+        }
     }
 
     private fun sanitizeVersion(ver: String): String =
