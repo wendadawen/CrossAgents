@@ -681,8 +681,24 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
   const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNote, setPushNote] = useState<string>();
+  const [keepAlive, setKeepAlive] = useState(() => client.getKeepAliveConfig?.());
 
-  useEffect(() => client.onSnapshot(setSnap), [client]);
+  useEffect(() => {
+    const off = client.onSnapshot((next) => {
+      setSnap(next);
+      setKeepAlive(client.getKeepAliveConfig?.());
+    });
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        setKeepAlive(client.getKeepAliveConfig?.());
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      off();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [client]);
   useEffect(() => {
     void client.getCurrentPushEndpoint().then(setPushEndpoint);
   }, [client]);
@@ -809,6 +825,55 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
           )}
         </div>
       </section>
+
+      {client.platform === "android" && keepAlive?.supported && (
+        <section className="settings-section" data-section="remote-keepalive">
+          <div className="settings-head">
+            <h2>后台保活</h2>
+          </div>
+          <div className="setting-card">
+            <div className="setting-line">
+              <SettingLabel
+                label="后台保活连接"
+                hint="切到后台时通过常驻通知保持连接不断开；关闭后切后台可能断连。"
+              />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={keepAlive.enabled}
+                aria-label="后台保活连接"
+                className={`toggle${keepAlive.enabled ? " on" : ""}`}
+                onClick={() => {
+                  client.setKeepAliveEnabled?.(!keepAlive.enabled);
+                  setKeepAlive(client.getKeepAliveConfig?.());
+                }}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="setting-line">
+              <SettingLabel
+                label="系统省电白名单"
+                hint="放行后台运行，小米/华为/OPPO/vivo 等系统建议开启。"
+              />
+              <div className="row">
+                <span className={`chip small ${keepAlive.ignoringBatteryOptimizations ? "ok" : ""}`}>
+                  {keepAlive.ignoringBatteryOptimizations ? "已放行" : "建议开启"}
+                </span>
+                {!keepAlive.ignoringBatteryOptimizations && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => client.requestIgnoreBatteryOptimizations?.()}
+                  >
+                    去设置
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {client.platform === "web" && (
         <section className="settings-section" data-section="remote-push">

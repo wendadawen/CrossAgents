@@ -1,0 +1,245 @@
+import type { CrossAgentsBridge, UpdateState } from "../bridge";
+
+type NativeUpdaterBridge = {
+  getStateJson(): string;
+  check(): void;
+  download(): void;
+  install(): void;
+  openInstallPermissionSettings?(): void;
+};
+
+type UpdaterWindow = Window & {
+  CrossAgentsAndroidUpdater?: NativeUpdaterBridge;
+  __crossagentsAndroidUpdateState?: (rawJson: string) => void;
+};
+
+const AUTO_CHECK_INITIAL_MS = 2_500;
+const AUTO_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const RESUME_RECHECK_MIN_MS = 30 * 60 * 1000;
+
+function fallbackVersion(): string {
+  const build = (globalThis as { __BUILD__?: { version?: string } }).__BUILD__;
+  return build?.version?.trim() || "0.0.0";
+}
+
+function parseCore(raw: string): [number, number, number, boolean] {
+  const trimmed = raw.trim().replace(/^[vV]/, "").split("+")[0] ?? "";
+  const hasPre = trimmed.includes("-");
+  const coreStr = trimmed.split("-")[0] ?? "";
+  const parts = coreStr.split(".");
+  return [
+    Number.parseInt(parts[0] ?? "0", 10) || 0,
+    Number.parseInt(parts[1] ?? "0", 10) || 0,
+    Number.parseInt(parts[2] ?? "0", 10) || 0,
+    hasPre,
+  ];
+}
+
+export function compareSemver(remote: string, current: string): number {
+  const a = parseCore(remote);
+  const b = parseCore(current);
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+  }
+  if (a[3] === b[3]) return 0;
+  return a[3] ? -1 : 1;
+}
+
+export function formatApkSize(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  return `${kb} KB`;
+}
+
+export function parseNativeUpdateState(
+  raw: string | null | undefined,
+  fallbackCurrent = "0.0.0",
+): UpdateState | null {
+  if (!raw || !raw.trim()) return null;
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== "object") return null;
+
+  const current =
+    typeof obj.current === "string" && obj.current.trim() ? obj.current.trim() : fallbackCurrent;
+  const nowIso = new Date().toISOString();
+
+  switch (obj.state) {
+    case "manual":
+      return {
+        state: "manual",
+        current,
+        reason: typeof obj.reason === "string" ? obj.reason : "当前安装版本不支持自动更新。",
+      };
+    case "idle":
+      return { state: "idle", current };
+    case "checking":
+      return { state: "checking", current };
+    case "latest":
+      return {
+        state: "latest",
+        current,
+        checked_at: typeof obj.checked_at === "string" ? obj.checked_at : nowIso,
+      };
+    case "available":
+      if (typeof obj.version !== "string" || !obj.version.trim()) return null;
+      return {
+        state: "available",
+        current,
+        version: obj.version.trim(),
+        size: typeof obj.size === "number" && obj.size > 0 ? obj.size : undefined,
+        checked_at: typeof obj.checked_at === "string" ? obj.checked_at : nowIso,
+      };
+    case "downloading":
+      if (typeof obj.version !== "string" || !obj.version.trim()) return null;
+      return {
+        state: "downloading",
+        current,
+        version: obj.version.trim(),
+        percent:
+          typeof obj.percent === "number" && Number.isFinite(obj.percent)
+            ? Math.max(0, Math.min(100, Math.round(obj.percent)))
+            : 0,
+      };
+    case "ready":
+      if (typeof obj.version !== "string" || !obj.version.trim()) return null;
+      return {
+        state: "ready",
+        current,
+        version: obj.version.trim(),
+        permission_needed: Boolean(obj.permission_needed),
+      };
+    case "error":
+      return {
+        state: "error",
+        current,
+        message: typeof obj.message === "string" && obj.message ? obj.message : "检查更新失败",
+        checked_at: typeof obj.checked_at === "string" ? obj.checked_at : nowIso,
+      };
+    default:
+      return null;
+  }
+}
+
+export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["updates"]> | undefined {
+  if (typeof window === "undefined") return undefined;
+  const win = window as UpdaterWindow;
+  const nativeBridge = win.CrossAgentsAndroidUpdater;
+  if (!nativeBridge) return undefined;
+
+  const fallbackCurrent = fallbackVersion();
+  const listeners = new Set<(state: UpdateState) => void>();
+  const pendingCheckWaiters: Array<(state: UpdateState | null) => void> = [];
+  let cachedState: UpdateState | null = parseNativeUpdateState(
+    nativeBridge.getStateJson(),
+    fallbackCurrent,
+  ) ?? { state: "idle", current: fallbackCurrent };
+  let lastCheckAt = 0;
+
+  function resolveCheckWaiters(state: UpdateState | null) {
+    while (pendingCheckWaiters.length > 0) {
+      const done = pendingCheckWaiters.shift();
+      done?.(state);
+    }
+  }
+
+  win.__crossagentsAndroidUpdateState = (rawJson: string) => {
+    const parsed = parseNativeUpdateState(rawJson, fallbackCurrent);
+    if (!parsed) return;
+    cachedState = parsed;
+    if (parsed.state !== "checking" && parsed.state !== "idle") {
+      lastCheckAt = Date.now();
+      resolveCheckWaiters(parsed);
+    }
+    listeners.forEach((cb) => {
+      try {
+        cb(parsed);
+      } catch {
+        // ignore listener errors
+      }
+    });
+  };
+
+  function runCheck(): Promise<UpdateState | null> {
+    if (cachedState?.state === "downloading") {
+      return Promise.resolve(cachedState);
+    }
+    lastCheckAt = Date.now();
+    return new Promise((resolve) => {
+      let timer = 0;
+      const onDone = (state: UpdateState | null) => {
+        window.clearTimeout(timer);
+        resolve(state);
+      };
+      timer = window.setTimeout(() => {
+        const idx = pendingCheckWaiters.indexOf(onDone);
+        if (idx >= 0) pendingCheckWaiters.splice(idx, 1);
+        resolve(cachedState);
+      }, 25_000);
+      pendingCheckWaiters.push(onDone);
+      try {
+        nativeBridge.check();
+      } catch {
+        window.clearTimeout(timer);
+        const idx = pendingCheckWaiters.indexOf(onDone);
+        if (idx >= 0) pendingCheckWaiters.splice(idx, 1);
+        resolve(cachedState);
+      }
+    });
+  }
+
+  window.setTimeout(() => {
+    const fresh = parseNativeUpdateState(nativeBridge.getStateJson(), fallbackCurrent);
+    if (fresh) cachedState = fresh;
+    if (cachedState?.state === "idle") {
+      void runCheck();
+    }
+  }, AUTO_CHECK_INITIAL_MS);
+
+  window.setInterval(() => {
+    if (cachedState?.state !== "downloading" && cachedState?.state !== "checking") {
+      void runCheck();
+    }
+  }, AUTO_CHECK_INTERVAL_MS);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (
+      cachedState?.state === "checking" ||
+      cachedState?.state === "downloading" ||
+      cachedState?.state === "ready"
+    ) {
+      return;
+    }
+    if (Date.now() - lastCheckAt >= RESUME_RECHECK_MIN_MS) {
+      void runCheck();
+    }
+  });
+
+  return {
+    async get() {
+      const fresh = parseNativeUpdateState(nativeBridge.getStateJson(), fallbackCurrent);
+      if (fresh) cachedState = fresh;
+      return cachedState;
+    },
+    check: runCheck,
+    download() {
+      nativeBridge.download();
+    },
+    install() {
+      nativeBridge.install();
+    },
+    onState(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

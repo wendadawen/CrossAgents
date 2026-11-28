@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, Watcher as _};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -36,6 +36,10 @@ const MAX_LINE: usize = 8 * 1024;
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the hub waits for the first line of a stream.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
+/// Keep-alive pings keep NAT and mobile paths warm while idle.
+const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// Tolerate background/radio pauses without dropping an established QUIC session.
+const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// What a pairing code starts with: `ca1-` and base64url of an [`Invite`].
 pub const CODE_PREFIX: &str = "ca1-";
@@ -222,7 +226,13 @@ pub struct Network {
 
 /// An endpoint with n0's relays (or `network.relay`) and address lookup, through the proxy.
 pub async fn bind(secret: Option<SecretKey>, accept: bool, network: &Network) -> Result<Endpoint> {
-    let mut builder = Endpoint::builder(presets::N0);
+    let mut transport_builder = QuicTransportConfig::builder()
+        .keep_alive_interval(QUIC_KEEP_ALIVE);
+    if let Ok(timeout) = QUIC_MAX_IDLE_TIMEOUT.try_into() {
+        transport_builder = transport_builder.max_idle_timeout(Some(timeout));
+    }
+    let mut builder = Endpoint::builder(presets::N0)
+        .transport_config(transport_builder.build());
     builder = match network
         .proxy
         .as_deref()

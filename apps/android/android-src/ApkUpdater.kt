@@ -1,0 +1,610 @@
+package dev.crossagents.android
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class AndroidUpdateManifest(
+    val version: String,
+    val url: String,
+    val sha256: String,
+    val size: Long,
+)
+
+private class HttpStatusException(val status: Int, message: String) : IOException(message)
+
+/**
+ * Native APK update checker, downloader, SHA-256 verifier and installer launcher.
+ * Exposed to JS as `window.CrossAgentsAndroidUpdater`.
+ */
+class ApkUpdater(
+    private val activity: Activity,
+    private val webView: WebView,
+) {
+    companion object {
+        private const val DEFAULT_REPO = "__GITHUB_REPOSITORY__"
+        private const val CONNECT_TIMEOUT_MS = 12_000
+        private const val READ_TIMEOUT_MS = 30_000
+        private const val MAX_REDIRECTS = 8
+        private val ALLOWED_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "uploads.github.com",
+            "api.github.com",
+        )
+    }
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private val checking = AtomicBoolean(false)
+    private val downloading = AtomicBoolean(false)
+
+    @Volatile
+    private var pendingManifest: AndroidUpdateManifest? = null
+
+    @Volatile
+    private var downloadedApk: File? = null
+
+    @Volatile
+    private var downloadedVersion: String? = null
+
+    @Volatile
+    private var pendingInstallAfterPermission: Boolean = false
+
+    @Volatile
+    private var currentStateJson: String = JSONObject()
+        .put("state", "idle")
+        .put("current", currentVersionName())
+        .toString()
+
+    @JavascriptInterface
+    fun getStateJson(): String = currentStateJson
+
+    @JavascriptInterface
+    fun check() {
+        if (downloading.get() || !checking.compareAndSet(false, true)) return
+        executor.execute {
+            val current = currentVersionName()
+            try {
+                emitState(
+                    JSONObject()
+                        .put("state", "checking")
+                        .put("current", current),
+                )
+                val manifest = loadManifest()
+                val cmp = compareSemver(manifest.version, current)
+                if (cmp <= 0) {
+                    pendingManifest = null
+                    emitState(
+                        JSONObject()
+                            .put("state", "latest")
+                            .put("current", current)
+                            .put("checked_at", nowIso()),
+                    )
+                    return@execute
+                }
+
+                pendingManifest = manifest
+                val cached = findVerifiedCachedApk(manifest)
+                if (cached != null) {
+                    downloadedApk = cached
+                    downloadedVersion = manifest.version
+                    emitState(
+                        JSONObject()
+                            .put("state", "ready")
+                            .put("current", current)
+                            .put("version", manifest.version)
+                            .put("permission_needed", !canInstallPackages()),
+                    )
+                    return@execute
+                }
+
+                val avail = JSONObject()
+                    .put("state", "available")
+                    .put("current", current)
+                    .put("version", manifest.version)
+                    .put("checked_at", nowIso())
+                if (manifest.size > 0) {
+                    avail.put("size", manifest.size)
+                }
+                emitState(avail)
+            } catch (err: Exception) {
+                emitState(
+                    JSONObject()
+                        .put("state", "error")
+                        .put("current", current)
+                        .put("message", friendlyError(err))
+                        .put("checked_at", nowIso()),
+                )
+            } finally {
+                checking.set(false)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun download() {
+        if (!downloading.compareAndSet(false, true)) return
+        executor.execute {
+            val current = currentVersionName()
+            var tempFile: File? = null
+            try {
+                val manifest = pendingManifest ?: loadManifest().also { pendingManifest = it }
+                if (compareSemver(manifest.version, current) <= 0) {
+                    emitState(
+                        JSONObject()
+                            .put("state", "latest")
+                            .put("current", current)
+                            .put("checked_at", nowIso()),
+                    )
+                    return@execute
+                }
+
+                val already = findVerifiedCachedApk(manifest)
+                if (already != null) {
+                    downloadedApk = already
+                    downloadedVersion = manifest.version
+                    activity.runOnUiThread { launchInstallerOrAskPermission() }
+                    return@execute
+                }
+
+                val dir = updatesDir()
+                val safeVer = sanitizeVersion(manifest.version)
+                val partFile = File(dir, "CrossAgents-Android-$safeVer.apk.part")
+                val targetFile = File(dir, "CrossAgents-Android-$safeVer.apk")
+                tempFile = partFile
+                if (partFile.exists()) partFile.delete()
+
+                emitProgress(current, manifest.version, 0)
+                val conn = openTrustedHttps(
+                    manifest.url,
+                    accept = "application/vnd.android.package-archive, application/octet-stream, */*",
+                    readTimeoutMs = 60_000,
+                )
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw HttpStatusException(code, "下载失败（HTTP $code）")
+                    }
+                    val headerLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                    val totalBytes = if (headerLen > 0) headerLen else manifest.size
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buf = ByteArray(32 * 1024)
+                    var readTotal = 0L
+                    var lastPercent = 0
+                    var lastEmitMs = System.currentTimeMillis()
+
+                    BufferedInputStream(conn.inputStream).use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                readTotal += n
+                                if (totalBytes > 0) {
+                                    val pct = ((readTotal * 100L) / totalBytes).toInt().coerceIn(1, 99)
+                                    val now = System.currentTimeMillis()
+                                    if (pct > lastPercent && (now - lastEmitMs >= 120L || pct >= 99)) {
+                                        lastPercent = pct
+                                        lastEmitMs = now
+                                        emitProgress(current, manifest.version, pct)
+                                    }
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    if (manifest.sha256.isNotEmpty()) {
+                        val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (!actualHex.equals(manifest.sha256, ignoreCase = true)) {
+                            partFile.delete()
+                            throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
+                        }
+                    }
+
+                    emitProgress(current, manifest.version, 100)
+                } finally {
+                    conn.disconnect()
+                }
+
+                // Clean older APKs before promoting the newly verified file.
+                dir.listFiles()?.forEach { child ->
+                    if (child.absolutePath != partFile.absolutePath &&
+                        (child.name.endsWith(".apk") || child.name.endsWith(".part"))
+                    ) {
+                        child.delete()
+                    }
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    partFile.copyTo(targetFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                downloadedApk = targetFile
+                downloadedVersion = manifest.version
+                activity.runOnUiThread { launchInstallerOrAskPermission() }
+            } catch (err: Exception) {
+                tempFile?.delete()
+                emitState(
+                    JSONObject()
+                        .put("state", "error")
+                        .put("current", current)
+                        .put("message", friendlyError(err))
+                        .put("checked_at", nowIso()),
+                )
+            } finally {
+                downloading.set(false)
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun install() {
+        val cached = downloadedApk
+        if (cached != null && cached.exists()) {
+            activity.runOnUiThread { launchInstallerOrAskPermission() }
+            return
+        }
+        download()
+    }
+
+    @JavascriptInterface
+    fun openInstallPermissionSettings() {
+        activity.runOnUiThread { openUnknownSourcesSettings() }
+    }
+
+    fun onHostResume() {
+        if (!pendingInstallAfterPermission) return
+        val apk = downloadedApk
+        if (apk == null || !apk.exists()) {
+            pendingInstallAfterPermission = false
+            return
+        }
+        if (canInstallPackages()) {
+            launchInstallerOrAskPermission()
+        }
+    }
+
+    private fun launchInstallerOrAskPermission() {
+        val apk = downloadedApk ?: return
+        val ver = downloadedVersion ?: pendingManifest?.version ?: return
+        val current = currentVersionName()
+        if (!apk.exists()) {
+            emitState(
+                JSONObject()
+                    .put("state", "error")
+                    .put("current", current)
+                    .put("message", "下载的安装包已失效，请重新下载")
+                    .put("checked_at", nowIso()),
+            )
+            return
+        }
+
+        if (!canInstallPackages()) {
+            pendingInstallAfterPermission = true
+            emitState(
+                JSONObject()
+                    .put("state", "ready")
+                    .put("current", current)
+                    .put("version", ver)
+                    .put("permission_needed", true),
+            )
+            openUnknownSourcesSettings()
+            return
+        }
+
+        pendingInstallAfterPermission = false
+        emitState(
+            JSONObject()
+                .put("state", "ready")
+                .put("current", current)
+                .put("version", ver)
+                .put("permission_needed", false),
+        )
+
+        try {
+            val authority = "${activity.packageName}.apkupdate.fileprovider"
+            val uri = FileProvider.getUriForFile(activity, authority, apk)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+        } catch (err: Exception) {
+            emitState(
+                JSONObject()
+                    .put("state", "error")
+                    .put("current", current)
+                    .put("message", "无法调起系统安装器：${err.message ?: "未知错误"}")
+                    .put("checked_at", nowIso()),
+            )
+        }
+    }
+
+    private fun openUnknownSourcesSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${activity.packageName}"),
+            )
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${activity.packageName}"),
+                )
+                activity.startActivity(fallback)
+            } catch (_: Exception) {
+                // ignore if no settings handler exists
+            }
+        }
+    }
+
+    private fun canInstallPackages(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activity.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    private fun loadManifest(): AndroidUpdateManifest {
+        val primaryUrl = "https://github.com/$DEFAULT_REPO/releases/latest/download/android-latest.json"
+        return try {
+            val body = fetchString(primaryUrl, accept = "application/json")
+            parseManifestJson(body)
+        } catch (err: HttpStatusException) {
+            if (err.status != 404) throw err
+            loadManifestFromReleasesApi()
+        }
+    }
+
+    private fun loadManifestFromReleasesApi(): AndroidUpdateManifest {
+        val apiUrl = "https://api.github.com/repos/$DEFAULT_REPO/releases?per_page=8"
+        val body = fetchString(apiUrl, accept = "application/vnd.github+json")
+        val releases = JSONArray(body)
+        for (i in 0 until releases.length()) {
+            val rel = releases.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) continue
+            val assets = rel.optJSONArray("assets") ?: continue
+
+            var manifestUrl: String? = null
+            var apkUrl: String? = null
+            var apkSize = 0L
+            for (j in 0 until assets.length()) {
+                val asset = assets.optJSONObject(j) ?: continue
+                val name = optStr(asset, "name")
+                val dl = optStr(asset, "browser_download_url")
+                if (name == "android-latest.json" && dl.isNotEmpty()) {
+                    manifestUrl = dl
+                    break
+                }
+                if (name.startsWith("CrossAgents-Android-") && name.endsWith(".apk") && dl.isNotEmpty()) {
+                    apkUrl = dl
+                    apkSize = asset.optLong("size", 0L)
+                }
+            }
+
+            if (manifestUrl != null) {
+                return parseManifestJson(fetchString(manifestUrl, accept = "application/json"))
+            }
+            if (apkUrl != null) {
+                val tag = optStr(rel, "tag_name").removePrefix("v").removePrefix("V")
+                if (tag.isNotEmpty()) {
+                    return AndroidUpdateManifest(
+                        version = tag,
+                        url = apkUrl,
+                        sha256 = "",
+                        size = apkSize,
+                    )
+                }
+            }
+        }
+        throw IOException("未找到可用的 Android 安装包版本")
+    }
+
+    private fun parseManifestJson(raw: String): AndroidUpdateManifest {
+        val obj = JSONObject(raw)
+        val version = optStr(obj, "version").ifEmpty {
+            optStr(obj, "tag").removePrefix("v").removePrefix("V")
+        }
+        val url = optStr(obj, "url")
+        val sha256 = optStr(obj, "sha256")
+        val size = obj.optLong("size", 0L)
+        if (version.isEmpty() || url.isEmpty()) {
+            throw IOException("更新清单格式无效")
+        }
+        validateTrustedHttpsUrl(url)
+        return AndroidUpdateManifest(version = version, url = url, sha256 = sha256, size = size)
+    }
+
+    private fun fetchString(urlStr: String, accept: String): String {
+        val conn = openTrustedHttps(urlStr, accept = accept, readTimeoutMs = READ_TIMEOUT_MS)
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw HttpStatusException(code, "请求失败（HTTP $code）")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openTrustedHttps(
+        urlStr: String,
+        accept: String,
+        readTimeoutMs: Int,
+    ): HttpURLConnection {
+        var currentUrl = urlStr
+        for (hop in 0..MAX_REDIRECTS) {
+            validateTrustedHttpsUrl(currentUrl)
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = readTimeoutMs
+                setRequestProperty("User-Agent", "CrossAgents-Android/${currentVersionName()}")
+                setRequestProperty("Accept", accept)
+            }
+            val code = conn.responseCode
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) {
+                    throw IOException("下载重定向缺少目标地址")
+                }
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                continue
+            }
+            return conn
+        }
+        throw IOException("更新重定向次数过多")
+    }
+
+    private fun validateTrustedHttpsUrl(urlStr: String) {
+        val uri = URI(urlStr)
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
+        val host = uri.host?.lowercase(Locale.US) ?: ""
+        if (scheme != "https" || host !in ALLOWED_HOSTS) {
+            throw IOException("拒绝从不受信任的地址获取更新：$host")
+        }
+    }
+
+    private fun findVerifiedCachedApk(manifest: AndroidUpdateManifest): File? {
+        val file = File(updatesDir(), "CrossAgents-Android-${sanitizeVersion(manifest.version)}.apk")
+        if (!file.exists() || !file.isFile) return null
+        if (manifest.sha256.isNotEmpty()) {
+            val hex = computeFileSha256(file)
+            if (hex.equals(manifest.sha256, ignoreCase = true)) return file
+            file.delete()
+            return null
+        }
+        if (manifest.size > 0 && file.length() == manifest.size) return file
+        return null
+    }
+
+    private fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun updatesDir(): File {
+        val dir = File(activity.cacheDir, "updates")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun sanitizeVersion(ver: String): String =
+        ver.replace(Regex("[^0-9A-Za-z._-]"), "_")
+
+    private fun emitProgress(current: String, version: String, percent: Int) {
+        emitState(
+            JSONObject()
+                .put("state", "downloading")
+                .put("current", current)
+                .put("version", version)
+                .put("percent", percent),
+        )
+    }
+
+    private fun emitState(obj: JSONObject) {
+        val json = obj.toString()
+        currentStateJson = json
+        val js = "window.__crossagentsAndroidUpdateState&&window.__crossagentsAndroidUpdateState(${JSONObject.quote(json)})"
+        activity.runOnUiThread {
+            try {
+                webView.evaluateJavascript(js, null)
+            } catch (_: Exception) {
+                // WebView might be torn down during shutdown
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentVersionName(): String {
+        return try {
+            activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "0.0.0"
+        } catch (_: Exception) {
+            "0.0.0"
+        }
+    }
+
+    private fun optStr(obj: JSONObject, key: String): String =
+        if (obj.isNull(key)) "" else obj.optString(key, "").trim()
+
+    private fun nowIso(): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date())
+    }
+
+    private fun compareSemver(remote: String, current: String): Int {
+        val ra = parseSemverCore(remote)
+        val ca = parseSemverCore(current)
+        for (i in 0 until 3) {
+            if (ra[i] != ca[i]) return ra[i].compareTo(ca[i])
+        }
+        val rPre = remote.trim().removePrefix("v").removePrefix("V").contains('-')
+        val cPre = current.trim().removePrefix("v").removePrefix("V").contains('-')
+        return when {
+            rPre == cPre -> 0
+            rPre -> -1
+            else -> 1
+        }
+    }
+
+    private fun parseSemverCore(raw: String): IntArray {
+        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+').substringBefore('-')
+        val parts = clean.split('.')
+        return intArrayOf(
+            parts.getOrNull(0)?.toIntOrNull() ?: 0,
+            parts.getOrNull(1)?.toIntOrNull() ?: 0,
+            parts.getOrNull(2)?.toIntOrNull() ?: 0,
+        )
+    }
+
+    private fun friendlyError(err: Exception): String {
+        return when (err) {
+            is HttpStatusException -> when (err.status) {
+                403, 429 -> "GitHub 接口限流，请稍后再试"
+                else -> err.message ?: "网络请求失败（HTTP ${err.status}）"
+            }
+            else -> err.message?.takeIf { it.isNotBlank() } ?: "无法连接更新服务器"
+        }
+    }
+}

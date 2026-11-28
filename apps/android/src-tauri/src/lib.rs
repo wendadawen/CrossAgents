@@ -24,6 +24,7 @@ const PRIMARY_HEAD_START: Duration = Duration::from_millis(3_500);
 const FALLBACK_WAVE_SIZE: usize = 2;
 const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
 const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
+const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const TUNNEL_READ_BUF: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -197,9 +198,12 @@ fn inspect_relay_status(endpoint: &Endpoint) -> (bool, Option<String>) {
 }
 
 async fn bind_single_relay_endpoint(relay: RelayUrl) -> Result<Endpoint, String> {
-    let transport = QuicTransportConfig::builder()
-        .keep_alive_interval(QUIC_KEEP_ALIVE)
-        .build();
+    let mut transport_builder = QuicTransportConfig::builder()
+        .keep_alive_interval(QUIC_KEEP_ALIVE);
+    if let Ok(timeout) = QUIC_MAX_IDLE_TIMEOUT.try_into() {
+        transport_builder = transport_builder.max_idle_timeout(Some(timeout));
+    }
+    let transport = transport_builder.build();
     Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::custom([relay]))
         .transport_config(transport)

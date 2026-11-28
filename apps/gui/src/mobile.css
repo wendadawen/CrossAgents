@@ -178,6 +178,66 @@
   white-space: nowrap;
 }
 
+/* Mobile In-App Update Banner */
+.mobile-update-banner {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-sunk);
+  color: var(--text);
+}
+
+.pairing-gate-inner > .mobile-update-banner {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.mobile-update-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mobile-update-icon {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.mobile-update-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-update-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mobile-update-progress {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.mobile-update-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.15s ease-out;
+}
+
 /* Mobile Bottom Bar */
 .mobile-bottombar {
   flex: none;

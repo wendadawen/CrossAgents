@@ -12,8 +12,9 @@ export type UpdateState =
   | { state: "idle"; current: string }
   | { state: "checking"; current: string }
   | { state: "latest"; current: string; checked_at: string }
+  | { state: "available"; current: string; version: string; size?: number; checked_at: string }
   | { state: "downloading"; current: string; version: string; percent: number }
-  | { state: "ready"; current: string; version: string }
+  | { state: "ready"; current: string; version: string; permission_needed?: boolean }
   | { state: "error"; current: string; message: string; checked_at: string };
 
 /**
@@ -206,6 +207,7 @@ export interface CrossAgentsBridge {
   updates?: {
     get(): Promise<UpdateState | null>;
     check(): Promise<UpdateState | null>;
+    download?(): void;
     install(): void;
     onState(listener: (state: UpdateState) => void): () => void;
   };
@@ -285,6 +287,14 @@ export interface RemoteClientBridge {
   disableWebPush(): Promise<void>;
   sendTestPush(endpoint?: string | null): Promise<{ sent: number; failed: number }>;
   forceRefreshPwa(): Promise<void>;
+  getKeepAliveConfig?(): {
+    supported: boolean;
+    enabled: boolean;
+    running: boolean;
+    ignoringBatteryOptimizations: boolean;
+  };
+  setKeepAliveEnabled?(enabled: boolean): void;
+  requestIgnoreBatteryOptimizations?(): boolean;
 }
 
 declare global {

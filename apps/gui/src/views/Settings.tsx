@@ -18,6 +18,7 @@ import { useUpdateState } from "../lib/updates";
 import { groupModels, onlyModels, prettyModel, switchModels, vendorLabel } from "../lib/models";
 import { cursorFamilies, usesVariantReasoning } from "../lib/reasoning";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
+import { formatApkSize } from "../remote/androidUpdater";
 import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
 import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
@@ -288,11 +289,12 @@ function AboutPage() {
 /** Checks for, downloads and installs a newer GUI; the next launch then upgrades the local hub. */
 function UpdateCard() {
   const bridge = window.crossagents?.updates;
+  const isAndroid = window.crossagents?.remoteClient?.platform === "android";
   const [state, setState] = useUpdateState();
   if (state === undefined) return null;
   const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false });
   let text: string;
-  let action: { label: string; run: () => void } | undefined;
+  let action: { label: string; run: () => void; primary?: boolean } | undefined;
   const check = { label: "检查更新", run: () => void bridge?.check().then(setState, () => {}) };
   switch (state?.state) {
     case "manual":
@@ -312,30 +314,58 @@ function UpdateCard() {
       text = `已是最新版本（${at(state.checked_at)} 检查）。`;
       action = check;
       break;
+    case "available": {
+      const sizeText = formatApkSize(state.size);
+      text = `发现新版本 v${state.version}${sizeText ? `（${sizeText}）` : ""}。`;
+      action = {
+        label: "立即更新",
+        run: () => (bridge?.download ? bridge.download() : bridge?.install()),
+        primary: true,
+      };
+      break;
+    }
     case "downloading":
-      text = `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
+      text = isAndroid
+        ? `正在下载 v${state.version}（${state.percent}%）…`
+        : `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
       break;
     case "ready":
-      text = `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
-      action = { label: "重启并安装", run: () => bridge?.install() };
+      if (isAndroid) {
+        text = state.permission_needed
+          ? "请允许安装未知来源应用，返回后自动继续。"
+          : `v${state.version} 已下载，点击即可安装。`;
+        action = {
+          label: state.permission_needed ? "去开启权限" : "立即安装",
+          run: () => bridge?.install(),
+          primary: true,
+        };
+      } else {
+        text = `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
+        action = { label: "重启并安装", run: () => bridge?.install(), primary: true };
+      }
       break;
     case "error":
       text = `检查更新失败（${at(state.checked_at)}）：${state.message}`;
       action = { label: "重试", run: check.run };
       break;
   }
+  const updateHint = isAndroid
+    ? "启动时自动检查更新，点击即可下载安装。"
+    : state && state.state !== "manual"
+      ? "每 4 小时自动检查，也可在托盘菜单手动检查。"
+      : undefined;
   return (
     <div className="setting-card">
       <div className="setting-line">
         <div>
           <SettingLabel
             label="更新"
-            hint={state && state.state !== "manual" ? "每 4 小时自动检查，也可在托盘菜单手动检查。" : undefined}
+            hint={updateHint}
           />
           <div className="setting-hint">{text}</div>
         </div>
         {action && (
-          <button className={state?.state === "ready" ? "primary small" : "ghost small"} onClick={action.run}>
+          <button className={action.primary ? "primary small" : "ghost small"} onClick={action.run}>
             {action.label}
           </button>
         )}

@@ -11,7 +11,7 @@ import { TabDragLayer } from "./tabs";
 import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { BrowserHost } from "./browser";
 import { startNew } from "./menubar";
-import { MobileBottomBar, MobileTopbar, RemoteStatusBanner } from "./MobileChrome";
+import { MobileBottomBar, MobileTopbar, MobileUpdateBanner, RemoteStatusBanner } from "./MobileChrome";
 import { toggleRail } from "./rail";
 import { Sidebar, SidebarRail } from "./Sidebar";
 import { useSystemNotices } from "./notify";
@@ -421,6 +421,7 @@ export function App() {
               onToggleTools={toggleMobileTools}
             />
             <RemoteStatusBanner />
+            <MobileUpdateBanner />
           </>
         )}
         <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>

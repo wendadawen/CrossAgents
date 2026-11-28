@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Bell, Home, Menu, PanelRight, Plus, RefreshCw, Settings } from "lucide-react";
+import { ArrowLeft, Bell, Download, Home, Menu, PanelRight, Plus, RefreshCw, Settings } from "lucide-react";
 import type { RemoteClientSnapshot } from "./bridge";
 import { agentName, useAgents } from "./components";
 import { useConnectionStatus } from "./hub";
+import { useUpdateState } from "./lib/updates";
 import { useQuestions } from "./questions";
+import { formatApkSize } from "./remote/androidUpdater";
 import { toggleSidebar } from "./titlebar";
 import { selectWorkspace } from "./workspace";
 import { navigate } from "./App";
@@ -180,6 +182,98 @@ export function RemoteStatusBanner() {
       ) : null}
     </div>
   );
+}
+
+export function MobileUpdateBanner() {
+  const [state] = useUpdateState();
+  const [dismissedVersion, setDismissedVersion] = useState<string>();
+  const updates = window.crossagents?.updates;
+
+  if (!state) return null;
+
+  if (state.state === "available") {
+    if (dismissedVersion === state.version) return null;
+    const sizeText = formatApkSize(state.size);
+    return (
+      <div className="mobile-update-banner" role="status">
+        <div className="mobile-update-row">
+          <Download size={14} className="mobile-update-icon" />
+          <span className="mobile-update-text">
+            发现新版本 v{state.version}
+            {sizeText ? `（${sizeText}）` : ""}
+          </span>
+          <div className="mobile-update-actions">
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => setDismissedVersion(state.version)}
+            >
+              稍后
+            </button>
+            <button
+              type="button"
+              className="primary small"
+              onClick={() => updates?.download?.()}
+            >
+              立即更新
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (state.state === "downloading") {
+    return (
+      <div className="mobile-update-banner" role="status">
+        <div className="mobile-update-row">
+          <Download size={14} className="mobile-update-icon" />
+          <span className="mobile-update-text">
+            正在下载 v{state.version}（{state.percent}%）
+          </span>
+        </div>
+        <div className="mobile-update-progress" aria-hidden="true">
+          <div className="mobile-update-fill" style={{ width: `${state.percent}%` }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (state.state === "ready") {
+    if (!state.permission_needed && dismissedVersion === state.version) return null;
+    return (
+      <div className="mobile-update-banner" role="status">
+        <div className="mobile-update-row">
+          <Download size={14} className="mobile-update-icon" />
+          <span className="mobile-update-text">
+            {state.permission_needed
+              ? "请允许安装未知来源应用，返回后自动安装"
+              : `新版本 v${state.version} 已下载`}
+          </span>
+          <div className="mobile-update-actions">
+            {!state.permission_needed && (
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setDismissedVersion(state.version)}
+              >
+                稍后
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary small"
+              onClick={() => updates?.install()}
+            >
+              {state.permission_needed ? "去开启" : "立即安装"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 }
 
 export function MobileBottomBar({ route }: { route: string[] }) {

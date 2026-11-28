@@ -17,6 +17,13 @@ import {
   registerServiceWorker,
   sendTestPush,
 } from "./push";
+import {
+  getAndroidKeepAliveConfig,
+  requestAndroidIgnoreBatteryOptimizations,
+  setKeepAlivePreference,
+  syncAndroidKeepAlive,
+} from "./androidKeepAlive";
+import { createAndroidUpdatesBridge } from "./androidUpdater";
 import { clearPairing, loadPairing, savePairing } from "./storage";
 import {
   connectTransport,
@@ -78,6 +85,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
   let transport: HubTransport | null = null;
   let sseHandle: EventHandle | null = null;
+  let sseRetryTimer: number | null = null;
   let linkUnsub: (() => void) | null = null;
   let reconnectTimer: number | null = null;
   let backoffIdx = 0;
@@ -182,6 +190,14 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
   function setState(nextPhase: RemotePhase, nextDetail: string, forceStatus = false) {
     phase = nextPhase;
     detail = nextDetail;
+    if (platform === "android") {
+      syncAndroidKeepAlive({
+        paired: Boolean(pairing),
+        phase: nextPhase,
+        host: pairing?.host,
+        allowColdStart: typeof document === "undefined" || document.visibilityState !== "hidden",
+      });
+    }
     notifySnapshots();
     notifyConnectionState();
     emitStatus(forceStatus);
@@ -194,8 +210,16 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     }
   }
 
+  function clearSseRetryTimer() {
+    if (sseRetryTimer !== null) {
+      window.clearTimeout(sseRetryTimer);
+      sseRetryTimer = null;
+    }
+  }
+
   async function teardown() {
     clearReconnectTimer();
+    clearSseRetryTimer();
     linkUnsub?.();
     linkUnsub = null;
     linkStatus = undefined;
@@ -211,6 +235,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
   function markRevoked(reason: string) {
     clearReconnectTimer();
+    clearSseRetryTimer();
     sseHandle?.cancel();
     sseHandle = null;
     const msg = reason || "设备授权已在中心被吊销，请重新配对";
@@ -296,38 +321,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
       backoffIdx = 0;
       setState("connected", "", true);
-
-      try {
-        const handle = await t.subscribeEvents(
-          lastSeq,
-          (raw) => {
-            if (epoch === connectEpoch) handleIncomingEvent(raw);
-          },
-          (err) => {
-            if (epoch !== connectEpoch) return;
-            if (err.code === "unauthorized") {
-              markRevoked(err.message);
-              return;
-            }
-            setState("offline", err.message || "实时连接已断开，正在重连…", true);
-            scheduleReconnect(epoch);
-          },
-        );
-        if (epoch !== connectEpoch) {
-          handle.cancel();
-          return;
-        }
-        sseHandle = handle;
-      } catch (err) {
-        if (epoch !== connectEpoch) return;
-        const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
-        if (te.code === "unauthorized") {
-          markRevoked(te.message);
-          return;
-        }
-        setState("offline", te.message || "实时事件流连接失败，正在重连…", true);
-        scheduleReconnect(epoch);
-      }
+      await attachEventStream(t, epoch, 0);
     } catch (err) {
       if (epoch !== connectEpoch) return;
       const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
@@ -337,6 +331,59 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         setState("offline", te.message || "连接中心失败，正在重连…", true);
         scheduleReconnect(epoch);
       }
+    }
+  }
+
+  async function attachEventStream(t: HubTransport, epoch: number, attempt: number): Promise<void> {
+    if (epoch !== connectEpoch || transport !== t || t.isClosed()) return;
+    clearSseRetryTimer();
+    sseHandle?.cancel();
+    sseHandle = null;
+
+    try {
+      const handle = await t.subscribeEvents(
+        lastSeq,
+        (raw) => {
+          if (epoch === connectEpoch) handleIncomingEvent(raw);
+        },
+        (err) => {
+          if (epoch !== connectEpoch) return;
+          if (err.code === "unauthorized") {
+            markRevoked(err.message);
+            return;
+          }
+          if (!t.isClosed() && transport === t && attempt < 2) {
+            sseRetryTimer = window.setTimeout(() => {
+              sseRetryTimer = null;
+              void attachEventStream(t, epoch, attempt + 1);
+            }, 1200 * (attempt + 1));
+            return;
+          }
+          setState("offline", err.message || "实时连接已断开，正在重连…", true);
+          scheduleReconnect(epoch);
+        },
+      );
+      if (epoch !== connectEpoch || transport !== t) {
+        handle.cancel();
+        return;
+      }
+      sseHandle = handle;
+    } catch (err) {
+      if (epoch !== connectEpoch) return;
+      const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
+      if (te.code === "unauthorized") {
+        markRevoked(te.message);
+        return;
+      }
+      if (!t.isClosed() && transport === t && attempt < 2) {
+        sseRetryTimer = window.setTimeout(() => {
+          sseRetryTimer = null;
+          void attachEventStream(t, epoch, attempt + 1);
+        }, 1200 * (attempt + 1));
+        return;
+      }
+      setState("offline", te.message || "实时事件流连接失败，正在重连…", true);
+      scheduleReconnect(epoch);
     }
   }
 
@@ -366,6 +413,9 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     pairing = null;
     lastSeq = undefined;
     backoffIdx = 0;
+    if (platform === "android") {
+      syncAndroidKeepAlive({ paired: false, phase: "unpaired", allowColdStart: false });
+    }
     setState("unpaired", "尚未配对中心", true);
   }
 
@@ -377,6 +427,15 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     if (platform === "web") {
       void registerServiceWorker();
     }
+    if (platform === "android") {
+      syncAndroidKeepAlive({
+        paired: Boolean(pairing),
+        phase,
+        host: pairing?.host,
+        allowColdStart: true,
+      });
+      notifySnapshots();
+    }
     if (!pairing || phase === "revoked" || wakeChecking) return;
     const cur = transport;
     if (!cur || cur.isClosed()) {
@@ -385,7 +444,8 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     }
     const sleptMs = hiddenAt > 0 ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
-    if ((forceProbe || sleptMs >= 3000) && cur.wakeCheck) {
+    const probeThresholdMs = platform === "android" ? 15_000 : 3000;
+    if ((forceProbe || sleptMs >= probeThresholdMs) && cur.wakeCheck) {
       wakeChecking = true;
       try {
         const result = await cur.wakeCheck();
@@ -457,6 +517,22 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       return sendTestPush(transport, endpoint);
     },
     forceRefreshPwa,
+    ...(platform === "android"
+      ? {
+          getKeepAliveConfig: getAndroidKeepAliveConfig,
+          setKeepAliveEnabled(enabled: boolean) {
+            setKeepAlivePreference(enabled);
+            syncAndroidKeepAlive({
+              paired: Boolean(pairing),
+              phase,
+              host: pairing?.host,
+              allowColdStart: true,
+            });
+            notifySnapshots();
+          },
+          requestIgnoreBatteryOptimizations: requestAndroidIgnoreBatteryOptimizations,
+        }
+      : {}),
   };
 
   const bridge: CrossAgentsBridge = {
@@ -569,6 +645,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       return Promise.resolve(systemDark);
     },
     remoteClient,
+    updates: platform === "android" ? createAndroidUpdatesBridge() : undefined,
   };
 
   window.crossagents = bridge;

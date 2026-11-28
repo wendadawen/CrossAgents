@@ -2084,16 +2084,22 @@ function Versions({ hub }: { hub: HubInfo }) {
 function UpdateNotice() {
   const [state] = useUpdateState();
   const [later, setLater] = useState<string>();
-  if (state?.state !== "ready" || later === state.version) return null;
+  const isAndroid = window.crossagents?.remoteClient?.platform === "android";
+  if (state?.state !== "ready" || (!state.permission_needed && later === state.version)) return null;
   return (
-    <div className="update-ready" title="重启只换界面：后台的 hub 和 agent 不会中断，重新打开后自动换成新版本">
+    <div
+      className="update-ready"
+      title={isAndroid ? undefined : "重启只换界面：后台的 hub 和 agent 不会中断，重新打开后自动换成新版本"}
+    >
       <Icon name="info" size={14} />
       <span className="update-text">新版本 {state.version} 已下载</span>
-      <button className="link" onClick={() => setLater(state.version)}>
-        稍后
-      </button>
+      {!state.permission_needed && (
+        <button className="link" onClick={() => setLater(state.version)}>
+          稍后
+        </button>
+      )}
       <button className="primary small" onClick={() => window.crossagents?.updates?.install()}>
-        重启更新
+        {isAndroid ? (state.permission_needed ? "去开启" : "立即安装") : "重启更新"}
       </button>
     </div>
   );

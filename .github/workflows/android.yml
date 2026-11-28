@@ -156,12 +156,36 @@ jobs:
 
           "${BT}/apksigner" verify --verbose "$OUT_APK"
           ls -lh "$OUT_APK"
+
+          APK_SHA256=$(sha256sum "$OUT_APK" | awk '{print $1}')
+          APK_SIZE=$(stat -c%s "$OUT_APK")
+          APK_NAME=$(basename "$OUT_APK")
+          TAG_NAME="${{ steps.meta.outputs.tag }}"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/${APK_NAME}"
+          MANIFEST_PATH="dist-apk/android-latest.json"
+          node -e '
+            const fs = require("node:fs");
+            const manifest = {
+              version: process.argv[1],
+              tag: process.argv[2],
+              url: process.argv[3],
+              sha256: process.argv[4],
+              size: Number(process.argv[5]),
+              published_at: new Date().toISOString(),
+            };
+            fs.writeFileSync(process.argv[6], JSON.stringify(manifest, null, 2) + "\n");
+          ' "$VERSION" "$TAG_NAME" "$APK_URL" "$APK_SHA256" "$APK_SIZE" "$MANIFEST_PATH"
+          cat "$MANIFEST_PATH"
+
           echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=${MANIFEST_PATH}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: CrossAgents-Android-arm64
-          path: ${{ steps.sign.outputs.apk_path }}
+          path: |
+            ${{ steps.sign.outputs.apk_path }}
+            ${{ steps.sign.outputs.manifest_path }}
           if-no-files-found: error
 
       - name: 上传 APK 到 GitHub Release
@@ -171,9 +195,11 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
           APK_PATH: ${{ steps.sign.outputs.apk_path }}
+          MANIFEST_PATH: ${{ steps.sign.outputs.manifest_path }}
           SHA: ${{ github.sha }}
         run: |
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
           fi
           gh release upload "$TAG" "$APK_PATH" --repo "${{ github.repository }}" --clobber
+          gh release upload "$TAG" "$MANIFEST_PATH" --repo "${{ github.repository }}" --clobber

@@ -209,7 +209,7 @@ export class TauriNativeIrohTransport implements HubTransport {
       }
       let timer = 0;
       const timeout = new Promise<"dead">((resolve) => {
-        timer = window.setTimeout(() => resolve("dead"), 3500);
+        timer = window.setTimeout(() => resolve("dead"), 6000);
       });
       const probe = this.request("GET", "/v1/info")
         .then((res) => (res.status === 200 ? ("alive" as const) : ("dead" as const)))

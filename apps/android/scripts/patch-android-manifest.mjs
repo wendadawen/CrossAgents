@@ -1,37 +1,190 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const manifestPath = fileURLToPath(
-  new URL("../src-tauri/gen/android/app/src/main/AndroidManifest.xml", import.meta.url),
-);
+const BRIDGE_MARKER = "// CROSSAGENTS_ANDROID_BRIDGES";
+const DEFAULT_REPO = "wendadawen/CrossAgents";
 
-if (!existsSync(manifestPath)) {
-  console.error(`patch-android-manifest: missing ${manifestPath}`);
-  process.exit(1);
-}
-
-let xml = readFileSync(manifestPath, "utf8");
-
-const requiredLines = [
+const REQUIRED_PERMISSIONS = [
   '<uses-permission android:name="android.permission.INTERNET" />',
   '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
   '<uses-permission android:name="android.permission.CAMERA" />',
   '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+  '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
+  '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+  '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />',
+  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  '<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />',
 ];
 
-const additions = requiredLines.filter((line) => !xml.includes(line));
-if (additions.length > 0) {
-  const inserted = additions.map((line) => `    ${line}`).join("\n");
+const FILE_PROVIDER_XML = `        <provider
+            android:name=".ApkUpdateFileProvider"
+            android:authorities="\${applicationId}.apkupdate.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/apk_update_paths" />
+        </provider>`;
+
+const KEEP_ALIVE_SERVICE_XML = `        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />`;
+
+const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
+    private var crossAgentsUpdater: ApkUpdater? = null
+
+    override fun onWebViewCreate(webView: WebView) {
+        val updater = ApkUpdater(this, webView)
+        crossAgentsUpdater = updater
+        webView.addJavascriptInterface(updater, "CrossAgentsAndroidUpdater")
+        webView.addJavascriptInterface(KeepAliveBridge(this), "CrossAgentsAndroidKeepAlive")
+        super.onWebViewCreate(webView)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        crossAgentsUpdater?.onHostResume()
+    }`;
+
+export function patchManifestXml(rawXml) {
+  let xml = rawXml;
   if (!xml.includes("<application")) {
-    console.error("patch-android-manifest: <application not found in AndroidManifest.xml");
-    process.exit(1);
+    throw new Error("patch-android-manifest: <application not found in AndroidManifest.xml");
   }
-  xml = xml.replace("<application", `${inserted}\n    <application`);
+  if (!xml.includes("</application>")) {
+    throw new Error("patch-android-manifest: </application> not found in AndroidManifest.xml");
+  }
+
+  const additions = REQUIRED_PERMISSIONS.filter((line) => !xml.includes(line));
+  if (additions.length > 0) {
+    const inserted = additions.map((line) => `    ${line}`).join("\n");
+    xml = xml.replace("<application", `${inserted}\n    <application`);
+  }
+
+  if (!xml.includes("android:usesCleartextTraffic=")) {
+    xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="true"');
+  }
+
+  const appComponents = [];
+  if (!xml.includes('android:name=".ApkUpdateFileProvider"')) {
+    appComponents.push(FILE_PROVIDER_XML);
+  }
+  if (!xml.includes('android:name=".KeepAliveService"')) {
+    appComponents.push(KEEP_ALIVE_SERVICE_XML);
+  }
+  if (appComponents.length > 0) {
+    xml = xml.replace("</application>", `${appComponents.join("\n")}\n    </application>`);
+  }
+
+  return xml;
 }
 
-if (!xml.includes("android:usesCleartextTraffic=")) {
-  xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="true"');
+export function patchMainActivityKt(rawSource) {
+  let source = rawSource;
+  if (source.includes(BRIDGE_MARKER)) {
+    return source;
+  }
+
+  if (!source.includes("import android.webkit.WebView")) {
+    const pkgMatch = source.match(/^package\s+[^\r\n]+/m);
+    if (!pkgMatch) {
+      throw new Error("patch-android-manifest: package declaration not found in MainActivity.kt");
+    }
+    const insertAt = pkgMatch.index + pkgMatch[0].length;
+    source = `${source.slice(0, insertAt)}\n\nimport android.webkit.WebView${source.slice(insertAt)}`;
+  }
+
+  const classMatch = source.match(/class\s+MainActivity\s*:\s*TauriActivity\(\s*\)/);
+  if (!classMatch) {
+    throw new Error("patch-android-manifest: class MainActivity : TauriActivity() not found in MainActivity.kt");
+  }
+
+  const afterHeaderIdx = classMatch.index + classMatch[0].length;
+  const rest = source.slice(afterHeaderIdx);
+  const openRel = rest.search(/\{/);
+
+  if (openRel === -1) {
+    return `${source.slice(0, afterHeaderIdx)} {\n${MAIN_ACTIVITY_BRIDGES}\n}\n${rest.replace(/^\s*/, "")}`;
+  }
+
+  const openIdx = afterHeaderIdx + openRel;
+  let depth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (closeIdx === -1) {
+    throw new Error("patch-android-manifest: unmatched '{' in MainActivity.kt");
+  }
+
+  const beforeClose = source.slice(0, closeIdx).replace(/[ \t]*$/, "");
+  const needsLeadingNewline = beforeClose.endsWith("{") || !beforeClose.endsWith("\n");
+  const separator = needsLeadingNewline ? "\n" : "";
+  return `${beforeClose}${separator}${MAIN_ACTIVITY_BRIDGES}\n${source.slice(closeIdx)}`;
 }
 
-writeFileSync(manifestPath, xml);
-console.log("patch-android-manifest: updated", manifestPath);
+export function applyAndroidPatches(androidGenRoot, opts = {}) {
+  const srcDir =
+    opts.srcDir ??
+    fileURLToPath(new URL("../android-src", import.meta.url));
+  const repo = (opts.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO).trim() || DEFAULT_REPO;
+
+  const mainDir = path.join(androidGenRoot, "app", "src", "main");
+  const manifestPath = path.join(mainDir, "AndroidManifest.xml");
+  if (!existsSync(manifestPath)) {
+    throw new Error(`patch-android-manifest: missing ${manifestPath}`);
+  }
+
+  const nextXml = patchManifestXml(readFileSync(manifestPath, "utf8"));
+  writeFileSync(manifestPath, nextXml);
+
+  const xmlDir = path.join(mainDir, "res", "xml");
+  mkdirSync(xmlDir, { recursive: true });
+  copyFileSync(
+    path.join(srcDir, "apk_update_paths.xml"),
+    path.join(xmlDir, "apk_update_paths.xml"),
+  );
+
+  const pkgDir = path.join(mainDir, "java", "dev", "crossagents", "android");
+  mkdirSync(pkgDir, { recursive: true });
+
+  for (const name of ["ApkUpdateFileProvider.kt", "KeepAliveService.kt", "KeepAliveBridge.kt"]) {
+    copyFileSync(path.join(srcDir, name), path.join(pkgDir, name));
+  }
+
+  const updaterSrc = readFileSync(path.join(srcDir, "ApkUpdater.kt"), "utf8");
+  if (!updaterSrc.includes("__GITHUB_REPOSITORY__")) {
+    throw new Error("patch-android-manifest: __GITHUB_REPOSITORY__ placeholder missing in ApkUpdater.kt");
+  }
+  writeFileSync(
+    path.join(pkgDir, "ApkUpdater.kt"),
+    updaterSrc.replaceAll("__GITHUB_REPOSITORY__", repo),
+  );
+
+  const mainActivityPath = path.join(pkgDir, "MainActivity.kt");
+  if (!existsSync(mainActivityPath)) {
+    throw new Error(`patch-android-manifest: missing ${mainActivityPath}`);
+  }
+  const nextActivity = patchMainActivityKt(readFileSync(mainActivityPath, "utf8"));
+  writeFileSync(mainActivityPath, nextActivity);
+
+  return { manifestPath, mainActivityPath, pkgDir, xmlDir };
+}
+
+const isCli = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isCli) {
+  const androidGenRoot = fileURLToPath(new URL("../src-tauri/gen/android", import.meta.url));
+  const res = applyAndroidPatches(androidGenRoot);
+  console.log("patch-android-manifest: updated", res.manifestPath, "and", res.mainActivityPath);
+}
