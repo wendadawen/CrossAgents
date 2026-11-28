@@ -99,13 +99,13 @@ export function ServicesPage() {
       {activeVendor && (
         <>
           <VendorCliSection
-            key={activeVendor}
+            key={`cli-${activeVendor}`}
             pluginName={activeVendor}
             hasAccounts={activeAccounts.length > 0}
           />
-          <VendorAccountsSection key={activeVendor} provider={activeVendor} />
+          <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />
           <VendorModelsSection
-            key={activeVendor}
+            key={`models-${activeVendor}`}
             plugin={activePlugin}
             accounts={activeAccounts}
             onSaved={plugins.reload}

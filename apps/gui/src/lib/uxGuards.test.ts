@@ -204,8 +204,10 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
 
-  assert.equal(servicesTsx.includes("<VendorCliSection\n            key={activeVendor}"), true);
-  assert.equal(servicesTsx.includes("<VendorAccountsSection key={activeVendor}"), true);
+  assert.equal(servicesTsx.includes("key={`cli-${activeVendor}`}"), true);
+  assert.equal(servicesTsx.includes("key={`accounts-${activeVendor}`}"), true);
+  assert.equal(servicesTsx.includes("key={`models-${activeVendor}`}"), true);
+  assert.equal(servicesTsx.includes("key={activeVendor}"), false);
   assert.equal(servicesTsx.includes("model-account-pills"), true);
 
   const cardStart = quotaTsx.indexOf("function ServiceAccountCard(");
