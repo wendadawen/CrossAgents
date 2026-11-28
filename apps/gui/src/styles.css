@@ -3212,6 +3212,10 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .network-add-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .network-add-line input { flex: 1 1 200px; min-width: 180px; }
 .network-add-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.network-custom-proxy-line { flex-wrap: nowrap; gap: 12px; }
+.network-custom-proxy-label { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; font-weight: 500; }
+.network-custom-proxy-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.network-custom-proxy-line > button { flex-shrink: 0; white-space: nowrap; }
 .network-provider-label { display: inline-flex; align-items: center; gap: 8px; }
 .network-account-line { align-items: flex-start; gap: 12px 16px; }
 .network-account-info { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }

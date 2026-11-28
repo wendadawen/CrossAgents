@@ -222,7 +222,9 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(networkTsx.includes("仅添加到列表"), true);
   assert.equal(networkTsx.includes("保存并设为默认"), true);
   assert.equal(networkTsx.includes("maskProxyUrl"), true);
+  assert.equal(networkTsx.includes("network-custom-proxy-line"), true);
   assert.equal(/\.network-add-line\s*\{[^}]*flex-wrap:\s*wrap;/.test(stylesCss), true);
+  assert.equal(/\.network-custom-proxy-line\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
 });
 
 test("CLI self-check copy wraps cleanly and Network view follows native Settings cards with account identity", () => {

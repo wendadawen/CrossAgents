@@ -288,11 +288,11 @@ export function NetworkPage() {
             const masked = maskProxyUrl(c.value);
             const title = c.label && c.label !== c.value ? c.label : masked;
             return (
-              <div key={c.value} className="setting-line">
-                <SettingLabel
-                  label={title}
-                  hint={c.ip ? `实测出口 [${c.country ?? "?"}] ${c.ip}` : "尚未测通"}
-                />
+              <div key={c.value} className="setting-line network-custom-proxy-line">
+                <div className="network-custom-proxy-label" title={title}>
+                  <span className="network-custom-proxy-text">{title}</span>
+                  <InfoTip text={c.ip ? `实测出口 [${c.country ?? "?"}] ${c.ip}` : "尚未测通"} />
+                </div>
                 <button
                   type="button"
                   className="ghost small danger"
