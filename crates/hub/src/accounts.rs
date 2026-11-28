@@ -645,7 +645,7 @@ impl Accounts {
             let statuses = self.statuses.lock().unwrap();
             if let Some(signed) = matching
                 .iter()
-                .find(|a| statuses.get(&a.id).is_some_and(|(_, s)| s.signed_in))
+                .find(|a| statuses.get(&a.id).is_some_and(|(_, s)| s.logged_in))
             {
                 return Some(signed.id.clone());
             }
