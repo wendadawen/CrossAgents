@@ -337,12 +337,23 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         lastSeq = parsed.seq;
       }
       sseRetryAttempt = 0;
-      if (parsed.type === "device.revoked" && parsed.data?.device?.id === pairing?.deviceId) {
+      const eventDevice = parsed.data?.device;
+      if (
+        parsed.type === "device.revoked" &&
+        pairing?.deviceId &&
+        eventDevice &&
+        eventDevice.id === pairing.deviceId
+      ) {
         markRevoked("该设备授权已在中心被吊销，请重新扫码配对");
         return;
       }
-      if (parsed.type === "device.updated" && parsed.data?.device?.id === pairing?.deviceId) {
-        syncDeviceMeta(parsed.data.device.name, parsed.data.device.level);
+      if (
+        parsed.type === "device.updated" &&
+        pairing?.deviceId &&
+        eventDevice &&
+        eventDevice.id === pairing.deviceId
+      ) {
+        syncDeviceMeta(eventDevice.name, eventDevice.level);
       }
       if (parsed.type === "node.changed" && parsed.data?.id === "local" && transport && !transport.isClosed()) {
         void refreshHubDisplayName(transport, connectEpoch);
