@@ -29,7 +29,7 @@ export function startNew(mode: "chat" | "run") {
     // The start page then keeps its mode.
   }
   window.dispatchEvent(new CustomEvent("crossagents:mode", { detail: mode }));
-  window.location.hash = "/";
+  window.location.hash = "/new";
 }
 
 const command = (name: Command) => getBridge()?.command?.(name);
@@ -195,11 +195,19 @@ export function MenuBar() {
 }
 
 function focusSearch() {
-  const input = document.querySelector<HTMLInputElement>(".sidebar .search input");
-  if (input) {
-    input.focus();
-    input.select();
+  if (!document.querySelector(".ca-conv-search-box input")) {
+    window.location.hash = "/";
   }
+  if (document.querySelector(".ca-chats-collapsed")) {
+    toggleSidebar();
+  }
+  requestAnimationFrame(() => {
+    const input = document.querySelector<HTMLInputElement>(".ca-conv-search-box input");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  });
 }
 
 const SHORTCUTS: [string, string][] = [

@@ -24,32 +24,49 @@ class KeepAliveService : Service() {
         private const val NOTIFICATION_ID = 41001
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
+        private const val ACTION_STOP = "dev.crossagents.android.action.STOP_KEEPALIVE"
+
+        enum class ServiceState { IDLE, STARTING, RUNNING }
 
         @Volatile
-        var isRunning: Boolean = false
+        var serviceState: ServiceState = ServiceState.IDLE
             private set
 
-        fun startOrUpdate(context: Context, title: String, text: String) {
+        @Volatile
+        private var stopRequested: Boolean = false
+
+        val isRunning: Boolean
+            get() = serviceState == ServiceState.RUNNING
+
+        val isActive: Boolean
+            get() = serviceState != ServiceState.IDLE
+
+        fun startOrUpdate(context: Context, title: String, text: String): Boolean {
             val cleanTitle = title.ifBlank { "CrossAgents" }
             val cleanText = text.ifBlank { "已保持后台连接" }
-            if (isRunning) {
+            stopRequested = false
+            if (serviceState == ServiceState.RUNNING) {
                 updateNotificationOnly(context, cleanTitle, cleanText)
-                return
+                return true
             }
+            serviceState = ServiceState.STARTING
             val intent = Intent(context, KeepAliveService::class.java).apply {
                 putExtra(EXTRA_TITLE, cleanTitle)
                 putExtra(EXTRA_TEXT, cleanText)
             }
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, intent)
+                true
             } catch (_: Exception) {
+                serviceState = ServiceState.IDLE
                 // Background start restrictions on Android 12+ may reject cold starts while hidden;
                 // KeepAliveBridge retries cleanly on the next foreground resume.
+                false
             }
         }
 
         fun updateNotificationOnly(context: Context, title: String, text: String) {
-            if (!isRunning) return
+            if (serviceState != ServiceState.RUNNING) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             ensureChannel(nm)
             try {
@@ -60,7 +77,8 @@ class KeepAliveService : Service() {
         }
 
         fun stop(context: Context) {
-            isRunning = false
+            stopRequested = true
+            serviceState = ServiceState.IDLE
             try {
                 context.stopService(Intent(context, KeepAliveService::class.java))
             } catch (_: Exception) {
@@ -94,14 +112,8 @@ class KeepAliveService : Service() {
             val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val pendingIntent = PendingIntent.getActivity(context, 0, openIntent, pendingFlags)
 
-            val smallIcon = if (context.applicationInfo.icon != 0) {
-                context.applicationInfo.icon
-            } else {
-                android.R.drawable.stat_notify_sync
-            }
-
             return NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(smallIcon)
+                .setSmallIcon(R.drawable.ic_stat_crossagents)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
@@ -118,8 +130,13 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.ifBlank { "CrossAgents" } ?: "CrossAgents"
-        val text = intent?.getStringExtra(EXTRA_TEXT)?.ifBlank { "已保持后台连接" } ?: "已保持后台连接"
+        if (intent == null) {
+            serviceState = ServiceState.IDLE
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "CrossAgents" } ?: "CrossAgents"
+        val text = intent.getStringExtra(EXTRA_TEXT)?.ifBlank { "已保持后台连接" } ?: "已保持后台连接"
         val notification = buildNotification(this, title, text)
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
@@ -128,23 +145,33 @@ class KeepAliveService : Service() {
         }
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-            isRunning = true
         } catch (_: Exception) {
-            isRunning = false
+            serviceState = ServiceState.IDLE
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        if (intent.action == ACTION_STOP || stopRequested) {
+            serviceState = ServiceState.IDLE
+            try {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            } catch (_: Exception) {
+                // ignore
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        serviceState = ServiceState.RUNNING
+        return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        isRunning = false
+        serviceState = ServiceState.IDLE
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        isRunning = false
+        serviceState = ServiceState.IDLE
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {

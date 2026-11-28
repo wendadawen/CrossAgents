@@ -9,6 +9,7 @@ import { ErrorBox, Icon } from "../components";
 import { useHubData } from "../hub";
 import { compactUsage, comparison, niceScale, smoothPath } from "../lib/usage";
 import { QuotaSection } from "./Quota";
+import { NarrowBackButton } from "../shell/BackButton";
 import "../usage.css";
 
 const GROUPS: { by: UsageGroup; label: string }[] = [
@@ -215,6 +216,7 @@ export function UsageView() {
   return (
     <>
       <div className="topbar">
+        <NarrowBackButton label="返回节点" />
         <span className="title">用量</span>
       </div>
       <div className="page">
@@ -451,55 +453,57 @@ export function UsageView() {
               />
             )}
             {rows && rows.length > 0 && (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{by === "run" ? "run" : by}</th>
-                    <th className="num">agents</th>
-                    <th className="num">会话</th>
-                    <th className="num">成本</th>
-                    <th className="num">峰值上下文</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.key}>
-                      <td>
-                        {by === "run" ? (
-                          <a href={`#/runs/${row.key}`}>{row.key}</a>
-                        ) : by === "agent" ? (
-                          <a href={`#/s/${encodeURIComponent(row.key)}`}>
-                            {row.key}
-                          </a>
-                        ) : (
-                          row.key
-                        )}
-                      </td>
-                      <td className="num">{row.agents}</td>
-                      <td className="num">{row.sessions}</td>
-                      <td className="num">
-                        {row.cost_reported ? (
-                          usd(row.cost_usd)
-                        ) : (
-                          <span className="muted">未上报</span>
-                        )}
-                      </td>
-                      <td className="num">
-                        {row.peak_context.toLocaleString()}
-                      </td>
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>{by === "run" ? "run" : by}</th>
+                      <th className="num">agents</th>
+                      <th className="num">会话</th>
+                      <th className="num">成本</th>
+                      <th className="num">峰值上下文</th>
                     </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td>合计</td>
-                    <td />
-                    <td />
-                    <td className="num">{usd(usage.data!.total_cost_usd)}</td>
-                    <td />
-                  </tr>
-                </tfoot>
-              </table>
+                  </thead>
+                  <tbody>
+                    {rows.map((row) => (
+                      <tr key={row.key}>
+                        <td>
+                          {by === "run" ? (
+                            <a href={`#/runs/${row.key}`}>{row.key}</a>
+                          ) : by === "agent" ? (
+                            <a href={`#/s/${encodeURIComponent(row.key)}`}>
+                              {row.key}
+                            </a>
+                          ) : (
+                            row.key
+                          )}
+                        </td>
+                        <td className="num">{row.agents}</td>
+                        <td className="num">{row.sessions}</td>
+                        <td className="num">
+                          {row.cost_reported ? (
+                            usd(row.cost_usd)
+                          ) : (
+                            <span className="muted">未上报</span>
+                          )}
+                        </td>
+                        <td className="num">
+                          {row.peak_context.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>合计</td>
+                      <td />
+                      <td />
+                      <td className="num">{usd(usage.data!.total_cost_usd)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             )}
           </section>
         </div>

@@ -20,6 +20,7 @@ import { handlersFor } from "./Host.tsx";
 import { ExtensionRow, MakePlugin, SettingsBlocks } from "./panels.ts";
 import { SafeModeBanner, useSafeMode } from "./SafeMode.ts";
 import { enableState, pluginRequestDraft } from "./model.ts";
+import { NarrowBackButton } from "../../shell/BackButton";
 
 export function ExtensionsView() {
   const list = useHubData(() => api.listExtensions().then((r) => r.extensions), [], (e) => e.type === "extension.changed");
@@ -61,6 +62,7 @@ export function ExtensionsView() {
   return (
     <>
       <div className="topbar">
+        <NarrowBackButton label="返回节点" />
         <span className="title">扩展</span>
       </div>
       <div className="page">

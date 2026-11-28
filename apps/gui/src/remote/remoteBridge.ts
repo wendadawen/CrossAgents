@@ -87,6 +87,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
   let sseHandle: EventHandle | null = null;
   let sseRetryTimer: number | null = null;
   let linkUnsub: (() => void) | null = null;
+  let closeUnsub: (() => void) | null = null;
   let reconnectTimer: number | null = null;
   let backoffIdx = 0;
   let connectEpoch = 0;
@@ -222,6 +223,8 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     clearSseRetryTimer();
     linkUnsub?.();
     linkUnsub = null;
+    closeUnsub?.();
+    closeUnsub = null;
     linkStatus = undefined;
     connectedRelay = undefined;
     sseHandle?.cancel();
@@ -282,14 +285,13 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
   async function connect(record: PairingRecord) {
     const epoch = ++connectEpoch;
-    await teardown();
-    if (epoch !== connectEpoch) return;
-
     setState(
       "connecting",
       record.mode === "iroh" ? "正在经加密中继连接中心…" : `正在连接 ${record.host}…`,
       true,
     );
+    await teardown();
+    if (epoch !== connectEpoch) return;
 
     try {
       const t = await connectTransport(record, (stage) => {
@@ -311,6 +313,17 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
           linkStatus = status;
           notifySnapshots();
           notifyConnectionState();
+        }) ?? null;
+      closeUnsub =
+        t.onClosed?.(() => {
+          if (epoch !== connectEpoch || transport !== t) return;
+          clearSseRetryTimer();
+          sseHandle?.cancel();
+          sseHandle = null;
+          if (phase !== "revoked") {
+            setState("offline", "连接已断开，正在重连…", true);
+            scheduleReconnect(epoch);
+          }
         }) ?? null;
 
       if (record.mode === "iroh" && t.connectedRelay && t.connectedRelay !== record.relay) {
@@ -436,7 +449,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       });
       notifySnapshots();
     }
-    if (!pairing || phase === "revoked" || wakeChecking) return;
+    if (!pairing || phase === "revoked" || phase === "connecting" || wakeChecking) return;
     const cur = transport;
     if (!cur || cur.isClosed()) {
       await reconnectNow();
@@ -454,11 +467,19 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
           await reconnectNow();
           return;
         }
+        if (!sseHandle) {
+          void attachEventStream(cur, connectEpoch, 0);
+        }
       } finally {
         wakeChecking = false;
       }
-    } else if (cur.linkStatus && cur.linkStatus.kind !== "p2p") {
-      void cur.retryP2p?.();
+    } else {
+      if (!sseHandle) {
+        void attachEventStream(cur, connectEpoch, 0);
+      }
+      if (cur.linkStatus && cur.linkStatus.kind !== "p2p") {
+        void cur.retryP2p?.();
+      }
     }
   }
 

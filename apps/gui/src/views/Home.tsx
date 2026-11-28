@@ -128,7 +128,8 @@ export function HomeView() {
     }
     return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
   })();
-  const current = list.find((w) => w.key === scope);
+  const current = scope ? list.find((w) => w.key === scope || w.key === wsKey(scope)) : undefined;
+  const fallbackScopePath = scope && scope !== CHATS && /[\\/]/.test(scope) ? scope : undefined;
   const [folder, setFolder] = useState<string>();
   // A remote hub or a remote execution node has its folders on that machine: there is no
   // local system dialog for them, so the person types the path on that machine.
@@ -137,7 +138,7 @@ export function HomeView() {
   const [pathEntry, setPathEntry] = useState(false);
   const [dirPickerOpen, setDirPickerOpen] = useState(false);
   const [manualPath, setManualPath] = useState("");
-  const cwd = folder ?? current?.path;
+  const cwd = folder ?? current?.path ?? fallbackScopePath;
   const [mode, setModeState] = useState<Mode>(() => load<Mode>(MODE_KEY, "chat", (v) => v === "chat" || v === "run"));
   const setMode = (m: Mode) => {
     if (isRemoteNode && m === "run") return;
@@ -944,7 +945,7 @@ export function HomeView() {
     return `${shortModelLabel(label)}${login ? ` · ${login}` : ""}`;
   };
 
-  const wsLabel = folder ? wsName(folder) : current?.name;
+  const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
   // @ names a helper: an agent already in this project, or a model to recruit one on.
   const mention = useMention(ref, setRequest, mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered));
   const missing =

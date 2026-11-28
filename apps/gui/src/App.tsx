@@ -1,27 +1,34 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { Agent } from "@bindings/Agent";
-import type { RunDetail } from "@bindings/RunDetail";
+import { ChevronLeft, Cpu, FolderKanban, Inbox, MessageSquare, Settings as SettingsIcon } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useHubData, useVersionMismatch, type VersionMismatch } from "./hub";
-import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, isTermTab, openTool, routeTool, setRatio, toggleTools, useLayout, usePanes } from "./panes";
+import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
-import { useMedia } from "./lib/media";
 import { FileViewerHost } from "./FileViewer";
 import { TabDragLayer } from "./tabs";
 import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { BrowserHost } from "./browser";
+import { BrandMark } from "./components";
 import { startNew } from "./menubar";
-import { MobileBottomBar, MobileTopbar, MobileUpdateBanner, RemoteStatusBanner } from "./MobileChrome";
 import { toggleRail } from "./rail";
-import { Sidebar, SidebarRail } from "./Sidebar";
 import { useSystemNotices } from "./notify";
-import { COMPACT, Titlebar, closeSidebarPeek, hoverSidebar, inDesktop, toggleSidebar, unhoverSidebar, useSidebar } from "./titlebar";
+import { useQuestions } from "./questions";
+import { todoItems } from "./lib/todos";
+import { useIsNarrow } from "./lib/layout";
+import { activeRootTab, backTargetForTab, isDetailRoute } from "./lib/routes";
+import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
+import { navigate, useRoute } from "./router";
+import { ConversationListPane } from "./shell/ConversationListPane";
+import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
+import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn, useToolsFloat } from "./ToolColumn";
-import { BOTTOM, COLLAPSE, SIDEBAR, TOOLS, dragBottom, dragEdge, setBottomHeight, setSidebarWidth, setToolsWidth, useWidths } from "./lib/widths";
+import { BOTTOM, COLLAPSE, TOOLS, dragBottom, dragEdge, setBottomHeight, setToolsWidth, useWidths } from "./lib/widths";
 import { HomeView } from "./views/Home";
 import { RunView } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
+import { TodosView } from "./views/TodosView";
+import { NodesView } from "./views/NodesView";
 import { UsageView } from "./views/Usage";
 import { ExpertiseView } from "./views/Expertise";
 import { LessonsView } from "./views/Lessons/Lessons";
@@ -33,26 +40,7 @@ import { ExtensionsView } from "./extensions/page/Extensions";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { FEATURE_LABELS, useFeatureSupport, type FeatureSupport } from "./lib/features";
 
-/** `#/runs/<id>` → `["runs", "<id>"]`. */
-function useRoute(): string[] {
-  const parse = () =>
-    window.location.hash
-      .replace(/^#\/?/, "")
-      .split("/")
-      .filter(Boolean)
-      .map(decodeURIComponent);
-  const [route, setRoute] = useState(parse);
-  useEffect(() => {
-    const onChange = () => setRoute(parse());
-    window.addEventListener("hashchange", onChange);
-    return () => window.removeEventListener("hashchange", onChange);
-  }, []);
-  return route;
-}
-
-export function navigate(...parts: string[]) {
-  window.location.hash = "/" + parts.map(encodeURIComponent).join("/");
-}
+export { navigate };
 
 /** Runs shown in the sidebar, newest first. */
 const SIDEBAR_RUNS = 12;
@@ -86,20 +74,6 @@ export function useRunsLedBy(agent: string | undefined) {
     [agent],
     (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
   );
-}
-
-/** The agents working in a run: its planner, then each task's worker and reviewer. */
-export function runAgents(detail: RunDetail, agents: Agent[]): Agent[] {
-  const ids = [detail.run.planner, ...detail.tasks.flatMap((t) => [t.assignee, t.reviewer])];
-  const seen = new Set<string>();
-  const out: Agent[] = [];
-  for (const id of ids) {
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const agent = agents.find((a) => a.id === id);
-    if (agent) out.push(agent);
-  }
-  return out;
 }
 
 /** A split half dragged narrower than this closes on release. */
@@ -200,11 +174,24 @@ export function App() {
   const [section, a, b, c] = route;
   const { state, focus, peek } = useLayout();
 
+  const isNarrow = useIsNarrow();
   const sidebar = useSidebar();
-  const isCompact = useMedia(COMPACT);
-  const mobileShell = !inDesktop && isCompact;
+  const sidebarRef = useRef(sidebar);
+  sidebarRef.current = sidebar;
   const floatTools = useToolsFloat();
   const widths = useWidths(sidebar.docked);
+  const rootTab = activeRootTab(route);
+  const detail = isDetailRoute(route);
+
+  const questions = useQuestions();
+  const runs = useRunTree();
+  const remoteSnap = useRemoteSnapshot();
+  const todoCount = todoItems({
+    items: questions.data?.items ?? [],
+    runs: runs.data ?? [],
+    now: Date.now(),
+  }).length;
+
   // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
   const graphRoute = section === "runs" && b === "graph" ? a : undefined;
   useEffect(() => {
@@ -224,19 +211,15 @@ export function App() {
   const orOff = (support: FeatureSupport, label: string, page: ReactNode) =>
     support.known && (!support.show || support.disabled) ? <UnavailablePage label={label} support={support} /> : page;
 
-  // Picking something in the floating sidebar puts it away.
-  const where = window.location.hash;
-  useEffect(closeSidebarPeek, [where]);
-
   const shows = useTabShows();
   const docks = state.docks;
   const bottomShows = docks.bottom.open && docks.bottom.tabs.some(shows);
   const bottomTab = shownTab({ ...docks.bottom, tabs: docks.bottom.tabs.filter(shows) });
   const terminalKey = useRef(() => {});
-  terminalKey.current = () => toggleTerminal(bottomTab && isTermTab(bottomTab) ? bottomTab : null, bottomShows);
+  terminalKey.current = () => toggleTerminal(bottomTab ?? null, bottomShows);
 
-  // Ctrl+N (Cmd+N): new, as the sidebar advertises; Ctrl+B: the sidebar; Ctrl+I: the info rail;
-  // Ctrl+`: the terminal; Alt+←/→: history.
+  // Ctrl+N (Cmd+N): new chat; Ctrl+B: toggle conversation list; Ctrl+I: the info rail;
+  // Ctrl+`: the terminal; Ctrl+K: search; Alt+←/→: history.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
@@ -251,9 +234,10 @@ export function App() {
         window.location.hash = "/settings";
       } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (!sidebar.docked) toggleSidebar();
+        if (!sidebarRef.current.docked) toggleSidebar();
+        if (!document.querySelector(".ca-conv-search-box input")) navigate();
         requestAnimationFrame(() => {
-          const search = document.querySelector<HTMLInputElement>(".sidebar .search input");
+          const search = document.querySelector<HTMLInputElement>(".ca-conv-search-box input");
           search?.focus();
           search?.select();
         });
@@ -276,10 +260,19 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  let main;
+  let main: ReactNode;
   /** What the tabs follow here; pages with neither conversation nor run have no docks. */
   let tools: Pick<Parameters<typeof ToolColumn>[0], "follow" | "task" | "run" | "onClose" | "onCloseTask"> | null = null;
   switch (section) {
+    case "todos":
+      main = <TodosView />;
+      break;
+    case "nodes":
+      main = <NodesView git={git} lessons={lessons} />;
+      break;
+    case "new":
+      main = <HomeView />;
+      break;
     case "runs":
       main = a ? <RunView runId={a} selectedTask={b === "tasks" ? c : undefined} confirmDelete={b === "delete"} /> : <HomeView />;
       if (a && routeTask)
@@ -300,7 +293,7 @@ export function App() {
           primary={a}
           question={b === "questions" ? c : undefined}
           messageId={b === "m" ? c : undefined}
-          mobileShell={mobileShell}
+          mobileShell={isNarrow}
         />
       ) : (
         <HomeView />
@@ -349,114 +342,157 @@ export function App() {
   // The route's task opens the right dock while the route lasts, unless its tab went below.
   const taskOnRight = !!routeTask && right.tabs.includes("task");
   const drawer = !!tools && (floatTools ? right.open || peek || taskOnRight : (right.open || taskOnRight) && right.tabs.some(shows));
-  const below = !mobileShell && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
-  const toggleMobileTools = () => {
-    if (drawer) closeTools();
-    else toggleTools();
-  };
-  const app = (
-    <div
-      className={`app ${mobileShell ? "mobile-shell" : ""} ${drawer ? (floatTools ? "drawer-float" : "with-drawer") : ""} ${sidebar.docked ? "" : "no-sidebar"} ${widths.sidebar < 215 ? "sidebar-tight" : ""}`}
-      style={{ "--sidebar-width": `${widths.sidebar}px`, "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
-    >
-      {!mobileShell && (sidebar.docked ? <Sidebar route={route} /> : <SidebarRail route={route} onExpand={toggleSidebar} />)}
-      {!mobileShell && (sidebar.docked ? (
-        <div
-          className="col-edge sidebar-edge"
-          role="separator"
-          aria-orientation="vertical"
-          title="拖动调整宽度，双击还原，拖到边上收起"
-          onPointerDown={(e) => dragEdge(e, widths.sidebar, "right", setSidebarWidth, { below: COLLAPSE.sidebar, close: toggleSidebar, hint: "collapse-sidebar" })}
-          onDoubleClick={() => setSidebarWidth(SIDEBAR.initial)}
-        />
-      ) : (
-        <div
-          className="col-edge sidebar-rail-edge"
-          role="separator"
-          aria-orientation="vertical"
-          title="向右拖动或双击展开侧栏"
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            e.preventDefault();
-            const startX = e.clientX;
-            let expanded = false;
-            document.body.classList.add("col-resizing");
-            const onMove = (ev: PointerEvent) => {
-              const dx = ev.clientX - startX;
-              if (!expanded && dx >= 48) {
-                expanded = true;
-                toggleSidebar();
-              }
-              if (expanded) setSidebarWidth(44 + dx);
-            };
-            const onUp = () => {
-              document.body.classList.remove("col-resizing");
-              window.removeEventListener("pointermove", onMove);
-              window.removeEventListener("pointerup", onUp);
-              window.removeEventListener("pointercancel", onUp);
-            };
-            window.addEventListener("pointermove", onMove);
-            window.addEventListener("pointerup", onUp);
-            window.addEventListener("pointercancel", onUp);
-          }}
-          onDoubleClick={toggleSidebar}
-        />
-      ))}
-      {sidebar.floating && (
+  const below = !isNarrow && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
+
+  const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
+    { id: "chats", label: "对话", href: "#/", icon: <MessageSquare size={19} /> },
+    { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={19} />, badge: todoCount },
+    { id: "nodes", label: "节点", href: "#/nodes", icon: <FolderKanban size={19} /> },
+    { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={19} /> },
+  ];
+
+  const mainCol = (
+    <div className="ca-main-col">
+      {isNarrow && (section === "new" || (section === "ext" && Boolean(a && b))) && (
+        <div className="ca-sub-header">
+          <button
+            type="button"
+            className="ca-sub-back"
+            onClick={() => navigate(...backTargetForTab(rootTab))}
+          >
+            <ChevronLeft size={18} />
+            返回
+          </button>
+          <span className="ca-sub-title">{section === "new" ? "新建会话" : "扩展页面"}</span>
+          <span className="ca-sub-actions" />
+        </div>
+      )}
+      <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>
+      {below && tools && (
         <>
-          {/* Opened by a click: a click anywhere else puts it away. */}
-          {sidebar.pinned && <div className="scrim" onClick={closeSidebarPeek} />}
-          <div className="sidebar-float" onMouseEnter={hoverSidebar} onMouseLeave={unhoverSidebar}>
-            <Sidebar route={route} />
-          </div>
+          <div
+            className="row-edge"
+            role="separator"
+            aria-orientation="horizontal"
+            title="拖动调整高度，双击还原，拖到底收起"
+            onPointerDown={(e) => dragBottom(e, widths.bottom, { below: COLLAPSE.bottom, close: closeBottom, hint: "collapse-bottom" })}
+            onDoubleClick={() => setBottomHeight(BOTTOM.initial)}
+          />
+          <section className="bottom-dock">
+            <ToolColumn dock="bottom" {...tools} />
+          </section>
         </>
       )}
-      <div className="center-col">
-        {mobileShell && (
-          <>
-            <MobileTopbar
-              route={route}
-              hasTools={!!tools}
-              toolsOpen={drawer}
-              onToggleTools={toggleMobileTools}
-            />
-            <RemoteStatusBanner />
-            <MobileUpdateBanner />
-          </>
-        )}
-        <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>
-        {mobileShell && <MobileBottomBar route={route} />}
-        {below && tools && (
-          <>
+    </div>
+  );
+
+  const connDot =
+    remoteSnap?.phase === "connected"
+      ? "ok"
+      : remoteSnap?.phase === "connecting" || remoteSnap?.phase === "reconnecting"
+        ? "warn"
+        : remoteSnap?.phase === "error" || remoteSnap?.phase === "offline"
+          ? "danger"
+          : "";
+
+  const app = (
+    <div
+      className={`ca-shell ${detail ? "ca-is-detail" : ""}`}
+      style={{ "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
+    >
+      <nav className="ca-rail" aria-label="主导航">
+        <div className="ca-rail-top">
+          <button
+            type="button"
+            className="ca-rail-brand"
+            onClick={() => navigate()}
+            title="CrossAgents"
+            aria-label="CrossAgents 首页"
+          >
+            <BrandMark size={24} />
+          </button>
+          {navItems.map((item) => (
+            <a
+              key={item.id}
+              href={item.href}
+              className={`ca-rail-btn ${rootTab === item.id ? "active" : ""}`}
+              aria-current={rootTab === item.id ? "page" : undefined}
+            >
+              <span className="ca-rail-icon-wrap">
+                {item.icon}
+                {item.badge ? <span className="ca-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
+              </span>
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </div>
+        <div className="ca-rail-bottom">
+          <a
+            href="#/settings/connection"
+            className="ca-rail-conn"
+            title={remoteSnap ? `远程连接：${remoteSnap.phase}` : "连接设置"}
+            aria-label="连接设置"
+          >
+            {remoteSnap ? (
+              <span className={`dot ${connDot} ${remoteSnap.phase === "connecting" || remoteSnap.phase === "reconnecting" ? "pulse" : ""}`} />
+            ) : (
+              <Cpu size={16} />
+            )}
+          </a>
+        </div>
+      </nav>
+
+      <div className="ca-stage">
+        <GlobalConnectionBanner />
+        <GlobalUpdateBanner />
+        <div className={`ca-content ${drawer ? (floatTools ? "drawer-float" : "with-drawer") : ""}`}>
+          {rootTab === "chats" ? (
+            <div className={`ca-chats-split ${!isNarrow && !sidebar.docked ? "ca-chats-collapsed" : ""}`}>
+              <div className="ca-master">
+                <ConversationListPane />
+              </div>
+              <div className="ca-detail">{mainCol}</div>
+            </div>
+          ) : (
+            mainCol
+          )}
+          {drawer && tools && (
+            <aside className="drawer">
+              <ToolColumn dock="right" {...tools} />
+            </aside>
+          )}
+          {drawer && !floatTools && (
             <div
-              className="row-edge"
+              className="col-edge tools-edge"
               role="separator"
-              aria-orientation="horizontal"
-title="拖动调整高度，双击还原，拖到底收起"
-              onPointerDown={(e) => dragBottom(e, widths.bottom, { below: COLLAPSE.bottom, close: closeBottom, hint: "collapse-bottom" })}
-              onDoubleClick={() => setBottomHeight(BOTTOM.initial)}
+              aria-orientation="vertical"
+              title="拖动调整宽度，双击还原，拖到边上收起"
+              onPointerDown={(e) => dragEdge(e, widths.tools, "left", (w) => setToolsWidth(w, sidebar.docked), { below: COLLAPSE.tools, close: closeTools, hint: "collapse-tools" })}
+              onDoubleClick={() => setToolsWidth(TOOLS.initial, sidebar.docked)}
             />
-            <section className="bottom-dock">
-              <ToolColumn dock="bottom" {...tools} />
-            </section>
-          </>
-        )}
+          )}
+        </div>
       </div>
-      {drawer && tools && (
-        <aside className="drawer">
-          <ToolColumn dock="right" {...tools} />
-        </aside>
+
+      {!detail && (
+        <nav className="ca-tabbar" aria-label="底部导航">
+          {navItems.map((item) => (
+            <a
+              key={item.id}
+              href={item.href}
+              className={`ca-tab-btn ${rootTab === item.id ? "active" : ""}`}
+              aria-current={rootTab === item.id ? "page" : undefined}
+            >
+              <span className="ca-tab-icon-wrap">
+                {item.icon}
+                {item.badge ? <span className="ca-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
+              </span>
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </nav>
       )}
-      {drawer && !floatTools && (
-        <div
-          className="col-edge tools-edge"
-          role="separator"
-          aria-orientation="vertical"
-title="拖动调整宽度，双击还原，拖到边上收起"
-          onPointerDown={(e) => dragEdge(e, widths.tools, "left", (w) => setToolsWidth(w, sidebar.docked), { below: COLLAPSE.tools, close: closeTools, hint: "collapse-tools" })}
-          onDoubleClick={() => setToolsWidth(TOOLS.initial, sidebar.docked)}
-        />
-      )}
+
       <FileViewerHost />
       <TabDragLayer />
       <TerminalHydrate />

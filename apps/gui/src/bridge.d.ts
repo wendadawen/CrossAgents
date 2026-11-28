@@ -15,6 +15,7 @@ export type UpdateState =
   | { state: "available"; current: string; version: string; size?: number; checked_at: string }
   | { state: "downloading"; current: string; version: string; percent: number }
   | { state: "ready"; current: string; version: string; permission_needed?: boolean }
+  | { state: "installing"; current: string; version: string }
   | { state: "error"; current: string; message: string; checked_at: string };
 
 /**
@@ -208,7 +209,7 @@ export interface CrossAgentsBridge {
     get(): Promise<UpdateState | null>;
     check(): Promise<UpdateState | null>;
     download?(): void;
-    install(): void;
+    install(): Promise<void> | void;
     onState(listener: (state: UpdateState) => void): () => void;
   };
   /** A window command from the page's menu (src-tauri/src/desktop.rs `window_command`). */

@@ -131,7 +131,7 @@
   flex: none;
   padding: 0 6px;
   border-radius: 9px;
-  background: var(--muted-bg, var(--hover));
+  background: var(--hover);
   color: var(--muted);
   font-size: 11px;
   line-height: 17px;
@@ -289,6 +289,6 @@
   .ws-event-time { grid-column: 1 / -1; grid-row: 1; }
   .ws-event-mark { grid-column: 1; grid-row: 2; }
   .ws-event-body { grid-column: 2; grid-row: 2; }
-  .ws-facts { grid-template-columns: 1fr; gap: 1px 0; }
+  .ws-facts { grid-template-columns: minmax(0, 1fr); gap: 1px 0; }
   .ws-facts dt { margin-top: 5px; }
 }

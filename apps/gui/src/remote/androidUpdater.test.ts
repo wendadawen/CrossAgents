@@ -9,6 +9,10 @@ test("compareSemver orders stable and pre-release versions accurately", () => {
   assert.equal(compareSemver("0.4.0", "0.3.99"), 1);
   assert.equal(compareSemver("1.0.0", "0.9.9"), 1);
   assert.equal(compareSemver("0.3.29", "0.3.29-rc.1"), 1);
+  assert.equal(compareSemver("0.3.29-alpha.10", "0.3.29-alpha.2"), 1);
+  assert.equal(compareSemver("0.3.29-beta.1", "0.3.29-alpha.9"), 1);
+  assert.equal(compareSemver("0.3.29-1", "0.3.29-alpha"), -1);
+  assert.equal(compareSemver("0.3.29-alpha.1", "0.3.29-alpha"), 1);
 });
 
 test("formatApkSize produces clean human-readable sizes", () => {

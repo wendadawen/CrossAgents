@@ -61,6 +61,8 @@ test("patchMainActivityKt supports braceful and braceless MainActivity idempoten
   assert.ok(braceful.includes('addJavascriptInterface(updater, "CrossAgentsAndroidUpdater")'));
   assert.ok(braceful.includes('addJavascriptInterface(KeepAliveBridge(this), "CrossAgentsAndroidKeepAlive")'));
   assert.ok(braceful.includes("override fun onResume()"));
+  assert.ok(braceful.includes("override fun onDestroy()"));
+  assert.ok(braceful.includes("crossAgentsUpdater?.destroy()"));
   assert.ok(braceful.includes("enableEdgeToEdge()"));
   assert.equal(patchMainActivityKt(braceful), braceful);
 
@@ -82,6 +84,7 @@ test("applyAndroidPatches populates kotlin sources, xml paths, and substitutes r
     applyAndroidPatches(tmpRoot, { repo: "wendadawen/CrossAgents" });
 
     assert.ok(existsSync(path.join(mainDir, "res", "xml", "apk_update_paths.xml")));
+    assert.ok(existsSync(path.join(mainDir, "res", "drawable", "ic_stat_crossagents.xml")));
     for (const file of [
       "ApkUpdateFileProvider.kt",
       "ApkUpdater.kt",

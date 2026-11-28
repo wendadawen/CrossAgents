@@ -15,6 +15,8 @@ import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import { api, errorText } from "../../api";
 import { ErrorBox, Icon } from "../../components";
 import { useHubData } from "../../hub";
+import { navigate } from "../../router";
+import { NarrowBackButton } from "../../shell/BackButton";
 import { useExtensions } from "../defaults";
 import type { ExtensionView } from "../host";
 import { ApprovalPanel, Chips, LogsPanel, VersionCard } from "./panels.ts";
@@ -38,21 +40,27 @@ export function ExtensionDetail({ name }: { name: string }) {
   const safe = useSafeMode();
   const info = list.data?.find((x) => x.name === name);
   return (
-    <div className="page">
-      <div className="page-inner ext-detail">
-        <a className="ext-back" href="#/extensions">
-          ← 所有扩展
-        </a>
-        <SafeModeBanner state={safe} />
-        {info ? (
-          <ExtensionBody info={info} page={snapshot.records.get(name)} reload={list.reload} />
-        ) : list.error ? (
-          <ErrorBox error={list.error} />
-        ) : (
-          <p className="muted">{list.loading ? "正在读取扩展…" : `hub 里没有叫「${name}」的扩展：它可能被删掉了。`}</p>
-        )}
+    <>
+      <div className="topbar">
+        <NarrowBackButton onClick={() => navigate("extensions")} />
+        <span className="title">{name}</span>
       </div>
-    </div>
+      <div className="page">
+        <div className="page-inner ext-detail">
+          <a className="ext-back" href="#/extensions">
+            ← 所有扩展
+          </a>
+          <SafeModeBanner state={safe} />
+          {info ? (
+            <ExtensionBody info={info} page={snapshot.records.get(name)} reload={list.reload} />
+          ) : list.error ? (
+            <ErrorBox error={list.error} />
+          ) : (
+            <p className="muted">{list.loading ? "正在读取扩展…" : `hub 里没有叫「${name}」的扩展：它可能被删掉了。`}</p>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
 

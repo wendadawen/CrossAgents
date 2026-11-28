@@ -1,5 +1,6 @@
 import { Scale } from "lucide-react";
 import { CouncilModal } from "../CouncilModal";
+import { NarrowBackButton } from "../shell/BackButton";
 import { writeClipboard } from "../lib/clipboard";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { shortcut, shortcutPlatform } from "../lib/shortcuts";
@@ -245,7 +246,12 @@ export function SessionView({
     return (
       <section className="pane">
         {/* The run page's header does not wait for the lead's conversation. */}
-        {header}
+        {header ?? (
+          <div className="topbar">
+            <NarrowBackButton />
+            <span className="title">{name}</span>
+          </div>
+        )}
         <div className="page-inner">
           {gone ? (
             <div className="empty">
@@ -597,6 +603,7 @@ function Header({
   return (
     <>
       <div className="topbar">
+        <NarrowBackButton label="返回对话列表" />
         {agent.plugin === "external" ? (
           <Avatar agent={agent} size={26} />
         ) : (

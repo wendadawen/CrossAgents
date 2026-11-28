@@ -7,56 +7,6 @@
   --safe-right: env(safe-area-inset-right, 0px);
 }
 
-/* ---- Mobile Shell Layout (narrow non-desktop viewports < 760px) -------------------- */
-
-.app.mobile-shell {
-  grid-template-columns: minmax(0, 1fr);
-  padding: 0;
-  column-gap: 0;
-  height: 100dvh;
-  min-height: 0;
-}
-
-.app.mobile-shell .center-col {
-  height: 100dvh;
-  min-height: 0;
-}
-
-.app.mobile-shell .main {
-  min-height: 0;
-  border: none;
-  border-radius: 0;
-}
-
-.app.mobile-shell .scrim {
-  background: rgba(0, 0, 0, 0.44);
-  backdrop-filter: blur(2px);
-}
-
-.app.mobile-shell .sidebar-float {
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: min(312px, 86vw);
-  border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
-  background: var(--sidebar);
-}
-
-.app.mobile-shell .drawer {
-  position: fixed;
-  inset: 0;
-  z-index: 48;
-  width: 100%;
-  max-width: 100vw;
-  border-left: none;
-  border-radius: 0;
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
-  background: var(--surface);
-}
-
 /* Mobile Topbar */
 .mobile-topbar {
   flex: none;
@@ -291,98 +241,57 @@
   text-align: center;
 }
 
-/* Mobile content adjustments */
-.app.mobile-shell .main > .topbar {
-  padding: 8px 12px;
-  gap: 8px;
-}
+/* Mobile content adjustments (single unified < 760px breakpoint) */
+@media (max-width: 759px) {
+  .main > .topbar {
+    padding: 8px 12px;
+    gap: 8px;
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+  }
 
-.app.mobile-shell .composer-wrap {
-  padding: 0 10px calc(10px + var(--safe-bottom));
-}
+  .topbar .title {
+    min-width: 0;
+  }
 
-.app.mobile-shell .composer textarea,
-.app.mobile-shell input,
-.app.mobile-shell textarea,
-.app.mobile-shell select {
-  font-size: 16px;
-}
+  .git-top {
+    padding: 10px 12px;
+    gap: 8px;
+  }
 
-.app.mobile-shell .page-inner {
-  padding: 14px 14px calc(24px + var(--safe-bottom));
-}
+  .composer-wrap {
+    padding: 0 10px calc(10px + var(--safe-bottom));
+  }
 
-.app.mobile-shell .settings-nav {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  -webkit-overflow-scrolling: touch;
-}
+  .composer textarea,
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 
-.app.mobile-shell .settings-nav button {
-  flex: none;
-  white-space: nowrap;
-}
+  .page-inner {
+    padding: 14px 14px calc(24px + var(--safe-bottom));
+  }
 
-.app.mobile-shell .setting-line {
-  padding: 12px;
-  gap: 10px;
-}
+  .setting-line {
+    padding: 12px;
+    gap: 10px;
+  }
 
-.app.mobile-shell .guide-goals {
-  grid-template-columns: minmax(0, 1fr);
-}
+  .guide-goals {
+    grid-template-columns: minmax(0, 1fr);
+  }
 
-.app.mobile-shell .home {
-  padding-bottom: max(20px, 6vh);
-}
+  .home {
+    padding-bottom: max(20px, 6vh);
+  }
 
-.app.mobile-shell .home-composer {
-  padding: 12px 12px 10px;
-}
+  .home-composer {
+    padding: 12px 12px 10px;
+  }
 
-.app.mobile-shell .home-composer .bar {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.app.mobile-shell .home-composer .bar-chips {
-  flex-wrap: wrap;
-  overflow: visible;
-  gap: 6px;
-  width: 100%;
-}
-
-.app.mobile-shell .home-composer .bar-chips > .chip-menu {
-  flex: 0 1 auto;
-  max-width: min(210px, 100%);
-}
-
-.app.mobile-shell .home-composer .bar-chips > .chip-model {
-  max-width: 100%;
-}
-
-.app.mobile-shell .home-composer .bar-chips > .chip-menu > .chip-pick {
-  height: 30px;
-  padding: 0 10px 0 8px;
-  font-size: 12.5px;
-}
-
-.app.mobile-shell .home-composer .bar-actions {
-  width: 100%;
-  justify-content: flex-end;
-}
-
-.app.mobile-shell .composer .bar .chip-pick {
-  max-width: min(220px, calc(100vw - 48px));
-}
-
-.app.mobile-shell .setting-label-tip-bubble {
-  max-width: min(260px, calc(100vw - 48px));
-}
-
-@media (max-width: 760px) {
   .home-composer .bar {
     flex-direction: column;
     align-items: stretch;
@@ -423,22 +332,22 @@
   .setting-label-tip-bubble {
     max-width: min(260px, calc(100vw - 48px));
   }
-}
 
-.app.mobile-shell .council-sheet {
-  width: 100vw;
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  border-radius: 0;
-  padding-top: var(--safe-top);
-  padding-bottom: var(--safe-bottom);
-}
+  .council-sheet {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+  }
 
-.app.mobile-shell .git-body {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(240px, 1fr) auto;
-  overflow: auto;
+  .git-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(240px, 1fr) auto;
+    overflow: auto;
+  }
 }
 
 /* ---- Pairing Gate & QR Scanner ----------------------------------------------------- */

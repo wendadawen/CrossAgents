@@ -23,6 +23,7 @@ import {
   type Verdict,
 } from "../lib/expertise";
 import { useSelectedWorkspace, wsName } from "../workspace";
+import { NarrowBackButton } from "../shell/BackButton";
 import "../expertise.css";
 
 const VERDICTS: Verdict[] = ["keep_old", "replace", "merge", "both"];
@@ -377,6 +378,7 @@ export function ExpertiseView() {
   return (
     <>
       <div className="topbar">
+        <NarrowBackButton label="返回节点" />
         <span className="title">专长与排障</span>
         <div className="segmented small" role="tablist" aria-label="经验库切换">
           <a className="button small active" role="tab" aria-selected="true" href="#/expertise">

@@ -38,8 +38,8 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 /// Keep-alive pings keep NAT and mobile paths warm while idle.
 const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
-/// Tolerate background/radio pauses without dropping an established QUIC session.
-const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// Tolerate background/radio pauses without keeping dead mobile QUIC sockets around for 10 minutes.
+const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// What a pairing code starts with: `ca1-` and base64url of an [`Invite`].
 pub const CODE_PREFIX: &str = "ca1-";
@@ -629,8 +629,7 @@ impl Link {
         let Some(connection) = self.connection().await else {
             return;
         };
-        let Ok((mut send, recv)) = connection.open_bi().await else {
-            // The connection broke under us: forget it, the next local connection dials again.
+        let forget_if_same = || async {
             let mut slot = self.connection.lock().await;
             if slot
                 .as_ref()
@@ -638,18 +637,36 @@ impl Link {
             {
                 *slot = None;
             }
-            return;
         };
+        let (mut send, recv) =
+            match tokio::time::timeout(HELLO_TIMEOUT, connection.open_bi()).await {
+                Ok(Ok(streams)) => streams,
+                _ => {
+                    // The connection broke or stalled under us: forget it so the next request re-dials.
+                    forget_if_same().await;
+                    return;
+                }
+            };
         let hello = Hello::Tunnel {
             token: self.token.clone(),
         };
-        if write_line(&mut send, &hello).await.is_err() {
+        if !matches!(
+            tokio::time::timeout(HELLO_TIMEOUT, write_line(&mut send, &hello)).await,
+            Ok(Ok(()))
+        ) {
+            forget_if_same().await;
             return;
         }
         let mut recv = BufReader::new(recv);
-        let reply: Reply = match read_line(&mut recv).await.map(|l| serde_json::from_str(&l)) {
-            Ok(Ok(reply)) => reply,
-            _ => return,
+        let reply: Reply = match tokio::time::timeout(HELLO_TIMEOUT, read_line(&mut recv)).await {
+            Ok(Ok(line)) => match serde_json::from_str(&line) {
+                Ok(reply) => reply,
+                Err(_) => return,
+            },
+            _ => {
+                forget_if_same().await;
+                return;
+            }
         };
         if !reply.ok {
             if reply.code.as_deref() == Some("unauthorized") {

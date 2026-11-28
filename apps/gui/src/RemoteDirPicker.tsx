@@ -1,14 +1,38 @@
-// Lightweight remote/centre directory browser modal so users can visually pick a folder on
-// another machine (e.g. Windows browsing MacBook-Pro, or Mac browsing the Windows centre) without
-// having to memorize and type full paths.
+// Unified directory browser implemented with AdaptiveSheet (centered dialog on wide screens,
+// rounded bottom sheet on narrow screens) with clickable path breadcrumbs and folder filtering.
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowUp, Folder, Home, RefreshCw, X } from "lucide-react";
+import { ArrowUp, Edit3, Folder, Home, RefreshCw } from "lucide-react";
 import type { NodeDirsResponse } from "@bindings/NodeDirsResponse";
 import { api, errorText } from "./api";
 import { ErrorBox } from "./components";
 import { normalizeNodeOs } from "./nodes";
 import { OsIcon } from "./osIcon";
+import { AdaptiveSheet } from "./shell/AdaptiveSheet";
+
+type Crumb = { label: string; path: string };
+
+function buildBreadcrumbs(rawPath: string): Crumb[] {
+  const clean = rawPath.trim();
+  if (!clean) return [];
+  const isWin = clean.includes("\\") || /^[A-Za-z]:/.test(clean);
+  if (isWin) {
+    const normalized = clean.replace(/\//g, "\\").replace(/\\+$/, "");
+    const parts = normalized.split("\\").filter(Boolean);
+    return parts.map((seg, idx) => ({
+      label: idx === 0 && !seg.endsWith("\\") ? `${seg}\\` : seg,
+      path: idx === 0 ? `${parts[0]}\\` : parts.slice(0, idx + 1).join("\\"),
+    }));
+  }
+  const parts = clean.split("/").filter(Boolean);
+  return [
+    { label: "/", path: "/" },
+    ...parts.map((seg, idx) => ({
+      label: seg,
+      path: "/" + parts.slice(0, idx + 1).join("/"),
+    })),
+  ];
+}
 
 export function RemoteDirPicker({
   node,
@@ -28,6 +52,7 @@ export function RemoteDirPicker({
 }) {
   const [data, setData] = useState<NodeDirsResponse>();
   const [pathInput, setPathInput] = useState(initialPath);
+  const [editingPath, setEditingPath] = useState(false);
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -40,6 +65,7 @@ export function RemoteDirPicker({
         setData(res);
         setPathInput(res.path);
         setFilter("");
+        setEditingPath(false);
         setLoading(false);
       },
       (err) => {
@@ -53,14 +79,6 @@ export function RemoteDirPicker({
     load(initialPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const visibleDirs = useMemo(() => {
     const dirs = data?.dirs ?? [];
@@ -76,98 +94,23 @@ export function RemoteDirPicker({
 
   const resolvedOs = normalizeNodeOs(data?.os ?? os);
   const canPick = !!data?.path;
+  const crumbs = useMemo(() => buildBreadcrumbs(data?.path ?? ""), [data?.path]);
 
   return (
-    <div className="dir-picker-backdrop" role="dialog" aria-modal="true" aria-label={`浏览 ${label} 目录`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dir-picker">
-        <div className="dir-picker-head">
-          <span className="dir-picker-title">
-            <OsIcon os={resolvedOs} size={15} />
-            浏览 {label} 上的目录
-          </span>
-          <button type="button" className="ghost icon small" onClick={onClose} aria-label="关闭">
-            <X size={15} />
-          </button>
-        </div>
-        <form className="dir-picker-nav" onSubmit={jump}>
-          <button
-            type="button"
-            className="ghost icon small"
-            onClick={() => data?.parent !== undefined && data.parent !== null && load(data.parent)}
-            disabled={loading || !data?.parent}
-            title="上一级目录"
-            aria-label="上一级目录"
-          >
-            <ArrowUp size={14} />
-          </button>
-          <button
-            type="button"
-            className="ghost icon small"
-            onClick={() => load("")}
-            disabled={loading}
-            title="回到主目录"
-            aria-label="回到主目录"
-          >
-            <Home size={14} />
-          </button>
-          <input
-            className="dir-picker-path mono"
-            value={pathInput}
-            onChange={(e) => setPathInput(e.target.value)}
-            placeholder={resolvedOs === "windows" ? "例如 C:\\Users\\..." : "例如 /Users/..."}
-            aria-label="目录路径"
-          />
-          <button type="submit" className="ghost small" disabled={loading}>
-            进入
-          </button>
-          <button
-            type="button"
-            className="ghost icon small"
-            onClick={() => load(data?.path ?? pathInput)}
-            disabled={loading}
-            title="刷新"
-            aria-label="刷新"
-          >
-            <RefreshCw size={13} />
-          </button>
-        </form>
-        <div className="dir-picker-filter">
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="筛选当前目录下的文件夹…"
-            aria-label="筛选文件夹"
-          />
-        </div>
-        {error && <div className="dir-picker-err"><ErrorBox error={error} /></div>}
-        <div className="dir-picker-list" role="listbox" aria-label="子目录列表">
-          {loading && !data ? (
-            <div className="dir-picker-empty">正在读取 {label} 的目录…</div>
-          ) : visibleDirs.length === 0 ? (
-            <div className="dir-picker-empty">
-              {filter.trim() ? "没有匹配的文件夹" : "这个目录下没有子文件夹"}
-            </div>
-          ) : (
-            visibleDirs.map((dir) => (
-              <button
-                key={dir.path}
-                type="button"
-                className="dir-picker-row"
-                onClick={() => load(dir.path)}
-                title={dir.path}
-              >
-                <Folder size={14} />
-                <span className="dir-picker-name">{dir.name}</span>
-              </button>
-            ))
-          )}
-          {data?.truncated && (
-            <div className="dir-picker-empty small">仅显示前 500 个文件夹，可直接在上栏输入完整路径</div>
-          )}
-        </div>
-        <div className="dir-picker-foot">
+    <AdaptiveSheet
+      open
+      onClose={onClose}
+      className="dir-picker"
+      title={
+        <>
+          <OsIcon os={resolvedOs} size={15} />
+          <span className="truncate">选择 {label} 上的目录</span>
+        </>
+      }
+      footer={
+        <>
           <span className="dir-picker-current mono" title={data?.path || pathInput}>
-            {data?.path || "请选择磁盘或目录"}
+            {data?.path || "请选择目录"}
           </span>
           <div className="row">
             <button type="button" className="ghost small" onClick={onClose}>
@@ -182,8 +125,128 @@ export function RemoteDirPicker({
               选择此目录
             </button>
           </div>
-        </div>
+        </>
+      }
+    >
+      {/* Clickable Breadcrumb Trail + Quick Navigation */}
+      <div className="ca-dir-crumbs" aria-label="当前路径导航">
+        <button
+          type="button"
+          className="ca-dir-crumb"
+          onClick={() => load("")}
+          disabled={loading}
+          title="回到主目录"
+          aria-label="回到主目录"
+        >
+          <Home size={13} />
+        </button>
+        {data?.parent && (
+          <button
+            type="button"
+            className="ca-dir-crumb"
+            onClick={() => load(data.parent!)}
+            disabled={loading}
+            title="上一级目录"
+            aria-label="上一级目录"
+          >
+            <ArrowUp size={13} />
+          </button>
+        )}
+        {crumbs.map((c, idx) => (
+          <button
+            key={c.path}
+            type="button"
+            className={`ca-dir-crumb mono ${idx === crumbs.length - 1 ? "active" : ""}`}
+            onClick={() => load(c.path)}
+            disabled={loading}
+          >
+            {c.label}
+          </button>
+        ))}
       </div>
-    </div>
+
+      {/* Filter or Direct Path Entry */}
+      {editingPath ? (
+        <form className="ca-dir-toolbar" onSubmit={jump}>
+          <input
+            className="mono"
+            value={pathInput}
+            onChange={(e) => setPathInput(e.target.value)}
+            placeholder={resolvedOs === "windows" ? "例如 C:\\Users\\..." : "例如 /Users/..."}
+            aria-label="输入完整目录路径"
+            autoFocus
+          />
+          <button type="submit" className="primary small" disabled={loading}>
+            前往
+          </button>
+          <button type="button" className="ghost small" onClick={() => setEditingPath(false)}>
+            取消
+          </button>
+        </form>
+      ) : (
+        <div className="ca-dir-toolbar">
+          <input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="筛选当前目录下的文件夹…"
+            aria-label="筛选文件夹"
+          />
+          <button
+            type="button"
+            className="ghost icon small"
+            onClick={() => setEditingPath(true)}
+            title="手动输入路径"
+            aria-label="手动输入路径"
+          >
+            <Edit3 size={13} />
+          </button>
+          <button
+            type="button"
+            className="ghost icon small"
+            onClick={() => load(data?.path ?? pathInput)}
+            disabled={loading}
+            title="刷新"
+            aria-label="刷新"
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="dir-picker-err">
+          <ErrorBox error={error} />
+        </div>
+      )}
+
+      <div className="dir-picker-list" role="listbox" aria-label="子目录列表">
+        {loading && !data ? (
+          <div className="dir-picker-empty">正在读取 {label} 的目录…</div>
+        ) : visibleDirs.length === 0 ? (
+          <div className="dir-picker-empty">
+            {filter.trim() ? "没有匹配的文件夹" : "这个目录下没有子文件夹"}
+          </div>
+        ) : (
+          visibleDirs.map((dir) => (
+            <button
+              key={dir.path}
+              type="button"
+              className="dir-picker-row"
+              onClick={() => load(dir.path)}
+              title={dir.path}
+            >
+              <Folder size={15} />
+              <span className="dir-picker-name">{dir.name}</span>
+            </button>
+          ))
+        )}
+        {data?.truncated && (
+          <div className="dir-picker-empty small">
+            仅显示前 500 个文件夹，点右侧编辑图标可直接输入完整路径
+          </div>
+        )}
+      </div>
+    </AdaptiveSheet>
   );
 }

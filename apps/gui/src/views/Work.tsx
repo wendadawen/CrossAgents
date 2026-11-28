@@ -18,6 +18,7 @@ import { useQuestions } from "../questions";
 import { RailCard } from "../rail";
 import { RelayBanner } from "../relay";
 import { navigate } from "../App";
+import { NarrowBackButton } from "../shell/BackButton";
 import { RunModeTag, leadsInPlace } from "../runmode";
 import { runState } from "../lib/taskState";
 import { StateWord } from "../parts";
@@ -188,7 +189,17 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
   }, [roundId, marks.length]);
 
   if (!detail.data) {
-    return <div className="page-inner">{detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>}</div>;
+    return (
+      <>
+        <div className="topbar work-topbar">
+          <NarrowBackButton />
+          <span className="title">{detail.error ? "工作组加载失败" : "工作组"}</span>
+        </div>
+        <div className="page">
+          <div className="page-inner">{detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>}</div>
+        </div>
+      </>
+    );
   }
   const { work, history } = detail.data;
   const deleted = history
@@ -209,6 +220,7 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
 
   const header = (
     <div className="topbar work-topbar">
+      <NarrowBackButton />
       <span className="title">{work.title}</span>
       {currentRun && (
         <span className="chip state-chip">

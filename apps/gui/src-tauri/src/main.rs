@@ -296,6 +296,7 @@ fn main() {
         chrome::chrome_activate,
         chrome::chrome_action,
         updates::updates_get,
+        updates::updates_watch,
         updates::updates_check,
         updates::updates_install,
     ];
@@ -427,6 +428,7 @@ fn main() {
                 .build()?;
             desktop::install_tray(app.handle())?;
             desktop::install_notice_actions(app.handle())?;
+            updates::start_auto_check(app.handle().clone());
             desktop::show_window(app.handle());
             Ok(())
         })

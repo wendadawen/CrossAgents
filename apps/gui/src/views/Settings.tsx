@@ -4,6 +4,8 @@
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
 import { useRef, useState, type ChangeEvent } from "react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
+import type { EgressPolicy } from "@bindings/EgressPolicy";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../api";
 import { navigate } from "../App";
@@ -12,6 +14,7 @@ import { ChatAvatar } from "../ChatAvatar";
 import { ErrorBox, FamilyMark, Icon, InfoTip, SettingLabel, VendorMark, type IconName } from "../components";
 import { useConnectionStatus, useHubInfo, usePlugins } from "../hub";
 import { useFeatureSupport } from "../lib/features";
+import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
 import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatProfile";
 import { useUpdateState } from "../lib/updates";
@@ -24,6 +27,7 @@ import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
+import { useQuota } from "./Quota";
 
 const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
@@ -58,10 +62,32 @@ export function SettingsView({ page }: { page?: string }) {
   // page; hidden as soon as the hub says it has no such entry.
   const pages = PAGES.filter((p) => p.key !== "devices" || !devices.known || devices.show);
   const current = pages.find((p) => p.key === page) ?? pages[0];
+  const isNarrow = useIsNarrow();
+  const isSubpage = Boolean(page);
+
   return (
     <>
       <div className="topbar">
-        <span className="title">设置</span>
+        {isNarrow && isSubpage ? (
+          <button
+            type="button"
+            className="ghost icon small ca-back-btn"
+            onClick={() => navigate("settings")}
+            aria-label="返回设置列表"
+          >
+            <ArrowLeft size={16} />
+          </button>
+        ) : null}
+        <span className="title title-with-tip">
+          {isNarrow && isSubpage ? (
+            <>
+              {current.label}
+              {current.hint && <InfoTip text={current.hint} />}
+            </>
+          ) : (
+            "设置"
+          )}
+        </span>
       </div>
       <div className="page">
         <div className="page-inner settings-layout">
@@ -79,16 +105,19 @@ export function SettingsView({ page }: { page?: string }) {
                   onClick={() => navigate("settings", p.key)}
                 >
                   <Icon name={p.icon} size={15} />
-                  {p.label}
+                  <span>{p.label}</span>
+                  <ChevronRight size={14} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
                 </button>
               );
             })}
           </nav>
           <div className="settings">
-            <h1 className="settings-title title-with-tip">
-              {current.label}
-              {current.hint && <InfoTip text={current.hint} />}
-            </h1>
+            {(!isNarrow || !isSubpage) && (
+              <h1 className="settings-title title-with-tip">
+                {current.label}
+                {current.hint && <InfoTip text={current.hint} />}
+              </h1>
+            )}
             {current.key === "models" ? <ModelsPage /> : current.key === "agents" ? <AgentsPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
           </div>
         </div>
@@ -116,10 +145,10 @@ function AppearancePage() {
         </div>
         <div className="setting-line">
           <SettingLabel
-            label="浅色底色"
-            hint={dark ? (theme.paper === "ink" ? "深色模式下墨色主按钮依然生效。" : "切回浅色时生效。") : "页面背景色调。"}
+            label="页面色调"
+            hint={dark ? (theme.paper === "ink" ? "深色模式下墨色主按钮依然生效。" : "切回浅色时生效。") : "选择页面背景色调。"}
           />
-          <div className="papers" role="radiogroup" aria-label="浅色底色">
+          <div className="papers" role="radiogroup" aria-label="页面色调">
             {PAPERS.map((p) => (
               <button key={p.key} role="radio" aria-checked={theme.paper === p.key} className={`paper ${theme.paper === p.key ? "on" : ""}`} onClick={() => setTheme({ paper: p.key })} title={p.hint}>
                 <span className="paper-swatch" style={{ background: p.swatch }}>
@@ -291,8 +320,15 @@ function UpdateCard() {
   const bridge = window.crossagents?.updates;
   const isAndroid = window.crossagents?.remoteClient?.platform === "android";
   const [state, setState] = useUpdateState();
+  const [installError, setInstallError] = useState<string>();
   if (state === undefined) return null;
   const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false });
+  const triggerInstall = () => {
+    setInstallError(undefined);
+    void Promise.resolve(bridge?.install()).catch((err) => {
+      setInstallError(err instanceof Error ? err.message : String(err));
+    });
+  };
   let text: string;
   let action: { label: string; run: () => void; primary?: boolean } | undefined;
   const check = { label: "检查更新", run: () => void bridge?.check().then(setState, () => {}) };
@@ -319,7 +355,7 @@ function UpdateCard() {
       text = `发现新版本 v${state.version}${sizeText ? `（${sizeText}）` : ""}。`;
       action = {
         label: "立即更新",
-        run: () => (bridge?.download ? bridge.download() : bridge?.install()),
+        run: () => (bridge?.download ? bridge.download() : triggerInstall()),
         primary: true,
       };
       break;
@@ -329,6 +365,9 @@ function UpdateCard() {
         ? `正在下载 v${state.version}（${state.percent}%）…`
         : `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
       break;
+    case "installing":
+      text = `正在安装 v${state.version}，即将重启…`;
+      break;
     case "ready":
       if (isAndroid) {
         text = state.permission_needed
@@ -336,23 +375,23 @@ function UpdateCard() {
           : `v${state.version} 已下载，点击即可安装。`;
         action = {
           label: state.permission_needed ? "去开启权限" : "立即安装",
-          run: () => bridge?.install(),
+          run: triggerInstall,
           primary: true,
         };
       } else {
         text = `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
-        action = { label: "重启并安装", run: () => bridge?.install(), primary: true };
+        action = { label: "重启并安装", run: triggerInstall, primary: true };
       }
       break;
     case "error":
-      text = `检查更新失败（${at(state.checked_at)}）：${state.message}`;
+      text = `更新出错（${at(state.checked_at)}）：${state.message}`;
       action = { label: "重试", run: check.run };
       break;
   }
   const updateHint = isAndroid
     ? "启动时自动检查更新，点击即可下载安装。"
     : state && state.state !== "manual"
-      ? "每 4 小时自动检查，也可在托盘菜单手动检查。"
+      ? "启动与每 4 小时自动检查，也可在托盘菜单手动检查。"
       : undefined;
   return (
     <div className="setting-card">
@@ -362,7 +401,7 @@ function UpdateCard() {
             label="更新"
             hint={updateHint}
           />
-          <div className="setting-hint">{text}</div>
+          <div className="setting-hint">{installError || text}</div>
         </div>
         {action && (
           <button className={action.primary ? "primary small" : "ghost small"} onClick={action.run}>
@@ -374,6 +413,84 @@ function UpdateCard() {
   );
 }
 
+function AccountEgressCard() {
+  const quota = useQuota();
+  const [busyId, setBusyId] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  const accounts = (quota.data?.accounts ?? []).filter(
+    ({ account }) =>
+      account.provider === "claude" ||
+      account.provider === "codex" ||
+      account.egress !== undefined,
+  );
+  if (!accounts.length) return null;
+
+  async function setPolicy(id: string, egress: EgressPolicy) {
+    setBusyId(id);
+    setError(undefined);
+    try {
+      await api.setAccountEgress(id, { egress });
+      quota.reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusyId((cur) => (cur === id ? undefined : cur));
+    }
+  }
+
+  return (
+    <section className="settings-section">
+      <div className="settings-head">
+        <SettingLabel
+          label="出站网络策略"
+          hint="Claude / Codex 默认需检测到系统 HTTP 代理才启动；使用 TUN 透明代理或可直连网络时，可切为「允许直连与 TUN」。"
+        />
+      </div>
+      <ErrorBox error={error} />
+      <div className="setting-card">
+        {accounts.map(({ account }) => {
+          const effective: EgressPolicy =
+            account.egress ??
+            (account.provider === "claude" || account.provider === "codex"
+              ? "proxy_only"
+              : "allow_direct");
+          const busy = busyId === account.id;
+          return (
+            <div key={account.id} className="setting-line">
+              <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                <VendorMark plugin={account.provider} size={15} />
+                <div style={{ minWidth: 0 }}>
+                  <div className="setting-label truncate">{account.label || account.id}</div>
+                  <div className="setting-hint mono">{account.id}</div>
+                </div>
+              </div>
+              <div className="segmented small" role="group" aria-label={`${account.label || account.id} 出站策略`}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={effective === "allow_direct" ? "active" : ""}
+                  onClick={() => void setPolicy(account.id, "allow_direct")}
+                >
+                  允许直连/TUN
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={effective === "proxy_only" ? "active" : ""}
+                  onClick={() => void setPolicy(account.id, "proxy_only")}
+                >
+                  仅系统代理
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** Per vendor, every model its logins can use, each with a switch for whether pickers list it. */
 function ModelsPage() {
   const plugins = usePlugins();
@@ -381,6 +498,7 @@ function ModelsPage() {
   const list = (plugins.data ?? []).filter((p) => p.all_models.length > 0);
   return (
     <>
+      <AccountEgressCard />
       <label className="settings-search">
         <Icon name="search" size={14} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
@@ -389,7 +507,7 @@ function ModelsPage() {
       {list.map((p) => (
         <VendorModels key={p.name} plugin={p} query={query.trim().toLowerCase()} onSaved={plugins.reload} />
       ))}
-      {plugins.data && !list.length && <div className="muted">暂无可用模型，请先在「订阅与额度」登录账号。</div>}
+      {plugins.data && !list.length && <div className="muted">暂无可用模型，请先在「用量与额度」登录账号。</div>}
     </>
   );
 }

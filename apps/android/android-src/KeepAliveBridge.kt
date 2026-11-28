@@ -35,8 +35,7 @@ class KeepAliveBridge(private val activity: Activity) {
         maybeRequestNotificationPermissionOnce()
         val cleanTitle = title?.trim().takeUnless { it.isNullOrEmpty() } ?: "CrossAgents"
         val cleanText = text?.trim().takeUnless { it.isNullOrEmpty() } ?: "已保持后台连接"
-        KeepAliveService.startOrUpdate(activity.applicationContext, cleanTitle, cleanText)
-        return KeepAliveService.isRunning
+        return KeepAliveService.startOrUpdate(activity.applicationContext, cleanTitle, cleanText)
     }
 
     @JavascriptInterface

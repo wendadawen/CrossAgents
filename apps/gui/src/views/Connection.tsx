@@ -8,13 +8,14 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "rea
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
-import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../bridge";
+import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteClientBridge, RemoteRelayDiagItem } from "../bridge";
 import { ApiError, api, errorText } from "../api";
 import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../components";
 import { connectionWords, targetWords } from "../lib/connection";
 import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, pathWords, previewCode, type CodeFailure } from "../lib/link";
 import { useConnectionState } from "../lib/useConnection";
 import { useFeatureSupport } from "../lib/features";
+import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useArmed } from "../parts";
 import { when } from "../lib/time";
 import { PairingQr } from "../PairingQr";
@@ -674,7 +675,7 @@ function HostGuide() {
 }
 
 function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
-  const [snap, setSnap] = useState<RemoteClientSnapshot>(() => client.getSnapshot());
+  const snap = useRemoteSnapshot() ?? client.getSnapshot();
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagItems, setDiagItems] = useState<RemoteRelayDiagItem[] | null>(null);
   const [p2pBusy, setP2pBusy] = useState(false);
@@ -684,18 +685,18 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
   const [keepAlive, setKeepAlive] = useState(() => client.getKeepAliveConfig?.());
 
   useEffect(() => {
-    const off = client.onSnapshot((next) => {
-      setSnap(next);
-      setKeepAlive(client.getKeepAliveConfig?.());
-    });
+    setKeepAlive(client.getKeepAliveConfig?.());
+  }, [client, snap]);
+
+  useEffect(() => {
+    const refresh = () => setKeepAlive(client.getKeepAliveConfig?.());
     const onVis = () => {
-      if (document.visibilityState === "visible") {
-        setKeepAlive(client.getKeepAliveConfig?.());
-      }
+      if (document.visibilityState === "visible") refresh();
     };
+    window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", onVis);
     return () => {
-      off();
+      window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [client]);
@@ -778,7 +779,7 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
               hint="测量公共中继延迟，或尝试升级到 P2P 直连。"
             />
             <div className="row">
-              {snap.pairing?.mode === "iroh" && isConnected && (
+              {client.platform === "web" && snap.pairing?.mode === "iroh" && isConnected && (
                 <button
                   type="button"
                   disabled={p2pBusy || ls?.p2pState === "connecting"}

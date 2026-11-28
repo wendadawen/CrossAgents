@@ -1,4 +1,5 @@
 // Flat project/member navigation. Domain grouping and human work live in pure views.
+import { writeClipboard } from "./lib/clipboard";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HubInfo } from "@bindings/HubInfo";
@@ -12,9 +13,8 @@ import { deliveryOf, lastError, markAllSeen, useActivity, useDelivery, useUnread
 import { api, errorText } from "./api";
 import type { DevHub } from "./bridge";
 import { buildTag, compareBuilds } from "./lib/build";
-import { useUpdateState } from "./lib/updates";
 import { Avatar, BrandMark, Icon, ModelMark, VendorMark, ago, displayName, isAgent, relationText, sessionHref, sessionLabel } from "./components";
-import { useConnectionStatus, onHubEvent, useHubData, useHubInfo } from "./hub";
+import { useHubData, useHubInfo, useConnectionStatus, onHubEvent } from "./hub";
 import { ChatAvatar } from "./ChatAvatar";
 import { useChatProfile } from "./lib/chatProfile";
 import { vendorLabel } from "./lib/models";
@@ -546,7 +546,7 @@ export function Sidebar({ route }: { route: string[] }) {
     try {
       const res = await api.resumeCommand(agent.id);
       if (res.command) {
-        await navigator.clipboard.writeText(res.command);
+        await writeClipboard(res.command);
         flashToast(`已复制 ${displayName(agent)} 的终端恢复命令`);
       } else {
         flashToast(res.unavailable ?? "这个会话暂时没有终端恢复命令");
@@ -1043,7 +1043,6 @@ export function Sidebar({ route }: { route: string[] }) {
             </div>
           )}
           <div className="foot">
-            <UpdateNotice />
             <DevHubNotice />
             <OldHubNotice />
             <SidebarFooter route={route} />
@@ -2074,33 +2073,5 @@ function Versions({ hub }: { hub: HubInfo }) {
       {cmp.same ? `v${hub.version}` : t("build.differs", { page: cmp.page, hub: cmp.hub })}
       {dev && <span className="dev">dev</span>}
     </span>
-  );
-}
-
-/**
- * A downloaded update, offered where the person looks anyway: it installs by itself when the
- * GUI quits, but the tray keeps the GUI running for days. 稍后 hides it until the next version.
- */
-function UpdateNotice() {
-  const [state] = useUpdateState();
-  const [later, setLater] = useState<string>();
-  const isAndroid = window.crossagents?.remoteClient?.platform === "android";
-  if (state?.state !== "ready" || (!state.permission_needed && later === state.version)) return null;
-  return (
-    <div
-      className="update-ready"
-      title={isAndroid ? undefined : "重启只换界面：后台的 hub 和 agent 不会中断，重新打开后自动换成新版本"}
-    >
-      <Icon name="info" size={14} />
-      <span className="update-text">新版本 {state.version} 已下载</span>
-      {!state.permission_needed && (
-        <button className="link" onClick={() => setLater(state.version)}>
-          稍后
-        </button>
-      )}
-      <button className="primary small" onClick={() => window.crossagents?.updates?.install()}>
-        {isAndroid ? (state.permission_needed ? "去开启" : "立即安装") : "重启更新"}
-      </button>
-    </div>
   );
 }

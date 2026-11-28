@@ -11,6 +11,7 @@ import { startTheme } from "./lib/theme";
 import { installTauriBridge } from "./tauriBridge";
 import "./fonts.css";
 import "./styles.css";
+import "./shell/shell.css";
 import "./mobile.css";
 
 function RemoteAppShell({

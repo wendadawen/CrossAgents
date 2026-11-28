@@ -7,6 +7,7 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { RunHistory } from "@bindings/RunHistory";
 import type { Task } from "@bindings/Task";
 import { ACTIVE_RUN } from "../App";
+import { NarrowBackButton } from "../shell/BackButton";
 import { Avatar, CopyCommand, Dot, ErrorBox, Icon, Vendor, agentTitle, agentTone, ago, displayName, isAgent, sessionHref, time, useAgents } from "../components";
 import { KIND_LABEL, OUTCOME_LABEL, OUTCOME_TONE, freshLabel } from "../handoff";
 import { useHubData } from "../hub";
@@ -31,7 +32,17 @@ export function WorkspaceView({ wsKey }: { wsKey: string }) {
   const ws = list.find((w) => w.key === wsKey);
 
   if (!ws) {
-    return <div className="page-inner">{loaded ? <div className="empty">没有这个工作区：{wsKey}</div> : <p className="muted">加载中…</p>}</div>;
+    return (
+      <>
+        <div className="topbar">
+          <NarrowBackButton />
+          <span className="title">{wsKey}</span>
+        </div>
+        <div className="page">
+          <div className="page-inner">{loaded ? <div className="empty">没有这个工作区：{wsKey}</div> : <p className="muted">加载中…</p>}</div>
+        </div>
+      </>
+    );
   }
   return <Overview ws={ws} />;
 }
@@ -90,6 +101,7 @@ function Overview({ ws }: { ws: Workspace }) {
   return (
     <>
       <div className="topbar">
+        <NarrowBackButton />
         <Icon name="folder" size={16} />
         <span className="title">{ws.name}</span>
         <span className="ws-path mono" title={ws.path}>

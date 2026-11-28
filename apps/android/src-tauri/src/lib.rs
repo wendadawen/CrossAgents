@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crossagents_link_wasm::http1::{build_http1_request, read_http1_response, stream_http1_sse};
+use crossagents_link_wasm::http1::{SseError, build_http1_request, read_http1_response, stream_http1_sse};
 use crossagents_link_wasm::protocol::{
     ALPN, Hello, Invite, Reply, candidate_relays, parse_target,
 };
@@ -24,15 +24,18 @@ const PRIMARY_HEAD_START: Duration = Duration::from_millis(3_500);
 const FALLBACK_WAVE_SIZE: usize = 2;
 const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
 const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
-const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// Tolerate mobile background pauses without keeping dead QUIC sockets around for 10 minutes.
+const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const TUNNEL_READ_BUF: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Default)]
 struct LinkState {
     session: AsyncMutex<Option<Arc<NativeSession>>>,
-    sse: StdMutex<HashMap<u64, oneshot::Sender<()>>>,
+    sse: Arc<StdMutex<HashMap<u64, oneshot::Sender<()>>>>,
     next_sse_id: AtomicU64,
+    session_gen: AtomicU64,
+    dial_cancel: StdMutex<Option<watch::Sender<bool>>>,
 }
 
 impl LinkState {
@@ -48,6 +51,7 @@ impl LinkState {
 }
 
 struct NativeSession {
+    id: u64,
     endpoint: Endpoint,
     conn: Connection,
     token: String,
@@ -113,7 +117,9 @@ struct NativeConnectConfig {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ConnectReply {
+    session_id: u64,
     relay: String,
     direct: bool,
 }
@@ -298,12 +304,30 @@ async fn dial_one_relay(
     }
 }
 
+async fn wait_external_cancel(rx: &mut Option<watch::Receiver<bool>>) {
+    if let Some(rx) = rx.as_mut() {
+        if *rx.borrow() {
+            return;
+        }
+        let _ = rx.changed().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn dial_hub(
     endpoint_id: EndpointId,
     preferred_relay: Option<RelayUrl>,
     custom_relay: bool,
     addrs: Vec<SocketAddr>,
+    mut external_cancel: Option<watch::Receiver<bool>>,
 ) -> Result<(Endpoint, Connection, RelayUrl), DialFailure> {
+    if external_cancel.as_ref().is_some_and(|rx| *rx.borrow()) {
+        return Err(DialFailure {
+            code: "cancelled",
+            message: "连接已被取消".into(),
+        });
+    }
     let candidates = candidate_relays(preferred_relay, custom_relay).map_err(|message| {
         DialFailure {
             code: "bad_config",
@@ -337,11 +361,44 @@ async fn dial_hub(
         let next_res = if !launched_wave1 {
             tokio::select! {
                 biased;
+                _ = wait_external_cancel(&mut external_cancel) => {
+                    let _ = cancel_tx.send(true);
+                    tokio::spawn(async move {
+                        while let Some(other) = race.next().await {
+                            if let Ok((ep, conn, _)) = other {
+                                conn.close(0u32.into(), b"dial-cancelled");
+                                let _ = tokio::time::timeout(Duration::from_secs(3), ep.close()).await;
+                            }
+                        }
+                    });
+                    return Err(DialFailure {
+                        code: "cancelled",
+                        message: "连接已被取消".into(),
+                    });
+                }
                 res = race.next() => Some(res),
                 _ = tokio::time::sleep(PRIMARY_HEAD_START) => None,
             }
         } else {
-            Some(race.next().await)
+            tokio::select! {
+                biased;
+                _ = wait_external_cancel(&mut external_cancel) => {
+                    let _ = cancel_tx.send(true);
+                    tokio::spawn(async move {
+                        while let Some(other) = race.next().await {
+                            if let Ok((ep, conn, _)) = other {
+                                conn.close(0u32.into(), b"dial-cancelled");
+                                let _ = tokio::time::timeout(Duration::from_secs(3), ep.close()).await;
+                            }
+                        }
+                    });
+                    return Err(DialFailure {
+                        code: "cancelled",
+                        message: "连接已被取消".into(),
+                    });
+                }
+                res = race.next() => Some(res),
+            }
         };
 
         match next_res {
@@ -494,7 +551,7 @@ async fn link_redeem_invite(
     let addrs = parse_addrs(&invite.addrs);
 
     let (endpoint, conn, active_relay) =
-        match dial_hub(endpoint_id, preferred_relay, custom_relay, addrs).await {
+        match dial_hub(endpoint_id, preferred_relay, custom_relay, addrs, None).await {
             Ok(ok) => ok,
             Err(err) => return Ok(json!({ "ok": false, "error": err.message, "code": err.code })),
         };
@@ -549,6 +606,17 @@ async fn link_connect(
     config: NativeConnectConfig,
     events: Channel<NativeLinkEvent>,
 ) -> Result<ConnectReply, String> {
+    let my_gen = state.session_gen.fetch_add(1, Ordering::AcqRel) + 1;
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    if let Some(prev_cancel) = state
+        .dial_cancel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(cancel_tx)
+    {
+        let _ = prev_cancel.send(true);
+    }
+
     state.cancel_all_sse();
     let previous = {
         let mut guard = state.session.lock().await;
@@ -562,10 +630,15 @@ async fn link_connect(
         parse_target(&config.endpoint, config.relay.as_deref(), config.custom_relay)
             .map_err(|e| json_err("bad_config", &e))?;
     let addrs = parse_addrs(&config.addrs);
-    let (endpoint, conn, active_relay) =
-        dial_hub(endpoint_id, preferred_relay, custom_relay, addrs)
-            .await
-            .map_err(|err| json_err(err.code, &err.message))?;
+    let (endpoint, conn, active_relay) = dial_hub(
+        endpoint_id,
+        preferred_relay,
+        custom_relay,
+        addrs,
+        Some(cancel_rx),
+    )
+    .await
+    .map_err(|err| json_err(err.code, &err.message))?;
 
     let client_os = config
         .os
@@ -578,12 +651,21 @@ async fn link_connect(
     let direct = is_direct(&conn);
     let watch_conn = conn.clone();
     let session = Arc::new(NativeSession {
+        id: my_gen,
         endpoint,
         conn,
         token: config.token,
         client_os,
     });
-    *state.session.lock().await = Some(session);
+    {
+        let mut guard = state.session.lock().await;
+        if state.session_gen.load(Ordering::Acquire) != my_gen {
+            drop(guard);
+            session.close().await;
+            return Err(json_err("cancelled", "连接已被新会话取代"));
+        }
+        *guard = Some(session);
+    }
 
     let mut last_direct = direct;
     tokio::spawn(async move {
@@ -607,6 +689,7 @@ async fn link_connect(
     });
 
     Ok(ConnectReply {
+        session_id: my_gen,
         relay: relay_str,
         direct,
     })
@@ -688,7 +771,17 @@ async fn link_subscribe_events(
         None,
         Some("text/event-stream"),
     );
-    let (send, recv) = session.open_pipelined_tunnel(&req_bytes).await?;
+    let (send, recv) = match tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        session.open_pipelined_tunnel(&req_bytes),
+    )
+    .await
+    {
+        Ok(res) => res?,
+        Err(_) => {
+            return Err(json_err("disconnected", "打开实时事件流超时"));
+        }
+    };
     let (cancel_tx, cancel_rx) = oneshot::channel();
     let id = state.next_sse_id.fetch_add(1, Ordering::Relaxed) + 1;
     state
@@ -697,12 +790,20 @@ async fn link_subscribe_events(
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, cancel_tx);
 
+    let sse_map = Arc::clone(&state.sse);
+    let watch_conn = session.conn.clone();
     tokio::spawn(async move {
         let mut keep_send = send;
-        let res = stream_http1_sse(recv, cancel_rx, |payload| {
-            let _ = frames.send(NativeSseFrame::Event { data: payload });
-        })
-        .await;
+        let res = tokio::select! {
+            res = stream_http1_sse(recv, cancel_rx, |payload| {
+                let _ = frames.send(NativeSseFrame::Event { data: payload });
+            }) => res,
+            _ = watch_conn.closed() => Err(SseError {
+                status: 0,
+                message: "QUIC 连接已关闭".into(),
+            }),
+        };
+        sse_map.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         let _ = keep_send.finish();
         if let Err(err) = res {
             let code = if err.status == 401 {
@@ -740,13 +841,32 @@ async fn link_is_closed(state: State<'_, LinkState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn link_disconnect(state: State<'_, LinkState>) -> Result<(), String> {
-    state.cancel_all_sse();
-    let previous = {
-        let mut guard = state.session.lock().await;
-        guard.take()
+async fn link_disconnect(state: State<'_, LinkState>, session_id: Option<u64>) -> Result<(), String> {
+    let to_close = match session_id {
+        Some(id) => {
+            let mut guard = state.session.lock().await;
+            if guard.as_ref().is_some_and(|session| session.id == id) {
+                state.cancel_all_sse();
+                guard.take()
+            } else {
+                None
+            }
+        }
+        None => {
+            state.session_gen.fetch_add(1, Ordering::AcqRel);
+            if let Some(tx) = state
+                .dial_cancel
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                let _ = tx.send(true);
+            }
+            state.cancel_all_sse();
+            state.session.lock().await.take()
+        }
     };
-    if let Some(prev) = previous {
+    if let Some(prev) = to_close {
         prev.close().await;
     }
     Ok(())

@@ -223,6 +223,10 @@ fn build_tray_menu(
                     false,
                 )
             }
+            "installing" => {
+                let version = update_state["version"].as_str().unwrap_or("");
+                ("update-status", format!("正在安装 {version}…"), false)
+            }
             "checking" => ("update-status", "正在检查更新…".into(), false),
             _ => {
                 let current = update_state["current"]
@@ -278,11 +282,22 @@ pub fn refresh_tray(app: &AppHandle) {
             let _ = tray.set_menu(Some(menu));
         }
         let update_state = crate::updates::current_state(app);
-        if update_state["state"].as_str() == Some("ready")
-            && let Some(version) = update_state["version"].as_str()
-        {
-            let _ = tray.set_tooltip(Some(&format!("CrossAgents：{version} 已下载，退出时安装")));
-        }
+        let tooltip = match update_state["state"].as_str() {
+            Some("ready") => update_state["version"]
+                .as_str()
+                .map(|v| format!("CrossAgents：{v} 已下载，退出时安装"))
+                .unwrap_or_else(|| "CrossAgents".to_owned()),
+            Some("downloading") => update_state["version"]
+                .as_str()
+                .map(|v| format!("CrossAgents：正在下载 {v}"))
+                .unwrap_or_else(|| "CrossAgents".to_owned()),
+            Some("installing") => update_state["version"]
+                .as_str()
+                .map(|v| format!("CrossAgents：正在安装 {v}…"))
+                .unwrap_or_else(|| "CrossAgents".to_owned()),
+            _ => "CrossAgents".to_owned(),
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
     }
 }
 

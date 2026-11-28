@@ -105,7 +105,7 @@ function useHistoryState() {
       window.removeEventListener("hashchange", update);
       nav?.removeEventListener("currententrychange", update);
     };
-  });
+  }, []);
   return state;
 }
 

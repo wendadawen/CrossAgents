@@ -22,27 +22,51 @@ function fallbackVersion(): string {
   return build?.version?.trim() || "0.0.0";
 }
 
-function parseCore(raw: string): [number, number, number, boolean] {
-  const trimmed = raw.trim().replace(/^[vV]/, "").split("+")[0] ?? "";
-  const hasPre = trimmed.includes("-");
-  const coreStr = trimmed.split("-")[0] ?? "";
+type ParsedSemver = {
+  core: [number, number, number];
+  pre: string[];
+};
+
+function parseSemver(raw: string): ParsedSemver {
+  const clean = raw.trim().replace(/^[vV]/, "").split("+")[0] ?? "";
+  const dashIdx = clean.indexOf("-");
+  const coreStr = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
+  const preStr = dashIdx >= 0 ? clean.slice(dashIdx + 1) : "";
   const parts = coreStr.split(".");
-  return [
-    Number.parseInt(parts[0] ?? "0", 10) || 0,
-    Number.parseInt(parts[1] ?? "0", 10) || 0,
-    Number.parseInt(parts[2] ?? "0", 10) || 0,
-    hasPre,
-  ];
+  return {
+    core: [
+      Number.parseInt(parts[0] ?? "0", 10) || 0,
+      Number.parseInt(parts[1] ?? "0", 10) || 0,
+      Number.parseInt(parts[2] ?? "0", 10) || 0,
+    ],
+    pre: preStr ? preStr.split(".").filter(Boolean) : [],
+  };
 }
 
 export function compareSemver(remote: string, current: string): number {
-  const a = parseCore(remote);
-  const b = parseCore(current);
+  const a = parseSemver(remote);
+  const b = parseSemver(current);
   for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
   }
-  if (a[3] === b[3]) return 0;
-  return a[3] ? -1 : 1;
+  if (a.pre.length === 0 && b.pre.length === 0) return 0;
+  if (a.pre.length === 0) return 1;
+  if (b.pre.length === 0) return -1;
+  const maxLen = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < maxLen; i++) {
+    const ai = a.pre[i];
+    const bi = b.pre[i];
+    if (ai === undefined) return -1;
+    if (bi === undefined) return 1;
+    if (ai === bi) continue;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) return Number(ai) > Number(bi) ? 1 : -1;
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ai < bi ? -1 : 1;
+  }
+  return 0;
 }
 
 export function formatApkSize(bytes?: number): string {

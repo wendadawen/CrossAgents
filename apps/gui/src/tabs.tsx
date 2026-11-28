@@ -37,7 +37,7 @@ const rectOf = (el: Element | null): Rect | null => {
 
 /** What is on screen now, for `dropTarget`. */
 function measure(x: number, y: number, tab: TabId): Drop | null {
-  const center = rectOf(document.querySelector(".center-col > .main"));
+  const center = rectOf(document.querySelector(".ca-main-col > .main"));
   if (!center) return null;
   const strips: Strip[] = [...document.querySelectorAll<HTMLElement>("[data-tabstrip]")].map((el) => ({
     dock: el.dataset.tabstrip as DockId,

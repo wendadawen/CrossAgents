@@ -46,6 +46,12 @@ const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
     override fun onResume() {
         super.onResume()
         crossAgentsUpdater?.onHostResume()
+    }
+
+    override fun onDestroy() {
+        crossAgentsUpdater?.destroy()
+        crossAgentsUpdater = null
+        super.onDestroy()
     }`;
 
 export function patchManifestXml(rawXml) {
@@ -154,6 +160,13 @@ export function applyAndroidPatches(androidGenRoot, opts = {}) {
   copyFileSync(
     path.join(srcDir, "apk_update_paths.xml"),
     path.join(xmlDir, "apk_update_paths.xml"),
+  );
+
+  const drawableDir = path.join(mainDir, "res", "drawable");
+  mkdirSync(drawableDir, { recursive: true });
+  copyFileSync(
+    path.join(srcDir, "ic_stat_crossagents.xml"),
+    path.join(drawableDir, "ic_stat_crossagents.xml"),
   );
 
   const pkgDir = path.join(mainDir, "java", "dev", "crossagents", "android");

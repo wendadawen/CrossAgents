@@ -55,6 +55,7 @@ class ApkUpdater(
             "uploads.github.com",
             "api.github.com",
         )
+        private val SHA256_RE = Regex("^[0-9a-fA-F]{64}$")
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -79,14 +80,28 @@ class ApkUpdater(
         .put("current", currentVersionName())
         .toString()
 
+    private fun isRepoConfigured(): Boolean {
+        val repo = DEFAULT_REPO.trim()
+        return repo.isNotEmpty() && !repo.contains("__") && repo.contains("/")
+    }
+
     @JavascriptInterface
     fun getStateJson(): String = currentStateJson
 
     @JavascriptInterface
     fun check() {
-        if (downloading.get() || !checking.compareAndSet(false, true)) return
+        val current = currentVersionName()
+        if (!isRepoConfigured()) {
+            emitState(
+                JSONObject()
+                    .put("state", "manual")
+                    .put("current", current)
+                    .put("reason", "当前安装包未配置自动更新源"),
+            )
+            return
+        }
+        if (executor.isShutdown || downloading.get() || !checking.compareAndSet(false, true)) return
         executor.execute {
-            val current = currentVersionName()
             try {
                 emitState(
                     JSONObject()
@@ -146,9 +161,19 @@ class ApkUpdater(
 
     @JavascriptInterface
     fun download() {
-        if (!downloading.compareAndSet(false, true)) return
+        val current = currentVersionName()
+        if (!isRepoConfigured()) {
+            emitState(
+                JSONObject()
+                    .put("state", "manual")
+                    .put("current", current)
+                    .put("reason", "当前安装包未配置自动更新源"),
+            )
+            return
+        }
+        if (executor.isShutdown || !downloading.compareAndSet(false, true)) return
+        emitProgress(current, pendingManifest?.version ?: "", 0)
         executor.execute {
-            val current = currentVersionName()
             var tempFile: File? = null
             try {
                 val manifest = pendingManifest ?: loadManifest().also { pendingManifest = it }
@@ -218,12 +243,15 @@ class ApkUpdater(
                         }
                     }
 
-                    if (manifest.sha256.isNotEmpty()) {
-                        val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (!actualHex.equals(manifest.sha256, ignoreCase = true)) {
-                            partFile.delete()
-                            throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
-                        }
+                    if (manifest.size > 0 && readTotal != manifest.size) {
+                        partFile.delete()
+                        throw IOException("安装包大小不匹配（期望 ${manifest.size} 字节，实际 $readTotal 字节），请重试")
+                    }
+
+                    val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualHex.equals(manifest.sha256, ignoreCase = true)) {
+                        partFile.delete()
+                        throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
                     }
 
                     emitProgress(current, manifest.version, 100)
@@ -280,14 +308,18 @@ class ApkUpdater(
 
     fun onHostResume() {
         if (!pendingInstallAfterPermission) return
+        pendingInstallAfterPermission = false
         val apk = downloadedApk
         if (apk == null || !apk.exists()) {
-            pendingInstallAfterPermission = false
             return
         }
         if (canInstallPackages()) {
             launchInstallerOrAskPermission()
         }
+    }
+
+    fun destroy() {
+        executor.shutdownNow()
     }
 
     private fun launchInstallerOrAskPermission() {
@@ -396,8 +428,6 @@ class ApkUpdater(
             val assets = rel.optJSONArray("assets") ?: continue
 
             var manifestUrl: String? = null
-            var apkUrl: String? = null
-            var apkSize = 0L
             for (j in 0 until assets.length()) {
                 val asset = assets.optJSONObject(j) ?: continue
                 val name = optStr(asset, "name")
@@ -406,28 +436,13 @@ class ApkUpdater(
                     manifestUrl = dl
                     break
                 }
-                if (name.startsWith("CrossAgents-Android-") && name.endsWith(".apk") && dl.isNotEmpty()) {
-                    apkUrl = dl
-                    apkSize = asset.optLong("size", 0L)
-                }
             }
 
             if (manifestUrl != null) {
                 return parseManifestJson(fetchString(manifestUrl, accept = "application/json"))
             }
-            if (apkUrl != null) {
-                val tag = optStr(rel, "tag_name").removePrefix("v").removePrefix("V")
-                if (tag.isNotEmpty()) {
-                    return AndroidUpdateManifest(
-                        version = tag,
-                        url = apkUrl,
-                        sha256 = "",
-                        size = apkSize,
-                    )
-                }
-            }
         }
-        throw IOException("未找到可用的 Android 安装包版本")
+        throw IOException("未找到可用的 Android 更新清单")
     }
 
     private fun parseManifestJson(raw: String): AndroidUpdateManifest {
@@ -440,6 +455,9 @@ class ApkUpdater(
         val size = obj.optLong("size", 0L)
         if (version.isEmpty() || url.isEmpty()) {
             throw IOException("更新清单格式无效")
+        }
+        if (!SHA256_RE.matches(sha256)) {
+            throw IOException("更新清单缺少有效的 SHA-256 校验值")
         }
         validateTrustedHttpsUrl(url)
         return AndroidUpdateManifest(version = version, url = url, sha256 = sha256, size = size)
@@ -498,15 +516,16 @@ class ApkUpdater(
     }
 
     private fun findVerifiedCachedApk(manifest: AndroidUpdateManifest): File? {
+        if (!SHA256_RE.matches(manifest.sha256)) return null
         val file = File(updatesDir(), "CrossAgents-Android-${sanitizeVersion(manifest.version)}.apk")
         if (!file.exists() || !file.isFile) return null
-        if (manifest.sha256.isNotEmpty()) {
-            val hex = computeFileSha256(file)
-            if (hex.equals(manifest.sha256, ignoreCase = true)) return file
+        if (manifest.size > 0 && file.length() != manifest.size) {
             file.delete()
             return null
         }
-        if (manifest.size > 0 && file.length() == manifest.size) return file
+        val hex = computeFileSha256(file)
+        if (hex.equals(manifest.sha256, ignoreCase = true)) return file
+        file.delete()
         return null
     }
 
@@ -573,29 +592,47 @@ class ApkUpdater(
         return fmt.format(Date())
     }
 
-    private fun compareSemver(remote: String, current: String): Int {
-        val ra = parseSemverCore(remote)
-        val ca = parseSemverCore(current)
-        for (i in 0 until 3) {
-            if (ra[i] != ca[i]) return ra[i].compareTo(ca[i])
-        }
-        val rPre = remote.trim().removePrefix("v").removePrefix("V").contains('-')
-        val cPre = current.trim().removePrefix("v").removePrefix("V").contains('-')
-        return when {
-            rPre == cPre -> 0
-            rPre -> -1
-            else -> 1
-        }
-    }
+    private data class ParsedSemver(val core: IntArray, val pre: List<String>)
 
-    private fun parseSemverCore(raw: String): IntArray {
-        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+').substringBefore('-')
-        val parts = clean.split('.')
-        return intArrayOf(
+    private fun parseSemver(raw: String): ParsedSemver {
+        val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+        val dashIdx = clean.indexOf('-')
+        val coreStr = if (dashIdx >= 0) clean.substring(0, dashIdx) else clean
+        val preStr = if (dashIdx >= 0) clean.substring(dashIdx + 1) else ""
+        val parts = coreStr.split('.')
+        val core = intArrayOf(
             parts.getOrNull(0)?.toIntOrNull() ?: 0,
             parts.getOrNull(1)?.toIntOrNull() ?: 0,
             parts.getOrNull(2)?.toIntOrNull() ?: 0,
         )
+        val pre = if (preStr.isEmpty()) emptyList() else preStr.split('.').filter { it.isNotEmpty() }
+        return ParsedSemver(core, pre)
+    }
+
+    private fun compareSemver(remote: String, current: String): Int {
+        val r = parseSemver(remote)
+        val c = parseSemver(current)
+        for (i in 0 until 3) {
+            if (r.core[i] != c.core[i]) return r.core[i].compareTo(c.core[i])
+        }
+        if (r.pre.isEmpty() && c.pre.isEmpty()) return 0
+        if (r.pre.isEmpty()) return 1
+        if (c.pre.isEmpty()) return -1
+        val maxLen = maxOf(r.pre.size, c.pre.size)
+        for (i in 0 until maxLen) {
+            val ri = r.pre.getOrNull(i) ?: return -1
+            val ci = c.pre.getOrNull(i) ?: return 1
+            if (ri == ci) continue
+            val rn = ri.toLongOrNull()
+            val cn = ci.toLongOrNull()
+            return when {
+                rn != null && cn != null -> rn.compareTo(cn)
+                rn != null -> -1
+                cn != null -> 1
+                else -> ri.compareTo(ci)
+            }
+        }
+        return 0
     }
 
     private fun friendlyError(err: Exception): String {

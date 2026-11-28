@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use reqwest::Url;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{AppHandle, Manager, State, Webview, ipc::Channel};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 fn normalize_proxy(raw: &str) -> Option<Url> {
@@ -10,7 +10,7 @@ fn normalize_proxy(raw: &str) -> Option<Url> {
     if trimmed.is_empty() {
         return None;
     }
-    let chosen = if trimmed.contains('=') {
+    let (default_scheme, chosen) = if trimmed.contains('=') {
         let mut https = None;
         let mut http = None;
         let mut socks = None;
@@ -23,20 +23,20 @@ fn normalize_proxy(raw: &str) -> Option<Url> {
                 continue;
             }
             match k.trim().to_ascii_lowercase().as_str() {
-                "https" => https = Some(v),
-                "http" => http = Some(v),
-                "socks" => socks = Some(v),
+                "https" => https = Some(("http", v)),
+                "http" => http = Some(("http", v)),
+                "socks" => socks = Some(("socks5", v)),
                 _ => {}
             }
         }
         https.or(http).or(socks)?
     } else {
-        trimmed
+        ("http", trimmed)
     };
     let with_scheme = if chosen.contains("://") {
         chosen.to_owned()
     } else {
-        format!("http://{chosen}")
+        format!("{default_scheme}://{chosen}")
     };
     Url::parse(&with_scheme).ok()
 }
@@ -112,15 +112,16 @@ fn system_proxy_url() -> Option<Url> {
                     (k.trim() == key).then(|| v.trim().to_owned())
                 })
             };
-            for (en, host, port) in [
-                ("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
-                ("HTTPEnable", "HTTPProxy", "HTTPPort"),
+            for (en, host, port, scheme) in [
+                ("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http"),
+                ("HTTPEnable", "HTTPProxy", "HTTPPort", "http"),
+                ("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"),
             ] {
                 if get(en).as_deref() == Some("1")
                     && let (Some(h), Some(p)) = (get(host), get(port))
                     && !h.is_empty()
                     && !p.is_empty()
-                    && let Some(url) = normalize_proxy(&format!("http://{h}:{p}"))
+                    && let Some(url) = normalize_proxy(&format!("{scheme}://{h}:{p}"))
                 {
                     return Some(url);
                 }
@@ -134,6 +135,7 @@ fn system_proxy_url() -> Option<Url> {
 pub struct Updates {
     current: Mutex<Value>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
+    watcher: Mutex<Option<Channel<Value>>>,
     operation: tokio::sync::Mutex<()>,
 }
 
@@ -179,6 +181,9 @@ fn publish(
     if let Some(channel) = events {
         let _ = channel.send(value.clone());
     }
+    if let Some(watcher) = updates.watcher.lock().expect("update watcher").as_ref() {
+        let _ = watcher.send(value.clone());
+    }
     crate::desktop::refresh_tray(app);
     value
 }
@@ -188,6 +193,20 @@ pub fn updates_get(app: AppHandle, updates: State<'_, Updates>) -> Value {
     state(&app, &updates)
 }
 
+#[tauri::command]
+pub fn updates_watch(
+    webview: Webview,
+    app: AppHandle,
+    updates: State<'_, Updates>,
+    events: Channel<Value>,
+) {
+    if webview.label() == "main" {
+        let current = state(&app, &updates);
+        let _ = events.send(current);
+        *updates.watcher.lock().expect("update watcher") = Some(events);
+    }
+}
+
 async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<Value>>) -> Value {
     if !configured(app) {
         return state(app, updates);
@@ -195,8 +214,13 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
     let Ok(_operation) = updates.operation.try_lock() else {
         return state(app, updates);
     };
-    if updates.ready.lock().expect("downloaded update").is_some() {
-        return state(app, updates);
+    {
+        let mut ready = updates.ready.lock().expect("downloaded update");
+        let is_ready_state = updates.current.lock().expect("update state")["state"].as_str() == Some("ready");
+        if ready.is_some() && is_ready_state {
+            return state(app, updates);
+        }
+        *ready = None;
     }
     let current = app.package_info().version.to_string();
     publish(
@@ -207,7 +231,11 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
     );
     let result = async {
         let mut builder = app.updater_builder();
-        if let Some(proxy) = system_proxy_url() {
+        if let Some(proxy) = tauri::async_runtime::spawn_blocking(system_proxy_url)
+            .await
+            .ok()
+            .flatten()
+        {
             builder = builder.proxy(proxy);
         }
         let Some(update) = builder.build()?.check().await? else {
@@ -271,20 +299,33 @@ async fn run_install(
         .expect("downloaded update")
         .take()
         .ok_or("还没有下载可安装的更新")?;
-    let result = tauri::async_runtime::spawn_blocking(move || update.install(bytes))
-        .await
-        .map_err(|err| err.to_string())?;
-    if let Err(error) = result {
+    let current = app.package_info().version.to_string();
+    let version = update.version.clone();
+    publish(
+        app,
+        updates,
+        events,
+        json!({ "state": "installing", "current": current, "version": version }),
+    );
+    let (res, update, bytes) = tauri::async_runtime::spawn_blocking(move || {
+        let res = update.install(&bytes);
+        (res, update, bytes)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    if let Err(error) = res {
+        *updates.ready.lock().expect("downloaded update") = Some((update, bytes));
         publish(
             app,
             updates,
             events,
             json!({
-                "state": "error", "current": app.package_info().version.to_string(), "message": error.to_string(), "checked_at": now(),
+                "state": "error", "current": current, "message": error.to_string(), "checked_at": now(),
             }),
         );
         return Err(error.to_string());
     }
+    app.state::<crate::remote::Remote>().stop();
     app.restart();
 }
 
@@ -317,5 +358,21 @@ pub fn install_from_tray(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let updates = app.state::<Updates>();
         let _ = run_install(&app, &updates, None).await;
+    });
+}
+
+pub fn start_auto_check(app: AppHandle) {
+    if !configured(&app) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        loop {
+            {
+                let updates = app.state::<Updates>();
+                let _ = run_check(&app, &updates, None).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(4 * 60 * 60)).await;
+        }
     });
 }

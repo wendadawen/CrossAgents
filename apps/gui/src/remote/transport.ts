@@ -47,6 +47,7 @@ export interface HubTransport {
   readonly connectedRelay?: string;
   readonly linkStatus?: LinkStatus;
   onLinkStatusChange?(cb: (status: LinkStatus) => void): () => void;
+  onClosed?(cb: () => void): () => void;
   retryP2p?(): Promise<void>;
   pingP2p?(timeoutMs?: number): Promise<number | null>;
   wakeCheck?(): Promise<"alive" | "dead">;

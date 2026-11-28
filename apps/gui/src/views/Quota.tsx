@@ -546,43 +546,45 @@ function TokenUsage({ id }: { id: string }) {
         </button>
       )}
       {rows && rows.length > 0 && table && (
-        <table className="table compact">
-          <thead>
-            <tr>
-              <th />
-              <th className="num">会话</th>
-              <th className="num">输入</th>
-              <th className="num">缓存命中</th>
-              <th className="num">输出</th>
-              <th className="num">推理</th>
-              {credits && <th className="num">积分</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(0, 30).map((row) => (
-              <tr key={row.key}>
-                <td>{row.key}</td>
-                <td className="num">{row.totals.sessions}</td>
-                <td className="num">{n(row.totals.input_tokens)}</td>
-                <td className="num">{Math.round(row.cache_hit_rate * 100)}%</td>
-                <td className="num">{n(row.totals.output_tokens)}</td>
-                <td className="num">{n(row.totals.reasoning_output_tokens)}</td>
-                {credits && <td className="num">{creditNumber(row.totals.credits ?? 0)}</td>}
+        <div className="table-scroll">
+          <table className="table compact">
+            <thead>
+              <tr>
+                <th />
+                <th className="num">会话</th>
+                <th className="num">输入</th>
+                <th className="num">缓存命中</th>
+                <th className="num">输出</th>
+                <th className="num">推理</th>
+                {credits && <th className="num">积分</th>}
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td>合计</td>
-              <td className="num">{usage.data!.total.sessions}</td>
-              <td className="num">{n(usage.data!.total.input_tokens)}</td>
-              <td className="num">{Math.round(usage.data!.total_cache_hit_rate * 100)}%</td>
-              <td className="num">{n(usage.data!.total.output_tokens)}</td>
-              <td className="num">{n(usage.data!.total.reasoning_output_tokens)}</td>
-              {credits && <td className="num">{creditNumber(usage.data!.total.credits ?? 0)}</td>}
-            </tr>
-          </tfoot>
-        </table>
+            </thead>
+            <tbody>
+              {rows.slice(0, 30).map((row) => (
+                <tr key={row.key}>
+                  <td>{row.key}</td>
+                  <td className="num">{row.totals.sessions}</td>
+                  <td className="num">{n(row.totals.input_tokens)}</td>
+                  <td className="num">{Math.round(row.cache_hit_rate * 100)}%</td>
+                  <td className="num">{n(row.totals.output_tokens)}</td>
+                  <td className="num">{n(row.totals.reasoning_output_tokens)}</td>
+                  {credits && <td className="num">{creditNumber(row.totals.credits ?? 0)}</td>}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>合计</td>
+                <td className="num">{usage.data!.total.sessions}</td>
+                <td className="num">{n(usage.data!.total.input_tokens)}</td>
+                <td className="num">{Math.round(usage.data!.total_cache_hit_rate * 100)}%</td>
+                <td className="num">{n(usage.data!.total.output_tokens)}</td>
+                <td className="num">{n(usage.data!.total.reasoning_output_tokens)}</td>
+                {credits && <td className="num">{creditNumber(usage.data!.total.credits ?? 0)}</td>}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       )}
     </div>
   );

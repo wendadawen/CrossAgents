@@ -41,9 +41,19 @@ export function installTauriBridge() {
   const steps = () => new Channel<PairStep>((step) => pairListeners.forEach((listener) => listener(step)));
   const browserLinks = new Set<(url: string) => void>();
   const updateListeners = new Set<(state: UpdateState) => void>();
-  const updateEvents = () => new Channel<UpdateState>((state) => updateListeners.forEach((listener) => listener(state)));
+  const noopUpdateEvents = () => new Channel<UpdateState>(() => {});
+  let updateWatchStarted = false;
+  const ensureUpdateWatch = () => {
+    if (updateWatchStarted) return;
+    updateWatchStarted = true;
+    const channel = new Channel<UpdateState>((state) => updateListeners.forEach((listener) => listener(state)));
+    void invoke("updates_watch", { events: channel }).catch((error: unknown) => {
+      updateWatchStarted = false;
+      console.warn(error);
+    });
+  };
   const getUpdate = () => invoke<UpdateState>("updates_get", {});
-  const checkUpdate = () => invoke<UpdateState>("updates_check", { events: updateEvents() });
+  const checkUpdate = () => invoke<UpdateState>("updates_check", { events: noopUpdateEvents() });
   function browserAction<T>(id: number, action: Record<string, unknown>) {
     return invoke<T>("browser_action", { id, action });
   }
@@ -77,9 +87,10 @@ export function installTauriBridge() {
     updates: {
       get: getUpdate,
       check: checkUpdate,
-      install() { void invoke("updates_install", { events: updateEvents() }).catch(console.warn); },
+      install() { void invoke("updates_install", { events: noopUpdateEvents() }).catch(console.warn); },
       onState(listener) {
         updateListeners.add(listener);
+        ensureUpdateWatch();
         return () => updateListeners.delete(listener);
       },
     },
@@ -234,10 +245,5 @@ export function installTauriBridge() {
     event.preventDefault();
     void invoke("browser_open_external", { url: url.href }).catch(console.warn);
   });
-  void getUpdate().then((state) => {
-    if (state.state !== "manual") {
-      setTimeout(() => void checkUpdate().catch(console.warn), 20_000);
-      setInterval(() => void checkUpdate().catch(console.warn), 4 * 60 * 60 * 1000);
-    }
-  }).catch(console.warn);
+  ensureUpdateWatch();
 }

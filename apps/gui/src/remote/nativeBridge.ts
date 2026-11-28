@@ -13,6 +13,7 @@ type TauriCore = {
 };
 
 type ConnectReply = {
+  sessionId: number;
   relay: string;
   direct: boolean;
 };
@@ -117,11 +118,14 @@ export async function nativeRedeemInvite(
 export class TauriNativeIrohTransport implements HubTransport {
   readonly mode = "iroh" as const;
   readonly connectedRelay: string;
+  private readonly sessionId: number;
   private _linkStatus: LinkStatus;
   private statusListeners = new Set<(status: LinkStatus) => void>();
+  private closeListeners = new Set<() => void>();
   private closed = false;
 
-  private constructor(relay: string, direct: boolean) {
+  private constructor(sessionId: number, relay: string, direct: boolean) {
+    this.sessionId = sessionId;
     this.connectedRelay = relay;
     this._linkStatus = linkStatusFromDirect(direct);
   }
@@ -134,6 +138,13 @@ export class TauriNativeIrohTransport implements HubTransport {
     this.statusListeners.add(cb);
     return () => {
       this.statusListeners.delete(cb);
+    };
+  }
+
+  onClosed(cb: () => void): () => void {
+    this.closeListeners.add(cb);
+    return () => {
+      this.closeListeners.delete(cb);
     };
   }
 
@@ -151,7 +162,15 @@ export class TauriNativeIrohTransport implements HubTransport {
   }
 
   private markClosed() {
+    if (this.closed) return;
     this.closed = true;
+    this.closeListeners.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore listener errors
+      }
+    });
   }
 
   static async connect(
@@ -189,7 +208,7 @@ export class TauriNativeIrohTransport implements HubTransport {
         },
         events,
       });
-      instance = new TauriNativeIrohTransport(reply.relay, bufferedDirect ?? reply.direct);
+      instance = new TauriNativeIrohTransport(reply.sessionId, reply.relay, bufferedDirect ?? reply.direct);
       if (bufferedClosed) instance.markClosed();
       return instance;
     } catch (err) {
@@ -303,7 +322,7 @@ export class TauriNativeIrohTransport implements HubTransport {
     const tauri = getTauriCore();
     if (!tauri) return;
     try {
-      await tauri.invoke("link_disconnect", {});
+      await tauri.invoke("link_disconnect", { sessionId: this.sessionId });
     } catch {
       // ignore close errors
     }

@@ -8,6 +8,7 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import type { RunPolicy } from "@bindings/RunPolicy";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
 import { navigate } from "../App";
+import { NarrowBackButton } from "../shell/BackButton";
 import { ApplyButton } from "../apply";
 import { ApiError, api, errorText } from "../api";
 import { DeleteRunDialog } from "../deleteRun";
@@ -155,7 +156,17 @@ export function RunView({
   }, [runId]);
 
   if (!detail.data) {
-    return <div className="page-inner">{detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>}</div>;
+    return (
+      <>
+        <div className="topbar">
+          <NarrowBackButton />
+          <span className="title">{detail.error ? "运行详情加载失败" : "运行详情"}</span>
+        </div>
+        <div className="page">
+          <div className="page-inner">{detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>}</div>
+        </div>
+      </>
+    );
   }
   const { run, tasks } = detail.data;
   // This run's open questions and 「告诉你」 notices, and no other run's (docs/tasks/SELF.md B3).
@@ -166,6 +177,7 @@ export function RunView({
 
   const header = (
     <div className="topbar">
+      <NarrowBackButton />
       <span className="title">{run.title}</span>
       <StatusChip status={run.status} tone={runTone(run.status)} />
       <RunModeTag run={run} />
