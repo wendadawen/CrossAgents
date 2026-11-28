@@ -645,7 +645,7 @@ impl Accounts {
             let statuses = self.statuses.lock().unwrap();
             if let Some(signed) = matching
                 .iter()
-                .find(|a| statuses.get(&a.id).is_some_and(|s| s.signed_in))
+                .find(|a| statuses.get(&a.id).is_some_and(|(_, s)| s.signed_in))
             {
                 return Some(signed.id.clone());
             }
@@ -728,7 +728,7 @@ impl Accounts {
         self.providers.contains_key(plugin)
     }
 
-    fn provider(&self, name: &str) -> Result<&Arc<dyn AccountProvider>, CoreError> {
+    pub(crate) fn provider(&self, name: &str) -> Result<&Arc<dyn AccountProvider>, CoreError> {
         self.providers.get(name).ok_or_else(|| {
             CoreError::Conflict(format!(
                 "no account support for {name:?} (available: {})",

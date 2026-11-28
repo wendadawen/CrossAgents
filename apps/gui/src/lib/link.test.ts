@@ -30,7 +30,7 @@ test("countdown and steps", () => {
 });
 
 test("the entrance says what to do in each state", () => {
-  const base: LinkStatus = { enabled: true, state: "off", relay_connected: false, pending_invites: 0 };
+  const base: LinkStatus = { enabled: true, state: "off", relay_connected: false, addrs: [], pending_invites: 0 };
   assert.equal(entranceWords(undefined).word, "读取中");
   assert.equal(entranceWords({ ...base, enabled: false }).word, "未开启");
   assert.match(entranceWords({ ...base, state: "starting" }).detail, /代理/);
@@ -54,7 +54,7 @@ test("path words and what a failure means", () => {
 });
 
 test("the folded 详情 lists relay, proxy and id", () => {
-  const base: LinkStatus = { enabled: true, state: "online", relay_connected: true, pending_invites: 0 };
+  const base: LinkStatus = { enabled: true, state: "online", relay_connected: true, addrs: [], pending_invites: 0 };
   assert.deepEqual(linkDetails(undefined), []);
   const rows = linkDetails({ ...base, relay: "https://aps1-1.relay.example./", proxy: "http://127.0.0.1:7890", endpoint: "ab".repeat(32) });
   assert.deepEqual(rows.map((r) => r.label), ["中继", "代理", "节点 id"]);

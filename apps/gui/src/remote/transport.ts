@@ -866,7 +866,7 @@ interface ManagedSse {
 export class HybridTransport implements HubTransport {
   readonly mode = "iroh" as const;
   readonly connectedRelay: string;
-  private primary: IrohWasmTransport | TauriNativeIrohTransport;
+  private primary: HubTransport;
   private webrtc: WebRtcTransport | null = null;
   private closed = false;
   private upgrading = false;
@@ -875,9 +875,9 @@ export class HybridTransport implements HubTransport {
   private primaryLinkUnsub: (() => void) | null = null;
   private activeSse: ManagedSse | null = null;
 
-  constructor(primary: IrohWasmTransport | TauriNativeIrohTransport) {
+  constructor(primary: HubTransport) {
     this.primary = primary;
-    this.connectedRelay = primary.connectedRelay;
+    this.connectedRelay = primary.connectedRelay ?? "";
     const nativeStatus = primary.linkStatus;
     if (nativeStatus?.kind === "p2p") {
       this.status = nativeStatus;
@@ -955,7 +955,8 @@ export class HybridTransport implements HubTransport {
         return null;
       }
     }
-    if (this.primary.linkStatus?.kind === "p2p") {
+    const nativeStatus = this.primary.linkStatus;
+    if (nativeStatus?.kind === "p2p") {
       const t0 = performance.now();
       try {
         const reply = await Promise.race([
@@ -971,11 +972,11 @@ export class HybridTransport implements HubTransport {
           p2pState: "active",
           p2pInfo: {
             rttMs,
-            localType: this.primary.linkStatus.p2pInfo?.localType ?? "iroh",
-            remoteType: this.primary.linkStatus.p2pInfo?.remoteType ?? "p2p",
-            ipFamily: this.primary.linkStatus.p2pInfo?.ipFamily ?? "unknown",
-            hubCandidates: this.primary.linkStatus.p2pInfo?.hubCandidates ?? [],
-            connectedAt: this.primary.linkStatus.p2pInfo?.connectedAt ?? Date.now(),
+            localType: nativeStatus.p2pInfo?.localType ?? "iroh",
+            remoteType: nativeStatus.p2pInfo?.remoteType ?? "p2p",
+            ipFamily: nativeStatus.p2pInfo?.ipFamily ?? "unknown",
+            hubCandidates: nativeStatus.p2pInfo?.hubCandidates ?? [],
+            connectedAt: nativeStatus.p2pInfo?.connectedAt ?? Date.now(),
           },
         });
         return rttMs;
