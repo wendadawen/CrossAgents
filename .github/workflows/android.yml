@@ -75,7 +75,7 @@ jobs:
           "$SDKMANAGER" "platform-tools" "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
           echo "NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: 配置 Rust（按 rust-toolchain.toml 并安装 aarch64-linux-android）
+      - name: 配置 Rust 并安装 aarch64-linux-android
         shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install

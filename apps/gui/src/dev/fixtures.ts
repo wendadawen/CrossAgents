@@ -181,7 +181,7 @@ export function devices(): Device[] {
 }
 
 /** The mock hub's own machine (`/v1/info` machine). */
-export const HUB_MACHINE = { os: "macos", hostname: "link-mac-mini" } as const;
+export const HUB_MACHINE = { os: "macos", hostname: "my-mac-mini" } as const;
 
 // ---- Runs and tasks -----------------------------------------------------------------------
 

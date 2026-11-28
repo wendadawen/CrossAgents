@@ -30,7 +30,7 @@
 
 ```toml
 [mcp.doubao]
-command = ["node", "C:/Users/Link/Dev/CrossAgents/integrations/doubao-mcp/server.mjs"]
+command = ["node", "<CrossAgents目录>/integrations/doubao-mcp/server.mjs"]
 env = { DOUBAO_PAINTER_HOME = "D:/tools/dsh-doubao-painter" }
 ```
 

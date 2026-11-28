@@ -99,8 +99,7 @@ export function DevicesPage() {
                 <span className="chip small">0 在线</span>
               </div>
               <div className="setting-hint">
-                在中心运行 <code>crossagents device add &lt;名字&gt; --kind node</code> 拿到凭据，再到 Mac / Linux / Windows 目标机运行{" "}
-                <code>crossagents node run --hub &lt;hub地址&gt; --token &lt;token&gt;</code>，本机 agent 即可跨系统读写文件、执行命令。
+                桌面端在「连接」页配对后会自动接入；Linux 命令行机器可运行 <code>crossagents node join &lt;配对码&gt;</code> 一键接入。
               </div>
             </div>
           </div>
@@ -118,7 +117,7 @@ export function DevicesPage() {
             <div>
               <div className="setting-label">还没有设备</div>
               <div className="setting-hint">
-                在 hub 所在的机器上运行 <code>crossagents device add &lt;名字&gt;</code>；从别的电脑连过来，在设置 →「连接」页配对，配对时会替你运行这条命令。
+                在 设置 →「连接」→「共享本机」生成配对码，其他电脑或手机配对后会自动出现在这里。
               </div>
             </div>
           </div>

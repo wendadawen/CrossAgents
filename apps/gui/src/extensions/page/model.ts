@@ -268,7 +268,7 @@ export function pluginRequestDraft(want: string): { title: string; text: string 
     text: [
       ask ? `给我做一个扩展（插件）：${ask}` : "给我做一个扩展（插件），具体做什么先问我。",
       "",
-      "按 docs/EXTENSIONS.md 来：",
+      "按以下步骤开发：",
       "1. 先调 extension_api，看接口版本、事件、group 和 GUI 插槽；",
       "2. 写在 ~/.crossagents/extensions/<名字>/ 下：extension.toml，工具脚本，要面板就加 gui/index.js；",
       "3. 写完用 extension_check 静态校验，再用 extension_request_enable 建一条待批准记录。",

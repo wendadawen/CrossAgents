@@ -71,7 +71,7 @@ export function entranceWords(status: LinkStatus | undefined): EntranceWords {
   if (!status) return { word: "读取中", tone: "muted", detail: "" };
   switch (status.state) {
     case "off":
-      return { word: "未开启", tone: "muted", detail: "开启后，这台电脑可以被别的电脑用配对码连进来；不开端口，也不用 SSH。" };
+      return { word: "未开启", tone: "muted", detail: "开启后，其他设备可通过配对码或扫码连进来，无需公网 IP 或端口映射。" };
     case "starting":
       return {
         word: "连接中继中",
@@ -131,7 +131,7 @@ export function codeFailure(reason: string): CodeFailure {
     return { title: "配对码不对", next: "在中心上点「复制」，把整段配对码（以 ca1- 开头）原样粘贴过来。" };
   }
   if (/没有打洞程序|找不到 crossagents-link/.test(reason)) {
-    return { title: "这个安装包缺少打洞程序", next: "用含 crossagents-link 的安装包重新安装；Mac 自己打包时先 cargo build --release -p crossagents-link（见 docs/INSTALL-MAC.md）。也可以先用下面的 SSH 方式连。" };
+    return { title: "这个安装包缺少打洞程序", next: "请从 Releases 重新下载完整的官方安装包覆盖安装。" };
   }
   if (/无法安全保存 token/.test(reason)) {
     return { title: "这台电脑不能安全保存 token", next: "系统的加密存储不可用，所以没有配对。在有钥匙串（或 Windows 凭据保护）的账户下再试。" };

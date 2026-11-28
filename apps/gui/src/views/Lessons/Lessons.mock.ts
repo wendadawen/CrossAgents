@@ -156,7 +156,7 @@ export function lessonsScene(): { state: MockState; script: Step[]; runId: strin
         {
           id: `${PROJECT}-elsewhere`,
           name: "CrossAgents（另一个目录）",
-          remotes: ["github.com/L1nkkkk/CrossAgents"],
+          remotes: ["github.com/wendadawen/CrossAgents"],
           paths: [{ node: "local", path: `${REPO}-fork` }],
           unconfirmed_remote: "github.com/someone/CrossAgents",
         },

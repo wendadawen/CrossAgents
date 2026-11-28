@@ -68,7 +68,7 @@ pub enum NodeCommand {
     Leave,
     /// Connect this machine to a CrossAgents hub as a remote execution node.
     Run {
-        /// Hub base URL (e.g. `http://127.0.0.1:8321` over SSH/iroh tunnel, or a LAN URL).
+        /// Hub base URL (e.g. `http://127.0.0.1:8321` or a LAN URL).
         #[arg(long, env = "CROSSAGENTS_HUB_URL")]
         hub: String,
         /// Node device token (`crossagents device add <name> --kind node`).

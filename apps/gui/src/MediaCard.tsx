@@ -1,6 +1,6 @@
 // Rich inline media & document cards for both agent replies (`![alt](path)` / `[label](audio.mp3)`)
 // and user-sent attachments. Fetches bytes in chunks through the hub API and plays/previews from
-// local Blob ObjectURLs so local desktop, remote desktop (SSH / iroh) and web all work identically.
+// local Blob ObjectURLs so local desktop, remote desktop and web all work identically.
 
 import { useCallback, useEffect, useState } from "react";
 import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, Loader2, Play, X } from "lucide-react";

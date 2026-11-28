@@ -73,7 +73,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Rust（按 rust-toolchain.toml）
+      - name: 配置 Rust
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc --version
@@ -177,7 +177,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Rust（按 rust-toolchain.toml）
+      - name: 配置 Rust
         shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install
@@ -281,7 +281,7 @@ jobs:
             sudo apt-get install -y cmake build-essential pkg-config
           fi
 
-      - name: Rust（按 rust-toolchain.toml）
+      - name: 配置 Rust
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustc --version

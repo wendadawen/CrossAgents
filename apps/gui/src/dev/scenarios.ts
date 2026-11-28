@@ -81,8 +81,8 @@ export const SCENARIOS: Scenario[] = [
           plugin: "claude",
           model: "claude-sonnet-4-6",
           role: "worker",
-          cwd: "C:/Users/link/.crossagents/chats/iris",
-          home: "C:/Users/link/.crossagents/chats/iris",
+          cwd: "C:/Users/demo/.crossagents/chats/iris",
+          home: "C:/Users/demo/.crossagents/chats/iris",
           topic: "聊聊多节点转发架构",
           status: "idle",
           createdMinutesAgo: 45,
@@ -1339,7 +1339,7 @@ export const SCENARIOS: Scenario[] = [
     ],
     route: "#/settings/devices",
   }) },
-  { key: "devices-empty", label: "设置：设备（空）", hint: "还没有设备：说明在 hub 所在的机器上运行 crossagents device add <名字>，别的电脑在「设置 → 连接」里经 SSH 配对", build: () => ({
+  { key: "devices-empty", label: "设置：设备（空）", hint: "还没有设备：引导在「设置 → 连接」里生成配对码，其他设备配对后会自动出现", build: () => ({
     state: emptyHub(),
     script: [],
     route: "#/settings/devices",

@@ -58,8 +58,6 @@ function arrayBufferToBase64Url(buffer: ArrayBuffer | null): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export const PWA_BUILD_LABEL = "v14";
-
 let swReloadWired = false;
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {

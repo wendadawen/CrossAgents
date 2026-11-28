@@ -7,7 +7,6 @@ on:
       - 'apps/gui/**'
       - 'crates/**'
       - 'Cargo.*'
-      - 'rust-toolchain.toml'
       - '.github/workflows/tauri-preview.yml'
 
 permissions:

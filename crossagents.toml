@@ -15,7 +15,7 @@ setup = [
 # `apps/gui/node_modules` before its typecheck and tests, whatever the setup above did, so the
 # checks compare against the lock file either way.
 checks = [
-    { command = "cargo test --workspace", paths = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "crossagents.toml"] },
+    { command = "cargo test --workspace", paths = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "crossagents.toml"] },
     { command = "npm --prefix apps/gui ci", paths = ["apps/gui", "crossagents.toml"] },
     { command = "npm --prefix apps/gui run typecheck", paths = ["apps/gui", "crossagents.toml"] },
     { command = "npm --prefix apps/gui test", paths = ["apps/gui", "crossagents.toml"] },
