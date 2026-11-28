@@ -2270,6 +2270,35 @@ impl Store for SqliteStore {
             id: id.into(),
         })
     }
+    async fn rename_device(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<crossagents_core::Device, CoreError> {
+        let row = sqlx::query(
+            "UPDATE devices SET name = ? WHERE id = ? AND revoked_at IS NULL RETURNING *",
+        )
+        .bind(name)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?;
+        if let Some(row) = row {
+            return device_row(row);
+        }
+        let existing = sqlx::query("SELECT * FROM devices WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
+        if existing.is_some() {
+            return Err(CoreError::Conflict(format!("device {id} is revoked")));
+        }
+        Err(CoreError::NotFound {
+            kind: "device",
+            id: id.into(),
+        })
+    }
     async fn insert_account(&self, account: &Account) -> Result<(), CoreError> {
         let result = sqlx::query(
             "INSERT INTO accounts (id, provider, created_at, data) VALUES (?, ?, ?, ?)",

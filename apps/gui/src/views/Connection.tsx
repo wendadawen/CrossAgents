@@ -10,7 +10,7 @@ import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
 import type { ConnectionState, CrossAgentsBridge, PairStep, RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../bridge";
 import { ApiError, api, errorText } from "../api";
-import { CopyButton, ErrorBox, Field } from "../components";
+import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../components";
 import { connectionWords, targetWords } from "../lib/connection";
 import { CODE_STEPS, codeFailure, codeStepIndex, countdown, entranceWords, linkDetails, pathWords, previewCode, type CodeFailure } from "../lib/link";
 import { useConnectionState } from "../lib/useConnection";
@@ -42,7 +42,7 @@ export function ConnectionPage() {
     return (
       <section className="settings-section">
         <p className="settings-lead">
-          这个页面开在浏览器里，只能连同地址上的 hub，也只能连本机。配对远程中心要用桌面版：设备 token 保存在桌面版的主进程里，隧道也由它维持。
+          浏览器仅支持连接当前中心；配对远程中心请使用桌面端或手机 App。
         </p>
       </section>
     );
@@ -87,12 +87,16 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
           </div>
           <div className="guide-goals" role="tablist" aria-label="要做什么">
             <button type="button" role="tab" aria-selected={goal === "join"} className={goal === "join" ? "active" : ""} data-action="goal-join" onClick={() => setGoal("join")}>
-              <span className="guide-goal-title">连接主机</span>
-              <span className="guide-goal-hint">连到另一台电脑上的主机，并自动接入本机的 codex / claude 等 agent</span>
+              <span className="guide-goal-title">
+                连接主机
+                <InfoTip focusable={false} text="连到另一台中心，并自动接入本机 CLI" />
+              </span>
             </button>
             <button type="button" role="tab" aria-selected={goal === "host"} className={goal === "host" ? "active" : ""} data-action="goal-host" onClick={() => setGoal("host")}>
-              <span className="guide-goal-title">共享本机</span>
-              <span className="guide-goal-hint">将本机作为主机，生成配对码给其他设备</span>
+              <span className="guide-goal-title">
+                共享本机
+                <InfoTip focusable={false} text="将本机设为中心，生成配对码供其他设备连接" />
+              </span>
             </button>
           </div>
         </section>
@@ -118,19 +122,19 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
             {!remoteClient && (
               <>
                 <div className="setting-line">
-                  <div>
-                    <div className="setting-label">切回本机</div>
-                    <div className="setting-hint">{state.bundledHub ? "换回这台电脑上的 hub。切换会整页重新加载。" : "这个安装包不带 hub，只能连接另一台电脑上的 hub"}</div>
-                  </div>
+                  <SettingLabel
+                    label="切回本机"
+                    hint={state.bundledHub ? "切换回本机中心，将重新加载界面。" : "此安装包未附带中心，仅可连接远程中心。"}
+                  />
                   <button disabled={busy || state.mode === "local" || !state.bundledHub} onClick={() => void act(() => bridge.use("local"))}>
                     切回本机
                   </button>
                 </div>
                 <div className="setting-line">
-                  <div>
-                    <div className="setting-label">连到 {targetWords(paired.target)}</div>
-                    <div className="setting-hint">换回这台中心。切换会整页重新加载。</div>
-                  </div>
+                  <SettingLabel
+                    label={`连到 ${targetWords(paired.target)}`}
+                    hint="切换回这台中心，将重新加载界面。"
+                  />
                   <button disabled={busy || state.mode === "remote"} onClick={() => void act(() => bridge.use("remote"))}>
                     连到 {targetWords(paired.target)}
                   </button>
@@ -138,10 +142,7 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
               </>
             )}
             <div className="setting-line">
-              <div>
-                <div className="setting-label">重新连接</div>
-                <div className="setting-hint">连接断了、或中心刚开机，用这个立刻再试一次。</div>
-              </div>
+              <SettingLabel label="重新连接" hint="断开或中心刚重启时立即重连。" />
               <button disabled={busy || state.mode === "local"} onClick={() => void act(() => bridge.reconnect())}>
                 重新连接
               </button>
@@ -149,16 +150,16 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
             {bridge.setShareNode && (
               <div className="setting-line">
                 <div>
-                  <div className="setting-label">把这台电脑作为执行节点</div>
-                  <div className="setting-hint">
-                    开启后，连上中心时会自动识别并接入本机已安装的 codex / claude 等 CLI，无需手动开终端运行节点。
-                    {state.mode === "remote" && state.nodeStatus === "unsupported" && (
-                      <> <strong>中心版本偏旧，请先将中心更新到最新版。</strong></>
-                    )}
-                    {state.mode === "remote" && state.nodeStatus === "missing" && (
-                      <> <strong>当前安装包未附带节点程序，请重新安装正式版。</strong></>
-                    )}
-                  </div>
+                  <SettingLabel
+                    label="把这台电脑作为执行节点"
+                    hint="开启后自动接入本机已安装的 CLI，无需手动启动节点。"
+                  />
+                  {state.mode === "remote" && (state.nodeStatus === "unsupported" || state.nodeStatus === "missing") && (
+                    <div className="setting-hint">
+                      {state.nodeStatus === "unsupported" && <strong>中心版本偏旧，请先将中心更新到最新版。</strong>}
+                      {state.nodeStatus === "missing" && <strong>当前安装包未附带节点程序，请重新安装正式版。</strong>}
+                    </div>
+                  )}
                 </div>
                 <div className="row">
                   {state.mode === "remote" && state.nodeStatus && (
@@ -186,12 +187,10 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
               </div>
             )}
             <div className="setting-line">
-              <div>
-                <div className="setting-label">忘记这台中心</div>
-                <div className="setting-hint">
-                  只删掉这台电脑上的配对，<strong>不会吊销</strong>中心上的设备。要吊销，去中心设置里的「设备」页，或在中心运行 <code>crossagents device revoke {paired.deviceName}</code>。
-                </div>
-              </div>
+              <SettingLabel
+                label="忘记这台中心"
+                hint={`只移除本机配对；如需吊销，请前往中心「设备」页或运行 crossagents device revoke ${paired.deviceName}。`}
+              />
               <button
                 type="button"
                 className={`ghost small danger ${forget.armed ? "armed" : ""}`}
@@ -224,14 +223,19 @@ function CurrentSection({ state }: { state: ConnectionState }) {
       <div className="setting-card">
         <div className="setting-line">
           <div>
-            <div className="setting-label">{words.label}</div>
-            <div className="setting-hint">
-              {words.mode === "local"
-                ? state.bundledHub
-                  ? "本机的 hub：它就在这台电脑上，退出 GUI 也照常运行。"
-                  : "这个安装包不带 hub，只能连接另一台电脑上的 hub"
-                : `配对的设备：${paired?.deviceName}${paired ? ` · 配对于 ${when(paired.pairedAt)}` : ""}${paired?.via === "link" ? " · 内置打洞" : paired?.via === "direct" ? " · HTTPS 直连" : ""}`}
-            </div>
+            {words.mode === "local" ? (
+              <SettingLabel
+                label={words.label}
+                hint={state.bundledHub ? "后台常驻运行，关闭窗口不中断。" : "此安装包未附带中心，仅可连接远程中心。"}
+              />
+            ) : (
+              <>
+                <div className="setting-label">{words.label}</div>
+                <div className="setting-hint">
+                  {`配对设备：${paired?.deviceName}${paired ? ` · 配对于 ${when(paired.pairedAt)}` : ""}${paired?.via === "link" ? " · 内置打洞" : paired?.via === "direct" ? " · HTTPS 直连" : ""}`}
+                </div>
+              </>
+            )}
             {words.detail && <div className="setting-hint">{words.detail}</div>}
           </div>
           <div className="row">
@@ -255,12 +259,12 @@ function JoinSection({ bridge, state }: { bridge: Bridge; state: ConnectionState
   return (
     <section className="settings-section" data-section="join">
       <div className="settings-head">
-        <h2>{state.remote ? "配对另一台主机" : "连接主机"}</h2>
+        <h2 className="title-with-tip">
+          {state.remote ? "配对另一台主机" : "连接主机"}
+          <InfoTip text="粘贴配对码即可加密连接，无需配置端口。" />
+        </h2>
       </div>
       <CodePairForm bridge={bridge} state={state} />
-      <div className="notice">
-        配对拿到的是 <strong>write（读写）</strong> 设备：write 能让 agent 在中心上执行命令（agent 默认自动执行），所以只配对你自己的机器。开终端、批准扩展、改 agent 权限要 <strong>admin（管理）</strong> 级别，write 设备在这些入口会被 hub 拒绝。
-      </div>
     </section>
   );
 }
@@ -311,13 +315,13 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
       <form className="form conn-form" onSubmit={pair}>
         <ol className="guide-steps">
           <li>
-            <div className="guide-step-title">在主机那台电脑上生成配对码</div>
-            <div className="setting-hint">
-              打开主机电脑上的 CrossAgents → 设置 →「连接」→「共享本机」，开启内置打洞后点「生成配对码」，再点「复制」。没有界面的主机，在终端运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
+            <div className="guide-step-title">
+              在中心生成配对码
+              <InfoTip text="在中心打开「设置 → 连接 → 共享本机」生成；无界面主机运行 crossagents link on && crossagents link invite。" />
             </div>
           </li>
           <li>
-            <div className="guide-step-title">把配对码粘贴到这里{remoteClient ? "，或点击扫码" : ""}</div>
+            <div className="guide-step-title">{remoteClient ? "粘贴或扫码填入配对码" : "粘贴配对码"}</div>
             {remoteClient && (
               <div className="row" style={{ marginBottom: 8 }}>
                 <button type="button" className="ghost small" disabled={busy} onClick={() => setScanning(true)}>
@@ -340,15 +344,18 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
             {preview && (
               <div className={`setting-hint code-preview ${preview.ok ? "ok" : "bad"}`} role="status" data-role="code-preview">
                 {preview.ok
-                  ? `中心：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继能从外网连" : "码里没有中继：只能在同一局域网里连"}${preview.lan ? ` · 带 ${preview.lan} 个直连地址` : ""}`
+                  ? `中心：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个直连地址` : ""}`
                   : preview.error}
               </div>
             )}
           </li>
           <li>
-            <div className="guide-step-title">给这台电脑起个名字，然后连接</div>
+            <div className="guide-step-title">
+              给设备命名并连接
+              <InfoTip text="显示在侧边栏和中心的「设备」页，之后可随时改名。" />
+            </div>
             <div className="conn-row">
-              <Field label="这台电脑的名字（会显示在侧边栏和中心的「设备」页）">
+              <Field label="设备名称">
                 <input data-field="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} disabled={busy} />
               </Field>
             </div>
@@ -379,11 +386,7 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
           <button className="primary" type="submit" data-action="pair-code" disabled={busy || !preview?.ok}>
             {busy ? "连接中…" : "连接"}
           </button>
-          {busy ? (
-            <span className="setting-hint">打洞第一次连上可能要十几秒；打不通时会经中继。</span>
-          ) : (
-            <span className="setting-hint">无需开端口、无需额外配置；配对码只能用一次。</span>
-          )}
+          {busy && <span className="setting-hint">首次连接可能需要几秒…</span>}
         </div>
       </form>
       {scanning && (
@@ -413,7 +416,7 @@ function HostSection({ state }: { state: ConnectionState }) {
           <h2>共享本机</h2>
         </div>
         <div className="notice">
-          这个窗口现在连的是远程主机 {state.remote ? targetWords(state.remote.target) : ""}。要让别的电脑也连进那台主机，在主机那台电脑上打开这一页；没有界面的主机，在它的终端里运行 <code>crossagents link on</code>，再运行 <code>crossagents link invite</code>。
+          当前连接远程中心 {state.remote ? targetWords(state.remote.target) : ""}，请在中心本机生成配对码（无界面运行 <code>crossagents link invite</code>）。
         </div>
       </section>
     );
@@ -424,7 +427,7 @@ function HostSection({ state }: { state: ConnectionState }) {
         <div className="settings-head">
           <h2>共享本机</h2>
         </div>
-        <div className="notice">这个安装包不带 hub，这台电脑不能作为主机。在跑 hub 的那台电脑上打开这一页生成配对码，再回到这里选「连接主机」。</div>
+        <div className="notice">当前安装包未附带中心，请在中心本机生成配对码后再连接。</div>
       </section>
     );
   }
@@ -434,7 +437,7 @@ function HostSection({ state }: { state: ConnectionState }) {
         <div className="settings-head">
           <h2>共享本机</h2>
         </div>
-        <div className="notice">这台的 hub 版本没有内置打洞，请更新 CrossAgents 后再来。</div>
+        <div className="notice">中心版本过旧，请升级后再试。</div>
       </section>
     );
   }
@@ -524,9 +527,11 @@ function HostGuide() {
   return (
     <section className="settings-section" data-section="host">
       <div className="settings-head">
-        <h2>共享本机</h2>
+        <h2 className="title-with-tip">
+          共享本机
+          <InfoTip text="开启后可生成一次性配对码，其他设备无需配置端口即可连接。" />
+        </h2>
       </div>
-      <p className="settings-lead">无需开端口：开启内置打洞，生成一次性配对码，在另一台电脑上粘贴即可。</p>
       <ErrorBox error={error} />
       <div className="setting-card">
         <ol className="guide-steps host-steps">
@@ -569,10 +574,11 @@ function HostGuide() {
               )}
               <label className="field-check">
                 <input type="checkbox" checked={advanced} onChange={(e) => setAdvanced(e.target.checked)} disabled={busy} />
-                自建中继
+                <span>自建中继</span>
+                <InfoTip text={`填写自建 iroh-relay 地址后点「${on ? "重新开启" : "开启"}」生效。`} />
               </label>
               {advanced && (
-                <Field label="中继地址（留空用 n0 的公共中继）">
+                <Field label="中继地址（留空用公共中继）">
                   <input
                     data-field="relay"
                     value={relay}
@@ -586,20 +592,20 @@ function HostGuide() {
                   />
                 </Field>
               )}
-              {advanced && <div className="setting-hint">在国内的云服务器上跑一个 iroh-relay，填好后点「{on ? "重新开启" : "开启"}」；配对码会带上它。</div>}
             </details>
           </li>
           <li className={!running ? "" : invite && !expired ? "done" : "now"}>
             <div className="setting-line guide-line">
               <div>
-                <div className="guide-step-title">生成配对码</div>
-                <div className="setting-hint">
-                  {!running
-                    ? "先开启上一步。"
-                    : status?.state === "starting"
-                      ? "中继还没连上：现在的码只能在同一局域网里用。"
-                      : "一码一台，30 分钟内有效；hub 重启后作废。"}
+                <div className="guide-step-title">
+                  生成配对码
+                  <InfoTip text="一码一台，30 分钟内有效；中心重启后作废。" />
                 </div>
+                {(!running || status?.state === "starting") && (
+                  <div className="setting-hint">
+                    {!running ? "请先开启上一步。" : "中继连接中，当前仅限局域网。"}
+                  </div>
+                )}
               </div>
               <div className="row guide-actions">
                 <div className="segmented small" role="group" aria-label="配对设备权限">
@@ -619,9 +625,9 @@ function HostGuide() {
                     aria-pressed={inviteLevel === "admin"}
                     disabled={busy}
                     onClick={() => setInviteLevel("admin")}
-                    title="自己的主力设备：出差时也能管中心账号、开终端、审批扩展"
+                    title="完整管理权限：可管账号、开终端、审批扩展"
                   >
-                    管理（主力设备）
+                    管理
                   </button>
                 </div>
                 <button className={running && (!invite || expired) ? "primary" : ""} type="button" data-action="link-invite" disabled={busy || !running} onClick={() => void makeCode()}>
@@ -631,7 +637,10 @@ function HostGuide() {
             </div>
           </li>
           <li className={invite && !expired ? "now" : ""}>
-            <div className="guide-step-title">在另一台电脑粘贴，或用手机扫码</div>
+            <div className="guide-step-title">
+              扫码或复制配对码
+              <InfoTip text="手机端扫码连接；电脑端在「设置 → 连接 → 连接主机」粘贴。" />
+            </div>
             {invite && !expired ? (
               <div className="pairing-invite-layout">
                 <PairingQr code={invite.code} />
@@ -650,23 +659,16 @@ function HostGuide() {
                     </button>
                   </div>
                   <div className="setting-hint">
-                    还剩 <strong>{left}</strong> 过期，只能用一次。
-                  </div>
-                  <div className="setting-hint">
-                    <strong>手机端（Android / iPhone PWA）</strong>：在 iPhone Safari 打开你的 CrossAgents 网页版并「添加到主屏幕」，或在 Android 客户端点「扫码」扫描左侧二维码。
-                  </div>
-                  <div className="setting-hint">
-                    <strong>电脑端</strong>：设置 →「连接」→「连接主机」，粘贴配对码后点「连接」。只发给你自己的设备。
+                    还剩 <strong>{left}</strong> 过期 · 单次有效
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="setting-hint">{expired ? "刚才的配对码已经过期，重新生成一个。" : "生成配对码后，在这里扫码或复制。"}</div>
+              expired && <div className="setting-hint">配对码已过期，请重新生成。</div>
             )}
           </li>
         </ol>
       </div>
-      <div className="notice">连进来的电脑会出现在「设备」页，在那里可以随时切换权限级别（如把已连的 Mac 升为「管理」）或吊销。点「关闭」后谁都连不进来，没用掉的配对码也作废。</div>
     </section>
   );
 }
@@ -755,10 +757,10 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
             </div>
           )}
           <div className="setting-line">
-            <div>
-              <div className="setting-label">链路测试与修复</div>
-              <div className="setting-hint">测量公共中继延迟，或尝试升级到更低延迟的 P2P 直连。</div>
-            </div>
+            <SettingLabel
+              label="链路测试与修复"
+              hint="测量公共中继延迟，或尝试升级到 P2P 直连。"
+            />
             <div className="row">
               {snap.pairing?.mode === "iroh" && isConnected && (
                 <button
@@ -815,17 +817,17 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
           </div>
           <div className="setting-card">
             <div className="setting-line">
-              <div>
-                <div className="setting-label">免费锁屏审批提醒（Web Push）</div>
-                <div className="setting-hint">仅提示「有一项待处理」，不泄露命令或仓库隐私。</div>
-              </div>
+              <SettingLabel
+                label="锁屏审批提醒（Web Push）"
+                hint="后台或锁屏时接收待办审批与完成通知，仅发送提醒不泄露隐私。"
+              />
               <span className={`chip small ${pushEndpoint ? "ok" : ""}`}>{pushEndpoint ? "已开启" : "未开启"}</span>
             </div>
             {!pushSupport.supported ? (
               <div className="notice">{pushSupport.reason}</div>
             ) : (
               <div className="setting-line">
-                <div className="setting-hint">{pushNote ?? "开启后在后台或锁屏时也能及时收到需要审批的操作通知。"}</div>
+                {pushNote ? <div className="setting-hint">{pushNote}</div> : <span className="spacer" />}
                 <div className="row">
                   <button
                     type="button"
@@ -844,10 +846,10 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
               </div>
             )}
             <div className="setting-line">
-              <div>
-                <div className="setting-label">刷新前端缓存</div>
-                <div className="setting-hint">清空 Service Worker 页面缓存并强制加载最新版本（已配对凭据保留）。</div>
-              </div>
+              <SettingLabel
+                label="刷新前端缓存"
+                hint="清空页面缓存并强制加载最新版本，已配对凭据保留。"
+              />
               <button type="button" onClick={() => void client.forceRefreshPwa()}>
                 强制更新前端
               </button>

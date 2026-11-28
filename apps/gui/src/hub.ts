@@ -224,6 +224,16 @@ export function usePlugins() {
   return { ...state, reload: refreshPlugins };
 }
 
+/** Hub metadata that reloads automatically when the hub name changes or reconnects. */
+export function useHubInfo(deps: unknown[] = [], canLoad?: () => boolean) {
+  return useHubData(
+    () => api.info(),
+    deps,
+    (e) => e.type === "node.changed" || e.type === "hub.started",
+    canLoad,
+  );
+}
+
 /**
  * Loads a resource, then re-loads it (debounced) whenever `relevant` accepts an event and
  * whenever the event stream (re)connects.

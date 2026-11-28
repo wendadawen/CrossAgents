@@ -275,6 +275,7 @@ async fn node_result(
 }
 
 async fn list_nodes(State(state): State<Arc<AppState>>) -> Json<ListNodesResponse> {
+    let hub_name = crate::api::effective_hub_name(&state.home);
     Json(ListNodesResponse {
         nodes: state
             .remote_nodes
@@ -283,6 +284,7 @@ async fn list_nodes(State(state): State<Arc<AppState>>) -> Json<ListNodesRespons
                 state.runtime.plugins(),
                 state.started_at,
                 VERSION,
+                &hub_name,
             )
             .await,
     })

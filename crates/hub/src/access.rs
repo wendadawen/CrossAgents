@@ -60,6 +60,8 @@ pub fn required(method: &Method, pattern: &str) -> Level {
         ("POST", "/v1/devices")
             | ("DELETE", "/v1/devices/{id}")
             | ("POST", "/v1/devices/{id}/level")
+            | ("POST", "/v1/devices/{id}/name")
+            | ("POST", "/v1/hub/name")
             // Opens the hub to the outside, and a pairing code is a credential.
             | ("POST", "/v1/link")
             | ("POST", "/v1/link/invites")
@@ -191,6 +193,8 @@ mod tests {
             (Method::GET, "/v1/devices", Level::Read),
             (Method::POST, "/v1/devices", Level::Admin),
             (Method::DELETE, "/v1/devices/{id}", Level::Admin),
+            (Method::POST, "/v1/devices/{id}/name", Level::Admin),
+            (Method::POST, "/v1/hub/name", Level::Admin),
             (Method::POST, "/v1/runs", Level::Write),
             (Method::POST, "/v1/agents/{key}/settings", Level::Admin),
             (Method::POST, "/v1/repos/init", Level::Admin),

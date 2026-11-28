@@ -94,7 +94,7 @@ export function QuotaSection() {
       <ErrorBox error={quota.error} />
       {adding && <AddAccount providers={quota.data?.providers ?? []} onDone={() => (setAdding(false), quota.reload())} />}
       {quota.data && !accounts.length && !adding && (
-        <p className="muted">还没有账号。登录过 Claude Code、Codex 或 CodeBuddy 的话，hub 启动时会自动把本机登录加进来；也可以手动添加。</p>
+        <p className="muted">暂无账号，可手动添加；本机已登录 CLI 会自动识别。</p>
       )}
       {accounts.length > 0 && (
         <>
@@ -311,8 +311,8 @@ function AccountRow({
               </span>
               <span className="account-alert-text">{atRisk}</span>
               <span className="account-alert-hint">
-                CrossAgents 不会自动重试这个账号——重试只会让厂家更怀疑。要恢复：先在厂家那边完成身份验证或人机校验，再由人手动解除暂停；界面目前还没有解除按钮。
-                {quota.agents.length > 0 && ` 绑在它上面的 ${quota.agents.length} 个智能体已经停下。`}
+                为避免触发风控不会自动重试，请先在厂商端完成验证。
+                {quota.agents.length > 0 && ` 已暂停 ${quota.agents.length} 个关联智能体。`}
               </span>
             </div>
           )}
@@ -658,7 +658,7 @@ function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => 
     <form className="card form" onSubmit={submit}>
       {isRemote && (
         <div className="notice">
-          当前处于远程模式：这里管理的是<strong>中心电脑</strong>上的账号（需要 admin 权限）。要使用当前这台电脑本地已登录的 Codex / Claude，连上中心后会自动作为执行节点接入，不需要在这里添加账号。
+          当前处于远程模式，这里管理的是中心电脑的账号（需管理权限）。
         </div>
       )}
       <div className="row" style={{ alignItems: "flex-start" }}>
@@ -693,7 +693,7 @@ function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => 
           <input type="radio" checked={source === "copy"} onChange={() => setSource("copy")} /> 从本机登录复制一份到独立目录
         </label>}
       </div>
-      {sharedLogin && <p className="muted small">Antigravity 的登录保存在系统钥匙串中，与本机 CLI 共用。添加后可点击「登录」或「重新登录」；重新登录会同时切换本机 CLI 使用的账号。</p>}
+      {sharedLogin && <p className="muted small">与本机 CLI 共用系统钥匙串，重新登录会同步切换本机账号。</p>}
       {source === "copy" && (
         <div className="choice">
           {!candidates ? (
@@ -716,12 +716,11 @@ function AddAccount({ providers, onDone }: { providers: string[]; onDone: () => 
         </div>
       )}
       {chosen === "codebuddy" && source === "new" && (
-        <Field label="CodeBuddy 站点">
+        <Field label="CodeBuddy 站点" hint="国内站与国际站请分别添加账号。">
           <select value={site} onChange={(e) => setSite(e.target.value as "china" | "international")}>
             <option value="china">国内站</option>
             <option value="international">国际站</option>
           </select>
-          <span className="muted">两个站点请分别添加账号。登录页中选择相应站点完成登录，之后可分别绑定给队友。</span>
         </Field>
       )}
       <ErrorBox error={error} />

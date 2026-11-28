@@ -1283,3 +1283,153 @@ async fn device_level_promotion_takes_effect_immediately_without_reconnect() {
     hub.shutdown();
     let _ = hub.wait().await;
 }
+
+#[tokio::test]
+async fn hub_and_device_names_can_be_renamed_and_persist() {
+    use crossagents_api_types::{
+        Device, DeviceLevel, HubInfo, ListDevicesResponse, ListNodesResponse,
+        RenameDeviceRequest, SetHubNameRequest,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let cfg = HubConfig::new(Paths::new(home.path().to_path_buf()), 0);
+    let hub = crossagents_hub::start(cfg).await.unwrap();
+    let base = format!("http://{}", hub.addr);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // 1. Rename local hub and confirm both `/v1/info` and `/v1/nodes` reflect it.
+    let updated: HubInfo = http
+        .post(format!("{base}/v1/hub/name"))
+        .bearer_auth(&hub.token)
+        .json(&SetHubNameRequest {
+            name: "家里主力 Mac".into(),
+        })
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated.machine.unwrap().hostname, "家里主力 Mac");
+
+    let nodes: ListNodesResponse = http
+        .get(format!("{base}/v1/nodes"))
+        .bearer_auth(&hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let local = nodes.nodes.iter().find(|n| n.local).unwrap();
+    assert_eq!(local.hostname, "家里主力 Mac");
+
+    // 2. Rename a remote node device (requires admin).
+    let created: CreateDeviceResponse = http
+        .post(format!("{base}/v1/devices"))
+        .bearer_auth(&hub.token)
+        .json(&CreateDeviceRequest {
+            name: "old-linux".into(),
+            kind: Some(DeviceKind::Node),
+            level: Some(DeviceLevel::Write),
+            os: Some(crossagents_core::DeviceOs::Linux),
+        })
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let denied_write = http
+        .post(format!("{base}/v1/devices/{}/name", created.device.id))
+        .bearer_auth(&created.token)
+        .json(&RenameDeviceRequest {
+            name: "nope".into(),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied_write.status().as_u16(), 403);
+
+    let renamed: Device = http
+        .post(format!("{base}/v1/devices/{}/name", created.device.id))
+        .bearer_auth(&hub.token)
+        .json(&RenameDeviceRequest {
+            name: "客厅服务器".into(),
+        })
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "客厅服务器");
+
+    let devices: ListDevicesResponse = http
+        .get(format!("{base}/v1/devices"))
+        .bearer_auth(&hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        devices
+            .devices
+            .iter()
+            .find(|d| d.id == created.device.id)
+            .unwrap()
+            .name,
+        "客厅服务器"
+    );
+
+    let nodes: ListNodesResponse = http
+        .get(format!("{base}/v1/nodes"))
+        .bearer_auth(&hub.token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let remote = nodes
+        .nodes
+        .iter()
+        .find(|n| n.id == created.device.id)
+        .unwrap();
+    assert_eq!(remote.name, "客厅服务器");
+
+    // 3. Clearing hub name resets back to OS hostname without failing.
+    let reset: HubInfo = http
+        .post(format!("{base}/v1/hub/name"))
+        .bearer_auth(&hub.token)
+        .json(&SetHubNameRequest {
+            name: "   ".into(),
+        })
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(reset.machine.unwrap().hostname, "家里主力 Mac");
+
+    hub.shutdown();
+    let _ = hub.wait().await;
+}

@@ -11,7 +11,7 @@
 import { useState } from "react";
 import type { ExtensionInfo } from "@bindings/ExtensionInfo";
 import { api, errorText } from "../../api";
-import { ErrorBox } from "../../components";
+import { ErrorBox, InfoTip } from "../../components";
 import { useHubData } from "../../hub";
 import * as draft from "../../lib/draft";
 import { startNew } from "../../menubar";
@@ -66,15 +66,15 @@ export function ExtensionsView() {
       <div className="page">
         <div className="page-inner ext-page">
           <SafeModeBanner state={safe} />
-          <p className="settings-lead">
-            扩展是随手写的小工具、附加说明和面板：不编译、不重启，改完批一次就能用上。hub 只跑你批准过的版本；源目录变了，旧版本照旧跑，除非你在这里批准新的，或者为它打开了自动信任。
-          </p>
           <MakePlugin want={want} onWant={setWant} onMake={makePlugin} />
           {error && <ErrorBox error={error} />}
           {list.error && <ErrorBox error={list.error} />}
           <section className="settings-section">
             <div className="settings-head">
-              <h2>全部扩展</h2>
+              <h2 className="title-with-tip">
+                全部扩展
+                <InfoTip text="扩展免编译免重启，仅运行已批准版本；源码变更需重新批准或开启自动信任。" />
+              </h2>
               <span className="chip small">{rows.length}</span>
               <span className="spacer" />
               <button className="ghost small" onClick={list.reload} disabled={list.loading}>
@@ -106,8 +106,7 @@ function Empty() {
     <div className="ext-empty">
       <p>还没有扩展。</p>
       <p className="muted small">
-        每个扩展是 <span className="mono">~/.crossagents/extensions/&lt;名字&gt;/</span> 下的一个目录：
-        <span className="mono">extension.toml</span> 写它能做什么，工具各是一个脚本，要面板就加 <span className="mono">gui/index.js</span>。写好之后 hub 每 2 秒看一次源目录，改动会作为「待批准」出现在这里。
+        放入 <span className="mono">~/.crossagents/extensions/&lt;名字&gt;/</span>（含 <span className="mono">extension.toml</span>）后将自动出现在这里。
       </p>
     </div>
   );

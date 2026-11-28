@@ -1,5 +1,5 @@
 // Renders a one-time `ca1-...` pairing code as a scannable QR code data URL (`img-src data:` is
-// allowed by CSP in index.html), so CrossAgents iOS can scan and pair with one tap.
+// allowed by CSP in index.html), so mobile clients can scan and pair with one tap.
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
@@ -48,7 +48,7 @@ export function PairingQr({ code, size = 168 }: { code: string; size?: number })
           生成二维码…
         </div>
       )}
-      <div className="pairing-qr-caption">iPhone 扫码一键配对</div>
+      <div className="pairing-qr-caption">手机扫码一键配对</div>
     </div>
   );
 }

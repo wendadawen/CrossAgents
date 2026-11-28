@@ -404,6 +404,23 @@ impl RemoteNodes {
             .collect())
     }
 
+    /// Updates the in-memory display name of an online remote node and emits a change event.
+    pub async fn rename(&self, device_id: &str, name: &str) -> bool {
+        let updated = {
+            let mut nodes = self.nodes.write().await;
+            if let Some(conn) = nodes.get_mut(device_id) {
+                conn.info.name = name.to_owned();
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.notify_changed(device_id).await;
+        }
+        updated
+    }
+
     /// Lists all known nodes: the hub's own `"local"` machine first, then connected remote nodes,
     /// then any non-revoked offline `DeviceKind::Node` devices from the store.
     pub async fn list(
@@ -412,8 +429,9 @@ impl RemoteNodes {
         plugins: &PluginRegistry,
         started_at: DateTime<Utc>,
         version: &str,
+        hub_name: &str,
     ) -> Vec<RemoteNodeInfo> {
-        let mut out = vec![local_node_info(plugins, started_at, version)];
+        let mut out = vec![local_node_info(plugins, started_at, version, hub_name)];
         let connected: HashMap<String, RemoteNodeInfo> = {
             let nodes = self.nodes.read().await;
             let slots = self.slots.read().await;
@@ -538,7 +556,7 @@ impl RemoteNodes {
                     let online: Vec<&str> =
                         nodes.values().map(|n| n.info.name.as_str()).collect();
                     let hint = if online.is_empty() {
-                        "no remote nodes are currently connected (start one with `crossagents node run`)".into()
+                        "no remote nodes are currently connected (join via GUI Connection page or `crossagents node join`)".into()
                     } else {
                         format!("online remote nodes: {}", online.join(", "))
                     };
@@ -673,16 +691,22 @@ fn local_node_info(
     plugins: &PluginRegistry,
     started_at: DateTime<Utc>,
     version: &str,
+    hub_name: &str,
 ) -> RemoteNodeInfo {
-    let hostname = std::env::var(if cfg!(windows) {
-        "COMPUTERNAME"
+    let trimmed = hub_name.trim();
+    let hostname = if !trimmed.is_empty() {
+        trimmed.to_owned()
     } else {
-        "HOSTNAME"
-    })
-    .ok()
-    .map(|v| v.trim().to_owned())
-    .filter(|v| !v.is_empty())
-    .unwrap_or_else(|| "local".into());
+        std::env::var(if cfg!(windows) {
+            "COMPUTERNAME"
+        } else {
+            "HOSTNAME"
+        })
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "local".into())
+    };
     let default_cwd = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();

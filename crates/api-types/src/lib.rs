@@ -58,6 +58,20 @@ pub struct SetDeviceLevelRequest {
     pub level: DeviceLevel,
 }
 
+/// `POST /v1/devices/{id}/name` (admin): rename a device or remote node.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RenameDeviceRequest {
+    pub name: String,
+}
+
+/// `POST /v1/hub/name` (admin): rename the hub machine (empty resets to OS hostname).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetHubNameRequest {
+    pub name: String,
+}
+
 /// `GET /v1/link`: the hub's built-in hole-punching entrance (docs/MULTI-NODE.md §14「内置打洞」).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

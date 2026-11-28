@@ -598,16 +598,21 @@ export const api = {
     request<void>("POST", `/v1/browser/requests/${enc(id)}/result`, result),
 
   quota: () => request<QuotaResponse>("GET", "/v1/quota"),
-  /** Online execution nodes (built-in local hub + connected remote `crossagents node run` daemons). */
+  /** Online execution nodes (built-in local hub + connected remote execution nodes). */
   listNodes: () => request<import("@bindings/ListNodesResponse").ListNodesResponse>("GET", "/v1/nodes"),
   /** Browse subdirectories on `"local"` (the hub machine) or an online remote node. */
   nodeDirs: (node: string, path = "") =>
     request<NodeDirsResponse>("GET", `/v1/nodes/${enc(node)}/dirs${path ? `?path=${enc(path)}` : ""}`),
+  /** Changes the hub machine's display name (empty resets to OS hostname); requires `admin`. */
+  setHubName: (name: string) => request<HubInfo>("POST", "/v1/hub/name", { name }),
   /** Every device the hub has issued, revoked ones included; no tokens or hashes (docs/API-AUTH.md §2.2). */
   listDevices: () => request<ListDevicesResponse>("GET", "/v1/devices"),
   /** Changes an active device's permission level (`read`, `write`, `admin`); requires `admin`. */
   setDeviceLevel: (id: string, level: DeviceLevel) =>
     request<Device>("POST", `/v1/devices/${enc(id)}/level`, { level }),
+  /** Renames an active device or remote node (`admin`). */
+  renameDevice: (id: string, name: string) =>
+    request<Device>("POST", `/v1/devices/${enc(id)}/name`, { name }),
   /** Revokes a device's credential; idempotent, answers the device as it now stands (`admin`). */
   revokeDevice: (id: string) => request<Device>("DELETE", `/v1/devices/${enc(id)}`),
   /** The built-in hole-punching entrance: on or off, its id and relay (docs/MULTI-NODE.md §14). */

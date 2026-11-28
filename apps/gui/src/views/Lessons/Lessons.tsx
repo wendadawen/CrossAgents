@@ -1,7 +1,7 @@
 import { writeClipboard } from "../../lib/clipboard";
 import { useState } from "react";
 import { api } from "../../api";
-import { ErrorBox, Icon, ago, time } from "../../components";
+import { ErrorBox, Icon, InfoTip, ago, time } from "../../components";
 import type { HubEvent } from "../../hub";
 import { useHubData } from "../../hub";
 import { projectForWorkspace } from "../../lib/expertise";
@@ -90,8 +90,7 @@ function LessonRow({ l, changed }: { l: Lesson; changed?: string[] }) {
           </dl>
           {changed && changed.length > 0 && (
             <p className="muted lesson-clue">
-              相关文件在这条记录最后一次核对之后有改动：它可能还成立，也可能已经过时。用之前先照现在的代码试一遍，再用 lesson_report
-              回报（或在这里改字、改状态）。
+              相关文件已变更，结论可能过期，建议验证后再使用或更新。
             </p>
           )}
           <h4>试用记录</h4>
@@ -191,8 +190,9 @@ export function LessonsView() {
       <div className="page">
         <div className="page-inner settings exp-page lessons-page">
           <div className="exp-owner">
-            <span className="muted">
-              {workspace ? `项目 ${project?.name ?? wsName(workspace)}` : ""} · 早先的 agent 在这里遇到过的问题和当时的处理。记录是参考，不是规则。
+            <span className="title-with-tip muted">
+              {workspace ? `项目 ${project?.name ?? wsName(workspace)}` : "排障记录"}
+              <InfoTip text="记录过往会话遇到的问题与处理方式，仅供参考。" />
             </span>
           </div>
           {!workspace ? (
@@ -232,7 +232,7 @@ export function LessonsView() {
                     </ul>
                   ) : (
                     <div className="empty">
-                      {query || status ? "没有匹配的记录。" : "还没有记录。run 结束时，lead 会把 agent 记下的问题整理成排障记录。"}
+                      {query || status ? "没有匹配的记录。" : "暂无排障记录。"}
                     </div>
                   ))}
               </section>

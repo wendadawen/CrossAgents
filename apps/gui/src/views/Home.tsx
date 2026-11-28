@@ -740,7 +740,7 @@ export function HomeView() {
               label: n.name,
               sub: n.online
                 ? `在线${installed.length ? ` · ${installed.join(" / ")}` : ` · ${n.os}`}`
-                : "离线（请在该机器运行 crossagents node run）",
+                : "离线",
               icon: <OsIcon os={normalizeNodeOs(n.os)} size={14} />,
               on: activeNodeId === n.id,
               disabled: !n.online,
@@ -951,7 +951,7 @@ export function HomeView() {
     !agents.data || !plugins.data
       ? undefined
       : isRemoteNode && !activeRemote.online
-        ? `节点「${activeRemote.name}」当前离线，请在该机器上运行 crossagents node run`
+        ? `节点「${activeRemote.name}」已离线，请在目标机器重新连接中心`
         : sessionUse && !sessionUse.selectable && sessionUse.reason
           ? t(sessionUse.reason.key, sessionUse.reason.vars)
           : !chosenSession && !chosenImport && !offered.length

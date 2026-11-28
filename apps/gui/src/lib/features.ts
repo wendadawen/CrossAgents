@@ -111,7 +111,8 @@ export function featureOf(path: string): Feature | undefined {
 export function operationOf(method: string, path: string): RefusalKey | undefined {
   const p = path.split("?")[0];
   if (method === "DELETE" && /^\/v1\/devices\/[^/]+$/.test(p)) return "devices.revoke";
-  if (method === "POST" && /^\/v1\/devices\/[^/]+\/level$/.test(p)) return "devices.revoke";
+  if (method === "POST" && /^\/v1\/devices\/[^/]+\/(level|name)$/.test(p)) return "devices.revoke";
+  if (method === "POST" && p === "/v1/hub/name") return "devices.revoke";
   if (method === "POST" && /^\/v1\/agents\/[^/]+\/settings$/.test(p)) return "agent.settings";
   if (method === "POST" && p === "/v1/repos/init") return "repos.init";
   return featureOf(p);

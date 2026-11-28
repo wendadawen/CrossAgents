@@ -41,6 +41,9 @@ test("a 403 inside a page is kept by the operation, not by the whole entry", () 
   // 设备: reading the list is read; revoking is admin (#retier's access.rs).
   assert.equal(operationOf("GET", "/v1/devices"), "devices");
   assert.equal(operationOf("DELETE", "/v1/devices/0193-abc"), "devices.revoke");
+  assert.equal(operationOf("POST", "/v1/devices/0193-abc/level"), "devices.revoke");
+  assert.equal(operationOf("POST", "/v1/devices/0193-abc/name"), "devices.revoke");
+  assert.equal(operationOf("POST", "/v1/hub/name"), "devices.revoke");
   // Agent settings and repos/init became admin, so their 403s grey only these controls.
   assert.equal(operationOf("POST", "/v1/agents/Rex/settings"), "agent.settings");
   assert.equal(operationOf("POST", "/v1/repos/init"), "repos.init");

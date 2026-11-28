@@ -129,7 +129,7 @@ function EntryRow({ e, hints }: { e: ExpertiseEntry; hints: StaleHint[] }) {
 
 function Profile({ entries, hints }: { entries: ExpertiseEntry[]; hints: StaleHint[] }) {
   const groups = groupProfile(entries);
-  if (!groups.length) return <div className="empty">还没有条目。交活、返工和评审会生成候选，接受后出现在这里。</div>;
+  if (!groups.length) return <div className="empty">暂无专长条目。</div>;
   return (
     <div className="exp-groups">
       {groups.map((g) => (

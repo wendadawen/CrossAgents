@@ -337,6 +337,11 @@ pub trait Store: Send + Sync {
         let _ = (id, level);
         Err(CoreError::Unsupported("devices".into()))
     }
+    /// Renames an active (non-revoked) device.
+    async fn rename_device(&self, id: &str, name: &str) -> Result<crate::Device, CoreError> {
+        let _ = (id, name);
+        Err(CoreError::Unsupported("devices".into()))
+    }
 
     async fn insert_account(&self, account: &Account) -> Result<(), CoreError>;
     async fn update_account(&self, account: &Account) -> Result<(), CoreError> {

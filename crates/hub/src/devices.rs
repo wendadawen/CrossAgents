@@ -137,6 +137,22 @@ impl Devices {
         }
         Ok(device)
     }
+    pub async fn rename(
+        &self,
+        store: &dyn Store,
+        id: &str,
+        name: &str,
+    ) -> Result<Device, CoreError> {
+        let mut cache = self.cache.lock().await;
+        let device = store.rename_device(id, name).await?;
+        cache.generation += 1;
+        for entry in cache.entries.values_mut() {
+            if entry.device.id == id {
+                entry.device.name = device.name.clone();
+            }
+        }
+        Ok(device)
+    }
     pub async fn revoke(&self, store: &dyn Store, id: &str) -> Result<(Device, bool), CoreError> {
         let mut cache = self.cache.lock().await;
         let device = store.revoke_device(id).await?;

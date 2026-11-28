@@ -14,7 +14,7 @@ import type { DevHub } from "./bridge";
 import { buildTag, compareBuilds } from "./lib/build";
 import { useUpdateState } from "./lib/updates";
 import { Avatar, BrandMark, Icon, ModelMark, VendorMark, ago, displayName, isAgent, relationText, sessionHref, sessionLabel } from "./components";
-import { useConnectionStatus, onHubEvent, useHubData } from "./hub";
+import { useConnectionStatus, onHubEvent, useHubData, useHubInfo } from "./hub";
 import { ChatAvatar } from "./ChatAvatar";
 import { useChatProfile } from "./lib/chatProfile";
 import { vendorLabel } from "./lib/models";
@@ -1682,10 +1682,7 @@ function SidebarFooter({ route }: { route: string[] }) {
   const profile = useChatProfile();
   const status = useConnectionStatus();
   const conn = useConnectionState();
-  const [info, setInfo] = useState<HubInfo>();
-  useEffect(() => {
-    if (status === "connected") api.info().then(setInfo, () => {});
-  }, [status, conn?.mode]);
+  const info = useHubInfo([conn?.mode]).data;
 
   const statusTone = status === "connected" ? "ok" : status === "connecting" ? "warn" : "danger";
   const statusText =
@@ -1948,10 +1945,7 @@ function Machine({
   const isCentre = machine.key === CENTRE_MACHINE;
   const state = useConnectionState();
   const status = useConnectionStatus();
-  const [info, setInfo] = useState<HubInfo>();
-  useEffect(() => {
-    if (isCentre && status === "connected") api.info().then(setInfo, () => {});
-  }, [isCentre, status, state?.mode]);
+  const info = useHubInfo([state?.mode], () => isCentre).data;
   const collapsed = useCollapsed();
   const foldKey = machineFoldKey(machine.key);
   const closed = groupClosed(collapsed, foldKey, searching);

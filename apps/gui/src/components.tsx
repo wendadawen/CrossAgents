@@ -153,26 +153,66 @@ export function ErrorBox({ error }: { error?: string }) {
   return error ? <div className="error">{error}</div> : null;
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="field">
-      <span>{label}</span>
+    <label
+      className="field"
+      onClick={(e) => {
+        if (e.target instanceof HTMLElement && e.target.closest(".info-tip")) {
+          e.preventDefault();
+        }
+      }}
+    >
+      <span className="field-label">
+        {label}
+        {hint && <InfoTip text={hint} />}
+      </span>
       {children}
     </label>
   );
 }
 
-/** Setting row label whose explanatory hint appears on hover/focus instead of occupying permanent vertical space. */
-export function SettingLabel({ label, hint }: { label: string; hint: string }) {
+/** Compact inline info icon whose concise hint appears on hover, focus, or tap. */
+export function InfoTip({ text, focusable = true }: { text: string; focusable?: boolean }) {
   return (
-    <div className="setting-label setting-label-tip" tabIndex={0}>
-      <span>{label}</span>
+    <span
+      className="info-tip"
+      tabIndex={focusable ? 0 : undefined}
+      aria-label={text}
+      onClick={
+        focusable
+          ? (e) => {
+              e.stopPropagation();
+            }
+          : undefined
+      }
+    >
       <span className="setting-label-tip-icon" aria-hidden="true">
         <Icon name="info" size={13} />
       </span>
       <span className="setting-label-tip-bubble" role="tooltip">
-        {hint}
+        {text}
       </span>
+    </span>
+  );
+}
+
+/** Setting row label whose explanatory hint appears on hover/focus instead of occupying permanent vertical space. */
+export function SettingLabel({ label, hint, children }: { label: string; hint?: string; children?: ReactNode }) {
+  return (
+    <div className={hint ? "setting-label setting-label-tip" : "setting-label"} tabIndex={hint ? 0 : undefined}>
+      <span>{label}</span>
+      {hint && (
+        <>
+          <span className="setting-label-tip-icon" aria-hidden="true">
+            <Icon name="info" size={13} />
+          </span>
+          <span className="setting-label-tip-bubble" role="tooltip">
+            {hint}
+          </span>
+        </>
+      )}
+      {children}
     </div>
   );
 }

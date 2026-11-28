@@ -56,7 +56,7 @@ use crate::accounts::Accounts;
 use crate::collab::AgentTokens;
 use crate::runtime::{Delivery, Runtime, SteerFailure};
 use futures::Stream;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
@@ -131,9 +131,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/devices", get(list_devices).post(create_device))
         .route("/v1/devices/{id}", delete(revoke_device))
         .route("/v1/devices/{id}/level", post(set_device_level))
+        .route("/v1/devices/{id}/name", post(rename_device))
         .route("/v1/link", get(link_status).post(set_link))
         .route("/v1/link/invites", post(create_link_invite))
         .route("/v1/info", get(info))
+        .route("/v1/hub/name", post(set_hub_name))
         .route("/v1/agents", get(list_agents).post(create_agent))
         .route("/v1/session-candidates", get(session_candidates))
         .route(
@@ -641,8 +643,24 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn info(State(state): State<Arc<AppState>>) -> Json<HubInfo> {
-    Json(HubInfo {
+#[derive(Default, Serialize, Deserialize)]
+struct MachineConfig {
+    #[serde(default)]
+    name: String,
+}
+
+/// The hub's configured display name from `<home>/machine.json`, falling back to OS hostname.
+pub(crate) fn effective_hub_name(home: &std::path::Path) -> String {
+    let custom = std::fs::read(home.join("machine.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<MachineConfig>(&bytes).ok())
+        .map(|cfg| cfg.name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    custom.unwrap_or_else(hostname)
+}
+
+fn build_hub_info(state: &AppState) -> HubInfo {
+    HubInfo {
         version: VERSION.into(),
         commit: option_env!("CROSSAGENTS_COMMIT").map(str::to_owned),
         debug: cfg!(debug_assertions),
@@ -653,9 +671,59 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<HubInfo> {
         features: FEATURES.iter().map(|f| (*f).to_owned()).collect(),
         machine: Some(crossagents_api_types::HubMachine {
             os: crossagents_core::DeviceOs::current(),
-            hostname: hostname(),
+            hostname: effective_hub_name(&state.home),
         }),
-    })
+    }
+}
+
+async fn info(State(state): State<Arc<AppState>>) -> Json<HubInfo> {
+    Json(build_hub_info(&state))
+}
+
+async fn set_hub_name(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<crossagents_api_types::SetHubNameRequest>,
+) -> ApiResult<Json<HubInfo>> {
+    let trimmed = req.name.trim();
+    if trimmed.chars().any(char::is_control) {
+        return Err(AppError::bad_request("中心名称不能包含控制字符"));
+    }
+    let name: String = trimmed.chars().take(64).collect();
+    let path = state.home.join("machine.json");
+    if name.is_empty() {
+        if let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                err.to_string(),
+            ));
+        }
+    } else {
+        let bytes = serde_json::to_vec_pretty(&MachineConfig { name }).map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                e.to_string(),
+            )
+        })?;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, bytes).map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                e.to_string(),
+            )
+        })?;
+    }
+    let _ = state
+        .bus
+        .publish(EventKind::NodeChanged { id: "local".into() })
+        .await;
+    Ok(Json(build_hub_info(&state)))
 }
 
 /// This machine's host name, or an empty string when it cannot be read.
@@ -903,7 +971,7 @@ async fn create_agent(
                 .await
                 .ok_or_else(|| {
                     AppError::bad_request(format!(
-                        "远程节点 {node_key:?} 当前不在线或不存在；请先在该机器上运行 `crossagents node run`"
+                        "远程节点 {node_key:?} 当前不在线，请先在目标机器连接中心（桌面端打开连接，或命令行运行 `crossagents node join`）"
                     ))
                 })?,
         ),
@@ -4578,7 +4646,7 @@ async fn create_link_invite(
         .unwrap_or(crossagents_core::DeviceLevel::Write);
     let invite = state
         .link
-        .invite(hostname(), level)
+        .invite(effective_hub_name(&state.home), level)
         .await
         .map_err(|err| {
             AppError::new(
@@ -4622,6 +4690,47 @@ async fn set_device_level(
     {
         tracing::error!(device = %device.name, %error, "failed to publish device updated event");
     }
+    Ok(Json(device))
+}
+async fn rename_device(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<crossagents_api_types::RenameDeviceRequest>,
+) -> ApiResult<Json<crossagents_core::Device>> {
+    let trimmed = req.name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::bad_request("设备名称不能为空"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(AppError::bad_request("设备名称不能包含控制字符"));
+    }
+    let name: String = trimmed.chars().take(64).collect();
+    let device = state
+        .devices
+        .rename(state.store().as_ref(), &id, &name)
+        .await?;
+    let _ = state.remote_nodes.rename(&id, &device.name).await;
+    tracing::info!(
+        device = %device.name,
+        id = %device.id,
+        kind = ?device.kind,
+        "device renamed"
+    );
+    if let Err(error) = state
+        .bus
+        .publish(EventKind::DeviceUpdated {
+            device: device.clone(),
+        })
+        .await
+    {
+        tracing::error!(device = %device.name, %error, "failed to publish device renamed event");
+    }
+    let _ = state
+        .bus
+        .publish(EventKind::NodeChanged {
+            id: device.id.clone(),
+        })
+        .await;
     Ok(Json(device))
 }
 async fn revoke_device(

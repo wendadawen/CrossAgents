@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck } from "lucide-react";
-import { BrandMark } from "../components";
+import { BrandMark, InfoTip } from "../components";
 import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
 import { decodeInviteLocal, detectClientOs, redeemInviteWasm, runRelayDiagnostics } from "./transport";
@@ -103,7 +103,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
             <BrandMark size={20} />
             <h1>CrossAgents</h1>
           </div>
-          <p className="pairing-hero-sub">端到端加密远程控制你的多机 Agent 团队 · 零 VPN</p>
+          <p className="pairing-hero-sub">远程控制你的多机 Agent 团队</p>
         </div>
 
         {needsHomeScreen && (
@@ -111,7 +111,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
             <Share size={17} style={{ color: "var(--accent-text)", flex: "none", marginTop: 2 }} />
             <div>
               <strong>建议先「添加到主屏幕」再配对</strong>
-              <div>点 Safari 底部「分享」→「添加到主屏幕」，从主屏图标打开可获全屏体验并开启免费 iOS 锁屏推送。</div>
+              <div>点 Safari 底部「分享」→「添加到主屏幕」，即可全屏使用并开启锁屏推送。</div>
             </div>
           </div>
         )}
@@ -128,13 +128,16 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
         {mode === "iroh" ? (
           <>
             <div className="setting-card pairing-card">
+              <div className="pairing-card-head">
+                <span className="title-with-tip">
+                  扫码配对
+                  <InfoTip text="在中心打开「设置 → 连接 → 共享本机」生成配对二维码；无界面主机运行 crossagents link invite。" />
+                </span>
+              </div>
               <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => setScanning(true)}>
                 <QrCode size={18} />
-                扫描电脑端配对二维码
+                扫描配对二维码
               </button>
-              <div className="setting-hint" style={{ textAlign: "center" }}>
-                中心电脑打开 CrossAgents → 设置 →「连接」→「共享本机」→「生成配对码」（无界面主机运行 <code>crossagents link invite</code>）
-              </div>
             </div>
 
             <div className="setting-card pairing-card">
@@ -242,8 +245,11 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
           </>
         ) : (
           <div className="setting-card pairing-card">
-            <div className="setting-hint">
-              如果你配置了反代 HTTPS 域名或直连地址，可以在此填写地址与设备 Token。
+            <div className="pairing-card-head">
+              <span className="title-with-tip">
+                直连配置
+                <InfoTip text="适用于已配置反代 HTTPS 域名或直连端口的场景。" />
+              </span>
             </div>
             <label className="field">
               <span>中心 HTTPS 地址</span>

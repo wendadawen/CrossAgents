@@ -3,15 +3,14 @@
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import type { HubInfo } from "@bindings/HubInfo";
+import { useRef, useState, type ChangeEvent } from "react";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../api";
 import { navigate } from "../App";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
-import { ErrorBox, FamilyMark, Icon, SettingLabel, VendorMark, type IconName } from "../components";
-import { useConnectionStatus, usePlugins } from "../hub";
+import { ErrorBox, FamilyMark, Icon, InfoTip, SettingLabel, VendorMark, type IconName } from "../components";
+import { useConnectionStatus, useHubInfo, usePlugins } from "../hub";
 import { useFeatureSupport } from "../lib/features";
 import { buildTag } from "../lib/build";
 import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatProfile";
@@ -25,12 +24,27 @@ import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
 
-const PAGES: { key: string; label: string; icon: IconName }[] = [
+const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
-  { key: "models", label: "模型", icon: "brain" },
+  {
+    key: "models",
+    label: "模型",
+    icon: "brain",
+    hint: "开启的模型会出现在会话与团队选择列表中，登录账号后自动同步。",
+  },
   { key: "agents", label: "智能体", icon: "team" },
-  { key: "connection", label: "连接", icon: "connection" },
-  { key: "devices", label: "设备", icon: "device" },
+  {
+    key: "connection",
+    label: "连接",
+    icon: "connection",
+    hint: "管理本机连接方式，或生成配对码供其他设备接入。",
+  },
+  {
+    key: "devices",
+    label: "设备",
+    icon: "device",
+    hint: "管理中心与已配对设备，可改名、调整权限或吊销。",
+  },
   { key: "about", label: "关于", icon: "info" },
 ];
 
@@ -70,7 +84,10 @@ export function SettingsView({ page }: { page?: string }) {
             })}
           </nav>
           <div className="settings">
-            <h1 className="settings-title">{current.label}</h1>
+            <h1 className="settings-title title-with-tip">
+              {current.label}
+              {current.hint && <InfoTip text={current.hint} />}
+            </h1>
             {current.key === "models" ? <ModelsPage /> : current.key === "agents" ? <AgentsPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
           </div>
         </div>
@@ -87,7 +104,7 @@ function AppearancePage() {
       <ChatProfileSettings />
       <div className="setting-card">
         <div className="setting-line">
-          <SettingLabel label="主题" hint="跟随系统时，系统切到深色这里也跟着切。" />
+          <SettingLabel label="主题" hint="跟随系统时自动切换深浅色。" />
           <div className="segmented" role="radiogroup" aria-label="主题">
             {MODES.map((m) => (
               <button key={m.key} role="radio" aria-checked={theme.mode === m.key} className={theme.mode === m.key ? "active" : ""} onClick={() => setTheme({ mode: m.key })}>
@@ -99,7 +116,7 @@ function AppearancePage() {
         <div className="setting-line">
           <SettingLabel
             label="浅色底色"
-            hint={dark ? (theme.paper === "ink" ? "现在是深色；墨色的主操作在深色下也生效。" : "现在是深色；切回浅色时用这一套。") : "页面的底色，卡片和输入区浮在上面。"}
+            hint={dark ? (theme.paper === "ink" ? "深色模式下墨色主按钮依然生效。" : "切回浅色时生效。") : "页面背景色调。"}
           />
           <div className="papers" role="radiogroup" aria-label="浅色底色">
             {PAPERS.map((p) => (
@@ -115,7 +132,7 @@ function AppearancePage() {
         <div className="setting-line">
           <SettingLabel
             label="字体风格"
-            hint="「柔和」优先苹方 / MiSans / 思源黑体并开启平滑抗锯齿；「衬线 · Claude」正文用 Source Serif + 思源宋体；代码保持等宽。"
+            hint="柔和：无衬线字体；衬线：阅读体；代码始终等宽。"
           />
           <div className="segmented" role="radiogroup" aria-label="对话字体">
             {FONTS.map((f) => (
@@ -165,7 +182,7 @@ function PreferencesTransfer() {
   return (
     <div className="setting-card">
       <div className="setting-line">
-        <SettingLabel label="迁移个性化设置" hint="在旧客户端导出，再到新客户端导入。导入会覆盖本机的主题、聊天资料和布局。" />
+        <SettingLabel label="迁移个性化设置" hint="导出或导入本机主题、资料和布局。" />
         <div className="row">
           <button type="button" onClick={download}>导出设置</button>
           <button type="button" onClick={() => picker.current?.click()}>导入设置</button>
@@ -211,7 +228,7 @@ function ChatProfileSettings() {
       <div className="setting-line">
         <div className="chat-profile-identity">
           <ChatAvatar image={profile.avatar} size={44} />
-          <SettingLabel label="我的聊天资料" hint="昵称和头像会自动同步到已连接的中心和其他设备。" />
+          <SettingLabel label="我的聊天资料" hint="自动同步到中心与其他设备。" />
         </div>
         <div className="row chat-profile-actions">
           <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "正在读取…" : "选择头像"}</button>
@@ -238,19 +255,13 @@ function ChatProfileSettings() {
 /** What this window and the hub were built from, and the GUI's own update. */
 function AboutPage() {
   const status = useConnectionStatus();
-  const [hub, setHub] = useState<HubInfo>();
-  useEffect(() => {
-    if (status === "connected") api.info().then(setHub, () => {});
-  }, [status]);
+  const hub = useHubInfo().data;
   const page = __BUILD__;
   return (
     <section className="settings-section">
       <div className="setting-card">
         <div className="setting-line">
-          <div>
-            <div className="setting-label">界面</div>
-            <div className="setting-hint">这个窗口</div>
-          </div>
+          <SettingLabel label="界面" hint="当前客户端版本" />
           <span className="mono">
             {buildTag(page)}
             {page.dev && <span className="chip small">dev</span>}
@@ -288,10 +299,10 @@ function UpdateCard() {
       text = state.reason;
       break;
     case undefined:
-      text = "开发版和浏览器里打开的页面不会自动更新。";
+      text = "开发版与网页版不支持自动更新。";
       break;
     case "idle":
-      text = "还没有检查过。";
+      text = "尚未检查。";
       action = check;
       break;
     case "checking":
@@ -305,7 +316,7 @@ function UpdateCard() {
       text = `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
       break;
     case "ready":
-      text = `${state.version} 已下载，退出时自动安装。也可以现在重启安装：后台的 hub 和 agent 不会中断，重新打开后自动换成新版本。`;
+      text = `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
       action = { label: "重启并安装", run: () => bridge?.install() };
       break;
     case "error":
@@ -317,9 +328,11 @@ function UpdateCard() {
     <div className="setting-card">
       <div className="setting-line">
         <div>
-          <div className="setting-label">更新</div>
+          <SettingLabel
+            label="更新"
+            hint={state && state.state !== "manual" ? "每 4 小时自动检查，也可在托盘菜单手动检查。" : undefined}
+          />
           <div className="setting-hint">{text}</div>
-          {state && state.state !== "manual" && <div className="setting-hint">每 4 小时自动检查一次；托盘菜单里也可以检查。</div>}
         </div>
         {action && (
           <button className={state?.state === "ready" ? "primary small" : "ghost small"} onClick={action.run}>
@@ -338,7 +351,6 @@ function ModelsPage() {
   const list = (plugins.data ?? []).filter((p) => p.all_models.length > 0);
   return (
     <>
-      <p className="settings-lead">新建 Chat、Work 和切换模型时，只列这里打开的模型；agent 找帮手、主导 agent 招人也只在这里面选。列表来自各账号登录后报告的模型，新登录的账号会自动补进来。</p>
       <label className="settings-search">
         <Icon name="search" size={14} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
@@ -347,7 +359,7 @@ function ModelsPage() {
       {list.map((p) => (
         <VendorModels key={p.name} plugin={p} query={query.trim().toLowerCase()} onSaved={plugins.reload} />
       ))}
-      {plugins.data && !list.length && <div className="muted">还没有可用的模型：先在「订阅与额度」里登录一个账号。</div>}
+      {plugins.data && !list.length && <div className="muted">暂无可用模型，请先在「订阅与额度」登录账号。</div>}
     </>
   );
 }
@@ -414,7 +426,12 @@ function VendorModels({ plugin, query, onSaved }: { plugin: PluginInfo; query: s
     <section className="settings-section">
       <div className="settings-head">
         <VendorMark plugin={p.name} size={16} />
-        <h2>{vendorLabel(p.name)}</h2>
+        <h2 className="title-with-tip">
+          {vendorLabel(p.name)}
+          {p.models_pinned && (
+            <InfoTip text={`列表已在 config.toml 的 [plugins.${p.name}] models 中固定，仅可在其中勾选。`} />
+          )}
+        </h2>
         <span className="chip">{cursor ? `${onRows.length} / ${rows.length}` : `${on.size} / ${all.length}`}</span>
         <span className="spacer" />
         {query ? (
@@ -445,7 +462,6 @@ function VendorModels({ plugin, query, onSaved }: { plugin: PluginInfo; query: s
           </>
         )}
       </div>
-      {p.models_pinned && <div className="setting-hint">这个服务的模型列表写在 config.toml 的 [plugins.{p.name}] models 里，这里只能在其中挑选。</div>}
       <ErrorBox error={error} />
       {grouped ? (
         <div className="setting-card model-families">

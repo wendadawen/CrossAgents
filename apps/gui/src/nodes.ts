@@ -29,7 +29,11 @@ export function useNodes() {
   return useHubData(
     () => api.listNodes().then((r) => r.nodes),
     [],
-    (e) => e.type === "node.changed" || e.type === "device.created" || e.type === "device.revoked",
+    (e) =>
+      e.type === "node.changed" ||
+      e.type === "device.created" ||
+      e.type === "device.updated" ||
+      e.type === "device.revoked",
   );
 }
 

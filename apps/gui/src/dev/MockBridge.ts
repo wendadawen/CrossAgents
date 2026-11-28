@@ -247,6 +247,7 @@ const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().e
 
 export class MockBridge implements CrossAgentsBridge {
   private seq = 1000;
+  private hubName?: string;
   private appliedRuns = new Set<string>();
   private avatars = new Map<string, string>();
   private events = new Set<(data: string) => void>();
@@ -824,9 +825,10 @@ export class MockBridge implements CrossAgentsBridge {
         // is then what the GUI infers its entries from.
         const features = s.features === null ? undefined : (s.features ?? FEATURES);
         const localNode = s.nodes?.find((n) => n.local);
+        const hostname = this.hubName ?? localNode?.hostname ?? HUB_MACHINE.hostname;
         const machine = localNode
-          ? { os: localNode.os === "windows" || localNode.os === "macos" || localNode.os === "linux" ? localNode.os : HUB_MACHINE.os, hostname: localNode.hostname || HUB_MACHINE.hostname }
-          : HUB_MACHINE;
+          ? { os: localNode.os === "windows" || localNode.os === "macos" || localNode.os === "linux" ? localNode.os : HUB_MACHINE.os, hostname }
+          : { os: HUB_MACHINE.os, hostname };
         return json(200, { version: s.version ?? __BUILD__.version, commit, machine, debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(), ...(features ? { features } : {}) });
       }
       if (p === "/v1/agents") {
@@ -1096,13 +1098,13 @@ export class MockBridge implements CrossAgentsBridge {
           ],
         });
       if (p === "/v1/nodes") {
-        const nodes: RemoteNodeInfo[] = s.nodes ?? [
+        const nodes: RemoteNodeInfo[] = (s.nodes ?? [
           {
             id: "local",
             name: "local",
             os: HUB_MACHINE.os,
             arch: "x86_64",
-            hostname: HUB_MACHINE.hostname,
+            hostname: this.hubName ?? HUB_MACHINE.hostname,
             shell: "powershell",
             default_cwd: "C:/work/crossagents",
             version: s.version ?? __BUILD__.version,
@@ -1119,7 +1121,7 @@ export class MockBridge implements CrossAgentsBridge {
               efforts_by_model: pl.efforts_by_model,
             })),
           },
-        ];
+        ]).map((n) => (n.local && this.hubName ? { ...n, hostname: this.hubName } : n));
         return json(200, { nodes });
       }
       if (p === "/v1/plugins") {
@@ -1163,6 +1165,46 @@ export class MockBridge implements CrossAgentsBridge {
     }
 
     if (method === "POST") {
+      if (p === "/v1/hub/name") {
+        const name = ((body as { name?: string } | null)?.name ?? "").trim().slice(0, 64);
+        this.hubName = name || undefined;
+        const localNode = s.nodes?.find((n) => n.local);
+        if (localNode) localNode.hostname = name || HUB_MACHINE.hostname;
+        const hostname = name || HUB_MACHINE.hostname;
+        this.emit({ type: "node.changed", data: { id: "local" } });
+        return json(200, {
+          version: s.version ?? __BUILD__.version,
+          commit: __BUILD__.commit,
+          machine: { os: HUB_MACHINE.os, hostname },
+          debug: false,
+          api: s.api ?? API_VERSION,
+          pid: 0,
+          home: "（mock 模式，无 hub）",
+          started_at: new Date().toISOString(),
+          features: s.features === null ? undefined : (s.features ?? FEATURES),
+        });
+      }
+      if ((m = p.match(/^\/v1\/devices\/([^/]+)\/name$/))) {
+        const id = decodeURIComponent(m[1]);
+        const name = ((body as { name?: string } | null)?.name ?? "").trim().slice(0, 64);
+        if (!name) return json(400, { error: { code: "bad_request", message: "设备名称不能为空" } });
+        const dev = (s.devices ?? []).find((d) => d.id === id);
+        if (!dev) return notFound("device");
+        dev.name = name;
+        const node = s.nodes?.find((n) => !n.local && n.id === id);
+        if (node) node.name = name;
+        this.emit({ type: "device.updated", data: { device: { ...dev } } });
+        this.emit({ type: "node.changed", data: { id } });
+        return json(200, dev);
+      }
+      if ((m = p.match(/^\/v1\/devices\/([^/]+)\/level$/))) {
+        const id = decodeURIComponent(m[1]);
+        const dev = (s.devices ?? []).find((d) => d.id === id);
+        if (!dev) return notFound("device");
+        dev.level = (body as { level: Device["level"] }).level;
+        this.emit({ type: "device.updated", data: { device: { ...dev } } });
+        return json(200, dev);
+      }
       if (p === "/v1/link") {
         const req = (body ?? {}) as { enabled?: boolean; relay?: string };
         const link = (s.link ??= {});

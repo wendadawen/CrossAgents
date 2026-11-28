@@ -9,6 +9,7 @@ import {
   CopyCommand,
   ErrorBox,
   Field,
+  InfoTip,
   Prose,
   StatusChip,
   Vendor,
@@ -103,9 +104,13 @@ export function AgentsPage() {
       </section>
       {agents.data && (
         <details className="settings-sessions">
-          <summary>托管会话 <span className="chip">{managed.length}</span></summary>
+          <summary>
+            <span className="title-with-tip">
+              托管会话 <span className="chip">{managed.length}</span>
+              <InfoTip focusable={false} text="点击会话名查看记录；给已停止的会话发消息可尝试恢复上下文。" />
+            </span>
+          </summary>
           <div className="settings-session-content">
-            <p className="setting-hint">点击会话名查看记录。给已停止的会话发送新消息时，系统会尝试恢复上下文。</p>
             {managed.length > 0 && (
               <input
                 type="search"
@@ -519,7 +524,7 @@ function InstallConfirm({ job, onCancel, onRun }: { job: Job; onCancel: () => vo
     <div className="dialog-backdrop" onMouseDown={onCancel}>
       <div className="dialog" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{job.action === "install" ? `安装 ${label}` : `升级 ${label}`}</h2>
-        <p className="setting-hint">会在这台电脑上执行下面的命令。命令只来自它的描述文件。</p>
+        <p className="setting-hint">将执行以下来自描述文件的命令：</p>
         <pre className="cli-out">{job.argv.join(" ")}</pre>
         <p className="setting-hint">描述来自：{describedBy(job.described_by)}</p>
         <div className="row" style={{ justifyContent: "flex-end" }}>
@@ -753,12 +758,12 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         </div>
       </div>
 
-      <Field label="给模型的开场说明（专长与工作方式）">
-        <textarea rows={4} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="不填也行；主导它的 agent 招人时会自己写。" />
+      <Field label="开场说明" hint="专长与工作方式，不填也可。">
+        <textarea rows={4} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="可选" />
       </Field>
 
       <ModelField value={modelValue} models={reasoningModels(agent.plugin, models, modelValue)} plugin={agent.plugin} onChange={setModel} />
-      <Field label="网络出口（IP / 代理；保存后空闲会话会重启以生效）">
+      <Field label="网络出口" hint="修改代理后，空闲会话将重启生效。">
         <EgressPicker
           value={proxy}
           onChange={setProxy}
@@ -768,7 +773,10 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         />
       </Field>
       {claudeLike && (
-        <Field label={`${agent.plugin === "codebuddy" ? SOURCES_LABEL.codebuddy : SOURCES_LABEL.claude}；保存后空闲的会话会重启并续上原对话，忙时等这轮结束后下次启动`}>
+        <Field
+          label={agent.plugin === "codebuddy" ? "读取 CodeBuddy 设置" : "读取 Claude 设置"}
+          hint={`${agent.plugin === "codebuddy" ? SOURCES_LABEL.codebuddy : SOURCES_LABEL.claude}；保存后空闲会话重启生效。`}
+        >
           <select value={sources ?? "default"} disabled={!!settingsDenied} title={settingsDenied} onChange={(e) => setSources(e.target.value === "default" ? null : e.target.value)}>
             {(agent.plugin === "codebuddy" ? CODEBUDDY_SOURCES : SETTING_SOURCES).map((s) => (
               <option key={s.value} value={s.value}>
@@ -779,9 +787,10 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         </Field>
       )}
       {claudeLike && (
-        <label className="field-check" title={settingsDenied ?? "hooks 是设置文件里让 CLI 自己跑的命令，不经过 hub 的审批"} style={settingsDenied ? { opacity: 0.55 } : undefined}>
+        <label className="field-check" title={settingsDenied} style={settingsDenied ? { opacity: 0.55 } : undefined}>
           <input type="checkbox" checked={hooks} disabled={!!settingsDenied} onChange={(e) => setHooks(e.target.checked)} />
-          允许 hooks（默认关闭）：打开后设置文件里的 hooks 会在它的会话里运行；关闭时随 --settings 一起关掉，其余设置照读
+          <span>允许 hooks（默认关闭）</span>
+          <InfoTip text="允许运行设置文件中的自定义命令（不经中心审批）。" />
         </label>
       )}
       {/* The agent's own answer for dangerous actions, over the run's approvals (perm-hub). */}
@@ -847,8 +856,8 @@ const CODEBUDDY_SOURCES = [
 ];
 
 const SOURCES_LABEL = {
-  claude: "读取 Claude 设置（CLAUDE.md、.claude/ 规则、hooks、权限）",
-  codebuddy: "读取 CodeBuddy 设置（hooks、权限等；它不读 CLAUDE.md，项目规则总由 CrossAgents 注入）",
+  claude: "读取 CLAUDE.md、.claude/ 规则、hooks 与权限",
+  codebuddy: "读取 hooks、权限等设置（项目规则总由中心注入）",
 };
 
 function settingSourcesOf(agent: Agent): string | null {

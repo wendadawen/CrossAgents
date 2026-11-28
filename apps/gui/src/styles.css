@@ -896,7 +896,7 @@ a.who-chip:hover { text-decoration: none; background: var(--selected); }
 .menu-star.on { color: #e5a93b; }
 .menu-footer {
   flex-shrink: 0; margin-top: 4px; padding: 8px 8px 4px; border-top: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
 }
 .menu-footer-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .effort-pills { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -1479,12 +1479,25 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
   .model-grid .setting-line:nth-child(odd) { border-right: 0; }
   .model-grid .setting-line:nth-child(2) { border-top: 1px solid var(--border); }
 }
-.setting-label { font-weight: 500; }
+.setting-label { font-weight: 500; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .setting-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .setting-label-tip { position: relative; display: inline-flex; align-items: center; gap: 5px; cursor: default; outline: none; }
-.setting-label-tip-icon { display: inline-flex; color: var(--muted); opacity: 0.5; flex-shrink: 0; transition: opacity 0.12s ease; }
+.title-with-tip { position: relative; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.field-label { position: relative; display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.info-tip { position: relative; display: inline-flex; align-items: center; cursor: default; outline: none; }
+.title-with-tip > .info-tip,
+.field-label > .info-tip,
+.guide-step-title > .info-tip,
+.guide-goal-title > .info-tip { position: static; }
+.guide-step-title,
+.guide-goal-title { position: relative; }
+.setting-label-tip-icon { display: inline-flex; align-items: center; color: var(--muted); opacity: 0.55; flex-shrink: 0; transition: opacity 0.12s ease; }
 .setting-label-tip:hover .setting-label-tip-icon,
-.setting-label-tip:focus-visible .setting-label-tip-icon { opacity: 0.9; }
+.setting-label-tip:focus-visible .setting-label-tip-icon,
+.setting-label-tip:focus-within .setting-label-tip-icon,
+.info-tip:hover .setting-label-tip-icon,
+.info-tip:focus-visible .setting-label-tip-icon,
+.info-tip:focus-within .setting-label-tip-icon { opacity: 0.95; }
 .setting-label-tip-bubble {
   position: absolute;
   left: 0;
@@ -1498,8 +1511,10 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
   color: var(--surface);
   font-size: 12px;
   font-weight: 400;
+  letter-spacing: normal;
   line-height: 1.45;
   white-space: normal;
+  text-align: left;
   box-shadow: var(--shadow-float);
   pointer-events: none;
   opacity: 0;
@@ -1507,10 +1522,16 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
   transition: opacity 0.12s ease, transform 0.12s ease;
 }
 .setting-label-tip:hover .setting-label-tip-bubble,
-.setting-label-tip:focus-visible .setting-label-tip-bubble {
+.setting-label-tip:focus-visible .setting-label-tip-bubble,
+.setting-label-tip:focus-within .setting-label-tip-bubble,
+.info-tip:hover .setting-label-tip-bubble,
+.info-tip:focus-visible .setting-label-tip-bubble,
+.info-tip:focus-within .setting-label-tip-bubble {
   opacity: 1;
   transform: translateY(0);
 }
+.inline-rename { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.inline-rename input { width: min(220px, 55vw); min-height: 28px; padding: 3px 8px; font-size: 13px; }
 /* 设置 → 设备: a revoked credential stays listed, faded, with when it was revoked. */
 .device-row .setting-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .device-times { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -2405,7 +2426,7 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .guide-goals button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 14px; text-align: left; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .guide-goals button:hover { border-color: var(--border-strong); }
 .guide-goals button.active { border-color: var(--accent); background: var(--accent-bg); }
-.guide-goal-title { font-weight: 500; color: var(--text); }
+.guide-goal-title { font-weight: 500; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
 .guide-goals button.active .guide-goal-title { color: var(--accent-text); }
 .guide-goal-hint { font-size: 12px; color: var(--text-2); }
 .guide-steps { counter-reset: guide; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
