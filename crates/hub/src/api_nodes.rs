@@ -1124,6 +1124,7 @@ pub async fn call_mcp_tool(
 ) -> Option<Result<Value, CoreError>> {
     match name {
         "node_list" => {
+            let hub_name = crate::api::effective_hub_name(&state.home);
             let nodes = state
                 .remote_nodes
                 .list(
@@ -1131,6 +1132,7 @@ pub async fn call_mcp_tool(
                     state.runtime.plugins(),
                     state.started_at,
                     VERSION,
+                    &hub_name,
                 )
                 .await;
             Some(Ok(json!({ "nodes": nodes })))
