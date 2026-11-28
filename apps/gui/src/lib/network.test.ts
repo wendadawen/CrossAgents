@@ -6,6 +6,8 @@ import {
   formatExitBadge,
   formatProxyChoiceLabel,
   isChinaCountry,
+  maskProxyUrl,
+  shortProxyAddress,
 } from "./network.ts";
 
 test("isChinaCountry detects CN case-insensitively", () => {
@@ -41,4 +43,21 @@ test("formatProxyChoiceLabel renders plain labels with zero jargon", () => {
   assert.equal(formatProxyChoiceLabel("http://127.0.0.1:7890", candidates), "本机 :7890");
   assert.equal(formatProxyChoiceLabel("socks5://127.0.0.1:1080", candidates), "socks5://127.0.0.1:1080");
   assert.ok(CN_GUARD_CANDIDATE_PROVIDERS.includes("antigravity"));
+});
+
+test("maskProxyUrl and shortProxyAddress redact embedded passwords while keeping direct/plain URLs", () => {
+  assert.equal(maskProxyUrl("direct"), "direct");
+  assert.equal(maskProxyUrl("http://127.0.0.1:7890"), "http://127.0.0.1:7890");
+  assert.equal(
+    maskProxyUrl("http://user-vendor:secret123@sfoproxy.example.test:18080"),
+    "http://user-vendor:***@sfoproxy.example.test:18080",
+  );
+  assert.equal(
+    maskProxyUrl("user-vendor:p@ss:123@sfoproxy.example.test:18080"),
+    "user-vendor:***@sfoproxy.example.test:18080",
+  );
+  assert.equal(
+    shortProxyAddress("http://user-vendor:secret123@sfoproxy.example.test:18080"),
+    "user-vendor:***@sfoproxy.example.test:18080",
+  );
 });

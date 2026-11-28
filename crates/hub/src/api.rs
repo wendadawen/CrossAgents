@@ -39,9 +39,9 @@ use crossagents_api_types::{
     SaveEgressProxyRequest, SearchSessionsResponse, SendMessageRequest, SendMessageResponse,
     SetAccountEgressRequest, SetModelRequest, SetPluginModelsRequest, SetTopicRequest,
     StartCouncilRequest, TaskReviewRequest, TaskTrace, ToolCallDetailResponse, Transcript,
-    TurnDiffResponse, UpdateNetworkRequest, UpdateRunPolicyRequest, UploadAvatarsRequest,
-    UploadAvatarsResponse, UsageGroup, UsageResponse, UsageSeriesGroup, UsageSeriesRange,
-    UsageSeriesResponse, VerifyingTask, WorkDetail,
+    TurnDiffResponse, UpdateAccountRequest, UpdateNetworkRequest, UpdateRunPolicyRequest,
+    UploadAvatarsRequest, UploadAvatarsResponse, UsageGroup, UsageResponse, UsageSeriesGroup,
+    UsageSeriesRange, UsageSeriesResponse, VerifyingTask, WorkDetail,
 };
 use crossagents_core::{
     Account, AccountStatus, Agent, AgentId, AgentKey, AgentProfile, AgentStatus, Attachment,
@@ -244,6 +244,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/accounts/{id}",
             get(get_account).delete(delete_account_route),
         )
+        .route("/v1/accounts/{id}/update", post(update_account_route))
+        .route("/v1/accounts/{id}/self-check", post(self_check_account))
         .route("/v1/accounts/{id}/status", get(account_status))
         .route("/v1/accounts/{id}/usage", get(account_usage))
         .route("/v1/accounts/{id}/models", get(account_models))
@@ -2520,6 +2522,10 @@ async fn refresh_plugins(
     for driver in drivers {
         state.refresher.start(state.bus.clone(), driver).await;
     }
+    let accounts = state.accounts.clone();
+    tokio::spawn(async move {
+        let _ = accounts.detect_defaults().await;
+    });
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -4066,8 +4072,12 @@ async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaRespon
             .map(|(name, _)| name.clone())
             .collect();
         async move {
-            let status = state.accounts.status(&account.id).await?;
-            let models = state.accounts.models(&account.id).await?;
+            let (status_res, models_res) = tokio::join!(
+                state.accounts.status_for_overview(&account.id),
+                state.accounts.models_for_overview(&account.id),
+            );
+            let status = status_res?;
+            let models = models_res?;
             let mut egress = state.accounts.fingerprint(&account.id).await;
             if egress.is_none() {
                 let effective = state.accounts.effective_proxy_for(&account);
@@ -4085,6 +4095,7 @@ async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaRespon
             }
             let at_risk = state.accounts.risk_reason(&account.id);
             let egress_block = state.accounts.egress_block(&account.id);
+            let self_check = state.self_check.account_state(&account.id);
             Ok::<_, CoreError>(AccountQuota {
                 account,
                 status,
@@ -4093,6 +4104,7 @@ async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaRespon
                 egress,
                 at_risk,
                 egress_block,
+                self_check,
             })
         }
     }))
@@ -4125,6 +4137,68 @@ async fn delete_account_route(
 ) -> ApiResult<StatusCode> {
     state.accounts.remove(&id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_account_route(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateAccountRequest>,
+) -> ApiResult<Json<Account>> {
+    let updated = state.accounts.update(&id, req).await?;
+    if updated.id != id {
+        state.self_check.rename_account(&id, &updated.id);
+        if let Ok(agents) = state.store().list_agents().await {
+            for mut agent in agents {
+                if agent.config.get("account").and_then(|v| v.as_str())
+                    == Some(updated.id.as_str())
+                {
+                    if agent.status == AgentStatus::Idle {
+                        let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                        agent.status = AgentStatus::Stopped;
+                    }
+                    let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
+                }
+            }
+        }
+    }
+    Ok(Json(updated))
+}
+
+async fn self_check_account(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let account = state.store().get_account(&id).await?;
+    let registry = state.runtime.plugins();
+    let driver = registry
+        .get(&account.provider)
+        .ok_or_else(|| CoreError::NotFound {
+            kind: "plugin",
+            id: account.provider.clone(),
+        })?;
+    let model = state
+        .models
+        .filter(
+            &account.provider,
+            crate::models::available(registry, &state.accounts, &account.provider).await,
+        )
+        .into_iter()
+        .find(|model| model.contains("haiku") || model.contains("mini"));
+    let started = state
+        .self_check
+        .start_for_account(
+            state.bus.clone(),
+            state.cli_runs.clone(),
+            state.accounts.clone(),
+            driver,
+            account.id,
+            model,
+        )
+        .await;
+    if !started {
+        return Err(CoreError::Conflict("该账号正在自检中，或对应 CLI 尚未就绪".to_owned()).into());
+    }
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn account_status(

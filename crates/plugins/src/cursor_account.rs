@@ -91,16 +91,18 @@ impl CursorAccounts {
         }
     }
 
+    fn is_default_home(&self, account: &Account) -> bool {
+        self.default_home()
+            .is_some_and(|home| same_path(&home, &account.home))
+    }
+
     /// The environment that points the CLI at this account's own files, except for the
     /// machine-wide default login. Empty overrides are removal markers: the CLI commands
     /// started here and the login drop those variables, and an agent process gets them as
     /// empty, which the CLI reads as unset — so a hub-wide API key cannot win over this
     /// account's login.
     fn env_for(&self, account: &Account) -> Vec<(String, String)> {
-        if self
-            .default_home()
-            .is_some_and(|home| same_path(&home, &account.home))
-        {
+        if self.is_default_home(account) {
             return Vec::new();
         }
         isolated_env(&account.home, os_name())
@@ -176,11 +178,28 @@ impl CursorAccounts {
             return (status, Vec::new());
         };
         read_status_json(&mut status, &value);
+        let team_id = millis(value.pointer("/userInfo/teamId")).filter(|&id| id > 0);
+        let team_name = value
+            .pointer("/userInfo/teamName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         if status.logged_in {
-            apply_usage_result(&mut status, self.current_period_usage(account).await);
+            apply_usage_result(
+                &mut status,
+                self.current_period_usage(account, team_id).await,
+            );
             // The plan is only a label here; a CLI that cannot say it leaves it empty.
             if status.plan.is_none() {
                 status.plan = self.read_plan(account).await;
+            }
+            if let Some(name) = team_name {
+                status.plan = Some(match status.plan.take() {
+                    Some(existing) if existing.contains(&name) => existing,
+                    Some(existing) => format!("{existing} ({name})"),
+                    None => format!("Team ({name})"),
+                });
             }
         }
         let models = if status.logged_in {
@@ -219,36 +238,57 @@ impl CursorAccounts {
         })
     }
 
+    async fn read_access_token(&self, account: &Account) -> Result<String, String> {
+        if let Some(path) = self.auth_file(account) {
+            match tokio::fs::read_to_string(&path).await {
+                Ok(text) => {
+                    let login: Value = serde_json::from_str(&text)
+                        .map_err(|_| "the Cursor login file is not JSON".to_owned())?;
+                    if let Some(token) = access_token(&login) {
+                        return Ok(token.to_owned());
+                    }
+                    if !self.is_default_home(account) {
+                        return Err("the Cursor login file has no access token".to_owned());
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("cannot read the Cursor login file: {e}")),
+            }
+        }
+        if self.is_default_home(account) {
+            #[cfg(target_os = "macos")]
+            {
+                return read_macos_keychain_token().await;
+            }
+        }
+        Err("no Cursor login file (log in first)".to_owned())
+    }
+
     /// The plan's usage for the current billing period, from Cursor's dashboard endpoint.
-    /// The login file's access token goes into this request's header and nowhere else;
-    /// errors name the request, never the token.
-    async fn current_period_usage(&self, account: &Account) -> Result<Value, String> {
-        let path = self
-            .auth_file(account)
-            .ok_or("no Cursor login file (log in first)")?;
-        let text = tokio::fs::read_to_string(&path)
-            .await
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => "no Cursor login file (log in first)".to_owned(),
-                _ => format!("cannot read the Cursor login file: {e}"),
-            })?;
-        let login: Value = serde_json::from_str(&text)
-            .map_err(|_| "the Cursor login file is not JSON".to_owned())?;
-        let token = access_token(&login)
-            .ok_or("the Cursor login file has no access token")?
-            .to_owned();
+    /// The login token goes into this request's header and nowhere else; errors name the
+    /// request, never the token.
+    async fn current_period_usage(
+        &self,
+        account: &Account,
+        team_id: Option<i64>,
+    ) -> Result<Value, String> {
+        let token = self.read_access_token(account).await?;
         let http = crate::http_client_for_proxy(
             account.proxy.as_deref(),
             CLI_TIMEOUT,
             Some(USER_AGENT),
         )?;
+        let body = match team_id {
+            Some(id) => serde_json::json!({ "teamId": id, "includePooledUsage": true }),
+            None => serde_json::json!({}),
+        };
         let answer = tokio::time::timeout(CLI_TIMEOUT, async {
             let response = http
                 .post(USAGE_URL)
                 .header("Content-Type", "application/json")
                 .header("Connect-Protocol-Version", "1")
                 .bearer_auth(&token)
-                .json(&serde_json::json!({}))
+                .json(&body)
                 .send()
                 .await
                 .map_err(|e| e.without_url().to_string())?;
@@ -376,18 +416,108 @@ fn apply_usage_result(status: &mut AccountStatus, usage: Result<Value, String>) 
     }
 }
 
-/// The current billing period's usage: `planUsage.totalPercentUsed` is the main window,
-/// `autoPercentUsed` and `apiPercentUsed` are separate limits. Every field is optional and a
-/// missing or renamed one only leaves its part empty. Percentages are taken as reported:
-/// nothing here derives one from another, and `totalSpend` (cents) is not needed for them.
+/// Reads the default macOS Cursor CLI login token stored in the user's login keychain.
+#[cfg(target_os = "macos")]
+async fn read_macos_keychain_token() -> Result<String, String> {
+    let mut child = tokio::process::Command::new("/usr/bin/security");
+    child
+        .args([
+            "find-generic-password",
+            "-a",
+            "cursor-user",
+            "-s",
+            "cursor-access-token",
+            "-w",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(10), child.output())
+        .await
+        .map_err(|_| "macOS 钥匙串读取超时（可能正在等待权限确认）".to_owned())?
+        .map_err(|e| format!("无法读取 macOS 钥匙串：{e}"))?;
+    if !output.status.success() {
+        return Err("macOS 钥匙串未授权或未找到 Cursor 登录凭证".to_owned());
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let token = decode_keychain_password(&raw);
+    if token.is_empty() {
+        return Err("macOS 钥匙串中的 Cursor 登录凭证为空".to_owned());
+    }
+    Ok(token)
+}
+
+#[cfg(target_os = "macos")]
+fn decode_keychain_password(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with("eyJ")
+        && trimmed.len() >= 16
+        && trimmed.len() % 2 == 0
+        && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        let mut bytes = Vec::with_capacity(trimmed.len() / 2);
+        for chunk in trimmed.as_bytes().chunks_exact(2) {
+            if let Ok(hex) = std::str::from_utf8(chunk)
+                && let Ok(byte) = u8::from_str_radix(hex, 16)
+            {
+                bytes.push(byte);
+            }
+        }
+        if bytes.len() == trimmed.len() / 2
+            && let Ok(decoded) = String::from_utf8(bytes)
+        {
+            return decoded.trim().to_owned();
+        }
+    }
+    trimmed.to_owned()
+}
+
+/// Computes `used / limit * 100` when both values are present and `limit > 0`.
+fn cents_percent(used: Option<&Value>, limit: Option<&Value>) -> Option<f64> {
+    let u = percent(used)?;
+    let l = percent(limit)?;
+    (l > 0.0).then(|| (u / l) * 100.0)
+}
+
+/// The current billing period's usage: `planUsage` (individual Pro/Ultra) and/or
+/// `spendLimitUsage` (Team pooled/individual/overall spend limits). Every field is optional
+/// and a missing or renamed one only leaves its part empty.
 fn apply_period_usage(status: &mut AccountStatus, value: &Value) {
-    let Some(plan) = value.get("planUsage").filter(|plan| plan.is_object()) else {
-        return;
-    };
-    let total = percent(plan.get("totalPercentUsed"));
-    let auto = percent(plan.get("autoPercentUsed"));
-    let api = percent(plan.get("apiPercentUsed"));
-    if total.is_none() && auto.is_none() && api.is_none() {
+    let plan = value.get("planUsage").filter(|plan| plan.is_object());
+    let spend = value.get("spendLimitUsage").filter(|spend| spend.is_object());
+
+    let total = plan.and_then(|p| {
+        percent(p.get("totalPercentUsed")).or_else(|| {
+            cents_percent(
+                p.get("includedSpend").or_else(|| p.get("totalSpend")),
+                p.get("limit"),
+            )
+        })
+    });
+    let auto = plan.and_then(|p| percent(p.get("autoPercentUsed")));
+    let api = plan.and_then(|p| percent(p.get("apiPercentUsed")));
+
+    let overall = spend.and_then(|s| cents_percent(s.get("overallUsed"), s.get("overallLimit")));
+    let individual =
+        spend.and_then(|s| cents_percent(s.get("individualUsed"), s.get("individualLimit")));
+    let pooled = spend.and_then(|s| cents_percent(s.get("pooledUsed"), s.get("pooledLimit")));
+
+    let primary = total.or(overall).or(individual).or(pooled);
+    if primary.is_none() && auto.is_none() && api.is_none() {
+        if status.rate_limits.is_empty()
+            && status.limits.is_empty()
+            && let Some(msg) = value
+                .get("displayMessage")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            status.note = Some(match status.note.take() {
+                Some(existing) if !existing.is_empty() => format!("{existing}; {msg}"),
+                _ => msg.to_owned(),
+            });
+        }
         return;
     }
     // Milliseconds since the epoch, as a number or a numeric string.
@@ -410,18 +540,23 @@ fn apply_period_usage(status: &mut AccountStatus, value: &Value) {
     };
 
     let mut groups = Vec::new();
-    if let Some(total) = total {
-        let window = window("primary", total);
+    if let Some(total_pct) = primary {
+        let window = window("primary", total_pct);
         status.rate_limits = vec![window.clone()];
         groups.push(LimitGroup {
             id: "all".into(),
             name: None,
             model: None,
             windows: vec![window],
-            reached: total >= 100.0,
+            reached: total_pct >= 100.0,
         });
     }
-    for (id, name, used) in [("auto", "Auto", auto), ("api", "API", api)] {
+    for (id, name, used) in [
+        ("auto", "Auto", auto),
+        ("api", "API", api),
+        ("individual", "个人限额", individual),
+        ("pooled", "团队共享池", pooled),
+    ] {
         if let Some(used) = used {
             groups.push(LimitGroup {
                 id: id.into(),
@@ -432,8 +567,19 @@ fn apply_period_usage(status: &mut AccountStatus, value: &Value) {
             });
         }
     }
+    if total.is_some()
+        && let Some(used) = overall
+    {
+        groups.push(LimitGroup {
+            id: "overall".into(),
+            name: Some("团队总额度".into()),
+            model: None,
+            windows: vec![window("primary", used)],
+            reached: used >= 100.0,
+        });
+    }
     status.limits = groups;
-    status.limit_reached = [total, auto, api]
+    status.limit_reached = [primary, auto, api, overall, individual, pooled]
         .into_iter()
         .flatten()
         .any(|used| used >= 100.0);
@@ -1099,9 +1245,43 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let provider = CursorAccounts::new(None);
         let err = provider
-            .current_period_usage(&account(home.path()))
+            .current_period_usage(&account(home.path()), None)
             .await
             .unwrap_err();
         assert!(err.contains("log in"), "{err}");
+    }
+
+    #[test]
+    fn spend_limit_usage_populates_team_windows_and_display_message_fallback() {
+        let mut status = blank_status();
+        let value = json!({
+            "billingCycleStart": "1730419200000",
+            "billingCycleEnd": "1733011200000",
+            "spendLimitUsage": {
+                "pooledLimit": "10000",
+                "pooledUsed": 2500,
+                "individualLimit": 4000,
+                "individualUsed": 1000,
+                "overallLimit": 14000,
+                "overallUsed": 3500
+            }
+        });
+        apply_period_usage(&mut status, &value);
+        assert_eq!(status.rate_limits.len(), 1);
+        assert!((status.rate_limits[0].used_percent - 25.0).abs() < 0.01);
+        let ids: Vec<&str> = status.limits.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["all", "individual", "pooled"]);
+        assert!(!status.limit_reached);
+
+        let mut msg_only = blank_status();
+        apply_period_usage(
+            &mut msg_only,
+            &json!({ "displayMessage": "Team plan managed by admin" }),
+        );
+        assert!(msg_only.rate_limits.is_empty());
+        assert_eq!(
+            msg_only.note.as_deref(),
+            Some("Team plan managed by admin")
+        );
     }
 }

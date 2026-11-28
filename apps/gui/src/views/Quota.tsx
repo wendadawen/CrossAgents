@@ -175,20 +175,22 @@ export function QuotaSection() {
 }
 
 /**
- * Per-vendor account management (add, login, quota overview, remove), hosted inside 设置 → AI 服务.
+ * Per-vendor account management (add, edit identity/id, per-account self-check, login, remove),
+ * hosted inside 设置 → AI 服务. Usage charts and quota meters live strictly in QuotaSection (用量).
  */
 export function VendorAccountsSection({ provider }: { provider: string }) {
   const quota = useQuota();
   const perspective = useHubPerspective();
   const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState<string>();
+  const [dismissedError, setDismissedError] = useState<string>();
   useEffect(() => {
     setAdding(false);
-    setOpen(undefined);
+    setDismissedError(undefined);
   }, [provider]);
 
   const allAccounts = quota.data?.accounts ?? [];
   const accounts = allAccounts.filter((a) => a.account.provider === provider);
+  const visibleError = quota.error && quota.error !== dismissedError ? quota.error : undefined;
 
   return (
     <section className="settings-section">
@@ -202,27 +204,35 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
           </button>
         )}
       </div>
-      <ErrorBox error={quota.error} />
+      {visibleError && (
+        <div className="error error-banner-row" role="alert">
+          <span className="error-banner-text">{visibleError}</span>
+          <div className="error-banner-actions">
+            <button type="button" className="ghost small" onClick={() => quota.reload()}>
+              重试
+            </button>
+            <button type="button" className="ghost small" onClick={() => setDismissedError(visibleError)}>
+              关闭
+            </button>
+          </div>
+        </div>
+      )}
       {adding && (
         <AddAccount
           fixedProvider={provider}
           providers={quota.data?.providers ?? [provider]}
+          existingIds={allAccounts.map((a) => a.account.id)}
           perspective={perspective}
           onDone={() => (setAdding(false), quota.reload())}
         />
       )}
       {accounts.length > 0 && (
-        <div className="accounts accounts-deck">
+        <div className="service-account-list">
           {accounts.map((a) => (
-            <AccountRow
+            <ServiceAccountCard
               key={a.account.id}
               quota={a}
               perspective={perspective}
-              color={seriesColor(Math.max(0, allAccounts.indexOf(a)))}
-              meterMode="remain"
-              mode="manage"
-              open={open === a.account.id}
-              onToggle={() => setOpen(open === a.account.id ? undefined : a.account.id)}
               onChange={quota.reload}
             />
           ))}
@@ -232,6 +242,297 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         <p className="setting-hint">暂无 {vendorName(provider)} 账号，点击右上角「添加账号」开始登录。</p>
       )}
     </section>
+  );
+}
+
+function selfCheckBadge(status?: string | null) {
+  switch (status) {
+    case "ok":
+      return { cls: "ok", label: "自检通过" };
+    case "auth_required":
+      return { cls: "warn", label: "未登录" };
+    case "quota_error":
+      return { cls: "warn", label: "额度不足" };
+    case "network_error":
+      return { cls: "warn", label: "网络受阻" };
+    case "protocol_failed":
+      return { cls: "danger", label: "协议异常" };
+    default:
+      return { cls: "danger", label: "自检失败" };
+  }
+}
+
+/**
+ * Focused account management card inside 设置 → AI 服务: identity, display name/ID editing,
+ * per-account self-check, login, and removal — free of quota bars or TokenUsage charts.
+ */
+function ServiceAccountCard({
+  quota,
+  perspective,
+  onChange,
+}: {
+  quota: AccountQuota;
+  perspective: HubPerspective;
+  onChange: () => void;
+}) {
+  const { account, status, at_risk: atRisk, egress_block: blocked, self_check: selfCheck } = quota;
+  const [login, setLogin] = useState<LoginStarted>();
+  const [checking, setChecking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editLabel, setEditLabel] = useState(account.label);
+  const [editId, setEditId] = useState(account.id);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string>();
+  const [error, setError] = useState<string>();
+  const remove = useArmed();
+
+  const displayName = formatAccountLabel(account.label, account.id, perspective);
+  const plan = planLabel(status.plan);
+  const isChecking = checking || Boolean(selfCheck?.checking);
+  const statusTone = atRisk ? "danger" : blocked ? "warn" : status.logged_in ? "ok" : "danger";
+  const statusText = atRisk
+    ? "风控暂停"
+    : blocked
+      ? "出口待确认"
+      : status.logged_in
+        ? "已登录"
+        : "未登录";
+
+  const wasLoggedIn = useRef(status.logged_in);
+  useEffect(() => {
+    if (status.logged_in && !wasLoggedIn.current) setLogin(undefined);
+    wasLoggedIn.current = status.logged_in;
+  }, [status.logged_in]);
+
+  useEffect(() => {
+    if (!selfCheck?.checking) return;
+    let left = 45;
+    const timer = setInterval(() => {
+      onChange();
+      if (--left <= 0) clearInterval(timer);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [selfCheck?.checking, onChange]);
+
+  function openEdit() {
+    setEditLabel(account.label);
+    setEditId(account.id);
+    setEditError(undefined);
+    setEditing(true);
+  }
+
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    const nextLabel = editLabel.trim();
+    const nextId = editId.trim();
+    if (!nextLabel || !nextId) {
+      setEditError("显示名和账号 ID 都不能为空。");
+      return;
+    }
+    setSavingEdit(true);
+    setEditError(undefined);
+    try {
+      await api.updateAccount(account.id, {
+        id: nextId !== account.id ? nextId : undefined,
+        label: nextLabel !== account.label ? nextLabel : undefined,
+      });
+      setEditing(false);
+      onChange();
+    } catch (err) {
+      setEditError(errorText(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function runSelfCheck() {
+    setChecking(true);
+    setError(undefined);
+    try {
+      await api.selfCheckAccount(account.id);
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function startLogin() {
+    setError(undefined);
+    try {
+      setLogin(await api.login(account.id));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  const checkBadge = selfCheck?.status ? selfCheckBadge(selfCheck.status) : undefined;
+  const checkSeconds =
+    selfCheck?.latency_ms != null ? `${(selfCheck.latency_ms / 1000).toFixed(1)}s` : undefined;
+  const checkDetail = [selfCheck?.message, checkSeconds].filter(Boolean).join(" · ");
+
+  return (
+    <article className={`service-account-card${atRisk ? " is-risk" : blocked ? " is-blocked" : ""}`}>
+      <div className="service-account-head">
+        <span className={`service-account-dot ${statusTone}`} aria-hidden="true" />
+        <div className="service-account-identity">
+          <div className="service-account-title">
+            <strong className="service-account-name">{displayName}</strong>
+            {status.email && <span className="service-account-email">{status.email}</span>}
+          </div>
+          <div className="service-account-meta">
+            <span>ID: <code className="mono">{account.id}</code></span>
+            {quota.models.length > 0 && <span>· {quota.models.length} 个模型</span>}
+            {quota.agents.length > 0 && <span>· {quota.agents.length} 个关联会话</span>}
+          </div>
+          {status.note && <div className="setting-hint">{status.note}</div>}
+        </div>
+        <div className="service-account-badges">
+          {account.codebuddy_site && (
+            <span className="chip small">{account.codebuddy_site === "china" ? "国内站" : "国际站"}</span>
+          )}
+          {plan && <span className="chip small">{plan}</span>}
+          <span className={`chip small ${statusTone}`}>{statusText}</span>
+        </div>
+      </div>
+
+      {atRisk && (
+        <div className="account-alert danger">
+          <span className="account-alert-title"><span aria-hidden="true">✕</span> 风控暂停</span>
+          <span className="account-alert-text">{atRisk}</span>
+          <span className="account-alert-hint">为避免触发风控不会自动重试，请先在厂商端完成验证。</span>
+        </div>
+      )}
+      {blocked && (
+        <div className="account-alert warn">
+          <span className="account-alert-title"><span aria-hidden="true">!</span> 出口变了 · 等你确认</span>
+          <span className="account-alert-text">{blocked}</span>
+        </div>
+      )}
+
+      {editing && (
+        <form className="service-account-edit" onSubmit={(e) => void saveEdit(e)}>
+          <div className="service-account-edit-fields">
+            <Field label="显示名">
+              <input
+                value={editLabel}
+                onChange={(e) => setEditLabel(e.target.value)}
+                required
+                placeholder="工作账号"
+              />
+            </Field>
+            <Field label="账号 ID（小写字母/数字/连字符）" hint="修改 ID 会同步更新关联会话；运行中的会话需先停止。">
+              <input
+                value={editId}
+                onChange={(e) => setEditId(e.target.value)}
+                required
+                placeholder="provider-name"
+              />
+            </Field>
+          </div>
+          <ErrorBox error={editError} />
+          <div className="service-account-edit-actions">
+            <button type="submit" className="primary small" disabled={savingEdit}>
+              {savingEdit ? "保存中…" : "保存"}
+            </button>
+            <button
+              type="button"
+              className="ghost small"
+              disabled={savingEdit}
+              onClick={() => setEditing(false)}
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      )}
+
+      {login && (
+        <div className="notice">
+          {login.manual ? (
+            <>
+              这个账号要在终端里登录：
+              {login.manual.map((step, i) => (
+                <span key={step}>
+                  {i === 0 ? "运行 " : "，再输入 "}
+                  <code>{step}</code>
+                </span>
+              ))}
+              。登录好后这里会在一分钟内变成已登录。
+            </>
+          ) : login.url ? (
+            <>
+              在浏览器里完成登录：
+              <a href={login.url} target="_blank" rel="noreferrer">
+                打开登录页
+              </a>
+              ，登录好后这里会自动变成已登录。
+            </>
+          ) : (
+            <span title={login.command}>已在你的浏览器里打开授权页，完成授权后这里会自动变成已登录。</span>
+          )}
+        </div>
+      )}
+
+      {(isChecking || checkBadge) && (
+        <div
+          className="service-account-check setting-hint"
+          title={selfCheck?.checked_at ? `最近自检：${new Date(selfCheck.checked_at).toLocaleString()}` : undefined}
+        >
+          {isChecking ? (
+            <span>正在对该账号发起自检（验证登录、代理与模型响应）…</span>
+          ) : (
+            checkBadge && (
+              <>
+                <span className={`chip small ${checkBadge.cls}`}>{checkBadge.label}</span>
+                {checkDetail && <span className="cli-check-text">{checkDetail}</span>}
+              </>
+            )
+          )}
+        </div>
+      )}
+
+      <ErrorBox error={error} />
+
+      <div className="service-account-actions">
+        <button
+          type="button"
+          className="ghost small"
+          disabled={!!atRisk || isChecking}
+          onClick={() => void runSelfCheck()}
+          title="用该账号真实发起一条短对话，验证登录、代理与可用性"
+        >
+          {isChecking ? "自检中…" : "自检"}
+        </button>
+        {!editing && (
+          <button type="button" className="ghost small" onClick={openEdit}>
+            编辑
+          </button>
+        )}
+        <button
+          type="button"
+          className="ghost small"
+          onClick={() => void startLogin()}
+          disabled={!!atRisk}
+          title={atRisk ? "账号因风控暂停，请先完成厂商验证" : undefined}
+        >
+          {status.logged_in ? "重新登录" : "登录"}
+        </button>
+        <button
+          type="button"
+          className={`ghost small danger ${remove.armed ? "armed" : ""}`}
+          onClick={() =>
+            remove.click(() =>
+              api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
+            )
+          }
+          title="从 CrossAgents 移除账号，保留账号目录里的文件"
+        >
+          {remove.armed ? "再点一次移除" : "移除"}
+        </button>
+      </div>
+    </article>
   );
 }
 
@@ -687,21 +988,50 @@ function TokenUsage({ id }: { id: string }) {
   );
 }
 
+function suggestAccountId(provider: string, label: string, existingIds: readonly string[]): string {
+  const existing = new Set(existingIds);
+  const asciiSlug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const prov = provider
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "");
+  let base = prov || "account";
+  if (asciiSlug && asciiSlug !== prov) {
+    base = asciiSlug.startsWith(`${prov}-`) ? asciiSlug : `${base}-${asciiSlug}`;
+  } else if (existing.has(base)) {
+    base = `${base}-work`;
+  }
+  if (!existing.has(base)) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base}-${i}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `${base}-${Date.now()}`;
+}
+
 function AddAccount({
   fixedProvider,
   providers,
+  existingIds = [],
   perspective,
   onDone,
 }: {
   fixedProvider?: string;
   providers: string[];
+  existingIds?: string[];
   perspective: HubPerspective;
   onDone: () => void;
 }) {
   const isRemote = perspective.remote;
   const [provider, setProvider] = useState("");
-  const [id, setId] = useState("");
+  const chosenInitial = fixedProvider || providers[0] || "";
   const [label, setLabel] = useState("");
+  const [id, setId] = useState(() => suggestAccountId(chosenInitial, "", existingIds));
+  const [idTouched, setIdTouched] = useState(false);
   const [selectedSource, setSource] = useState<"local" | "new" | "copy">("new");
   const [site, setSite] = useState<"china" | "international">("china");
   const [candidates, setCandidates] = useState<ImportableAccount[]>();
@@ -712,6 +1042,14 @@ function AddAccount({
   const sharedLogin = chosen === "antigravity";
   const source = sharedLogin ? "local" : selectedSource;
   const candidate = candidates?.find((c) => c.provider === chosen);
+
+  // Keep auto-suggested slug in sync with provider & display label until edited by hand.
+  const existingKey = existingIds.join(",");
+  useEffect(() => {
+    if (!idTouched && chosen) {
+      setId(suggestAccountId(chosen, label, existingKey ? existingKey.split(",") : []));
+    }
+  }, [chosen, label, idTouched, existingKey]);
 
   // The logins this machine has are only needed once copying is picked.
   useEffect(() => {
@@ -785,11 +1123,19 @@ function AddAccount({
             </select>
           </Field>
         )}
-        <Field label="账号 id（小写）">
-          <input value={id} onChange={(e) => setId(e.target.value)} required placeholder={`${chosen}-${source === "copy" ? "import" : "work"}`} />
-        </Field>
         <Field label="显示名">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="工作账号" />
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="工作账号 / 公司企业号" />
+        </Field>
+        <Field label="账号 ID（自动生成，可修改）" hint="仅支持小写字母、数字和连字符（添加后仍可编辑修改）。">
+          <input
+            value={id}
+            onChange={(e) => {
+              setIdTouched(true);
+              setId(e.target.value);
+            }}
+            required
+            placeholder={`${chosen}-${source === "copy" ? "import" : "work"}`}
+          />
         </Field>
       </div>
       <div className="choice">

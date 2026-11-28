@@ -61,11 +61,30 @@ export function formatExitBadge(exit?: ExitProbeInfo | null): {
   };
 }
 
+/** Redacts embedded `user:pass@` passwords in proxy URLs before rendering in the UI. */
+export function maskProxyUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === "direct") return trimmed;
+  const schemeIdx = trimmed.indexOf("://");
+  const scheme = schemeIdx >= 0 ? trimmed.slice(0, schemeIdx + 3) : "";
+  const rest = schemeIdx >= 0 ? trimmed.slice(schemeIdx + 3) : trimmed;
+  const slashIdx = rest.search(/[/?#]/);
+  const authority = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
+  const suffix = slashIdx >= 0 ? rest.slice(slashIdx) : "";
+  const atIdx = authority.lastIndexOf("@");
+  if (atIdx < 0) return trimmed;
+  const creds = authority.slice(0, atIdx);
+  const hostPort = authority.slice(atIdx + 1);
+  const colonIdx = creds.indexOf(":");
+  const maskedCreds = colonIdx >= 0 ? `${creds.slice(0, colonIdx)}:***` : "***";
+  return `${scheme}${maskedCreds}@${hostPort}${suffix}`;
+}
+
 export function shortProxyAddress(proxy?: string | null): string {
   const trimmed = proxy?.trim();
   if (!trimmed) return "自动";
   if (trimmed.toLowerCase() === "direct") return "直连";
-  return trimmed.replace(/^https?:\/\//i, "");
+  return maskProxyUrl(trimmed).replace(/^https?:\/\//i, "");
 }
 
 export function formatProxyOptionLabel(

@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, CodebuddySite, CoreError, DataSource, LoginCommand,
-    ModelInfo, RateWindow, RequestUsage, SessionUsage, TokenTotals,
+    ModelInfo, RateWindow, RequestUsage, SessionUsage, TokenTotals, mask_email,
 };
 use crossagents_drivers::codebuddy_native;
 use crossagents_drivers::locate::Cli;
@@ -221,7 +221,7 @@ impl CodebuddyAccounts {
             },
         };
         let shares_login = account.codebuddy_site.is_none() && !self.env_for(account).is_empty();
-        read_initialize(&mut status, &entry.init, shares_login);
+        let mut enterprise_name = read_initialize(&mut status, &entry.init, shares_login);
         if account.codebuddy_site == Some(CodebuddySite::International) && status.logged_in {
             // Do not send an international credential to the mainland billing API.
             status.note = Some("International CodeBuddy login and models are available; its billing endpoint is not integrated".into());
@@ -238,7 +238,10 @@ impl CodebuddyAccounts {
                 });
             if let Some((token, uid)) = creds {
                 match billing_summary(&token, &uid, account.proxy.as_deref()).await {
-                    Ok(summary) => read_summary(&mut status, &summary),
+                    Ok(summary) => {
+                        read_summary(&mut status, &summary);
+                        apply_enterprise_quota_note(&mut status, enterprise_name.as_deref());
+                    }
                     Err(_) if from_cache => {
                         // Token may have rotated or signed out; re-probe the CLI once.
                         from_cache = false;
@@ -246,7 +249,8 @@ impl CodebuddyAccounts {
                         match self.probe_init(account, &command).await {
                             Ok(fresh) => {
                                 entry = fresh;
-                                read_initialize(&mut status, &entry.init, shares_login);
+                                enterprise_name =
+                                    read_initialize(&mut status, &entry.init, shares_login);
                                 if let Some((token, uid)) = entry
                                     .init
                                     .get("account")
@@ -259,7 +263,13 @@ impl CodebuddyAccounts {
                                     })
                                 {
                                     match billing_summary(token, uid, account.proxy.as_deref()).await {
-                                        Ok(summary) => read_summary(&mut status, &summary),
+                                        Ok(summary) => {
+                                            read_summary(&mut status, &summary);
+                                            apply_enterprise_quota_note(
+                                                &mut status,
+                                                enterprise_name.as_deref(),
+                                            );
+                                        }
                                         Err(err) => {
                                             status.note =
                                                 Some(format!("cannot read credits: {err}"));
@@ -370,11 +380,15 @@ fn read_summary(status: &mut AccountStatus, summary: &Value) {
     }
     let left = number(summary.get("TotalCredits"))
         .unwrap_or_else(|| windows.iter().filter_map(|w| w.remaining).sum());
-    status.plan = summary
+    let summary_plan = summary
         .get("SubscriptionPackageName")
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    if summary_plan.is_some() {
+        status.plan = summary_plan;
+    }
     status.limit_reached = !windows.is_empty() && left <= 0.0;
     status.rate_limits = windows;
     status.source = Some(DataSource::Live);
@@ -382,6 +396,17 @@ fn read_summary(status: &mut AccountStatus, summary: &Value) {
     // Said only when the login is shared; otherwise the figures speak for themselves.
     if status.note.as_deref() == Some(NO_QUOTA) {
         status.note = None;
+    }
+}
+
+fn apply_enterprise_quota_note(status: &mut AccountStatus, enterprise_name: Option<&str>) {
+    if let Some(ent) = enterprise_name
+        && status.rate_limits.is_empty()
+        && status.limits.is_empty()
+        && status.credits.is_none()
+        && status.note.is_none()
+    {
+        status.note = Some(format!("企业版（{ent}）统一配额，无个人积分包"));
     }
 }
 
@@ -434,16 +459,49 @@ fn multipliers(home: &Path, uid: &str) -> HashMap<String, f64> {
 /// The note when nothing says what is left; cleared once the billing summary does.
 const NO_QUOTA: &str = "CodeBuddy reports no plan or quota";
 
-/// Login state from an `initialize` answer: `account` is null when signed out. Only
-/// harmless fields are read here; the login's token in it is used only to ask for the
-/// billing summary.
-fn read_initialize(status: &mut AccountStatus, init: &Value, shares_login: bool) {
+/// Login state and identity from an `initialize` answer: `account` is null when signed out.
+/// Only harmless fields are read here; the login's token in it is used only to ask for the
+/// billing summary. Returns `enterpriseName` when present.
+fn read_initialize(status: &mut AccountStatus, init: &Value, shares_login: bool) -> Option<String> {
     let account = init.get("account").filter(|a| a.is_object());
     status.logged_in = account.is_some();
-    status.auth_mode = account
+    let acct_type = account
         .and_then(|a| a.get("type"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    status.auth_mode = acct_type.map(str::to_owned);
+
+    let field = |key: &str| {
+        account
+            .and_then(|a| a.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let enterprise = field("enterpriseName");
+    let email = field("email");
+    let user = field("userName").or_else(|| field("nickname"));
+    status.email = match (email, user, enterprise.as_deref()) {
+        (Some(em), _, Some(ent)) => Some(format!("{} · {ent}", mask_email(&em))),
+        (Some(em), _, None) => Some(mask_email(&em)),
+        (None, Some(u), Some(ent)) => Some(format!("{u} · {ent}")),
+        (None, Some(u), None) => Some(u),
+        (None, None, Some(ent)) => Some(ent.to_owned()),
+        (None, None, None) => None,
+    };
+    if let Some(ent) = enterprise.as_deref() {
+        status.plan = Some(match acct_type {
+            Some(t) => format!("企业版（{ent}）· {t}"),
+            None => format!("企业版（{ent}）"),
+        });
+    } else if let Some(t) = acct_type
+        && t != "personal"
+    {
+        status.plan = Some(t.to_owned());
+    }
+
     status.source = Some(DataSource::Live);
     status.as_of = Some(Utc::now());
     status.note = Some(
@@ -456,6 +514,7 @@ fn read_initialize(status: &mut AccountStatus, init: &Value, shares_login: bool)
         }
         .into(),
     );
+    enterprise
 }
 
 /// The models the CLI offers (`initialize`), its current one first.
@@ -931,6 +990,35 @@ mod tests {
         read_initialize(&mut signed_out, &json!({ "account": null }), false);
         assert!(!signed_out.logged_in);
         assert_eq!(signed_out.note.as_deref(), Some("not logged in"));
+
+        let enterprise_init = json!({
+            "account": {
+                "uid": "u-ent",
+                "type": "ultimate",
+                "userName": "wendadawen",
+                "enterpriseName": "Tencent",
+                "token": "secret"
+            },
+            "models": []
+        });
+        let mut ent_status = blank();
+        let ent = read_initialize(&mut ent_status, &enterprise_init, false);
+        assert_eq!(ent.as_deref(), Some("Tencent"));
+        assert_eq!(ent_status.email.as_deref(), Some("wendadawen · Tencent"));
+        assert_eq!(
+            ent_status.plan.as_deref(),
+            Some("企业版（Tencent）· ultimate")
+        );
+        read_summary(&mut ent_status, &json!({ "Packages": [], "CreditGroups": [] }));
+        apply_enterprise_quota_note(&mut ent_status, ent.as_deref());
+        assert_eq!(
+            ent_status.plan.as_deref(),
+            Some("企业版（Tencent）· ultimate")
+        );
+        assert_eq!(
+            ent_status.note.as_deref(),
+            Some("企业版（Tencent）统一配额，无个人积分包")
+        );
     }
 
     #[test]

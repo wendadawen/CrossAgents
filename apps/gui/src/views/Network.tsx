@@ -8,6 +8,7 @@ import {
   CN_GUARD_CANDIDATE_PROVIDERS,
   formatExitBadge,
   formatProxyOptionLabel,
+  maskProxyUrl,
   providerDisplayName,
   shortProxyAddress,
 } from "../lib/network";
@@ -116,7 +117,7 @@ export function NetworkPage() {
     }
   }
 
-  async function addCustomProxy() {
+  async function addCustomProxy(setAsDefault: boolean) {
     const url = customUrl.trim();
     if (!url) return;
     setSaving(true);
@@ -126,10 +127,14 @@ export function NetworkPage() {
         url,
         label: customLabel.trim() || undefined,
       });
-      const normalized = url.includes("://") ? url : `http://${url}`;
-      const next = await api.updateNetwork({ default_proxy: normalized });
-      setOverview(next);
-      setOverview(await api.probeNetwork({}));
+      if (setAsDefault) {
+        const normalized = url.includes("://") ? url : `http://${url}`;
+        const next = await api.updateNetwork({ default_proxy: normalized });
+        setOverview(next);
+        setOverview(await api.probeNetwork({}));
+      } else {
+        setOverview(await api.network());
+      }
       setCustomUrl("");
       setCustomLabel("");
       setAdding(false);
@@ -203,7 +208,7 @@ export function NetworkPage() {
                   自动（跟随系统{overview?.detected_system_proxy ? ` · ${shortProxyAddress(overview.detected_system_proxy)}` : ""}）
                 </option>
                 {!defaultHasOption && (
-                  <option value={currentDefault}>{currentDefault}（当前配置）</option>
+                  <option value={currentDefault}>{maskProxyUrl(currentDefault)}（当前配置）</option>
                 )}
                 {candidates.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -238,11 +243,11 @@ export function NetworkPage() {
               <input
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
-                placeholder="代理地址，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                placeholder="代理地址，如 http://127.0.0.1:7890 或 user:pass@host:18080"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !isImeEvent(e)) {
                     e.preventDefault();
-                    void addCustomProxy();
+                    void addCustomProxy(false);
                   }
                 }}
               />
@@ -253,37 +258,52 @@ export function NetworkPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !isImeEvent(e)) {
                     e.preventDefault();
-                    void addCustomProxy();
+                    void addCustomProxy(false);
                   }
                 }}
               />
-              <button
-                type="button"
-                className="primary small"
-                disabled={saving || !customUrl.trim()}
-                onClick={() => void addCustomProxy()}
-              >
-                {saving ? "检测中…" : "保存并设为默认"}
-              </button>
+              <div className="network-add-actions">
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={saving || !customUrl.trim()}
+                  onClick={() => void addCustomProxy(false)}
+                  title="仅保存到下方账号独立代理下拉列表，不改变默认代理"
+                >
+                  {saving ? "添加中…" : "仅添加到列表"}
+                </button>
+                <button
+                  type="button"
+                  className="primary small"
+                  disabled={saving || !customUrl.trim()}
+                  onClick={() => void addCustomProxy(true)}
+                >
+                  {saving ? "检测中…" : "保存并设为默认"}
+                </button>
+              </div>
             </div>
           )}
 
-          {customProxies.map((c) => (
-            <div key={c.value} className="setting-line">
-              <SettingLabel
-                label={c.label && c.label !== c.value ? `${c.label} · ${c.value}` : c.value}
-                hint={c.ip ? `实测出口 [${c.country ?? "?"}] ${c.ip}` : "尚未测通"}
-              />
-              <button
-                type="button"
-                className="ghost small danger"
-                disabled={saving}
-                onClick={() => void removeCustomProxy(c.value)}
-              >
-                移除
-              </button>
-            </div>
-          ))}
+          {customProxies.map((c) => {
+            const masked = maskProxyUrl(c.value);
+            const title = c.label && c.label !== c.value ? c.label : masked;
+            return (
+              <div key={c.value} className="setting-line">
+                <SettingLabel
+                  label={title}
+                  hint={c.ip ? `实测出口 [${c.country ?? "?"}] ${c.ip}` : "尚未测通"}
+                />
+                <button
+                  type="button"
+                  className="ghost small danger"
+                  disabled={saving}
+                  onClick={() => void removeCustomProxy(c.value)}
+                >
+                  移除
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -389,7 +409,7 @@ export function NetworkPage() {
                     <option value="">
                       跟随默认（{shortProxyAddress(overview?.default_proxy ?? overview?.detected_system_proxy)}）
                     </option>
-                    {!hasOption && <option value={currentValue}>{currentValue}（当前配置）</option>}
+                    {!hasOption && <option value={currentValue}>{maskProxyUrl(currentValue)}（当前配置）</option>}
                     {candidates.map((c) => (
                       <option key={c.value} value={c.value}>
                         {formatProxyOptionLabel(c, perspective)}

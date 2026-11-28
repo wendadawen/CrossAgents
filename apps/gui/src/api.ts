@@ -29,6 +29,7 @@ import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
 import type { ConnectInfo } from "@bindings/ConnectInfo";
 import type { CouncilRecord } from "@bindings/CouncilRecord";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
+import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
 import type { ImportAccountsResponse } from "@bindings/ImportAccountsResponse";
 import type { ImportSessionRequest } from "@bindings/ImportSessionRequest";
@@ -626,6 +627,10 @@ export const api = {
   createLinkInvite: (level?: DeviceLevel) =>
     request<LinkInvite>("POST", "/v1/link/invites", level ? { level } : {}),
   createAccount: (req: CreateAccountRequest) => request<Account>("POST", "/v1/accounts", req),
+  updateAccount: (id: string, req: UpdateAccountRequest) =>
+    request<Account>("POST", `/v1/accounts/${enc(id)}/update`, req),
+  selfCheckAccount: (id: string) =>
+    request<void>("POST", `/v1/accounts/${enc(id)}/self-check`),
   importCandidates: () => request<ImportAccountsResponse>("GET", "/v1/accounts/import"),
   importAccount: (req: ImportAccountRequest) => request<Account>("POST", "/v1/accounts/import", req),
   deleteAccount: (id: string) => request<void>("DELETE", `/v1/accounts/${enc(id)}`),
@@ -670,7 +675,14 @@ export const api = {
 };
 
 export function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/error sending request|timed out|timeout/i.test(msg)) {
+    return "请求超时或服务响应过慢，请稍后重试";
+  }
+  if (/connection refused|failed to fetch|networkerror/i.test(msg)) {
+    return "无法连接到 Hub 服务，请检查服务是否正在运行";
+  }
+  return msg;
 }
 
 export type IntegrationStatus = { outcome: string; snapshot?: string; integration?: string; applied?: string | null; diff?: string };

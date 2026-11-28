@@ -198,6 +198,31 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   assert.equal(networkTsx.includes("测 IP"), true);
 });
 
+test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCard, supports editing & self-check, and fixes Network add-proxy UX", () => {
+  const servicesTsx = readGui("views/Services.tsx");
+  const quotaTsx = readGui("views/Quota.tsx");
+  const networkTsx = readGui("views/Network.tsx");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(servicesTsx.includes("<VendorCliSection\n            key={activeVendor}"), true);
+  assert.equal(servicesTsx.includes("<VendorAccountsSection key={activeVendor}"), true);
+  assert.equal(servicesTsx.includes("model-account-pills"), true);
+
+  const cardStart = quotaTsx.indexOf("function ServiceAccountCard(");
+  const cardEnd = quotaTsx.indexOf("/** Account i's colour in every chart", cardStart);
+  assert.ok(cardStart !== -1 && cardEnd > cardStart);
+  const serviceCardSrc = quotaTsx.slice(cardStart, cardEnd);
+  assert.equal(serviceCardSrc.includes("<TokenUsage"), false);
+  assert.equal(serviceCardSrc.includes("实时"), false);
+  assert.equal(serviceCardSrc.includes("api.updateAccount"), true);
+  assert.equal(serviceCardSrc.includes("api.selfCheckAccount"), true);
+
+  assert.equal(networkTsx.includes("仅添加到列表"), true);
+  assert.equal(networkTsx.includes("保存并设为默认"), true);
+  assert.equal(networkTsx.includes("maskProxyUrl"), true);
+  assert.equal(/\.network-add-line\s*\{[^}]*flex-wrap:\s*wrap;/.test(stylesCss), true);
+});
+
 test("CLI self-check copy wraps cleanly and Network view follows native Settings cards with account identity", () => {
   const agentsTsx = readGui("views/Agents.tsx");
   const networkTsx = readGui("views/Network.tsx");

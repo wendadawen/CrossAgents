@@ -30,9 +30,9 @@ use crate::locate::Cli;
 use crate::process::{check_proxy, hide_console, system_proxy_env, without_internal_env};
 
 /// How long `qodercli status -o json` and `qodercli --list-models` may take.
-const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long [`probe_usage`] waits for `initialize` and `get_usage_info`.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Built-in Qoder model preset keys (`qodercli --list-models` prints their display names).
 const PRESETS: [(&str, &str); 5] = [

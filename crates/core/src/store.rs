@@ -348,6 +348,10 @@ pub trait Store: Send + Sync {
         let _ = account;
         Err(CoreError::Unsupported("update_account".into()))
     }
+    async fn rename_account(&self, old_id: &str, account: &Account) -> Result<(), CoreError> {
+        let _ = (old_id, account);
+        Err(CoreError::Unsupported("rename_account".into()))
+    }
     async fn get_account(&self, id: &str) -> Result<Account, CoreError>;
     async fn list_accounts(&self) -> Result<Vec<Account>, CoreError>;
     async fn delete_account(&self, id: &str) -> Result<(), CoreError>;

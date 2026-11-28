@@ -217,9 +217,13 @@ pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     // Only `--mcp-config` counts, so nothing from the CLI's own settings arrives with the
     // session. Claude Code and Qoder need that; CodeBuddy reads its own `mcp.json` and loading
     // it twice would start those servers twice (docs/research/multica.md §2.10).
+    // NOTE: `qodercli >= 1.1.101` rejects `--permission-prompt-tool stdio` when combined with
+    // `--input-format stream-json`, so only Claude Code receives that flag.
     if matches!(flavor, Flavor::Claude | Flavor::Qoder) {
         args.push("--strict-mcp-config".into());
-        args.extend(["--permission-prompt-tool".into(), "stdio".into()]);
+        if matches!(flavor, Flavor::Claude) {
+            args.extend(["--permission-prompt-tool".into(), "stdio".into()]);
+        }
         // A steered/replayed message is echoed with `isReplay` and the uuid we gave it.
         args.push("--replay-user-messages".into());
     }
@@ -1974,8 +1978,10 @@ mod tests {
         assert!(argv.contains(&"--strict-mcp-config".to_owned()));
         assert!(argv.contains(&"--replay-user-messages".to_owned()));
         assert!(
-            argv.windows(2)
-                .any(|w| w == ["--permission-prompt-tool", "stdio"])
+            !argv
+                .windows(2)
+                .any(|w| w == ["--permission-prompt-tool", "stdio"]),
+            "qodercli 1.1.101+ rejects --permission-prompt-tool stdio with stream-json: {argv:?}"
         );
         assert!(argv.windows(2).any(|w| w == ["--reasoning-effort", "high"]));
         assert!(!argv.contains(&"--effort".to_owned()));

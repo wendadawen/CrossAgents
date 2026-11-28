@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use crossagents_api_types::{EgressCandidate, SaveEgressProxyRequest};
 use crossagents_core::CoreError;
-use crossagents_drivers::process::{candidate_echo, normalize_proxy_url, system_proxy_url};
+use crossagents_drivers::process::{
+    candidate_echo, normalize_proxy_url, redact_proxy_url, system_proxy_url,
+};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 
@@ -55,7 +57,7 @@ pub fn save_proxy(home: &Path, req: SaveEgressProxyRequest) -> Result<Vec<SavedP
     let url = normalize_proxy_url(&req.url).ok_or_else(|| {
         CoreError::InvalidName(format!(
             "proxy address {:?} (expected e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080)",
-            req.url.trim()
+            redact_proxy_url(&req.url)
         ))
     })?;
     if url == "direct" {
@@ -106,7 +108,8 @@ pub async fn discover_candidates(
             .iter_mut()
             .find(|(u, _, _)| u.eq_ignore_ascii_case(&url))
         {
-            if source == "custom" && label != url {
+            let display = redact_proxy_url(&url);
+            if source == "custom" && label != display && label != url {
                 existing.1 = label;
             }
             return;
@@ -117,7 +120,8 @@ pub async fn discover_candidates(
     if let Some(sys) = system_proxy_url().and_then(|u| normalize_proxy_url(&u))
         && sys != "direct"
     {
-        push_unique(sys.clone(), format!("系统代理 ({sys})"), "system");
+        let display = redact_proxy_url(&sys);
+        push_unique(sys, format!("系统代理 ({display})"), "system");
     }
 
     for key in [
@@ -132,7 +136,8 @@ pub async fn discover_candidates(
             && let Some(url) = normalize_proxy_url(&val)
             && url != "direct"
         {
-            push_unique(url.clone(), format!("环境变量 ({url})"), "env");
+            let display = redact_proxy_url(&url);
+            push_unique(url, format!("环境变量 ({display})"), "env");
         }
     }
 
@@ -140,9 +145,10 @@ pub async fn discover_candidates(
         if let Some(url) = normalize_proxy_url(&saved.url)
             && url != "direct"
         {
+            let display = redact_proxy_url(&url);
             let label = match saved.label {
-                Some(name) if !name.is_empty() => format!("{name} ({url})"),
-                _ => url.clone(),
+                Some(name) if !name.is_empty() => format!("{name} ({display})"),
+                _ => display,
             };
             push_unique(url, label, "custom");
         }
@@ -152,7 +158,8 @@ pub async fn discover_candidates(
         if let Some(url) = normalize_proxy_url(extra)
             && url != "direct"
         {
-            push_unique(url.clone(), url, "custom");
+            let display = redact_proxy_url(&url);
+            push_unique(url, display, "custom");
         }
     }
 

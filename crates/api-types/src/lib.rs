@@ -2736,6 +2736,18 @@ pub struct CreateAccountRequest {
     pub import_default: bool,
 }
 
+/// `POST /v1/accounts/{id}/update`: edits an account's display label and/or renames its id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateAccountRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub label: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListAccountsResponse {
@@ -2840,6 +2852,27 @@ pub struct ImportSessionRequest {
     pub permission: Option<String>,
 }
 
+/// Outcome of the most recent explicit self-check run for an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountSelfCheck {
+    /// Whether a self-check is currently running for this account.
+    pub checking: bool,
+    /// `ok`, `auth_required`, `quota_error`, `network_error`, `protocol_failed`, or `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checked_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub latency_ms: Option<u64>,
+}
+
 /// One account with its live status and models. `GET /v1/quota` lists every account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2864,6 +2897,10 @@ pub struct AccountQuota {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub egress_block: Option<String>,
+    /// Most recent explicit self-check state for this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_check: Option<AccountSelfCheck>,
 }
 
 /// Latest observed network exit for an account.

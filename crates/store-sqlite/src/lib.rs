@@ -2334,6 +2334,75 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    async fn rename_account(&self, old_id: &str, account: &Account) -> Result<(), CoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let result = sqlx::query("UPDATE accounts SET id = ?, data = ? WHERE id = ?")
+            .bind(account.id.clone())
+            .bind(serde_json::to_string(account).map_err(storage)?)
+            .bind(old_id.to_owned())
+            .execute(&mut *tx)
+            .await;
+        match result {
+            Ok(done) if done.rows_affected() == 0 => {
+                tx.rollback().await.map_err(storage)?;
+                return Err(CoreError::NotFound {
+                    kind: "account",
+                    id: old_id.to_owned(),
+                });
+            }
+            Ok(_) => {}
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                tx.rollback().await.map_err(storage)?;
+                return Err(CoreError::Conflict(format!(
+                    "account {:?} already exists",
+                    account.id
+                )));
+            }
+            Err(e) => {
+                tx.rollback().await.map_err(storage)?;
+                return Err(storage(e));
+            }
+        }
+        sqlx::query("UPDATE egress_records SET account = ? WHERE account = ?")
+            .bind(account.id.clone())
+            .bind(old_id.to_owned())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        sqlx::query("UPDATE OR REPLACE unavailable_models SET account = ? WHERE account = ?")
+            .bind(account.id.clone())
+            .bind(old_id.to_owned())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let agent_rows = sqlx::query("SELECT id, config FROM agents")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        for row in agent_rows {
+            let agent_id: String = row.try_get("id").map_err(storage)?;
+            let raw_config: String = row.try_get("config").map_err(storage)?;
+            if let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(&raw_config)
+                && let Some(obj) = cfg.as_object_mut()
+                && obj.get("account").and_then(|v| v.as_str()) == Some(old_id)
+            {
+                obj.insert(
+                    "account".to_owned(),
+                    serde_json::Value::String(account.id.clone()),
+                );
+                let updated = serde_json::to_string(&cfg).map_err(storage)?;
+                sqlx::query("UPDATE agents SET config = ? WHERE id = ?")
+                    .bind(updated)
+                    .bind(agent_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
+        }
+        tx.commit().await.map_err(storage)?;
+        Ok(())
+    }
+
     async fn get_account(&self, id: &str) -> Result<Account, CoreError> {
         let data: Option<String> = sqlx::query_scalar("SELECT data FROM accounts WHERE id = ?")
             .bind(id.to_owned())
@@ -2995,6 +3064,83 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn rename_account_atomically_updates_account_egress_models_and_agents() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rename.db");
+        let store = SqliteStore::open(&path).await.unwrap();
+        let account = Account {
+            codebuddy_site: None,
+            egress: None,
+            proxy: None,
+            id: "old-id".into(),
+            provider: "claude".into(),
+            label: "Old".into(),
+            home: PathBuf::from("/tmp/old-id"),
+            created_at: Utc::now(),
+        };
+        store.insert_account(&account).await.unwrap();
+        store
+            .insert_egress_record(&crossagents_core::EgressRecord {
+                account: "old-id".into(),
+                egress_ip: Some("198.51.100.1".into()),
+                asn: None,
+                country: Some("US".into()),
+                at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        store
+            .record_unavailable_model("claude", "old-id", "claude-3-5", "quota")
+            .await
+            .unwrap();
+        let agent_id = AgentId::new();
+        let agent = Agent {
+            node: None,
+            id: agent_id,
+            name: "w1".into(),
+            name_source: NameSource::Chosen,
+            plugin: "claude".into(),
+            driver: None,
+            model: None,
+            role: crossagents_core::Role::Worker,
+            home: PathBuf::from("/tmp/w1"),
+            cwd: PathBuf::from("/tmp/cwd"),
+            config: serde_json::json!({ "account": "old-id", "extra": true }),
+            status: AgentStatus::Stopped,
+            created_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+        };
+        store.insert_agent(&agent).await.unwrap();
+
+        let renamed = Account {
+            id: "new-id".into(),
+            label: "New".into(),
+            home: PathBuf::from("/tmp/new-id"),
+            ..account.clone()
+        };
+        store.rename_account("old-id", &renamed).await.unwrap();
+
+        assert!(store.get_account("old-id").await.is_err());
+        assert_eq!(store.get_account("new-id").await.unwrap().label, "New");
+        assert_eq!(store.list_egress_records("new-id").await.unwrap().len(), 1);
+        assert!(store.list_egress_records("old-id").await.unwrap().is_empty());
+        assert_eq!(
+            store
+                .unavailable_model("claude", "new-id", "claude-3-5")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("quota")
+        );
+        let reloaded = store.get_agent(&AgentKey::Id(agent_id)).await.unwrap();
+        assert_eq!(reloaded.config["account"], "new-id");
+        assert_eq!(reloaded.config["extra"], true);
     }
 
     #[tokio::test]

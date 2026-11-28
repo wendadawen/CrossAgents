@@ -6,12 +6,13 @@
 //! assistant reply before recording `ok`. Auth errors, quota limits, CN-direct blocks, timeouts,
 //! and protocol errors are classified accurately instead of falsely marking the CLI `known_good`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use crossagents_api_types::AccountSelfCheck;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, EventBus, EventKind, ExitCause, NameSource,
     PermissionPolicy, Role, SessionEventKind, SessionSpec,
@@ -19,7 +20,7 @@ use crossagents_core::{
 use tokio::sync::{Mutex, mpsc};
 
 use crate::accounts::Accounts;
-use crate::cli_runs::{CliRuns, protocol_failure};
+use crate::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
 
 /// How long the one turn may take before the check gives up and marks a failure/timeout.
 const TURN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -27,6 +28,8 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub struct SelfCheck {
     running: Mutex<HashSet<String>>,
+    account_running: std::sync::Mutex<HashSet<String>>,
+    account_results: std::sync::Mutex<HashMap<String, SelfCheckRecord>>,
 }
 
 impl SelfCheck {
@@ -37,6 +40,35 @@ impl SelfCheck {
     /// Whether a check of `plugin` is running now.
     pub async fn running(&self, plugin: &str) -> bool {
         self.running.lock().await.contains(plugin)
+    }
+
+    /// Current or latest explicit self-check state for `account_id`.
+    pub fn account_state(&self, account_id: &str) -> Option<AccountSelfCheck> {
+        let checking = self.account_running.lock().unwrap().contains(account_id);
+        let record = self
+            .account_results
+            .lock()
+            .unwrap()
+            .get(account_id)
+            .cloned();
+        if !checking && record.is_none() {
+            return None;
+        }
+        Some(AccountSelfCheck {
+            checking,
+            status: record.as_ref().map(|r| r.status.clone()),
+            message: record.as_ref().and_then(|r| r.message.clone()),
+            checked_at: record.as_ref().map(|r| r.checked_at),
+            latency_ms: record.as_ref().and_then(|r| r.latency_ms),
+        })
+    }
+
+    /// Moves any stored self-check result when an account id is renamed.
+    pub fn rename_account(&self, old_id: &str, new_id: &str) {
+        let mut results = self.account_results.lock().unwrap();
+        if let Some(record) = results.remove(old_id) {
+            results.insert(new_id.to_owned(), record);
+        }
     }
 
     /// Starts an end-to-end check of `driver`'s CLI in the background; false when one is
@@ -60,6 +92,13 @@ impl SelfCheck {
             return false;
         }
         let path = located.path.display().to_string();
+        let account_id = accounts.preferred_account_id(&plugin).await;
+        if let Some(aid) = &account_id {
+            self.account_running.lock().unwrap().insert(aid.clone());
+            let _ = bus
+                .publish(EventKind::AccountQuotaUpdated { id: aid.clone() })
+                .await;
+        }
         let this = self.clone();
         let _ = bus
             .publish(EventKind::PluginChanged {
@@ -67,11 +106,104 @@ impl SelfCheck {
             })
             .await;
         tokio::spawn(async move {
-            check(runs, accounts, driver, path, version, model).await;
+            let record = check(
+                runs,
+                accounts,
+                driver,
+                path,
+                version,
+                account_id.clone(),
+                model,
+            )
+            .await;
             this.running.lock().await.remove(&plugin);
+            if let Some(aid) = account_id {
+                this.account_running.lock().unwrap().remove(&aid);
+                this.account_results.lock().unwrap().insert(aid.clone(), record);
+                let _ = bus
+                    .publish(EventKind::AccountQuotaUpdated { id: aid })
+                    .await;
+            }
             let _ = bus.publish(EventKind::PluginChanged { name: plugin }).await;
         });
         true
+    }
+
+    /// Starts an end-to-end check targeting a specific `account_id` in the background.
+    pub async fn start_for_account(
+        self: &Arc<Self>,
+        bus: Arc<EventBus>,
+        runs: Arc<CliRuns>,
+        accounts: Arc<Accounts>,
+        driver: Arc<dyn Driver>,
+        account_id: String,
+        model: Option<String>,
+    ) -> bool {
+        let plugin = driver.name().to_owned();
+        let Some(located) = driver.cli_status().await.and_then(|status| status.located) else {
+            return false;
+        };
+        let Some(version) = located.version else {
+            return false;
+        };
+        if !self
+            .account_running
+            .lock()
+            .unwrap()
+            .insert(account_id.clone())
+        {
+            return false;
+        }
+        let path = located.path.display().to_string();
+        let this = self.clone();
+        let _ = bus
+            .publish(EventKind::AccountQuotaUpdated {
+                id: account_id.clone(),
+            })
+            .await;
+        tokio::spawn(async move {
+            let record = check(
+                runs,
+                accounts,
+                driver,
+                path,
+                version,
+                Some(account_id.clone()),
+                model,
+            )
+            .await;
+            this.account_running.lock().unwrap().remove(&account_id);
+            this.account_results
+                .lock()
+                .unwrap()
+                .insert(account_id.clone(), record);
+            let _ = bus
+                .publish(EventKind::AccountQuotaUpdated { id: account_id })
+                .await;
+            let _ = bus.publish(EventKind::PluginChanged { name: plugin }).await;
+        });
+        true
+    }
+}
+
+fn record_outcome(
+    runs: &CliRuns,
+    plugin: &str,
+    path: &str,
+    version: &str,
+    status: &str,
+    message: Option<&str>,
+    latency_ms: Option<u64>,
+) -> SelfCheckRecord {
+    runs.record_self_check(plugin, path, version, status, message, latency_ms);
+    SelfCheckRecord {
+        status: status.to_owned(),
+        message: message
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(500).collect()),
+        checked_at: Utc::now(),
+        latency_ms,
     }
 }
 
@@ -81,14 +213,16 @@ async fn check(
     driver: Arc<dyn Driver>,
     path: String,
     version: String,
+    target_account: Option<String>,
     model: Option<String>,
-) {
+) -> SelfCheckRecord {
     let started = Instant::now();
     let plugin = driver.name().to_owned();
     let cwd = std::env::temp_dir().join(format!("crossagents-self-check-{}", uuid::Uuid::new_v4()));
     if let Err(err) = std::fs::create_dir_all(&cwd) {
         tracing::warn!(%plugin, error = %err, "cannot make a directory for the self-check");
-        runs.record_self_check(
+        return record_outcome(
+            &runs,
             &plugin,
             &path,
             &version,
@@ -96,10 +230,12 @@ async fn check(
             Some(&format!("无法创建临时目录：{err}")),
             Some(started.elapsed().as_millis() as u64),
         );
-        return;
     }
 
-    let account_id = accounts.preferred_account_id(&plugin).await;
+    let account_id = match target_account {
+        Some(id) => Some(id),
+        None => accounts.preferred_account_id(&plugin).await,
+    };
     let config = match &account_id {
         Some(id) => serde_json::json!({ "account": id }),
         None => serde_json::json!({}),
@@ -125,7 +261,9 @@ async fn check(
 
     if let Err(err) = accounts.verify_session_exit(&agent).await {
         let msg = err.to_string();
-        runs.record_self_check(
+        let _ = std::fs::remove_dir_all(&cwd);
+        return record_outcome(
+            &runs,
             &plugin,
             &path,
             &version,
@@ -133,8 +271,6 @@ async fn check(
             Some(&msg),
             Some(started.elapsed().as_millis() as u64),
         );
-        let _ = std::fs::remove_dir_all(&cwd);
-        return;
     }
 
     let env = match accounts.agent_env(&agent).await {
@@ -142,7 +278,9 @@ async fn check(
         Err(err) => {
             let msg = err.to_string();
             let status = classify_self_check_error(&msg);
-            runs.record_self_check(
+            let _ = std::fs::remove_dir_all(&cwd);
+            return record_outcome(
+                &runs,
                 &plugin,
                 &path,
                 &version,
@@ -150,8 +288,6 @@ async fn check(
                 Some(&msg),
                 Some(started.elapsed().as_millis() as u64),
             );
-            let _ = std::fs::remove_dir_all(&cwd);
-            return;
         }
     };
 
@@ -222,39 +358,43 @@ async fn check(
         .or_else(|| errors.into_iter().next())
         .or_else(|| output_error_reason(&reply_text).map(str::to_owned));
 
-    if let Some(reason) = error_reason {
+    let record = if let Some(reason) = error_reason {
         let status = classify_self_check_error(&reason);
         tracing::info!(%plugin, status, reason = %reason, "self-check finished with error");
-        runs.record_self_check(
+        record_outcome(
+            &runs,
             &plugin,
             &path,
             &version,
             status,
             Some(&reason),
             Some(elapsed_ms),
-        );
+        )
     } else if reply_text.trim().is_empty() {
         tracing::info!(%plugin, "self-check ended without assistant output");
-        runs.record_self_check(
+        record_outcome(
+            &runs,
             &plugin,
             &path,
             &version,
             "failed",
             Some("CLI 未返回有效回复：请检查账号登录、额度或代理配置"),
             Some(elapsed_ms),
-        );
+        )
     } else {
-        runs.record_self_check(
+        record_outcome(
+            &runs,
             &plugin,
             &path,
             &version,
             "ok",
             Some("已收到模型回复"),
             Some(elapsed_ms),
-        );
-    }
+        )
+    };
 
     let _ = std::fs::remove_dir_all(&cwd);
+    record
 }
 
 fn classify_self_check_error(message: &str) -> &'static str {

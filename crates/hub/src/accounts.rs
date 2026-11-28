@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Utc};
 use crossagents_api_types::{
     AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountRequest,
-    EgressFingerprint, ExitProbeInfo, LoginStarted, UsageSeriesGroup, UsageSeriesResponse,
+    EgressFingerprint, ExitProbeInfo, LoginStarted, UpdateAccountRequest, UsageSeriesGroup,
+    UsageSeriesResponse,
 };
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
@@ -32,6 +33,9 @@ const SERVE_LOGIN_POLL: Duration = Duration::from_secs(3);
 const LOGIN_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// A status older than this is refreshed in the background while it is still served.
 const STATUS_TTL: Duration = Duration::from_secs(60);
+/// Upper bound a bulk `/v1/quota` overview will wait for a cold provider probe before
+/// returning a background-loading placeholder so slow CLIs never stall the hub or GUI.
+const OVERVIEW_PROBE_WAIT: Duration = Duration::from_secs(8);
 
 /// The last status read per account, with when.
 type Statuses = Arc<std::sync::Mutex<HashMap<String, (Instant, AccountStatus)>>>;
@@ -170,8 +174,9 @@ impl Accounts {
                 None => None,
                 Some(raw) => Some(
                     crossagents_drivers::process::normalize_proxy_url(raw).ok_or_else(|| {
+                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
                         CoreError::InvalidName(format!(
-                            "proxy address {raw:?} (expected \"direct\", http://host:port or socks5://host:port)"
+                            "proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
                         ))
                     })?,
                 ),
@@ -829,6 +834,110 @@ impl Accounts {
         Ok(account)
     }
 
+    /// Edits an account's display label and/or renames its id atomically.
+    pub async fn update(&self, id: &str, req: UpdateAccountRequest) -> Result<Account, CoreError> {
+        let _creating = self.creating.lock().await;
+        let current = self.store().get_account(id).await?;
+        let new_id = req
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&current.id)
+            .to_owned();
+        let new_label = req
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&current.label)
+            .to_owned();
+
+        if new_id == current.id {
+            let mut updated = current;
+            updated.label = new_label;
+            self.store().update_account(&updated).await?;
+            self.bus
+                .publish(EventKind::AccountQuotaUpdated {
+                    id: updated.id.clone(),
+                })
+                .await?;
+            return Ok(updated);
+        }
+
+        validate_slug(&new_id)?;
+        if self.logins.lock().await.contains_key(id) {
+            return Err(CoreError::Conflict(
+                "该账号正在登录中，请先完成登录再修改账号 ID".into(),
+            ));
+        }
+        for agent in self.store().list_agents().await? {
+            if agent.status == AgentStatus::Running
+                && self.account_for(&agent).await.as_deref() == Some(id)
+            {
+                return Err(CoreError::Conflict(format!(
+                    "账号正被运行中的会话「{}」使用，请先停止该会话再修改账号 ID",
+                    agent.name
+                )));
+            }
+        }
+        if self.store().get_account(&new_id).await.is_ok() {
+            return Err(CoreError::Conflict(format!("账号 ID {new_id:?} 已存在")));
+        }
+
+        let managed_old = self.root.join(id);
+        let mut updated = current.clone();
+        updated.id = new_id.clone();
+        updated.label = new_label;
+        let mut renamed_dir: Option<(PathBuf, PathBuf)> = None;
+        if same_path(&current.home, &managed_old) {
+            let new_home = self.root.join(&new_id);
+            if new_home.exists() {
+                return Err(CoreError::Conflict(format!(
+                    "目标账号目录已存在：{}",
+                    new_home.display()
+                )));
+            }
+            if current.home.exists() {
+                std::fs::rename(&current.home, &new_home).map_err(|e| {
+                    CoreError::Storage(format!("无法重命名账号目录：{}", e))
+                })?;
+                renamed_dir = Some((current.home.clone(), new_home.clone()));
+            } else {
+                std::fs::create_dir_all(&new_home).map_err(|e| {
+                    CoreError::Storage(format!("无法创建目标账号目录：{}", e))
+                })?;
+            }
+            updated.home = new_home;
+        }
+
+        if let Err(err) = self.store().rename_account(id, &updated).await {
+            if let Some((old_dir, new_dir)) = renamed_dir {
+                let _ = std::fs::rename(&new_dir, &old_dir);
+            }
+            return Err(err);
+        }
+
+        migrate_map_key(&mut self.statuses.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.observed.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.refresh_attempts.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.default_models.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.fingerprint_proxy.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.risk.lock().unwrap(), id, &new_id);
+        migrate_map_key(&mut self.egress_blocks.lock().unwrap(), id, &new_id);
+        self.model_reads.lock().unwrap().entries.remove(id);
+
+        self.bus
+            .publish(EventKind::AccountRemoved { id: id.to_owned() })
+            .await?;
+        self.bus
+            .publish(EventKind::AccountCreated {
+                account: updated.clone(),
+            })
+            .await?;
+        Ok(updated)
+    }
+
     /// Forgets the account. Its files stay on disk (they may be the user's own `~/.codex`).
     pub async fn remove(&self, id: &str) -> Result<(), CoreError> {
         self.store().delete_account(id).await?;
@@ -842,6 +951,95 @@ impl Accounts {
             .publish(EventKind::AccountRemoved { id: id.to_owned() })
             .await?;
         Ok(())
+    }
+
+    fn apply_observed(&self, id: &str, status: &mut AccountStatus) {
+        let observed = self.observed.lock().unwrap().get(id).cloned();
+        if let Some(observation) = observed
+            && status.as_of.is_none_or(|as_of| observation.at > as_of)
+        {
+            let at = observation.at;
+            let limits = observation.limits;
+            status.rate_limits = limits.windows;
+            if limits.credits.is_some() {
+                status.credits = limits.credits;
+            }
+            if limits.plan.is_some() {
+                status.plan = limits.plan;
+            }
+            status.limit_reached = limits.reached.is_some();
+            status.limits = limits.by_limit;
+            status.reset_credits = limits.reset_credits.unwrap_or_default();
+            status.source = Some(DataSource::Live);
+            status.as_of = Some(at);
+            status.note = None;
+        }
+    }
+
+    /// Bounded status read for `/v1/quota`: returns cached status immediately (refreshing
+    /// stale entries in the background) and waits at most [`OVERVIEW_PROBE_WAIT`] on a cold
+    /// account before handing back a probing placeholder and letting background SSE finish.
+    pub async fn status_for_overview(&self, id: &str) -> Result<AccountStatus, CoreError> {
+        if let Some(reason) = self.risk_reason(id) {
+            let cached = self
+                .statuses
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|(_, status)| status.clone());
+            return Ok(cached.unwrap_or_else(|| paused_status(reason)));
+        }
+        let account = self.store().get_account(id).await?;
+        let provider = self.provider(&account.provider)?.clone();
+        let cached = self.statuses.lock().unwrap().get(id).cloned();
+        let mut status = match cached {
+            Some((read_at, status)) => {
+                if read_at.elapsed() >= STATUS_TTL {
+                    self.refresh_status_throttled(account, provider);
+                }
+                status
+            }
+            None => {
+                self.refresh_status(account, provider);
+                let deadline = Instant::now() + OVERVIEW_PROBE_WAIT;
+                loop {
+                    if let Some((_, status)) = self.statuses.lock().unwrap().get(id).cloned() {
+                        break status;
+                    }
+                    if Instant::now() >= deadline {
+                        break AccountStatus {
+                            logged_in: false,
+                            auth_mode: None,
+                            email: None,
+                            plan: None,
+                            subscription_until: None,
+                            rate_limits: Vec::new(),
+                            limit_reached: false,
+                            credits: None,
+                            limits: Vec::new(),
+                            reset_credits: Vec::new(),
+                            source: None,
+                            as_of: None,
+                            note: Some("正在后台检测账号状态与额度…".to_owned()),
+                        };
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        };
+        self.apply_observed(id, &mut status);
+        Ok(status)
+    }
+
+    /// Bounded model list read for `/v1/quota` so one hanging CLI never stalls overview loads.
+    pub async fn models_for_overview(
+        &self,
+        id: &str,
+    ) -> Result<Vec<crossagents_core::ModelInfo>, CoreError> {
+        match tokio::time::timeout(OVERVIEW_PROBE_WAIT, self.models(id)).await {
+            Ok(result) => result,
+            Err(_) => Ok(Vec::new()),
+        }
     }
 
     /// The provider's view of the account, with the quota agents reported since if that is
@@ -880,26 +1078,7 @@ impl Accounts {
                 status
             }
         };
-        let observed = self.observed.lock().unwrap().get(id).cloned();
-        if let Some(observation) = observed
-            && status.as_of.is_none_or(|as_of| observation.at > as_of)
-        {
-            let at = observation.at;
-            let limits = observation.limits;
-            status.rate_limits = limits.windows;
-            if limits.credits.is_some() {
-                status.credits = limits.credits;
-            }
-            if limits.plan.is_some() {
-                status.plan = limits.plan;
-            }
-            status.limit_reached = limits.reached.is_some();
-            status.limits = limits.by_limit;
-            status.reset_credits = limits.reset_credits.unwrap_or_default();
-            status.source = Some(DataSource::Live);
-            status.as_of = Some(at);
-            status.note = None;
-        }
+        self.apply_observed(id, &mut status);
         Ok(status)
     }
 
@@ -1923,6 +2102,12 @@ fn keep_last_quota(previous: Option<&AccountStatus>, fresh: AccountStatus) -> Ac
             ..fresh
         },
         _ => fresh,
+    }
+}
+
+fn migrate_map_key<V>(map: &mut HashMap<String, V>, old_id: &str, new_id: &str) {
+    if let Some(value) = map.remove(old_id) {
+        map.insert(new_id.to_owned(), value);
     }
 }
 

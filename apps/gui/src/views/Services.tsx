@@ -71,6 +71,7 @@ export function ServicesPage() {
   }
 
   const activePlugin = pluginList.find((p) => p.name === activeVendor);
+  const activeAccounts = allAccounts.filter((a) => a.account.provider === activeVendor);
 
   return (
     <div className="services-page">
@@ -97,11 +98,16 @@ export function ServicesPage() {
 
       {activeVendor && (
         <>
-          <VendorCliSection pluginName={activeVendor} />
-          <VendorAccountsSection provider={activeVendor} />
+          <VendorCliSection
+            key={activeVendor}
+            pluginName={activeVendor}
+            hasAccounts={activeAccounts.length > 0}
+          />
+          <VendorAccountsSection key={activeVendor} provider={activeVendor} />
           <VendorModelsSection
             key={activeVendor}
             plugin={activePlugin}
+            accounts={activeAccounts}
             onSaved={plugins.reload}
           />
         </>
@@ -120,15 +126,18 @@ type ModelRows = { key: string; label: string; id: string; models: string[] };
 
 export function VendorModelsSection({
   plugin,
+  accounts = [],
   onSaved,
 }: {
   plugin?: PluginInfo;
+  accounts?: AccountQuota[];
   onSaved: () => void;
 }) {
   const [saved, setSaved] = useState<PluginInfo>();
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const [accountFilter, setAccountFilter] = useState<string>("all");
 
   if (!plugin || plugin.all_models.length === 0) {
     return (
@@ -151,9 +160,16 @@ export function VendorModelsSection({
   const allOn = !p.shown;
   const needle = query.trim().toLowerCase();
   const cursor = usesVariantReasoning(p.name);
-  const rows: ModelRows[] = cursor
+  const allRows: ModelRows[] = cursor
     ? cursorFamilies(all).map((f) => ({ key: f.base, label: prettyModel(f.base), id: f.base, models: f.variants }))
     : all.map((m) => ({ key: m, label: prettyModel(m), id: m, models: [m] }));
+  const selectedAccount = accounts.length > 1 ? accounts.find((a) => a.account.id === accountFilter) : undefined;
+  const selectedAccountModelIds = selectedAccount
+    ? new Set(selectedAccount.models.map((m) => m.id))
+    : undefined;
+  const rows = selectedAccountModelIds
+    ? allRows.filter((r) => r.models.some((m) => selectedAccountModelIds.has(m)))
+    : allRows;
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const matches = (m: string) => !needle || m.toLowerCase().includes(needle) || prettyModel(m).toLowerCase().includes(needle);
   const matchesRow = (r: ModelRows) => matches(r.key) || r.models.some(matches);
@@ -205,7 +221,7 @@ export function VendorModelsSection({
             <InfoTip text={`列表已在 config.toml 的 [plugins.${p.name}] models 中固定，仅可在其中勾选。`} />
           )}
         </h2>
-        <span className="chip">{cursor ? `${onRows.length} / ${rows.length}` : `${on.size} / ${all.length}`}</span>
+        <span className="chip">{cursor || selectedAccountModelIds ? `${onRows.length} / ${rows.length}` : `${on.size} / ${all.length}`}</span>
         <span className="spacer" />
         {needle ? (
           <>
@@ -232,12 +248,12 @@ export function VendorModelsSection({
           </>
         ) : (
           <>
-            {!allOn && (
+            {!allOn && rows.length > 0 && (
               <button type="button" className="ghost small" onClick={() => void save(null)}>
                 全部打开
               </button>
             )}
-            {(cursor ? onRows.length > 1 : on.size > 1) && (
+            {rows.length > 0 && (cursor ? onRows.length > 1 : on.size > 1) && (
               <button
                 type="button"
                 className="ghost small"
@@ -250,7 +266,34 @@ export function VendorModelsSection({
           </>
         )}
       </div>
-      {rows.length > 8 && (
+      {accounts.length > 1 && (
+        <div className="model-account-pills" role="group" aria-label="按账号筛选模型">
+          <button
+            type="button"
+            className={`model-account-pill${!selectedAccount ? " active" : ""}`}
+            onClick={() => setAccountFilter("all")}
+          >
+            <span>全部</span>
+            <span className="muted small">{allRows.length}</span>
+          </button>
+          {accounts.map((a) => {
+            const active = selectedAccount?.account.id === a.account.id;
+            return (
+              <button
+                key={a.account.id}
+                type="button"
+                className={`model-account-pill${active ? " active" : ""}`}
+                title={[a.status.email, a.account.id].filter(Boolean).join(" · ")}
+                onClick={() => setAccountFilter(a.account.id)}
+              >
+                <span>{a.account.label || a.account.id}</span>
+                <span className="muted small">{a.models.length}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {allRows.length > 8 && (
         <label className="settings-search">
           <Icon name="search" size={14} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
@@ -260,7 +303,11 @@ export function VendorModelsSection({
       {!shown.length ? (
         <div className="setting-card">
           <div className="setting-line">
-            <span className="setting-hint">没有匹配的模型。</span>
+            <span className="setting-hint">
+              {selectedAccount && selectedAccount.models.length === 0
+                ? "该账号尚未返回模型列表，请先确认已登录。"
+                : "没有匹配的模型。"}
+            </span>
           </div>
         </div>
       ) : grouped ? (

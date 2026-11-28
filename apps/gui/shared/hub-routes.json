@@ -90,6 +90,8 @@
   {"method":"GET","path":"^/v1/accounts/import$","level":"read"},
   {"method":"POST","path":"^/v1/accounts/import$","level":"admin"},
   {"method":"DELETE","path":"^/v1/accounts/[^/]+$","level":"admin"},
+  {"method":"POST","path":"^/v1/accounts/[^/]+/update$","level":"admin"},
+  {"method":"POST","path":"^/v1/accounts/[^/]+/self-check$","level":"admin"},
   {"method":"GET","path":"^/v1/accounts/[^/]+/usage$","level":"read"},
   {"method":"POST","path":"^/v1/accounts/[^/]+/login$","level":"admin"},
   {"method":"POST","path":"^/v1/accounts/[^/]+/egress$","level":"admin"},

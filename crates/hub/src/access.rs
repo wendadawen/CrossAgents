@@ -73,6 +73,8 @@ pub fn required(method: &Method, pattern: &str) -> Level {
             | ("POST", "/v1/accounts")
             | ("POST", "/v1/accounts/import")
             | ("DELETE", "/v1/accounts/{id}")
+            | ("POST", "/v1/accounts/{id}/update")
+            | ("POST", "/v1/accounts/{id}/self-check")
             | ("POST", "/v1/accounts/{id}/login")
             | ("POST", "/v1/accounts/{id}/egress")
             | ("POST", "/v1/egress/proxies")
@@ -255,6 +257,14 @@ mod tests {
         assert_eq!(required(&Method::POST, "/v1/accounts/import"), Level::Admin);
         assert_eq!(required(&Method::GET, "/v1/accounts/import"), Level::Read);
         assert_eq!(required(&Method::DELETE, "/v1/accounts/{id}"), Level::Admin);
+        assert_eq!(
+            required(&Method::POST, "/v1/accounts/{id}/update"),
+            Level::Admin
+        );
+        assert_eq!(
+            required(&Method::POST, "/v1/accounts/{id}/self-check"),
+            Level::Admin
+        );
         assert_eq!(
             required(&Method::POST, "/v1/plugins/{name}/install"),
             Level::Admin

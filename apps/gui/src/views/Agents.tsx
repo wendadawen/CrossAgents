@@ -129,7 +129,13 @@ const PROBE_POLLS = 40;
 /**
  * CLI engine card for a single vendor (`pluginName`), hosted inside 设置 → AI 服务.
  */
-export function VendorCliSection({ pluginName }: { pluginName: string }) {
+export function VendorCliSection({
+  pluginName,
+  hasAccounts = false,
+}: {
+  pluginName: string;
+  hasAccounts?: boolean;
+}) {
   const plugins = usePlugins();
   const [confirm, setConfirm] = useState<Job>();
   const [jobs, setJobs] = useState<Record<string, Progress>>({});
@@ -246,6 +252,7 @@ export function VendorCliSection({ pluginName }: { pluginName: string }) {
     <section className="settings-section">
       <div className="settings-head">
         <h2>CLI 引擎</h2>
+        <span className="setting-hint">本机共用引擎 · 所有账号共用同一 CLI、升级与文档</span>
         <div className="spacer" />
         <button
           type="button"
@@ -319,7 +326,7 @@ export function VendorCliSection({ pluginName }: { pluginName: string }) {
                       )}
                       {cli.installed ? (
                         <>
-                          {cli.version && !cli.below_minimum && (
+                          {!hasAccounts && cli.version && !cli.below_minimum && (
                             <button
                               type="button"
                               className="ghost cli-check-btn"

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use crossagents_api_types::ExitProbeInfo;
 use crossagents_core::CoreError;
-use crossagents_drivers::process::{effective_proxy_url, normalize_proxy_url};
+use crossagents_drivers::process::{effective_proxy_url, normalize_proxy_url, redact_proxy_url};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -125,8 +125,9 @@ impl NetworkService {
                 None => Some(None),
                 Some(raw) => {
                     let normalized = normalize_proxy_url(raw).ok_or_else(|| {
+                        let redacted = redact_proxy_url(raw);
                         CoreError::InvalidName(format!(
-                            "代理地址无效：{raw:?}（示例：http://127.0.0.1:7890、socks5://127.0.0.1:1080 或 direct）"
+                            "代理地址无效：{redacted:?}（示例：http://127.0.0.1:7890、socks5://127.0.0.1:1080 或 direct）"
                         ))
                     })?;
                     Some(Some(normalized))
