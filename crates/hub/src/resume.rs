@@ -153,9 +153,9 @@ fn command(f: &Facts, shell: Shell, env: &[ResumeEnv]) -> Result<String, String>
             vec!["--resume".into()]
         }
         DriverKind::CodexNative => vec!["resume".into()],
-        DriverKind::CursorNative | DriverKind::GeminiNative => vec!["--resume".into()],
+        DriverKind::CursorNative => vec!["--resume".into()],
         DriverKind::AntigravityNative => vec!["--conversation".into()],
-        DriverKind::WithNative | DriverKind::AcpGeneric => {
+        DriverKind::AcpGeneric => {
             return Err(format!(
                 "{kind} 驱动的 CLI 没有在终端里按 session id 接着聊的命令"
             ));
@@ -463,7 +463,7 @@ mod tests {
         };
         assert!(why(&|f| f.session_id = None).contains("还没开过会话"));
         assert!(why(&|f| f.resumes = false).contains("不能恢复会话"));
-        assert!(why(&|f| f.kind = Some(DriverKind::WithNative)).contains("没有在终端里"));
+        assert!(why(&|f| f.kind = Some(DriverKind::AcpGeneric)).contains("没有在终端里"));
         assert!(why(&|f| f.external = true).contains("外部接入"));
         assert!(
             why(&|f| f.context_lost = Some("run「x」删除了".into())).contains("run「x」删除了")

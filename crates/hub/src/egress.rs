@@ -14,6 +14,8 @@ use tokio::net::TcpStream;
 
 /// Default plain-HTTP trace endpoint that answers with `ip=` and `loc=` (two-letter country).
 const DEFAULT_TRACE_URL: &str = "http://www.cloudflare.com/cdn-cgi/trace";
+/// Secondary plain-HTTP JSON endpoint used when Cloudflare trace cannot be reached.
+const FALLBACK_ECHO_URL: &str = "http://ip-api.com/json/?fields=status,countryCode,query,as";
 
 /// Common local proxy ports (Clash / Mihomo / Verge / FlClash / v2rayN / Xray / NekoRay /
 /// Hiddify / Privoxy / iOA) probed on `127.0.0.1`.
@@ -96,7 +98,7 @@ pub async fn discover_candidates(
 ) -> Vec<EgressCandidate> {
     let mut seeds: Vec<(String, String, String)> = vec![(
         "direct".to_owned(),
-        "直连 (Direct)".to_owned(),
+        "直连".to_owned(),
         "direct".to_owned(),
     )];
     let mut push_unique = |url: String, label: String, source: &str| {
@@ -217,6 +219,11 @@ pub async fn probe_exit(
         return parsed;
     }
     if let Some(body) = candidate_echo(DEFAULT_TRACE_URL, proxy_url).await
+        && let Some(parsed) = parse_echo_body(&body)
+    {
+        return parsed;
+    }
+    if let Some(body) = candidate_echo(FALLBACK_ECHO_URL, proxy_url).await
         && let Some(parsed) = parse_echo_body(&body)
     {
         return parsed;

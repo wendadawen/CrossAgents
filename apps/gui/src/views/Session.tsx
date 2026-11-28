@@ -21,7 +21,7 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, loadAgentImage, type ImageLoad, OneLine, StatusChip, Vendor, agentTitle, agentTone, beyondFirstLine, displayName, firstLine, firstSentence, RelationChip, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, loadAgentImage, type ImageLoad, OneLine, StatusChip, Vendor, VendorMark, agentTitle, agentTone, beyondFirstLine, displayName, firstLine, firstSentence, RelationChip, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
 import { ToolImages } from "../toolimages";
@@ -251,13 +251,14 @@ export function SessionView({
   if (!transcript) {
     // Worker and reviewer clones are removed once their task ends.
     const gone = !!error && /not found/i.test(error);
+    const cachedAgent = agents.data?.find((a) => a.id === name || a.name.toLowerCase() === name.toLowerCase());
     return (
       <section className="pane">
         {/* The run page's header does not wait for the lead's conversation. */}
         {header ?? (
           <div className="topbar">
             <NarrowBackButton />
-            <span className="title">{name}</span>
+            <span className="title">{cachedAgent ? sessionLabel(cachedAgent) : "加载中…"}</span>
           </div>
         )}
         <div className="page-inner">
@@ -632,7 +633,23 @@ function Header({
         )}
         <span className="who-block">
           <AgentName agent={agent} />
-          <span className="who-sub">{agent.topic ?? agentTitle(agent)}</span>
+          <span className="who-sub">
+            {agent.plugin !== "external" && (
+              <span className="who-agent">
+                <VendorMark plugin={agent.plugin} size={11} />
+                <span>{vendorName(agent.plugin)}</span>
+              </span>
+            )}
+            {agent.topic
+              ? agent.plugin !== "external"
+                ? ` · ${agent.topic}`
+                : agent.topic
+              : agent.plugin === "external"
+                ? agentTitle(agent)
+                : agent.model
+                  ? ` · ${prettyModel(agent.model)}`
+                  : null}
+          </span>
         </span>
         <StatusChip status={agent.status} tone={agentTone(agent.status)} />
         {isRemoteNodeId(agent.node) && (
@@ -891,7 +908,6 @@ function AgentName({ agent }: { agent: Agent }) {
       title={`${sessionLabel(agent) !== agent.name ? `@${agent.name} · ` : ""}${generated ? "名字是自动起的，点一下改名" : "点一下改名"}`}
     >
       {sessionLabel(agent)}
-      {generated && sessionLabel(agent) === agent.name && <span className="name-auto">自动命名</span>}
     </button>
   );
 }
@@ -1247,7 +1263,9 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
         <div className="author">
           {showAvatars && <Avatar agent={agent} size={22} />}
           <span className="who">{displayName(agent)}</span>
-          <span className="what">{agentTitle(agent)}</span>
+          <span className="what">
+            {agent.plugin !== "external" ? <Vendor plugin={agent.plugin} model={agent.model} /> : agentTitle(agent)}
+          </span>
         </div>
       )}
       <TurnEnded.Provider value={!!turn.completed_at}>

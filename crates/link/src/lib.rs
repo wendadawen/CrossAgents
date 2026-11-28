@@ -13,7 +13,7 @@
 //! The hub is never reachable without a token the hub itself issued: a stream whose first line
 //! is not accepted is closed before any byte reaches the hub's port.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -261,9 +261,42 @@ pub async fn bind(secret: Option<SecretKey>, accept: bool, network: &Network) ->
         .map_err(|e| anyhow!("cannot open the hole-punching endpoint: {e}"))
 }
 
-/// The endpoint's direct addresses (LAN and, once known, public ones).
+/// The endpoint's direct addresses (LAN and, once known, public ones), filtering out
+/// loopback, link-local, multicast, ULA, and Clash/Mihomo Fake-IP virtual tunnel addresses.
 pub fn direct_addrs(endpoint: &Endpoint) -> Vec<String> {
-    endpoint.addr().ip_addrs().map(|a| a.to_string()).collect()
+    endpoint
+        .addr()
+        .ip_addrs()
+        .filter(|addr| is_usable_direct_ip(addr.ip()))
+        .map(|a| a.to_string())
+        .collect()
+}
+
+fn is_usable_direct_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+            {
+                return false;
+            }
+            let octets = v4.octets();
+            !(octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            let link_local = (first & 0xffc0) == 0xfe80;
+            let ula = (first & 0xfe00) == 0xfc00;
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !link_local
+                && !ula
+        }
+    }
 }
 
 /// The hub's relay as it stands: its url and whether the endpoint is connected to it.

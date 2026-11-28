@@ -81,9 +81,6 @@ pub enum Command {
     /// Run one agent process so it outlives the hub (started by the hub).
     #[command(hide = true)]
     RuntimeHost(RuntimeHostArgs),
-    /// Sign in to Gemini CLI through its ACP channel (started by the hub).
-    #[command(hide = true)]
-    GeminiLogin(GeminiLoginArgs),
     /// Sign in to Antigravity CLI through its login page (started by the hub).
     #[command(hide = true)]
     AgyLogin(AgyLoginArgs),
@@ -97,13 +94,6 @@ pub struct AgyLoginArgs {
     /// The local port the login page is served on.
     #[arg(long)]
     pub port: u16,
-}
-
-#[derive(Debug, clap::Args)]
-pub struct GeminiLoginArgs {
-    /// The Gemini command to run, program first (`--command node /path/to/gemini.js`).
-    #[arg(long, num_args = 1.., allow_hyphen_values = true, required = true)]
-    pub command: Vec<String>,
 }
 
 #[derive(Debug, clap::Args)]

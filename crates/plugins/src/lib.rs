@@ -11,8 +11,8 @@
 //! `config.toml` without code:
 //!
 //! ```toml
-//! [plugins.gemini]
-//! command = ["gemini", "--experimental-acp"]
+//! [plugins.custom]
+//! command = ["custom-agent", "--acp"]
 //!
 //! [plugins.codex]
 //! driver = "acp-generic"    # use the codex-acp adapter instead of `codex app-server`
@@ -26,7 +26,6 @@ pub mod claude_account;
 pub mod codebuddy_account;
 pub mod codex_account;
 pub mod cursor_account;
-pub mod gemini_account;
 pub mod manifest;
 pub mod qoder_account;
 pub mod version;
@@ -42,11 +41,115 @@ use crossagents_drivers::claude_native::ClaudeNativeDriver;
 use crossagents_drivers::codebuddy_native::CodebuddyNativeDriver;
 use crossagents_drivers::codex_native::CodexNativeDriver;
 use crossagents_drivers::cursor_native::CursorNativeDriver;
-use crossagents_drivers::gemini_native::GeminiNativeDriver;
 use crossagents_drivers::locate::{Cli, Install, Locator};
 use crossagents_drivers::qoder_native::QoderNativeDriver;
-use crossagents_drivers::with_native::WithNativeDriver;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+pub(crate) fn deserialize_optional_driver_kind<'de, D>(
+    deserializer: D,
+) -> Result<Option<DriverKind>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw: Option<String> = Option::deserialize(deserializer)?;
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if matches!(trimmed, "gemini-native" | "with-native") {
+        tracing::warn!("ignoring removed driver {trimmed:?} in plugin configuration");
+        return Ok(None);
+    }
+    trimmed
+        .parse::<DriverKind>()
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+/// Merges an optional per-account proxy choice (`"direct"` or a proxy URL) onto `env`,
+/// stripping earlier proxy keys when overridden so account probes and logins honor it.
+pub(crate) fn proxy_env_with_base(
+    mut env: Vec<(String, String)>,
+    proxy: Option<&str>,
+) -> Vec<(String, String)> {
+    let pairs = crossagents_drivers::process::explicit_proxy_env(proxy);
+    if pairs.is_empty() {
+        return env;
+    }
+    env.retain(|(key, _)| {
+        !crossagents_drivers::process::is_proxy_env_key(key)
+            && !key.eq_ignore_ascii_case("NO_PROXY")
+    });
+    env.extend(pairs);
+    env
+}
+
+/// Resolves `(env, env_remove)` for [`crossagents_core::LoginCommand`] from `base` plus an
+/// explicit `proxy` override, turning empty removal markers (including `"direct"` proxy
+/// clears) into `env_remove`.
+pub(crate) fn login_env_with_proxy(
+    base: Vec<(String, String)>,
+    proxy: Option<&str>,
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut combined = crossagents_drivers::process::system_proxy_env();
+    combined.extend(base);
+    let combined = proxy_env_with_base(combined, proxy);
+    split_login_env(combined)
+}
+
+/// Splits `(key, value)` pairs into active `env` entries and `env_remove` keys (for empty values).
+pub(crate) fn split_login_env(
+    pairs: Vec<(String, String)>,
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut env_remove = Vec::new();
+    let mut env = BTreeMap::new();
+    for (key, value) in pairs {
+        if value.is_empty() {
+            env_remove.push(key);
+        } else {
+            env.insert(key, value);
+        }
+    }
+    env_remove.sort();
+    env_remove.dedup();
+    (env, env_remove)
+}
+
+/// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
+pub fn http_client_for_proxy(
+    proxy: Option<&str>,
+    timeout: std::time::Duration,
+    user_agent: Option<&str>,
+) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().timeout(timeout);
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
+    let normalized = proxy.and_then(crossagents_drivers::process::normalize_proxy_url);
+    match normalized.as_deref() {
+        Some("direct") => {
+            builder = builder.no_proxy();
+        }
+        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+            if let Ok(p) = reqwest::Proxy::all(url) {
+                builder = builder.no_proxy().proxy(p);
+            }
+        }
+        Some(_) => {
+            // reqwest in this workspace enables rustls without the `socks` feature.
+        }
+        None => {
+            if let Some(sys) = crossagents_drivers::process::system_proxy_url()
+                .and_then(|s| crossagents_drivers::process::normalize_proxy_url(&s))
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                && let Ok(p) = reqwest::Proxy::all(&sys)
+            {
+                builder = builder.proxy(p);
+            }
+        }
+    }
+    builder.build().unwrap_or_default()
+}
 
 /// What `CliInfo.described_by` says for one of the built-in descriptions, and for an entry
 /// in `config.toml` (a plugin directory's manifest reports its own path).
@@ -66,7 +169,7 @@ pub struct PluginConfig {
     #[serde(default)]
     pub model_env: Option<String>,
     /// Default driver for this plugin's agents; `acp-generic` when absent.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_driver_kind")]
     pub driver: Option<DriverKind>,
     /// Launch command for the native driver: `codex app-server` for `codex-native`,
     /// `claude` for `claude-native`, `codebuddy` (or `node <script>`) for
@@ -252,16 +355,7 @@ impl Profile {
                 self.config.cli(),
                 self.config.models.clone(),
             )),
-            DriverKind::WithNative => Arc::new(
-                WithNativeDriver::new(&self.name, self.config.cli(), self.config.models.clone())
-                    .pinned(self.pinned_models),
-            ),
             DriverKind::CursorNative => Arc::new(CursorNativeDriver::new(
-                &self.name,
-                self.config.cli(),
-                self.config.models.clone(),
-            )),
-            DriverKind::GeminiNative => Arc::new(GeminiNativeDriver::new(
                 &self.name,
                 self.config.cli(),
                 self.config.models.clone(),
@@ -449,7 +543,7 @@ mod tests {
     /// here changes behaviour, not formatting.
     #[test]
     fn the_built_in_descriptions_say_what_the_functions_said() {
-        assert_eq!(builtin::all().len(), 8);
+        assert_eq!(builtin::all().len(), 6);
 
         let claude = builtin::config("claude").unwrap();
         assert_eq!(
@@ -503,9 +597,7 @@ mod tests {
             ("claude", &["claude"][..]),
             ("codebuddy", &["codebuddy"][..]),
             ("cursor", &["agent", "cursor-agent"][..]),
-            ("gemini", &["gemini"][..]),
             ("qoder", &["qodercli"][..]),
-            ("with", &["with-cli"][..]),
         ] {
             let locator = builtin::locator(name).unwrap();
             let macos = locator.paths.get_for("macos").unwrap();
@@ -559,8 +651,6 @@ mod tests {
         assert_eq!(codebuddy.verified, ["2.173"]);
         assert!(!codebuddy.too_old(Some("1.0.0")));
         assert!(codebuddy.unverified(Some("2.174.0")));
-
-        assert_eq!(builtin::config("with").unwrap().verified, ["0.31"]);
     }
 
     #[test]
@@ -601,10 +691,8 @@ mod tests {
                 "codebuddy",
                 "codex",
                 "cursor",
-                "gemini",
                 "mock",
                 "qoder",
-                "with"
             ]
         );
         assert_eq!(
@@ -723,22 +811,6 @@ mod tests {
                 .native_command
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn with_is_built_in_and_runs_on_its_native_driver() {
-        let registry = PluginRegistry::with_config(&BTreeMap::new());
-        let driver = registry.get("with").unwrap();
-        assert_eq!(driver.kind(), DriverKind::WithNative);
-        let capabilities = driver.capabilities();
-        assert!(capabilities.resume && capabilities.set_model && capabilities.mcp);
-        assert!(!capabilities.fork && !capabilities.permission_callback);
-        assert!(!driver.models().is_empty());
-        let config = registry.config("with").unwrap();
-        assert_eq!(config.efforts, ["low", "medium", "high", "xhigh", "max"]);
-        // `with-cli acp` stays available as the fallback.
-        let acp = registry.driver("with", Some("acp-generic")).unwrap();
-        assert_eq!(acp.driver.kind(), DriverKind::AcpGeneric);
     }
 
     #[test]

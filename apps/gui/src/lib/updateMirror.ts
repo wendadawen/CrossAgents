@@ -7,9 +7,8 @@ export interface UpdateMirrorConfig {
 }
 
 export const BUILTIN_UPDATE_MIRRORS: readonly string[] = [
-  "https://gh-proxy.org/",
   "https://ghfast.top/",
-  "https://ghproxy.net/",
+  "https://gh-proxy.org/",
 ];
 
 const GITHUB_HOSTS = new Set([

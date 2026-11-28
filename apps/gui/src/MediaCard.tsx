@@ -305,7 +305,7 @@ export function MediaCard({
             {loaded.text !== undefined ? (
               <>
                 <div className="media-text-tools">
-                  <CopyButton text={loaded.text} label="复制内容" title="复制文件内容" className="ghost small" />
+                  <CopyButton text={loaded.text} iconOnly label="复制" title="复制文件内容" className="ghost small" />
                 </div>
                 <pre className="media-text-pre">{loaded.text}</pre>
               </>

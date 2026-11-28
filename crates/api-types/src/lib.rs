@@ -100,6 +100,9 @@ pub struct LinkStatus {
     #[serde(default)]
     #[ts(optional)]
     pub error: Option<String>,
+    /// Live reachable direct addresses (`IP:port`) on the local network.
+    #[serde(default)]
+    pub addrs: Vec<String>,
     /// Pairing codes made and not used or expired yet.
     pub pending_invites: u32,
 }
@@ -1013,6 +1016,23 @@ pub struct CliInfo {
     /// A self-check (`POST /v1/plugins/{name}/self-check`) is running now.
     #[serde(default)]
     pub self_checking: bool,
+    /// Structured result of the latest end-to-end self-check (`ok`, `auth_required`,
+    /// `quota_error`, `network_error`, `protocol_failed`, `failed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_check_status: Option<String>,
+    /// Human-readable message from the latest self-check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_check_message: Option<String>,
+    /// When the latest self-check finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub self_check_at: Option<DateTime<Utc>>,
+    /// Round-trip duration of the latest self-check in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub self_check_latency_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2921,6 +2941,96 @@ pub struct SetAccountEgressRequest {
     #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "import('./EgressPolicy').EgressPolicy | null")]
     pub egress: Option<Option<crossagents_core::EgressPolicy>>,
+}
+
+/// Real verified exit IP probe for the default route or a specific account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExitProbeInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    pub via_proxy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checked_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// Per-account proxy setting and real verified exit IP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountNetworkEntry {
+    pub account_id: String,
+    pub provider: String,
+    pub label: String,
+    /// Explicit account proxy override (`None` = follow default, `"direct"`, or proxy URL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proxy: Option<String>,
+    /// Effective proxy choice after resolving account -> hub default -> system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effective_proxy: Option<String>,
+    /// Whether anti-China-direct protection is enabled for this provider.
+    pub cn_guard: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub exit: Option<ExitProbeInfo>,
+}
+
+/// `GET /v1/network`: unified network & proxy overview across default route and all accounts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NetworkOverview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detected_system_proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_exit: Option<ExitProbeInfo>,
+    #[serde(default)]
+    pub cn_guard_providers: Vec<String>,
+    #[serde(default)]
+    pub candidates: Vec<EgressCandidate>,
+    #[serde(default)]
+    pub accounts: Vec<AccountNetworkEntry>,
+}
+
+/// `POST /v1/network`: update default hub proxy and/or anti-China-direct protected providers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateNetworkRequest {
+    #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string | null")]
+    pub default_proxy: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cn_guard_providers: Option<Vec<String>>,
+}
+
+/// `POST /v1/network/probe`: verify live exit IP for a single account or for default + all accounts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProbeNetworkRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

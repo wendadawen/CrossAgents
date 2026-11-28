@@ -5,7 +5,7 @@
 //! with `NO_BROWSER=1`, which prints the browser OAuth URL to stdout and waits until auth
 //! finishes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -104,7 +104,7 @@ impl QoderAccounts {
             );
             return (status, Vec::new());
         };
-        let env = self.env_for(account);
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
         let Some(auth) = qoder_native::auth_status(&command, &env).await else {
             status.note = Some("cannot run qodercli status".into());
             return (status, Vec::new());
@@ -395,15 +395,20 @@ impl AccountProvider for QoderAccounts {
     fn login_command(&self, account: &Account) -> LoginCommand {
         let mut command = self.command().unwrap_or_else(|| vec!["qodercli".into()]);
         command.push("login".into());
-        let mut env: Vec<_> = system_proxy_env()
+        let mut combined: Vec<_> = system_proxy_env()
             .into_iter()
             .chain(self.env_for(account))
             .chain([("NO_BROWSER".to_owned(), "1".to_owned())])
             .collect();
-        let env_remove = qoder_native::prepare_env(&mut env);
+        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref());
+        let mut env_remove = qoder_native::prepare_env(&mut combined);
+        let (env, proxy_remove) = crate::split_login_env(combined);
+        env_remove.extend(proxy_remove);
+        env_remove.sort();
+        env_remove.dedup();
         LoginCommand {
             command,
-            env: env.into_iter().collect::<BTreeMap<_, _>>(),
+            env,
             env_remove,
             serves: None,
             opens_browser: false,

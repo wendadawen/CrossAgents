@@ -305,7 +305,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           {found && <TaskCard task={found.task} run={found.run} agents={agents} siblings={found.tasks} />}
           <div className="peer-text">{turn.input}</div>
           <div className="copy-row">
-            <CopyButton className="msg-copy" text={turn.input} title="复制这条消息的 markdown 原文" />
+            <CopyButton className="msg-copy" text={turn.input} iconOnly title="复制这条消息的 markdown 原文" />
           </div>
           {sender && (
             <div className="small muted">

@@ -7,7 +7,7 @@
 import { useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 
 const KEY = "crossagents.widths";
-export const SIDEBAR = { min: 200, max: 420, initial: 226 };
+export const SIDEBAR = { min: 220, max: 520, initial: 296 };
 export const TOOLS = { min: 300, max: 2400, initial: 420 };
 /** The narrowest a drag leaves the conversation beside docked columns, gaps between panels included. */
 export const MIN_MAIN = 340;

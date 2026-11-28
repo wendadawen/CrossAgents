@@ -31,8 +31,8 @@ pub struct AddArgs {
     /// Plugin that runs the agent, e.g. `claude`, `codex` or `codebuddy`.
     #[arg(long)]
     pub plugin: String,
-    /// Driver to use: `codex-native`, `claude-native`, `codebuddy-native`, `with-native`,
-    /// `cursor-native`, `gemini-native`, `antigravity-native`, `qoder-native` or `acp-generic`;
+    /// Driver to use: `codex-native`, `claude-native`, `codebuddy-native`,
+    /// `cursor-native`, `antigravity-native`, `qoder-native` or `acp-generic`;
     /// defaults to the plugin's `driver` (native for built-in plugins, `acp-generic` otherwise).
     #[arg(long)]
     pub driver: Option<String>,

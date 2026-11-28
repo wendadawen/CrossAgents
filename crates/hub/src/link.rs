@@ -36,6 +36,7 @@ struct Config {
 
 pub struct LinkService {
     home: PathBuf,
+    network: Arc<crate::network::NetworkService>,
     inner: Mutex<Inner>,
     /// sha256(secret) → (when it expires, granted device level).
     invites: Mutex<HashMap<String, (DateTime<Utc>, DeviceLevel)>>,
@@ -56,8 +57,13 @@ struct Running {
 
 impl LinkService {
     pub fn new(home: &Path) -> Self {
+        Self::with_network(home, Arc::new(crate::network::NetworkService::in_memory()))
+    }
+
+    pub fn with_network(home: &Path, network: Arc<crate::network::NetworkService>) -> Self {
         Self {
             home: home.to_path_buf(),
+            network,
             inner: Mutex::default(),
             invites: Mutex::default(),
         }
@@ -121,7 +127,7 @@ impl LinkService {
     async fn start(&self, state: &Arc<AppState>, hub: SocketAddr, config: &Config) {
         let mut inner = self.inner.lock().await;
         inner.error = None;
-        let proxy = hub_proxy();
+        let proxy = resolve_proxy(self.network.default_proxy().as_deref());
         let network = Network {
             proxy: proxy.clone(),
             relay: config.relay.as_deref().and_then(|r| r.parse().ok()),
@@ -184,11 +190,13 @@ impl LinkService {
             custom_relay: config.relay.clone(),
             proxy: None,
             error: inner.error.clone(),
+            addrs: Vec::new(),
             pending_invites: pending,
         };
         if let Some(running) = &inner.running {
             status.endpoint = Some(running.endpoint.id().to_string());
             status.proxy = running.proxy.as_deref().map(redact);
+            status.addrs = crossagents_link::direct_addrs(&running.endpoint);
             if let Some((url, connected)) = crossagents_link::relay_status(&running.endpoint) {
                 status.relay = Some(url);
                 status.relay_connected = connected;
@@ -269,6 +277,16 @@ impl LinkService {
 
 fn digest(secret: &str) -> String {
     format!("{:x}", Sha256::digest(secret.as_bytes()))
+}
+
+/// Resolves the proxy used to reach relay servers: explicit Hub default wins (`"direct"`
+/// means no proxy), else falls back to [`hub_proxy`].
+pub(crate) fn resolve_proxy(default_proxy: Option<&str>) -> Option<String> {
+    match default_proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) if raw.eq_ignore_ascii_case("direct") => None,
+        Some(url) => Some(url.to_owned()),
+        None => hub_proxy(),
+    }
 }
 
 /// The proxy the hub reaches the relay through: its own environment's, else the system's

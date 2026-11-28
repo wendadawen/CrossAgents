@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Utc};
 use crossagents_api_types::{
     AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountRequest,
-    EgressFingerprint, LoginStarted, UsageSeriesGroup, UsageSeriesResponse,
+    EgressFingerprint, ExitProbeInfo, LoginStarted, UsageSeriesGroup, UsageSeriesResponse,
 };
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
@@ -114,6 +114,8 @@ pub struct Accounts {
     creating: Mutex<()>,
     /// `[accounts]` egress overrides; empty unless the hub is given them.
     egress: std::sync::RwLock<EgressSettings>,
+    /// Unified network defaults, cached exit probes, and anti-CN direct protection.
+    network: Arc<crate::network::NetworkService>,
     fingerprint_settings: FingerprintSettings,
     fingerprint_lock: Mutex<()>,
     fingerprint_proxy: Arc<std::sync::Mutex<HashMap<String, bool>>>,
@@ -188,28 +190,24 @@ impl Accounts {
         let store = self.store().clone();
         let bus = self.bus.clone();
         let echo_url = self.fingerprint_settings.echo_url.clone();
-        let proxy_choice = account.proxy.clone();
+        let effective_choice = self.effective_proxy_for(&account);
+        let network = self.network.clone();
         let account_id = account.id.clone();
         let via_proxy_map = self.fingerprint_proxy.clone();
         tokio::spawn(async move {
-            let probe_target = match proxy_choice.as_deref() {
-                Some("direct") => Some("direct".to_owned()),
-                Some(url) => Some(url.to_owned()),
-                None => crossagents_drivers::process::effective_proxy_url(&[]),
-            };
-            let via_proxy = probe_target.as_deref() != Some("direct") && probe_target.is_some();
+            let info = network
+                .probe_exit_cached(echo_url.as_deref(), effective_choice.as_deref(), true)
+                .await;
             {
                 let mut states = via_proxy_map.lock().unwrap();
-                states.insert(account_id.clone(), via_proxy);
+                states.insert(account_id.clone(), info.via_proxy);
             }
-            let (ip, asn, country) =
-                crate::egress::probe_exit(echo_url.as_deref(), probe_target.as_deref()).await;
-            if ip.is_some() {
+            if info.ip.is_some() {
                 let record = crossagents_core::EgressRecord {
                     account: account_id.clone(),
-                    egress_ip: ip,
-                    asn,
-                    country,
+                    egress_ip: info.ip,
+                    asn: info.asn,
+                    country: info.country,
                     at: Utc::now(),
                 };
                 let _ = store.insert_egress_record(&record).await;
@@ -405,6 +403,7 @@ impl Accounts {
             default_models: Arc::default(),
             creating: Mutex::new(()),
             egress: std::sync::RwLock::default(),
+            network: Arc::new(crate::network::NetworkService::in_memory()),
             fingerprint_settings: FingerprintSettings {
                 block_country_change: true,
                 ..Default::default()
@@ -413,6 +412,121 @@ impl Accounts {
             fingerprint_proxy: Arc::default(),
             risk: Arc::default(),
             egress_blocks: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Attaches the hub's [`crate::network::NetworkService`] so account probes, sessions, and
+    /// real-IP CN-direct protection share one unified network policy.
+    pub fn with_network(mut self, network: Arc<crate::network::NetworkService>) -> Self {
+        self.network = network;
+        self
+    }
+
+    pub fn network(&self) -> &Arc<crate::network::NetworkService> {
+        &self.network
+    }
+
+    pub fn invalidate_for_network_change(&self) {
+        self.statuses.lock().unwrap().clear();
+        self.model_reads.lock().unwrap().entries.clear();
+    }
+
+    pub fn effective_proxy_for(&self, account: &Account) -> Option<String> {
+        self.network.effective_proxy_choice(account.proxy.as_deref())
+    }
+
+    fn with_effective_proxy(&self, account: &Account) -> Account {
+        let mut out = account.clone();
+        out.proxy = self.effective_proxy_for(account);
+        out
+    }
+
+    /// Checks real exit IP before opening a session or running self-check, blocking `CN`
+    /// direct connections for protected providers (`claude`, `codex`, `antigravity`, etc.).
+    pub async fn verify_session_exit(&self, agent: &Agent) -> Result<(), CoreError> {
+        let account = match self.account_for(agent).await {
+            Some(id) => self.store().get_account(&id).await.ok(),
+            None => None,
+        };
+        let agent_proxy = agent
+            .config
+            .get("proxy")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let explicit_allow_direct = account
+            .as_ref()
+            .is_some_and(|a| a.egress == Some(EgressPolicy::AllowDirect));
+        let choice = if let Some(raw) = agent_proxy {
+            Some(raw.to_owned())
+        } else if let Some(acc) = &account {
+            self.effective_proxy_for(acc)
+        } else {
+            self.network.default_proxy()
+        };
+        let label = account
+            .as_ref()
+            .map(|a| {
+                if a.label.trim().is_empty() {
+                    a.id.clone()
+                } else {
+                    a.label.clone()
+                }
+            })
+            .unwrap_or_else(|| agent.plugin.clone());
+        if let Some(probe) = self
+            .network
+            .enforce_cn_guard(
+                &agent.plugin,
+                &label,
+                self.echo_url(),
+                choice.as_deref(),
+                explicit_allow_direct,
+            )
+            .await?
+            && let Some(acc) = &account
+        {
+            self.record_exit_probe(&acc.id, &probe).await;
+        }
+        Ok(())
+    }
+
+    /// Probes one account's live exit IP, records the observation, and notifies listeners.
+    pub async fn probe_account_exit(
+        &self,
+        id: &str,
+        force: bool,
+    ) -> Result<ExitProbeInfo, CoreError> {
+        let account = self.store().get_account(id).await?;
+        let choice = self.effective_proxy_for(&account);
+        let info = self
+            .network
+            .probe_exit_cached(self.echo_url(), choice.as_deref(), force)
+            .await;
+        self.record_exit_probe(&account.id, &info).await;
+        let _ = self
+            .bus
+            .publish(EventKind::AccountQuotaUpdated {
+                id: account.id.clone(),
+            })
+            .await;
+        Ok(info)
+    }
+
+    async fn record_exit_probe(&self, account_id: &str, info: &ExitProbeInfo) {
+        self.fingerprint_proxy
+            .lock()
+            .unwrap()
+            .insert(account_id.to_owned(), info.via_proxy);
+        if info.ip.is_some() {
+            let record = crossagents_core::EgressRecord {
+                account: account_id.to_owned(),
+                egress_ip: info.ip.clone(),
+                asn: info.asn.clone(),
+                country: info.country.clone(),
+                at: Utc::now(),
+            };
+            let _ = self.store().insert_egress_record(&record).await;
         }
     }
 
@@ -473,7 +587,8 @@ impl Accounts {
                 home: home.clone(),
                 created_at: Utc::now(),
             };
-            probes.push(async move { (name, provider.status(&probe).await.logged_in, probe) });
+            let probe_effective = self.with_effective_proxy(&probe);
+            probes.push(async move { (name, provider.status(&probe_effective).await.logged_in, probe) });
         }
         // Register each login as soon as it answers. An unrelated slow quota/status
         // provider must not delay discovering another provider's accounts or models.
@@ -511,6 +626,31 @@ impl Accounts {
             .into_iter()
             .find(|a| a.provider == agent.plugin && same_path(&a.home, &home))
             .map(|a| a.id)
+    }
+
+    /// Preferred account id for an explicit CLI self-check: the default-home account if
+    /// present, otherwise a signed-in managed account, else the first account of `plugin`.
+    pub async fn preferred_account_id(&self, plugin: &str) -> Option<String> {
+        let accounts = self.store().list_accounts().await.ok()?;
+        let matching: Vec<_> = accounts
+            .into_iter()
+            .filter(|a| a.provider == plugin)
+            .collect();
+        if let Some(home) = self.providers.get(plugin).and_then(|p| p.default_home())
+            && let Some(default) = matching.iter().find(|a| same_path(&a.home, &home))
+        {
+            return Some(default.id.clone());
+        }
+        {
+            let statuses = self.statuses.lock().unwrap();
+            if let Some(signed) = matching
+                .iter()
+                .find(|a| statuses.get(&a.id).is_some_and(|s| s.signed_in))
+            {
+                return Some(signed.id.clone());
+            }
+        }
+        matching.into_iter().next().map(|a| a.id)
     }
 
     /// Records the quota an agent saw. Returns the account it belongs to when the figures
@@ -705,7 +845,8 @@ impl Accounts {
                 status
             }
             None => {
-                let fresh = provider.status(&account).await;
+                let effective = self.with_effective_proxy(&account);
+                let fresh = provider.status(&effective).await;
                 let (status, _, signal) = record_status(&self.statuses, id, fresh);
                 if let Some(signal) = signal {
                     self.record_risk(id, signal).await;
@@ -948,6 +1089,7 @@ impl Accounts {
         if !self.refreshing.lock().unwrap().insert(account.id.clone()) {
             return;
         }
+        let account = self.with_effective_proxy(&account);
         let statuses = self.statuses.clone();
         let refreshing = self.refreshing.clone();
         let bus = self.bus.clone();
@@ -991,7 +1133,8 @@ impl Accounts {
 
     pub async fn models(&self, id: &str) -> Result<Vec<crossagents_core::ModelInfo>, CoreError> {
         let account = self.store().get_account(id).await?;
-        let models = self.provider(&account.provider)?.models(&account).await;
+        let effective = self.with_effective_proxy(&account);
+        let models = self.provider(&account.provider)?.models(&effective).await;
         for model in &models {
             self.store()
                 .clear_unavailable_model(&account.provider, &account.id, &model.id)
@@ -1011,6 +1154,7 @@ impl Accounts {
         };
         let mut models: Vec<String> = Vec::new();
         for account in accounts.into_iter().filter(|a| a.provider == plugin) {
+            let account = self.with_effective_proxy(&account);
             let identity = model_identity(&account);
             let mut reads = self.model_reads.lock().unwrap();
             if reads
@@ -1108,6 +1252,7 @@ impl Accounts {
         let reads = self.model_reads.lock().unwrap();
         let mut by_model = std::collections::BTreeMap::new();
         for account in accounts.into_iter().filter(|a| a.provider == plugin) {
+            let account = self.with_effective_proxy(&account);
             let identity = model_identity(&account);
             let Some(read) = reads
                 .entries
@@ -1125,40 +1270,40 @@ impl Accounts {
         by_model
     }
 
-    /// Environment for an agent bound to an account through `config.account`, plus any
-    /// per-account or per-agent proxy override (`config.proxy`).
-    ///
-    /// Carries the account's egress policy too, in [`EGRESS_ENV`]: drivers take it from the
-    /// session's environment rather than reading configuration themselves.
+    /// Environment for an agent: account isolation env, resolved proxy (`account.proxy` >
+    /// Hub `default_proxy` > auto/system), plus `AllowDirect` egress marker (CN-direct protection
+    /// is enforced upfront via [`Self::verify_session_exit`]).
     pub async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         let agent_proxy = agent
             .config
             .get("proxy")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty());
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let mut env = match account_of(agent) {
             Some(id) => {
                 let account = self.store().get_account(&id).await?;
                 let mut env = self.provider(&account.provider)?.agent_env(&account);
                 if agent_proxy.is_none()
-                    && let Some(proxy) = account.proxy.as_deref()
+                    && let Some(proxy) = self.effective_proxy_for(&account)
                 {
-                    apply_proxy_pairs(&mut env, proxy);
+                    apply_proxy_pairs(&mut env, &proxy);
                 }
-                env.push((
-                    EGRESS_ENV.to_owned(),
-                    self.egress_for(&account).as_str().to_owned(),
-                ));
                 env
             }
             None => {
                 let mut env = Vec::new();
-                if agent_proxy.is_none()
-                    && let Some(id) = self.account_for(agent).await
+                let proxy = if let Some(id) = self.account_for(agent).await
                     && let Ok(account) = self.store().get_account(&id).await
-                    && let Some(proxy) = account.proxy.as_deref()
                 {
-                    apply_proxy_pairs(&mut env, proxy);
+                    self.effective_proxy_for(&account)
+                } else {
+                    self.network.default_proxy()
+                };
+                if agent_proxy.is_none()
+                    && let Some(proxy) = proxy
+                {
+                    apply_proxy_pairs(&mut env, &proxy);
                 }
                 env
             }
@@ -1166,6 +1311,10 @@ impl Accounts {
         if let Some(proxy) = agent_proxy {
             apply_proxy_pairs(&mut env, proxy);
         }
+        env.push((
+            EGRESS_ENV.to_owned(),
+            EgressPolicy::AllowDirect.as_str().to_owned(),
+        ));
         Ok(env)
     }
 
@@ -1300,7 +1449,8 @@ impl Accounts {
     /// Starts the provider's login tool for this account and returns the page to open.
     /// The outcome arrives later as `account.login_finished`.
     pub async fn login(&self, id: &str) -> Result<LoginStarted, CoreError> {
-        let account = self.store().get_account(id).await?;
+        let raw_account = self.store().get_account(id).await?;
+        let account = self.with_effective_proxy(&raw_account);
         let provider = self.provider(&account.provider)?;
         if let Some(steps) = provider.manual_login(&account) {
             return Ok(LoginStarted {
@@ -2904,7 +3054,7 @@ mod login_tests {
         );
     }
 
-    /// A tool that opens the browser itself (Gemini's ACP sign-in): there is no page for
+    /// A tool that opens the browser itself: there is no page for
     /// the hub to show, and the account turning logged in is what ends the wait.
     #[tokio::test]
     async fn a_login_that_opens_the_browser_is_watched_without_a_page() {
@@ -2945,7 +3095,7 @@ mod login_tests {
     #[async_trait::async_trait]
     impl AccountProvider for BrowserLogin {
         fn name(&self) -> &str {
-            "gemini"
+            "mock-browser"
         }
         fn default_home(&self) -> Option<PathBuf> {
             None

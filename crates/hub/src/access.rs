@@ -76,6 +76,8 @@ pub fn required(method: &Method, pattern: &str) -> Level {
             | ("POST", "/v1/accounts/{id}/login")
             | ("POST", "/v1/accounts/{id}/egress")
             | ("POST", "/v1/egress/proxies")
+            | ("POST", "/v1/network")
+            | ("POST", "/v1/network/probe")
             // They run a program on this machine (docs/DESIGN.md §9.3).
             | ("POST", "/v1/plugins/{name}/install")
             | ("POST", "/v1/plugins/{name}/upgrade")

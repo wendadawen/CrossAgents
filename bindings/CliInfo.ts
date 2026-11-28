@@ -105,4 +105,21 @@ last_good_version?: string,
 /**
  * A self-check (`POST /v1/plugins/{name}/self-check`) is running now.
  */
-self_checking: boolean, };
+self_checking: boolean, 
+/**
+ * Structured result of the latest end-to-end self-check (`ok`, `auth_required`,
+ * `quota_error`, `network_error`, `protocol_failed`, `failed`).
+ */
+self_check_status?: string, 
+/**
+ * Human-readable message from the latest self-check.
+ */
+self_check_message?: string, 
+/**
+ * When the latest self-check finished.
+ */
+self_check_at?: string, 
+/**
+ * Round-trip duration of the latest self-check in milliseconds.
+ */
+self_check_latency_ms?: number, };

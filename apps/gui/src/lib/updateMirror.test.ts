@@ -32,6 +32,7 @@ test("buildMirrorCandidates follows mode priority with GitHub fallback", () => {
   assert.deepEqual(buildMirrorCandidates(url, { mode: "direct", customUrl: "https://custom.example/" }), [url]);
 
   const auto = buildMirrorCandidates(url, { mode: "auto", customUrl: "" });
+  assert.equal(BUILTIN_UPDATE_MIRRORS[0], "https://ghfast.top/");
   assert.equal(auto.length, BUILTIN_UPDATE_MIRRORS.length + 1);
   assert.equal(auto[0], `${BUILTIN_UPDATE_MIRRORS[0]}${url}`);
   assert.equal(auto[auto.length - 1], url);

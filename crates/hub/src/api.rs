@@ -19,28 +19,29 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
-    API_VERSION, AccountQuota, AccountUsageGroup, AccountUsageResponse, AgentCommandsResponse,
-    AgentExecution, AgentExecutionResponse, AgentSettingsRequest, AnswerRequest, ApiError,
-    ApproveRunRequest, ArchiveAgentRequest, AttachmentContent, AttachmentUpload,
-    BackgroundReminder, BackgroundResponse, BackgroundWatch, ChangesResponse, CliInfo,
-    CliInstallAccepted, CommitGraph, ConnectInfo, CreateAccountRequest, CreateAgentRequest,
-    CreateRunRequest, CreateWorkRequest, CreateWorkRunRequest, DeleteRunResponse, DiffSide,
-    EgressCandidatesResponse, ErrorCode, FEATURES, FileContentResponse, FileEntry, FileGitChange,
-    FileKind, FileSearchResponse, FileStatusEntry, FileStatusResponse, FileTreeResponse,
-    FinishRequest, GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph,
-    GitGraphRef, GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef,
-    GraphRefKind, HealthResponse, HubInfo, ImageContent, InitRepoRequest, LandRequest,
-    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse, ListCouncilsResponse,
-    ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
-    ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent, PluginInfo,
-    QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest, ResolvePathsRequest,
-    ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
+    API_VERSION, AccountNetworkEntry, AccountQuota, AccountUsageGroup, AccountUsageResponse,
+    AgentCommandsResponse, AgentExecution, AgentExecutionResponse, AgentSettingsRequest,
+    AnswerRequest, ApiError, ApproveRunRequest, ArchiveAgentRequest, AttachmentContent,
+    AttachmentUpload, BackgroundReminder, BackgroundResponse, BackgroundWatch, ChangesResponse,
+    CliInfo, CliInstallAccepted, CommitGraph, ConnectInfo, CreateAccountRequest,
+    CreateAgentRequest, CreateRunRequest, CreateWorkRequest, CreateWorkRunRequest,
+    DeleteRunResponse, DiffSide, EgressCandidate, EgressCandidatesResponse, EgressFingerprint,
+    ErrorCode, ExitProbeInfo, FEATURES, FileContentResponse, FileEntry, FileGitChange, FileKind,
+    FileSearchResponse, FileStatusEntry, FileStatusResponse, FileTreeResponse, FinishRequest,
+    GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph, GitGraphRef,
+    GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef, GraphRefKind,
+    HealthResponse, HubInfo, ImageContent, InitRepoRequest, LandRequest, ListAccountsResponse,
+    ListAgentsResponse, ListAvatarsResponse, ListCouncilsResponse, ListHistoryResponse,
+    ListNotesResponse, ListPluginsResponse, ListQuestionsResponse, ListRunsResponse,
+    ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent, NetworkOverview, PluginInfo,
+    ProbeNetworkRequest, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
+    ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
     SaveEgressProxyRequest, SearchSessionsResponse, SendMessageRequest, SendMessageResponse,
     SetAccountEgressRequest, SetModelRequest, SetPluginModelsRequest, SetTopicRequest,
     StartCouncilRequest, TaskReviewRequest, TaskTrace, ToolCallDetailResponse, Transcript,
-    TurnDiffResponse,
-    UpdateRunPolicyRequest, UploadAvatarsRequest, UploadAvatarsResponse, UsageGroup, UsageResponse,
-    UsageSeriesGroup, UsageSeriesRange, UsageSeriesResponse, VerifyingTask, WorkDetail,
+    TurnDiffResponse, UpdateNetworkRequest, UpdateRunPolicyRequest, UploadAvatarsRequest,
+    UploadAvatarsResponse, UsageGroup, UsageResponse, UsageSeriesGroup, UsageSeriesRange,
+    UsageSeriesResponse, VerifyingTask, WorkDetail,
 };
 use crossagents_core::{
     Account, AccountStatus, Agent, AgentId, AgentKey, AgentProfile, AgentStatus, Attachment,
@@ -112,6 +113,8 @@ pub struct AppState {
     pub terminals: Arc<crate::terminal::Terminals>,
     /// The built-in hole-punching entrance (docs/MULTI-NODE.md §14).
     pub link: Arc<crate::link::LinkService>,
+    /// Unified network defaults, exit probes, and anti-CN direct protection.
+    pub network: Arc<crate::network::NetworkService>,
     /// Connected remote execution nodes (`crossagents node run`).
     pub remote_nodes: Arc<crate::remote_nodes::RemoteNodes>,
     /// Free Web Push (VAPID) notifications for Home-Screen mobile PWAs.
@@ -248,6 +251,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/accounts/{id}/egress", post(set_account_egress))
         .route("/v1/egress/candidates", get(egress_candidates))
         .route("/v1/egress/proxies", post(save_egress_proxy))
+        .route("/v1/network", get(get_network).post(update_network))
+        .route("/v1/network/probe", post(probe_network))
         .route("/v1/works", get(list_works).post(create_work))
         .route("/v1/works/{id}", get(get_work))
         .route("/v1/works/{id}/runs", post(create_work_run))
@@ -2422,8 +2427,19 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         last_ok_at: standing.as_ref().and_then(|s| s.last_ok_at),
         last_protocol_fail_at: standing.as_ref().and_then(|s| s.last_protocol_fail_at),
         protocol_fail_message: standing.as_ref().and_then(|s| s.fail_message.clone()),
-        last_good_version: standing.and_then(|s| s.last_good_version),
+        last_good_version: standing.as_ref().and_then(|s| s.last_good_version.clone()),
         self_checking,
+        self_check_status: standing
+            .as_ref()
+            .and_then(|s| s.self_check.as_ref().map(|c| c.status.clone())),
+        self_check_message: standing
+            .as_ref()
+            .and_then(|s| s.self_check.as_ref().and_then(|c| c.message.clone())),
+        self_check_at: standing
+            .as_ref()
+            .and_then(|s| s.self_check.as_ref().map(|c| c.checked_at)),
+        self_check_latency_ms: standing
+            .and_then(|s| s.self_check.and_then(|c| c.latency_ms)),
     });
     PluginInfo {
         name: name.to_owned(),
@@ -2534,7 +2550,13 @@ async fn self_check_plugin(
         .find(|model| model.contains("haiku") || model.contains("mini"));
     let started = state
         .self_check
-        .start(state.bus.clone(), state.cli_runs.clone(), driver, model)
+        .start(
+            state.bus.clone(),
+            state.cli_runs.clone(),
+            state.accounts.clone(),
+            driver,
+            model,
+        )
         .await;
     if !started {
         return Err(CoreError::Conflict(format!(
@@ -4017,12 +4039,26 @@ async fn dismiss_question(
 /// Every account with its status, models and agents, read concurrently.
 async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaResponse>> {
     let accounts = state.store().list_accounts().await?;
+    let active_accounts: Vec<Account> = accounts
+        .into_iter()
+        .filter(|account| {
+            let known = state.accounts.provider(&account.provider).is_ok();
+            if !known {
+                tracing::debug!(
+                    account = %account.id,
+                    provider = %account.provider,
+                    "ignoring account whose provider is no longer built in"
+                );
+            }
+            known
+        })
+        .collect();
     let agents = state.store().list_agents().await?;
     let mut owners: Vec<(String, Option<String>)> = Vec::new();
     for agent in &agents {
         owners.push((agent.name.clone(), state.accounts.account_for(agent).await));
     }
-    let views = futures::future::join_all(accounts.into_iter().map(|account| {
+    let views = futures::future::join_all(active_accounts.into_iter().map(|account| {
         let state = state.clone();
         let users: Vec<String> = owners
             .iter()
@@ -4032,7 +4068,21 @@ async fn quota(State(state): State<Arc<AppState>>) -> ApiResult<Json<QuotaRespon
         async move {
             let status = state.accounts.status(&account.id).await?;
             let models = state.accounts.models(&account.id).await?;
-            let egress = state.accounts.fingerprint(&account.id).await;
+            let mut egress = state.accounts.fingerprint(&account.id).await;
+            if egress.is_none() {
+                let effective = state.accounts.effective_proxy_for(&account);
+                if let Some(probe) = state.network.cached_exit_probe(effective.as_deref()).await
+                    && probe.ip.is_some()
+                {
+                    egress = Some(EgressFingerprint {
+                        ip: probe.ip,
+                        asn: probe.asn,
+                        country: probe.country,
+                        via_proxy: Some(probe.via_proxy),
+                        changed_at: probe.checked_at,
+                    });
+                }
+            }
             let at_risk = state.accounts.risk_reason(&account.id);
             let egress_block = state.accounts.egress_block(&account.id);
             Ok::<_, CoreError>(AccountQuota {
@@ -4144,6 +4194,9 @@ async fn set_account_egress(
 
 async fn collect_configured_proxies(state: &AppState) -> Vec<String> {
     let mut urls = Vec::new();
+    if let Some(proxy) = state.network.default_proxy() {
+        urls.push(proxy);
+    }
     if let Ok(accounts) = state.store().list_accounts().await {
         for account in accounts {
             if let Some(proxy) = account.proxy {
@@ -4159,6 +4212,182 @@ async fn collect_configured_proxies(state: &AppState) -> Vec<String> {
         }
     }
     urls
+}
+
+fn candidate_as_probe(cand: &EgressCandidate) -> ExitProbeInfo {
+    ExitProbeInfo {
+        ip: cand.ip.clone(),
+        country: cand.country.clone(),
+        asn: cand.asn.clone(),
+        latency_ms: cand.latency_ms,
+        via_proxy: cand.value != "direct",
+        checked_at: Some(Utc::now()),
+        error: cand.error.clone(),
+    }
+}
+
+async fn resolve_exit_info(
+    state: &AppState,
+    choice: Option<&str>,
+    candidates: &[EgressCandidate],
+    account_id: Option<&str>,
+) -> Option<ExitProbeInfo> {
+    if let Some(cached) = state.network.cached_exit_probe(choice).await {
+        return Some(cached);
+    }
+    let target = state
+        .network
+        .resolve_probe_target(choice)
+        .unwrap_or_else(|| "direct".to_owned());
+    if let Some(cand) = candidates
+        .iter()
+        .find(|c| c.value.eq_ignore_ascii_case(&target))
+        && cand.ip.is_some()
+    {
+        return Some(candidate_as_probe(cand));
+    }
+    if let Some(id) = account_id
+        && let Some(fp) = state.accounts.fingerprint(id).await
+        && fp.ip.is_some()
+    {
+        return Some(ExitProbeInfo {
+            ip: fp.ip,
+            country: fp.country,
+            asn: fp.asn,
+            latency_ms: None,
+            via_proxy: fp.via_proxy.unwrap_or(false),
+            checked_at: fp.changed_at,
+            error: None,
+        });
+    }
+    None
+}
+
+async fn build_network_overview(
+    state: &AppState,
+    probe_default_if_missing: bool,
+) -> ApiResult<NetworkOverview> {
+    let cfg = state.network.config();
+    let detected_system_proxy = crossagents_drivers::process::effective_proxy_url(&[]);
+    let configured = collect_configured_proxies(state).await;
+    let candidates =
+        crate::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
+            .await;
+    let default_exit = if let Some(cached) =
+        state.network.cached_exit_probe(cfg.default_proxy.as_deref()).await
+    {
+        Some(cached)
+    } else if probe_default_if_missing {
+        let probed = state
+            .network
+            .probe_exit_cached(state.accounts.echo_url(), cfg.default_proxy.as_deref(), false)
+            .await;
+        Some(probed)
+    } else {
+        resolve_exit_info(state, cfg.default_proxy.as_deref(), &candidates, None).await
+    };
+
+    let stored = state.store().list_accounts().await?;
+    let mut accounts = Vec::new();
+    for account in stored {
+        if state.accounts.provider(&account.provider).is_err() {
+            continue;
+        }
+        let effective_proxy = state.accounts.effective_proxy_for(&account);
+        let cn_guard = state.network.cn_guard_enabled(&account.provider);
+        let exit = resolve_exit_info(
+            state,
+            effective_proxy.as_deref(),
+            &candidates,
+            Some(&account.id),
+        )
+        .await;
+        accounts.push(AccountNetworkEntry {
+            account_id: account.id,
+            provider: account.provider,
+            label: account.label,
+            proxy: account.proxy,
+            effective_proxy,
+            cn_guard,
+            exit,
+        });
+    }
+
+    Ok(NetworkOverview {
+        default_proxy: cfg.default_proxy,
+        detected_system_proxy,
+        default_exit,
+        cn_guard_providers: cfg.cn_guard_providers,
+        candidates,
+        accounts,
+    })
+}
+
+async fn get_network(State(state): State<Arc<AppState>>) -> ApiResult<Json<NetworkOverview>> {
+    Ok(Json(build_network_overview(&state, true).await?))
+}
+
+async fn update_network(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpdateNetworkRequest>,
+) -> ApiResult<Json<NetworkOverview>> {
+    let proxy_changed = req.default_proxy.is_some();
+    state
+        .network
+        .update(req.default_proxy, req.cn_guard_providers)
+        .await?;
+    if proxy_changed {
+        state.accounts.invalidate_for_network_change();
+        if let Ok(agents) = state.store().list_agents().await {
+            for mut agent in agents {
+                let has_own_proxy = agent
+                    .config
+                    .get("proxy")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty());
+                let acc_has_proxy = if let Some(acc_id) = state.accounts.account_for(&agent).await
+                    && let Ok(acc) = state.store().get_account(&acc_id).await
+                {
+                    acc.proxy.is_some()
+                } else {
+                    false
+                };
+                if !has_own_proxy && !acc_has_proxy && agent.status == AgentStatus::Idle {
+                    let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                    agent.status = AgentStatus::Stopped;
+                    let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
+                }
+            }
+        }
+    }
+    Ok(Json(build_network_overview(&state, true).await?))
+}
+
+async fn probe_network(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProbeNetworkRequest>,
+) -> ApiResult<Json<NetworkOverview>> {
+    if let Some(account_id) = req.account_id.as_deref() {
+        state.accounts.probe_account_exit(account_id, true).await?;
+    } else {
+        let default_proxy = state.network.default_proxy();
+        let default_fut =
+            state
+                .network
+                .probe_exit_cached(state.accounts.echo_url(), default_proxy.as_deref(), true);
+        let stored = state.store().list_accounts().await?;
+        let active_ids: Vec<String> = stored
+            .into_iter()
+            .filter(|a| state.accounts.provider(&a.provider).is_ok())
+            .map(|a| a.id)
+            .collect();
+        let accounts_fut = futures::future::join_all(active_ids.into_iter().map(|id| {
+            let state = state.clone();
+            async move { state.accounts.probe_account_exit(&id, true).await }
+        }));
+        let _ = tokio::join!(default_fut, accounts_fut);
+    }
+    Ok(Json(build_network_overview(&state, false).await?))
 }
 
 async fn egress_candidates(

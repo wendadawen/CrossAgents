@@ -32,7 +32,7 @@ import { ConversationListPane } from "./shell/ConversationListPane";
 import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn, useToolsFloat } from "./ToolColumn";
-import { BOTTOM, COLLAPSE, TOOLS, dragBottom, dragEdge, setBottomHeight, setToolsWidth, useWidths } from "./lib/widths";
+import { BOTTOM, COLLAPSE, SIDEBAR, TOOLS, dragBottom, dragEdge, setBottomHeight, setSidebarWidth, setToolsWidth, useWidths } from "./lib/widths";
 import { HomeView } from "./views/Home";
 import { RunView } from "./views/Run";
 import { SessionView } from "./views/Session";
@@ -539,7 +539,7 @@ export function App() {
   const app = (
     <div
       className={`ca-shell ${detail ? "ca-is-detail" : ""}`}
-      style={{ "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
+      style={{ "--sidebar-width": `${widths.sidebar}px`, "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
     >
       <nav className="ca-rail" aria-label="主导航">
         <div className="ca-rail-top">
@@ -595,6 +595,16 @@ export function App() {
               >
                 <ConversationListPane />
               </div>
+              {!isNarrow && sidebar.docked && (
+                <div
+                  className="col-edge ca-master-edge"
+                  role="separator"
+                  aria-orientation="vertical"
+                  title="拖动调整宽度，双击还原，拖到边上收起"
+                  onPointerDown={(e) => dragEdge(e, widths.sidebar, "right", setSidebarWidth, { below: COLLAPSE.sidebar, close: () => toggleSidebar(), hint: "collapse-sidebar" })}
+                  onDoubleClick={() => setSidebarWidth(SIDEBAR.initial)}
+                />
+              )}
               <div
                 ref={isNarrow && detail ? swipeElRef : undefined}
                 key={`chat-${section ?? ""}-${a ?? ""}`}

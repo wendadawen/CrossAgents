@@ -29,6 +29,7 @@ pub mod lessons;
 pub mod link;
 pub mod media;
 pub mod models;
+pub mod network;
 pub mod notices;
 pub mod paths;
 pub mod prices;
@@ -76,7 +77,6 @@ use crossagents_plugins::claude_account::ClaudeAccounts;
 use crossagents_plugins::codebuddy_account::CodebuddyAccounts;
 use crossagents_plugins::codex_account::CodexAccounts;
 use crossagents_plugins::cursor_account::CursorAccounts;
-use crossagents_plugins::gemini_account::GeminiAccounts;
 use crossagents_plugins::qoder_account::QoderAccounts;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -185,6 +185,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
                     .map(|exe| vec![exe.display().to_string(), command.to_owned()])
             })
     };
+    let network = Arc::new(network::NetworkService::load(
+        paths.network(),
+        config.enforce_network_guard,
+    ));
     let accounts = Arc::new(
         Accounts::new(
             bus.clone(),
@@ -193,12 +197,12 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
                 Arc::new(ClaudeAccounts::default()),
                 Arc::new(CodebuddyAccounts::default()),
                 Arc::new(CursorAccounts::default()),
-                Arc::new(GeminiAccounts::with_login(login_helper("gemini-login"))),
                 Arc::new(AntigravityAccounts::with_login(login_helper("agy-login"))),
                 Arc::new(QoderAccounts::default()),
             ],
             paths.accounts(),
         )
+        .with_network(network.clone())
         .with_egress(
             config.egress_default,
             config.egress_by_provider.clone(),
@@ -463,7 +467,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         cli_runs,
         self_check: Arc::new(self_check::SelfCheck::new()),
         terminals: terminals.clone(),
-        link: Arc::new(link::LinkService::new(&paths.home)),
+        link: Arc::new(link::LinkService::with_network(&paths.home, network.clone())),
+        network,
         remote_nodes,
         web_push,
         webrtc: webrtc.clone(),

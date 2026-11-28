@@ -37,6 +37,7 @@ import {
   PanelRight,
   Pin,
   Plus,
+  Quote,
   Rocket,
   RotateCw,
   Search,
@@ -605,6 +606,7 @@ const ICONS = {
   connection: Network,
   globe: Globe,
   reload: RotateCw,
+  quote: Quote,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;
@@ -780,12 +782,20 @@ export function FamilyMark({ familyKey, size = 14 }: { familyKey: string; size?:
   return <VendorMark plugin="" size={size} />;
 }
 
-/** Who runs an agent: the vendor's mark, then the model (or the vendor's name). */
+/** Who runs an agent: the vendor's mark, vendor name, and pretty model name. */
 export function Vendor({ plugin, model, title }: { plugin: string; model?: string | null; title?: string }) {
+  const vendor = vendorName(plugin);
+  const modelLabel = model ? prettyModel(model) : null;
   return (
-    <span className="vendor" title={title ?? `${vendorName(plugin)}${model ? " · " + model : ""}`}>
+    <span className="vendor" title={title ?? `${vendor}${model ? " · " + model : ""}`}>
       <VendorMark plugin={plugin} />
-      <span className="model">{model || vendorName(plugin)}</span>
+      <span className="vendor-label">{vendor}</span>
+      {modelLabel && modelLabel.toLowerCase() !== vendor.toLowerCase() && (
+        <>
+          <span className="sep" aria-hidden="true">·</span>
+          <span className="model">{modelLabel}</span>
+        </>
+      )}
     </span>
   );
 }
@@ -846,9 +856,10 @@ function LeadFlag({ size }: { size: number }) {
  */
 export function CopyButton({
   text,
-  label = "复制原文",
+  label = "复制",
   title = "复制 markdown 原文",
   className,
+  iconOnly = false,
   children,
 }: {
   text: string;
@@ -856,6 +867,7 @@ export function CopyButton({
   label?: string;
   title?: string;
   className?: string;
+  iconOnly?: boolean;
   children?: ReactNode;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -874,21 +886,22 @@ export function CopyButton({
     }
   };
   const words = state === "copied" ? "已复制" : state === "failed" ? "复制失败" : label;
+  const resolvedTitle =
+    state === "copied"
+      ? "已复制到剪贴板"
+      : state === "failed"
+        ? `${title}失败：剪贴板不可用，请选中文字手动复制`
+        : title;
   return (
     <button
       type="button"
-      className={[className, state === "idle" ? "" : state].filter(Boolean).join(" ")}
+      className={[className, state === "idle" ? "" : state, iconOnly ? "icon-only" : ""].filter(Boolean).join(" ")}
       onClick={copy}
-      title={
-        state === "copied"
-          ? "已复制到剪贴板"
-          : state === "failed"
-            ? `${title}失败：剪贴板不可用，请选中文字手动复制`
-            : title
-      }
+      title={resolvedTitle}
+      aria-label={iconOnly ? resolvedTitle : undefined}
     >
       {children ?? (state === "copied" ? <Check size={12} aria-hidden="true" /> : state === "failed" ? <X size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />)}
-      <span className="copy-state" role="status" aria-live="polite">
+      <span className={iconOnly ? "copy-state sr" : "copy-state"} role="status" aria-live="polite">
         {words}
       </span>
     </button>

@@ -94,7 +94,7 @@ export function useEgressCandidates() {
 export function EgressPicker({
   value,
   onChange,
-  defaultLabel = "跟随默认（系统 / 环境代理）",
+  defaultLabel = "跟随默认代理",
   disabled = false,
   title,
   compact = false,
@@ -199,7 +199,7 @@ export function EgressPicker({
           className="ghost small"
           disabled={disabled || saving}
           onClick={() => setAdding((v) => !v)}
-          title="手动添加 HTTP 或 SOCKS5 代理端口并探测其出口 IP"
+          title="手动添加代理地址并探测其真实出口 IP"
         >
           {adding ? "收起" : "+ 添加代理"}
         </button>

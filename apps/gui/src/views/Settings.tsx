@@ -5,7 +5,6 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ChevronRight } from "lucide-react";
-import type { EgressPolicy } from "@bindings/EgressPolicy";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
@@ -23,15 +22,13 @@ import { useUpdateState } from "../lib/updates";
 import { groupModels, onlyModels, prettyModel, switchModels, vendorLabel } from "../lib/models";
 import { cursorFamilies, usesVariantReasoning } from "../lib/reasoning";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
-import { formatAccountLabel } from "../lib/perspective";
-import { useHubPerspective } from "../lib/usePerspective";
 import { formatApkSize } from "../remote/androidUpdater";
 import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
 import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
-import { prefetchQuota, useQuota } from "./Quota";
+import { NetworkPage } from "./Network";
 
 const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
@@ -42,6 +39,12 @@ const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
     hint: "开启的模型会出现在会话与团队选择列表中，登录账号后自动同步。",
   },
   { key: "agents", label: "智能体", icon: "team" },
+  {
+    key: "network",
+    label: "网络",
+    icon: "globe",
+    hint: "配置默认代理、防国内 IP 保护与多账号真实出口 IP。",
+  },
   {
     key: "connection",
     label: "连接",
@@ -70,12 +73,6 @@ export function SettingsView({ page }: { page?: string }) {
   const route = useRoute();
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
-  const connStatus = useConnectionStatus();
-
-  // Warm quota when opening Settings so 模型's 出站网络策略 renders immediately with no jump.
-  useEffect(() => {
-    if (connStatus === "connected") prefetchQuota();
-  }, [connStatus]);
 
   return (
     <>
@@ -131,7 +128,7 @@ export function SettingsView({ page }: { page?: string }) {
                 {current.hint && <InfoTip text={current.hint} />}
               </h1>
             )}
-            {current.key === "models" ? <ModelsPage /> : current.key === "agents" ? <AgentsPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
+            {current.key === "models" ? <ModelsPage /> : current.key === "agents" ? <AgentsPage /> : current.key === "network" ? <NetworkPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
           </div>
         </div>
       </div>
@@ -526,86 +523,6 @@ function UpdateCard() {
   );
 }
 
-function AccountEgressCard() {
-  const quota = useQuota();
-  const perspective = useHubPerspective();
-  const [busyId, setBusyId] = useState<string>();
-  const [error, setError] = useState<string>();
-
-  const accounts = (quota.data?.accounts ?? []).filter(
-    ({ account }) =>
-      account.provider === "claude" ||
-      account.provider === "codex" ||
-      account.egress !== undefined,
-  );
-  if (!accounts.length) return null;
-
-  async function setPolicy(id: string, egress: EgressPolicy) {
-    setBusyId(id);
-    setError(undefined);
-    try {
-      await api.setAccountEgress(id, { egress });
-      quota.reload();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusyId((cur) => (cur === id ? undefined : cur));
-    }
-  }
-
-  return (
-    <section className="settings-section">
-      <div className="settings-head">
-        <SettingLabel
-          label="出站网络策略"
-          hint="Claude / Codex 默认需检测到系统 HTTP 代理才启动；使用 TUN 透明代理或可直连网络时，可切为「允许直连与 TUN」。"
-        />
-      </div>
-      <ErrorBox error={error} />
-      <div className="setting-card">
-        {accounts.map(({ account }) => {
-          const effective: EgressPolicy =
-            account.egress ??
-            (account.provider === "claude" || account.provider === "codex"
-              ? "proxy_only"
-              : "allow_direct");
-          const busy = busyId === account.id;
-          const displayLabel = formatAccountLabel(account.label, account.id, perspective);
-          return (
-            <div key={account.id} className="setting-line egress-policy-line">
-              <div className="row" style={{ gap: 8, minWidth: 0 }}>
-                <VendorMark plugin={account.provider} size={15} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="setting-label truncate" title={displayLabel}>{displayLabel}</div>
-                  <div className="setting-hint mono">{account.id}</div>
-                </div>
-              </div>
-              <div className="segmented small" role="group" aria-label={`${displayLabel} 出站策略`}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={effective === "allow_direct" ? "active" : ""}
-                  onClick={() => void setPolicy(account.id, "allow_direct")}
-                >
-                  允许直连/TUN
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={effective === "proxy_only" ? "active" : ""}
-                  onClick={() => void setPolicy(account.id, "proxy_only")}
-                >
-                  仅系统代理
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 /** Per vendor, every model its logins can use, each with a switch for whether pickers list it. */
 function ModelsPage() {
   const plugins = usePlugins();
@@ -613,7 +530,6 @@ function ModelsPage() {
   const list = (plugins.data ?? []).filter((p) => p.all_models.length > 0);
   return (
     <>
-      <AccountEgressCard />
       <label className="settings-search">
         <Icon name="search" size={14} />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />

@@ -345,6 +345,18 @@ pub fn apply_proxy_env(cmd: &mut tokio::process::Command, proxy: Option<&str>) {
     }
 }
 
+/// Applies `env` onto a [`tokio::process::Command`], turning empty proxy values (`"direct"`
+/// sentinels) into `env_remove` so inherited Hub/shell proxy variables are cleared cleanly.
+pub fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)]) {
+    for (key, value) in env {
+        if is_proxy_env_key(key) && value.is_empty() {
+            cmd.env_remove(key);
+        } else {
+            cmd.env(key, value);
+        }
+    }
+}
+
 /// Whether `key` is one of the proxy environment variables a `"direct"` override clears.
 pub fn is_proxy_env_key(key: &str) -> bool {
     matches!(
@@ -584,9 +596,16 @@ fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl> {
             .map(|(_, value)| value.clone())
             .or_else(|| std::env::var(key).ok().filter(|value| !value.is_empty()))
     };
-    if let Some(raw) = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-        .iter()
-        .find_map(|key| lookup(key))
+    if let Some(raw) = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .find_map(|key| lookup(key))
     {
         return ProxyUrl::parse(&raw);
     }
@@ -955,11 +974,55 @@ fn system_proxy() -> Option<String> {
             return value.clone();
         }
     }
-    let value = windows_proxy();
+    let value = windows_proxy().or_else(macos_proxy);
     *SYSTEM_PROXY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((now, value.clone()));
     value
+}
+
+/// System proxy URL from macOS `scutil --proxy` (HTTPS → HTTP → SOCKS).
+fn macos_proxy() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let output = std::process::Command::new("scutil")
+        .arg("--proxy")
+        .no_window()
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_macos_scutil_proxy(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_macos_scutil_proxy(scutil: &str) -> Option<String> {
+    let get = |key: &str| -> Option<String> {
+        scutil.lines().find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            (k.trim() == key).then(|| v.trim().to_owned())
+        })
+    };
+    for (en, host, port, scheme) in [
+        ("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http"),
+        ("HTTPEnable", "HTTPProxy", "HTTPPort", "http"),
+        ("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"),
+    ] {
+        if get(en).as_deref() == Some("1")
+            && let (Some(h), Some(p)) = (get(host), get(port))
+            && !h.is_empty()
+            && !p.is_empty()
+        {
+            let formatted_host = if h.contains(':') && !h.starts_with('[') {
+                format!("[{h}]")
+            } else {
+                h
+            };
+            return Some(format!("{scheme}://{formatted_host}:{p}"));
+        }
+    }
+    None
 }
 
 /// `ProxyServer` from the user's Internet Settings when `ProxyEnable` is on, as a URL.
@@ -1022,9 +1085,25 @@ mod tests {
         );
         let split = "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ http=p:80;https=s:443\n";
         assert_eq!(parse_proxy_settings(split).as_deref(), Some("http://s:443"));
-        assert!(
-            parse_proxy_settings("ProxyEnable REG_DWORD 0x0\nProxyServer REG_SZ p:1\n").is_none()
+        assert_eq!(
+            parse_proxy_settings("ProxyEnable REG_DWORD 0x0\nProxyServer REG_SZ p:1\n"),
+            None
         );
+    }
+
+    #[test]
+    fn reads_the_macos_scutil_proxy_settings() {
+        let https = "  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(https).as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        let socks = "  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : 127.0.0.1\n";
+        assert_eq!(
+            parse_macos_scutil_proxy(socks).as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        assert_eq!(parse_macos_scutil_proxy("  HTTPSEnable : 0\n"), None);
     }
 
     #[test]

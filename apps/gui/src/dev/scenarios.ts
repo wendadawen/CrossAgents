@@ -676,9 +676,9 @@ export const SCENARIOS: Scenario[] = [
   { key: "home-long-model", label: "首页 · 长模型名", hint: "选中「tokenhub_deepseek-v4.1-flash」这类长名字：chip 只写 DeepSeek V4.1 Flash（全名在 tooltip），Chat 与 Work 的底栏保持同样的一行高", build: () => {
     const state = emptyHub();
     // A gateway's model as an account reports it: 32 characters of name for a 700px composer.
-    state.plugins = state.plugins.map((p) => (p.name === "with" ? { ...p, models: ["tokenhub_deepseek-v4.1-flash", ...p.models] } : p));
+    state.plugins = state.plugins.map((p) => (p.name === "codebuddy" ? { ...p, models: ["tokenhub_deepseek-v4.1-flash", ...p.models] } : p));
     localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
-    localStorage.setItem("crossagents.chatModel", JSON.stringify({ plugin: "with", model: "tokenhub_deepseek-v4.1-flash" }));
+    localStorage.setItem("crossagents.chatModel", JSON.stringify({ plugin: "codebuddy", model: "tokenhub_deepseek-v4.1-flash" }));
     const bar = () => document.querySelector<HTMLElement>(".home-composer .bar");
     let chatHeight = 0;
     const verifyChat = () => {
@@ -688,7 +688,7 @@ export const SCENARIOS: Scenario[] = [
       // A narrow window cuts the name to an ellipsis; what must never be there is the vendor
       // and the gateway's word.
       if (!text.startsWith("DeepSeek")) throw new Error(`the chip does not name the model first: ${text}`);
-      if (/tokenhub|^with/i.test(text)) throw new Error(`the chip still writes the gateway's name: ${text}`);
+      if (/tokenhub|^codebuddy/i.test(text)) throw new Error(`the chip still writes the gateway's name: ${text}`);
       chatHeight = bar()!.getBoundingClientRect().height;
     };
     const verifyWork = () => {
@@ -799,7 +799,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "unusable-model", label: "账号不再提供的模型", hint: "模型已经不在账号的名单里：Agents 页把那张卡片置灰，行内和 tooltip 都写原因；在会话里 @ 它同样置灰、点不了（用 --route 打开会话看 @ 菜单）", build: () => {
     const scene = soloSession();
     const state = scene.state;
-    const hazel = agent({ name: "hazel", plugin: "with", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", title: "后端", color: "amber" } });
+    const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", title: "后端", color: "amber" } });
     state.agents.push(hazel);
     const why = "the account no longer offers deepseek-v4.1-flash-sg: the gateway answers 400 service info not found. Pick another model or another account.";
     state.unusable = { [hazel.id]: why };

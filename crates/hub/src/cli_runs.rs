@@ -15,6 +15,17 @@ use chrono::{DateTime, Utc};
 use crossagents_core::{ExitCause, SessionEvent, SessionEventKind};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfCheckRecord {
+    /// `ok`, `auth_required`, `quota_error`, `network_error`, `protocol_failed`, or `failed`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub checked_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub plugin: String,
@@ -26,6 +37,8 @@ pub struct Record {
     pub last_protocol_fail_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_self_check: Option<SelfCheckRecord>,
 }
 
 impl Record {
@@ -53,6 +66,8 @@ pub struct VersionStanding {
     pub fail_message: Option<String>,
     /// Another version of the plugin that last worked here, when this one fails.
     pub last_good_version: Option<String>,
+    /// Outcome of the most recent explicit `立即自检` run on this version.
+    pub self_check: Option<SelfCheckRecord>,
 }
 
 pub struct CliRuns {
@@ -110,6 +125,36 @@ impl CliRuns {
         });
     }
 
+    pub fn record_self_check(
+        &self,
+        plugin: &str,
+        path: &str,
+        version: &str,
+        status: &str,
+        message: Option<&str>,
+        latency_ms: Option<u64>,
+    ) {
+        let now = Utc::now();
+        let trimmed = message
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(500).collect::<String>());
+        self.update(plugin, path, version, |record| {
+            record.last_self_check = Some(SelfCheckRecord {
+                status: status.to_owned(),
+                message: trimmed.clone(),
+                checked_at: now,
+                latency_ms,
+            });
+            if status == "ok" {
+                record.last_ok_at = Some(now);
+            } else if status == "protocol_failed" {
+                record.last_protocol_fail_at = Some(now);
+                record.fail_message = trimmed.clone();
+            }
+        });
+    }
+
     fn update(&self, plugin: &str, path: &str, version: &str, change: impl FnOnce(&mut Record)) {
         let mut records = self.records.write().unwrap();
         let record = records
@@ -160,6 +205,7 @@ impl CliRuns {
             last_protocol_fail_at: record.last_protocol_fail_at,
             fail_message: record.fail_message.filter(|_| status == "protocol_failed"),
             last_good_version,
+            self_check: record.last_self_check,
         }
     }
 
@@ -203,8 +249,8 @@ pub fn protocol_failure(message: &str) -> bool {
         "not logged in",
         "api key",
         "api_key",
-        // Gemini CLI's "Please set an Auth method … GEMINI_API_KEY" is a missing sign-in,
-        // not a protocol break, even though it ends with the CLI crashing.
+        // Missing auth credentials are a user sign-in error, not a protocol break,
+        // even though the CLI exits non-zero.
         "auth",
         "credential",
         "sign in",
@@ -278,24 +324,22 @@ impl Witness {
                 self.fail(message);
                 Some(false)
             }
-            // Drivers that synthesize these without the CLI (With's `Started`, every
-            // driver's `TurnStarted`/`TurnCompleted`) prove nothing by themselves.
-            SessionEventKind::Started { .. }
-            | SessionEventKind::TurnStarted { .. }
-            | SessionEventKind::TurnCompleted { .. }
-            | SessionEventKind::PromptViaFile
-            | SessionEventKind::Warning { .. }
-            | SessionEventKind::Error { .. }
-            | SessionEventKind::Exited { .. }
-                if event.raw.is_none() =>
-            {
-                None
-            }
-            _ => {
+            // Only real model output or tool activity proves the CLI works end-to-end;
+            // auth/quota/network errors or synthetic lifecycle events must never mark a CLI
+            // version `known_good`.
+            SessionEventKind::Output { text, .. } if !text.trim().is_empty() => {
                 self.done = true;
                 self.runs.record_ok(&self.plugin, &self.path, &self.version);
                 Some(true)
             }
+            SessionEventKind::ToolCall { .. }
+            | SessionEventKind::ToolOutput { .. }
+            | SessionEventKind::ToolDetail { .. } => {
+                self.done = true;
+                self.runs.record_ok(&self.plugin, &self.path, &self.version);
+                Some(true)
+            }
+            _ => None,
         }
     }
 
@@ -338,28 +382,28 @@ mod tests {
         let file = dir.path().join("cli-runs.json");
         let runs = CliRuns::load(file.clone());
         assert_eq!(
-            runs.standing("with", "/w", "1.0.0", false).status,
+            runs.standing("claude", "/w", "1.0.0", false).status,
             "untried"
         );
         assert_eq!(
-            runs.standing("with", "/w", "1.0.0", true).status,
+            runs.standing("claude", "/w", "1.0.0", true).status,
             "verified"
         );
 
-        runs.record_ok("with", "/w", "1.0.0");
+        runs.record_ok("claude", "/w", "1.0.0");
         assert_eq!(
-            runs.standing("with", "/w", "1.0.0", false).status,
+            runs.standing("claude", "/w", "1.0.0", false).status,
             "known_good"
         );
 
         std::thread::sleep(std::time::Duration::from_millis(5));
         runs.record_protocol_fail(
-            "with",
+            "claude",
             "/w",
             "1.1.0",
-            "with-cli exited before the turn ended",
+            "claude exited before the turn ended",
         );
-        let failed = runs.standing("with", "/w", "1.1.0", false);
+        let failed = runs.standing("claude", "/w", "1.1.0", false);
         assert_eq!(failed.status, "protocol_failed");
         assert_eq!(failed.last_good_version.as_deref(), Some("1.0.0"));
         assert!(
@@ -370,14 +414,14 @@ mod tests {
         );
         // A failure beats the seed list.
         assert_eq!(
-            runs.standing("with", "/w", "1.1.0", true).status,
+            runs.standing("claude", "/w", "1.1.0", true).status,
             "protocol_failed"
         );
 
         std::thread::sleep(std::time::Duration::from_millis(5));
-        runs.record_ok("with", "/w", "1.1.0");
+        runs.record_ok("claude", "/w", "1.1.0");
         let again = CliRuns::load(file);
-        let fixed = again.standing("with", "/w", "1.1.0", false);
+        let fixed = again.standing("claude", "/w", "1.1.0", false);
         assert_eq!(fixed.status, "known_good");
         assert_eq!(fixed.fail_message, None);
         assert_eq!(fixed.last_good_version, None);
@@ -385,10 +429,10 @@ mod tests {
 
     #[test]
     fn only_talking_failures_count_against_a_version() {
-        assert!(protocol_failure("with-cli exited before the turn ended"));
+        assert!(protocol_failure("claude exited before the turn ended"));
         assert!(protocol_failure("error: unknown flag: --output-format"));
         assert!(protocol_failure("error: unexpected argument '--foo' found"));
-        assert!(protocol_failure("with-cli crashed (exit code 2)"));
+        assert!(protocol_failure("claude crashed (exit code 2)"));
         assert!(!protocol_failure("429 Too Many Requests"));
         assert!(!protocol_failure(
             "rate limit reached before the turn ended"
@@ -399,19 +443,15 @@ mod tests {
         assert!(!protocol_failure("the agent was stopped"));
         assert!(!protocol_failure("claude exited"));
         assert!(!protocol_failure(
-            "Gemini CLI crashed (exit code 41) before the turn ended:\nPlease set an Auth method in \
-             your C:\\Users\\x\\.gemini\\settings.json or specify one of the following environment \
-             variables before running: GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI, GOOGLE_GENAI_USE_GCA"
+            "CLI crashed (exit code 41) before the turn ended:\nPlease set an Auth method or API key"
         ));
-        assert!(!protocol_failure(
-            "Authentication required: run `gemini` to sign in"
-        ));
+        assert!(!protocol_failure("Authentication required: sign in first"));
     }
 
     #[test]
-    fn a_witness_records_the_handshake_once_and_ignores_what_drivers_make_up() {
+    fn a_witness_records_only_real_output_and_protocol_failures() {
         let runs = Arc::new(CliRuns::in_memory());
-        let mut witness = Witness::new(runs.clone(), "with".into(), "/w".into(), "2.0.0".into());
+        let mut witness = Witness::new(runs.clone(), "claude".into(), "/w".into(), "2.0.0".into());
         let plain = |kind| SessionEvent { kind, raw: None };
         assert_eq!(
             witness.observe(&plain(SessionEventKind::Started {
@@ -425,27 +465,41 @@ mod tests {
             })),
             None
         );
-        let parsed = SessionEvent::with_raw(
+        // Even raw Error events from the CLI must never mark a version `known_good`.
+        let parsed_err = SessionEvent::with_raw(
             SessionEventKind::Error {
-                message: "RUN_ERROR: bad".into(),
+                message: "Please run /login".into(),
             },
             serde_json::json!({}),
         );
-        assert_eq!(witness.observe(&parsed), Some(true));
-        assert_eq!(witness.observe(&parsed), None);
+        assert_eq!(witness.observe(&parsed_err), None);
         assert_eq!(
-            runs.standing("with", "/w", "2.0.0", false).status,
+            runs.standing("claude", "/w", "2.0.0", false).status,
+            "untried"
+        );
+
+        let reply = SessionEvent::with_raw(
+            SessionEventKind::Output {
+                stream: crossagents_core::OutputStream::Text,
+                text: "OK".into(),
+            },
+            serde_json::json!({}),
+        );
+        assert_eq!(witness.observe(&reply), Some(true));
+        assert_eq!(witness.observe(&reply), None);
+        assert_eq!(
+            runs.standing("claude", "/w", "2.0.0", false).status,
             "known_good"
         );
 
-        let mut broken = Witness::new(runs.clone(), "with".into(), "/w".into(), "2.1.0".into());
+        let mut broken = Witness::new(runs.clone(), "claude".into(), "/w".into(), "2.1.0".into());
         assert_eq!(
             broken.observe(&plain(SessionEventKind::Error {
-                message: "with-cli crashed (exit code 2) before the turn ended".into()
+                message: "claude crashed (exit code 2) before the turn ended".into()
             })),
             Some(false)
         );
-        let standing = runs.standing("with", "/w", "2.1.0", false);
+        let standing = runs.standing("claude", "/w", "2.1.0", false);
         assert_eq!(standing.status, "protocol_failed");
         assert_eq!(standing.last_good_version.as_deref(), Some("2.0.0"));
     }

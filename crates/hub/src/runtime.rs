@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, Notify, mpsc};
 use crate::stream_rules::{self, Injection, StreamRules};
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(150);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Extra per-session setup supplied by higher layers (collaboration MCP server, role
 /// instructions, ...).
@@ -1118,7 +1119,22 @@ impl Runtime {
             .await;
         }
         let extras = match &self.setup {
-            Some(setup) => setup.prepare(&agent).await?,
+            Some(setup) => match setup.prepare(&agent).await {
+                Ok(extras) => extras,
+                Err(err) => {
+                    publish(
+                        &self.bus,
+                        EventKind::AgentError {
+                            id: agent.id,
+                            message: err.to_string(),
+                        },
+                    )
+                    .await;
+                    set_status(&self.bus, agent.id, AgentStatus::Error).await;
+                    self.announce_delivery(agent.id).await;
+                    return Err(err);
+                }
+            },
             None => SessionExtras::default(),
         };
         let (mut events_tx, mut events_rx) = mpsc::unbounded_channel();
@@ -1150,7 +1166,13 @@ impl Runtime {
             None
         };
         let opened = match previous {
-            Some(previous) => match resolved.driver.resume(&previous, spec(&events_tx)).await {
+            Some(previous) => match tokio::time::timeout(
+                OPEN_TIMEOUT,
+                resolved.driver.resume(&previous, spec(&events_tx)),
+            )
+            .await
+            .unwrap_or_else(|_| Err(CoreError::Agent("启动会话超时（超过 90 秒）".into())))
+            {
                 Ok(session) => Ok(session),
                 Err(err) if carry => Err(CoreError::Agent(format!(
                     "cannot resume {}'s session in {} ({err}): its context was not carried over",
@@ -1171,10 +1193,16 @@ impl Runtime {
                     // A channel of its own: what the failed attempt still reports (its
                     // process exiting) must not end the new session.
                     (events_tx, events_rx) = mpsc::unbounded_channel();
-                    resolved.driver.open(spec(&events_tx)).await
+                    tokio::time::timeout(OPEN_TIMEOUT, resolved.driver.open(spec(&events_tx)))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(CoreError::Agent("启动会话超时（超过 90 秒）".into()))
+                        })
                 }
             },
-            None => resolved.driver.open(spec(&events_tx)).await,
+            None => tokio::time::timeout(OPEN_TIMEOUT, resolved.driver.open(spec(&events_tx)))
+                .await
+                .unwrap_or_else(|_| Err(CoreError::Agent("启动会话超时（超过 90 秒）".into()))),
         };
         drop(events_tx);
         let session: Arc<dyn DriverSession> = match opened {
@@ -1189,6 +1217,7 @@ impl Runtime {
                 )
                 .await;
                 set_status(&self.bus, agent.id, AgentStatus::Error).await;
+                self.announce_delivery(agent.id).await;
                 return Err(err);
             }
         };
@@ -3104,8 +3133,9 @@ impl Runtime {
         // A renewed session that never opened goes with it, its waiting messages withdrawn.
         self.withdraw_carried(agent.id).await;
         let Some(live) = self.live.lock().await.remove(&agent.id) else {
-            // No session: what it does with messages did not change, so nothing is announced.
+            // Even without a live session, clear any stale Starting/queued indicator on clients.
             set_status(&self.bus, agent.id, AgentStatus::Stopped).await;
+            self.announce_delivery(agent.id).await;
             return Ok(());
         };
         self.withdraw_waiting(agent.id, &live).await;

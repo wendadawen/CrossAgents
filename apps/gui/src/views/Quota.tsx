@@ -10,9 +10,11 @@ import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
 import type { TokenTotals } from "@bindings/TokenTotals";
 import { api, errorText } from "../api";
+import { navigate } from "../router";
 import { DayColumns, RankBars, compact, dailySeries } from "../charts";
 import { ErrorBox, Field, Icon, VendorMark, ago, vendorName } from "../components";
 import { QUOTA_KEY, prefetchHubResource, refreshHubResource, useSharedHubResource, type HubEvent } from "../hub";
+import { formatExitBadge, shortProxyAddress } from "../lib/network";
 import { creditText, egressOf, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prettyModel } from "../lib/models";
 import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
@@ -255,6 +257,7 @@ function AccountRow({
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
   const [login, setLogin] = useState<LoginStarted>();
   const [error, setError] = useState<string>();
+  const [probingExit, setProbingExit] = useState(false);
   const remove = useArmed();
   const name = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
@@ -268,6 +271,16 @@ function AccountRow({
   const cursor = usesVariantReasoning(account.provider);
   const models = cursor ? byBase(quota.models) : quota.models;
   const egress = egressOf(quota.egress);
+  const summaryExit = formatExitBadge(
+    quota.egress?.ip
+      ? {
+          ip: quota.egress.ip,
+          country: quota.egress.country ?? undefined,
+          asn: quota.egress.asn ?? undefined,
+          via_proxy: quota.egress.via_proxy === true,
+        }
+      : null,
+  );
   const health = accountHealth(quota);
   const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认" : !status.logged_in ? "未登录"
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
@@ -285,6 +298,19 @@ function AccountRow({
       setLogin(await api.login(account.id));
     } catch (err) {
       setError(errorText(err));
+    }
+  }
+
+  async function probeExitIp() {
+    setProbingExit(true);
+    setError(undefined);
+    try {
+      await api.probeNetwork({ account_id: account.id });
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setProbingExit(false);
     }
   }
 
@@ -325,6 +351,27 @@ function AccountRow({
             <span>额外额度</span><strong>{balance}</strong>
           </div>
         )}
+
+        <div className="account-exit-pill">
+          <span className={`network-exit-pill ${summaryExit.tone}`} title="最近实测公网出口 IP">
+            {summaryExit.routeLabel ? `${summaryExit.routeLabel} · ` : ""}
+            {summaryExit.text}
+          </span>
+          <span className="chip small" title="该账号当前代理选择">
+            {account.proxy ? shortProxyAddress(account.proxy) : "跟随默认"}
+          </span>
+          <button
+            type="button"
+            className="ghost small"
+            disabled={probingExit}
+            onClick={(e) => {
+              e.stopPropagation();
+              void probeExitIp();
+            }}
+          >
+            {probingExit ? "实测中…" : "测 IP"}
+          </button>
+        </div>
 
         <footer className="account-summary-footer">
           <span className="muted small">{quota.agents.length} 个智能体</span>
@@ -414,13 +461,13 @@ function AccountRow({
           <ErrorBox error={error} />
           {status.email && <p className="account-detail-note">{status.email}</p>}
           <div className={`account-egress ${egress.route}`}>
-            <span className="account-egress-label" title="最后一次确认到的出口；采集不到时不写新记录，所以它可能来自上一次启动，而不是此刻正在用的">出口</span>
+            <span className="account-egress-label" title="该账号最近一次实测的真实公网出口 IP">出口</span>
             {egress.known ? (
               <>
                 <code className="egress-value" title="出口 IP">{egress.ip}</code>
                 <span className="egress-value" title="国家">{egress.country}</span>
                 <span className="egress-value muted egress-asn" title="ASN">{egress.asn}</span>
-                <span className={`egress-route ${egress.route}`} title={egress.route === "unknown" ? "代理出口无法确认：allow_direct 可能回退直连，NO_PROXY 也可能绕过代理" : undefined}>
+                <span className={`egress-route ${egress.route}`}>
                   {egress.routeLabel}
                 </span>
                 <span className="muted egress-time" title={egress.changed ? `上次变化 ${egress.changed}` : "上次变化时间未知"}>
@@ -428,16 +475,34 @@ function AccountRow({
                 </span>
               </>
             ) : (
-              <span className="muted" title="还没有记录到出口；下一次经代理启动会话时会采一次。">未记录（下次启动采集）</span>
+              <span className="muted">尚未实测，可点击右侧「测 IP」立即验证</span>
             )}
+            <button
+              type="button"
+              className="ghost small"
+              disabled={probingExit}
+              onClick={() => void probeExitIp()}
+            >
+              {probingExit ? "实测中…" : "测 IP"}
+            </button>
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => navigate("settings", "network")}
+            >
+              网络设置
+            </button>
             <EgressPicker
               value={account.proxy ?? null}
-              defaultLabel="默认代理"
+              defaultLabel="跟随默认代理"
               onChange={(next) => {
                 setError(undefined);
+                setProbingExit(true);
                 api
                   .setAccountEgress(account.id, { proxy: next })
-                  .then(onChange, (err) => setError(errorText(err)));
+                  .then(() => api.probeNetwork({ account_id: account.id }))
+                  .then(() => onChange(), (err) => setError(errorText(err)))
+                  .finally(() => setProbingExit(false));
               }}
             />
           </div>

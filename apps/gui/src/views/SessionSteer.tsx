@@ -29,7 +29,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
             <Prose text={item.text} />
           </div>
           <div className="bubble-foot">
-            <CopyButton className="msg-copy" text={item.text} title="复制这条消息的 markdown 原文" />
+            <CopyButton className="msg-copy" text={item.text} iconOnly title="复制这条消息的 markdown 原文" />
           </div>
         </div>
       ) : (
@@ -40,7 +40,7 @@ export function SteerItem({ item }: { item: TranscriptItem }) {
             </div>
             {ended && (
               <div className="bubble-foot">
-                <CopyButton className="msg-copy" text={item.text} title="复制这条消息的 markdown 原文" />
+                <CopyButton className="msg-copy" text={item.text} iconOnly title="复制这条消息的 markdown 原文" />
               </div>
             )}
           </div>

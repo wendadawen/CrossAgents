@@ -34,11 +34,6 @@ pub async fn run(cli: Cli) -> Result<()> {
             .await
             .map_err(anyhow::Error::msg);
     }
-    if let Command::GeminiLogin(args) = cli.command {
-        return crossagents_drivers::gemini_native::login::login(&args.command)
-            .await
-            .map_err(anyhow::Error::msg);
-    }
     if let Command::AgyLogin(args) = cli.command {
         return crossagents_drivers::antigravity_native::login::login(&args.command, args.port)
             .await
@@ -69,7 +64,6 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Setup(args) => setup::run(&ctx, args).await,
         Command::Mcp
         | Command::RuntimeHost(_)
-        | Command::GeminiLogin(_)
         | Command::AgyLogin(_)
         | Command::Exec(_) => {
             unreachable!("handled in main")

@@ -327,10 +327,9 @@ pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option
     for key in remove {
         cmd.env_remove(key);
     }
-    cmd.args(extra)
-        .args(["status", "-o", "json"])
-        .envs(process_env)
-        .current_dir(std::env::temp_dir())
+    cmd.args(extra).args(["status", "-o", "json"]);
+    crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
+    cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -358,10 +357,9 @@ pub async fn list_models(
     for key in remove {
         cmd.env_remove(key);
     }
-    cmd.args(extra)
-        .arg("--list-models")
-        .envs(process_env)
-        .current_dir(std::env::temp_dir())
+    cmd.args(extra).arg("--list-models");
+    crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
+    cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -469,20 +467,18 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
     for key in remove {
         child.env_remove(key);
     }
-    child
-        .args(extra)
-        .args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--strict-mcp-config",
-            "--setting-sources",
-            wire::DEFAULT_SETTING_SOURCES,
-        ])
-        .envs(process_env)
-        .current_dir(std::env::temp_dir())
+    child.args(extra).args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--strict-mcp-config",
+        "--setting-sources",
+        wire::DEFAULT_SETTING_SOURCES,
+    ]);
+    crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
+    child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

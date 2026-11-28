@@ -13,9 +13,8 @@ use tauri::{AppHandle, Manager, State, Webview, ipc::Channel};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const BUILTIN_MIRRORS: &[&str] = &[
-    "https://gh-proxy.org/",
     "https://ghfast.top/",
-    "https://ghproxy.net/",
+    "https://gh-proxy.org/",
 ];
 
 const GITHUB_HOSTS: &[&str] = &[
@@ -135,11 +134,12 @@ fn build_check_attempts(cfg: &MirrorConfig, has_proxy: bool) -> Vec<(Option<Stri
             push_unique_attempt(&mut attempts, (None, false));
         }
         "auto" => {
-            if has_proxy {
-                push_unique_attempt(&mut attempts, (None, true));
-            }
+            // Try direct China release mirrors first so users with slow system proxies still get fast checks/downloads.
             for m in BUILTIN_MIRRORS {
                 push_unique_attempt(&mut attempts, (Some((*m).to_owned()), false));
+            }
+            if has_proxy {
+                push_unique_attempt(&mut attempts, (None, true));
             }
             push_unique_attempt(&mut attempts, (None, false));
         }
@@ -171,7 +171,9 @@ fn build_download_urls(
     if let Some(prefix) = winning_prefix {
         push_url(apply_mirror_prefix(Some(prefix), original));
     } else if cfg.mode == "auto" {
-        // Direct check already succeeded, so try direct download first and keep mirrors as fallback.
+        for m in BUILTIN_MIRRORS {
+            push_url(apply_mirror_prefix(Some(m), original));
+        }
         push_url(original.clone());
     }
     if cfg.mode == "custom"

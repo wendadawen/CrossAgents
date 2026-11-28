@@ -6,8 +6,7 @@
 # process and, once it is gone, by `--conversation <id>`.
 # Image turns resume the same conversation through `agy acp`.
 #
-# It replaced Gemini CLI for personal accounts (free, Google AI Pro and Ultra) in June 2026;
-# the `gemini` plugin above stays for enterprise Code Assist and pay-as-you-go API keys.
+# It replaced legacy personal Gemini CLI accounts (free, Google AI Pro and Ultra) in June 2026.
 name = "antigravity"
 driver = "antigravity-native"
 # The upstream series the driver was checked against (docs/DESIGN.md §9.4); outside them the

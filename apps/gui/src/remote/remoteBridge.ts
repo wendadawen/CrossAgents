@@ -323,6 +323,40 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     }
   }
 
+  async function refreshHubLinkMeta(t: HubTransport, epoch: number) {
+    try {
+      const res = await t.request("GET", "/v1/link");
+      if (epoch !== connectEpoch || transport !== t || res.status < 200 || res.status >= 300) {
+        return;
+      }
+      const parsed = JSON.parse(res.body) as { relay_url?: string | null; addrs?: unknown };
+      if (!pairing || pairing.mode !== "iroh") return;
+      const nextAddrs = Array.isArray(parsed.addrs)
+        ? parsed.addrs.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+        : undefined;
+      const nextRelay =
+        typeof parsed.relay_url === "string" && parsed.relay_url.trim().length > 0
+          ? parsed.relay_url.trim()
+          : pairing.relay;
+      const prevAddrs = pairing.addrs ?? [];
+      const addrsChanged =
+        nextAddrs !== undefined &&
+        (nextAddrs.length !== prevAddrs.length || nextAddrs.some((a, i) => a !== prevAddrs[i]));
+      const relayChanged = nextRelay !== pairing.relay;
+      if (!addrsChanged && !relayChanged) return;
+      const updated: PairingRecord = {
+        ...pairing,
+        relay: nextRelay,
+        ...(nextAddrs !== undefined ? { addrs: nextAddrs } : {}),
+      };
+      pairing = updated;
+      savePairing(updated);
+      notifySnapshots();
+    } catch {
+      // keep existing saved link metadata if /v1/link is temporarily unavailable
+    }
+  }
+
   function handleIncomingEvent(rawJson: string) {
     try {
       const parsed = JSON.parse(rawJson) as {
@@ -428,6 +462,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       setState("connected", "", true);
       void refreshHubDisplayName(t, epoch);
       void refreshCurrentDeviceMeta(t, epoch);
+      void refreshHubLinkMeta(t, epoch);
     } catch (err) {
       if (epoch !== connectEpoch) return;
       const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));

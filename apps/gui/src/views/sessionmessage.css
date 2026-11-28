@@ -44,9 +44,9 @@
    visibility or display), so nothing shifts and Tab always reaches it. A screen without hover
    (touch) shows it faded, as it cannot be hovered into view. */
 .turn .msg-copy {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px;
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 5px;
   border-color: transparent; background: none; color: var(--muted);
-  font-size: 11.5px; line-height: 1.6;
+  font-size: 11.5px; line-height: 1.4;
   opacity: 0; transition: opacity 0.12s, color 0.12s, background-color 0.12s;
 }
 .turn .bubble:hover .msg-copy, .turn .agent-text:hover .msg-copy, .turn .peer-body:hover .msg-copy,

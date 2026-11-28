@@ -30,7 +30,6 @@ import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { useOperation } from "../lib/features";
 import { cliSectionTitle, hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
-import { EgressPicker, proxyOf } from "../egressPicks";
 import { PermissionPicks } from "../permissionPicks";
 import { unusableOf } from "../lib/unusable";
 import type { ConnectInfo } from "@bindings/ConnectInfo";
@@ -239,6 +238,7 @@ function VendorClis() {
   const installed = list.filter((p) => p.cli?.installed).length;
   // Asking, either because the request is out or because a row's version is being probed.
   const probing = list.some((p) => p.cli?.probing);
+  const selfChecking = list.some((p) => p.cli?.self_checking);
   const detecting = asking || probing;
 
   // A probe the hub started on its own (at startup) can end without an event reaching this
@@ -254,6 +254,17 @@ function VendorClis() {
     }, 1500);
     return () => clearInterval(timer);
   }, [probing, reload]);
+
+  // Also poll while any CLI self-check is running so mobile/reconnecting clients never lose state.
+  useEffect(() => {
+    if (!selfChecking) return;
+    let left = 45;
+    const timer = setInterval(() => {
+      reload();
+      if (--left <= 0) clearInterval(timer);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [selfChecking, reload]);
 
   if (!list.length) return null;
 
@@ -336,6 +347,7 @@ function VendorClis() {
                   </div>
                 )}
                 {!cli.below_minimum && <VersionStanding cli={cli} />}
+                <SelfCheckStatus cli={cli} />
               </div>
               <div className="cli-actions">
                 {job ? (
@@ -351,10 +363,10 @@ function VendorClis() {
                       <>
                         {cli.version && !cli.below_minimum && (
                           <button
-                            className="ghost"
+                            className="ghost cli-check-btn"
                             disabled={!!busy || cli.self_checking || checking === p.name}
                             onClick={() => selfCheck(p.name)}
-                            title="用这个 CLI 开一个很短的会话（会用掉一点额度），看这个版本还能不能和 CrossAgents 对上"
+                            title="用这个 CLI 发一条真实的短对话，验证登录、网络代理、额度与接口兼容"
                           >
                             {cli.self_checking || checking === p.name ? "自检中…" : "立即自检"}
                           </button>
@@ -510,6 +522,37 @@ function VersionStanding({ cli }: { cli: CliInfo }) {
         </div>
       ) : null;
   }
+}
+
+function SelfCheckStatus({ cli }: { cli: CliInfo }) {
+  if (cli.self_checking) {
+    return <div className="cli-check-result setting-hint">正在发起真实对话自检（验证登录、网络与接口），请稍候…</div>;
+  }
+  const status = cli.self_check_status;
+  if (!status) return null;
+  const badge =
+    status === "ok"
+      ? { cls: "ok", label: "自检通过" }
+      : status === "auth_required"
+        ? { cls: "warn", label: "未登录" }
+        : status === "quota_error"
+          ? { cls: "warn", label: "额度不足" }
+          : status === "network_error"
+            ? { cls: "warn", label: "网络受阻" }
+            : status === "protocol_failed"
+              ? { cls: "danger", label: "协议异常" }
+              : { cls: "danger", label: "自检失败" };
+  const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
+  const detail = [cli.self_check_message, ms].filter(Boolean).join(" · ");
+  return (
+    <div
+      className="cli-check-result setting-hint"
+      title={cli.self_check_at ? `最近自检：${new Date(cli.self_check_at).toLocaleString()}` : undefined}
+    >
+      <span className={`chip small ${badge.cls}`}>{badge.label}</span>
+      {detail && <span>{detail}</span>}
+    </div>
+  );
 }
 
 /** Why no upgrade button is offered for what was found. */
@@ -674,8 +717,6 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
   const [hooks, setHooks] = useState(savedHooks);
   const savedPermission = permissionOf(agent);
   const [permission, setPermission] = useState<PermissionChoice>(savedPermission);
-  const savedProxy = proxyOf(agent);
-  const [proxy, setProxy] = useState<string | null>(savedProxy);
   // Settings (permission, hooks, setting sources) are admin since #retier; a write device's 403
   // greys these fields with the hub's reason instead of failing on save.
   const settings = useOperation("agent.settings");
@@ -705,15 +746,13 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
       const settingsChanged =
         !settingsDenied &&
         ((claudeLike && (sources !== savedSources || hooks !== savedHooks)) ||
-          permission !== savedPermission ||
-          proxy !== savedProxy);
+          permission !== savedPermission);
       if (settingsChanged) {
         await api.agentSettings(agent.id, {
           // A plugin that reads no settings files keeps whatever it had; the field is required.
           setting_sources: claudeLike ? sources : savedSources,
           ...(claudeLike ? { allow_hooks: hooks } : {}),
           permission,
-          proxy,
         });
       }
       onDone();
@@ -767,22 +806,6 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
       </Field>
 
       <ModelField value={modelValue} models={reasoningModels(agent.plugin, models, modelValue)} plugin={agent.plugin} onChange={setModel} />
-      <Field
-        label="网络出口"
-        hint={
-          perspective.remote
-            ? `决定 ${hubSubject(perspective)} 访问模型 API 的网络出口；修改后空闲会话重启生效。`
-            : "修改代理后，空闲会话将重启生效。"
-        }
-      >
-        <EgressPicker
-          value={proxy}
-          onChange={setProxy}
-          defaultLabel="跟随账号 / 系统默认"
-          disabled={!!settingsDenied}
-          title={settingsDenied}
-        />
-      </Field>
       {claudeLike && (
         <Field
           label={agent.plugin === "codebuddy" ? "读取 CodeBuddy 设置" : "读取 Claude 设置"}

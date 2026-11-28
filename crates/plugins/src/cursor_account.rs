@@ -117,14 +117,21 @@ impl CursorAccounts {
             .ok_or_else(|| "empty Cursor command".to_owned())?;
         let mut child = tokio::process::Command::new(resolve_program(program));
         child.args(rest).args(args);
-        let env = self.env_for(account);
+        let env = crate::proxy_env_with_base(
+            system_proxy_env()
+                .into_iter()
+                .chain(self.env_for(account))
+                .collect(),
+            account.proxy.as_deref(),
+        );
         for (key, value) in &env {
             if value.is_empty() {
                 child.env_remove(key);
+            } else {
+                child.env(key, value);
             }
         }
         child
-            .envs(env.into_iter().filter(|(_, value)| !value.is_empty()))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -230,11 +237,11 @@ impl CursorAccounts {
         let token = access_token(&login)
             .ok_or("the Cursor login file has no access token")?
             .to_owned();
-        let http = reqwest::Client::builder()
-            .timeout(CLI_TIMEOUT)
-            .user_agent(USER_AGENT)
-            .build()
-            .map_err(|e| e.without_url().to_string())?;
+        let http = crate::http_client_for_proxy(
+            account.proxy.as_deref(),
+            CLI_TIMEOUT,
+            Some(USER_AGENT),
+        );
         let answer = tokio::time::timeout(CLI_TIMEOUT, async {
             let response = http
                 .post(USAGE_URL)
@@ -638,9 +645,9 @@ impl AccountProvider for CursorAccounts {
     fn login_command(&self, account: &Account) -> LoginCommand {
         let mut command = self.command().unwrap_or_else(|| vec!["agent".into()]);
         command.push("login".into());
-        let mut env: Vec<_> = system_proxy_env()
+        let combined: Vec<_> = self
+            .env_for(account)
             .into_iter()
-            .chain(self.env_for(account))
             .chain([
                 ("NO_OPEN_BROWSER".to_owned(), "1".to_owned()),
                 // The login is the browser's, whatever the hub's environment says.
@@ -648,17 +655,10 @@ impl AccountProvider for CursorAccounts {
                 ("CURSOR_AUTH_TOKEN".to_owned(), String::new()),
             ])
             .collect();
-        let mut env_remove: Vec<String> = env
-            .iter()
-            .filter(|(_, value)| value.is_empty())
-            .map(|(key, _)| key.clone())
-            .collect();
-        env_remove.sort();
-        env_remove.dedup();
-        env.retain(|(_, value)| !value.is_empty());
+        let (env, env_remove) = crate::login_env_with_proxy(combined, account.proxy.as_deref());
         LoginCommand {
             command,
-            env: env.into_iter().collect(),
+            env,
             env_remove,
             serves: None,
             opens_browser: false,

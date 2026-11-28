@@ -68,7 +68,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const DISCONNECT_GRACE: Duration = Duration::from_secs(10);
 
 /// Time budget for STUN server-reflexive discovery.
-const STUN_TIMEOUT: Duration = Duration::from_millis(650);
+const STUN_TIMEOUT: Duration = Duration::from_millis(1200);
 
 /// Time budget for resolving LAN mDNS `.local` ICE candidates emitted by Safari/Chrome.
 const MDNS_TIMEOUT: Duration = Duration::from_millis(700);
@@ -507,7 +507,7 @@ fn select_local_ips() -> Vec<IpAddr> {
 
     let mut v4 = if !phys_v4.is_empty() { phys_v4 } else { virt_v4 };
     let mut v6 = if !phys_v6.is_empty() { phys_v6 } else { virt_v6 };
-    v4.sort_by_key(|(rank, _)| *rank);
+    v4.sort_by_key(|(rank, ip)| (*rank, !ip.is_private()));
     v6.sort_by_key(|(rank, _)| *rank);
 
     let mut out = Vec::new();
@@ -593,13 +593,17 @@ async fn stun_discover_v4(sock: &UdpSocket) -> (Option<SocketAddr>, HashSet<Sock
     let mut targets = Vec::new();
     let resolve_futs = STUN_SERVERS.iter().map(|host| async move {
         tokio::time::timeout(
-            Duration::from_millis(300),
+            Duration::from_millis(800),
             tokio::net::lookup_host(*host),
         )
         .await
         .ok()
         .and_then(|res| res.ok())
-        .map(|iter| iter.filter(SocketAddr::is_ipv4).take(1).collect::<Vec<_>>())
+        .map(|iter| {
+            iter.filter(|addr| matches!(addr.ip(), IpAddr::V4(v4) if is_usable_ipv4(v4)))
+                .take(1)
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default()
     });
     for addrs in futures::future::join_all(resolve_futs).await {

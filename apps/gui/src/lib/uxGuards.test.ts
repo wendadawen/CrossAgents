@@ -112,8 +112,42 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\s*\{[^}]*width:\s*auto;/.test(stylesCss), true);
   assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
-  assert.equal(mobileCss.includes(".main > .topbar,\n  .pane > .topbar"), true);
+  assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(mobileCss), true);
   assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(mobileCss), true);
   assert.equal(/background:\s*var\(--surface\)/.test(stylesCss.slice(stylesCss.indexOf(".phase-models-row > select"), stylesCss.indexOf(".phase-models-actions"))), false);
   assert.equal(/\.af-field\s+select\s*\{[^}]*padding:\s*3px\s+26px\s+3px\s+8px;/.test(afCss), true);
+});
+
+test("network UI uses zero proxy jargon and unified Settings -> network tab", () => {
+  const banned = ["HTTP代理", "HTTP 代理", "TUN", "出站网络策略", "仅系统代理", "允许直连（无代理）"];
+  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Quota.tsx", "views/Agents.tsx", "egressPicks.tsx"]) {
+    const src = readGui(rel);
+    for (const term of banned) {
+      assert.equal(src.includes(term), false, `${rel} must not contain banned proxy jargon: ${term}`);
+    }
+  }
+  const settingsTsx = readGui("views/Settings.tsx");
+  const agentsTsx = readGui("views/Agents.tsx");
+  assert.equal(settingsTsx.includes('"network"'), true);
+  assert.equal(agentsTsx.includes("EgressPicker"), false);
+});
+
+test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote, Council layout, resizable master", () => {
+  const ctxTsx = readGui("contextusage.tsx");
+  const sessionTsx = readGui("views/Session.tsx");
+  const msgTsx = readGui("views/SessionMessage.tsx");
+  const councilTsx = readGui("CouncilModal.tsx");
+  const appTsx = readGui("App.tsx");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(ctxTsx.includes("ctx-pop-topbar"), true);
+  assert.equal(/variant === "rail" \? "ctx-pop-rail" : "topbar"/.test(ctxTsx), false);
+  assert.equal(sessionTsx.includes("自动命名"), false);
+  assert.equal(msgTsx.includes("<CopyButton className=\"msg-copy\" text={turn.input} iconOnly"), true);
+  assert.equal(msgTsx.includes("<Quote"), true);
+  assert.equal(msgTsx.includes(">引用</button>"), false);
+  assert.equal(councilTsx.includes("（1 轮）"), false);
+  assert.equal(councilTsx.includes("（2 轮 Debate）"), false);
+  assert.equal(/\.council-form\s+\.field\s*\{[^}]*flex:\s*0\s+0\s+auto;/.test(stylesCss), true);
+  assert.equal(appTsx.includes("ca-master-edge"), true);
 });

@@ -1402,10 +1402,9 @@ impl Drop for ClaudeSession {
 /// logged in or not, how, the email and the plan. `None` when `claude` cannot run.
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
     let mut command = Command::new(program);
+    command.args(["auth", "status"]).envs(system_proxy_env());
+    crate::process::apply_env_with_proxy_overrides(&mut command, &without_internal_env(env));
     command
-        .args(["auth", "status"])
-        .envs(system_proxy_env())
-        .envs(without_internal_env(env))
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -1436,8 +1435,9 @@ pub async fn probe_account(
             "--setting-sources",
             wire::DEFAULT_SETTING_SOURCES,
         ])
-        .envs(system_proxy_env())
-        .envs(without_internal_env(env))
+        .envs(system_proxy_env());
+    crate::process::apply_env_with_proxy_overrides(&mut command, &without_internal_env(env));
+    command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

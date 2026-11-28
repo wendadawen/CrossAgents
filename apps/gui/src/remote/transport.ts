@@ -866,21 +866,35 @@ interface ManagedSse {
 export class HybridTransport implements HubTransport {
   readonly mode = "iroh" as const;
   readonly connectedRelay: string;
-  private primary: IrohWasmTransport;
+  private primary: IrohWasmTransport | TauriNativeIrohTransport;
   private webrtc: WebRtcTransport | null = null;
   private closed = false;
   private upgrading = false;
   private status: LinkStatus;
   private listeners = new Set<(status: LinkStatus) => void>();
+  private primaryLinkUnsub: (() => void) | null = null;
   private activeSse: ManagedSse | null = null;
 
-  constructor(primary: IrohWasmTransport) {
+  constructor(primary: IrohWasmTransport | TauriNativeIrohTransport) {
     this.primary = primary;
     this.connectedRelay = primary.connectedRelay;
-    this.status = WebRtcTransport.isSupported()
-      ? { kind: "relay", p2pState: "connecting", p2pNote: "正在尝试 P2P 直连…" }
-      : { kind: "relay", p2pState: "fallback", p2pNote: "当前浏览器不支持 WebRTC" };
-    if (WebRtcTransport.isSupported()) {
+    const nativeStatus = primary.linkStatus;
+    if (nativeStatus?.kind === "p2p") {
+      this.status = nativeStatus;
+    } else if (WebRtcTransport.isSupported()) {
+      this.status = { kind: "relay", p2pState: "connecting", p2pNote: "正在尝试 P2P 直连…" };
+    } else {
+      this.status = nativeStatus ?? { kind: "relay", p2pState: "fallback", p2pNote: "当前环境不支持 WebRTC" };
+    }
+    this.primaryLinkUnsub =
+      primary.onLinkStatusChange?.((next) => {
+        if (this.closed) return;
+        if (this.webrtc && !this.webrtc.isClosed()) return;
+        if (next.kind === "p2p" || this.status.p2pState !== "connecting") {
+          this.setLinkStatus(next);
+        }
+      }) ?? null;
+    if (nativeStatus?.kind !== "p2p" && WebRtcTransport.isSupported()) {
       void this.upgradeToP2p();
     }
   }
@@ -894,6 +908,10 @@ export class HybridTransport implements HubTransport {
     return () => {
       this.listeners.delete(cb);
     };
+  }
+
+  onClosed(cb: () => void): () => void {
+    return this.primary.onClosed?.(cb) ?? (() => {});
   }
 
   private setLinkStatus(next: LinkStatus) {
@@ -913,25 +931,59 @@ export class HybridTransport implements HubTransport {
       await this.pingP2p();
       return;
     }
+    if (this.primary.linkStatus?.kind === "p2p") {
+      await this.pingP2p();
+      return;
+    }
     await this.upgradeToP2p();
   }
 
   async pingP2p(timeoutMs = 3000): Promise<number | null> {
     const rtc = this.webrtc;
-    if (!rtc || rtc.isClosed()) return null;
-    try {
-      const rttMs = await rtc.ping(timeoutMs);
-      rtc.info = { ...rtc.info, rttMs };
-      this.setLinkStatus({
-        kind: "p2p",
-        p2pState: "active",
-        p2pInfo: rtc.info,
-      });
-      return rttMs;
-    } catch {
-      this.handleP2pDropped("P2P 心跳超时，已切回中继");
-      return null;
+    if (rtc && !rtc.isClosed()) {
+      try {
+        const rttMs = await rtc.ping(timeoutMs);
+        rtc.info = { ...rtc.info, rttMs };
+        this.setLinkStatus({
+          kind: "p2p",
+          p2pState: "active",
+          p2pInfo: rtc.info,
+        });
+        return rttMs;
+      } catch {
+        this.handleP2pDropped("P2P 心跳超时，已切回中继");
+        return null;
+      }
     }
+    if (this.primary.linkStatus?.kind === "p2p") {
+      const t0 = performance.now();
+      try {
+        const reply = await Promise.race([
+          this.primary.request("GET", "/v1/info"),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(() => reject(new Error("p2p ping timeout")), timeoutMs),
+          ),
+        ]);
+        if (reply.status >= 500) return null;
+        const rttMs = Math.max(1, Math.round(performance.now() - t0));
+        this.setLinkStatus({
+          kind: "p2p",
+          p2pState: "active",
+          p2pInfo: {
+            rttMs,
+            localType: this.primary.linkStatus.p2pInfo?.localType ?? "iroh",
+            remoteType: this.primary.linkStatus.p2pInfo?.remoteType ?? "p2p",
+            ipFamily: this.primary.linkStatus.p2pInfo?.ipFamily ?? "unknown",
+            hubCandidates: this.primary.linkStatus.p2pInfo?.hubCandidates ?? [],
+            connectedAt: this.primary.linkStatus.p2pInfo?.connectedAt ?? Date.now(),
+          },
+        });
+        return rttMs;
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   async wakeCheck(): Promise<"alive" | "dead"> {
@@ -941,6 +993,13 @@ export class HybridTransport implements HubTransport {
       if (rtt !== null) return "alive";
     }
     if (this.primary.isClosed()) return "dead";
+    if (this.primary.wakeCheck) {
+      const outcome = await this.primary.wakeCheck();
+      if (outcome === "alive" && this.primary.linkStatus?.kind !== "p2p") {
+        void this.retryP2p();
+      }
+      return outcome;
+    }
     try {
       const reply = await Promise.race([
         this.primary.request("GET", "/v1/info"),
@@ -949,7 +1008,9 @@ export class HybridTransport implements HubTransport {
         ),
       ]);
       if (reply.status < 500) {
-        void this.retryP2p();
+        if (this.primary.linkStatus?.kind !== "p2p") {
+          void this.retryP2p();
+        }
         return "alive";
       }
       return "dead";
@@ -1199,6 +1260,8 @@ export class HybridTransport implements HubTransport {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.primaryLinkUnsub?.();
+    this.primaryLinkUnsub = null;
     if (this.activeSse) {
       this.activeSse.cancelled = true;
       this.activeSse.handle?.cancel();
@@ -1218,7 +1281,8 @@ export async function connectTransport(
     return new DirectHttpTransport(record);
   }
   if (isTauriAndroid()) {
-    return TauriNativeIrohTransport.connect(record, onStage);
+    const native = await TauriNativeIrohTransport.connect(record, onStage);
+    return new HybridTransport(native);
   }
   const iroh = await IrohWasmTransport.connect(record, onStage);
   return new HybridTransport(iroh);

@@ -30,6 +30,10 @@ custom_relay?: string,
  */
 proxy?: string, error?: string, 
 /**
+ * Live reachable direct addresses (`IP:port`) on the local network.
+ */
+addrs: Array<string>, 
+/**
  * Pairing codes made and not used or expired yet.
  */
 pending_invites: number, };

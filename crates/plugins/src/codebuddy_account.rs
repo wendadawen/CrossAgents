@@ -149,7 +149,8 @@ impl CodebuddyAccounts {
     }
 
     async fn probe_init(&self, account: &Account, command: &[String]) -> Result<InitCache, CoreError> {
-        let init = codebuddy_native::probe(command, &self.env_for(account)).await?;
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
+        let init = codebuddy_native::probe(command, &env).await?;
         let mut models = models_of(&init);
         let login = init.get("account").filter(|a| a.is_object());
         if let Some(uid) = login.and_then(|a| a.get("uid")).and_then(Value::as_str) {
@@ -236,7 +237,7 @@ impl CodebuddyAccounts {
                     ))
                 });
             if let Some((token, uid)) = creds {
-                match billing_summary(&token, &uid).await {
+                match billing_summary(&token, &uid, account.proxy.as_deref()).await {
                     Ok(summary) => read_summary(&mut status, &summary),
                     Err(_) if from_cache => {
                         // Token may have rotated or signed out; re-probe the CLI once.
@@ -257,7 +258,7 @@ impl CodebuddyAccounts {
                                         ))
                                     })
                                 {
-                                    match billing_summary(token, uid).await {
+                                    match billing_summary(token, uid, account.proxy.as_deref()).await {
                                         Ok(summary) => read_summary(&mut status, &summary),
                                         Err(err) => {
                                             status.note =
@@ -287,13 +288,13 @@ impl CodebuddyAccounts {
 
 /// The login's billing summary (`data` of the answer). The token goes into this request's
 /// header and nowhere else; errors name the origin, never the token.
-async fn billing_summary(token: &str, uid: &str) -> Result<Value, String> {
-    let http = reqwest::Client::builder()
-        .timeout(BILLING_TIMEOUT)
+async fn billing_summary(token: &str, uid: &str, proxy: Option<&str>) -> Result<Value, String> {
+    let http = crate::http_client_for_proxy(
+        proxy,
+        BILLING_TIMEOUT,
         // Without one the API answers "请求不合法" (code 10085).
-        .user_agent(concat!("CrossAgents/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())?;
+        Some(concat!("CrossAgents/", env!("CARGO_PKG_VERSION"))),
+    );
     let mut failures = Vec::new();
     for origin in BILLING_ORIGINS {
         let answer = http
@@ -676,14 +677,19 @@ impl AccountProvider for CodebuddyAccounts {
         let port = free_port().unwrap_or(8322);
         let mut command = self.command().unwrap_or_else(|| vec!["codebuddy".into()]);
         command.extend(codebuddy_native::serve_args(port));
-        let mut env: Vec<_> = system_proxy_env()
+        let mut combined: Vec<_> = system_proxy_env()
             .into_iter()
             .chain(self.env_for(account))
             .collect();
-        let env_remove = codebuddy_native::prepare_env(&mut env);
+        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref());
+        let mut env_remove = codebuddy_native::prepare_env(&mut combined);
+        let (env, proxy_remove) = crate::split_login_env(combined);
+        env_remove.extend(proxy_remove);
+        env_remove.sort();
+        env_remove.dedup();
         LoginCommand {
             command,
-            env: env.into_iter().collect(),
+            env,
             env_remove,
             serves: Some(format!("http://localhost:{port}/")),
             opens_browser: false,

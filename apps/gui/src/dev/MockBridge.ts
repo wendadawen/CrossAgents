@@ -28,6 +28,7 @@ import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
 import type { ImportableSession } from "@bindings/ImportableSession";
 import type { LandMode } from "@bindings/LandMode";
 import type { Note } from "@bindings/Note";
+import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
@@ -107,6 +108,8 @@ export type MockState = {
   /** Reminders, watches and verifying tasks (`GET /v1/background`); absent: none. */
   background?: BackgroundResponse;
   quota: QuotaResponse;
+  /** Unified network settings in mock preview (`GET /v1/network`). */
+  network?: { default_proxy?: string; cn_guard_providers?: string[] };
   /** Devices the hub issued (`GET /v1/devices`): revoked ones stay in the list, as the hub keeps them. */
   devices?: Device[];
   /** Why revoking answers 403: a credential below admin (docs/API-AUTH.md §4), in access.rs's words. */
@@ -223,7 +226,7 @@ export function emptyState(): MockState {
     traces: new Map(),
     questions: [],
     notes: [],
-    quota: { accounts: [], providers: ["claude", "codex", "codebuddy", "cursor", "gemini"] },
+    quota: { accounts: [], providers: ["claude", "codex", "codebuddy", "cursor", "antigravity"] },
     usage: {},
     plugins: [],
   };
@@ -1093,10 +1096,11 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/egress/candidates")
         return json(200, {
           candidates: [
-            { value: "direct", label: "直连 (Direct)", source: "direct", ip: "192.0.2.44", country: "HK", asn: "AS45090", latency_ms: 42 },
-            { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "203.0.113.9", country: "US", asn: "AS13335", latency_ms: 85 },
+            { value: "direct", label: "直连", source: "direct", ip: "192.0.2.44", country: "CN", asn: "AS45090", latency_ms: 42 },
+            { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "43.132.141.23", country: "US", asn: "AS13335", latency_ms: 85 },
           ],
         });
+      if (p === "/v1/network") return json(200, this.mockNetworkOverview());
       if (p === "/v1/nodes") {
         const nodes: RemoteNodeInfo[] = (s.nodes ?? [
           {
@@ -1489,10 +1493,20 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/egress/proxies") {
         return json(200, {
           candidates: [
-            { value: "direct", label: "直连 (Direct)", source: "direct", ip: "192.0.2.44", country: "HK", asn: "AS45090", latency_ms: 42 },
-            { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "203.0.113.9", country: "US", asn: "AS13335", latency_ms: 85 },
+            { value: "direct", label: "直连", source: "direct", ip: "192.0.2.44", country: "CN", asn: "AS45090", latency_ms: 42 },
+            { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "43.132.141.23", country: "US", asn: "AS13335", latency_ms: 85 },
           ],
         });
+      }
+      if (p === "/v1/network") {
+        const req = (body ?? {}) as { default_proxy?: string | null; cn_guard_providers?: string[] };
+        s.network ??= { cn_guard_providers: ["claude", "codex", "antigravity"] };
+        if (req.default_proxy !== undefined) s.network.default_proxy = req.default_proxy ?? undefined;
+        if (req.cn_guard_providers !== undefined) s.network.cn_guard_providers = req.cn_guard_providers;
+        return json(200, this.mockNetworkOverview());
+      }
+      if (p === "/v1/network/probe") {
+        return json(200, this.mockNetworkOverview());
       }
       if (p === "/v1/plugins/refresh") return this.refreshClis();
       if (p === "/v1/accounts/import") {
@@ -1677,7 +1691,7 @@ export class MockBridge implements CrossAgentsBridge {
     const no = (unavailable: string) => ({ ...base, unavailable });
     if (a.plugin === "external") return no(`${a.name} 是外部接入的会话，CrossAgents 不知道它的 CLI 怎么恢复`);
     if (!capabilitiesOf(a.plugin).resume) return no(`${a.name} 的驱动（${driver}）不能恢复会话：进程停了，上下文就没了`);
-    if (driver === "with-native" || driver === "acp-generic") return no(`${driver} 驱动的 CLI 没有在终端里按 session id 接着聊的命令`);
+    if (driver === "acp-generic") return no(`${driver} 驱动的 CLI 没有在终端里按 session id 接着聊的命令`);
     if (!session_id) return no(`${a.name} 还没开过会话，没有可以恢复的 session id`);
     if (typeof lost === "string") return no(`原来的上下文已经带不回来：${lost}`);
     if (a.archived_at && a.cwd !== a.home && s.codeLost?.[a.id])
@@ -1783,6 +1797,10 @@ export class MockBridge implements CrossAgentsBridge {
         cli.self_checking = false;
         cli.version_status = "known_good";
         cli.last_ok_at = new Date().toISOString();
+        cli.self_check_status = "ok";
+        cli.self_check_message = "已收到模型回复";
+        cli.self_check_at = cli.last_ok_at;
+        cli.self_check_latency_ms = 850;
         this.emit({ type: "plugin.changed", data: { name } });
       }, 1500),
     );
@@ -1906,7 +1924,59 @@ export class MockBridge implements CrossAgentsBridge {
   /** Attaches a finished turn's diff (fixtures build transcripts with stats already in). */
   static withDiff(s: MockState, messageId: string, diff: string | undefined) {
     if (diff && turnStat(diff)) s.diffs.set(messageId, diff);
-  }}
+  }
+
+  private mockNetworkOverview(): NetworkOverview {
+    const s = this.state;
+    const net = s.network ?? {};
+    const cnGuard = net.cn_guard_providers ?? ["claude", "codex", "antigravity"];
+    const candidates = [
+      { value: "direct", label: "直连", source: "direct", ip: "192.0.2.44", country: "CN", asn: "AS45090", latency_ms: 42 },
+      { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "43.132.141.23", country: "US", asn: "AS13335", latency_ms: 85 },
+    ];
+    return {
+      default_proxy: net.default_proxy,
+      detected_system_proxy: "http://127.0.0.1:7890",
+      default_exit: {
+        ip: net.default_proxy === "direct" ? "192.0.2.44" : "43.132.141.23",
+        country: net.default_proxy === "direct" ? "CN" : "US",
+        asn: net.default_proxy === "direct" ? "AS45090" : "AS13335",
+        latency_ms: net.default_proxy === "direct" ? 42 : 85,
+        via_proxy: net.default_proxy !== "direct",
+        checked_at: new Date().toISOString(),
+      },
+      cn_guard_providers: cnGuard,
+      candidates,
+      accounts: s.quota.accounts.map(({ account, egress }) => {
+        const eff = account.proxy ?? net.default_proxy;
+        return {
+          account_id: account.id,
+          provider: account.provider,
+          label: account.label,
+          proxy: account.proxy,
+          effective_proxy: eff,
+          cn_guard: cnGuard.includes(account.provider),
+          exit: egress?.ip
+            ? {
+                ip: egress.ip,
+                country: egress.country ?? undefined,
+                asn: egress.asn ?? undefined,
+                via_proxy: egress.via_proxy ?? eff !== "direct",
+                checked_at: egress.changed_at ?? undefined,
+              }
+            : {
+                ip: eff === "direct" ? "192.0.2.44" : "43.132.141.23",
+                country: eff === "direct" ? "CN" : "US",
+                asn: eff === "direct" ? "AS45090" : "AS13335",
+                via_proxy: eff !== "direct",
+                latency_ms: eff === "direct" ? 42 : 85,
+                checked_at: new Date().toISOString(),
+              },
+        };
+      }),
+    };
+  }
+}
 
 /** The end states whose runs are recorded in their workspace's history. */
 const HISTORY_STATUSES = ["completed", "failed", "cancelled"];

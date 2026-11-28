@@ -946,7 +946,7 @@ sleep 60
             "second"
         );
         let long = "😀".repeat(12_001);
-        assert!(long.chars().count() < crate::with_native::wire::PROMPT_ARG_LIMIT);
+        assert!(long.chars().count() < crate::argv::PROMPT_ARG_LIMIT);
         let text = session.prompt_text(&Prompt::text(&long)).unwrap();
         assert!(text.contains("treat it as the message itself"));
         let paths: Vec<_> = std::fs::read_dir(&session.files.dir)

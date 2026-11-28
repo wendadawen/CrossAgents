@@ -312,10 +312,8 @@ async fn unknown_plugin_is_rejected_and_plugins_are_listed() {
             "codebuddy",
             "codex",
             "cursor",
-            "gemini",
             "mock",
             "qoder",
-            "with"
         ]
     );
 }

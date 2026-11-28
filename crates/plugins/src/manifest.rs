@@ -2,34 +2,34 @@
 //! `agents/*.toml` (docs/DESIGN.md §9.3).
 //!
 //! ```toml
-//! name = "gemini"
+//! name = "custom"
 //! protocol = "acp"                  # or "native"
-//! command = ["gemini", "--experimental-acp"]     # ACP launch command
+//! command = ["custom-agent", "--acp"]     # ACP launch command
 //! # driver = "acp-generic"          # the default
 //! # native_command = [...]           # launch command, overriding everything below
-//! # models = ["gemini-3-pro"]        # or the [models] section
+//! # models = ["model-pro"]           # or the [models] section
 //! # efforts = ["low", "high"]        # reasoning effort levels
 //! # min_version = "2.0.0"            # older CLIs are not registered
 //! # verified = ["2.1"]               # upstream series the driver was checked against
 //!
 //! [models]
-//! fallback = ["gemini-3-pro", "gemini-3-flash"]
+//! fallback = ["model-pro", "model-flash"]
 //! efforts = ["low", "high"]
 //!
 //! [locate]
-//! env = "GEMINI_CLI"                # checked first, after native_command
-//! commands = ["gemini"]             # then PATH
-//! paths = ["~/.local/bin/gemini"]   # then the vendor's own install locations
-//! bundled = ["%LOCALAPPDATA%/Gemini/bin/*/gemini.exe"]   # then another app's copy
+//! env = "CUSTOM_CLI"                # checked first, after native_command
+//! commands = ["custom-agent"]       # then PATH
+//! paths = ["~/.local/bin/custom-agent"]   # then the vendor's own install locations
+//! bundled = ["%LOCALAPPDATA%/Custom/bin/*/custom-agent.exe"]   # then another app's copy
 //! shim = "node-script"              # how to see through an npm wrapper
 //! version = ["--version"]
 //!
 //! [locate.paths]                    # any of them per system
-//! windows = ["%LOCALAPPDATA%/Gemini/bin/gemini.exe"]
-//! macos = ["/usr/local/bin/gemini"]
+//! windows = ["%LOCALAPPDATA%/Custom/bin/custom-agent.exe"]
+//! macos = ["/usr/local/bin/custom-agent"]
 //!
 //! [install]
-//! hint = "npm install -g @google/gemini-cli"
+//! hint = "npm install -g @vendor/custom-cli"
 //! docs = "https://..."
 //! ```
 //!
@@ -43,7 +43,7 @@ use crossagents_core::DriverKind;
 use crossagents_drivers::locate::{Install, Locator};
 use serde::Deserialize;
 
-use crate::PluginConfig;
+use crate::{PluginConfig, deserialize_optional_driver_kind};
 
 pub const MANIFEST: &str = "plugin.toml";
 
@@ -59,7 +59,7 @@ struct Manifest {
     models: Models,
     #[serde(default)]
     model_env: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_driver_kind")]
     driver: Option<DriverKind>,
     #[serde(default)]
     native_command: Vec<String>,

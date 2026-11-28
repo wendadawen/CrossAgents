@@ -243,13 +243,45 @@
 
 /* Mobile content adjustments (single unified < 760px breakpoint) */
 @media (max-width: 759px) {
-  .main > .topbar,
-  .pane > .topbar {
+  .main > .topbar {
     padding: 8px 12px;
     gap: 6px 8px;
     height: auto;
     min-height: 46px;
     flex-wrap: wrap;
+  }
+
+  .pane > .topbar {
+    padding: 4px 8px;
+    gap: 4px;
+    height: 48px;
+    min-height: 48px;
+    flex-wrap: nowrap;
+  }
+
+  .pane > .topbar .who-block {
+    flex: 1 1 0;
+    min-width: 48px;
+  }
+
+  .pane > .topbar .spacer {
+    display: none;
+  }
+
+  .pane > .topbar .status {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  .pane > .topbar .meter-btn {
+    padding: 2px 5px;
+    font-size: 11.5px;
+  }
+
+  .pane > .topbar button.ghost.small,
+  .pane > .topbar button.ghost.icon {
+    padding: 4px 6px;
+    min-width: 28px;
   }
 
   .topbar .title {

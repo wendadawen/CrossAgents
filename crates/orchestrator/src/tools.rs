@@ -200,7 +200,7 @@ const TOOLS: &[ToolDef] = &[
                             "type": "object",
                             "properties": {
                                 "label": { "type": "string" },
-                                "plugin": { "type": "string", "description": "Plugin name (e.g. claude-native, codex-native, cursor-native, gemini-native). Optional if model or agent identifies it." },
+                                "plugin": { "type": "string", "description": "Plugin name (e.g. claude-native, codex-native, cursor-native, antigravity-native). Optional if model or agent identifies it." },
                                 "model": { "type": "string", "description": "Exact model id to run." },
                                 "agent": { "type": "string", "description": "Existing teammate/session name or id to clone cleanly for this seat." },
                                 "effort": { "type": "string", "description": "Optional reasoning effort override." },

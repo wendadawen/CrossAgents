@@ -70,7 +70,7 @@ test("busy candidates show the hub's sentence as it is, and cannot be picked", (
 test("cannot_move is refused wherever can_use says so", () => {
   const immovable = usabilityOf(candidate({ reason: "cannot_move", can_use: false }));
   assert.equal(immovable.selectable, false);
-  assert.equal(t(immovable.reason!.key), "它的驱动不能在别的目录里接着原来的会话");
+  assert.equal(t(immovable.reason!.key), "该驱动不支持切换目录");
   // can_use is the hub's answer even when a reason is present: a stale snapshot is not a veto.
   assert.equal(usabilityOf(candidate({ reason: "cannot_move", can_use: true })).selectable, true);
 });

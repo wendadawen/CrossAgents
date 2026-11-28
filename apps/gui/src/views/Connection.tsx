@@ -786,7 +786,7 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
               hint="测量公共中继延迟，或尝试升级到 P2P 直连。"
             />
             <div className="row">
-              {client.platform === "web" && snap.pairing?.mode === "iroh" && isConnected && (
+              {snap.pairing?.mode === "iroh" && isConnected && (
                 <button
                   type="button"
                   disabled={p2pBusy || ls?.p2pState === "connecting"}

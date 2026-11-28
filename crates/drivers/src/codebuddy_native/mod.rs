@@ -390,19 +390,17 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     for key in prepare_env(&mut process_env) {
         child.env_remove(key);
     }
-    child
-        .args(extra)
-        .args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--strict-mcp-config",
-        ])
-        .envs(process_env)
-        .current_dir(std::env::temp_dir())
+    child.args(extra).args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--strict-mcp-config",
+    ]);
+    crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
+    child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

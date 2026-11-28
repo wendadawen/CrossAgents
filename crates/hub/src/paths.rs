@@ -70,6 +70,10 @@ impl Paths {
     pub fn accounts(&self) -> PathBuf {
         self.home.join("accounts")
     }
+    /// Unified network proxy & real-IP protection config.
+    pub fn network(&self) -> PathBuf {
+        self.home.join("network.json")
+    }
     /// Editable sources of extensions; never executed directly.
     pub fn extensions(&self) -> PathBuf {
         self.home.join("extensions")
@@ -543,6 +547,9 @@ pub struct HubConfig {
     pub egress_echo_url: Option<String>,
     pub egress_history_days: u32,
     pub egress_block_country_change: bool,
+    /// Enforce mainland-China real-IP guard before starting protected providers. Enabled in
+    /// [`HubConfig::load`]; off in [`HubConfig::new`] so offline tests stay hermetic.
+    pub enforce_network_guard: bool,
     /// Command that runs a runtime host (`<this executable> runtime-host`): Codex and Claude
     /// Code then run in hosts that outlive the hub, and the next hub takes them over. `None`
     /// starts them as direct children (they end with the hub). Off in [`HubConfig::new`].
@@ -582,6 +589,7 @@ impl HubConfig {
             egress_echo_url: None,
             egress_history_days: 0,
             egress_block_country_change: true,
+            enforce_network_guard: false,
             runtime_host: None,
             event_log: false,
             build_cache_limit: crossagents_orchestrator::DEFAULT_BUILD_CACHE_LIMIT,
@@ -645,6 +653,7 @@ impl HubConfig {
                 .accounts
                 .egress_block_country_change
                 .unwrap_or(true),
+            enforce_network_guard: true,
             runtime_host,
             event_log: config.hub.event_log.unwrap_or(true),
             build_cache_limit: config

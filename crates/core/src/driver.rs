@@ -35,14 +35,8 @@ pub enum DriverKind {
     /// WorkBuddy's CodeBuddy CLI, which speaks the same stream-json control protocol as
     /// Claude Code: one process per session.
     CodebuddyNative,
-    /// With's `with-cli chat -o stream-json`: one process per turn, the conversation kept
-    /// by its session id.
-    WithNative,
     /// Cursor's `agent -p`: one process per turn, with a persistent chat id.
     CursorNative,
-    /// Gemini CLI's `gemini -p -o stream-json`: one process per turn, resumed by its
-    /// own session id.
-    GeminiNative,
     /// Google Antigravity CLI's `agy --input-format stream-json --output-format
     /// stream-json`: one process per session, resumed by its conversation id.
     AntigravityNative,
@@ -56,13 +50,11 @@ pub enum DriverKind {
 }
 
 impl DriverKind {
-    pub const ALL: [DriverKind; 9] = [
+    pub const ALL: [DriverKind; 7] = [
         Self::CodexNative,
         Self::ClaudeNative,
         Self::CodebuddyNative,
-        Self::WithNative,
         Self::CursorNative,
-        Self::GeminiNative,
         Self::AntigravityNative,
         Self::QoderNative,
         Self::AcpGeneric,
@@ -73,9 +65,7 @@ impl DriverKind {
             Self::CodexNative => "codex-native",
             Self::ClaudeNative => "claude-native",
             Self::CodebuddyNative => "codebuddy-native",
-            Self::WithNative => "with-native",
             Self::CursorNative => "cursor-native",
-            Self::GeminiNative => "gemini-native",
             Self::AntigravityNative => "antigravity-native",
             Self::QoderNative => "qoder-native",
             Self::AcpGeneric => "acp-generic",
@@ -98,7 +88,7 @@ impl FromStr for DriverKind {
             .find(|k| k.as_str() == s)
             .ok_or_else(|| {
                 CoreError::Unsupported(format!(
-                    "driver {s:?} (known: codex-native, claude-native, codebuddy-native, with-native, cursor-native, gemini-native, antigravity-native, qoder-native, acp-generic)"
+                    "driver {s:?} (known: codex-native, claude-native, codebuddy-native, cursor-native, antigravity-native, qoder-native, acp-generic)"
                 ))
             })
     }

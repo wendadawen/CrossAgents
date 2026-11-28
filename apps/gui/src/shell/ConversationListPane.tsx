@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Work } from "@bindings/Work";
 import { useDelivery, useUnread } from "../activity";
-import { Avatar, agentTone, ago, displayName, sessionLabel, useAgents } from "../components";
+import { Avatar, VendorMark, agentTone, ago, displayName, sessionLabel, useAgents, vendorName } from "../components";
 import { useConnectionStatus, useHubInfo, useWorks } from "../hub";
 import { useFeatureSupport } from "../lib/features";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
@@ -82,8 +82,17 @@ function ConvRowInner({
             {entry.kind === "work" ? "工作组 · " : ""}
             {entry.machineLabel}
           </span>
-          {entry.kind === "agent" && entry.modelLabel && (
-            <span>{entry.modelLabel}</span>
+          {liveAgent && liveAgent.plugin !== "external" && (
+            <span
+              className="ca-conv-agent"
+              title={`Agent CLI：${vendorName(liveAgent.plugin)}${entry.kind === "agent" && entry.modelLabel ? ` · ${entry.modelLabel}` : ""}`}
+            >
+              <VendorMark plugin={liveAgent.plugin} size={11} />
+              <span className="ca-conv-agent-name">{vendorName(liveAgent.plugin)}</span>
+              {entry.kind === "agent" && entry.modelLabel && (
+                <span className="ca-conv-model">· {entry.modelLabel}</span>
+              )}
+            </span>
           )}
         </div>
       </div>
@@ -182,7 +191,8 @@ export function ConversationListPane() {
       entry.title.toLowerCase().includes(q) ||
       entry.subtitle.toLowerCase().includes(q) ||
       entry.machineLabel.toLowerCase().includes(q) ||
-      (entry.kind === "agent" && entry.modelLabel.toLowerCase().includes(q))
+      (entry.kind === "agent" &&
+        (entry.modelLabel.toLowerCase().includes(q) || vendorName(entry.agent.plugin).toLowerCase().includes(q)))
     );
   };
 

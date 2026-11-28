@@ -3,7 +3,7 @@
 //! Claude Code itself (`initialize` and `get_usage` over its stream-json protocol, see
 //! docs/research/claude-stream-json.md); token use from its transcripts under `projects/`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,7 +16,6 @@ use crossagents_core::{
     RequestUsage, SessionUsage, TokenTotals, mask_email,
 };
 use crossagents_drivers::claude_native::{self, wire};
-use crossagents_drivers::process::system_proxy_env;
 use serde_json::Value;
 
 /// Live figures are asked of Claude Code at most this often per account: its usage
@@ -89,7 +88,7 @@ impl ClaudeAccounts {
             as_of: None,
             note: None,
         };
-        let env = self.env_for(account);
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
             status.note = Some("cannot run claude (install Claude Code or the Claude app)".into());
@@ -394,17 +393,16 @@ impl AccountProvider for ClaudeAccounts {
     }
 
     fn login_command(&self, account: &Account) -> LoginCommand {
+        let (env, env_remove) =
+            crate::login_env_with_proxy(self.env_for(account), account.proxy.as_deref());
         LoginCommand {
             command: vec![
                 self.program().display().to_string(),
                 "auth".into(),
                 "login".into(),
             ],
-            env: system_proxy_env()
-                .into_iter()
-                .chain(self.env_for(account))
-                .collect::<BTreeMap<_, _>>(),
-            env_remove: Vec::new(),
+            env,
+            env_remove,
             serves: None,
             opens_browser: false,
         }

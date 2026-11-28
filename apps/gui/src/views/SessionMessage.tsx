@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
 import { ChatAvatar } from "../ChatAvatar";
 import { CopyButton, Prose, time } from "../components";
@@ -71,7 +72,7 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
             {open ? "收起" : `展开全部（${turn.input.length} 字）`}
           </button>
         )}
-        <CopyButton className="msg-copy" text={turn.input} title="复制这条消息的 markdown 原文" />
+        <CopyButton className="msg-copy" text={turn.input} iconOnly title="复制这条消息的 markdown 原文" />
       </div>
     </div>
   );
@@ -123,14 +124,15 @@ export function AgentText({ text }: { text: string }) {
         {cite && (
           <button
             type="button"
-            className="msg-copy"
+            className="msg-copy msg-cite"
             title="引用这段回复到输入框"
+            aria-label="引用这段回复到输入框"
             onClick={() => cite(text)}
           >
-            引用
+            <Quote size={12} aria-hidden="true" />
           </button>
         )}
-        <CopyButton className="msg-copy" text={text} title="复制这段回复的 markdown 原文" />
+        <CopyButton className="msg-copy" text={text} iconOnly title="复制这段回复的 markdown 原文" />
       </div>
       {pop &&
         cite &&
@@ -139,6 +141,8 @@ export function AgentText({ text }: { text: string }) {
             type="button"
             className="cite-pop"
             style={{ left: pop.x, top: pop.y }}
+            title="引用到输入框"
+            aria-label="引用到输入框"
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -147,7 +151,7 @@ export function AgentText({ text }: { text: string }) {
               setPop(null);
             }}
           >
-            引用到输入框
+            <Quote size={13} aria-hidden="true" />
           </button>,
           document.body,
         )}

@@ -306,12 +306,17 @@
 /* ---- Unified Chats Master-Detail Split --------------------------------------------- */
 
 .ca-chats-split {
+  position: relative;
   flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(250px, 296px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 296px) minmax(0, 1fr);
   overflow: hidden;
+}
+
+.ca-master-edge {
+  left: calc(var(--sidebar-width, 296px) - 4px);
 }
 
 .ca-chats-split.ca-chats-collapsed {
@@ -568,6 +573,29 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ca-conv-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 65%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ca-conv-agent-name {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.ca-conv-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 
 .ca-unread-dot {

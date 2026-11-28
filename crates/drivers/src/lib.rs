@@ -3,10 +3,7 @@
 //! - [`codex_native`]: `codex app-server`, one process per Profile, a thread per session.
 //! - [`claude_native`]: Claude Code's stream-json control protocol, one process per session.
 //! - [`codebuddy_native`]: WorkBuddy's CodeBuddy CLI on the same protocol.
-//! - [`with_native`]: With's `with-cli chat -o stream-json`, one process per turn.
 //! - [`cursor_native`]: Cursor's `agent -p`, one process per turn, resumed by chat id.
-//! - [`gemini_native`]: Gemini CLI's `gemini -p -o stream-json`, one process per turn,
-//!   resumed by its session id.
 //! - [`antigravity_native`]: Antigravity CLI's `agy` stream-json, one process per session,
 //!   resumed by its conversation id.
 //! - [`qoder_native`]: Qoder CLI's `qodercli` on the stream-json control protocol.
@@ -26,7 +23,6 @@ pub mod codex_native;
 #[cfg(windows)]
 mod conpty;
 pub mod cursor_native;
-pub mod gemini_native;
 pub mod hooks;
 pub mod host;
 pub mod install;
@@ -36,4 +32,3 @@ pub mod locate;
 pub mod mcp_config;
 pub mod process;
 pub mod qoder_native;
-pub mod with_native;

@@ -683,6 +683,10 @@ fn snapshot_to_plugin_info(p: PluginSnapshot) -> PluginInfo {
             protocol_fail_message: None,
             last_good_version: None,
             self_checking: false,
+            self_check_status: None,
+            self_check_message: None,
+            self_check_at: None,
+            self_check_latency_ms: None,
         }),
     }
 }

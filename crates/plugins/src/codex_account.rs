@@ -4,7 +4,7 @@
 //! Tokens are read from `auth.json` and used only for the usage request; they are never
 //! returned, logged or refreshed here (Codex refreshes them itself when it runs).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -28,7 +28,6 @@ type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 
 pub struct CodexAccounts {
     usage_url: String,
-    http: reqwest::Client,
     live: Mutex<HashMap<PathBuf, (Instant, AccountStatus)>>,
     /// Parsed session logs by path, valid while size and mtime are unchanged.
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
@@ -48,10 +47,6 @@ impl CodexAccounts {
     pub fn with_usage_url(usage_url: impl Into<String>) -> Self {
         Self {
             usage_url: usage_url.into(),
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap_or_default(),
             live: Mutex::default(),
             scanned: Mutex::default(),
             detailed: Mutex::default(),
@@ -461,12 +456,24 @@ fn latest_snapshot(home: &Path) -> Option<(DateTime<Utc>, Value)> {
 }
 
 impl CodexAccounts {
-    async fn live_status(&self, auth: &Auth) -> Result<Value, String> {
+    async fn live_status(&self, auth: &Auth, proxy: Option<&str>) -> Result<Value, String> {
         let token = auth
             .access_token
             .as_deref()
             .ok_or("no ChatGPT login (API-key accounts have no quota to show)")?;
-        let mut request = self.http.get(&self.usage_url).bearer_auth(token).header(
+        let is_loopback = self.usage_url.starts_with("http://127.0.0.1")
+            || self.usage_url.starts_with("http://localhost")
+            || self.usage_url.starts_with("http://[::1]");
+        let http = if is_loopback {
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_default()
+        } else {
+            crate::http_client_for_proxy(proxy, Duration::from_secs(10), None)
+        };
+        let mut request = http.get(&self.usage_url).bearer_auth(token).header(
             "user-agent",
             concat!("crossagents/", env!("CARGO_PKG_VERSION")),
         );
@@ -550,7 +557,7 @@ impl AccountProvider for CodexAccounts {
         let live = if auth.access_token_expired() {
             Err("the login has expired; log in again or run any Codex session".to_owned())
         } else {
-            self.live_status(&auth).await
+            self.live_status(&auth, account.proxy.as_deref()).await
         };
         match live {
             Ok(usage) => {
@@ -710,6 +717,10 @@ impl AccountProvider for CodexAccounts {
     }
 
     fn login_command(&self, account: &Account) -> LoginCommand {
+        let (env, env_remove) = crate::login_env_with_proxy(
+            vec![("CODEX_HOME".to_owned(), account.home.display().to_string())],
+            account.proxy.as_deref(),
+        );
         LoginCommand {
             command: vec![
                 "npx".into(),
@@ -717,8 +728,8 @@ impl AccountProvider for CodexAccounts {
                 "@openai/codex".into(),
                 "login".into(),
             ],
-            env: BTreeMap::from([("CODEX_HOME".to_owned(), account.home.display().to_string())]),
-            env_remove: Vec::new(),
+            env,
+            env_remove,
             serves: None,
             opens_browser: false,
         }

@@ -55,9 +55,8 @@ class ApkUpdater(
         private const val MANIFEST_READ_TIMEOUT_MS = 15_000
         private const val MAX_REDIRECTS = 8
         private val BUILTIN_MIRRORS = listOf(
-            "https://gh-proxy.org/",
             "https://ghfast.top/",
-            "https://ghproxy.net/",
+            "https://gh-proxy.org/",
         )
         private val ALLOWED_HOSTS = setOf(
             "github.com",

@@ -11,8 +11,8 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.hot-chilli.net:3478" },
 ];
 
-const ICE_GATHER_HARD_TIMEOUT_MS = 3600;
-const ICE_GATHER_SETTLE_MS = 650;
+const ICE_GATHER_HARD_TIMEOUT_MS = 4000;
+const ICE_GATHER_SETTLE_MS = 1400;
 const CHANNEL_OPEN_TIMEOUT_MS = 7000;
 const REQUEST_TIMEOUT_MS = 35_000;
 const KEEPALIVE_INTERVAL_MS = 25_000;
@@ -70,8 +70,8 @@ function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
     let settleTimer: number | null = null;
-    let hasV4 = false;
-    let hasV6 = false;
+    let hasSrflxV4 = false;
+    let hasSrflxV6 = false;
     const hardTimer = window.setTimeout(finish, ICE_GATHER_HARD_TIMEOUT_MS);
 
     function finish() {
@@ -96,14 +96,15 @@ function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
       const line = ev.candidate.candidate || "";
       const parts = line.split(/\s+/);
       const addr = parts[4] || "";
+      const isSrflx = line.includes(" typ srflx ");
       const isNonMdns = Boolean(addr) && !addr.endsWith(".local") && !addr.startsWith("fe80:");
       if (isNonMdns) {
-        if (addr.includes(":")) hasV6 = true;
-        else if (addr.includes(".")) hasV4 = true;
-        if (hasV4 && hasV6) {
+        if (isSrflx) {
+          if (addr.includes(":")) hasSrflxV6 = true;
+          else if (addr.includes(".")) hasSrflxV4 = true;
           if (settleTimer !== null) window.clearTimeout(settleTimer);
-          settleTimer = window.setTimeout(finish, 180);
-        } else if (settleTimer === null) {
+          settleTimer = window.setTimeout(finish, hasSrflxV4 && hasSrflxV6 ? 200 : 350);
+        } else if (!hasSrflxV4 && !hasSrflxV6 && settleTimer === null) {
           settleTimer = window.setTimeout(finish, ICE_GATHER_SETTLE_MS);
         }
       }

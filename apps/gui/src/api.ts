@@ -42,8 +42,11 @@ import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { LoginStarted } from "@bindings/LoginStarted";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
 import type { EgressCandidatesResponse } from "@bindings/EgressCandidatesResponse";
+import type { NetworkOverview } from "@bindings/NetworkOverview";
+import type { ProbeNetworkRequest } from "@bindings/ProbeNetworkRequest";
 import type { SaveEgressProxyRequest } from "@bindings/SaveEgressProxyRequest";
 import type { SetAccountEgressRequest } from "@bindings/SetAccountEgressRequest";
+import type { UpdateNetworkRequest } from "@bindings/UpdateNetworkRequest";
 import type { AgentProfile } from "@bindings/AgentProfile";
 import type { ApiError as ApiErrorJson } from "@bindings/ApiError";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
@@ -634,6 +637,11 @@ export const api = {
   egressCandidates: () => request<EgressCandidatesResponse>("GET", "/v1/egress/candidates"),
   saveEgressProxy: (req: SaveEgressProxyRequest) =>
     request<EgressCandidatesResponse>("POST", "/v1/egress/proxies", req),
+  network: () => request<NetworkOverview>("GET", "/v1/network"),
+  updateNetwork: (req: UpdateNetworkRequest) =>
+    request<NetworkOverview>("POST", "/v1/network", req),
+  probeNetwork: (req: ProbeNetworkRequest = {}) =>
+    request<NetworkOverview>("POST", "/v1/network/probe", req),
 
   /** One directory of the scope's root, lazily; `all` lists gitignored entries too. */
   filesTree,

@@ -164,16 +164,8 @@ impl SessionSetup for CollabSetup {
             // (docs/research/multica.md §2.9). A CLI that has not answered its version starts as
             // before.
             crate::version_gate::check(agent, &self.plugins).await?;
+            self.accounts.verify_session_exit(agent).await?;
             let agent_env = self.agent_env(agent).await?;
-            // Use the driver's existing proxy-only refusal for sessions that have no proxy,
-            // including drivers which do not otherwise run the vendor reachability probe.
-            if crossagents_drivers::process::effective_proxy_url(&agent_env).is_none() {
-                let policy =
-                    crossagents_core::EgressPolicy::from_env(&agent_env).unwrap_or_else(|| {
-                        crossagents_core::EgressPolicy::default_for_provider(&agent.plugin)
-                    });
-                crossagents_drivers::process::check_proxy(&agent_env, None, policy).await?;
-            }
             self.accounts.check_fingerprint(agent, &agent_env).await?;
             agent_env
         };

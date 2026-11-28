@@ -275,14 +275,14 @@ export function CouncilModal({
                   className={mode === "independent" ? "active" : ""}
                   onClick={() => setMode("independent")}
                 >
-                  独立并行（1 轮）
+                  独立并行
                 </button>
                 <button
                   type="button"
                   className={mode === "debate" ? "active" : ""}
                   onClick={() => setMode("debate")}
                 >
-                  交叉互评（2 轮 Debate）
+                  交叉互评
                 </button>
               </div>
               <span className="muted tiny">
