@@ -45,7 +45,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
 import type { Work } from "@bindings/Work";
-import type { CrossAgentsBridge, HubResponse, TailscaleStatus, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, HubResponse, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
 import {
@@ -66,7 +66,7 @@ import { exportLessons, lessonMatches, type Lesson, type RunIssue } from "../les
 import { effortOf } from "../lib/models";
 import { applyEvent } from "../session";
 import { FEATURES, operationOf } from "../lib/features";
-import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, tailscaleSample, transcript, uid } from "./fixtures";
+import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, transcript, uid } from "./fixtures";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
 import { mockGit } from "./git.mock";
 import { createMockConnection, type MockConnection, type MockConnectionOptions } from "./mockConnection";
@@ -180,8 +180,6 @@ export type MockState = {
    * `startMs` and "online" (or stuck in "starting" with `stuck`). Absent: off.
    */
   link?: { enabled?: boolean; startMs?: number; stuck?: boolean; proxy?: string };
-  /** What `bridge.tailscale.status()` answers; a running sample network when unset. */
-  tailscale?: TailscaleStatus;
   /** How long each built-in browser tool takes, in ms (its tab's bar outlives it either way). */
   browserDelay?: number;
 };
@@ -257,8 +255,6 @@ export class MockBridge implements CrossAgentsBridge {
   private started = false;
   /** The mock desktop's `bridge.connection`; a scenario's `connection` decides what it says. */
   readonly connection: MockConnection;
-  /** The mock desktop bridge.tailscale; a scenario tailscale decides what it says. */
-  readonly tailscale = { status: async (): Promise<TailscaleStatus> => structuredClone(this.state.tailscale ?? tailscaleSample()) };
 
   constructor(
     readonly state: MockState,

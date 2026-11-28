@@ -24,7 +24,6 @@
 }
 .web-chrome-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .web-chrome-head-actions { display: flex; align-items: center; gap: 4px; }
-.web-chrome-cookie-note { margin: 0; color: var(--ok-text); }
 .web-chrome-note { margin: 0; line-height: 1.5; }
 .web-chrome-tabs { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow: auto; display: flex; flex-direction: column; gap: 5px; }
 .web-chrome-tab {
@@ -92,8 +91,6 @@
 
 .web-box { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--surface); }
 .web-box .native-webview { flex: 1; min-height: 0; }
-.web-session-transfer { padding: 4px 8px; border-bottom: 1px solid var(--line); }
-.web-session-transfer .row { flex-wrap: wrap; }
 /* A tab's host element waiting while its tab is not visible in any dock. */
 #web-vault {
   position: fixed; left: -20000px; top: 0; width: 1280px; height: 800px;

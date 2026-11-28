@@ -3,9 +3,8 @@
 // phone, a robot head, and a generic computer for anything else. Colour follows `currentColor`.
 
 import type { DeviceOs } from "@bindings/DeviceOs";
-import type { TailscaleOs } from "./bridge";
 
-export type OsKind = DeviceOs | TailscaleOs;
+export type OsKind = DeviceOs;
 
 export const OS_NAMES: Record<OsKind, string> = {
   windows: "Windows",

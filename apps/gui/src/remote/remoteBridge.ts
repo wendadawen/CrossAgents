@@ -464,9 +464,6 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       async get() {
         return buildConnectionState();
       },
-      async pair() {
-        throw new Error("移动端 / 网页端请使用配对码或扫码配对");
-      },
       async pairCode(code, deviceName) {
         const emitStep = (step: PairStep) => pairListeners.forEach((cb) => cb(step));
         emitStep("redeem");

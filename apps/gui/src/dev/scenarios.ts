@@ -1230,7 +1230,7 @@ export const SCENARIOS: Scenario[] = [
       ...emptyHub(),
       devices: devices(),
       revokeForbidden: "this credential has the read level; DELETE /v1/devices/{id} needs admin",
-      connection: { paired: { host: "centre.example", user: "me" } },
+      connection: { paired: { host: "centre.example" } },
     },
     script: [
       { at: 1500, act: () => document.querySelector<HTMLButtonElement>('[data-action="revoke"]')?.click() },
@@ -1238,17 +1238,6 @@ export const SCENARIOS: Scenario[] = [
     ],
     route: "#/settings/devices",
   }) },
-  { key: "connection-local", label: "连接：本机（SSH）", hint: "设置 →「连接」→「连到别的电脑上的中心」→ SSH：现在连的是本机，可以在这里填中心的主机配对；下面写明配对拿到的是 write 设备，终端、批准扩展和改 agent 权限要 admin", build: () => {
-    const scene = workRounds();
-    return {
-      state: { ...scene.state, connection: {} },
-      script: [
-        { at: 300, act: () => document.querySelector<HTMLButtonElement>('[data-action="goal-join"]')?.click() },
-        { at: 400, act: () => document.querySelector<HTMLButtonElement>('[data-action="method-ssh"]')?.click() },
-      ],
-      route: "#/settings/connection",
-    };
-  } },
   { key: "connection-host", label: "连接：当中心（内置打洞）", hint: "本机有 hub、没配对过：默认就是「让别的电脑连进来」。点「开启」后先是「连接中继中」，一会儿变「在线」；再点「生成配对码」，第三步出现配对码、复制按钮和倒计时", build: () => {
     const scene = workRounds();
     return {
@@ -1310,23 +1299,10 @@ export const SCENARIOS: Scenario[] = [
       route: "#/settings/connection",
     };
   } },
-  { key: "connection-pairing", label: "连接：配对中", hint: "填好主机点「配对并连接」：表单禁用，下面按 onPairStep 列出四步并标出正在做哪一步", build: () => {
+  { key: "connection-remote", label: "连接：远程已连接", hint: "配对好以后：上面写远程 host、已连接；下面能切回本机、重新连接、两次点击忘记；侧栏底部写着远程 host", build: () => {
     const scene = workRounds();
     return {
-      state: { ...scene.state, connection: { stepMs: 5000 } },
-      script: [
-        { at: 200, act: () => document.querySelector<HTMLButtonElement>('[data-action="goal-join"]')?.click() },
-        { at: 300, act: () => document.querySelector<HTMLButtonElement>('[data-action="method-ssh"]')?.click() },
-        { at: 400, act: () => typeInto('[data-field="host"]', "centre.example") },
-        { at: 700, act: () => document.querySelector<HTMLButtonElement>('[data-action="pair"]')?.click() },
-      ],
-      route: "#/settings/connection",
-    };
-  } },
-  { key: "connection-remote", label: "连接：远程已连接", hint: "配对好以后：上面写远程 user@host、已连接和本机端口 → 中心端口；下面能切回本机、重新连接、两次点击忘记；侧栏底部写着远程 host", build: () => {
-    const scene = workRounds();
-    return {
-      state: { ...scene.state, connection: { paired: { host: "centre.example", user: "me" }, stepMs: 200 } },
+      state: { ...scene.state, connection: { paired: { host: "centre.example" }, stepMs: 200 } },
       script: [],
       route: "#/settings/connection",
     };
@@ -1334,7 +1310,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "connection-offline", label: "连接：远程未连接", hint: "隧道断着：标红写明原因「未连接：…」，侧栏底部的远程 host 也标红，可以重新连接或切回本机", build: () => {
     const scene = workRounds();
     return {
-      state: { ...scene.state, connection: { paired: { host: "centre.example", user: "me" }, stepMs: 200, offline: { reason: "ssh 退出了（退出码 255）" } } },
+      state: { ...scene.state, connection: { paired: { host: "centre.example" }, stepMs: 200, offline: { reason: "隧道已断开" } } },
       script: [],
       route: "#/settings/connection",
     };
@@ -1342,19 +1318,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "connection-no-hub", label: "连接：安装包不带 hub", hint: "本机模式没有 hub，提示连接另一台电脑上的 hub", build: () => {
     const scene = workRounds();
     return { state: { ...scene.state, connection: { bundledHub: false } }, script: [], route: "#/settings/connection" };
-  } },
-  { key: "connection-pair-failed", label: "连接：配对失败", hint: "ssh 说主机密钥不认识：原样显示失败原因，并按原因给出下一步——先在终端里 ssh user@host 一次", build: () => {
-    const scene = workRounds();
-    return {
-      state: { ...scene.state, connection: { stepMs: 200, pairError: "ssh 失败（退出码 255）\nHost key verification failed." } },
-      script: [
-        { at: 200, act: () => document.querySelector<HTMLButtonElement>('[data-action="goal-join"]')?.click() },
-        { at: 300, act: () => document.querySelector<HTMLButtonElement>('[data-action="method-ssh"]')?.click() },
-        { at: 400, act: () => typeInto('[data-field="host"]', "centre.example") },
-        { at: 700, act: () => document.querySelector<HTMLButtonElement>('[data-action="pair"]')?.click() },
-      ],
-      route: "#/settings/connection",
-    };
   } },
   { key: "devices-revoked", label: "设置：设备（吊销后）", hint: "点两次吊销第一台：列表刷新，它变淡、排到还在用的设备后面，并写上吊销时间", build: () => ({
     state: { ...emptyHub(), devices: devices() },

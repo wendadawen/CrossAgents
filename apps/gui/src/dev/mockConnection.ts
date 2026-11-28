@@ -7,12 +7,10 @@ export type MockConnectionOptions = {
   bundledHub?: boolean;
   /** Start in remote mode, paired with this target. */
   paired?: RemoteTarget;
-  /** Pairing fails with this reason (as ssh's stderr would read). */
-  pairError?: string;
   /** Pairing by code fails with this reason (as crossagents-link would say). */
   codeError?: string;
-  /** Start paired by code (hole punching) rather than over SSH; `path` is what it settles on. */
-  via?: "ssh" | "link";
+  /** Pairing mode (`link` hole-punching or `direct`); `path` is what link settles on. */
+  via?: "link" | "direct";
   path?: "direct" | "relay";
   /** The tunnel drops this many ms after connecting, with `dropReason`. */
   dropAfterMs?: number;
@@ -41,7 +39,7 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
     state = {
       ...state,
       mode: "remote",
-      remote: { target: options.paired, via: options.via ?? "ssh", deviceName: state.defaultDeviceName, deviceId: "dev-mock", pairedAt: new Date().toISOString() },
+      remote: { target: options.paired, via: options.via ?? "link", deviceName: state.defaultDeviceName, deviceId: "dev-mock", pairedAt: new Date().toISOString() },
       tunnel: { status: "connecting" },
     };
   }
@@ -68,13 +66,13 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
         return;
       }
       const link = state.remote?.via === "link";
-      set({ ...state, tunnel: link ? { status: "connected", localPort: 50123, path: options.path ?? "relay" } : { status: "connected", localPort: 50123, remotePort: 7420 } });
+      set({ ...state, tunnel: link ? { status: "connected", localPort: 50123, path: options.path ?? "relay" } : { status: "connected", localPort: 50123 } });
       if (link && !options.path) timer = setTimeout(() => state.tunnel?.status === "connected" && set({ ...state, tunnel: { ...state.tunnel, path: "direct" } }), 2_000);
       if (options.revoked) {
         timer = setTimeout(() => set({ ...state, tunnel: { ...state.tunnel!, status: "offline", reason: REVOKED, stopped: true } }), stepMs);
       } else if (options.dropAfterMs !== undefined) {
         timer = setTimeout(() => {
-          set({ ...state, tunnel: { ...state.tunnel!, status: "offline", reason: options.dropReason ?? "ssh 退出了（退出码 255）" } });
+          set({ ...state, tunnel: { ...state.tunnel!, status: "offline", reason: options.dropReason ?? "隧道已断开" } });
           timer = setTimeout(connect, 1_000);
         }, options.dropAfterMs);
       }
@@ -88,25 +86,6 @@ export function createMockConnection(options: MockConnectionOptions = {}): MockC
 
   return {
     get: async () => copy(),
-    async pair(target, deviceName) {
-      if (!target.host || target.host.startsWith("-")) throw new Error("主机只能包含字母、数字、. _ -，IPv6 地址请用方括号");
-      step("locate");
-      await wait(stepMs);
-      step("pair");
-      await wait(stepMs);
-      if (options.pairError) throw new Error(options.pairError);
-      disconnect();
-      state = {
-        ...state,
-        mode: "remote",
-        remote: { target: { ...target }, via: "ssh", deviceName, deviceId: "dev-mock", pairedAt: new Date().toISOString() },
-      };
-      step("tunnel");
-      connect();
-      await wait(stepMs);
-      step("check");
-      return copy();
-    },
     async pairCode(code, deviceName) {
       if (!code.trim().startsWith("ca1-")) throw new Error("这不是 CrossAgents 的配对码（配对码以 ca1- 开头）");
       step("redeem");

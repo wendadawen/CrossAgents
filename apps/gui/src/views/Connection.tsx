@@ -1,6 +1,6 @@
-// 设置 → 连接 (docs/MULTI-NODE.md §4.3, §14): which hub this window talks to, and two guided ways
+// 设置 → 连接 (docs/MULTI-NODE.md §4.3, §14): which hub this window talks to, and guided ways
 // to join two machines: this one is the centre (turn on the built-in hole punching and hand out
-// a one-time pairing code), or this one joins a centre (paste the code, or pair over SSH). The
+// a one-time pairing code), or this one joins a centre (paste the code). The
 // token never reaches this page: pairing runs in the main process (`bridge.connection`), and a
 // switch reloads the window.
 
@@ -37,7 +37,7 @@ function relayHostLabel(url?: string | null): string {
 export function ConnectionPage() {
   const bridge = window.crossagents?.connection;
   const state = useConnectionState();
-  // A plain browser tab has no main process: no token storage, no SSH, so no remote hub.
+  // A plain browser tab has no main process: no token storage, so no remote hub.
   if (!bridge) {
     return (
       <section className="settings-section">
@@ -99,7 +99,6 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
       )}
 
       {remoteClient || goal === "join" ? <JoinSection bridge={bridge} state={state} /> : <HostSection state={state} />}
-      {bridge.importPairing && <PairingTransfer bridge={bridge} />}
 
       {paired && (
         <section className="settings-section">
@@ -112,7 +111,7 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
                 <div className="setting-label">所在机器</div>
                 <div className="setting-hint mono">
                   {targetWords(paired.target)}
-                  {paired.via === "link" ? " · 配对码（内置打洞）" : paired.via === "direct" ? " · HTTPS 直连" : " · SSH 隧道"}
+                  {paired.via === "direct" ? " · HTTPS 直连" : " · 配对码（内置打洞）"}
                 </div>
               </div>
             </div>
@@ -141,7 +140,7 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
             <div className="setting-line">
               <div>
                 <div className="setting-label">重新连接</div>
-                <div className="setting-hint">{paired.via === "link" || paired.via === "direct" ? "连接断了、或中心刚开机，用这个立刻再试一次。" : "隧道断了、或你刚在中心的「设备」页放行了它，用这个立刻再试一次。"}</div>
+                <div className="setting-hint">连接断了、或中心刚开机，用这个立刻再试一次。</div>
               </div>
               <button disabled={busy || state.mode === "local"} onClick={() => void act(() => bridge.reconnect())}>
                 重新连接
@@ -210,50 +209,6 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
 
       {remoteClient && <RemoteClientExtras client={remoteClient} />}
     </>
-  );
-}
-
-function PairingTransfer({ bridge }: { bridge: Bridge }) {
-  const [key, setKey] = useState("");
-  const [file, setFile] = useState<File>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setError(undefined);
-    try { await action(); } catch (err) { setError(errorText(err)); }
-    finally { setBusy(false); }
-  }
-
-  return (
-    <section className="settings-section">
-      <div className="settings-head"><h2>迁移已有配对</h2></div>
-      <div className="setting-card">
-        <div className="setting-line">
-          <div>
-            <div className="setting-label">导入旧客户端的配对</div>
-            <div className="setting-hint">选择加密文件并粘贴迁移密钥。导入成功后会替换当前配对。</div>
-          </div>
-        </div>
-        {bridge.importPairing && (
-          <form className="setting-line" onSubmit={(event) => {
-            event.preventDefault();
-            if (!file || !key) return;
-            void run(async () => {
-              if (file.size > 64 * 1024) throw new Error("配对文件超过 64 KiB");
-              await bridge.importPairing!(await file.text(), key);
-              setKey("");
-            });
-          }}>
-            <input type="file" accept=".json,application/json" aria-label="配对迁移文件" onChange={(event) => setFile(event.target.files?.[0])} />
-            <input type="password" autoComplete="off" placeholder="迁移密钥" aria-label="迁移密钥" value={key} onChange={(event) => setKey(event.target.value)} />
-            <button disabled={busy || !file || !key.trim()}>导入配对</button>
-          </form>
-        )}
-      </div>
-      <ErrorBox error={error} />
-    </section>
   );
 }
 

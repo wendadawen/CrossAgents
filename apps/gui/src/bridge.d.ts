@@ -17,22 +17,20 @@ export type UpdateState =
   | { state: "error"; current: string; message: string; checked_at: string };
 
 /**
- * A hub on another machine, reached over SSH (docs/MULTI-NODE.md §4.3). `host` may be an alias
- * of `~/.ssh/config`; `command` is the `crossagents` to run there when it is not found by itself.
+ * A remote hub host descriptor shown in connection state.
  */
-export type RemoteTarget = { host: string; user?: string; sshPort?: number; command?: string };
-/** The SSH tunnel to the remote hub. `stopped`: it no longer retries (revoked, or re-pair needed). */
+export type RemoteTarget = { host: string };
+/** The connection tunnel to the remote hub. `stopped`: it no longer retries (revoked, or re-pair needed). */
 export type TunnelState = {
   status: "connecting" | "connected" | "offline";
   localPort?: number;
-  remotePort?: number;
   reason?: string;
   stopped?: boolean;
   /** Hole punching only: "direct" once it won, "relay" while the relay carries the traffic. */
   path?: "direct" | "relay";
 };
-/** How the remote hub is reached: an SSH tunnel, the built-in hole punching (a pairing code), or direct HTTPS. */
-export type Via = "ssh" | "link" | "direct";
+/** How the remote hub is reached: the built-in hole punching (a pairing code), or direct HTTPS. */
+export type Via = "link" | "direct";
 /** Local mode (this machine's hub) or remote mode (a paired hub elsewhere). Never carries the token. */
 export type ConnectionState = {
   mode: "local" | "remote";
@@ -46,31 +44,8 @@ export type ConnectionState = {
   /** Local execution node status in remote mode ("connecting" | "connected" | "disabled" | "offline" | "unsupported" | "missing" | ...). */
   nodeStatus?: string;
 };
-/** Pairing goes: find the hub there, `device add`, start the tunnel, check the token. */
-export type PairStep = "locate" | "pair" | "tunnel" | "check" | "redeem" | "forward";
-
-/** A machine on this person's Tailscale network, as `tailscale status --json` shows it (src-tauri/src/remote.rs). */
-export type TailscaleOs = "windows" | "macos" | "linux" | "ios" | "android" | "other";
-export type TailscalePeer = {
-  hostName: string;
-  /** The MagicDNS name, without the trailing dot. */
-  dnsName?: string;
-  ips: string[];
-  os: TailscaleOs;
-  online: boolean;
-  /** ISO time; absent while the peer is online (Tailscale reports the zero time then). */
-  lastSeen?: string;
-};
-/**
- * This machine's Tailscale. `missing`: no `tailscale` command found (PATH, or the app's usual place);
- * `stopped`: the command could not report a state (`error` says why); `needs-login`; `running`.
- */
-export type TailscaleStatus = {
-  state: "missing" | "stopped" | "needs-login" | "running";
-  error?: string;
-  self?: TailscalePeer;
-  peers: TailscalePeer[];
-};
+/** Pairing goes: redeem the code on the hub, open the tunnel/forward, check the device token. */
+export type PairStep = "redeem" | "forward" | "check";
 
 /** A console entry a browser tab logged (src-tauri/src/browser_console.js). */
 export type BrowserConsoleEntry = { level: string; text: string; ts: number };
@@ -127,7 +102,6 @@ export type BrowserBridge = {
   /** A local file's preview url; the desktop shell lets the tab read that file's folder. */
   fileUrl(absPath: string): Promise<string>;
   scopedFileUrl?(scope: string, path: string): Promise<string>;
-  importSession?(id: number, file: string, key: string): Promise<{ count: number }>;
   /** The url of a new tab the page asked for (a `window.open` or `target=_blank` in a tab). */
   onOpenTab(listener: (url: string) => void): () => void;
   /** Reads the person's local Chrome / Edge bookmark bar. */
@@ -140,8 +114,6 @@ export type BrowserBridge = {
   chromeAction?(payload: Record<string, unknown>): Promise<unknown>;
   /** Brings a `chrome:<id>` tab to the front in the person's real Chrome. */
   chromeActivate?(tab: string): Promise<{ ok: true }>;
-  /** Pulls decrypted cookies from the person's running Chrome into `persist:browser`. */
-  chromeSyncCookies?(opts?: { tab?: string; urls?: string[] }): Promise<{ count: number }>;
   /** Opens the unpacked Chrome extension directory in the system file manager. */
   openExtensionFolder?(): Promise<{ dir: string }>;
 };
@@ -169,8 +141,6 @@ export interface CrossAgentsBridge {
    */
   connection?: {
     get(): Promise<ConnectionState>;
-    /** Rejects with the reason (ssh's stderr as it is) when pairing fails. */
-    pair(target: RemoteTarget, deviceName: string): Promise<ConnectionState>;
     /** Pairs by a one-time code made on the hub's machine (hole punching). */
     pairCode(code: string, deviceName: string): Promise<ConnectionState>;
     use(mode: "local" | "remote"): Promise<ConnectionState>;
@@ -178,7 +148,6 @@ export interface CrossAgentsBridge {
     reconnect(): Promise<ConnectionState>;
     /** Forgets the pairing here only; the device stays on the hub until revoked there. */
     forget(): Promise<ConnectionState>;
-    importPairing?(file: string, key: string): Promise<ConnectionState>;
     onState(listener: (state: ConnectionState) => void): () => void;
     onPairStep(listener: (step: PairStep) => void): () => void;
   };
@@ -242,8 +211,6 @@ export interface CrossAgentsBridge {
   };
   /** A window command from the page's menu (src-tauri/src/desktop.rs `window_command`). */
   command?(name: "drag" | "minimize" | "maximize" | "close" | "zoomIn" | "zoomOut" | "zoomReset" | "reload" | "devtools" | "fullscreen" | "quit"): void;
-  /** This machine's Tailscale state and peers (src-tauri/src/remote.rs). Desktop only. */
-  tailscale?: { status(): Promise<TailscaleStatus> };
   /** Mobile / PWA / Android remote client extras (absent on desktop). */
   remoteClient?: RemoteClientBridge;
 }

@@ -11,7 +11,7 @@ import { writeClipboard } from "./lib/clipboard";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, errorText, getBridge, scopeKey, scopePath, type FileScope } from "./api";
 import type { BookmarkEntry, BrowserBridge, ChromeBridgeStatus } from "./bridge";
-import { ErrorBox, Icon } from "./components";
+import { Icon } from "./components";
 import { resolvePath } from "./fileResolve";
 import { onHubEvent } from "./hub";
 import { holdAfterRequest, holdLapsed, isHashOnlyChange, runBrowserWait, type Hold } from "./lib/browserControl";
@@ -945,7 +945,6 @@ export function BrowserBody({ tab }: { tab: WebTab }) {
   return (
     <div className="web-pane">
       <BrowserBar key={tab} page={page} />
-      <BrowserSessionTransfer key={page.url} page={page} />
       <ControlBar page={page} />
       {page.problem && (
         <p className="web-problem" role="alert">
@@ -955,54 +954,6 @@ export function BrowserBody({ tab }: { tab: WebTab }) {
       <div className="web-box" ref={box}>
         {!page.el && <MockPage page={page} />}
       </div>
-    </div>
-  );
-}
-
-function BrowserSessionTransfer({ page }: { page: Page }) {
-  const browser = getBridge()?.browser;
-  const [open, setOpen] = useState(false);
-  const [file, setFile] = useState<File>();
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [count, setCount] = useState<number>();
-  if (!page.url.startsWith("https:") || !browser?.importSession) return null;
-
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true);
-    setError(undefined);
-    try { await action(); } catch (err) { setError(errorText(err)); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div className="web-session-transfer">
-      <button type="button" className="ghost small" aria-expanded={open} onClick={() => {
-        setOpen(!open);
-        if (open) setKey("");
-      }}>迁移网站登录状态</button>
-      {open && (
-        <>
-          <p className="small muted">仅迁移 {hostLabel(page.url)} 的安全 Cookie。部分网站可能仍需重新登录。</p>
-          <form className="row" onSubmit={(event) => {
-            event.preventDefault();
-            if (!file || !key.trim()) return;
-            void run(async () => {
-              if (file.size > 2 * 1024 * 1024) throw new Error("迁移文件超过 2 MiB");
-              const result = await browser.importSession!(await whenAttached(page), await file.text(), key);
-              setCount(result.count);
-              setKey("");
-            });
-          }}>
-            <input type="file" aria-label="网站会话迁移文件" accept=".json,application/json" onChange={(event) => setFile(event.target.files?.[0])} />
-            <input type="password" autoComplete="off" aria-label="网站会话迁移密钥" placeholder="迁移密钥" value={key} onChange={(event) => setKey(event.target.value)} />
-            <button disabled={busy || !file || !key.trim()}>导入当前网站</button>
-          </form>
-          {count !== undefined && <p className="small" role="status">已导入 {count} 条 Cookie</p>}
-          <ErrorBox error={error} />
-        </>
-      )}
     </div>
   );
 }
@@ -1023,8 +974,6 @@ function BrowserBar({ page }: { page: Page }) {
   const [chromeOpen, setChromeOpen] = useState(false);
   const [chromeState, setChromeState] = useState<ChromeBridgeStatus | null>(null);
   const [copiedExtUrl, setCopiedExtUrl] = useState(false);
-  const [cookieNote, setCookieNote] = useState<string | null>(null);
-  const [syncingCookies, setSyncingCookies] = useState(false);
 
   useEffect(() => {
     if (!typing) setDraft(page.url === "about:blank" ? "" : page.url);
@@ -1057,31 +1006,10 @@ function BrowserBar({ page }: { page: Page }) {
     if (canExternal) void getBridge()?.browser?.openExternal?.(page.url);
   };
 
-  /** Opens `url` in this built-in tab, syncing cookies from the connected Chrome first if available. */
-  const openWithChromeCookies = async (url: string, tab?: string) => {
+  const openUrl = (url: string) => {
     setChromeOpen(false);
     setOpenFolder(null);
-    const browser = getBridge()?.browser;
-    if (chromeState?.connected && browser?.chromeSyncCookies) {
-      await browser.chromeSyncCookies({ tab, urls: [url] }).catch(() => undefined);
-    }
     navigate(page, url);
-  };
-
-  const syncAllCookies = async () => {
-    const browser = getBridge()?.browser;
-    if (!browser?.chromeSyncCookies || syncingCookies) return;
-    setSyncingCookies(true);
-    setCookieNote(null);
-    try {
-      const res = await browser.chromeSyncCookies();
-      setCookieNote(`已同步 ${res.count} 条 Cookie`);
-      if (page.url && page.url !== "about:blank") step(page, "reload");
-    } catch (err) {
-      setCookieNote(`同步失败：${errorText(err)}`);
-    } finally {
-      setSyncingCookies(false);
-    }
   };
 
   const activateExternalChrome = async (tab: string) => {
@@ -1134,7 +1062,7 @@ function BrowserBar({ page }: { page: Page }) {
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               setTyping(false);
-              void openWithChromeCookies(draft);
+              openUrl(draft);
             } else if (e.key === "Escape") {
               setTyping(false);
               setDraft(page.url === "about:blank" ? "" : page.url);
@@ -1171,27 +1099,15 @@ function BrowserBar({ page }: { page: Page }) {
               <div className="web-chrome-head">
                 <strong>{chromeState?.connected ? "本机 Chrome 已连接" : "连接本机真 Chrome"}</strong>
                 <div className="web-chrome-head-actions">
-                  {chromeState?.connected && getBridge()?.browser?.chromeSyncCookies && (
-                    <button
-                      type="button"
-                      className="ghost small"
-                      disabled={syncingCookies}
-                      title="把本机 Chrome 的登录 Cookie 同步到当前内置浏览器"
-                      onClick={() => void syncAllCookies()}
-                    >
-                      {syncingCookies ? "同步中…" : "同步 Cookie"}
-                    </button>
-                  )}
                   <button type="button" className="ghost icon" onClick={() => setChromeOpen(false)} aria-label="关闭">
                     <Icon name="close" size={12} />
                   </button>
                 </div>
               </div>
-              {cookieNote && <p className="small muted web-chrome-cookie-note">{cookieNote}</p>}
               {chromeState?.connected ? (
                 <>
                   <p className="small muted web-chrome-note">
-                    {getBridge()?.browser?.chromeSyncCookies ? "内置打开时会同步 Chrome 登录状态。" : "可直接使用 Chrome 已登录的标签页。"} Agent 可通过 <code>chrome:&lt;id&gt;</code> 操作：
+                    可直接使用 Chrome 已登录的标签页。Agent 可通过 <code>chrome:&lt;id&gt;</code> 操作：
                   </p>
                   <ul className="web-chrome-tabs">
                     {chromeState.tabs.map((t) => (
@@ -1199,8 +1115,8 @@ function BrowserBar({ page }: { page: Page }) {
                         <button
                           type="button"
                           className="web-chrome-tab-title-btn"
-                          title={`${t.title}\n${t.url}\n点击在内置浏览器打开并同步该站点 Cookie`}
-                          onClick={() => void openWithChromeCookies(t.url, t.tab)}
+                          title={`${t.title}\n${t.url}\n点击在内置浏览器打开`}
+                          onClick={() => openUrl(t.url)}
                         >
                           <span className="web-chrome-tab-title">{t.title}</span>
                           {t.active && <span className="web-chrome-active-tag">当前</span>}
@@ -1213,7 +1129,7 @@ function BrowserBar({ page }: { page: Page }) {
                             <button
                               type="button"
                               className="link small"
-                              onClick={() => void openWithChromeCookies(t.url, t.tab)}
+                              onClick={() => openUrl(t.url)}
                             >
                               内置打开
                             </button>
@@ -1272,7 +1188,7 @@ function BrowserBar({ page }: { page: Page }) {
                 type="button"
                 className="web-bm-item"
                 title={`${item.name}\n${item.url}`}
-                onClick={() => void openWithChromeCookies(item.url)}
+                onClick={() => openUrl(item.url)}
               >
                 {item.name}
               </button>
@@ -1296,7 +1212,7 @@ function BrowserBar({ page }: { page: Page }) {
                         role="menuitem"
                         className="web-bm-menu-item"
                         title={child.url}
-                        onClick={() => void openWithChromeCookies(child.url)}
+                        onClick={() => openUrl(child.url)}
                       >
                         <span className="web-bm-menu-name">{child.name}</span>
                         <span className="web-bm-menu-url muted small">{child.url}</span>

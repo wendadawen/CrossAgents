@@ -124,7 +124,6 @@ export function installTauriBridge() {
       console: (id) => browserAction(id, { action: "console" }),
       fileUrl: (path) => invoke("browser_local_file_url", { path }),
       scopedFileUrl: (scope, path) => invoke("browser_file_url", { scope, path }),
-      importSession: (id, file, key) => invoke("browser_import_session", { id, file, key }),
       bookmarks: () => invoke("browser_bookmarks", {}),
       openExternal: (url) => invoke("browser_open_external", { url }),
       chromeStatus: () => invoke("chrome_status", {}),
@@ -136,16 +135,13 @@ export function installTauriBridge() {
         return () => browserLinks.delete(listener);
       },
     },
-    tailscale: { status: () => invoke("tailscale_status", {}) },
     connection: {
       get: getConnection,
-      pair: (target, deviceName) => changeConnection("connection_pair", { target, deviceName, steps: steps() }, true),
       pairCode: (code, deviceName) => changeConnection("connection_pair_code", { code, deviceName, steps: steps() }, true),
       use: (mode) => changeConnection("connection_use", { mode }, true),
       setShareNode: (enabled) => changeConnection("connection_set_share_node", { enabled }, false),
       reconnect: () => changeConnection("connection_reconnect", {}, false),
       forget: async () => changeConnection("connection_forget", {}, (await getConnection()).mode === "remote"),
-      importPairing: (file, key) => changeConnection("connection_import_pairing", { file, key }, true),
       onState(listener) {
         connectionListeners.add(listener);
         connectionPoll ??= setInterval(() => { void getConnection().catch(console.warn); }, 2000);

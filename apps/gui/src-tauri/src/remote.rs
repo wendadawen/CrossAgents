@@ -15,15 +15,11 @@ use crate::Hub;
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     host: String,
-    user: Option<String>,
-    ssh_port: Option<u16>,
-    command: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "via", rename_all = "lowercase")]
 enum Route {
-    Ssh,
     Link { link: Link },
 }
 
@@ -76,7 +72,6 @@ impl Default for Saved {
 struct Tunnel {
     status: &'static str,
     local_port: Option<u16>,
-    remote_port: Option<u16>,
     reason: Option<String>,
     stopped: bool,
 }
@@ -86,7 +81,6 @@ impl Tunnel {
         Self {
             status: "connecting",
             local_port: None,
-            remote_port: None,
             reason: None,
             stopped: false,
         }
@@ -384,30 +378,6 @@ fn default_device_name() -> String {
     }
 }
 
-fn validate_target(target: &Target) -> Result<(), String> {
-    let name = |text: &str| matches(r"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", text);
-    if !name(&target.host) && !matches(r"\A\[[0-9A-Fa-f:.]+(%[A-Za-z0-9._-]+)?\]\z", &target.host) {
-        return Err("SSH 主机名无效".into());
-    }
-    if target.user.as_deref().is_some_and(|user| !name(user))
-        || target.ssh_port == Some(0)
-        || target
-            .command
-            .as_deref()
-            .is_some_and(|command| !safe_command(command))
-    {
-        return Err("SSH 用户名、端口或命令路径无效".into());
-    }
-    Ok(())
-}
-
-fn safe_command(command: &str) -> bool {
-    !command.trim().is_empty()
-        && !command.contains([
-            '"', '$', '`', '%', '!', '&', '|', ';', '<', '>', '^', '(', ')', '@', '\0', '\r', '\n',
-        ])
-}
-
 fn credential(id: &str) -> Result<keyring::Entry, String> {
     if !cfg!(any(windows, target_os = "macos")) {
         return Err("当前系统没有配置配对凭据存储".into());
@@ -441,79 +411,6 @@ fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     command
-}
-
-#[tauri::command]
-pub async fn tailscale_status() -> serde_json::Value {
-    use serde_json::{Value, json};
-    let mut programs = vec!["tailscale"];
-    if cfg!(windows) {
-        programs.push(r"C:\Program Files\Tailscale\tailscale.exe");
-    }
-    if cfg!(target_os = "macos") {
-        programs.push("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
-    }
-    let peer = |node: &Value| {
-        let os = match node["OS"]
-            .as_str()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "darwin" | "macos" => "macos",
-            "windows" => "windows",
-            "linux" => "linux",
-            "ios" => "ios",
-            "android" => "android",
-            _ => "other",
-        };
-        let ips: Vec<_> = node["TailscaleIPs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        json!({
-            "hostName": node["HostName"].as_str().unwrap_or_default(),
-            "dnsName": node["DNSName"].as_str().map(|name| name.trim_end_matches('.')),
-            "ips": ips, "os": os, "online": node["Online"] == true,
-            "lastSeen": node["LastSeen"].as_str().filter(|value| !value.starts_with("0001-01-01")),
-        })
-    };
-    for program in programs {
-        let mut command = hidden(program);
-        command.args(["status", "--json"]).stdin(Stdio::null());
-        match tokio::time::timeout(Duration::from_secs(5), command.output()).await {
-            Err(_) => {
-                return json!({"state":"stopped","peers":[],"error":"tailscale status 超过 5 秒没有回应"});
-            }
-            Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Ok(Err(err)) => return json!({"state":"stopped","peers":[],"error":err.to_string()}),
-            Ok(Ok(output)) => {
-                let text = String::from_utf8_lossy(&output.stdout);
-                let value: Value =
-                    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
-                let Some(backend) = value["BackendState"].as_str() else {
-                    let message = String::from_utf8_lossy(&output.stderr);
-                    return json!({"state":"stopped","peers":[],"error":message.trim().chars().take(300).collect::<String>()});
-                };
-                let state = match backend {
-                    "Running" => "running",
-                    "NeedsLogin" => "needs-login",
-                    _ => "stopped",
-                };
-                let peers: Vec<_> = value["Peer"]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(|nodes| nodes.values())
-                    .filter(|node| node.is_object())
-                    .map(peer)
-                    .collect();
-                return json!({"state":state,"self":value["Self"].is_object().then(|| peer(&value["Self"])),"peers":peers});
-            }
-        }
-    }
-    json!({"state":"missing","peers":[]})
 }
 
 fn link_program() -> Result<PathBuf, String> {
@@ -657,27 +554,6 @@ async fn unix_enriched_path() -> Option<String> {
     None
 }
 
-fn ssh() -> Command {
-    #[cfg(windows)]
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        let path = PathBuf::from(root).join("System32/OpenSSH/ssh.exe");
-        if path.is_file() {
-            return hidden(path);
-        }
-    }
-    hidden("ssh")
-}
-
-fn destination(command: &mut Command, target: &Target) {
-    if let Some(user) = &target.user {
-        command.args(["-l", user]);
-    }
-    if let Some(port) = target.ssh_port {
-        command.args(["-p", &port.to_string()]);
-    }
-    command.args(["--", target.host.trim_matches(['[', ']'])]);
-}
-
 async fn run(mut command: Command, input: Option<&str>) -> Result<String, String> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     if input.is_some() {
@@ -708,41 +584,6 @@ async fn feed(child: &mut Child, input: &str) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-async fn ssh_exec(target: &Target, script: &str) -> Result<String, String> {
-    let mut command = ssh();
-    command.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
-    destination(&mut command, target);
-    command.arg(script);
-    run(command, None).await
-}
-
-#[derive(Deserialize)]
-struct SshHub {
-    port: u16,
-    exe: Option<String>,
-}
-
-async fn locate(target: &Target) -> Result<(SshHub, bool), String> {
-    let mut last = String::new();
-    for (script, cmd) in [
-        ("cat ~/.crossagents/hub.json", false),
-        (r#"type "%USERPROFILE%\.crossagents\hub.json""#, true),
-    ] {
-        match ssh_exec(target, script).await {
-            Ok(text) => {
-                if let Ok(hub) =
-                    serde_json::from_str::<SshHub>(text.trim_start_matches('\u{feff}').trim())
-                    && hub.port > 0
-                {
-                    return Ok((hub, cmd));
-                }
-            }
-            Err(err) => last = err,
-        }
-    }
-    Err(format!("找不到远程 Hub：{last}"))
-}
-
 enum Failure {
     Offline(String),
     Revoked,
@@ -754,94 +595,57 @@ impl From<String> for Failure {
     }
 }
 
-async fn connect(pairing: &Pairing, token: &str) -> Result<(Child, u16, Option<u16>), Failure> {
-    match &pairing.route {
-        Route::Ssh => {
-            validate_target(&pairing.target)?;
-            let local = std::net::TcpListener::bind("127.0.0.1:0")
-                .map_err(|err| err.to_string())?
-                .local_addr()
-                .map_err(|err| err.to_string())?
-                .port();
-            let (hub, _) = locate(&pairing.target).await?;
-            let mut command = ssh();
-            command.args([
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "-N",
-                "-o",
-                "ExitOnForwardFailure=yes",
-                "-o",
-                "ServerAliveInterval=15",
-                "-o",
-                "ServerAliveCountMax=3",
-                "-L",
-                &format!("127.0.0.1:{local}:127.0.0.1:{}", hub.port),
-            ]);
-            destination(&mut command, &pairing.target);
-            let child = command
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| err.to_string())?;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            Ok((child, local, Some(hub.port)))
-        }
-        Route::Link { link } => {
-            let mut command = hidden(link_program()?);
-            command.args([
-                "connect",
-                "--endpoint",
-                &link.endpoint,
-                "--listen",
-                "127.0.0.1:0",
-            ]);
-            if let Some(relay) = &link.relay {
-                command.args(["--relay", relay]);
-                if link.custom_relay {
-                    command.arg("--custom-relay");
-                }
-            }
-            for address in link.addrs.iter().take(16) {
-                command.args(["--addr", &address.to_string()]);
-            }
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|err| err.to_string())?;
-            feed(&mut child, token).await?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or("连接工具没有输出通道".to_owned())?;
-            let mut lines = BufReader::new(stdout).lines();
-            let port = tokio::time::timeout(Duration::from_secs(15), async {
-                while let Some(line) = lines.next_line().await.map_err(|err| err.to_string())? {
-                    let event: serde_json::Value =
-                        serde_json::from_str(&line).map_err(|err| err.to_string())?;
-                    if event["event"] == "listening" {
-                        return event["port"]
-                            .as_u64()
-                            .and_then(|port| u16::try_from(port).ok())
-                            .filter(|port| *port != 0)
-                            .ok_or_else(|| "连接工具返回了无效的端口".to_owned());
-                    }
-                }
-                Err("连接工具未建立转发".to_owned())
-            })
-            .await
-            .map_err(|_| "等待配对隧道超时".to_owned())??;
-            tauri::async_runtime::spawn(async move {
-                while let Ok(Some(_)) = lines.next_line().await {}
-            });
-            Ok((child, port, None))
+async fn connect(pairing: &Pairing, token: &str) -> Result<(Child, u16), Failure> {
+    let Route::Link { link } = &pairing.route;
+    let mut command = hidden(link_program()?);
+    command.args([
+        "connect",
+        "--endpoint",
+        &link.endpoint,
+        "--listen",
+        "127.0.0.1:0",
+    ]);
+    if let Some(relay) = &link.relay {
+        command.args(["--relay", relay]);
+        if link.custom_relay {
+            command.arg("--custom-relay");
         }
     }
+    for address in link.addrs.iter().take(16) {
+        command.args(["--addr", &address.to_string()]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    feed(&mut child, token).await?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("连接工具没有输出通道".to_owned())?;
+    let mut lines = BufReader::new(stdout).lines();
+    let port = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(line) = lines.next_line().await.map_err(|err| err.to_string())? {
+            let event: serde_json::Value =
+                serde_json::from_str(&line).map_err(|err| err.to_string())?;
+            if event["event"] == "listening" {
+                return event["port"]
+                    .as_u64()
+                    .and_then(|port| u16::try_from(port).ok())
+                    .filter(|port| *port != 0)
+                    .ok_or_else(|| "连接工具返回了无效的端口".to_owned());
+            }
+        }
+        Err("连接工具未建立转发".to_owned())
+    })
+    .await
+    .map_err(|_| "等待配对隧道超时".to_owned())??;
+    tauri::async_runtime::spawn(async move {
+        while let Ok(Some(_)) = lines.next_line().await {}
+    });
+    Ok((child, port))
 }
 
 async fn probe(client: &Client, child: &mut Child, port: u16, token: &str) -> Result<(), Failure> {
@@ -1016,7 +820,7 @@ async fn supervise(app: AppHandle, pairing: Pairing, share_node: bool, generatio
             },
         );
         let result = async {
-            let (mut child, port, upstream) = connect(&pairing, &token).await?;
+            let (mut child, port) = connect(&pairing, &token).await?;
             probe(&client, &mut child, port, &token).await?;
             delay = 1;
             if !update(
@@ -1025,7 +829,6 @@ async fn supervise(app: AppHandle, pairing: Pairing, share_node: bool, generatio
                 Tunnel {
                     status: "connected",
                     local_port: Some(port),
-                    remote_port: upstream,
                     reason: None,
                     stopped: false,
                 },
@@ -1042,7 +845,7 @@ async fn supervise(app: AppHandle, pairing: Pairing, share_node: bool, generatio
                 ))
             }));
             let exit = child.wait().await.map_err(|err| err.to_string())?;
-            if matches!(pairing.route, Route::Link { .. }) && exit.code() == Some(3) {
+            if exit.code() == Some(3) {
                 Err(Failure::Revoked)
             } else {
                 Err(Failure::Offline(format!("隧道已断开：{exit}")))
@@ -1114,7 +917,7 @@ async fn store_pairing(
     token: String,
     active: bool,
 ) -> Result<Connection, String> {
-    let (mut child, port, _) = connect(&pairing, &token).await.map_err(describe_failure)?;
+    let (mut child, port) = connect(&pairing, &token).await.map_err(describe_failure)?;
     probe(&app.state::<Client>(), &mut child, port, &token)
         .await
         .map_err(describe_failure)?;
@@ -1156,52 +959,6 @@ async fn store_pairing(
     Ok(remote.status())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LegacyPairing {
-    mode: String,
-    via: Option<String>,
-    link: Option<Link>,
-    target: Target,
-    device_name: String,
-    device_id: String,
-    paired_at: String,
-    token: String,
-}
-
-#[tauri::command]
-pub async fn connection_import_pairing(
-    app: AppHandle,
-    remote: State<'_, Remote>,
-    file: String,
-    key: String,
-) -> Result<Connection, String> {
-    let _lock = remote.actions.lock().await;
-    let old: LegacyPairing =
-        crate::transfer::open(&file, &key, "crossagents-pairing-v1", 64 * 1024)?;
-    validate_target(&old.target)?;
-    device_name(&old.device_id)?;
-    device_name(&old.device_name)?;
-    if !matches(r"\A[A-Za-z0-9_.-]{8,256}\z", &old.token) {
-        return Err("配对文件中的设备凭据无效".into());
-    }
-    let route = match old.via.as_deref() {
-        None | Some("ssh") => Route::Ssh,
-        Some("link") => Route::Link {
-            link: old.link.ok_or("配对文件缺少 Link 地址")?,
-        },
-        _ => return Err("配对文件中的连接方式无效".into()),
-    };
-    let pairing = Pairing {
-        target: old.target,
-        route,
-        device_name: old.device_name,
-        device_id: old.device_id,
-        paired_at: old.paired_at,
-    };
-    store_pairing(&app, &remote, pairing, old.token, old.mode == "remote").await
-}
-
 fn describe_failure(failure: Failure) -> String {
     match failure {
         Failure::Offline(reason) => reason,
@@ -1235,9 +992,6 @@ pub async fn connection_pair_code(
     let reply: Redeemed = serde_json::from_str(&reply).map_err(|_| "配对响应无效".to_owned())?;
     let target = Target {
         host: reply.host.chars().take(120).collect(),
-        user: None,
-        ssh_port: None,
-        command: None,
     };
     let _ = steps.send("forward".into());
     commit_pair(
@@ -1249,44 +1003,6 @@ pub async fn connection_pair_code(
         &steps,
     )
     .await
-}
-
-#[tauri::command]
-pub async fn connection_pair(
-    app: AppHandle,
-    remote: State<'_, Remote>,
-    target: Target,
-    device_name: String,
-    steps: Channel<String>,
-) -> Result<Connection, String> {
-    let _lock = remote.actions.lock().await;
-    validate_target(&target)?;
-    self::device_name(&device_name)?;
-    let _ = steps.send("locate".into());
-    let (hub, cmd) = locate(&target).await?;
-    let path = target
-        .command
-        .as_deref()
-        .or_else(|| hub.exe.as_deref().filter(|path| safe_command(path)));
-    let mut program = path.map_or("crossagents".into(), |path| format!("\"{path}\""));
-    if !cmd
-        && path.is_some_and(|path| matches(r"\A(?:[A-Za-z]:[\\/]|\\\\)", path))
-        && ssh_exec(&target, "echo $PID")
-            .await
-            .is_ok_and(|value| value.trim().parse::<u32>().is_ok())
-    {
-        program = format!("& {program}");
-    }
-    let _ = steps.send("pair".into());
-    let reply = ssh_exec(
-        &target,
-        &format!("{program} device add {device_name} --json"),
-    )
-    .await?;
-    let issued = serde_json::from_str(reply.trim_start_matches('\u{feff}'))
-        .map_err(|_| "设备配对响应无效".to_owned())?;
-    let _ = steps.send("tunnel".into());
-    commit_pair(&app, &remote, target, Route::Ssh, issued, &steps).await
 }
 
 #[tauri::command]

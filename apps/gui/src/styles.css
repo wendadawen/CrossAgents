@@ -2497,8 +2497,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .os-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .device-presence { display: inline-flex; align-items: center; gap: 5px; }
 .hub-row { background: var(--hover); }
-.ts-peer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ts-peer .ts-addr { min-width: 0; overflow-wrap: anywhere; }
 
 .device-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .device-level-select {

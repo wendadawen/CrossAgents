@@ -25,7 +25,6 @@ mod routes;
 #[cfg(feature = "bundled-hub")]
 mod startup;
 mod terminal;
-mod transfer;
 mod updates;
 
 struct Hub {
@@ -271,14 +270,11 @@ fn main() {
         extensions::extension_loading,
         extensions::extension_ready,
         remote::connection_get,
-        remote::connection_pair,
         remote::connection_pair_code,
         remote::connection_use,
         remote::connection_set_share_node,
         remote::connection_reconnect,
         remote::connection_forget,
-        remote::connection_import_pairing,
-        remote::tailscale_status,
         dev_hub,
         use_shipped_hub,
         terminal::terminal_start,
@@ -291,7 +287,6 @@ fn main() {
         browser::browser_close,
         browser::browser_action,
         browser::browser_screenshot,
-        browser::browser_import_session,
         browser::browser_open_external,
         browser_bookmarks::browser_bookmarks,
         file_preview::browser_file_url,
