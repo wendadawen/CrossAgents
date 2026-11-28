@@ -3232,8 +3232,9 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .network-account-exit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .network-account-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .network-account-controls select { flex: 1 1 200px; min-width: 0; }
-.account-exit-pill { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
-.account-exit-pill button { margin-inline-start: auto; }
+.account-exit-pill { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 8px; padding-top: 2px; min-width: 0; }
+.account-exit-pill .network-exit-pill { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-exit-btn { flex-shrink: 0; min-width: 60px; white-space: nowrap; justify-content: center; margin-inline-start: auto; }
 .cli-check-btn { min-width: 78px; white-space: nowrap; justify-content: center; }
 .cli-check-result { font-size: 12px; margin-top: 4px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .p2p-diag-note { flex: 1 0 100%; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }

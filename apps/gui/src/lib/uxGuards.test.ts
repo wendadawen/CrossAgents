@@ -163,3 +163,12 @@ test("P2P fallback hint avoids hardcoded Windows copy and wraps cleanly on mobil
   assert.equal(/<span className=\{`chip[^`]*`\}>\{p2pNote\}/.test(connectionTsx), false);
   assert.equal(/\.p2p-diag-note\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
 });
+
+test("Quota exit IP row keeps pill and test button on one stable line", () => {
+  const quotaTsx = readGui("views/Quota.tsx");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(quotaTsx.includes("account-exit-btn"), true);
+  assert.equal(/\.account-exit-pill\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(/\.account-exit-btn\s*\{[^}]*min-width:\s*60px;[^}]*white-space:\s*nowrap;/.test(stylesCss), true);
+});

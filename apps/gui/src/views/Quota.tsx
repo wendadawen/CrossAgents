@@ -327,6 +327,7 @@ function AccountRow({
               {vendorName(account.provider)}
               {account.codebuddy_site && ` · ${account.codebuddy_site === "china" ? "国内站" : "国际站"}`}
               {plan && ` · ${plan}`}
+              {account.proxy && ` · ${shortProxyAddress(account.proxy)}`}
             </p>
           </div>
           {stateLabel && <span className={`health ${blocked && !atRisk ? "warn" : health}`}>{stateLabel}</span>}
@@ -353,16 +354,20 @@ function AccountRow({
         )}
 
         <div className="account-exit-pill">
-          <span className={`network-exit-pill ${summaryExit.tone}`} title="最近实测公网出口 IP">
+          <span
+            className={`network-exit-pill ${summaryExit.tone}`}
+            title={[
+              "最近实测公网出口 IP",
+              summaryExit.routeLabel ? `${summaryExit.routeLabel} · ${summaryExit.text}` : summaryExit.text,
+              account.proxy ? `代理：${shortProxyAddress(account.proxy)}` : "代理：跟随默认",
+            ].join(" · ")}
+          >
             {summaryExit.routeLabel ? `${summaryExit.routeLabel} · ` : ""}
             {summaryExit.text}
           </span>
-          <span className="chip small" title="该账号当前代理选择">
-            {account.proxy ? shortProxyAddress(account.proxy) : "跟随默认"}
-          </span>
           <button
             type="button"
-            className="ghost small"
+            className="ghost small account-exit-btn"
             disabled={probingExit}
             onClick={(e) => {
               e.stopPropagation();
