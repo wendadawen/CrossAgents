@@ -130,8 +130,9 @@ export function parseNativeUpdateState(
 export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["updates"]> | undefined {
   if (typeof window === "undefined") return undefined;
   const win = window as UpdaterWindow;
-  const nativeBridge = win.CrossAgentsAndroidUpdater;
-  if (!nativeBridge) return undefined;
+  const maybeBridge = win.CrossAgentsAndroidUpdater;
+  if (!maybeBridge) return undefined;
+  const nativeBridge: NativeUpdaterBridge = maybeBridge;
 
   const fallbackCurrent = fallbackVersion();
   const listeners = new Set<(state: UpdateState) => void>();
