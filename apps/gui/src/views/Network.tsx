@@ -332,7 +332,7 @@ export function NetworkPage() {
 
         {overview && overview.accounts.length === 0 && (
           <p className="muted small" style={{ margin: "6px 0 0" }}>
-            暂无已添加的账号，请先在「用量与额度」中添加或登录账号。
+            暂无已添加的账号，请先在「设置 → AI 服务」中添加或登录账号。
           </p>
         )}
 

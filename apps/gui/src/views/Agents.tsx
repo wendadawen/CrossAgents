@@ -10,7 +10,6 @@ import {
   ErrorBox,
   Field,
   InfoTip,
-  Prose,
   StatusChip,
   Vendor,
   VendorMark,
@@ -28,14 +27,17 @@ import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reason
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../lib/installState";
 import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { useOperation } from "../lib/features";
-import { cliSectionTitle, hubSubject } from "../lib/perspective";
+import { hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { PermissionPicks } from "../permissionPicks";
 import { unusableOf } from "../lib/unusable";
 import type { ConnectInfo } from "@bindings/ConnectInfo";
 import type { CliInfo } from "@bindings/CliInfo";
 
-export function AgentsPage() {
+/**
+ * Default-collapsed external MCP client registration panel, hosted inside 设置 → 连接.
+ */
+export function ExternalMcpSection() {
   const agents = useAgents();
   const runs = useSharedHubResource(
     "runIds",
@@ -46,17 +48,8 @@ export function AgentsPage() {
   // Opened from a card's 「去设置权限」: the editor scrolls to the permission choice and focuses it.
   const [focusPermission, setFocusPermission] = useState(false);
   const [connect, setConnect] = useState<ConnectInfo>();
-  const [query, setQuery] = useState("");
-  const list = (agents.data ?? []).filter((a) => !a.archived_at);
-  const external = list.filter((a) => a.plugin === "external");
-  const managed = list.filter((a) => a.plugin !== "external");
-  const needle = query.trim().replace(/^@/, "").toLowerCase();
-  const visible = managed
-    .filter((agent) =>
-      !needle || (typeof editing === "object" && editing.id === agent.id) ||
-      [agent.topic, sessionLabel(agent), agent.name, agent.home || agent.cwd, agent.model, vendorLabel(agent.plugin)]
-        .some((value) => value?.toLowerCase().includes(needle)),
-    )
+  const external = (agents.data ?? [])
+    .filter((a) => !a.archived_at && a.plugin === "external")
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   // A run that was deleted no longer exists to link to (docs/tasks/R1.md §3.2).
   const runIds = runs.data ?? new Set<string>();
@@ -83,54 +76,41 @@ export function AgentsPage() {
     );
 
   return (
-    <div className="team-page">
-      <VendorClis />
-      <ErrorBox error={agents.error} />
-      <section className="settings-section">
-        <div className="settings-head">
-          <h2>外部智能体</h2>
-          <div className="spacer" />
-          {editing !== "external" && (
-            <button className="ghost" onClick={() => setEditing("external")} title="让别处运行的智能体通过 MCP 接入">
-              接入外部智能体
-            </button>
-          )}
-        </div>
-        {editing === "external" && <ConnectExternal onDone={done} />}
-        {connect && <ConnectInstructions info={connect} onDone={() => setConnect(undefined)} />}
-        {external.length > 0 && <div className="settings-session-list">{external.map(renderAgent)}</div>}
-        {agents.data && external.length === 0 && editing !== "external" && (
-          <p className="setting-hint">还没有接入外部智能体。</p>
-        )}
-      </section>
-      {agents.data && (
-        <details className="settings-sessions">
-          <summary>
-            <span className="title-with-tip">
-              托管会话 <span className="chip">{managed.length}</span>
-              <InfoTip focusable={false} text="点击会话名查看记录；给已停止的会话发消息可尝试恢复上下文。" />
+    <section className="settings-section" data-section="external-mcp">
+      <details className="settings-sessions external-mcp-fold">
+        <summary>
+          <span className="title-with-tip">
+            外部接入（MCP）
+            {external.length > 0 && <span className="chip">{external.length}</span>}
+          </span>
+        </summary>
+        <div className="settings-session-content">
+          <div className="row" style={{ alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <span className="setting-hint" style={{ flex: "1 1 200px" }}>
+              让别处运行的 Claude Code、Codex、Cursor 等通过 MCP 接入协同。
             </span>
-          </summary>
-          <div className="settings-session-content">
-            {managed.length > 0 && (
-              <input
-                type="search"
-                aria-label="搜索托管会话"
-                placeholder="搜索名称、项目或模型"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            )}
-            {visible.length > 0 ? (
-              <div className="settings-session-list">{visible.map(renderAgent)}</div>
-            ) : (
-              <p className="setting-hint">{managed.length ? "没有匹配的会话。" : "还没有托管会话。"}</p>
+            {editing !== "external" && (
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setEditing("external")}
+                title="让别处运行的客户端通过 MCP 接入"
+              >
+                接入外部客户端
+              </button>
             )}
           </div>
-        </details>
-      )}
-      <TeamNotes />
-    </div>
+          <ErrorBox error={agents.error} />
+          {editing === "external" && <ConnectExternal onDone={done} />}
+          {connect && <ConnectInstructions info={connect} onDone={() => setConnect(undefined)} />}
+          {external.length > 0 ? (
+            <div className="settings-session-list">{external.map(renderAgent)}</div>
+          ) : (
+            agents.data && editing !== "external" && <p className="setting-hint">还没有接入外部客户端。</p>
+          )}
+        </div>
+      </details>
+    </section>
   );
 }
 
@@ -147,16 +127,9 @@ const CLI_SOURCE: Record<string, string> = {
 const PROBE_POLLS = 40;
 
 /**
- * The agent CLIs this machine has (docs/DESIGN.md §9.3): each vendor's version and where its
- * program came from, a button that installs or upgrades it, and why there is no button when
- * there is none. Nothing runs before the person confirms the exact command.
- *
- * The shared list revalidates on window focus and when an old page is reopened;
- * the button asks the hub to look again and probe the versions,
- * so a CLI installed in a terminal shows up without restarting the hub.
+ * CLI engine card for a single vendor (`pluginName`), hosted inside 设置 → AI 服务.
  */
-function VendorClis() {
-  const perspective = useHubPerspective();
+export function VendorCliSection({ pluginName }: { pluginName: string }) {
   const plugins = usePlugins();
   const [confirm, setConfirm] = useState<Job>();
   const [jobs, setJobs] = useState<Record<string, Progress>>({});
@@ -185,26 +158,17 @@ function VendorClis() {
     [reload],
   );
 
-  // Asking the hub to look again (`POST /v1/plugins/refresh`) forgets what it remembered for
-  // every CLI -- including "this one could not answer just now", whose 60 s retry window is
-  // what keeps a broken CLI from being asked again and again. So only the person asks: the
-  // "重新检测" button. Nothing else on this page calls it.
   const refresh = useCallback(() => {
     setAsking(true);
     api
       .refreshPlugins()
       .then(() => setAskError(undefined))
       .catch((err) => setAskError(errorText(err)))
-      // The probes answer one at a time on the event stream; this read picks up the ones
-      // already out, so their rows say "asking" meanwhile.
       .finally(() => {
         setAsking(false);
         reload();
       });
   }, [reload]);
-
-  // hub.ts shares focus/visibility refreshes with Home and the other pickers. These
-  // only read the list; a full version probe remains the person's explicit action.
 
   useEffect(
     () =>
@@ -222,7 +186,6 @@ function VendorClis() {
           });
         } else if (e.type === "cli.install.finished") {
           const { plugin, ok, reason, code } = e.data;
-          // The job it said to wait for ended: the note has nothing left to say.
           setRefused((said) => (said?.plugin === plugin ? undefined : said));
           setJobs((all) => {
             const job = all[plugin];
@@ -234,17 +197,12 @@ function VendorClis() {
     [],
   );
 
-  const list = (plugins.data ?? []).filter((p) => p.cli);
-  const installed = list.filter((p) => p.cli?.installed).length;
-  // Asking, either because the request is out or because a row's version is being probed.
-  const probing = list.some((p) => p.cli?.probing);
-  const selfChecking = list.some((p) => p.cli?.self_checking);
+  const plugin = (plugins.data ?? []).find((p) => p.name === pluginName);
+  const cli = plugin?.cli;
+  const probing = !!cli?.probing;
+  const selfChecking = !!cli?.self_checking;
   const detecting = asking || probing;
 
-  // A probe the hub started on its own (at startup) can end without an event reaching this
-  // window; while a row still says it is asking, read the list again now and then. This only
-  // reads: asking the hub to look again would start a new probe. The hub ends a probe within
-  // five seconds (its timeout), so this stops by itself; the count is a safety net only.
   useEffect(() => {
     if (!probing) return;
     let left = PROBE_POLLS;
@@ -255,7 +213,6 @@ function VendorClis() {
     return () => clearInterval(timer);
   }, [probing, reload]);
 
-  // Also poll while any CLI self-check is running so mobile/reconnecting clients never lose state.
   useEffect(() => {
     if (!selfChecking) return;
     let left = 45;
@@ -266,8 +223,6 @@ function VendorClis() {
     return () => clearInterval(timer);
   }, [selfChecking, reload]);
 
-  if (!list.length) return null;
-
   async function start(job: Job) {
     setConfirm(undefined);
     setRefused(undefined);
@@ -275,8 +230,6 @@ function VendorClis() {
       if (job.action === "install") await api.installPlugin(job.plugin);
       else await api.upgradePlugin(job.plugin);
     } catch (err) {
-      // Already running (409): no job of ours to show. Say to wait, and read the list again
-      // so the row says what the hub is doing and keeps its buttons disabled.
       if (installBusy(err)) {
         setRefused({ plugin: job.plugin, text: installRefusedText(err, job.action) });
         reload();
@@ -292,16 +245,14 @@ function VendorClis() {
   return (
     <section className="settings-section">
       <div className="settings-head">
-        <h2>{cliSectionTitle(perspective)}</h2>
-        <span className="chip">
-          {installed} / {list.length} 已安装
-        </span>
+        <h2>CLI 引擎</h2>
         <div className="spacer" />
         <button
-          className="ghost"
+          type="button"
+          className="ghost small"
           onClick={() => refresh()}
           disabled={detecting}
-          title="重新在 PATH 和安装目录里查找这些 CLI，并重新探测版本"
+          title="重新在 PATH 和安装目录里查找 CLI，并重新探测版本"
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <RefreshCw
@@ -314,137 +265,145 @@ function VendorClis() {
         </button>
       </div>
       <ErrorBox error={plugins.error ?? askError} />
-      <div className="setting-card">
-        {list.map((p) => {
-          const cli = p.cli!;
-          const job = jobs[p.name];
-          // What the hub is doing for this CLI now: a job of this window, or one started
-          // elsewhere and reported on `GET /v1/plugins`. Its buttons stay disabled either way.
-          const busy = installingOf(cli, job);
-          return (
-            <div className="setting-line cli-line" key={p.name}>
-              <div className="model-name">
-                <div className="setting-label">
-                  <VendorMark plugin={p.name} size={16} />
-                  {vendorLabel(p.name)}
-                </div>
-                <div className="setting-hint" title={cli.path ?? undefined}>
-                  {cli.installed
-                    ? `${cli.probing ? "检测版本中…" : (cli.version ?? "版本未知")} · ${CLI_SOURCE[cli.source ?? ""] ?? cli.source ?? "来源未知"}`
-                    : "没装"}
-                </div>
-                {/* What its description says about that version (docs/DESIGN.md §9.4):
-                    below the minimum no agent is registered at all; outside the series the
-                    driver was checked against it still runs, marked. */}
-                {cli.below_minimum && (
-                  <div>
-                    <span
-                      className="chip small danger"
-                      title={`低于描述文件的最低版本，这个 agent 不会被注册；升级到 ${cli.min_version} 或更新后才能用`}
-                    >
-                      版本过低（需 ≥ {cli.min_version}）
-                    </span>
+      {!plugins.data && !plugins.error ? (
+        <div className="setting-card">
+          <div className="setting-line">
+            <span className="setting-hint">正在检测 CLI 状态…</span>
+          </div>
+        </div>
+      ) : !cli || !plugin ? (
+        <div className="setting-card">
+          <div className="setting-line">
+            <span className="setting-hint">该服务无需单独安装本地 CLI。</span>
+          </div>
+        </div>
+      ) : (
+        <div className="setting-card">
+          {(() => {
+            const p = plugin;
+            const job = jobs[p.name];
+            const busy = installingOf(cli, job);
+            return (
+              <div className="setting-line cli-line" key={p.name}>
+                <div className="model-name">
+                  <div className="setting-label">
+                    <VendorMark plugin={p.name} size={16} />
+                    {vendorLabel(p.name)}
                   </div>
-                )}
-                {!cli.below_minimum && <VersionStanding cli={cli} />}
-                <SelfCheckStatus cli={cli} />
-              </div>
-              <div className="cli-actions">
-                {job ? (
-                  <InstallProgress job={job} />
-                ) : (
-                  <>
-                    {busy && (
-                      <span className="chip small" title="hub 正在执行它的安装命令，等它结束">
-                        {installingLabel(busy)}…
+                  <div className="setting-hint" title={cli.path ?? undefined}>
+                    {cli.installed
+                      ? `${cli.probing ? "检测版本中…" : (cli.version ?? "版本未知")} · ${CLI_SOURCE[cli.source ?? ""] ?? cli.source ?? "来源未知"}`
+                      : "未安装"}
+                  </div>
+                  {cli.below_minimum && (
+                    <div>
+                      <span
+                        className="chip small danger"
+                        title={`低于描述文件的最低版本，这个服务不会被启用；升级到 ${cli.min_version} 或更新后才能用`}
+                      >
+                        版本过低（需 ≥ {cli.min_version}）
                       </span>
-                    )}
-                    {cli.installed ? (
-                      <>
-                        {cli.version && !cli.below_minimum && (
+                    </div>
+                  )}
+                  {!cli.below_minimum && <VersionStanding cli={cli} />}
+                  <SelfCheckStatus cli={cli} />
+                </div>
+                <div className="cli-actions">
+                  {job ? (
+                    <InstallProgress job={job} />
+                  ) : (
+                    <>
+                      {busy && (
+                        <span className="chip small" title="hub 正在执行它的安装命令，等它结束">
+                          {installingLabel(busy)}…
+                        </span>
+                      )}
+                      {cli.installed ? (
+                        <>
+                          {cli.version && !cli.below_minimum && (
+                            <button
+                              type="button"
+                              className="ghost cli-check-btn"
+                              disabled={!!busy || cli.self_checking || checking === p.name}
+                              onClick={() => selfCheck(p.name)}
+                              title="用这个 CLI 发一条真实的短对话，验证登录、网络与接口兼容"
+                            >
+                              {cli.self_checking || checking === p.name ? "自检中…" : "立即自检"}
+                            </button>
+                          )}
+                          {cli.can_upgrade ? (
+                            <button
+                              type="button"
+                              className="ghost"
+                              disabled={!!busy}
+                              onClick={() =>
+                                setConfirm({
+                                  plugin: p.name,
+                                  action: "upgrade",
+                                  argv: cli.upgrade_command ?? [],
+                                  described_by: cli.described_by,
+                                })
+                              }
+                            >
+                              升级
+                            </button>
+                          ) : (
+                            upgradeNote(cli) && <span className="setting-hint">{upgradeNote(cli)}</span>
+                          )}
+                          {p.name === "claude" && cli.installed_via === "npm" && (
+                            <span className="setting-hint">
+                              npm 版已弃用，可以运行 <code>claude install</code> 迁到原生安装
+                            </span>
+                          )}
+                          {cli.docs && (
+                            <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
+                              文档
+                            </a>
+                          )}
+                        </>
+                      ) : cli.install_command ? (
+                        <>
                           <button
-                            className="ghost cli-check-btn"
-                            disabled={!!busy || cli.self_checking || checking === p.name}
-                            onClick={() => selfCheck(p.name)}
-                            title="用这个 CLI 发一条真实的短对话，验证登录、网络代理、额度与接口兼容"
-                          >
-                            {cli.self_checking || checking === p.name ? "自检中…" : "立即自检"}
-                          </button>
-                        )}
-                        {cli.can_upgrade ? (
-                          <button
-                            className="ghost"
+                            type="button"
+                            className="primary"
                             disabled={!!busy}
                             onClick={() =>
                               setConfirm({
                                 plugin: p.name,
-                                action: "upgrade",
-                                argv: cli.upgrade_command ?? [],
+                                action: "install",
+                                argv: cli.install_command ?? [],
                                 described_by: cli.described_by,
                               })
                             }
                           >
-                            升级
+                            安装
                           </button>
-                        ) : (
-                          upgradeNote(cli) && <span className="setting-hint">{upgradeNote(cli)}</span>
-                        )}
-                        {p.name === "claude" && cli.installed_via === "npm" && (
-                          <span className="setting-hint">
-                            npm 版已弃用，可以运行 <code>claude install</code> 迁到原生安装
-                          </span>
-                        )}
-                        {cli.docs && (
-                          <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
-                            文档
-                          </a>
-                        )}
-                      </>
-                    ) : cli.install_command ? (
-                      <>
-                        <button
-                          className="primary"
-                          disabled={!!busy}
-                          onClick={() =>
-                            setConfirm({
-                              plugin: p.name,
-                              action: "install",
-                              argv: cli.install_command ?? [],
-                              described_by: cli.described_by,
-                            })
-                          }
-                        >
-                          安装
-                        </button>
-                        {cli.docs && (
-                          <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
-                            文档
-                          </a>
-                        )}
-                      </>
-                    ) : (
-                      cli.install_hint && <CopyCommand command={cli.install_hint} />
-                    )}
-                  </>
-                )}
-              </div>
-              {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
-              {checkError?.plugin === p.name && <div className="cli-done bad">{checkError.text}</div>}
-              {job?.done?.ok && (
-                <div className="cli-done ok">
-                  {job.action === "install" ? (
-                    <>
-                      装好了，下一步登录账号：<a href="#/usage">订阅与额度</a>
+                          {cli.docs && (
+                            <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
+                              文档
+                            </a>
+                          )}
+                        </>
+                      ) : (
+                        cli.install_hint && <CopyCommand command={cli.install_hint} />
+                      )}
                     </>
-                  ) : (
-                    "升级完成"
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
+                {checkError?.plugin === p.name && <div className="cli-done bad">{checkError.text}</div>}
+                {job?.done?.ok && (
+                  <div className="cli-done ok">
+                    {job.action === "install"
+                      ? "安装完成，现在可以在下方添加并登录账号。"
+                      : "升级完成"}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
       {confirm && <InstallConfirm job={confirm} onCancel={() => setConfirm(undefined)} onRun={() => void start(confirm)} />}
     </section>
   );
@@ -607,24 +566,6 @@ function InstallProgress({ job }: { job: Progress }) {
       <pre className="cli-out">{shown.join("\n") || "…"}</pre>
       {job.done && !job.done.ok && <div className="cli-done bad">{job.done.reason ?? "失败"}</div>}
     </div>
-  );
-}
-
-/** Notes the agents keep across runs (note_write with scope "team"). */
-function TeamNotes() {
-  const notes = useSharedHubResource("teamNotes", () => api.notes("team"), (e) => e.type === "note.written");
-  const list = notes.data?.notes ?? [];
-  if (!list.length) return null;
-  return (
-    <details className="notes-panel">
-      <summary>团队笔记 · {list.length}</summary>
-      {list.map((n) => (
-        <div key={n.key} className="note">
-          <code>{n.key}</code>
-          <Prose text={n.text} />
-        </div>
-      ))}
-    </details>
   );
 }
 

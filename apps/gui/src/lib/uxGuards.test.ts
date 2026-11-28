@@ -120,7 +120,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
 
 test("network UI uses zero proxy jargon and unified Settings -> network tab", () => {
   const banned = ["HTTP代理", "HTTP 代理", "TUN", "出站网络策略", "仅系统代理", "允许直连（无代理）"];
-  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Quota.tsx", "views/Agents.tsx", "egressPicks.tsx"]) {
+  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx", "egressPicks.tsx"]) {
     const src = readGui(rel);
     for (const term of banned) {
       assert.equal(src.includes(term), false, `${rel} must not contain banned proxy jargon: ${term}`);
@@ -164,11 +164,36 @@ test("P2P fallback hint avoids hardcoded Windows copy and wraps cleanly on mobil
   assert.equal(/\.p2p-diag-note\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
 });
 
-test("Quota exit IP row keeps pill and test button on one stable line", () => {
+test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, and managed sessions are out of Settings", () => {
+  const settingsTsx = readGui("views/Settings.tsx");
+  const servicesTsx = readGui("views/Services.tsx");
   const quotaTsx = readGui("views/Quota.tsx");
-  const stylesCss = readGui("styles.css");
+  const agentsTsx = readGui("views/Agents.tsx");
+  const connectionTsx = readGui("views/Connection.tsx");
+  const networkTsx = readGui("views/Network.tsx");
+  const usageTsx = readGui("views/Usage.tsx");
 
-  assert.equal(quotaTsx.includes("account-exit-btn"), true);
-  assert.equal(/\.account-exit-pill\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
-  assert.equal(/\.account-exit-btn\s*\{[^}]*min-width:\s*60px;[^}]*white-space:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(settingsTsx.includes('key: "services"'), true);
+  assert.equal(settingsTsx.includes('label: "AI 服务"'), true);
+  assert.equal(settingsTsx.includes('key: "models"'), false);
+  assert.equal(settingsTsx.includes('key: "agents"'), false);
+  assert.equal(settingsTsx.includes('page === "models" || page === "agents" ? "services" : page'), true);
+
+  assert.equal(servicesTsx.includes("service-tabs"), true);
+  assert.equal(servicesTsx.includes("<VendorCliSection"), true);
+  assert.equal(servicesTsx.includes("<VendorAccountsSection"), true);
+  assert.equal(servicesTsx.includes("<VendorModelsSection"), true);
+
+  assert.equal(quotaTsx.includes("EgressPicker"), false);
+  assert.equal(quotaTsx.includes("probeNetwork"), false);
+  assert.equal(quotaTsx.includes("测 IP"), false);
+  const quotaSectionSrc = quotaTsx.slice(quotaTsx.indexOf("export function QuotaSection"), quotaTsx.indexOf("export function VendorAccountsSection"));
+  assert.equal(quotaSectionSrc.includes("添加账号"), false);
+  assert.equal(quotaSectionSrc.includes("管理账号"), false);
+  assert.equal(usageTsx.includes("管理账号"), false);
+
+  assert.equal(connectionTsx.includes("<ExternalMcpSection"), true);
+  assert.equal(agentsTsx.includes("托管会话"), false);
+  assert.equal(networkTsx.includes("全部测 IP"), true);
+  assert.equal(networkTsx.includes("测 IP"), true);
 });

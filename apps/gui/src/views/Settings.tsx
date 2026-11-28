@@ -5,51 +5,47 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ChevronRight } from "lucide-react";
-import type { PluginInfo } from "@bindings/PluginInfo";
-import { api, errorText } from "../api";
+import { errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
 import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
-import { ErrorBox, FamilyMark, Icon, InfoTip, SettingLabel, VendorMark, type IconName } from "../components";
-import { useConnectionStatus, useHubInfo, usePlugins } from "../hub";
+import { ErrorBox, Icon, InfoTip, SettingLabel, type IconName } from "../components";
+import { useConnectionStatus, useHubInfo } from "../hub";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
 import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatProfile";
 import { useUpdateState } from "../lib/updates";
-import { groupModels, onlyModels, prettyModel, switchModels, vendorLabel } from "../lib/models";
-import { cursorFamilies, usesVariantReasoning } from "../lib/reasoning";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
 import { formatApkSize } from "../remote/androidUpdater";
 import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
-import { AgentsPage } from "./Agents";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
 import { NetworkPage } from "./Network";
+import { ServicesPage } from "./Services";
 
 const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
   {
-    key: "models",
-    label: "模型",
+    key: "services",
+    label: "AI 服务",
     icon: "brain",
-    hint: "开启的模型会出现在会话与团队选择列表中，登录账号后自动同步。",
+    hint: "按厂商管理 CLI 引擎、账号登录与可用模型。",
   },
-  { key: "agents", label: "智能体", icon: "team" },
   {
     key: "network",
     label: "网络",
     icon: "globe",
-    hint: "配置默认代理、防国内 IP 保护与多账号真实出口 IP。",
+    hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。",
   },
   {
     key: "connection",
     label: "连接",
     icon: "connection",
-    hint: "管理连接方式，配对远程中心或开启本机共享。",
+    hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。",
   },
   {
     key: "devices",
@@ -68,7 +64,8 @@ export function SettingsView({ page }: { page?: string }) {
   // Kept while the hub has not answered, so opening 设置 → 设备 directly does not flash another
   // page; hidden as soon as the hub says it has no such entry.
   const pages = PAGES.filter((p) => p.key !== "devices" || !devices.known || devices.show);
-  const current = pages.find((p) => p.key === page) ?? pages[0];
+  const normalizedPage = page === "models" || page === "agents" ? "services" : page;
+  const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
   const route = useRoute();
   const isSubpage = Boolean(page);
@@ -128,7 +125,7 @@ export function SettingsView({ page }: { page?: string }) {
                 {current.hint && <InfoTip text={current.hint} />}
               </h1>
             )}
-            {current.key === "models" ? <ModelsPage /> : current.key === "agents" ? <AgentsPage /> : current.key === "network" ? <NetworkPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
+            {current.key === "services" ? <ServicesPage /> : current.key === "network" ? <NetworkPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
           </div>
         </div>
       </div>
@@ -519,193 +516,6 @@ function UpdateCard() {
           </select>
         </div>
       )}
-    </div>
-  );
-}
-
-/** Per vendor, every model its logins can use, each with a switch for whether pickers list it. */
-function ModelsPage() {
-  const plugins = usePlugins();
-  const [query, setQuery] = useState("");
-  const list = (plugins.data ?? []).filter((p) => p.all_models.length > 0);
-  return (
-    <>
-      <label className="settings-search">
-        <Icon name="search" size={14} />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
-      </label>
-      {plugins.error && <ErrorBox error={plugins.error} />}
-      {list.map((p) => (
-        <VendorModels key={p.name} plugin={p} query={query.trim().toLowerCase()} onSaved={plugins.reload} />
-      ))}
-      {plugins.data && !list.length && <div className="muted">暂无可用模型，请先在「用量与额度」登录账号。</div>}
-    </>
-  );
-}
-
-/** Above this many models a vendor's list is grouped by family. */
-const GROUP_FROM = 12;
-/** Above this many, families with nothing on start folded. */
-const FOLD_FROM = 20;
-
-/** One line of the list: a model, or (Cursor) every variant of one base model. */
-type ModelRows = { key: string; label: string; id: string; models: string[] };
-
-function VendorModels({ plugin, query, onSaved }: { plugin: PluginInfo; query: string; onSaved: () => void }) {
-  const [saved, setSaved] = useState<PluginInfo>();
-  const [error, setError] = useState<string>();
-  // Families the user opened or folded by hand; the rest follow the default.
-  const [folds, setFolds] = useState<Record<string, boolean>>({});
-  const p = saved && saved.name === plugin.name ? saved : plugin;
-  const all = p.all_models;
-  const on = new Set(p.models);
-  const allOn = !p.shown;
-  // Cursor and Antigravity offer every mode of a model as its own ID; list them as one line
-  // per base model, turned on and off together (the hub still needs the exact variant IDs).
-  const cursor = usesVariantReasoning(p.name);
-  const rows: ModelRows[] = cursor
-    ? cursorFamilies(all).map((f) => ({ key: f.base, label: prettyModel(f.base), id: f.base, models: f.variants }))
-    : all.map((m) => ({ key: m, label: prettyModel(m), id: m, models: [m] }));
-  const byKey = new Map(rows.map((r) => [r.key, r]));
-  const matches = (m: string) => !query || m.toLowerCase().includes(query) || prettyModel(m).toLowerCase().includes(query);
-  // A Cursor line matches through its base or any variant; the others through themselves.
-  const matchesRow = (r: ModelRows) => matches(r.key) || r.models.some(matches);
-  const checked = (r: ModelRows) => r.models.every((m) => on.has(m));
-  const shown = rows.filter(matchesRow);
-  const onRows = rows.filter(checked);
-
-  /** `undefined` is a list that would leave nothing on, which is refused. */
-  async function save(next: string[] | null | undefined) {
-    setError(undefined);
-    if (next === undefined) {
-      setError("至少要留一个模型。");
-      return;
-    }
-    try {
-      setSaved(await api.setPluginModels(p.name, next));
-      onSaved();
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  const toggle = (r: ModelRows) => void save(switchModels(all, on, r.models, !checked(r)));
-
-  if (query && !shown.length) return null;
-
-  const offAmongShown = shown.filter((r) => !checked(r)).length;
-  const onlyShown = shown.length === onRows.length && shown.every(checked);
-  const families = (rows.length > GROUP_FROM ? groupModels(rows.map((r) => r.key)) : []).map((f) => ({ ...f, rows: f.models.map((k) => byKey.get(k)!) }));
-  const grouped = families.length > 1;
-  const row = (r: ModelRows) => (
-    <ModelRow key={r.key} label={r.label} model={r.id} checked={checked(r)} last={checked(r) && onRows.length === 1} isDefault={r.models.includes(p.models[0])} onToggle={() => toggle(r)} />
-  );
-
-  return (
-    <section className="settings-section">
-      <div className="settings-head">
-        <VendorMark plugin={p.name} size={16} />
-        <h2 className="title-with-tip">
-          {vendorLabel(p.name)}
-          {p.models_pinned && (
-            <InfoTip text={`列表已在 config.toml 的 [plugins.${p.name}] models 中固定，仅可在其中勾选。`} />
-          )}
-        </h2>
-        <span className="chip">{cursor ? `${onRows.length} / ${rows.length}` : `${on.size} / ${all.length}`}</span>
-        <span className="spacer" />
-        {query ? (
-          <>
-            {offAmongShown > 0 && (
-              <button className="ghost small" onClick={() => void save(switchModels(all, on, shown.flatMap((r) => r.models), true))} title="把搜到的模型都打开，其余不动">
-                打开这 {shown.length} 个
-              </button>
-            )}
-            {!onlyShown && (
-              <button className="ghost small" onClick={() => void save(onlyModels(all, shown.flatMap((r) => r.models)))} title="只留搜到的模型，其余全部关闭">
-                只留这 {shown.length} 个
-              </button>
-            )}
-          </>
-        ) : (
-          <>
-            {!allOn && (
-              <button className="ghost small" onClick={() => void save(null)}>
-                全部打开
-              </button>
-            )}
-            {(cursor ? onRows.length > 1 : on.size > 1) && (
-              <button className="ghost small" onClick={() => void save(cursor ? onlyModels(all, rows[0].models) : [p.models[0]])} title="只留第一个，再逐个打开想要的">
-                只留第一个
-              </button>
-            )}
-          </>
-        )}
-      </div>
-      <ErrorBox error={error} />
-      {grouped ? (
-        <div className="setting-card model-families">
-          {families.map((f) => {
-            const visible = f.rows.filter(matchesRow);
-            if (!visible.length) return null;
-            const count = f.rows.filter(checked).length;
-            const full = count === f.rows.length;
-            const folded = query ? false : (folds[f.key] ?? (rows.length > FOLD_FROM && count === 0));
-            const flip = () => setFolds((s) => ({ ...s, [f.key]: !folded }));
-            return (
-              <div key={f.key} className="model-family">
-                <div className="model-family-head">
-                  <button className="model-family-name" aria-expanded={!folded} onClick={flip} disabled={!!query}>
-                    <Icon name={folded ? "chevronRight" : "chevron"} size={14} />
-                    <FamilyMark familyKey={f.key} size={14} />
-                    <span className="setting-label">{f.label}</span>
-                    <span className={`chip small ${count ? "" : "muted"}`}>
-                      {count} / {f.rows.length}
-                    </span>
-                  </button>
-                  <button
-                    role="switch"
-                    aria-checked={full ? true : count ? "mixed" : false}
-                    aria-label={`${full ? "关闭" : "打开"} ${f.label} 全部 ${f.rows.length} 个模型`}
-                    className={`toggle ${full ? "on" : count ? "mixed" : ""}`}
-                    title={full ? "整组关闭" : "整组打开"}
-                    onClick={() => void save(switchModels(all, on, f.rows.flatMap((r) => r.models), !full))}
-                  >
-                    <span />
-                  </button>
-                </div>
-                {!folded && <div className="model-grid">{visible.map(row)}</div>}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="setting-card model-grid">{shown.map(row)}</div>
-      )}
-    </section>
-  );
-}
-
-function ModelRow({ label, model, checked, last, isDefault, onToggle }: { label: string; model: string; checked: boolean; last: boolean; isDefault: boolean; onToggle: () => void }) {
-  return (
-    <div className="setting-line">
-      <div className="model-name">
-        <div className="setting-label">
-          {label}
-          {isDefault && <span className="chip small">默认</span>}
-        </div>
-        <div className="setting-hint mono">{model}</div>
-      </div>
-      <button
-        role="switch"
-        aria-checked={checked}
-        aria-label={`${checked ? "关闭" : "打开"} ${model}`}
-        className={`toggle ${checked ? "on" : ""}`}
-        disabled={last}
-        title={last ? "至少留一个" : undefined}
-        onClick={onToggle}
-      >
-        <span />
-      </button>
     </div>
   );
 }

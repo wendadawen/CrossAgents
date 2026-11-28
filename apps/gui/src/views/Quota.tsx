@@ -10,17 +10,13 @@ import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
 import type { TokenTotals } from "@bindings/TokenTotals";
 import { api, errorText } from "../api";
-import { navigate } from "../router";
 import { DayColumns, RankBars, compact, dailySeries } from "../charts";
 import { ErrorBox, Field, Icon, VendorMark, ago, vendorName } from "../components";
 import { QUOTA_KEY, prefetchHubResource, refreshHubResource, useSharedHubResource, type HubEvent } from "../hub";
-import { formatExitBadge, shortProxyAddress } from "../lib/network";
-import { creditText, egressOf, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
+import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prettyModel } from "../lib/models";
 import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
-import { EgressPicker } from "../egressPicks";
 import {
-  autoDiscoverHint,
   copyLoginOptionLabel,
   formatAccountLabel,
   hubSubject,
@@ -108,7 +104,6 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 export function QuotaSection() {
   const quota = useQuota();
   const perspective = useHubPerspective();
-  const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string>();
   const [meterMode, setMeterMode] = useState<MeterMode>("remain");
   const [statusFilter, setStatusFilter] = useState<AccountHealth | "all">("all");
@@ -127,29 +122,16 @@ export function QuotaSection() {
         <h2>订阅与额度</h2>
         {accounts.length > 0 && <span className="muted small">{accounts.length} 个账号</span>}
         <div className="spacer" />
-        {accounts.length > 0 ? (
+        {accounts.length > 0 && (
           <div className="segmented small" role="group" aria-label="额度显示方式">
             <button className={meterMode === "remain" ? "active" : ""} aria-pressed={meterMode === "remain"} onClick={() => setMeterMode("remain")}>剩余</button>
             <button className={meterMode === "used" ? "active" : ""} aria-pressed={meterMode === "used"} onClick={() => setMeterMode("used")}>已用</button>
           </div>
-        ) : (
-          !adding && (
-            <button className="primary quota-add-btn" onClick={() => setAdding(true)}>
-              添加账号
-            </button>
-          )
         )}
       </div>
       <ErrorBox error={quota.error} />
-      {adding && (
-        <AddAccount
-          providers={quota.data?.providers ?? []}
-          perspective={perspective}
-          onDone={() => (setAdding(false), quota.reload())}
-        />
-      )}
-      {quota.data && !accounts.length && !adding && (
-        <p className="muted">{autoDiscoverHint(perspective)}</p>
+      {quota.data && !accounts.length && (
+        <p className="muted">暂无已登录账号，可在「设置 → AI 服务」中添加。</p>
       )}
       {accounts.length > 0 && (
         <>
@@ -166,12 +148,6 @@ export function QuotaSection() {
                 <option key={key} value={key}>{HEALTH_LABEL[key]}（{counts[key]}）</option>
               ))}
             </select>
-            <div className="spacer" />
-            {!adding && (
-              <button className="primary quota-add-btn" onClick={() => setAdding(true)}>
-                添加账号
-              </button>
-            )}
           </div>
 
           {visible.length > 0 ? (
@@ -183,6 +159,7 @@ export function QuotaSection() {
                   perspective={perspective}
                   color={seriesColor(accounts.indexOf(a))}
                   meterMode={meterMode}
+                  mode="readonly"
                   open={open === a.account.id}
                   onToggle={() => setOpen(open === a.account.id ? undefined : a.account.id)}
                   onChange={quota.reload}
@@ -192,6 +169,67 @@ export function QuotaSection() {
           ) : <p className="muted quota-no-match">没有匹配的账号。</p>}
           <AllUsage accounts={accounts} perspective={perspective} />
         </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Per-vendor account management (add, login, quota overview, remove), hosted inside 设置 → AI 服务.
+ */
+export function VendorAccountsSection({ provider }: { provider: string }) {
+  const quota = useQuota();
+  const perspective = useHubPerspective();
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<string>();
+  useEffect(() => {
+    setAdding(false);
+    setOpen(undefined);
+  }, [provider]);
+
+  const allAccounts = quota.data?.accounts ?? [];
+  const accounts = allAccounts.filter((a) => a.account.provider === provider);
+
+  return (
+    <section className="settings-section">
+      <div className="settings-head">
+        <h2>账号</h2>
+        {accounts.length > 0 && <span className="chip">{accounts.length}</span>}
+        <div className="spacer" />
+        {!adding && (
+          <button type="button" className="primary small" onClick={() => setAdding(true)}>
+            添加账号
+          </button>
+        )}
+      </div>
+      <ErrorBox error={quota.error} />
+      {adding && (
+        <AddAccount
+          fixedProvider={provider}
+          providers={quota.data?.providers ?? [provider]}
+          perspective={perspective}
+          onDone={() => (setAdding(false), quota.reload())}
+        />
+      )}
+      {accounts.length > 0 && (
+        <div className="accounts accounts-deck">
+          {accounts.map((a) => (
+            <AccountRow
+              key={a.account.id}
+              quota={a}
+              perspective={perspective}
+              color={seriesColor(Math.max(0, allAccounts.indexOf(a)))}
+              meterMode="remain"
+              mode="manage"
+              open={open === a.account.id}
+              onToggle={() => setOpen(open === a.account.id ? undefined : a.account.id)}
+              onChange={quota.reload}
+            />
+          ))}
+        </div>
+      )}
+      {quota.data && !accounts.length && !adding && (
+        <p className="setting-hint">暂无 {vendorName(provider)} 账号，点击右上角「添加账号」开始登录。</p>
       )}
     </section>
   );
@@ -242,6 +280,7 @@ function AccountRow({
   perspective,
   color,
   meterMode,
+  mode,
   open,
   onToggle,
   onChange,
@@ -250,6 +289,7 @@ function AccountRow({
   perspective: HubPerspective;
   color: string;
   meterMode: MeterMode;
+  mode: "readonly" | "manage";
   open: boolean;
   onToggle: () => void;
   onChange: () => void;
@@ -257,7 +297,6 @@ function AccountRow({
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
   const [login, setLogin] = useState<LoginStarted>();
   const [error, setError] = useState<string>();
-  const [probingExit, setProbingExit] = useState(false);
   const remove = useArmed();
   const name = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
@@ -270,17 +309,6 @@ function AccountRow({
   const hasWindows = windows.length > 0 || extraGroups.length > 0;
   const cursor = usesVariantReasoning(account.provider);
   const models = cursor ? byBase(quota.models) : quota.models;
-  const egress = egressOf(quota.egress);
-  const summaryExit = formatExitBadge(
-    quota.egress?.ip
-      ? {
-          ip: quota.egress.ip,
-          country: quota.egress.country ?? undefined,
-          asn: quota.egress.asn ?? undefined,
-          via_proxy: quota.egress.via_proxy === true,
-        }
-      : null,
-  );
   const health = accountHealth(quota);
   const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认" : !status.logged_in ? "未登录"
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
@@ -301,18 +329,28 @@ function AccountRow({
     }
   }
 
-  async function probeExitIp() {
-    setProbingExit(true);
-    setError(undefined);
-    try {
-      await api.probeNetwork({ account_id: account.id });
-      onChange();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setProbingExit(false);
-    }
-  }
+  const riskAlert = atRisk && (
+    <div className="account-alert danger">
+      <span className="account-alert-title">
+        <span aria-hidden="true">✕</span> 风控暂停
+      </span>
+      <span className="account-alert-text">{atRisk}</span>
+      <span className="account-alert-hint">
+        为避免触发风控不会自动重试，请先在厂商端完成验证。
+        {quota.agents.length > 0 && ` 已暂停 ${quota.agents.length} 个关联会话。`}
+      </span>
+    </div>
+  );
+
+  const blockedAlert = blocked && (
+    <div className="account-alert warn">
+      <span className="account-alert-title">
+        <span aria-hidden="true">!</span> 出口变了 · 等你确认
+      </span>
+      <span className="account-alert-text">{blocked}</span>
+      <span className="account-alert-hint">确认前不会用这个出口启动会话。在通知里选「允许」，再重新启动就能解开。</span>
+    </div>
+  );
 
   return (
     <article className={`account-row ${open ? "open" : ""} ${atRisk ? "is-risk" : blocked ? "is-blocked" : ""}`}>
@@ -327,7 +365,6 @@ function AccountRow({
               {vendorName(account.provider)}
               {account.codebuddy_site && ` · ${account.codebuddy_site === "china" ? "国内站" : "国际站"}`}
               {plan && ` · ${plan}`}
-              {account.proxy && ` · ${shortProxyAddress(account.proxy)}`}
             </p>
           </div>
           {stateLabel && <span className={`health ${blocked && !atRisk ? "warn" : health}`}>{stateLabel}</span>}
@@ -353,33 +390,66 @@ function AccountRow({
           </div>
         )}
 
-        <div className="account-exit-pill">
-          <span
-            className={`network-exit-pill ${summaryExit.tone}`}
-            title={[
-              "最近实测公网出口 IP",
-              summaryExit.routeLabel ? `${summaryExit.routeLabel} · ${summaryExit.text}` : summaryExit.text,
-              account.proxy ? `代理：${shortProxyAddress(account.proxy)}` : "代理：跟随默认",
-            ].join(" · ")}
-          >
-            {summaryExit.routeLabel ? `${summaryExit.routeLabel} · ` : ""}
-            {summaryExit.text}
-          </span>
-          <button
-            type="button"
-            className="ghost small account-exit-btn"
-            disabled={probingExit}
-            onClick={(e) => {
-              e.stopPropagation();
-              void probeExitIp();
-            }}
-          >
-            {probingExit ? "实测中…" : "测 IP"}
-          </button>
-        </div>
+        {mode === "manage" && (
+          <>
+            {riskAlert}
+            {blockedAlert}
+            {login && (
+              <div className="notice">
+                {login.manual ? (
+                  <>
+                    这个账号要在终端里登录：
+                    {login.manual.map((step, i) => (
+                      <span key={step}>
+                        {i === 0 ? "运行 " : "，再输入 "}
+                        <code>{step}</code>
+                      </span>
+                    ))}
+                    。登录好后这里会在一分钟内变成已登录。
+                  </>
+                ) : login.url ? (
+                  <>
+                    在浏览器里完成登录：
+                    <a href={login.url} target="_blank" rel="noreferrer">
+                      打开登录页
+                    </a>
+                    ，登录好后这里会自动变成已登录。
+                  </>
+                ) : (
+                  <span title={login.command}>
+                    已在你的浏览器里打开授权页，完成授权后这里会自动变成已登录。
+                  </span>
+                )}
+              </div>
+            )}
+            <ErrorBox error={error} />
+          </>
+        )}
 
         <footer className="account-summary-footer">
-          <span className="muted small">{quota.agents.length} 个智能体</span>
+          {mode === "manage" ? (
+            <div className="account-manage-actions">
+              <button
+                type="button"
+                className="ghost small"
+                onClick={startLogin}
+                disabled={!!atRisk}
+                title={atRisk ? "账号因风控暂停，请先完成厂商验证，再手动解除暂停" : undefined}
+              >
+                {status.logged_in ? "重新登录" : "登录"}
+              </button>
+              <button
+                type="button"
+                className={`ghost small danger ${remove.armed ? "armed" : ""}`}
+                onClick={() => remove.click(() => api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))))}
+                title="从 CrossAgents 移除账号，保留账号目录里的文件"
+              >
+                {remove.armed ? "再点一次移除" : "移除"}
+              </button>
+            </div>
+          ) : (
+            <span className="muted small">{quota.agents.length} 个会话</span>
+          )}
           <button
             className="ghost small account-who"
             type="button"
@@ -387,7 +457,7 @@ function AccountRow({
             aria-controls={open ? detailId : undefined}
             onClick={onToggle}
           >
-            {open ? "收起详情" : "账号详情"}
+            {open ? "收起详情" : mode === "manage" ? "详情" : "用量详情"}
             <span className={`disclose ${open ? "open" : ""}`}><Icon name="chevron" size={13} /></span>
           </button>
         </footer>
@@ -395,125 +465,12 @@ function AccountRow({
 
       {open && (
         <div className="account-detail" id={detailId}>
-          <div className="account-detail-heading">
-            <h4>账号管理</h4>
-            <button
-              className="ghost small"
-              onClick={startLogin}
-              disabled={!!atRisk}
-              title={atRisk ? "账号因风控暂停，请先完成厂商验证，再手动解除暂停" : undefined}
-            >
-              {status.logged_in ? "重新登录" : "登录"}
-            </button>
-            <button
-              className={`ghost small danger ${remove.armed ? "armed" : ""}`}
-              onClick={() => remove.click(() => api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))))}
-              title="从 CrossAgents 移除账号，保留账号目录里的文件"
-            >
-              {remove.armed ? "再点一次移除" : "移除"}
-            </button>
-          </div>
-          {atRisk && (
-            <div className="account-alert danger">
-              <span className="account-alert-title">
-                <span aria-hidden="true">✕</span> 风控暂停
-              </span>
-              <span className="account-alert-text">{atRisk}</span>
-              <span className="account-alert-hint">
-                为避免触发风控不会自动重试，请先在厂商端完成验证。
-                {quota.agents.length > 0 && ` 已暂停 ${quota.agents.length} 个关联智能体。`}
-              </span>
-            </div>
-          )}
-          {blocked && (
-            <div className="account-alert warn">
-              <span className="account-alert-title">
-                <span aria-hidden="true">!</span> 出口变了 · 等你确认
-              </span>
-              <span className="account-alert-text">{blocked}</span>
-              <span className="account-alert-hint">确认前不会用这个出口启动会话。在通知里选「允许」，再重新启动就能解开。</span>
-            </div>
-          )}
-
-          {login && (
-            <div className="notice">
-              {login.manual ? (
-                <>
-                  这个账号要在终端里登录：
-                  {login.manual.map((step, i) => (
-                    <span key={step}>
-                      {i === 0 ? "运行 " : "，再输入 "}
-                      <code>{step}</code>
-                    </span>
-                  ))}
-                  。登录好后这里会在一分钟内变成已登录。
-                </>
-              ) : login.url ? (
-                <>
-                  在浏览器里完成登录：
-                  <a href={login.url} target="_blank" rel="noreferrer">
-                    打开登录页
-                  </a>
-                  ，登录好后这里会自动变成已登录。
-                </>
-              ) : (
-                <span title={login.command}>
-                  已在你的浏览器里打开授权页，完成授权后这里会自动变成已登录。
-                </span>
-              )}
-            </div>
-          )}
-          <ErrorBox error={error} />
+          {mode === "readonly" && riskAlert}
+          {mode === "readonly" && blockedAlert}
           {status.email && <p className="account-detail-note">{status.email}</p>}
-          <div className={`account-egress ${egress.route}`}>
-            <span className="account-egress-label" title="该账号最近一次实测的真实公网出口 IP">出口</span>
-            {egress.known ? (
-              <>
-                <code className="egress-value" title="出口 IP">{egress.ip}</code>
-                <span className="egress-value" title="国家">{egress.country}</span>
-                <span className="egress-value muted egress-asn" title="ASN">{egress.asn}</span>
-                <span className={`egress-route ${egress.route}`}>
-                  {egress.routeLabel}
-                </span>
-                <span className="muted egress-time" title={egress.changed ? `上次变化 ${egress.changed}` : "上次变化时间未知"}>
-                  {egress.changed ?? "时间未知"}
-                </span>
-              </>
-            ) : (
-              <span className="muted">尚未实测，可点击右侧「测 IP」立即验证</span>
-            )}
-            <button
-              type="button"
-              className="ghost small"
-              disabled={probingExit}
-              onClick={() => void probeExitIp()}
-            >
-              {probingExit ? "实测中…" : "测 IP"}
-            </button>
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => navigate("settings", "network")}
-            >
-              网络设置
-            </button>
-            <EgressPicker
-              value={account.proxy ?? null}
-              defaultLabel="跟随默认代理"
-              onChange={(next) => {
-                setError(undefined);
-                setProbingExit(true);
-                api
-                  .setAccountEgress(account.id, { proxy: next })
-                  .then(() => api.probeNetwork({ account_id: account.id }))
-                  .then(() => onChange(), (err) => setError(errorText(err)))
-                  .finally(() => setProbingExit(false));
-              }}
-            />
-          </div>
           {quota.agents.length > 0 && (
             <div className="account-members">
-              <h4>绑定的智能体</h4>
+              <h4>关联会话</h4>
               <div className="models">
                 {quota.agents.map((agent) => <span key={agent} className="chip">@{agent}</span>)}
               </div>
@@ -731,10 +688,12 @@ function TokenUsage({ id }: { id: string }) {
 }
 
 function AddAccount({
+  fixedProvider,
   providers,
   perspective,
   onDone,
 }: {
+  fixedProvider?: string;
   providers: string[];
   perspective: HubPerspective;
   onDone: () => void;
@@ -749,7 +708,7 @@ function AddAccount({
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const chosen = provider || providers[0] || "";
+  const chosen = fixedProvider || provider || providers[0] || "";
   const sharedLogin = chosen === "antigravity";
   const source = sharedLogin ? "local" : selectedSource;
   const candidate = candidates?.find((c) => c.provider === chosen);
@@ -811,19 +770,21 @@ function AddAccount({
         </div>
       )}
       <div className="row" style={{ alignItems: "flex-start" }}>
-        <Field label="服务">
-          <select
-            value={chosen}
-            onChange={(e) => {
-              setProvider(e.target.value);
-              setConfirmed(false);
-            }}
-          >
-            {providers.map((p) => (
-              <option key={p}>{p}</option>
-            ))}
-          </select>
-        </Field>
+        {!fixedProvider && (
+          <Field label="服务">
+            <select
+              value={chosen}
+              onChange={(e) => {
+                setProvider(e.target.value);
+                setConfirmed(false);
+              }}
+            >
+              {providers.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="账号 id（小写）">
           <input value={id} onChange={(e) => setId(e.target.value)} required placeholder={`${chosen}-${source === "copy" ? "import" : "work"}`} />
         </Field>

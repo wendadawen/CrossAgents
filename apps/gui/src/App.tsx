@@ -325,8 +325,8 @@ export function App() {
       if (a) tools = { run: b, onClose: closeTools };
       break;
     case "agents":
-      // The old 队友 page lives on as 设置 → 智能体.
-      main = <SettingsView page="agents" />;
+      // Legacy #/agents links now route to 设置 → AI 服务.
+      main = <SettingsView page="services" />;
       break;
     case "usage":
       main = <UsageView />;

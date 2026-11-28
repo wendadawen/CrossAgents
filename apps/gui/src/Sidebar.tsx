@@ -1786,7 +1786,7 @@ function QuotaPill() {
             <span className="quota-peek-summary">
               {okCount}/{accounts.length} 可用
             </span>
-            <a className="quota-peek-manage" href="#/usage">
+            <a className="quota-peek-manage" href="#/settings/services">
               管理
             </a>
           </span>

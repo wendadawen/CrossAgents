@@ -20,6 +20,7 @@ import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useArmed } from "../parts";
 import { when } from "../lib/time";
 import { PairingQr } from "../PairingQr";
+import { ExternalMcpSection } from "./Agents";
 
 type Bridge = NonNullable<CrossAgentsBridge["connection"]>;
 
@@ -42,11 +43,14 @@ export function ConnectionPage() {
   // A plain browser tab has no main process: no token storage, so no remote hub.
   if (!bridge) {
     return (
-      <section className="settings-section">
-        <p className="settings-lead">
-          浏览器仅支持连接当前中心；配对远程中心请使用桌面端或手机 App。
-        </p>
-      </section>
+      <>
+        <section className="settings-section">
+          <p className="settings-lead">
+            浏览器仅支持连接当前中心；配对远程中心请使用桌面端或手机 App。
+          </p>
+        </section>
+        <ExternalMcpSection />
+      </>
     );
   }
   if (!state) return <p className="settings-lead">正在读取连接状态…</p>;
@@ -215,6 +219,8 @@ function ConnectionForm({ bridge, state }: { bridge: Bridge; state: ConnectionSt
       )}
 
       {remoteClient && <RemoteClientExtras client={remoteClient} />}
+
+      <ExternalMcpSection />
     </>
   );
 }
