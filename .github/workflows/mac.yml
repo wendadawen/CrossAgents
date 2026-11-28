@@ -158,7 +158,7 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
@@ -248,7 +248,7 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
           gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
@@ -318,7 +318,7 @@ jobs:
           SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
           gh release upload "$TAG" dist-linux/upload/* --repo "$RELEASES_REPO" --clobber
 
@@ -359,6 +359,7 @@ jobs:
             "https://github.com/${RELEASES_REPO}/releases/download/${TAG}/" \
             "${args[@]}" > latest.json
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+            gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
           gh release upload "$TAG" latest.json --repo "$RELEASES_REPO" --clobber
+          gh release edit "$TAG" --repo "$RELEASES_REPO" --latest

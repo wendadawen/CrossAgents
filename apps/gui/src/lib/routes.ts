@@ -78,3 +78,26 @@ export function backTargetForTab(tab: RootTab): string[] {
       return [];
   }
 }
+
+export type RouteDirection = "push" | "pop" | "tab" | "none";
+
+/**
+ * Classifies a hash route change so mobile views can animate with iOS push/pop/tab motion.
+ */
+export function routeTransitionDirection(
+  prev: readonly string[],
+  next: readonly string[],
+): RouteDirection {
+  if (prev.length === next.length && prev.every((seg, i) => seg === next[i])) {
+    return "none";
+  }
+  const prevDetail = isDetailRoute(prev);
+  const nextDetail = isDetailRoute(next);
+  if (!prevDetail && nextDetail) return "push";
+  if (prevDetail && !nextDetail) return "pop";
+  if (prevDetail && nextDetail && activeRootTab(prev) === activeRootTab(next)) {
+    if (next.length > prev.length) return "push";
+    if (next.length < prev.length) return "pop";
+  }
+  return "tab";
+}

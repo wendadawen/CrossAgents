@@ -199,7 +199,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes || true
+            gh release create "$TAG" --repo "${{ github.repository }}" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
           gh release upload "$TAG" "$APK_PATH" --repo "${{ github.repository }}" --clobber
           gh release upload "$TAG" "$MANIFEST_PATH" --repo "${{ github.repository }}" --clobber

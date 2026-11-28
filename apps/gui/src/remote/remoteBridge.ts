@@ -257,12 +257,43 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     }, waitMs);
   }
 
+  function syncHubDisplayName(nextName: string | undefined) {
+    const trimmed = nextName?.trim();
+    if (!trimmed || !pairing || pairing.host === trimmed) return;
+    const updated: PairingRecord = { ...pairing, host: trimmed };
+    pairing = updated;
+    savePairing(updated);
+    if (platform === "android") {
+      syncAndroidKeepAlive({
+        paired: true,
+        phase,
+        host: updated.host,
+        allowColdStart: false,
+      });
+    }
+    notifySnapshots();
+    notifyConnectionState();
+  }
+
+  async function refreshHubDisplayName(t: HubTransport, epoch: number) {
+    try {
+      const res = await t.request("GET", "/v1/info");
+      if (epoch !== connectEpoch || transport !== t || res.status < 200 || res.status >= 300) {
+        return;
+      }
+      const parsed = JSON.parse(res.body) as { machine?: { hostname?: string } };
+      syncHubDisplayName(parsed?.machine?.hostname);
+    } catch {
+      // keep existing saved host name if transient probe fails
+    }
+  }
+
   function handleIncomingEvent(rawJson: string) {
     try {
       const parsed = JSON.parse(rawJson) as {
         seq?: number;
         type?: string;
-        data?: { device?: { id?: string } };
+        data?: { id?: string; device?: { id?: string } };
       };
       if (typeof parsed.seq === "number" && parsed.seq > (lastSeq ?? 0)) {
         lastSeq = parsed.seq;
@@ -270,6 +301,9 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       if (parsed.type === "device.revoked" && parsed.data?.device?.id === pairing?.deviceId) {
         markRevoked("该设备授权已在中心被吊销，请重新扫码配对");
         return;
+      }
+      if (parsed.type === "node.changed" && parsed.data?.id === "local" && transport && !transport.isClosed()) {
+        void refreshHubDisplayName(transport, connectEpoch);
       }
     } catch {
       // pass raw JSON along even if shape inspection fails
@@ -334,6 +368,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
       backoffIdx = 0;
       setState("connected", "", true);
+      void refreshHubDisplayName(t, epoch);
       await attachEventStream(t, epoch, 0);
     } catch (err) {
       if (epoch !== connectEpoch) return;
@@ -611,7 +646,17 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         }
       }
       try {
-        return await cur.request(method as "GET" | "POST" | "DELETE", path, parsed);
+        const res = await cur.request(method as "GET" | "POST" | "DELETE", path, parsed);
+        const cleanPath = path.split("?")[0];
+        if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
+          try {
+            const info = JSON.parse(res.body) as { machine?: { hostname?: string } };
+            syncHubDisplayName(info?.machine?.hostname);
+          } catch {
+            // ignore non-JSON payload
+          }
+        }
+        return res;
       } catch (err) {
         const te = err instanceof TransportError ? err : new TransportError("transport", String(err));
         if (te.code === "unauthorized") {

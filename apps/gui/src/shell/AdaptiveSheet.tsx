@@ -1,6 +1,8 @@
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+
+const SHEET_EXIT_MS = 190;
 
 /**
  * Unified modal / bottom-sheet container:
@@ -23,6 +25,31 @@ export function AdaptiveSheet({
   children: ReactNode;
 }) {
   const headingId = useId();
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    const reduced =
+      typeof matchMedia !== "undefined" &&
+      matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setRendered(false);
+      setClosing(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, SHEET_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -33,11 +60,11 @@ export function AdaptiveSheet({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return createPortal(
     <div
-      className="ca-sheet-backdrop"
+      className={`ca-sheet-backdrop ${closing ? "closing" : ""}`.trim()}
       role="dialog"
       aria-modal="true"
       aria-labelledby={headingId}
@@ -45,7 +72,8 @@ export function AdaptiveSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`ca-sheet ${className}`.trim()}>
+      <div className={`ca-sheet ${closing ? "closing" : ""} ${className}`.trim()}>
+        <div className="ca-sheet-grabber" aria-hidden="true" />
         <div className="ca-sheet-head">
           <div id={headingId} className="ca-sheet-title">
             {title}

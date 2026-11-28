@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
+} from "react";
 import { ChevronLeft, Cpu, FolderKanban, Inbox, MessageSquare, Settings as SettingsIcon } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useHubData, useVersionMismatch, type VersionMismatch } from "./hub";
@@ -17,7 +25,7 @@ import { todoItems } from "./lib/todos";
 import { useIsNarrow } from "./lib/layout";
 import { activeRootTab, backTargetForTab, isDetailRoute } from "./lib/routes";
 import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
-import { navigate, useRoute } from "./router";
+import { backToRoot, navigate, useRouteTransition } from "./router";
 import { ConversationListPane } from "./shell/ConversationListPane";
 import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
@@ -170,7 +178,7 @@ function UnavailablePage({ label, support }: { label: string; support: FeatureSu
 
 export function App() {
   useSystemNotices();
-  const route = useRoute();
+  const { route, direction, key: transitionKey } = useRouteTransition();
   const [section, a, b, c] = route;
   const { state, focus, peek } = useLayout();
 
@@ -395,6 +403,132 @@ export function App() {
           ? "danger"
           : "";
 
+  const swipeElRef = useRef<HTMLDivElement | null>(null);
+  const swipeStateRef = useRef<{
+    tracking: boolean;
+    active: boolean;
+    startX: number;
+    startY: number;
+    dx: number;
+    timer: number | null;
+  }>({
+    tracking: false,
+    active: false,
+    startX: 0,
+    startY: 0,
+    dx: 0,
+    timer: null,
+  });
+
+  useEffect(() => {
+    const s = swipeStateRef.current;
+    if (s.timer !== null) {
+      window.clearTimeout(s.timer);
+      s.timer = null;
+    }
+    s.tracking = false;
+    s.active = false;
+    s.dx = 0;
+    const el = swipeElRef.current;
+    if (el) {
+      el.style.transform = "";
+      el.style.transition = "";
+    }
+    return () => {
+      if (s.timer !== null) {
+        window.clearTimeout(s.timer);
+        s.timer = null;
+      }
+    };
+  }, [section, a]);
+
+  const popCurrentDetail = () => {
+    if (section === "settings" && a) navigate("settings");
+    else if (section === "extensions" && a) navigate("extensions");
+    else backToRoot(route);
+  };
+
+  const onDetailTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (!isNarrow || !detail || drawer || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    if (touch.clientX > 32) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".table-scroll, .ca-dir-crumbs, pre, input[type='range']")) return;
+    const s = swipeStateRef.current;
+    if (s.timer !== null) {
+      window.clearTimeout(s.timer);
+      s.timer = null;
+    }
+    s.tracking = true;
+    s.active = false;
+    s.startX = touch.clientX;
+    s.startY = touch.clientY;
+    s.dx = 0;
+  };
+
+  const onDetailTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    const s = swipeStateRef.current;
+    if (!s.tracking || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - s.startX;
+    const dy = touch.clientY - s.startY;
+    if (!s.active) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+        s.tracking = false;
+        return;
+      }
+      if (dx > 10 && dx > Math.abs(dy) * 1.4) {
+        s.active = true;
+      } else {
+        return;
+      }
+    }
+    const clamped = Math.max(0, dx);
+    s.dx = clamped;
+    const el = swipeElRef.current;
+    if (el) {
+      el.style.transition = "none";
+      el.style.transform = `translate3d(${clamped}px, 0, 0)`;
+    }
+  };
+
+  const onDetailTouchEnd = () => {
+    const s = swipeStateRef.current;
+    if (!s.tracking) return;
+    const wasActive = s.active;
+    const dx = s.dx;
+    s.tracking = false;
+    s.active = false;
+    s.dx = 0;
+    const el = swipeElRef.current;
+    if (!wasActive || !el) return;
+    const threshold = Math.min(88, window.innerWidth * 0.25);
+    if (dx >= threshold) {
+      el.style.transition = "transform 150ms cubic-bezier(0.32, 0.72, 0, 1)";
+      el.style.transform = "translate3d(100%, 0, 0)";
+      s.timer = window.setTimeout(() => {
+        s.timer = null;
+        if (swipeElRef.current) {
+          swipeElRef.current.style.transition = "";
+          swipeElRef.current.style.transform = "";
+        }
+        popCurrentDetail();
+      }, 135);
+    } else {
+      el.style.transition = "transform 220ms cubic-bezier(0.32, 0.72, 0, 1)";
+      el.style.transform = "translate3d(0, 0, 0)";
+      s.timer = window.setTimeout(() => {
+        s.timer = null;
+        if (swipeElRef.current) {
+          swipeElRef.current.style.transition = "";
+          swipeElRef.current.style.transform = "";
+        }
+      }, 220);
+    }
+  };
+
+  const animClass = transitionKey > 0 && direction !== "none" ? `ca-anim-${direction}` : "";
+
   const app = (
     <div
       className={`ca-shell ${detail ? "ca-is-detail" : ""}`}
@@ -448,13 +582,36 @@ export function App() {
         <div className={`ca-content ${drawer ? (floatTools ? "drawer-float" : "with-drawer") : ""}`}>
           {rootTab === "chats" ? (
             <div className={`ca-chats-split ${!isNarrow && !sidebar.docked ? "ca-chats-collapsed" : ""}`}>
-              <div className="ca-master">
+              <div
+                key={isNarrow && direction === "pop" ? `master-${transitionKey}` : "master"}
+                className={`ca-master ${isNarrow && direction === "pop" && transitionKey > 0 ? "ca-anim-pop" : ""}`.trim()}
+              >
                 <ConversationListPane />
               </div>
-              <div className="ca-detail">{mainCol}</div>
+              <div
+                ref={isNarrow && detail ? swipeElRef : undefined}
+                key={`chat-${section ?? ""}-${a ?? ""}`}
+                className={`ca-detail ${animClass}`.trim()}
+                onTouchStart={isNarrow && detail ? onDetailTouchStart : undefined}
+                onTouchMove={isNarrow && detail ? onDetailTouchMove : undefined}
+                onTouchEnd={isNarrow && detail ? onDetailTouchEnd : undefined}
+                onTouchCancel={isNarrow && detail ? onDetailTouchEnd : undefined}
+              >
+                {mainCol}
+              </div>
             </div>
           ) : (
-            mainCol
+            <div
+              ref={isNarrow && detail ? swipeElRef : undefined}
+              key={isNarrow ? `${section ?? ""}-${a ?? ""}` : section ?? ""}
+              className={`ca-route-pane ${animClass}`.trim()}
+              onTouchStart={isNarrow && detail ? onDetailTouchStart : undefined}
+              onTouchMove={isNarrow && detail ? onDetailTouchMove : undefined}
+              onTouchEnd={isNarrow && detail ? onDetailTouchEnd : undefined}
+              onTouchCancel={isNarrow && detail ? onDetailTouchEnd : undefined}
+            >
+              {mainCol}
+            </div>
           )}
           {drawer && tools && (
             <aside className="drawer">

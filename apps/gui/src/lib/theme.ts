@@ -13,10 +13,10 @@ export type FontStyle = "sans" | "soft" | "serif";
 export type ThemeChoice = { mode: Mode; paper: Paper; font: FontStyle };
 export type Applied = "light" | "light-paper" | "light-mist" | "dark";
 
-export const FONTS: { key: FontStyle; label: string }[] = [
-  { key: "sans", label: "默认无衬线" },
-  { key: "soft", label: "柔和 · 苹方/MiSans" },
-  { key: "serif", label: "衬线 · Claude" },
+export const FONTS: { key: FontStyle; label: string; hint: string }[] = [
+  { key: "sans", label: "标准", hint: "系统默认无衬线字体" },
+  { key: "soft", label: "柔和", hint: "苹方 / MiSans 柔和无衬线" },
+  { key: "serif", label: "衬线", hint: "Claude 风格阅读衬线体" },
 ];
 
 export const MODES: { key: Mode; label: string }[] = [

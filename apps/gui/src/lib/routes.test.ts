@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeRootTab, backTargetForTab, buildHash, isDetailRoute, parseHash } from "./routes.ts";
+import { activeRootTab, backTargetForTab, buildHash, isDetailRoute, parseHash, routeTransitionDirection } from "./routes.ts";
 
 test("parseHash and buildHash handle encoded segments cleanly", () => {
   assert.deepEqual(parseHash(""), []);
@@ -41,4 +41,19 @@ test("isDetailRoute accurately identifies root vs pushed detail screens", () => 
   assert.deepEqual(backTargetForTab("todos"), ["todos"]);
   assert.deepEqual(backTargetForTab("nodes"), ["nodes"]);
   assert.deepEqual(backTargetForTab("settings"), ["settings"]);
+});
+
+test("routeTransitionDirection classifies push, pop, tab, and no-op transitions", () => {
+  assert.equal(routeTransitionDirection(["s", "a1"], ["s", "a1"]), "none");
+  assert.equal(routeTransitionDirection([], ["s", "a1"]), "push");
+  assert.equal(routeTransitionDirection(["settings"], ["settings", "appearance"]), "push");
+  assert.equal(routeTransitionDirection(["s", "a1"], []), "pop");
+  assert.equal(routeTransitionDirection(["settings", "appearance"], ["settings"]), "pop");
+  assert.equal(routeTransitionDirection(["extensions"], ["extensions", "ext-1"]), "push");
+  assert.equal(routeTransitionDirection(["extensions", "ext-1"], ["extensions"]), "pop");
+  assert.equal(routeTransitionDirection(["runs", "r1"], ["runs", "r1", "tasks", "t1"]), "push");
+  assert.equal(routeTransitionDirection(["runs", "r1", "tasks", "t1"], ["runs", "r1"]), "pop");
+  assert.equal(routeTransitionDirection([], ["todos"]), "tab");
+  assert.equal(routeTransitionDirection(["todos"], ["nodes"]), "tab");
+  assert.equal(routeTransitionDirection(["nodes"], ["settings"]), "tab");
 });

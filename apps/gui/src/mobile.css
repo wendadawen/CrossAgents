@@ -280,6 +280,24 @@
     gap: 10px;
   }
 
+  .setting-line > .segmented {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .setting-line > .segmented > button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 6px 8px;
+    text-align: center;
+  }
+
+  .segmented button {
+    white-space: normal;
+    line-height: 1.3;
+  }
+
   .guide-goals {
     grid-template-columns: minmax(0, 1fr);
   }

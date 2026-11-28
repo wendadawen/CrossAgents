@@ -690,8 +690,8 @@ ul.plain { margin: 0; padding-left: 18px; }
 .table.clickable tbody tr:hover { background: var(--hover); }
 .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
-.segmented { display: inline-flex; background: var(--surface-sunk); border-radius: var(--radius); padding: 2px; }
-.segmented button { border: none; padding: 4px 12px; border-radius: 6px; color: var(--text-2); }
+.segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; background: var(--surface-sunk); border-radius: var(--radius); padding: 2px; }
+.segmented button { border: none; padding: 4px 12px; border-radius: 6px; color: var(--text-2); transition: background 0.16s ease, color 0.16s ease, transform 0.12s cubic-bezier(0.32, 0.72, 0, 1); }
 .segmented button.active { background: var(--surface); color: var(--text); }
 
 /* Workspace overview. */
@@ -1442,7 +1442,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .settings-search { display: flex; align-items: center; gap: 8px; max-width: 320px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); }
 .settings-search input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; padding: 0; color: var(--text); }
 .setting-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.setting-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--border); }
+.setting-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--border); min-width: 0; max-width: 100%; }
+.setting-line > * { min-width: 0; max-width: 100%; }
 .setting-card > .setting-line:first-child { border-top: 0; }
 .chat-profile-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .chat-profile-actions { flex-wrap: wrap; }

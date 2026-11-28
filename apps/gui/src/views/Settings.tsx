@@ -162,11 +162,18 @@ function AppearancePage() {
         <div className="setting-line">
           <SettingLabel
             label="字体风格"
-            hint="柔和：无衬线字体；衬线：阅读体；代码始终等宽。"
+            hint="标准：系统默认无衬线；柔和：苹方 / MiSans；衬线：阅读体；代码始终等宽。"
           />
           <div className="segmented" role="radiogroup" aria-label="对话字体">
             {FONTS.map((f) => (
-              <button key={f.key} role="radio" aria-checked={theme.font === f.key} className={theme.font === f.key ? "active" : ""} onClick={() => setTheme({ font: f.key })}>
+              <button
+                key={f.key}
+                role="radio"
+                aria-checked={theme.font === f.key}
+                className={theme.font === f.key ? "active" : ""}
+                title={f.hint}
+                onClick={() => setTheme({ font: f.key })}
+              >
                 {f.label}
               </button>
             ))}
