@@ -6,6 +6,18 @@ import type { ExitProbeInfo } from "./ExitProbeInfo";
  */
 export type AccountNetworkEntry = { account_id: string, provider: string, label: string, 
 /**
+ * Masked login email from cached account status, if available.
+ */
+email?: string, 
+/**
+ * Subscription plan name from cached account status, if available.
+ */
+plan?: string, 
+/**
+ * Cached login state, if status has been read.
+ */
+logged_in?: boolean, 
+/**
  * Explicit account proxy override (`None` = follow default, `"direct"`, or proxy URL).
  */
 proxy?: string, 

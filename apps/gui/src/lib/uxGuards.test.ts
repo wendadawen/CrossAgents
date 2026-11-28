@@ -197,3 +197,28 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   assert.equal(networkTsx.includes("全部测 IP"), true);
   assert.equal(networkTsx.includes("测 IP"), true);
 });
+
+test("CLI self-check copy wraps cleanly and Network view follows native Settings cards with account identity", () => {
+  const agentsTsx = readGui("views/Agents.tsx");
+  const networkTsx = readGui("views/Network.tsx");
+  const stylesCss = readGui("styles.css");
+  const entryTs = readFileSync(join(repoRoot, "bindings/AccountNetworkEntry.ts"), "utf8");
+
+  const modelNameIdx = agentsTsx.indexOf('<div className="model-name">');
+  const cliActionsIdx = agentsTsx.indexOf('<div className="cli-actions">', modelNameIdx);
+  const selfCheckIdx = agentsTsx.indexOf("<SelfCheckStatus", modelNameIdx);
+  assert.ok(modelNameIdx !== -1 && cliActionsIdx !== -1 && selfCheckIdx > cliActionsIdx);
+  assert.equal(/\.cli-done\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
+  assert.equal(/\.cli-check-result\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
+
+  assert.equal(networkTsx.includes("network-switch"), false);
+  assert.equal(networkTsx.includes("network-guard-item"), false);
+  assert.equal(networkTsx.includes("toggle ${enabled"), true);
+  assert.equal(networkTsx.includes("acc.email"), true);
+  assert.equal(networkTsx.includes("acc.plan"), true);
+  assert.equal(networkTsx.includes("acc.logged_in"), true);
+
+  assert.equal(entryTs.includes("email?: string"), true);
+  assert.equal(entryTs.includes("plan?: string"), true);
+  assert.equal(entryTs.includes("logged_in?: boolean"), true);
+});

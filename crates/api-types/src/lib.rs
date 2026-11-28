@@ -2976,6 +2976,18 @@ pub struct AccountNetworkEntry {
     pub account_id: String,
     pub provider: String,
     pub label: String,
+    /// Masked login email from cached account status, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub email: Option<String>,
+    /// Subscription plan name from cached account status, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan: Option<String>,
+    /// Cached login state, if status has been read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logged_in: Option<bool>,
     /// Explicit account proxy override (`None` = follow default, `"direct"`, or proxy URL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

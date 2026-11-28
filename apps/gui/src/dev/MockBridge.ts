@@ -1947,12 +1947,15 @@ export class MockBridge implements CrossAgentsBridge {
       },
       cn_guard_providers: cnGuard,
       candidates,
-      accounts: s.quota.accounts.map(({ account, egress }) => {
+      accounts: s.quota.accounts.map(({ account, status, egress }) => {
         const eff = account.proxy ?? net.default_proxy;
         return {
           account_id: account.id,
           provider: account.provider,
           label: account.label,
+          email: status.email ?? undefined,
+          plan: status.plan ?? undefined,
+          logged_in: status.logged_in,
           proxy: account.proxy,
           effective_proxy: eff,
           cn_guard: cnGuard.includes(account.provider),

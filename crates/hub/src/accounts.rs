@@ -435,6 +435,14 @@ impl Accounts {
         self.network.effective_proxy_choice(account.proxy.as_deref())
     }
 
+    pub fn cached_status(&self, id: &str) -> Option<AccountStatus> {
+        self.statuses
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|(_, status)| status.clone())
+    }
+
     fn with_effective_proxy(&self, account: &Account) -> Account {
         let mut out = account.clone();
         out.proxy = self.effective_proxy_for(account);

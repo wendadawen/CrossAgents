@@ -306,7 +306,6 @@ export function VendorCliSection({ pluginName }: { pluginName: string }) {
                     </div>
                   )}
                   {!cli.below_minimum && <VersionStanding cli={cli} />}
-                  <SelfCheckStatus cli={cli} />
                 </div>
                 <div className="cli-actions">
                   {job ? (
@@ -390,6 +389,7 @@ export function VendorCliSection({ pluginName }: { pluginName: string }) {
                     </>
                   )}
                 </div>
+                <SelfCheckStatus cli={cli} />
                 {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
                 {checkError?.plugin === p.name && <div className="cli-done bad">{checkError.text}</div>}
                 {job?.done?.ok && (
@@ -485,7 +485,7 @@ function VersionStanding({ cli }: { cli: CliInfo }) {
 
 function SelfCheckStatus({ cli }: { cli: CliInfo }) {
   if (cli.self_checking) {
-    return <div className="cli-check-result setting-hint">正在发起真实对话自检（验证登录、网络与接口），请稍候…</div>;
+    return <div className="cli-check-result setting-hint">正在自检（验证登录、网络与接口）…</div>;
   }
   const status = cli.self_check_status;
   if (!status) return null;
@@ -509,7 +509,7 @@ function SelfCheckStatus({ cli }: { cli: CliInfo }) {
       title={cli.self_check_at ? `最近自检：${new Date(cli.self_check_at).toLocaleString()}` : undefined}
     >
       <span className={`chip small ${badge.cls}`}>{badge.label}</span>
-      {detail && <span>{detail}</span>}
+      {detail && <span className="cli-check-text">{detail}</span>}
     </div>
   );
 }

@@ -4295,6 +4295,7 @@ async fn build_network_overview(
         }
         let effective_proxy = state.accounts.effective_proxy_for(&account);
         let cn_guard = state.network.cn_guard_enabled(&account.provider);
+        let cached_status = state.accounts.cached_status(&account.id);
         let exit = resolve_exit_info(
             state,
             effective_proxy.as_deref(),
@@ -4306,6 +4307,9 @@ async fn build_network_overview(
             account_id: account.id,
             provider: account.provider,
             label: account.label,
+            email: cached_status.as_ref().and_then(|s| s.email.clone()),
+            plan: cached_status.as_ref().and_then(|s| s.plan.clone()),
+            logged_in: cached_status.as_ref().map(|s| s.logged_in),
             proxy: account.proxy,
             effective_proxy,
             cn_guard,
