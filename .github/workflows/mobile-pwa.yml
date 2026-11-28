@@ -25,23 +25,64 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache built crossagents-link-wasm package
+        id: wasm-pkg-cache
+        uses: actions/cache@v4
+        with:
+          path: apps/gui/src/remote/wasm-pkg
+          key: ${{ runner.os }}-wasm-pkg-${{ hashFiles('apps/android/wasm/**') }}
+
       - name: Install Rust toolchain (wasm32)
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
           rustc --version
 
+      - name: Cache Rust wasm32 dependencies
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/android/wasm
+          shared-key: wasm32
+          cache-on-failure: true
+
       - name: Install clang and binaryen (wasm-opt) for wasm32 build
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y clang binaryen
 
-      - name: Install wasm-bindgen-cli matching Cargo.lock
+      - name: Resolve wasm-bindgen version
+        id: wb-ver
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         run: |
           WB_VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,""); print $3; exit}' apps/android/wasm/Cargo.lock)
-          echo "Installing wasm-bindgen-cli v${WB_VER}..."
-          curl -sSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WB_VER}/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1 -C /usr/local/bin "wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl/wasm-bindgen"
-          wasm-bindgen --version
+          echo "version=${WB_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache wasm-bindgen-cli
+        id: wb-cache
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/wasm-bindgen
+          key: ${{ runner.os }}-wasm-bindgen-${{ steps.wb-ver.outputs.version }}
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
+        run: |
+          WB_VER="${{ steps.wb-ver.outputs.version }}"
+          WB_DIR="$HOME/.cache/wasm-bindgen"
+          mkdir -p "$WB_DIR"
+          if [ ! -x "$WB_DIR/wasm-bindgen" ]; then
+            echo "Installing wasm-bindgen-cli v${WB_VER}..."
+            curl -sSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WB_VER}/wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1 -C "$WB_DIR" "wasm-bindgen-${WB_VER}-x86_64-unknown-linux-musl/wasm-bindgen"
+          else
+            echo "Using cached wasm-bindgen-cli v${WB_VER}"
+          fi
+          echo "$WB_DIR" >> "$GITHUB_PATH"
+          "$WB_DIR/wasm-bindgen" --version
 
       - name: Build crossagents-link-wasm
+        if: steps.wasm-pkg-cache.outputs.cache-hit != 'true'
         working-directory: apps/android/wasm
         run: |
           cargo build --release --target wasm32-unknown-unknown

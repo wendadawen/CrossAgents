@@ -63,6 +63,17 @@ jobs:
           distribution: zulu
           java-version: "17"
 
+      - name: 缓存 Gradle 依赖与 Wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-android-gradle-tauri-2.12.6-${{ hashFiles('apps/android/src-tauri/Cargo.toml', 'apps/android/scripts/patch-android-manifest.mjs') }}
+          restore-keys: |
+            ${{ runner.os }}-android-gradle-tauri-2.12.6-
+            ${{ runner.os }}-android-gradle-
+
       - name: 配置 Android SDK 与 NDK 27
         shell: bash
         run: |
@@ -85,6 +96,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/android/src-tauri
+          shared-key: android-arm64
+          cache-on-failure: true
 
       - name: 生成 Android 工程与图标并配置权限
         working-directory: apps/android
@@ -97,10 +110,70 @@ jobs:
         working-directory: apps/android
         shell: bash
         run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirrors.gradle"
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+
+          def prependMirror = { repos ->
+              if (repos.findByName("GoogleMavenCentralMirror") == null) {
+                  def repo = repos.maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = mirrorUrl
+                  }
+                  repos.remove(repo)
+                  repos.add(0, repo)
+              }
+              repos.all { r ->
+                  if (r instanceof MavenArtifactRepository) {
+                      def u = r.url?.toString() ?: ""
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                          r.setUrl(mirrorUrl)
+                      }
+                  }
+              }
+          }
+
+          gradle.settingsEvaluated { settings ->
+              if (settings.pluginManagement.repositories.isEmpty()) {
+                  settings.pluginManagement.repositories.gradlePluginPortal()
+                  settings.pluginManagement.repositories.google()
+                  settings.pluginManagement.repositories.mavenCentral()
+              }
+              prependMirror(settings.pluginManagement.repositories)
+              if (!settings.dependencyResolutionManagement.repositories.isEmpty()) {
+                  try {
+                      prependMirror(settings.dependencyResolutionManagement.repositories)
+                  } catch (ignored) {}
+              }
+          }
+
+          gradle.beforeProject { project ->
+              prependMirror(project.buildscript.repositories)
+          }
+
+          gradle.afterProject { project ->
+              prependMirror(project.buildscript.repositories)
+              try {
+                  prependMirror(project.repositories)
+              } catch (ignored) {}
+          }
+          EOF
           export CC_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
           export CXX_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
           export AR_aarch64_linux_android="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-          npx --yes @tauri-apps/cli@2.12.6 android build --apk --target aarch64
+          for attempt in 1 2; do
+            if npx --yes @tauri-apps/cli@2.12.6 android build --apk --target aarch64; then
+              break
+            fi
+            if [ "$attempt" -eq 2 ]; then
+              exit 1
+            fi
+            echo "Android APK Gradle build failed on attempt ${attempt}; retrying in 10s..."
+            sleep 10
+          done
+          src-tauri/gen/android/gradlew --stop || true
 
       - name: 对齐并签名 APK
         id: sign
