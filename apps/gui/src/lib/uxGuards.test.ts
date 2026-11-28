@@ -151,3 +151,15 @@ test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/qu
   assert.equal(/\.council-form\s+\.field\s*\{[^}]*flex:\s*0\s+0\s+auto;/.test(stylesCss), true);
   assert.equal(appTsx.includes("ca-master-edge"), true);
 });
+
+test("P2P fallback hint avoids hardcoded Windows copy and wraps cleanly on mobile", () => {
+  const webrtcTs = readGui("remote/webrtc.ts");
+  const connectionTsx = readGui("views/Connection.tsx");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(webrtcTs.includes("Windows 防火墙"), false);
+  assert.equal(webrtcTs.includes("crossagents.exe"), false);
+  assert.equal(connectionTsx.includes("p2p-diag-note"), true);
+  assert.equal(/<span className=\{`chip[^`]*`\}>\{p2pNote\}/.test(connectionTsx), false);
+  assert.equal(/\.p2p-diag-note\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
+});

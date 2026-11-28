@@ -714,18 +714,25 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
   const pushSupport = client.getPushSupport();
   const isConnected = snap.phase === "connected";
   const ls = snap.linkStatus;
-  const p2pDetail =
-    ls?.kind === "p2p" && ls.p2pInfo
-      ? [
-          ls.p2pInfo.ipFamily !== "unknown" ? ls.p2pInfo.ipFamily : null,
-          ls.p2pInfo.localType !== "unknown" || ls.p2pInfo.remoteType !== "unknown"
-            ? `${ls.p2pInfo.localType} ↔ ${ls.p2pInfo.remoteType}`
-            : null,
-          ls.p2pInfo.rttMs > 0 ? `${ls.p2pInfo.rttMs}ms` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : ls?.p2pNote;
+  const p2pBadge =
+    ls?.kind === "p2p"
+      ? (ls.p2pInfo
+          ? [
+              ls.p2pInfo.ipFamily !== "unknown" ? ls.p2pInfo.ipFamily : null,
+              ls.p2pInfo.localType !== "unknown" || ls.p2pInfo.remoteType !== "unknown"
+                ? `${ls.p2pInfo.localType} ↔ ${ls.p2pInfo.remoteType}`
+                : null,
+              ls.p2pInfo.rttMs > 0 ? `${ls.p2pInfo.rttMs}ms` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "P2P 直连"
+          : "P2P 直连")
+      : ls?.p2pState === "connecting"
+        ? "直连中…"
+        : ls?.kind === "relay"
+          ? "已回退中继"
+          : undefined;
+  const p2pNote = ls?.kind === "p2p" ? (ls.p2pInfo ? undefined : ls.p2pNote) : ls?.p2pNote;
 
   async function togglePush() {
     if (pushBusy || !isConnected) return;
@@ -777,7 +784,12 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
                 <div className="setting-label">当前中继节点</div>
                 <div className="setting-hint mono">{relayHostLabel(snap.connectedRelay ?? snap.pairing.relay)}</div>
               </div>
-              {p2pDetail && <span className={`chip small ${ls?.kind === "p2p" ? "ok" : ""}`}>{p2pDetail}</span>}
+              {p2pBadge && (
+                <span className={`chip small ${ls?.kind === "p2p" ? "ok" : ls?.p2pState === "fallback" ? "warn" : ""}`}>
+                  {p2pBadge}
+                </span>
+              )}
+              {p2pNote && <div className="p2p-diag-note">{p2pNote}</div>}
             </div>
           )}
           <div className="setting-line">

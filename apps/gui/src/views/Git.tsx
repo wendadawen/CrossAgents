@@ -85,7 +85,7 @@ function StatusBar({ path }: { path: string }) {
   const status = useSharedHubResource(`gitStatus:${path}`, () => gitRequest(api.gitStatus(path)), relevant);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
-  if (status.error && !status.data) return <span className="chip warn small" title={status.error}>{status.error}</span>;
+  if (status.error && !status.data) return <span className="chip warn small wrap" title={status.error}>{status.error}</span>;
   if (!status.data) return <span className="muted small">读取状态…</span>;
   const s = status.data;
   const n = s.entries.length;

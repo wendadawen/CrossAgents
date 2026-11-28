@@ -301,9 +301,9 @@ export class WebRtcTransport implements HubTransport {
           remoteList.length > 0 && remoteList.every((c) => c.startsWith("mdns/"));
         const remoteTag = remoteList.length ? `（远端：${remoteList.join(", ")}）` : "";
         const sameNatHint = onlyUnresolvedMdns
-          ? "手机未获取到公网/IPv6 UDP 候选（若开着手机代理/VPN 会拦截 P2P 打洞，关闭后可恢复直连），已保持中继"
+          ? "未获取到公网/IPv6 UDP 候选（请检查代理/VPN 是否接管 UDP），已保持中继"
           : answer.same_nat
-            ? "同局域网 P2P 被本机防火墙/路由器拦截，已保持中继（请在 Windows 防火墙放行 crossagents.exe 或切 5G 试连）"
+            ? "同局域网 P2P 被路由器设备隔离或电脑防火墙拦截，已保持中继（可切 5G 或检查防火墙/路由器隔离设置）"
             : `P2P 打洞超时，已保持中继${remoteTag}`;
         const timer = window.setTimeout(() => {
           fail(new TransportError("transport", sameNatHint));
