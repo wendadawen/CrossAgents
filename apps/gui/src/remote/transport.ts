@@ -1055,7 +1055,7 @@ export class HybridTransport implements HubTransport {
         },
       )
       .then((newHandle) => {
-        if (sub.cancelled || this.activeSse !== sub) {
+        if (sub.cancelled || this.activeSse !== sub || this.webrtc !== rtc || rtc.isClosed()) {
           newHandle.cancel();
           return;
         }

@@ -8,7 +8,9 @@ import { ArrowLeft, ChevronRight } from "lucide-react";
 import type { EgressPolicy } from "@bindings/EgressPolicy";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../api";
-import { navigate } from "../App";
+import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
+import { navigate, stepBack, useRoute } from "../router";
+import { isImeEvent } from "../lib/ime";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
 import { ErrorBox, FamilyMark, Icon, InfoTip, SettingLabel, VendorMark, type IconName } from "../components";
@@ -65,6 +67,7 @@ export function SettingsView({ page }: { page?: string }) {
   const pages = PAGES.filter((p) => p.key !== "devices" || !devices.known || devices.show);
   const current = pages.find((p) => p.key === page) ?? pages[0];
   const isNarrow = useIsNarrow();
+  const route = useRoute();
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
   const connStatus = useConnectionStatus();
@@ -81,7 +84,7 @@ export function SettingsView({ page }: { page?: string }) {
           <button
             type="button"
             className="ghost icon small ca-back-btn"
-            onClick={() => navigate("settings")}
+            onClick={() => stepBack(route)}
             aria-label="返回设置列表"
           >
             <ArrowLeft size={16} />
@@ -338,6 +341,27 @@ function UpdateCard() {
   const isAndroid = window.crossagents?.remoteClient?.platform === "android";
   const [state, setState] = useUpdateState();
   const [installError, setInstallError] = useState<string>();
+  const [mirrorCfg, setMirrorCfg] = useState<UpdateMirrorConfig>();
+  const [customDraft, setCustomDraft] = useState("");
+  const [mirrorSaving, setMirrorSaving] = useState(false);
+  const [mirrorError, setMirrorError] = useState<string>();
+
+  useEffect(() => {
+    if (!bridge?.getMirrorConfig) return;
+    let live = true;
+    void bridge.getMirrorConfig().then(
+      (cfg) => {
+        if (!live) return;
+        setMirrorCfg(cfg);
+        setCustomDraft(cfg.customUrl);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge]);
+
   if (state === undefined) return null;
   const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false });
   const triggerInstall = () => {
@@ -348,7 +372,24 @@ function UpdateCard() {
   };
   let text: string;
   let action: { label: string; run: () => void; primary?: boolean } | undefined;
-  const check = { label: "检查更新", run: () => void bridge?.check().then(setState, () => {}) };
+  const check = {
+    label: "检查更新",
+    run: () => void bridge?.check().then((next) => next && setState(next), () => {}),
+  };
+  const saveMirror = async (mode: UpdateMirrorMode, url: string) => {
+    if (!bridge?.setMirrorConfig) return;
+    setMirrorSaving(true);
+    setMirrorError(undefined);
+    try {
+      const next = await bridge.setMirrorConfig(mode, url);
+      setMirrorCfg(next);
+      setCustomDraft(next.customUrl);
+    } catch (err) {
+      setMirrorError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMirrorSaving(false);
+    }
+  };
   switch (state?.state) {
     case "manual":
       text = state.reason;
@@ -426,6 +467,61 @@ function UpdateCard() {
           </button>
         )}
       </div>
+      {mirrorCfg && bridge?.setMirrorConfig && state !== null && state.state !== "manual" && (
+        <div className="setting-line" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+            <SettingLabel
+              label="下载加速"
+              hint="优先通过国内镜像加速，失败自动回退 GitHub；安装包仍经签名/校验验证。"
+            />
+            {mirrorCfg.mode === "custom" && (
+              <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                <input
+                  value={customDraft}
+                  onChange={(e) => setCustomDraft(e.target.value)}
+                  placeholder="https://镜像域名/"
+                  style={{ flex: "1 1 180px", minWidth: 0 }}
+                  disabled={mirrorSaving}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isImeEvent(e)) {
+                      e.preventDefault();
+                      void saveMirror("custom", customDraft);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={mirrorSaving || !customDraft.trim()}
+                  onClick={() => void saveMirror("custom", customDraft)}
+                >
+                  {mirrorSaving ? "保存中…" : "保存"}
+                </button>
+              </div>
+            )}
+            {mirrorError && <div className="setting-hint danger">{mirrorError}</div>}
+          </div>
+          <select
+            value={mirrorCfg.mode}
+            disabled={mirrorSaving}
+            style={{ width: "auto", flexShrink: 0, fontSize: 12.5 }}
+            aria-label="更新下载加速模式"
+            onChange={(e) => {
+              const nextMode = e.target.value as UpdateMirrorMode;
+              if (nextMode === "custom" && !customDraft.trim()) {
+                setMirrorError(undefined);
+                setMirrorCfg({ ...mirrorCfg, mode: "custom" });
+                return;
+              }
+              void saveMirror(nextMode, customDraft);
+            }}
+          >
+            <option value="auto">自动加速（国内镜像优先）</option>
+            <option value="direct">直连 GitHub</option>
+            <option value="custom">自定义镜像</option>
+          </select>
+        </div>
+      )}
     </div>
   );
 }

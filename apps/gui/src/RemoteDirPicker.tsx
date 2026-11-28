@@ -9,6 +9,7 @@ import { ErrorBox } from "./components";
 import { normalizeNodeOs } from "./nodes";
 import { OsIcon } from "./osIcon";
 import { AdaptiveSheet } from "./shell/AdaptiveSheet";
+import { isTouchPrimary } from "./lib/useInputMode";
 
 type Crumb = { label: string; path: string };
 
@@ -174,7 +175,7 @@ export function RemoteDirPicker({
             onChange={(e) => setPathInput(e.target.value)}
             placeholder={resolvedOs === "windows" ? "例如 C:\\Users\\..." : "例如 /Users/..."}
             aria-label="输入完整目录路径"
-            autoFocus
+            autoFocus={!isTouchPrimary()}
           />
           <button type="submit" className="primary small" disabled={loading}>
             前往

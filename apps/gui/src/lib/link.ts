@@ -56,7 +56,7 @@ export function countdown(until: Date, now = new Date()): string {
 /** Pairing by code: its three steps, in order, as the person reads them. */
 export const CODE_STEPS: readonly { key: PairStep; label: string }[] = [
   { key: "redeem", label: "打洞连到中心，换取设备 token" },
-  { key: "forward", label: "在本机起转发" },
+  { key: "forward", label: "建立加密通道" },
   { key: "check", label: "检查设备 token" },
 ];
 

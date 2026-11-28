@@ -164,7 +164,11 @@ export function DevicesPage() {
           <div className="setting-line">
             <SettingLabel
               label="暂无已配对设备"
-              hint="在「连接 → 共享本机」生成配对码后即可配对。"
+              hint={
+                window.crossagents?.remoteClient
+                  ? "在中心电脑的「连接」页生成配对码后即可配对。"
+                  : "在「连接 → 共享本机」生成配对码后即可配对。"
+              }
             />
           </div>
         </div>

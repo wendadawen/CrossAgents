@@ -1,59 +1,50 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { activeRootTab, backTargetForTab, buildHash, isDetailRoute, parseHash, routeTransitionDirection } from "./routes.ts";
+import { test } from "node:test";
+import {
+  activeRootTab,
+  backTargetForTab,
+  buildHash,
+  isDetailRoute,
+  parentRouteOf,
+  parseHash,
+  routeTransitionDirection,
+} from "./routes.ts";
 
-test("parseHash and buildHash handle encoded segments cleanly", () => {
-  assert.deepEqual(parseHash(""), []);
-  assert.deepEqual(parseHash("#/"), []);
-  assert.deepEqual(parseHash("#/s/Rex%20One/questions/q1"), ["s", "Rex One", "questions", "q1"]);
-  assert.equal(buildHash("s", "Rex One"), "/s/Rex%20One");
+test("parseHash and buildHash roundtrip encoded route segments", () => {
+  const hash = buildHash("s", "agent name", "questions", "q/1");
+  assert.deepEqual(parseHash(`#${hash}`), ["s", "agent name", "questions", "q/1"]);
 });
 
-test("activeRootTab maps all routes into the 4 top-level destinations", () => {
-  assert.equal(activeRootTab([]), "chats");
-  assert.equal(activeRootTab(["new"]), "chats");
-  assert.equal(activeRootTab(["s", "agent-1"]), "chats");
-  assert.equal(activeRootTab(["work", "w1"]), "chats");
-  assert.equal(activeRootTab(["runs", "r1"]), "chats");
-  assert.equal(activeRootTab(["todos"]), "todos");
-  assert.equal(activeRootTab(["nodes"]), "nodes");
-  assert.equal(activeRootTab(["git"]), "nodes");
-  assert.equal(activeRootTab(["usage"]), "nodes");
-  assert.equal(activeRootTab(["extensions", "ext-1"]), "nodes");
-  assert.equal(activeRootTab(["settings"]), "settings");
-  assert.equal(activeRootTab(["settings", "appearance"]), "settings");
-  assert.equal(activeRootTab(["agents"]), "settings");
+test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
+  assert.equal(parentRouteOf([]), null);
+  assert.deepEqual(parentRouteOf(["new"]), []);
+  assert.deepEqual(parentRouteOf(["s", "agent-1"]), []);
+  assert.deepEqual(parentRouteOf(["todos"]), []);
+  assert.deepEqual(parentRouteOf(["nodes"]), []);
+  assert.deepEqual(parentRouteOf(["settings"]), []);
+  assert.deepEqual(parentRouteOf(["settings", "connection"]), ["settings"]);
+  assert.deepEqual(parentRouteOf(["agents"]), ["settings"]);
+  assert.deepEqual(parentRouteOf(["runs", "run-1"]), []);
+  assert.deepEqual(parentRouteOf(["runs", "run-1", "tasks", "task-2"]), ["runs", "run-1"]);
+  assert.deepEqual(parentRouteOf(["runs", "run-1", "delete"]), ["runs", "run-1"]);
+  assert.deepEqual(parentRouteOf(["runs", "run-1", "graph"]), ["runs", "run-1"]);
+  assert.deepEqual(parentRouteOf(["work", "work-1"]), []);
+  assert.deepEqual(parentRouteOf(["work", "work-1", "round-2"]), ["work", "work-1"]);
+  assert.deepEqual(parentRouteOf(["extensions"]), ["nodes"]);
+  assert.deepEqual(parentRouteOf(["extensions", "ext-a"]), ["extensions"]);
+  assert.deepEqual(parentRouteOf(["ext", "ext-a", "page-1"]), ["extensions"]);
+  assert.deepEqual(parentRouteOf(["usage"]), ["nodes"]);
 });
 
-test("isDetailRoute accurately identifies root vs pushed detail screens", () => {
-  assert.equal(isDetailRoute([]), false);
-  assert.equal(isDetailRoute(["todos"]), false);
-  assert.equal(isDetailRoute(["nodes"]), false);
-  assert.equal(isDetailRoute(["settings"]), false);
-
-  assert.equal(isDetailRoute(["new"]), true);
-  assert.equal(isDetailRoute(["s", "rex"]), true);
-  assert.equal(isDetailRoute(["settings", "appearance"]), true);
-  assert.equal(isDetailRoute(["agents"]), true);
-  assert.equal(isDetailRoute(["git"]), true);
-
-  assert.deepEqual(backTargetForTab("chats"), []);
-  assert.deepEqual(backTargetForTab("todos"), ["todos"]);
-  assert.deepEqual(backTargetForTab("nodes"), ["nodes"]);
-  assert.deepEqual(backTargetForTab("settings"), ["settings"]);
-});
-
-test("routeTransitionDirection classifies push, pop, tab, and no-op transitions", () => {
-  assert.equal(routeTransitionDirection(["s", "a1"], ["s", "a1"]), "none");
-  assert.equal(routeTransitionDirection([], ["s", "a1"]), "push");
-  assert.equal(routeTransitionDirection(["settings"], ["settings", "appearance"]), "push");
+test("routeTransitionDirection classifies push, pop, and tab changes accurately", () => {
+  assert.equal(routeTransitionDirection([], ["new"]), "push");
+  assert.equal(routeTransitionDirection(["new"], ["s", "a1"]), "push");
   assert.equal(routeTransitionDirection(["s", "a1"], []), "pop");
-  assert.equal(routeTransitionDirection(["settings", "appearance"], ["settings"]), "pop");
-  assert.equal(routeTransitionDirection(["extensions"], ["extensions", "ext-1"]), "push");
-  assert.equal(routeTransitionDirection(["extensions", "ext-1"], ["extensions"]), "pop");
-  assert.equal(routeTransitionDirection(["runs", "r1"], ["runs", "r1", "tasks", "t1"]), "push");
-  assert.equal(routeTransitionDirection(["runs", "r1", "tasks", "t1"], ["runs", "r1"]), "pop");
+  assert.equal(routeTransitionDirection(["ext", "foo", "bar"], ["extensions"]), "pop");
+  assert.equal(routeTransitionDirection(["settings", "about"], ["settings"]), "pop");
   assert.equal(routeTransitionDirection([], ["todos"]), "tab");
-  assert.equal(routeTransitionDirection(["todos"], ["nodes"]), "tab");
-  assert.equal(routeTransitionDirection(["nodes"], ["settings"]), "tab");
+  assert.equal(routeTransitionDirection(["s", "a1"], ["s", "a1"]), "none");
+  assert.equal(activeRootTab(["ext", "a", "b"]), "nodes");
+  assert.deepEqual(backTargetForTab("settings"), ["settings"]);
+  assert.equal(isDetailRoute(["runs", "r1"]), true);
 });

@@ -7,7 +7,7 @@ import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { RunPolicy } from "@bindings/RunPolicy";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
-import { navigate } from "../App";
+import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { ApplyButton } from "../apply";
 import { ApiError, api, errorText } from "../api";
@@ -150,7 +150,7 @@ export function RunView({
   // to look at.
   useEffect(() => {
     const off = onHubEvent((e) => {
-      if (e.type === "run.deleted" && e.data.run_id === runId) navigate("");
+      if (e.type === "run.deleted" && e.data.run_id === runId) replaceNavigate();
     });
     return off;
   }, [runId]);
@@ -243,7 +243,7 @@ export function RunView({
           detail={detail.data}
           onClose={() => {
             setDeleting(false);
-            if (confirmDelete) navigate("runs", runId);
+            if (confirmDelete) replaceNavigate("runs", runId);
           }}
         />
       )}

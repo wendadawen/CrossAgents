@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import { backToRoot, useRoute } from "../router";
+import { stepBack, useRoute } from "../router";
 
 /** Compact back button displayed inside `.topbar` only on narrow detail screens (< 760px). */
 export function NarrowBackButton({
@@ -14,7 +14,7 @@ export function NarrowBackButton({
     <button
       type="button"
       className="ghost icon small ca-only-narrow ca-back-btn"
-      onClick={onClick ?? (() => backToRoot(route))}
+      onClick={onClick ?? (() => stepBack(route))}
       aria-label={label}
       title={label}
     >

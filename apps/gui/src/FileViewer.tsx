@@ -15,6 +15,8 @@ import { DocLinksProvider, FileScopeProvider, Prose } from "./components";
 import { resolvePath } from "./fileResolve";
 import { highlight, langOf, type Lang } from "./lib/highlight";
 import { baseOf, changeIndex, changeMark, currentHeading, dirOf, outlineOf, type ChangeMark, type Heading } from "./lib/files";
+import { useBackHandler } from "./lib/useBackHandler";
+import { useRoute } from "./router";
 import "./files.css";
 
 export type OpenFile = { scope: FileScope; path: string; line?: number };
@@ -80,6 +82,15 @@ const parentDirs = (path: string) => {
 /** Rendered once by App: the viewer, when a file is open. */
 export function FileViewerHost() {
   const cur = useCurrent();
+  const route = useRoute();
+  const routeKey = route.join("/");
+  const prevRoute = useRef(routeKey);
+  useBackHandler(Boolean(cur), closeFile);
+  useEffect(() => {
+    if (prevRoute.current === routeKey) return;
+    prevRoute.current = routeKey;
+    closeFile();
+  }, [routeKey]);
   if (!cur) return null;
   return <FileViewer key={scopeKey(cur.scope)} target={cur} />;
 }

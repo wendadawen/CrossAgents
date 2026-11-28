@@ -79,6 +79,32 @@ export function backTargetForTab(tab: RootTab): string[] {
   }
 }
 
+/**
+ * Semantic parent route for back navigation (`null` at the app root `#/`).
+ * Keeps transient detail pages from ping-ponging and steps hierarchically out of nested views.
+ */
+export function parentRouteOf(route: readonly string[]): string[] | null {
+  const [section = "", second, third] = route;
+  if (!section) return null;
+  if (section === "todos" || section === "nodes") return [];
+  if (section === "settings") return second ? ["settings"] : [];
+  if (section === "agents") return ["settings"];
+  if (section === "ext") return ["extensions"];
+  if (section === "extensions") return second ? ["extensions"] : ["nodes"];
+  if (section === "runs") {
+    if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
+      return ["runs", second];
+    }
+    return backTargetForTab("chats");
+  }
+  if (section === "work") {
+    if (second && third) return ["work", second];
+    return backTargetForTab("chats");
+  }
+  if (isDetailRoute(route)) return backTargetForTab(activeRootTab(route));
+  return [];
+}
+
 export type RouteDirection = "push" | "pop" | "tab" | "none";
 
 /**

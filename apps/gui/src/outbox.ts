@@ -45,6 +45,15 @@ export type Outgoing = {
 let items: Outgoing[] = [];
 let next = 0;
 const listeners = new Set<() => void>();
+const deliveredListeners = new Set<(agentId: string, messageId: string) => void>();
+
+/** Notified once the hub accepts a message and assigns its `message_id`. */
+export function onOutboxDelivered(
+  listener: (agentId: string, messageId: string) => void,
+): () => void {
+  deliveredListeners.add(listener);
+  return () => deliveredListeners.delete(listener);
+}
 
 function set(change: (xs: Outgoing[]) => Outgoing[]) {
   items = change(items);
@@ -82,6 +91,13 @@ async function deliver(item: Outgoing): Promise<void> {
           : x,
       ),
     );
+    deliveredListeners.forEach((l) => {
+      try {
+        l(item.agent, sent.message_id);
+      } catch {
+        // ignore listener errors
+      }
+    });
   } catch (err) {
     const failure = deliveryFailure(err);
     // The message's own text and files are never logged (docs/tasks/DELIVERY-AUDIT.md §2-10).

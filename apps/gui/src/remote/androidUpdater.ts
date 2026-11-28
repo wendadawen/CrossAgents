@@ -1,4 +1,5 @@
-import type { CrossAgentsBridge, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, UpdateMirrorConfig, UpdateMirrorMode, UpdateState } from "../bridge";
+import { BUILTIN_UPDATE_MIRRORS } from "../lib/updateMirror";
 
 type NativeUpdaterBridge = {
   getStateJson(): string;
@@ -6,6 +7,8 @@ type NativeUpdaterBridge = {
   download(): void;
   install(): void;
   openInstallPermissionSettings?(): void;
+  getMirrorConfigJson?(): string;
+  setMirrorConfig?(mode: string, customUrl: string): string;
 };
 
 type UpdaterWindow = Window & {
@@ -205,8 +208,8 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
       timer = window.setTimeout(() => {
         const idx = pendingCheckWaiters.indexOf(onDone);
         if (idx >= 0) pendingCheckWaiters.splice(idx, 1);
-        resolve(cachedState);
-      }, 25_000);
+        resolve(cachedState?.state === "checking" ? null : cachedState);
+      }, 65_000);
       pendingCheckWaiters.push(onDone);
       try {
         nativeBridge.check();
@@ -247,6 +250,32 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     }
   });
 
+  const defaultMirrorConfig = (): UpdateMirrorConfig => ({
+    mode: "auto",
+    customUrl: "",
+    builtinMirrors: [...BUILTIN_UPDATE_MIRRORS],
+  });
+
+  function parseMirrorJson(raw: string | undefined): UpdateMirrorConfig {
+    if (!raw) return defaultMirrorConfig();
+    const obj = JSON.parse(raw) as {
+      error?: string;
+      mode?: string;
+      customUrl?: string;
+      builtinMirrors?: unknown;
+    };
+    if (obj.error) throw new Error(obj.error);
+    const mode: UpdateMirrorMode =
+      obj.mode === "auto" || obj.mode === "direct" || obj.mode === "custom" ? obj.mode : "auto";
+    return {
+      mode,
+      customUrl: typeof obj.customUrl === "string" ? obj.customUrl : "",
+      builtinMirrors: Array.isArray(obj.builtinMirrors)
+        ? obj.builtinMirrors.filter((x): x is string => typeof x === "string")
+        : [...BUILTIN_UPDATE_MIRRORS],
+    };
+  }
+
   return {
     async get() {
       const fresh = parseNativeUpdateState(nativeBridge.getStateJson(), fallbackCurrent);
@@ -259,6 +288,20 @@ export function createAndroidUpdatesBridge(): NonNullable<CrossAgentsBridge["upd
     },
     install() {
       nativeBridge.install();
+    },
+    async getMirrorConfig() {
+      if (!nativeBridge.getMirrorConfigJson) return defaultMirrorConfig();
+      try {
+        return parseMirrorJson(nativeBridge.getMirrorConfigJson());
+      } catch {
+        return defaultMirrorConfig();
+      }
+    },
+    async setMirrorConfig(mode, customUrl) {
+      if (!nativeBridge.setMirrorConfig) {
+        throw new Error("当前安装包版本不支持自定义更新镜像，请升级一次后使用");
+      }
+      return parseMirrorJson(nativeBridge.setMirrorConfig(mode, customUrl));
     },
     onState(listener) {
       listeners.add(listener);

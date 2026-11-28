@@ -156,8 +156,8 @@ export function Composer({
   }, [draft, plan]);
 
   useEffect(() => {
-    if (!plan) ref.current?.focus();
-  }, [agent.id, plan]);
+    if (!touch && !plan) ref.current?.focus();
+  }, [agent.id, plan, touch]);
 
   // Leaving the conversation unmounts the composer, so what was typed and attached is kept
   // under this agent's own key and comes back when you return (lib/draft.ts). Restored once
@@ -193,8 +193,8 @@ export function Composer({
       setBusy(true);
       setError(undefined);
       try {
-        const res = await api.listPlugins();
-        const models = res.plugins.find((p) => p.name === agent.plugin)?.models ?? [];
+        const offeredPlugins = plugins.data ?? (await api.listPlugins(agent.node ?? undefined)).plugins;
+        const models = offeredPlugins.find((p) => p.name === agent.plugin)?.models ?? [];
         const hit = models.find((m) => m.toLowerCase().includes(q));
         if (!hit) {
           setError(`当前驱动（${agent.plugin}）找不到匹配「${q}」的模型`);
@@ -293,30 +293,33 @@ export function Composer({
           placeholder={composerPlaceholder({ name: displayName(agent), state: delivery.state, steer, platform: shortcutPlatform, touch })}
         />
         <div className="bar">
-          {agent.plugin === "external" ? (
-            <span className="chip">
-              <Vendor plugin={agent.plugin} model={agent.model} />
-            </span>
-          ) : (
-            <ModelEffortPicks agent={agent} />
-          )}
-          {capabilities?.resume && (
-            <span className="chip" tabIndex={0} title="可恢复：这个会话的进程停了或 hub 重启后，下次发消息会用同一个 session id 接着聊，上下文还在" aria-label="可恢复：进程停止后，下次发消息会接着同一个会话，上下文还在">
-              可恢复
-            </span>
-          )}
-          <div className="spacer" />
-          {agent.plugin !== "external" && files.picker}
-          {/* One button: stop while it works and nothing is typed, else send (which queues). */}
-          {canInterrupt && !draft.trim() && !files.held.length ? (
-            <button className="primary send" onClick={interrupt} title="中断本轮（Esc）" aria-label="中断本轮">
-              <Icon name="stop" size={14} />
-            </button>
-          ) : (
-            <button className="primary send" disabled={busy || (!draft.trim() && !files.held.length)} onClick={() => send()} aria-label="发送">
-              <Icon name="send" size={16} />
-            </button>
-          )}
+          <div className="composer-bar-chips">
+            {agent.plugin === "external" ? (
+              <span className="chip">
+                <Vendor plugin={agent.plugin} model={agent.model} />
+              </span>
+            ) : (
+              <ModelEffortPicks agent={agent} />
+            )}
+            {capabilities?.resume && (
+              <span className="chip hide-narrow" tabIndex={0} title="可恢复：这个会话的进程停了或 hub 重启后，下次发消息会用同一个 session id 接着聊，上下文还在" aria-label="可恢复：进程停止后，下次发消息会接着同一个会话，上下文还在">
+                可恢复
+              </span>
+            )}
+          </div>
+          <div className="composer-bar-actions">
+            {agent.plugin !== "external" && files.picker}
+            {/* One button: stop while it works and nothing is typed, else send (which queues). */}
+            {canInterrupt && !draft.trim() && !files.held.length ? (
+              <button className="primary send" onClick={interrupt} title="中断本轮（Esc）" aria-label="中断本轮">
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button className="primary send" disabled={busy || (!draft.trim() && !files.held.length)} onClick={() => send()} aria-label="发送">
+                <Icon name="send" size={16} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {(() => {

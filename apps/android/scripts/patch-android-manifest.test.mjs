@@ -58,8 +58,11 @@ test("patchManifestXml injects permissions, FileProvider, KeepAliveService idemp
 test("patchMainActivityKt supports braceful and braceless MainActivity idempotently", () => {
   const braceful = patchMainActivityKt(SAMPLE_ACTIVITY_BRACEFUL);
   assert.ok(braceful.includes("import android.webkit.WebView"));
+  assert.ok(braceful.includes("import androidx.activity.OnBackPressedCallback"));
   assert.ok(braceful.includes('addJavascriptInterface(updater, "CrossAgentsAndroidUpdater")'));
   assert.ok(braceful.includes('addJavascriptInterface(KeepAliveBridge(this), "CrossAgentsAndroidKeepAlive")'));
+  assert.ok(braceful.includes("window.__crossagentsHandleBack"));
+  assert.ok(braceful.includes("KeepAliveService.refreshNotification(this)"));
   assert.ok(braceful.includes("override fun onResume()"));
   assert.ok(braceful.includes("override fun onDestroy()"));
   assert.ok(braceful.includes("crossAgentsUpdater?.destroy()"));

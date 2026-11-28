@@ -23,9 +23,11 @@ import { useSystemNotices } from "./notify";
 import { useQuestions } from "./questions";
 import { todoItems } from "./lib/todos";
 import { useIsNarrow } from "./lib/layout";
-import { activeRootTab, backTargetForTab, isDetailRoute } from "./lib/routes";
+import { hasActiveBackOverlay } from "./lib/backStack";
+import { activeRootTab, buildHash, isDetailRoute } from "./lib/routes";
+import { useBackHandler } from "./lib/useBackHandler";
 import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
-import { backToRoot, navigate, useRouteTransition } from "./router";
+import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPane } from "./shell/ConversationListPane";
 import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
@@ -99,8 +101,13 @@ function Sessions({ primary, question, messageId, mobileShell }: { primary: stri
 
   /** The left half goes: the one beside becomes the routed session. */
   const closePrimary = () => {
+    const targetHash = "#" + buildHash("s", beside);
+    if (window.location.hash === targetHash) {
+      closeBeside();
+      return;
+    }
     window.addEventListener("hashchange", () => closeBeside(), { once: true });
-    navigate("s", beside);
+    replaceNavigate("s", beside);
   };
 
   const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -290,9 +297,9 @@ export function App() {
           run: a,
           onClose: () => {
             closeTools();
-            navigate("runs", a);
+            replaceNavigate("runs", a);
           },
-          onCloseTask: () => navigate("runs", a),
+          onCloseTask: () => replaceNavigate("runs", a),
         };
       else if (a) tools = { run: a, onClose: closeTools };
       break;
@@ -352,6 +359,7 @@ export function App() {
   const taskOnRight = !!routeTask && right.tabs.includes("task");
   const drawer = !!tools && (floatTools ? right.open || peek || taskOnRight : (right.open || taskOnRight) && right.tabs.some(shows));
   const below = !isNarrow && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
+  useBackHandler(Boolean(drawer && floatTools), closeTools);
 
   const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
     { id: "chats", label: "对话", href: "#/", icon: <MessageSquare size={19} /> },
@@ -367,7 +375,7 @@ export function App() {
           <button
             type="button"
             className="ca-sub-back"
-            onClick={() => navigate(...backTargetForTab(rootTab))}
+            onClick={() => stepBack(route)}
           >
             <ChevronLeft size={18} />
             返回
@@ -444,17 +452,15 @@ export function App() {
   }, [section, a]);
 
   const popCurrentDetail = () => {
-    if (section === "settings" && a) navigate("settings");
-    else if (section === "extensions" && a) navigate("extensions");
-    else backToRoot(route);
+    stepBack(route);
   };
 
   const onDetailTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
-    if (!isNarrow || !detail || drawer || e.touches.length !== 1) return;
+    if (!isNarrow || !detail || drawer || hasActiveBackOverlay() || e.touches.length !== 1) return;
     const touch = e.touches[0];
     if (touch.clientX > 32) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest(".table-scroll, .ca-dir-crumbs, pre, input[type='range']")) return;
+    if (target?.closest("[role='dialog'], .ca-sheet, .ca-sheet-backdrop, .council-backdrop, .rail-drawer, .menu, .more-menu, .table-scroll, .ca-dir-crumbs, pre, input[type='range']")) return;
     const s = swipeStateRef.current;
     if (s.timer !== null) {
       window.clearTimeout(s.timer);

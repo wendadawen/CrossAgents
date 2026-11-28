@@ -243,11 +243,12 @@
 
 /* Mobile content adjustments (single unified < 760px breakpoint) */
 @media (max-width: 759px) {
-  .main > .topbar {
+  .main > .topbar,
+  .pane > .topbar {
     padding: 8px 12px;
-    gap: 8px;
+    gap: 6px 8px;
     height: auto;
-    min-height: 48px;
+    min-height: 46px;
     flex-wrap: wrap;
   }
 
@@ -311,17 +312,20 @@
   }
 
   .home-composer .bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
   }
 
   .home-composer .bar-chips {
     display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 6px;
-    width: 100%;
+    gap: 5px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -338,13 +342,18 @@
 
   .home-composer .bar-chips > .chip-menu {
     flex: 0 0 auto;
-    max-width: 136px;
+    max-width: 132px;
   }
 
   .home-composer .bar-chips > .chip-model {
-    flex: 0 1 auto;
-    min-width: 88px;
-    max-width: 170px;
+    flex: 0 0 auto;
+    min-width: 84px;
+    max-width: 150px;
+  }
+
+  .home-composer .bar-chips > .chip-reasoning {
+    flex: 0 0 auto;
+    max-width: 108px;
   }
 
   .home-composer .bar-chips > .chip-menu > .chip-pick {
@@ -354,7 +363,11 @@
   }
 
   .home-composer .bar-actions {
-    width: 100%;
+    flex: 0 0 auto;
+    width: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     justify-content: flex-end;
   }
 
@@ -383,7 +396,25 @@
   }
 
   .composer .bar .chip-pick {
-    max-width: min(220px, calc(100vw - 48px));
+    max-width: min(176px, calc(100vw - 120px));
+    height: 28px;
+    padding: 0 8px 0 7px;
+    font-size: 12px;
+  }
+
+  .device-actions {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .device-actions button.small {
+    padding: 3px 8px;
+    white-space: nowrap;
+  }
+
+  .device-level-select {
+    font-size: 12px;
+    max-width: 148px;
   }
 
   .council-sheet {

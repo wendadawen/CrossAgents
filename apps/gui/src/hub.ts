@@ -13,6 +13,7 @@ import { api, errorText, getBridge, refuseRequests } from "./api";
 import { ResourceCache } from "./lib/resourceCache";
 import { HubCacheRegistry, type HubCacheEntryOptions } from "./lib/hubCache";
 import { catalogEvent } from "./lib/catalogEvents";
+import { clearRefusals } from "./lib/features";
 
 export type { HubEvent };
 
@@ -97,6 +98,7 @@ function dispatch(data: string) {
     return;
   }
   if (!event || typeof event !== "object" || typeof event.type !== "string") return;
+  if (event.type === "device.updated") clearRefusals();
   eventListeners.forEach((l) => l(event));
 }
 
@@ -115,13 +117,17 @@ export function startEvents() {
     let identity: string | undefined;
     let identityUpdates = 0;
     const identify = (state: import("./bridge").ConnectionState) => {
-      const next = JSON.stringify([state.mode, state.remote?.deviceId, state.remote?.pairedAt, state.remote?.target]);
+      // Mutable display labels (`target.host`, `deviceName`) must not trigger a hub switch cache wipe.
+      const next = JSON.stringify([state.mode, state.remote?.deviceId, state.remote?.pairedAt]);
+      const hadIdentity = identity !== undefined;
       if (identity !== next) {
         identity = next;
-        connectionEpoch++;
-        pluginCatalog.reset();
-        hubCache.resetAll();
-        setTransport(transport);
+        if (hadIdentity) {
+          connectionEpoch++;
+          pluginCatalog.reset();
+          hubCache.resetAll();
+          setTransport(transport);
+        }
       }
     };
     if (bridge.connection) {
@@ -235,8 +241,24 @@ const isNodeEvent = (e: HubEvent) =>
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
 
+const agentsLoadedListeners = new Set<(agents: readonly Agent[]) => void>();
+export function onAgentsLoaded(listener: (agents: readonly Agent[]) => void): () => void {
+  agentsLoadedListeners.add(listener);
+  return () => agentsLoadedListeners.delete(listener);
+}
+
 const loadHubInfo = (): Promise<HubInfo> => api.info();
-const loadAgents = (): Promise<Agent[]> => api.listAgents().then((r) => r.agents);
+const loadAgents = (): Promise<Agent[]> =>
+  api.listAgents().then((r) => {
+    agentsLoadedListeners.forEach((l) => {
+      try {
+        l(r.agents);
+      } catch {
+        // ignore listener errors
+      }
+    });
+    return r.agents;
+  });
 const loadNodes = (): Promise<RemoteNodeInfo[]> => api.listNodes().then((r) => r.nodes);
 const loadWorks = async (): Promise<Work[]> => {
   const { works } = await api.listWorks();

@@ -84,8 +84,8 @@ export function syncAndroidKeepAlive(opts: {
     text = "连接已断开，等待自动重连";
   }
 
+  native.update(title, text);
   if (native.isRunning()) {
-    native.update(title, text);
     return;
   }
 

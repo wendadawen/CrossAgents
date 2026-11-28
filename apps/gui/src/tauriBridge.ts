@@ -54,6 +54,9 @@ export function installTauriBridge() {
   };
   const getUpdate = () => invoke<UpdateState>("updates_get", {});
   const checkUpdate = () => invoke<UpdateState>("updates_check", { events: noopUpdateEvents() });
+  const getMirrorConfig = () => invoke<import("./bridge").UpdateMirrorConfig>("updates_get_mirror", {});
+  const setMirrorConfig = (mode: import("./bridge").UpdateMirrorMode, customUrl: string) =>
+    invoke<import("./bridge").UpdateMirrorConfig>("updates_set_mirror", { mode, customUrl });
   function browserAction<T>(id: number, action: Record<string, unknown>) {
     return invoke<T>("browser_action", { id, action });
   }
@@ -88,6 +91,8 @@ export function installTauriBridge() {
       get: getUpdate,
       check: checkUpdate,
       install() { void invoke("updates_install", { events: noopUpdateEvents() }).catch(console.warn); },
+      getMirrorConfig,
+      setMirrorConfig,
       onState(listener) {
         updateListeners.add(listener);
         ensureUpdateWatch();

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useBackHandler } from "../lib/useBackHandler";
 
 const SHEET_EXIT_MS = 190;
 
@@ -50,6 +51,8 @@ export function AdaptiveSheet({
     }, SHEET_EXIT_MS);
     return () => window.clearTimeout(timer);
   }, [open, rendered]);
+
+  useBackHandler(open, onClose);
 
   useEffect(() => {
     if (!open) return;

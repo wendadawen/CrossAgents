@@ -13,6 +13,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "./components";
 import { filterMenu } from "./lib/menuSearch";
 import { isImeEvent } from "./lib/ime";
+import { useBackHandler } from "./lib/useBackHandler";
+import { isTouchPrimary } from "./lib/useInputMode";
 
 export type MenuItem =
   | {
@@ -140,10 +142,14 @@ export function ChipMenu({
   }, [open, reposition, items.length, query, visible.length]);
 
   // A portal is hidden until measured; autofocus during its hidden mount cannot focus it.
+  // Skip auto-focusing the search box on touchscreens so opening a menu doesn't raise the IME keyboard.
   const placed = place !== null;
+  const touch = isTouchPrimary();
   useEffect(() => {
-    if (open && placed) menu.current?.querySelector<HTMLInputElement>(".menu-search")?.focus();
-  }, [open, placed]);
+    if (open && placed && !touch) menu.current?.querySelector<HTMLInputElement>(".menu-search")?.focus();
+  }, [open, placed, touch]);
+
+  useBackHandler(open, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;
@@ -242,7 +248,7 @@ export function ChipMenu({
       </button>
       {open && createPortal(
         <div ref={menu} className={`menu pop ${place?.up ? "up" : ""} ${menuClassName ?? ""}`} style={style}>
-          {searchable && <input className="menu-search" role="combobox" aria-expanded={open} aria-controls={listId} aria-activedescendant={activeCursor >= 0 ? `${listId}-${activeCursor}` : undefined} aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={query} autoFocus onChange={(e) => { setQuery(e.target.value); setCursor(-1); }} />}
+          {searchable && <input className="menu-search" role="combobox" aria-expanded={open} aria-controls={listId} aria-activedescendant={activeCursor >= 0 ? `${listId}-${activeCursor}` : undefined} aria-label={searchPlaceholder} placeholder={searchPlaceholder} value={query} autoFocus={!touch} onChange={(e) => { setQuery(e.target.value); setCursor(-1); }} />}
           <div id={listId} className="menu-options" role="listbox" aria-label={title}>
           {picks.length === 0 && <div className="menu-head" role="status">{emptyText}</div>}
           {visible.map((item) => {

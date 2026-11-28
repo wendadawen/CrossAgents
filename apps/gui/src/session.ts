@@ -9,8 +9,14 @@ import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { noteDelivery } from "./activity";
 import { api, errorText } from "./api";
-import { onHubEvent, useConnectionStatus, type HubEvent } from "./hub";
+import { onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
 import { turnStat } from "./lib/diff";
+import {
+  reconcileTranscriptWithBuffer,
+  shouldAcceptTranscriptResponse,
+  transcriptContainsMessage,
+} from "./lib/sessionState";
+import { onOutboxDelivered } from "./outbox";
 
 export type { Transcript, TranscriptItem, TranscriptTurn };
 
@@ -35,49 +41,109 @@ export function useSession(key: string): SessionState {
   const [transcript, setTranscript] = useState<Transcript>();
   const [error, setError] = useState<string>();
   const current = useRef<Transcript | undefined>(undefined);
+  const errorRef = useRef<string | undefined>(undefined);
   const generation = useRef(0);
   const applied = useRef(0);
+  const pending = useRef<HubEvent[]>([]);
+  const reconcileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const status = useConnectionStatus();
 
-  const reload = () => {
+  const reload = (force = false) => {
     const mine = ++generation.current;
     api.transcript(key).then(
       (t) => {
-        // Keep what live events have already folded in beyond this response.
-        if (mine <= applied.current || (current.current && t.last_seq < current.current.last_seq)) return;
+        if (
+          !shouldAcceptTranscriptResponse({
+            mine,
+            applied: applied.current,
+            force,
+            current: current.current,
+            incoming: t,
+          })
+        ) {
+          return;
+        }
+        const reconciled = reconcileTranscriptWithBuffer(t, pending.current, applyEvent);
+        if (mine === generation.current) {
+          pending.current = pending.current.filter((e) => e.seq > reconciled.last_seq);
+        }
         applied.current = mine;
-        current.current = t;
-        setTranscript(t);
+        current.current = reconciled;
+        errorRef.current = undefined;
+        setTranscript(reconciled);
         setError(undefined);
       },
-      (err) => mine > applied.current && setError(errorText(err)),
+      (err) => {
+        if (mine > applied.current) {
+          const msg = errorText(err);
+          errorRef.current = msg;
+          setError(msg);
+        }
+      },
     );
   };
 
   useEffect(() => {
     applied.current = generation.current;
     current.current = undefined;
+    errorRef.current = undefined;
+    pending.current = [];
+    clearTimeout(reconcileTimer.current);
     setTranscript(undefined);
     setError(undefined);
-    reload();
-    // Events published while the transcript loads are dropped by `seq` once it arrives;
-    // ones before it are already in it.
-    const off = onHubEvent((event) => {
+    reload(true);
+    const offEvent = onHubEvent((event) => {
       const t = current.current;
+      // Buffer events arriving while an initial or forced transcript fetch is in flight so
+      // nothing published right around `/transcript` is lost during mobile/relay latency.
+      if (!t || generation.current > applied.current) {
+        if (!t || event.seq > t.last_seq) {
+          if (!pending.current.some((e) => e.seq === event.seq)) {
+            pending.current.push(event);
+            if (pending.current.length > 500) {
+              pending.current = pending.current.slice(-500);
+            }
+          }
+        }
+      }
       if (!t || event.seq <= t.last_seq) return;
       const next = applyEvent(t, event);
       if (next !== t) {
         current.current = next;
         setTranscript(next);
-      } else {
-        t.last_seq = event.seq;
       }
     });
-    return off;
+    const offReset = onHubReset(() => {
+      clearTimeout(reconcileTimer.current);
+      pending.current = [];
+      current.current = undefined;
+      errorRef.current = undefined;
+      setTranscript(undefined);
+      setError(undefined);
+      reload(true);
+    });
+    const offDelivered = onOutboxDelivered((agentId, messageId) => {
+      if (agentId !== key && agentId !== current.current?.agent.id) return;
+      if (transcriptContainsMessage(current.current, messageId)) return;
+      clearTimeout(reconcileTimer.current);
+      reconcileTimer.current = setTimeout(() => {
+        if (!transcriptContainsMessage(current.current, messageId)) {
+          reload(true);
+        }
+      }, 450);
+    });
+    return () => {
+      clearTimeout(reconcileTimer.current);
+      offEvent();
+      offReset();
+      offDelivered();
+    };
   }, [key]);
 
   useEffect(() => {
-    if (status === "connected" && current.current) reload();
+    if (status === "connected" && (current.current || errorRef.current)) {
+      reload(true);
+    }
   }, [status]);
 
   // The one delivery state every "busy" in the app reads (docs/tasks/DELIVERY-AUDIT.md §1, §8
@@ -86,7 +152,7 @@ export function useSession(key: string): SessionState {
     if (transcript) noteDelivery(transcript.agent.id, transcript.delivery);
   }, [transcript]);
 
-  return { transcript, error, reload };
+  return { transcript, error, reload: () => reload(true) };
 }
 
 /** Returns a new transcript with `event` folded in, or `t` itself if it is unrelated. */

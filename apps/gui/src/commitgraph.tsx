@@ -12,6 +12,7 @@ import { openFile } from "./FileViewer";
 import { useHubData, type HubEvent } from "./hub";
 import { parseDiff } from "./lib/diff";
 import { layoutGraph, windowOf, type GraphEdge, type GraphRow } from "./lib/graphlayout";
+import { isTouchPrimary } from "./lib/useInputMode";
 import "./commitgraph.css";
 
 /** Whose commits: a run's branches, or a session's checkout. */
@@ -101,7 +102,7 @@ function Legend({ refs, colors, rows, base }: { refs: GraphRef[]; colors: Map<st
     {hidden.length > 0 && <div className="cgraph-legend-more">
       <button className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>+{hidden.length} 个分支</button>
       {open && <div className="cgraph-legend-popover">
-        <input autoFocus aria-label="搜索分支" placeholder="搜索分支" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input autoFocus={!isTouchPrimary()} aria-label="搜索分支" placeholder="搜索分支" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="cgraph-legend-results">{matches.map(item)}{!matches.length && <span className="muted small">没有匹配的分支</span>}</div>
       </div>}
     </div>}

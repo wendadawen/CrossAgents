@@ -1,6 +1,10 @@
 // What the Tauri desktop bridge (tauriBridge.ts) exposes as `window.crossagents`. The
 // desktop backend does all hub I/O; the token never reaches the page.
 
+import type { UpdateMirrorConfig, UpdateMirrorMode } from "./lib/updateMirror";
+
+export type { UpdateMirrorConfig, UpdateMirrorMode };
+
 export type HubResponse = { status: number; body: string };
 
 /** A development build of the hub running where the GUI's own would (src-tauri/src/startup.rs). */
@@ -211,6 +215,8 @@ export interface CrossAgentsBridge {
     download?(): void;
     install(): Promise<void> | void;
     onState(listener: (state: UpdateState) => void): () => void;
+    getMirrorConfig?(): Promise<UpdateMirrorConfig>;
+    setMirrorConfig?(mode: UpdateMirrorMode, customUrl: string): Promise<UpdateMirrorConfig>;
   };
   /** A window command from the page's menu (src-tauri/src/desktop.rs `window_command`). */
   command?(name: "drag" | "minimize" | "maximize" | "close" | "zoomIn" | "zoomOut" | "zoomReset" | "reload" | "devtools" | "fullscreen" | "quit"): void;

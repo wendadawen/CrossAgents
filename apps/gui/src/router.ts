@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { dispatchHardwareBack } from "./lib/backStack";
 import {
   activeRootTab,
   backTargetForTab,
   buildHash,
   isDetailRoute,
+  parentRouteOf,
   parseHash,
   routeTransitionDirection,
   type RootTab,
@@ -15,6 +17,7 @@ export {
   backTargetForTab,
   buildHash,
   isDetailRoute,
+  parentRouteOf,
   parseHash,
   routeTransitionDirection,
   type RootTab,
@@ -70,7 +73,25 @@ export function navigate(...parts: string[]) {
   window.location.hash = buildHash(...parts);
 }
 
+/** Replaces the current history entry without pushing, firing `hashchange` cleanly. */
+export function replaceNavigate(...parts: string[]) {
+  const hash = "#" + buildHash(...parts);
+  if (window.location.hash === hash) return;
+  window.location.replace(hash);
+}
+
+/** Steps one semantic level up the hierarchy instead of replaying stale web history. */
+export function stepBack(route: readonly string[]) {
+  const parent = parentRouteOf(route);
+  if (parent !== null) replaceNavigate(...parent);
+}
+
 export function backToRoot(route: readonly string[]) {
   const tab = activeRootTab(route);
-  navigate(...backTargetForTab(tab));
+  replaceNavigate(...backTargetForTab(tab));
+}
+
+if (typeof window !== "undefined") {
+  (window as Window & { __crossagentsHandleBack?: () => boolean }).__crossagentsHandleBack = () =>
+    dispatchHardwareBack(parseHash(window.location.hash), replaceNavigate);
 }

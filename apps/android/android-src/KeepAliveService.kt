@@ -35,6 +35,12 @@ class KeepAliveService : Service() {
         @Volatile
         private var stopRequested: Boolean = false
 
+        @Volatile
+        private var latestTitle: String = "CrossAgents"
+
+        @Volatile
+        private var latestText: String = "已保持后台连接"
+
         val isRunning: Boolean
             get() = serviceState == ServiceState.RUNNING
 
@@ -44,6 +50,8 @@ class KeepAliveService : Service() {
         fun startOrUpdate(context: Context, title: String, text: String): Boolean {
             val cleanTitle = title.ifBlank { "CrossAgents" }
             val cleanText = text.ifBlank { "已保持后台连接" }
+            latestTitle = cleanTitle
+            latestText = cleanText
             stopRequested = false
             if (serviceState == ServiceState.RUNNING) {
                 updateNotificationOnly(context, cleanTitle, cleanText)
@@ -66,14 +74,21 @@ class KeepAliveService : Service() {
         }
 
         fun updateNotificationOnly(context: Context, title: String, text: String) {
+            latestTitle = title.ifBlank { "CrossAgents" }
+            latestText = text.ifBlank { "已保持后台连接" }
             if (serviceState != ServiceState.RUNNING) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             ensureChannel(nm)
             try {
-                nm.notify(NOTIFICATION_ID, buildNotification(context, title, text))
+                nm.notify(NOTIFICATION_ID, buildNotification(context, latestTitle, latestText))
             } catch (_: Exception) {
                 // ignore if notification permission is denied
             }
+        }
+
+        fun refreshNotification(context: Context) {
+            if (serviceState != ServiceState.RUNNING) return
+            updateNotificationOnly(context, latestTitle, latestText)
         }
 
         fun stop(context: Context) {
@@ -135,8 +150,8 @@ class KeepAliveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "CrossAgents" } ?: "CrossAgents"
-        val text = intent.getStringExtra(EXTRA_TEXT)?.ifBlank { "已保持后台连接" } ?: "已保持后台连接"
+        val title = latestTitle.ifBlank { intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "CrossAgents" } ?: "CrossAgents" }
+        val text = latestText.ifBlank { intent.getStringExtra(EXTRA_TEXT)?.ifBlank { "已保持后台连接" } ?: "已保持后台连接" }
         val notification = buildNotification(this, title, text)
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING

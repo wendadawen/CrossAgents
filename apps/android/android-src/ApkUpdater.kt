@@ -1,6 +1,7 @@
 package dev.crossagents.android
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -45,9 +46,19 @@ class ApkUpdater(
 ) {
     companion object {
         private const val DEFAULT_REPO = "__GITHUB_REPOSITORY__"
+        private const val PREFS_NAME = "crossagents_android_prefs"
+        private const val KEY_MIRROR_MODE = "update_mirror_mode"
+        private const val KEY_MIRROR_CUSTOM = "update_mirror_custom"
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val READ_TIMEOUT_MS = 30_000
+        private const val MANIFEST_CONNECT_TIMEOUT_MS = 10_000
+        private const val MANIFEST_READ_TIMEOUT_MS = 15_000
         private const val MAX_REDIRECTS = 8
+        private val BUILTIN_MIRRORS = listOf(
+            "https://gh-proxy.org/",
+            "https://ghfast.top/",
+            "https://ghproxy.net/",
+        )
         private val ALLOWED_HOSTS = setOf(
             "github.com",
             "objects.githubusercontent.com",
@@ -58,12 +69,17 @@ class ApkUpdater(
         private val SHA256_RE = Regex("^[0-9a-fA-F]{64}$")
     }
 
+    private data class MirrorConfig(val mode: String, val customUrl: String)
+
     private val executor = Executors.newSingleThreadExecutor()
     private val checking = AtomicBoolean(false)
     private val downloading = AtomicBoolean(false)
 
     @Volatile
     private var pendingManifest: AndroidUpdateManifest? = null
+
+    @Volatile
+    private var lastWorkingMirrorPrefix: String? = null
 
     @Volatile
     private var downloadedApk: File? = null
@@ -73,6 +89,9 @@ class ApkUpdater(
 
     @Volatile
     private var pendingInstallAfterPermission: Boolean = false
+
+    @Volatile
+    private var lastPermissionNeeded: Boolean = false
 
     @Volatile
     private var currentStateJson: String = JSONObject()
@@ -97,6 +116,29 @@ class ApkUpdater(
 
     @JavascriptInterface
     fun getStateJson(): String = currentStateJson
+
+    @JavascriptInterface
+    fun getMirrorConfigJson(): String = mirrorConfigJson(loadMirrorConfig()).toString()
+
+    @JavascriptInterface
+    fun setMirrorConfig(mode: String?, customUrl: String?): String {
+        val rawMode = mode?.trim() ?: "auto"
+        val cleanMode = if (rawMode == "auto" || rawMode == "direct" || rawMode == "custom") rawMode else "auto"
+        val rawCustom = customUrl?.trim() ?: ""
+        val cleanCustom = if (rawCustom.isEmpty()) {
+            ""
+        } else {
+            normalizeMirrorPrefix(rawCustom)
+                ?: return JSONObject().put("error", "自定义镜像必须是有效的 https:// 网址").toString()
+        }
+        if (cleanMode == "custom" && cleanCustom.isEmpty()) {
+            return JSONObject().put("error", "选择自定义镜像时，请填写 https:// 镜像地址").toString()
+        }
+        val cfg = MirrorConfig(cleanMode, cleanCustom)
+        saveMirrorConfig(cfg)
+        lastWorkingMirrorPrefix = null
+        return mirrorConfigJson(cfg).toString()
+    }
 
     @JavascriptInterface
     fun check() {
@@ -139,12 +181,14 @@ class ApkUpdater(
                 if (cached != null) {
                     downloadedApk = cached
                     downloadedVersion = manifest.version
+                    val permNeeded = !canInstallPackages()
+                    lastPermissionNeeded = permNeeded
                     emitState(
                         JSONObject()
                             .put("state", "ready")
                             .put("current", current)
                             .put("version", manifest.version)
-                            .put("permission_needed", !canInstallPackages()),
+                            .put("permission_needed", permNeeded),
                     )
                     return@execute
                 }
@@ -184,8 +228,10 @@ class ApkUpdater(
             )
             return
         }
-        if (executor.isShutdown || !downloading.compareAndSet(false, true)) return
-        emitProgress(current, pendingManifest?.version ?: "", 0)
+        if (executor.isShutdown || checking.get() || !downloading.compareAndSet(false, true)) return
+        pendingManifest?.version?.takeIf { it.isNotEmpty() }?.let { ver ->
+            emitProgress(current, ver, 0)
+        }
         executor.execute {
             var tempFile: File? = null
             try {
@@ -213,63 +259,84 @@ class ApkUpdater(
                 val partFile = File(dir, "CrossAgents-Android-$safeVer.apk.part")
                 val targetFile = File(dir, "CrossAgents-Android-$safeVer.apk")
                 tempFile = partFile
-                if (partFile.exists()) partFile.delete()
 
-                emitProgress(current, manifest.version, 0)
-                val conn = openTrustedHttps(
-                    manifest.url,
-                    accept = "application/vnd.android.package-archive, application/octet-stream, */*",
-                    readTimeoutMs = 60_000,
-                )
-                try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        throw HttpStatusException(code, "下载失败（HTTP $code）")
-                    }
-                    val headerLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-                    val totalBytes = if (headerLen > 0) headerLen else manifest.size
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val buf = ByteArray(32 * 1024)
-                    var readTotal = 0L
-                    var lastPercent = 0
-                    var lastEmitMs = System.currentTimeMillis()
+                val prefixes = orderedMirrorPrefixes(lastWorkingMirrorPrefix)
+                var lastDownloadErr: Exception? = null
+                var downloadedOk = false
 
-                    BufferedInputStream(conn.inputStream).use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                output.write(buf, 0, n)
-                                digest.update(buf, 0, n)
-                                readTotal += n
-                                if (totalBytes > 0) {
-                                    val pct = ((readTotal * 100L) / totalBytes).toInt().coerceIn(1, 99)
-                                    val now = System.currentTimeMillis()
-                                    if (pct > lastPercent && (now - lastEmitMs >= 120L || pct >= 99)) {
-                                        lastPercent = pct
-                                        lastEmitMs = now
-                                        emitProgress(current, manifest.version, pct)
+                for (prefix in prefixes) {
+                    if (partFile.exists()) partFile.delete()
+                    emitProgress(current, manifest.version, 0)
+                    val candidateUrl = applyMirrorPrefix(manifest.url, prefix)
+                    val extraHost = prefixHost(prefix)
+                    try {
+                        val conn = openTrustedHttps(
+                            candidateUrl,
+                            accept = "application/vnd.android.package-archive, application/octet-stream, */*",
+                            readTimeoutMs = 60_000,
+                            extraAllowedHost = extraHost,
+                        )
+                        try {
+                            val code = conn.responseCode
+                            if (code !in 200..299) {
+                                throw HttpStatusException(code, "下载失败（HTTP $code）")
+                            }
+                            val headerLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                            val totalBytes = if (headerLen > 0) headerLen else manifest.size
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            val buf = ByteArray(32 * 1024)
+                            var readTotal = 0L
+                            var lastPercent = 0
+                            var lastEmitMs = System.currentTimeMillis()
+
+                            BufferedInputStream(conn.inputStream).use { input ->
+                                FileOutputStream(partFile).use { output ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        output.write(buf, 0, n)
+                                        digest.update(buf, 0, n)
+                                        readTotal += n
+                                        if (totalBytes > 0) {
+                                            val pct = ((readTotal * 100L) / totalBytes).toInt().coerceIn(1, 99)
+                                            val now = System.currentTimeMillis()
+                                            if (pct > lastPercent && (now - lastEmitMs >= 120L || pct >= 99)) {
+                                                lastPercent = pct
+                                                lastEmitMs = now
+                                                emitProgress(current, manifest.version, pct)
+                                            }
+                                        }
                                     }
+                                    output.flush()
                                 }
                             }
-                            output.flush()
+
+                            if (manifest.size > 0 && readTotal != manifest.size) {
+                                partFile.delete()
+                                throw IOException("安装包大小不匹配（期望 ${manifest.size} 字节，实际 $readTotal 字节），请重试")
+                            }
+
+                            val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                            if (!actualHex.equals(manifest.sha256, ignoreCase = true)) {
+                                partFile.delete()
+                                throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
+                            }
+
+                            emitProgress(current, manifest.version, 100)
+                            lastWorkingMirrorPrefix = prefix
+                            downloadedOk = true
+                            break
+                        } finally {
+                            conn.disconnect()
                         }
-                    }
-
-                    if (manifest.size > 0 && readTotal != manifest.size) {
+                    } catch (err: Exception) {
                         partFile.delete()
-                        throw IOException("安装包大小不匹配（期望 ${manifest.size} 字节，实际 $readTotal 字节），请重试")
+                        lastDownloadErr = err
                     }
+                }
 
-                    val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (!actualHex.equals(manifest.sha256, ignoreCase = true)) {
-                        partFile.delete()
-                        throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
-                    }
-
-                    emitProgress(current, manifest.version, 100)
-                } finally {
-                    conn.disconnect()
+                if (!downloadedOk) {
+                    throw lastDownloadErr ?: IOException("下载安装包失败，请稍后重试")
                 }
 
                 // Clean older APKs before promoting the newly verified file.
@@ -320,14 +387,28 @@ class ApkUpdater(
     }
 
     fun onHostResume() {
-        if (!pendingInstallAfterPermission) return
-        pendingInstallAfterPermission = false
         val apk = downloadedApk
         if (apk == null || !apk.exists()) {
+            pendingInstallAfterPermission = false
             return
         }
-        if (canInstallPackages()) {
-            launchInstallerOrAskPermission()
+        if (pendingInstallAfterPermission) {
+            pendingInstallAfterPermission = false
+            if (canInstallPackages()) {
+                launchInstallerOrAskPermission()
+            }
+            return
+        }
+        if (lastPermissionNeeded && canInstallPackages()) {
+            lastPermissionNeeded = false
+            val ver = downloadedVersion ?: pendingManifest?.version ?: return
+            emitState(
+                JSONObject()
+                    .put("state", "ready")
+                    .put("current", currentVersionName())
+                    .put("version", ver)
+                    .put("permission_needed", false),
+            )
         }
     }
 
@@ -351,6 +432,7 @@ class ApkUpdater(
         }
 
         if (!canInstallPackages()) {
+            lastPermissionNeeded = true
             pendingInstallAfterPermission = true
             emitState(
                 JSONObject()
@@ -363,6 +445,7 @@ class ApkUpdater(
             return
         }
 
+        lastPermissionNeeded = false
         pendingInstallAfterPermission = false
         emitState(
             JSONObject()
@@ -420,14 +503,109 @@ class ApkUpdater(
         }
     }
 
+    private fun normalizeMirrorPrefix(raw: String?): String? {
+        val trimmed = raw?.trim() ?: ""
+        if (trimmed.isEmpty()) return null
+        return try {
+            val uri = URI(trimmed)
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
+            val host = uri.host?.lowercase(Locale.US) ?: ""
+            if (scheme != "https" || host.isEmpty()) return null
+            trimmed.trimEnd('/') + "/"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun loadMirrorConfig(): MirrorConfig {
+        val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawMode = prefs.getString(KEY_MIRROR_MODE, "auto")?.trim() ?: "auto"
+        val mode = if (rawMode == "auto" || rawMode == "direct" || rawMode == "custom") rawMode else "auto"
+        val customUrl = normalizeMirrorPrefix(prefs.getString(KEY_MIRROR_CUSTOM, "")) ?: ""
+        return MirrorConfig(mode = mode, customUrl = customUrl)
+    }
+
+    private fun saveMirrorConfig(cfg: MirrorConfig) {
+        val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_MIRROR_MODE, cfg.mode)
+            .putString(KEY_MIRROR_CUSTOM, cfg.customUrl)
+            .apply()
+    }
+
+    private fun mirrorConfigJson(cfg: MirrorConfig): JSONObject {
+        val arr = JSONArray()
+        BUILTIN_MIRRORS.forEach { arr.put(it) }
+        return JSONObject()
+            .put("mode", cfg.mode)
+            .put("customUrl", cfg.customUrl)
+            .put("builtinMirrors", arr)
+    }
+
+    private fun orderedMirrorPrefixes(preferred: String? = null): List<String?> {
+        val cfg = loadMirrorConfig()
+        val out = ArrayList<String?>(6)
+        fun addUnique(prefix: String?) {
+            if (!out.contains(prefix)) out.add(prefix)
+        }
+        if (cfg.mode == "direct") {
+            addUnique(null)
+            return out
+        }
+        if (preferred != null) addUnique(preferred)
+        if (cfg.mode == "custom") {
+            normalizeMirrorPrefix(cfg.customUrl)?.let { addUnique(it) }
+        }
+        BUILTIN_MIRRORS.forEach { addUnique(it) }
+        addUnique(null)
+        return out
+    }
+
+    private fun prefixHost(prefix: String?): String? {
+        if (prefix.isNullOrBlank()) return null
+        return try {
+            URI(prefix).host?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applyMirrorPrefix(targetUrl: String, prefix: String?): String {
+        val cleanPrefix = normalizeMirrorPrefix(prefix) ?: return targetUrl
+        val host = try {
+            URI(targetUrl).host?.lowercase(Locale.US) ?: ""
+        } catch (_: Exception) {
+            return targetUrl
+        }
+        if (host !in ALLOWED_HOSTS) return targetUrl
+        return "$cleanPrefix$targetUrl"
+    }
+
     private fun loadManifest(): AndroidUpdateManifest {
         val primaryUrl = "https://github.com/$DEFAULT_REPO/releases/latest/download/android-latest.json"
+        var lastErr: Exception? = null
+        for (prefix in orderedMirrorPrefixes()) {
+            val candidateUrl = applyMirrorPrefix(primaryUrl, prefix)
+            val extraHost = prefixHost(prefix)
+            try {
+                val body = fetchString(
+                    candidateUrl,
+                    accept = "application/json",
+                    extraAllowedHost = extraHost,
+                    connectTimeoutMs = MANIFEST_CONNECT_TIMEOUT_MS,
+                    readTimeoutMs = MANIFEST_READ_TIMEOUT_MS,
+                )
+                val manifest = parseManifestJson(body)
+                lastWorkingMirrorPrefix = prefix
+                return manifest
+            } catch (err: Exception) {
+                lastErr = err
+            }
+        }
         return try {
-            val body = fetchString(primaryUrl, accept = "application/json")
-            parseManifestJson(body)
-        } catch (err: HttpStatusException) {
-            if (err.status != 404) throw err
             loadManifestFromReleasesApi()
+        } catch (_: Exception) {
+            throw lastErr ?: IOException("无法获取有效的更新清单")
         }
     }
 
@@ -476,8 +654,20 @@ class ApkUpdater(
         return AndroidUpdateManifest(version = version, url = url, sha256 = sha256, size = size)
     }
 
-    private fun fetchString(urlStr: String, accept: String): String {
-        val conn = openTrustedHttps(urlStr, accept = accept, readTimeoutMs = READ_TIMEOUT_MS)
+    private fun fetchString(
+        urlStr: String,
+        accept: String,
+        extraAllowedHost: String? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): String {
+        val conn = openTrustedHttps(
+            urlStr,
+            accept = accept,
+            readTimeoutMs = readTimeoutMs,
+            extraAllowedHost = extraAllowedHost,
+            connectTimeoutMs = connectTimeoutMs,
+        )
         return try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -493,13 +683,15 @@ class ApkUpdater(
         urlStr: String,
         accept: String,
         readTimeoutMs: Int,
+        extraAllowedHost: String? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     ): HttpURLConnection {
         var currentUrl = urlStr
         for (hop in 0..MAX_REDIRECTS) {
-            validateTrustedHttpsUrl(currentUrl)
+            validateTrustedHttpsUrl(currentUrl, extraAllowedHost)
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = CONNECT_TIMEOUT_MS
+                connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", "CrossAgents-Android/${currentVersionName()}")
                 setRequestProperty("Accept", accept)
@@ -519,11 +711,12 @@ class ApkUpdater(
         throw IOException("更新重定向次数过多")
     }
 
-    private fun validateTrustedHttpsUrl(urlStr: String) {
+    private fun validateTrustedHttpsUrl(urlStr: String, extraAllowedHost: String? = null) {
         val uri = URI(urlStr)
         val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
         val host = uri.host?.lowercase(Locale.US) ?: ""
-        if (scheme != "https" || host !in ALLOWED_HOSTS) {
+        val allowed = host in ALLOWED_HOSTS || (extraAllowedHost != null && host == extraAllowedHost)
+        if (scheme != "https" || !allowed) {
             throw IOException("拒绝从不受信任的地址获取更新：$host")
         }
     }

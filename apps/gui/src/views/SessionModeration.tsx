@@ -14,7 +14,7 @@ import "./moderation.css";
 const newChatWorkspace = (agent: Agent) => (isChat(agent) ? "" : wsKey(homeOf(agent)));
 
 /** A fresh turn shows the reminder again, even if the last one was dismissed. */
-export function SessionModeration({ agent, turn }: { agent: Agent; turn: TranscriptTurn }) {
+export function SessionModeration({ agent, turn, onCarryOn }: { agent: Agent; turn: TranscriptTurn; onCarryOn?: () => void }) {
   const [dismissed, setDismissed] = useState(false);
   const compact = useCompact(agent);
   useEffect(() => setDismissed(false), [turn.message_id]);
@@ -23,7 +23,8 @@ export function SessionModeration({ agent, turn }: { agent: Agent; turn: Transcr
   const carryOn = () => {
     setDismissed(true);
     // The composer is untouched and still enabled; put the cursor where the person sends.
-    document.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus();
+    if (onCarryOn) onCarryOn();
+    else document.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus();
   };
 
   return (
@@ -41,7 +42,7 @@ export function SessionModeration({ agent, turn }: { agent: Agent; turn: Transcr
         原样重试只会再烧一次 token。
       </p>
       <div className="moderation-actions">
-        <a className="button small" href="#/" onClick={() => selectWorkspace(newChatWorkspace(agent))}>
+        <a className="button small" href="#/new" onClick={() => selectWorkspace(newChatWorkspace(agent))}>
           新开会话
         </a>
         <button

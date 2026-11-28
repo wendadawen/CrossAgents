@@ -78,3 +78,42 @@ test("every CSS custom property referenced without a fallback is defined", () =>
   }
   assert.deepEqual(missing, []);
 });
+
+test("navigation replaces transient #/new route and uses semantic stepBack", () => {
+  const homeTsx = readGui("views/Home.tsx");
+  const backButtonTsx = readGui("shell/BackButton.tsx");
+  assert.equal(homeTsx.includes('replaceNavigate("s"'), true);
+  assert.equal(homeTsx.includes('replaceNavigate("runs"'), true);
+  assert.equal(backButtonTsx.includes("stepBack(route)"), true);
+});
+
+test("remoteBridge syncs device.updated metadata and handles POST outcome_unknown", () => {
+  const remoteBridgeTs = readGui("remote/remoteBridge.ts");
+  assert.equal(remoteBridgeTs.includes('"device.updated"'), true);
+  assert.equal(remoteBridgeTs.includes("syncDeviceMeta"), true);
+  assert.equal(remoteBridgeTs.includes('"outcome_unknown"'), true);
+});
+
+test("mobile focus guards suppress unwanted keyboard popups on touchscreens", () => {
+  const menuTsx = readGui("menu.tsx");
+  const composerTsx = readGui("views/SessionComposer.tsx");
+  const homeTsx = readGui("views/Home.tsx");
+  assert.equal(menuTsx.includes("!touch"), true);
+  assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
+  assert.equal(homeTsx.includes("autoFocus={!touch}"), true);
+});
+
+test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
+  const homeTsx = readGui("views/Home.tsx");
+  const stylesCss = readGui("styles.css");
+  const mobileCss = readGui("mobile.css");
+  const afCss = readGui("activityfeed.css");
+  assert.equal(homeTsx.includes("<ReasoningPicks"), true);
+  assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
+  assert.equal(/\.device-level-select\s*\{[^}]*width:\s*auto;/.test(stylesCss), true);
+  assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(mobileCss.includes(".main > .topbar,\n  .pane > .topbar"), true);
+  assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(mobileCss), true);
+  assert.equal(/background:\s*var\(--surface\)/.test(stylesCss.slice(stylesCss.indexOf(".phase-models-row > select"), stylesCss.indexOf(".phase-models-actions"))), false);
+  assert.equal(/\.af-field\s+select\s*\{[^}]*padding:\s*3px\s+26px\s+3px\s+8px;/.test(afCss), true);
+});

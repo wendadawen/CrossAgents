@@ -110,8 +110,9 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
   return (
     <>
       <ChipMenu
+        className="chip-model"
         icon={<VendorMark plugin={agent.plugin} size={13} />}
-        label={label ? `${modelLabel} · ${label}` : modelLabel}
+        label={modelLabel}
         title={`模型：${agent.model ?? "插件默认"}${label ? ` · 推理 ${label}` : ""} · 下一轮起生效（Ctrl+Shift+M）`}
         items={modelItems}
         searchable
@@ -119,7 +120,7 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
         openSignal={openSignal}
         up
       />
-      {variantPlugin && <ReasoningPicks plugin={info} model={agent.model} variantsOnly onChange={(model, next) => void apply(model, next)} />}
+      <ReasoningPicks plugin={info} model={agent.model} effort={activeEffort ?? ""} onChange={(model, next) => void apply(model, next)} />
       {error && (
         <span className="chip danger" title={error}>
           切换失败

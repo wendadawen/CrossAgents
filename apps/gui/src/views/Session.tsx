@@ -2,6 +2,9 @@ import { Scale } from "lucide-react";
 import { CouncilModal } from "../CouncilModal";
 import { NarrowBackButton } from "../shell/BackButton";
 import { writeClipboard } from "../lib/clipboard";
+import { isImeEvent } from "../lib/ime";
+import { useBackHandler } from "../lib/useBackHandler";
+import { isTouchPrimary } from "../lib/useInputMode";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { shortcut, shortcutPlatform } from "../lib/shortcuts";
 import type { Agent } from "@bindings/Agent";
@@ -185,8 +188,9 @@ export function SessionView({
       card.id = `human-item-${questionId}`;
       card.scrollIntoView({ block: "nearest" });
       const input = card.querySelector<HTMLElement>("input, textarea");
-      if (!input) card.tabIndex = -1;
-      (input ?? card).focus();
+      const touch = isTouchPrimary();
+      if (touch || !input) card.tabIndex = -1;
+      (touch ? card : input ?? card).focus();
     };
     const observer = new MutationObserver(locate);
     observer.observe(area, { childList: true, subtree: true });
@@ -199,9 +203,11 @@ export function SessionView({
   // header opens. The plain info rail needs more room, since nothing waits on it.
   const [drawer, setDrawer] = useState(false);
   const [width, setWidth] = useState(0);
+  const paneRef = useRef<HTMLElement | null>(null);
   const ro = useRef<ResizeObserver | null>(null);
   // A callback ref: the section mounts once the transcript has loaded.
   const measure = useCallback((el: HTMLElement | null) => {
+    paneRef.current = el;
     ro.current?.disconnect();
     if (!el) return;
     setWidth(el.clientWidth);
@@ -224,6 +230,8 @@ export function SessionView({
 
   // A drawer that no longer has to be one (the window widened) is not a drawer left open.
   const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerOpen = !rail && Boolean(side) && drawer;
+  useBackHandler(drawerOpen, () => setDrawer(false));
   useEffect(() => {
     if (!drawer) return;
     drawerRef.current?.focus();
@@ -262,7 +270,12 @@ export function SessionView({
               {onClose && <button onClick={onClose}>关闭这一栏</button>}
             </div>
           ) : error ? (
-            <ErrorBox error={error} />
+            <>
+              <ErrorBox error={error} />
+              <button type="button" className="ghost small" style={{ marginTop: 10 }} onClick={reload}>
+                重试
+              </button>
+            </>
           ) : (
             <p className="muted">加载中…</p>
           )}
@@ -317,7 +330,7 @@ export function SessionView({
       .join("\n");
     if (!quoted) return;
     setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`));
-    document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    paneRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
   };
 
   return (
@@ -372,7 +385,13 @@ export function SessionView({
               <span className="mono small">{transcript.error}</span>
             </div>
           )}
-          {poisoned && !agent.archived_at && <SessionModeration agent={agent} turn={poisoned} />}
+          {poisoned && !agent.archived_at && (
+            <SessionModeration
+              agent={agent}
+              turn={poisoned}
+              onCarryOn={() => paneRef.current?.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus()}
+            />
+          )}
           {agent.archived_at ? (
             <div className="archived-bar">
               <Icon name="archive" size={14} />
@@ -736,6 +755,7 @@ function MoreMenu({
     setOpen(false);
     if (focus) button.current?.focus();
   }, []);
+  useBackHandler(open, () => close(false));
   useEffect(() => {
     if (!open) return;
     // The first item takes focus, so the menu is usable from the keyboard at once.
@@ -852,8 +872,8 @@ function AgentName({ agent }: { agent: Agent }) {
         onChange={(e) => setValue(e.target.value)}
         onBlur={() => void save()}
         onKeyDown={(e) => {
-          if (e.key === "Enter") void save();
-          if (e.key === "Escape") {
+          if (e.key === "Enter" && !isImeEvent(e)) void save();
+          if (e.key === "Escape" && !isImeEvent(e)) {
             setEditing(false);
             setError(undefined);
           }

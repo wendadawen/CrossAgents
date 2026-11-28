@@ -38,7 +38,7 @@ struct HubFile {
     port: u16,
 }
 
-fn hub_home() -> Result<PathBuf, String> {
+pub(crate) fn hub_home() -> Result<PathBuf, String> {
     std::env::var_os("CROSSAGENTS_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -299,6 +299,8 @@ fn main() {
         updates::updates_watch,
         updates::updates_check,
         updates::updates_install,
+        updates::updates_get_mirror,
+        updates::updates_set_mirror,
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {

@@ -17,7 +17,7 @@ import { useSyncExternalStore } from "react";
 import type { AgentExit } from "@bindings/AgentExit";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { onHubEvent } from "./hub";
+import { onAgentsLoaded, onHubEvent, onHubReset } from "./hub";
 import { turnNeedsAttention } from "./lib/delivery";
 import { stepLine } from "./lib/workGroups";
 import { addSample, type RateSample } from "./lib/tokenRate";
@@ -58,6 +58,7 @@ const exits = new Map<string, AgentExit & { message: string }>();
  * each transcript): the only source of "忙" outside the conversation itself (P1-4).
  */
 const deliveries = new Map<string, DeliveryStatus>();
+const deliveryUpdatedAt = new Map<string, number>();
 const fromHuman = new Set<string>(); // message ids of messages a person sent
 let unread: Record<string, Unread> = load();
 let viewing: string[] = [];
@@ -85,10 +86,29 @@ function changed() {
 
 /** Keeps the hub's delivery state for `id`; the transcript and `agent.delivery_changed` both call it. */
 export function noteDelivery(id: string, delivery: DeliveryStatus) {
+  deliveryUpdatedAt.set(id, Date.now());
   const had = deliveries.get(id);
   if (had && had.state === delivery.state && had.queued === delivery.queued) return;
   deliveries.set(id, delivery);
   changed();
+}
+
+/** Clears stale non-idle delivery entries once REST `/v1/agents` confirms the agent settled. */
+export function reconcileDeliveriesWithAgents(agents: readonly { id: string; status: string }[]) {
+  const now = Date.now();
+  let dirty = false;
+  for (const agent of agents) {
+    if (agent.status !== "idle" && agent.status !== "stopped") continue;
+    const entry = deliveries.get(agent.id);
+    if (!entry || entry.state === "idle") continue;
+    const updatedAt = deliveryUpdatedAt.get(agent.id) ?? 0;
+    if (now - updatedAt > 3000) {
+      deliveries.delete(agent.id);
+      deliveryUpdatedAt.delete(agent.id);
+      dirty = true;
+    }
+  }
+  if (dirty) changed();
 }
 
 /** A session's delivery state, or undefined before the hub has said anything about it. */
@@ -146,8 +166,23 @@ function patchCall(id: string, ts: number, toolCallId: string, change: (call: Ca
 }
 
 /** Starts following the event stream; idempotent. */
-export function startActivity() {  if (started) return;
+export function startActivity() {
+  if (started) return;
   started = true;
+  onHubReset(() => {
+    activity.clear();
+    pulses.clear();
+    rates.clear();
+    errors.clear();
+    exits.clear();
+    deliveries.clear();
+    deliveryUpdatedAt.clear();
+    fromHuman.clear();
+    changed();
+  });
+  onAgentsLoaded((agents) => {
+    reconcileDeliveriesWithAgents(agents);
+  });
   onHubEvent((e) => {
     switch (e.type) {
       case "agent.input":

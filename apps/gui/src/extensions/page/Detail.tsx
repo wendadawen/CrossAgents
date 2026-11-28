@@ -15,7 +15,7 @@ import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import { api, errorText } from "../../api";
 import { ErrorBox, Icon, useAgents } from "../../components";
 import { useSharedHubResource } from "../../hub";
-import { navigate } from "../../router";
+import { replaceNavigate } from "../../router";
 import { NarrowBackButton } from "../../shell/BackButton";
 import { useExtensions } from "../defaults";
 import type { ExtensionView } from "../host";
@@ -42,7 +42,7 @@ export function ExtensionDetail({ name }: { name: string }) {
   return (
     <>
       <div className="topbar">
-        <NarrowBackButton onClick={() => navigate("extensions")} />
+        <NarrowBackButton onClick={() => replaceNavigate("extensions")} />
         <span className="title">{name}</span>
       </div>
       <div className="page">

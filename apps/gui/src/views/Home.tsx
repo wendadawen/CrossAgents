@@ -5,7 +5,8 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, ApiError, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
-import { navigate } from "../App";
+import { replaceNavigate } from "../router";
+import { useIsTouch } from "../lib/useInputMode";
 import { Avatar, BrandMark, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
 import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
@@ -215,6 +216,7 @@ export function HomeView() {
   // Screenshots and files for the first message: the chat's, or the run lead's kickoff. What
   // the agent takes is only known once it exists; the hub checks then and says why.
   const files = useHeld(setError);
+  const touch = useIsTouch();
   const ref = useRef<HTMLTextAreaElement>(null);
 
   // The files come back once, after `useHeld` exists; the text was restored above.
@@ -480,7 +482,7 @@ export function HomeView() {
         if (chatPermission !== permissionOf(chosenSession.agent)) await applyPermission(chosenSession.agent, chatPermission);
         await api.chat(chosenSession.agent.id, chatBody(typed, chosenSession, uploads()));
         sent();
-        navigate("s", chosenSession.agent.id);
+        replaceNavigate("s", chosenSession.agent.id);
         return;
       }
       if (chosenImport) {
@@ -496,7 +498,7 @@ export function HomeView() {
         }
         setImportPick(undefined);
         sent();
-        navigate("s", agent.id);
+        replaceNavigate("s", agent.id);
         return;
       }
       if (!chatModel) return;
@@ -513,7 +515,7 @@ export function HomeView() {
       // Into the conversation at once; the message shows there while the agent starts.
       void sendMessage(agent.id, text, { attachments: uploads() }).catch(() => {});
       sent();
-      navigate("s", agent.id);
+      replaceNavigate("s", agent.id);
     } catch (err) {
       fail(err);
     } finally {
@@ -580,7 +582,7 @@ export function HomeView() {
         },
       });
       sent();
-      navigate("runs", run.id);
+      replaceNavigate("runs", run.id);
     } catch (err) {
       fail(err);
     } finally {
@@ -1009,7 +1011,7 @@ export function HomeView() {
             onClick={mention.sync}
             onKeyDown={(e) => mention.onKeyDown(e) || onKey(e)}
             placeholder={t(mode === "chat" ? "home.chatPlaceholder" : "home.placeholder")}
-            autoFocus
+            autoFocus={!touch}
           />
           {pathEntry && (
             <div className="home-path">
@@ -1104,7 +1106,7 @@ export function HomeView() {
                 <ChipMenu
                   className="chip-model"
                   icon={<VendorMark plugin={chatModel.plugin} size={14} />}
-                  label={effortOn ? `${chipLabel(chatModel)} · ${effortLabel(effortOn)}` : chipLabel(chatModel)}
+                  label={chipLabel(chatModel)}
                   title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
                   items={chatItems}
                   searchable
@@ -1117,7 +1119,7 @@ export function HomeView() {
                 <ChipMenu
                   className="chip-model"
                   icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
-                  label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? (effortOn ? `${chipLabel(lead)} · ${effortLabel(effortOn)}` : chipLabel(lead)) : ""}
+                  label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
                   title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
                   items={leadItems}
                   searchable
@@ -1126,19 +1128,22 @@ export function HomeView() {
                   up
                 />
               )}
-              {/* After the model it applies to: the chat's, or the run lead's. */}
-              {!chosenSession && !chosenImport && activeChoice && usesVariantReasoning(activePlugin?.name) && (
+              {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
+              {!chosenSession && !chosenImport && activeChoice && (
                 <ReasoningPicks
                   plugin={activePlugin}
                   model={activeChoice.model}
-                  variantsOnly
-                  onChange={(model) => {
-                    if (!model) return;
-                    const next = { ...activeChoice, model };
-                    if (mode === "chat") {
-                      setChatPick(next);
-                      save(CHAT_MODEL_KEY, next);
-                    } else choose({ kind: "model", ...next });
+                  effort={effortOn}
+                  onChange={(nextModel, nextEffort) => {
+                    if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
+                      const next = { ...activeChoice, model: nextModel };
+                      if (mode === "chat") {
+                        setChatPick(next);
+                        save(CHAT_MODEL_KEY, next);
+                      } else choose({ kind: "model", ...next });
+                    } else {
+                      setEffort(nextEffort);
+                    }
                   }}
                 />
               )}

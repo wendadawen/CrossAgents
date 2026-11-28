@@ -41,11 +41,23 @@ const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
         webView.addJavascriptInterface(updater, "CrossAgentsAndroidUpdater")
         webView.addJavascriptInterface(KeepAliveBridge(this), "CrossAgentsAndroidKeepAlive")
         super.onWebViewCreate(webView)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript(
+                    "(function(){try{return Boolean(window.__crossagentsHandleBack&&window.__crossagentsHandleBack())}catch(e){return false}})()",
+                ) { result ->
+                    if (result?.trim() != "true") {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
     }
 
     override fun onResume() {
         super.onResume()
         crossAgentsUpdater?.onHostResume()
+        KeepAliveService.refreshNotification(this)
     }
 
     override fun onDestroy() {
@@ -93,13 +105,18 @@ export function patchMainActivityKt(rawSource) {
     return source;
   }
 
-  if (!source.includes("import android.webkit.WebView")) {
-    const pkgMatch = source.match(/^package\s+[^\r\n]+/m);
-    if (!pkgMatch) {
-      throw new Error("patch-android-manifest: package declaration not found in MainActivity.kt");
+  for (const importLine of [
+    "import android.webkit.WebView",
+    "import androidx.activity.OnBackPressedCallback",
+  ]) {
+    if (!source.includes(importLine)) {
+      const pkgMatch = source.match(/^package\s+[^\r\n]+/m);
+      if (!pkgMatch) {
+        throw new Error("patch-android-manifest: package declaration not found in MainActivity.kt");
+      }
+      const insertAt = pkgMatch.index + pkgMatch[0].length;
+      source = `${source.slice(0, insertAt)}\n${importLine}${source.slice(insertAt)}`;
     }
-    const insertAt = pkgMatch.index + pkgMatch[0].length;
-    source = `${source.slice(0, insertAt)}\n\nimport android.webkit.WebView${source.slice(insertAt)}`;
   }
 
   const classMatch = source.match(/class\s+MainActivity\s*:\s*TauriActivity\(\s*\)/);

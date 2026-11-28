@@ -90,6 +90,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
   let closeUnsub: (() => void) | null = null;
   let reconnectTimer: number | null = null;
   let backoffIdx = 0;
+  let sseRetryAttempt = 0;
   let connectEpoch = 0;
   let lastSeq: number | undefined;
   let eventsStarted = false;
@@ -275,6 +276,40 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     notifyConnectionState();
   }
 
+  function syncDeviceMeta(nextName?: string, nextLevel?: PairingRecord["level"]) {
+    if (!pairing) return;
+    const trimmedName = nextName?.trim();
+    const effectiveName = trimmedName || pairing.deviceName;
+    const effectiveLevel = nextLevel || pairing.level;
+    if (effectiveName === pairing.deviceName && effectiveLevel === pairing.level) return;
+    const updated: PairingRecord = {
+      ...pairing,
+      deviceName: effectiveName,
+      ...(effectiveLevel ? { level: effectiveLevel } : {}),
+    };
+    pairing = updated;
+    savePairing(updated);
+    notifySnapshots();
+    notifyConnectionState();
+  }
+
+  async function refreshCurrentDeviceMeta(t: HubTransport, epoch: number) {
+    if (!pairing?.deviceId) return;
+    try {
+      const res = await t.request("GET", "/v1/devices");
+      if (epoch !== connectEpoch || transport !== t || res.status < 200 || res.status >= 300) {
+        return;
+      }
+      const parsed = JSON.parse(res.body) as {
+        devices?: Array<{ id?: string; name?: string; level?: string }>;
+      };
+      const self = parsed?.devices?.find((d) => d.id === pairing?.deviceId);
+      if (self) syncDeviceMeta(self.name, self.level);
+    } catch {
+      // keep existing saved device name if /v1/devices is temporarily unavailable
+    }
+  }
+
   async function refreshHubDisplayName(t: HubTransport, epoch: number) {
     try {
       const res = await t.request("GET", "/v1/info");
@@ -293,14 +328,21 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       const parsed = JSON.parse(rawJson) as {
         seq?: number;
         type?: string;
-        data?: { id?: string; device?: { id?: string } };
+        data?: { id?: string; device?: { id?: string; name?: string; level?: string } };
       };
-      if (typeof parsed.seq === "number" && parsed.seq > (lastSeq ?? 0)) {
+      if (typeof parsed.seq === "number") {
+        if (lastSeq !== undefined && parsed.seq <= lastSeq) {
+          return;
+        }
         lastSeq = parsed.seq;
       }
+      sseRetryAttempt = 0;
       if (parsed.type === "device.revoked" && parsed.data?.device?.id === pairing?.deviceId) {
         markRevoked("该设备授权已在中心被吊销，请重新扫码配对");
         return;
+      }
+      if (parsed.type === "device.updated" && parsed.data?.device?.id === pairing?.deviceId) {
+        syncDeviceMeta(parsed.data.device.name, parsed.data.device.level);
       }
       if (parsed.type === "node.changed" && parsed.data?.id === "local" && transport && !transport.isClosed()) {
         void refreshHubDisplayName(transport, connectEpoch);
@@ -367,9 +409,14 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       }
 
       backoffIdx = 0;
+      sseRetryAttempt = 0;
+      // Attach the live SSE stream before transitioning to "connected" so prewarm and
+      // open SessionView transcript fetches never open a gap before live events begin.
+      await attachEventStream(t, epoch, 0);
+      if (epoch !== connectEpoch || transport !== t) return;
       setState("connected", "", true);
       void refreshHubDisplayName(t, epoch);
-      await attachEventStream(t, epoch, 0);
+      void refreshCurrentDeviceMeta(t, epoch);
     } catch (err) {
       if (epoch !== connectEpoch) return;
       const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
@@ -400,11 +447,13 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
             markRevoked(err.message);
             return;
           }
-          if (!t.isClosed() && transport === t && attempt < 2) {
+          if (!t.isClosed() && transport === t && sseRetryAttempt < 2) {
+            sseRetryAttempt += 1;
+            const nextAttempt = sseRetryAttempt;
             sseRetryTimer = window.setTimeout(() => {
               sseRetryTimer = null;
-              void attachEventStream(t, epoch, attempt + 1);
-            }, 1200 * (attempt + 1));
+              void attachEventStream(t, epoch, nextAttempt);
+            }, 1200 * nextAttempt);
             return;
           }
           setState("offline", err.message || "实时连接已断开，正在重连…", true);
@@ -416,6 +465,9 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         return;
       }
       sseHandle = handle;
+      if (attempt > 0 && phase === "connected") {
+        emitStatus(true);
+      }
     } catch (err) {
       if (epoch !== connectEpoch) return;
       const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
@@ -423,11 +475,13 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         markRevoked(te.message);
         return;
       }
-      if (!t.isClosed() && transport === t && attempt < 2) {
+      if (!t.isClosed() && transport === t && sseRetryAttempt < 2) {
+        sseRetryAttempt += 1;
+        const nextAttempt = sseRetryAttempt;
         sseRetryTimer = window.setTimeout(() => {
           sseRetryTimer = null;
-          void attachEventStream(t, epoch, attempt + 1);
-        }, 1200 * (attempt + 1));
+          void attachEventStream(t, epoch, nextAttempt);
+        }, 1200 * nextAttempt);
         return;
       }
       setState("offline", te.message || "实时事件流连接失败，正在重连…", true);
@@ -664,6 +718,17 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         } else if (cur.isClosed() && pairing && phase !== "revoked") {
           setState("offline", te.message || "连接已断开，正在重连…", true);
           scheduleReconnect(connectEpoch);
+        }
+        if (method === "POST" && te.code !== "unauthorized" && !te.status) {
+          return {
+            status: 0,
+            body: JSON.stringify({
+              error: {
+                code: "outcome_unknown",
+                message: te.message || "请求未收到中心回复，消息可能已经送达",
+              },
+            }),
+          };
         }
         throw new Error(te.message);
       }

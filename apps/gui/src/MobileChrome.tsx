@@ -8,7 +8,7 @@ import { useQuestions } from "./questions";
 import { formatApkSize } from "./remote/androidUpdater";
 import { toggleSidebar } from "./titlebar";
 import { selectWorkspace } from "./workspace";
-import { navigate } from "./App";
+import { navigate, stepBack } from "./router";
 
 function routeTitle(route: string[], agents: ReturnType<typeof useAgents>["data"]): string {
   const [section, a] = route;
@@ -91,7 +91,7 @@ export function MobileTopbar({
           <button
             type="button"
             className="mobile-tb-btn"
-            onClick={() => history.back()}
+            onClick={() => stepBack(route)}
             aria-label="返回"
           >
             <ArrowLeft size={18} />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 import { X } from "lucide-react";
+import { useBackHandler } from "../lib/useBackHandler";
 
 export function QrScannerModal({
   onScanned,
@@ -13,6 +14,8 @@ export function QrScannerModal({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hint, setHint] = useState("将电脑端 CrossAgents 的配对二维码置于框内");
   const [error, setError] = useState<string>();
+
+  useBackHandler(true, onClose);
 
   useEffect(() => {
     let active = true;

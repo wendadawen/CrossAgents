@@ -13,6 +13,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "./api";
 import { ErrorBox, ModelMark, Prose, ago, vendorName } from "./components";
 import { prettyModel } from "./lib/models";
+import { useBackHandler } from "./lib/useBackHandler";
 
 interface SeatDraft {
   key: number;
@@ -64,6 +65,8 @@ export function CouncilModal({
   const [seats, setSeats] = useState<SeatDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+
+  useBackHandler(true, onClose);
 
   // Load installed plugins & recent council history on open.
   useEffect(() => {

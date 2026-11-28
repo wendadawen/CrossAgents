@@ -40,7 +40,7 @@ class KeepAliveBridge(private val activity: Activity) {
 
     @JavascriptInterface
     fun update(title: String?, text: String?) {
-        if (!KeepAliveService.isRunning) return
+        if (!KeepAliveService.isActive) return
         val cleanTitle = title?.trim().takeUnless { it.isNullOrEmpty() } ?: "CrossAgents"
         val cleanText = text?.trim().takeUnless { it.isNullOrEmpty() } ?: "已保持后台连接"
         KeepAliveService.updateNotificationOnly(activity.applicationContext, cleanTitle, cleanText)

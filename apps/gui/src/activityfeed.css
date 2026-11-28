@@ -77,9 +77,10 @@
 }
 
 .af-field select {
+  width: auto;
   min-width: 0;
   max-width: 100%;
-  padding: 3px 6px;
+  padding: 3px 26px 3px 8px;
   font-size: 12.5px;
 }
 

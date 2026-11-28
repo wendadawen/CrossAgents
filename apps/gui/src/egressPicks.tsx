@@ -4,6 +4,7 @@ import type { EgressCandidate } from "@bindings/EgressCandidate";
 import { RefreshCw } from "lucide-react";
 import { api, errorText } from "./api";
 import { onHubReset } from "./hub";
+import { isImeEvent } from "./lib/ime";
 import { egressScanTitle, formatEgressLabel, type HubPerspective } from "./lib/perspective";
 import { useHubPerspective } from "./lib/usePerspective";
 
@@ -170,7 +171,7 @@ export function EgressPicker({
           value={current}
           disabled={disabled || saving}
           title={title}
-          style={compact ? { fontSize: 12, padding: "2px 26px 2px 8px", height: 26, maxWidth: "min(360px, 100%)" } : { flex: "1 1 180px", minWidth: 0 }}
+          style={compact ? { width: "auto", fontSize: 12, padding: "2px 26px 2px 8px", height: 26, maxWidth: "min(360px, 100%)" } : { flex: "1 1 180px", minWidth: 0 }}
           onChange={(e) => onChange(e.target.value ? e.target.value : null)}
         >
           <option value="">{defaultLabel}</option>
@@ -222,7 +223,7 @@ export function EgressPicker({
             placeholder="代理地址，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
             style={{ flex: "2 1 180px", minWidth: 0, fontSize: compact ? 12 : undefined }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !isImeEvent(e)) {
                 e.preventDefault();
                 void addProxy();
               }
@@ -234,7 +235,7 @@ export function EgressPicker({
             placeholder="备注（可选，如 美区节点）"
             style={{ flex: "1 1 120px", minWidth: 0, fontSize: compact ? 12 : undefined }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !isImeEvent(e)) {
                 e.preventDefault();
                 void addProxy();
               }

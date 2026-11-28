@@ -510,6 +510,11 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .mermaid-diagram p { margin: 0; white-space: normal; line-height: inherit; }
 .mermaid-toggle { position: absolute; top: 6px; right: 6px; z-index: 1; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
 .mermaid-block:hover .mermaid-toggle, .mermaid-toggle:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .mermaid-toggle,
+  .gallery-remove { opacity: 1; }
+  .gallery-remove { min-width: 28px; min-height: 28px; top: -8px; right: -8px; }
+}
 .prose code { font-size: 0.85em; }
 .thought summary { cursor: pointer; color: var(--muted); font-size: 13px; list-style: none; display: flex; gap: 6px; align-items: center; }
 .thought summary::-webkit-details-marker { display: none; }
@@ -584,7 +589,21 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--text) 35%, transparent); }
 .composer textarea { border: none; padding: 2px 2px; resize: none; background: transparent; max-height: 240px; min-height: 24px; line-height: 1.5; }
 .composer textarea:focus { outline: none; }
-.composer .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.composer .bar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.composer-bar-chips {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.composer-bar-chips::-webkit-scrollbar { display: none; }
+.composer-bar-chips > * { flex-shrink: 0; }
+.composer-bar-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .composer .send { border-radius: var(--radius); width: 32px; height: 32px; padding: 0; display: grid; place-items: center; }
 .composer-hint { max-width: 780px; margin: 6px auto 0; font-size: 11.5px; color: var(--muted); text-align: center; }
 /* @ in a composer (src/mention.tsx): the menu opens above the box, from its left edge. */
@@ -2528,8 +2547,8 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .conn-where.ok .dot { background: var(--ok); }
 
 /* The start page's path field for a remote hub: no system dialog reaches the centre's disk */
-.home-path { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px; }
-.home-path input { flex: 1; min-width: 0; }
+.home-path { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 2px 8px; }
+.home-path input { flex: 1 1 180px; min-width: 0; }
 
 /* Machines: the sidebar's outer level (centre + remote execution nodes), and the os mark beside names. */
 .machine-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -2551,8 +2570,11 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .device-presence { display: inline-flex; align-items: center; gap: 5px; }
 .hub-row { background: var(--hover); }
 
-.device-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.device-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: nowrap; }
 .device-level-select {
+  width: auto;
+  max-width: 100%;
+  flex: 0 0 auto;
   height: 28px;
   padding: 0 26px 0 8px;
   border-radius: 7px;
@@ -2891,13 +2913,14 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 }
 .phase-models-row > select {
   flex: 1;
+  width: auto;
   min-width: 0;
   max-width: 210px;
-  padding: 4px 6px;
+  padding: 4px 26px 4px 8px;
   font-size: 12px;
   border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--text);
 }
 .phase-models-actions {
@@ -2996,23 +3019,34 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 }
 .council-seat-row {
   display: grid;
-  grid-template-columns: 26px 130px minmax(0, 1fr) 170px auto;
+  grid-template-columns: 26px minmax(0, 1fr) minmax(0, 160px) auto;
   gap: 6px;
   align-items: center;
 }
 @media (max-width: 720px) {
   .council-seat-row {
-    grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+  }
+  .council-seat-row input {
+    grid-column: 2 / -1;
   }
 }
-.council-seat-row input,
-.council-seat-row select {
+.council-seat-row input {
   min-width: 0;
   padding: 5px 8px;
   font-size: 12.5px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text);
+}
+.council-seat-row select {
+  min-width: 0;
+  padding: 5px 26px 5px 8px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
   color: var(--text);
 }
 .council-seat-badge {

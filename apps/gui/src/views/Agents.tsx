@@ -789,7 +789,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
           hint={`${agent.plugin === "codebuddy" ? SOURCES_LABEL.codebuddy : SOURCES_LABEL.claude}；保存后空闲会话重启生效。`}
         >
           <select value={sources ?? "default"} disabled={!!settingsDenied} title={settingsDenied} onChange={(e) => setSources(e.target.value === "default" ? null : e.target.value)}>
-            {(agent.plugin === "codebuddy" ? CODEBUDDY_SOURCES : SETTING_SOURCES).map((s) => (
+            {(agent.plugin === "codebuddy" ? codebuddySourcesFor(hubSubject(perspective)) : settingSourcesFor(hubSubject(perspective))).map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label}
               </option>
@@ -853,16 +853,16 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
  * Which of Claude Code's settings an agent loads (docs/tasks/DOGFOOD.md §6): presets of
  * `config.setting_sources`. With none, the hub still gives it the project's rules.
  */
-const SETTING_SOURCES = [
+const settingSourcesFor = (subject: string) => [
   { value: "default", label: "项目与本地（缺省）：仓库的 CLAUDE.md 与 .claude/" },
-  { value: "user,project,local", label: "全部：再加本机 ~/.claude 的个人设置与 hooks" },
+  { value: "user,project,local", label: `全部：再加 ${subject} ~/.claude 的个人设置与 hooks` },
   { value: "", label: "都不读：只用 CrossAgents 注入的项目规则（最可控）" },
 ];
 
 /** CodeBuddy never reads CLAUDE.md, whichever it loads: the project's rules reach it from the hub. */
-const CODEBUDDY_SOURCES = [
+const codebuddySourcesFor = (subject: string) => [
   { value: "default", label: "项目与本地（缺省）：仓库里 CodeBuddy 自己的设置" },
-  { value: "user,project,local", label: "全部：再加本机 ~/.codebuddy 的个人设置与 hooks" },
+  { value: "user,project,local", label: `全部：再加 ${subject} ~/.codebuddy 的个人设置与 hooks` },
   { value: "", label: "都不读：只用 CrossAgents 注入的项目规则（最可控）" },
 ];
 
