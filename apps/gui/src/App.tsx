@@ -389,9 +389,9 @@ export function App() {
   const connDot =
     remoteSnap?.phase === "connected"
       ? "ok"
-      : remoteSnap?.phase === "connecting" || remoteSnap?.phase === "reconnecting"
+      : remoteSnap?.phase === "connecting"
         ? "warn"
-        : remoteSnap?.phase === "error" || remoteSnap?.phase === "offline"
+        : remoteSnap?.phase === "revoked" || remoteSnap?.phase === "offline"
           ? "danger"
           : "";
 
@@ -434,7 +434,7 @@ export function App() {
             aria-label="连接设置"
           >
             {remoteSnap ? (
-              <span className={`dot ${connDot} ${remoteSnap.phase === "connecting" || remoteSnap.phase === "reconnecting" ? "pulse" : ""}`} />
+              <span className={`dot ${connDot} ${remoteSnap.phase === "connecting" ? "pulse" : ""}`} />
             ) : (
               <Cpu size={16} />
             )}
