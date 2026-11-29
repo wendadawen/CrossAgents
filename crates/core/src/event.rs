@@ -807,12 +807,24 @@ pub struct CarriedNotice {
 }
 
 /// Who sent a message to an agent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MessageSource {
     /// A person, through the API.
     Human,
+    /// A person's answer to a question the agent asked (`answer_human`). It counts as the
+    /// person's words everywhere `Human` does; the question and answer ride along so the
+    /// conversation can show them as an answer rather than as something the person typed.
+    Answer {
+        question_id: String,
+        question: String,
+        answer: String,
+        /// The default the agent had already gone ahead with, when the answer came after that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        defaulted: Option<String>,
+    },
     /// The orchestrator, about a run and possibly one of its tasks.
     Orchestrator {
         run_id: RunId,
@@ -828,6 +840,12 @@ pub enum MessageSource {
 }
 
 impl MessageSource {
+    /// Whether the message is the person's own words: typed (`Human`) or an answer to a
+    /// question the agent asked. Both take the person's path (gates, interrupts, accounting).
+    pub fn is_person(&self) -> bool {
+        matches!(self, Self::Human | Self::Answer { .. })
+    }
+
     pub fn run(run_id: RunId) -> Self {
         Self::Orchestrator {
             run_id,

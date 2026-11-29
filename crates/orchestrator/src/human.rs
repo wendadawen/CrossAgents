@@ -190,7 +190,7 @@ impl Orchestrator {
         let text = if previous == HumanItemStatus::Defaulted {
             format!(
                 "The person has now answered your question {id} (you went ahead with the default \"{}\"): {answer}",
-                default.unwrap_or_default()
+                default.clone().unwrap_or_default()
             )
         } else {
             format!(
@@ -198,7 +198,17 @@ impl Orchestrator {
                 item.text
             )
         };
-        self.tell(item.from, MessageSource::Human, text).await;
+        let source = MessageSource::Answer {
+            question_id: item.id.clone(),
+            question: item.text.clone(),
+            answer,
+            defaulted: if previous == HumanItemStatus::Defaulted {
+                default
+            } else {
+                None
+            },
+        };
+        self.tell(item.from, source, text).await;
         Ok(item)
     }
 

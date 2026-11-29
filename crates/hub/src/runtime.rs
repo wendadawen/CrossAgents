@@ -2119,7 +2119,7 @@ impl Runtime {
             )));
         }
         if stored.plugin == EXTERNAL_PLUGIN {
-            let _human_gate = if from == MessageSource::Human {
+            let _human_gate = if from.is_person() {
                 Some(self.notice_state.gate.lock().await)
             } else {
                 None
@@ -2150,7 +2150,7 @@ impl Runtime {
                     message_id,
                     text: text.clone(),
                     queued: true,
-                    from: Some(from),
+                    from: Some(from.clone()),
                     reply_to,
                     thread,
                     reply_excerpt,
@@ -2196,7 +2196,7 @@ impl Runtime {
             .ok_or_else(|| CoreError::Agent(format!("agent {} stopped", agent.name)))?;
         // Gate before the admission lock: recording a notice takes the gate and then this
         // lock, and the other order deadlocks. A person's message carries pending notices.
-        let _human_gate = if from == MessageSource::Human {
+        let _human_gate = if from.is_person() {
             Some(self.notice_state.gate.lock().await)
         } else {
             None
@@ -2234,7 +2234,7 @@ impl Runtime {
                 message_id,
                 text: text.clone(),
                 queued,
-                from: Some(from),
+                from: Some(from.clone()),
                 reply_to,
                 thread,
                 reply_excerpt,
@@ -2251,7 +2251,7 @@ impl Runtime {
         if let Some(carried) = &carried {
             text = format!("{text}\n\n{}", carried.text);
         }
-        if from == MessageSource::Human {
+        if from.is_person() {
             live.inbox.from_person.lock().unwrap().insert(message_id);
         }
         live.inbox

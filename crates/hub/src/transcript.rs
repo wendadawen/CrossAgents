@@ -127,7 +127,7 @@ impl Fold {
             } => self.turns.push(TranscriptTurn {
                 message_id: *message_id,
                 input: text.clone(),
-                from: *from,
+                from: from.clone(),
                 reply_to: *reply_to,
                 thread: *thread,
                 reply_excerpt: reply_excerpt.clone(),

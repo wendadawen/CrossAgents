@@ -472,7 +472,7 @@ impl Orchestrator {
             let id = MessageId::new();
             let envelope = Envelope {
                 id,
-                from,
+                from: from.clone(),
                 text: format!("{}\n{}", header(id), a.text),
                 reply_to,
                 attachments: Vec::new(),
