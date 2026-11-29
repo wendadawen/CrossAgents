@@ -93,6 +93,10 @@ export function installTauriBridge() {
       install() { void invoke("updates_install", { events: noopUpdateEvents() }).catch(console.warn); },
       getMirrorConfig,
       setMirrorConfig,
+      getAutoInstall: () => invoke<boolean>("updates_get_auto_install", {}),
+      setAutoInstall: (enabled) => invoke<boolean>("updates_set_auto_install", { enabled }),
+      activity(input, hold) { void invoke("updates_activity", { input, hold }).catch(() => {}); },
+      snooze() { void invoke("updates_snooze", {}).catch(console.warn); },
       onState(listener) {
         updateListeners.add(listener);
         ensureUpdateWatch();

@@ -356,6 +356,16 @@ function UpdateCard() {
   const [customDraft, setCustomDraft] = useState("");
   const [mirrorSaving, setMirrorSaving] = useState(false);
   const [mirrorError, setMirrorError] = useState<string>();
+  const [autoInstall, setAutoInstall] = useState<boolean>();
+
+  useEffect(() => {
+    if (!bridge?.getAutoInstall) return;
+    let live = true;
+    void bridge.getAutoInstall().then((on) => live && setAutoInstall(on), () => {});
+    return () => {
+      live = false;
+    };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge?.getMirrorConfig) return;
@@ -448,7 +458,11 @@ function UpdateCard() {
           primary: true,
         };
       } else {
-        text = `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
+        text = typeof state.restart_in === "number"
+          ? `${state.version} 将在 ${state.restart_in} 秒后重启安装（后台会话不中断）。`
+          : autoInstall
+            ? `${state.version} 已就绪，空闲时自动重启安装（后台会话不中断）。`
+            : `${state.version} 已就绪，重启后更新（后台会话不中断）。`;
         action = { label: "重启并安装", run: triggerInstall, primary: true };
       }
       break;
@@ -460,7 +474,7 @@ function UpdateCard() {
   const updateHint = isAndroid
     ? "启动时自动检查更新，点击即可下载安装。"
     : state && state.state !== "manual"
-      ? "启动与每 4 小时自动检查，也可在托盘菜单手动检查。"
+      ? "启动时与每 20 分钟自动检查，也可在托盘菜单手动检查。"
       : undefined;
   return (
     <div className="setting-card">
@@ -478,6 +492,28 @@ function UpdateCard() {
           </button>
         )}
       </div>
+      {autoInstall !== undefined && bridge?.setAutoInstall && state !== null && state.state !== "manual" && (
+        <div className="setting-line">
+          <SettingLabel
+            label="自动安装更新"
+            hint="下载好后，在你几分钟没有操作时自动重启安装，退出应用时也会安装。"
+          />
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoInstall}
+            aria-label="自动安装更新"
+            className={`toggle${autoInstall ? " on" : ""}`}
+            onClick={() => {
+              const next = !autoInstall;
+              setAutoInstall(next);
+              void bridge.setAutoInstall?.(next).then(setAutoInstall, () => setAutoInstall(!next));
+            }}
+          >
+            <span />
+          </button>
+        </div>
+      )}
       {mirrorCfg && bridge?.setMirrorConfig && state !== null && state.state !== "manual" && (
         <div className="setting-line" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
           <div style={{ flex: "1 1 200px", minWidth: 0 }}>

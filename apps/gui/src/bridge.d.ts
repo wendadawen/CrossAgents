@@ -18,7 +18,16 @@ export type UpdateState =
   | { state: "latest"; current: string; checked_at: string }
   | { state: "available"; current: string; version: string; size?: number; checked_at: string }
   | { state: "downloading"; current: string; version: string; percent: number }
-  | { state: "ready"; current: string; version: string; permission_needed?: boolean }
+  | {
+      state: "ready";
+      current: string;
+      version: string;
+      permission_needed?: boolean;
+      /** The 「自动安装更新」 switch, as the desktop last saw it. */
+      auto_install?: boolean;
+      /** The restart notice is counting down: whole seconds left before it installs. */
+      restart_in?: number;
+    }
   | { state: "installing"; current: string; version: string }
   | { state: "error"; current: string; message: string; checked_at: string };
 
@@ -217,6 +226,16 @@ export interface CrossAgentsBridge {
     onState(listener: (state: UpdateState) => void): () => void;
     getMirrorConfig?(): Promise<UpdateMirrorConfig>;
     setMirrorConfig?(mode: UpdateMirrorMode, customUrl: string): Promise<UpdateMirrorConfig>;
+    /** The 「自动安装更新」 switch (desktop only). */
+    getAutoInstall?(): Promise<boolean>;
+    setAutoInstall?(enabled: boolean): Promise<boolean>;
+    /**
+     * Tells the desktop the person did something (`input`), and whether the page holds what a
+     * restart would lose (`hold`), so it installs only once they are away (lib/autoUpdate.ts).
+     */
+    activity?(input: boolean, hold: boolean): void;
+    /** 「稍后」 on the restart notice: put the automatic restart off. */
+    snooze?(): void;
   };
   /** A window command from the page's menu (src-tauri/src/desktop.rs `window_command`). */
   command?(name: "drag" | "minimize" | "maximize" | "close" | "zoomIn" | "zoomOut" | "zoomReset" | "reload" | "devtools" | "fullscreen" | "quit"): void;

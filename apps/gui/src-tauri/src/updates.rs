@@ -4,7 +4,7 @@ use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,13 @@ struct MirrorConfig {
     mode: String,
     #[serde(default)]
     custom_url: String,
+    /// Install a downloaded update by itself (when the person is away, or on quit). On by default.
+    #[serde(default = "default_auto_install")]
+    auto_install: bool,
+}
+
+fn default_auto_install() -> bool {
+    true
 }
 
 fn default_mirror_mode() -> String {
@@ -42,6 +49,7 @@ impl Default for MirrorConfig {
         Self {
             mode: default_mirror_mode(),
             custom_url: String::new(),
+            auto_install: default_auto_install(),
         }
     }
 }
@@ -321,6 +329,110 @@ pub struct Updates {
     install_failed: AtomicBool,
     watcher: Mutex<Option<Channel<Value>>>,
     operation: tokio::sync::Mutex<()>,
+    activity: Mutex<Activity>,
+}
+
+/// What the automatic install looks at, besides the window itself.
+#[derive(Default)]
+struct Activity {
+    /// The last keystroke, click or scroll the page reported (or when watching began).
+    last_input: Option<Instant>,
+    /// The page holds something a restart would lose (a draft storage refused).
+    hold: bool,
+    /// 「稍后」 was pressed: no automatic restart before this.
+    snoozed_until: Option<Instant>,
+    /// Since when the window has been out of focus (or hidden), as last polled.
+    away_since: Option<Instant>,
+    /// The restart notice is counting down since this moment.
+    countdown_from: Option<Instant>,
+}
+
+/// How often the update manifest is fetched: a push to main becomes a release in about 20–30
+/// minutes, so a new build lands within the hour. It is a few hundred bytes; the installer
+/// itself is downloaded only when the version changes.
+const CHECK_EVERY: Duration = Duration::from_secs(20 * 60);
+/// Failed checks back off by doubling up to this, so an offline machine does not keep trying.
+const CHECK_BACKOFF_MAX: Duration = Duration::from_secs(4 * 60 * 60);
+/// With the window in front, this long without any input counts as away.
+const IDLE_FOCUSED: Duration = Duration::from_secs(10 * 60);
+/// With the window behind other windows or hidden, this long without input (and out of focus).
+const IDLE_AWAY: Duration = Duration::from_secs(2 * 60);
+/// How long the restart notice counts down before installing.
+const COUNTDOWN: Duration = Duration::from_secs(10);
+/// How long 「稍后」 puts the automatic restart off.
+const SNOOZE: Duration = Duration::from_secs(60 * 60);
+/// How often the automatic install looks at the window and the page's activity.
+const WATCH_EVERY: Duration = Duration::from_secs(15);
+
+/// One look at everything that decides whether a downloaded update may restart the app now.
+#[derive(Clone, Copy, Debug)]
+struct Moment {
+    /// The 「自动安装更新」 switch.
+    enabled: bool,
+    /// An update is downloaded and waiting (`ready`).
+    ready: bool,
+    /// The page holds something a restart would lose.
+    hold: bool,
+    /// 「稍后」 is still in force.
+    snoozed: bool,
+    /// The main window is focused.
+    focused: bool,
+    /// Since the last input.
+    idle: Duration,
+    /// Since the window lost focus or was hidden; zero while focused.
+    away: Duration,
+}
+
+/// Whether to start the restart notice now. Drafts are already kept in storage (lib/draft.ts),
+/// and agents run in the hub, not in this process, so what a restart would cut is only the
+/// person's own hands: it waits for them to be gone, by focus and by input.
+fn should_auto_install(m: &Moment) -> bool {
+    if !m.enabled || !m.ready || m.hold || m.snoozed {
+        return false;
+    }
+    if m.focused {
+        m.idle >= IDLE_FOCUSED
+    } else {
+        m.idle >= IDLE_AWAY && m.away >= IDLE_AWAY
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Countdown {
+    /// Keep counting; this many whole seconds are left.
+    Wait(u64),
+    /// The person came back, pressed 「稍后」, or the switch went off.
+    Cancel,
+    Install,
+}
+
+/// Where a running restart notice stands. Any input after it began cancels it: the person is
+/// back, and the idle wait starts over.
+fn countdown_step(
+    started: Instant,
+    now: Instant,
+    last_input: Option<Instant>,
+    snoozed: bool,
+    enabled: bool,
+) -> Countdown {
+    if snoozed || !enabled || last_input.is_some_and(|input| input > started) {
+        return Countdown::Cancel;
+    }
+    let elapsed = now.saturating_duration_since(started);
+    if elapsed >= COUNTDOWN {
+        Countdown::Install
+    } else {
+        Countdown::Wait((COUNTDOWN - elapsed).as_secs_f64().ceil() as u64)
+    }
+}
+
+/// How long to sleep after a check: the usual interval, doubled per failure in a row.
+fn next_check_delay(failures: u32) -> Duration {
+    let factor = 1_u32.checked_shl(failures.min(16)).unwrap_or(u32::MAX);
+    CHECK_EVERY
+        .checked_mul(factor)
+        .unwrap_or(CHECK_BACKOFF_MAX)
+        .min(CHECK_BACKOFF_MAX)
 }
 
 fn configured_endpoints(app: &AppHandle) -> Vec<Url> {
@@ -430,11 +542,12 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         if keep_cached && let Some((ref cached_update, _)) = *ready {
             let version = cached_update.version.clone();
             drop(ready);
+            let auto_install = load_mirror_config().auto_install;
             return publish(
                 app,
                 updates,
                 events,
-                json!({ "state": "ready", "current": current, "version": version }),
+                json!({ "state": "ready", "current": current, "version": version, "auto_install": auto_install }),
             );
         }
         *ready = None;
@@ -571,7 +684,7 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         updates.install_failed.store(false, Ordering::Relaxed);
         *updates.ready.lock().expect("downloaded update") = Some((update, bytes));
         Ok::<_, String>(
-            json!({ "state": "ready", "current": current, "version": version }),
+            json!({ "state": "ready", "current": current, "version": version, "auto_install": mirror_cfg.auto_install }),
         )
     }
     .await;
@@ -670,9 +783,65 @@ pub fn updates_set_mirror(mode: String, custom_url: String) -> Result<Value, Str
     let cfg = MirrorConfig {
         mode: clean_mode,
         custom_url: clean_custom,
+        auto_install: load_mirror_config().auto_install,
     };
     save_mirror_config(&cfg)?;
     Ok(mirror_config_json(&cfg))
+}
+
+#[tauri::command]
+pub fn updates_get_auto_install() -> bool {
+    load_mirror_config().auto_install
+}
+
+#[tauri::command]
+pub fn updates_set_auto_install(
+    app: AppHandle,
+    updates: State<'_, Updates>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let mut cfg = load_mirror_config();
+    cfg.auto_install = enabled;
+    save_mirror_config(&cfg)?;
+    // A countdown already on screen stops when the switch goes off; the banner follows the state.
+    let mut current = state(&app, &updates);
+    if current["state"].as_str() == Some("ready") {
+        updates.activity.lock().expect("update activity").countdown_from = None;
+        current["auto_install"] = json!(enabled);
+        if let Some(obj) = current.as_object_mut() {
+            obj.remove("restart_in");
+        }
+        publish(&app, &updates, None, current);
+    }
+    Ok(enabled)
+}
+
+/// The page saw the person do something (`input`), or only its `hold` changed: a draft that
+/// could not be kept in storage, which a restart would lose. Neither ever leaves the machine.
+#[tauri::command]
+pub fn updates_activity(updates: State<'_, Updates>, input: bool, hold: bool) {
+    let mut activity = updates.activity.lock().expect("update activity");
+    activity.hold = hold;
+    if input {
+        activity.last_input = Some(Instant::now());
+    }
+}
+
+/// 「稍后」 on the restart notice: no automatic restart for a while. Quitting still installs.
+#[tauri::command]
+pub fn updates_snooze(app: AppHandle, updates: State<'_, Updates>) {
+    {
+        let mut activity = updates.activity.lock().expect("update activity");
+        activity.snoozed_until = Some(Instant::now() + SNOOZE);
+        activity.countdown_from = None;
+    }
+    let mut current = state(&app, &updates);
+    if current["state"].as_str() == Some("ready")
+        && let Some(obj) = current.as_object_mut()
+        && obj.remove("restart_in").is_some()
+    {
+        publish(&app, &updates, None, current);
+    }
 }
 
 pub fn check_from_tray(app: AppHandle) {
@@ -693,14 +862,300 @@ pub fn start_auto_check(app: AppHandle) {
     if !configured(&app) {
         return;
     }
+    let checker = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let mut failures = 0_u32;
         loop {
-            {
-                let updates = app.state::<Updates>();
-                let _ = run_check(&app, &updates, None).await;
+            let next = {
+                let updates = checker.state::<Updates>();
+                run_check(&checker, &updates, None).await
+            };
+            match next["state"].as_str() {
+                Some("error") => failures = failures.saturating_add(1),
+                // `checking`/`downloading`: another check (the tray, the page) holds the lock.
+                Some("checking" | "downloading" | "installing") => {}
+                _ => failures = 0,
             }
-            tokio::time::sleep(std::time::Duration::from_secs(4 * 60 * 60)).await;
+            tokio::time::sleep(next_check_delay(failures)).await;
         }
     });
+    tauri::async_runtime::spawn(watch_idle(app));
+}
+
+/// Installs a downloaded update once the person is away: a short notice counts down first,
+/// and any input or 「稍后」 stops it.
+async fn watch_idle(app: AppHandle) {
+    app.state::<Updates>()
+        .activity
+        .lock()
+        .expect("update activity")
+        .last_input = Some(Instant::now());
+    loop {
+        tokio::time::sleep(WATCH_EVERY).await;
+        let updates = app.state::<Updates>();
+        let ready = updates.ready.lock().expect("downloaded update").is_some()
+            && updates.current.lock().expect("update state")["state"].as_str() == Some("ready");
+        if !ready {
+            continue;
+        }
+        let enabled = tauri::async_runtime::spawn_blocking(load_mirror_config)
+            .await
+            .map(|cfg| cfg.auto_install)
+            .unwrap_or(false);
+        let window = app.get_window("main");
+        let focused = window
+            .as_ref()
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+        let now = Instant::now();
+        let moment = {
+            let mut activity = updates.activity.lock().expect("update activity");
+            if focused {
+                activity.away_since = None;
+            } else if activity.away_since.is_none() {
+                activity.away_since = Some(now);
+            }
+            if activity.snoozed_until.is_some_and(|until| until <= now) {
+                activity.snoozed_until = None;
+            }
+            Moment {
+                enabled,
+                ready,
+                hold: activity.hold,
+                snoozed: activity.snoozed_until.is_some(),
+                focused,
+                idle: activity
+                    .last_input
+                    .map_or(Duration::ZERO, |at| now.saturating_duration_since(at)),
+                away: activity
+                    .away_since
+                    .map_or(Duration::ZERO, |at| now.saturating_duration_since(at)),
+            }
+        };
+        if !should_auto_install(&moment) {
+            continue;
+        }
+        let hidden = window
+            .as_ref()
+            .is_none_or(|w| !w.is_visible().unwrap_or(false));
+        if run_countdown(&app, &updates).await {
+            if hidden {
+                remember_hidden_restart();
+            }
+            if run_install(&app, &updates, None).await.is_err() {
+                forget_hidden_restart();
+            }
+        }
+    }
+}
+
+/// Shows the restart notice and counts it down. True: install now.
+async fn run_countdown(app: &AppHandle, updates: &Updates) -> bool {
+    let started = Instant::now();
+    updates.activity.lock().expect("update activity").countdown_from = Some(started);
+    let mut shown = None;
+    loop {
+        let enabled = load_mirror_config().auto_install;
+        let step = {
+            let activity = updates.activity.lock().expect("update activity");
+            if activity.countdown_from != Some(started) {
+                Countdown::Cancel
+            } else {
+                countdown_step(
+                    started,
+                    Instant::now(),
+                    activity.last_input,
+                    activity.snoozed_until.is_some(),
+                    enabled,
+                )
+            }
+        };
+        let mut current = state(app, updates);
+        if current["state"].as_str() != Some("ready") {
+            return false;
+        }
+        match step {
+            Countdown::Wait(left) => {
+                if shown != Some(left) {
+                    shown = Some(left);
+                    current["restart_in"] = json!(left);
+                    current["auto_install"] = json!(enabled);
+                    publish(app, updates, None, current);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Countdown::Cancel => {
+                {
+                    let mut activity = updates.activity.lock().expect("update activity");
+                    if activity.countdown_from == Some(started) {
+                        activity.countdown_from = None;
+                    }
+                }
+                if let Some(obj) = current.as_object_mut()
+                    && obj.remove("restart_in").is_some()
+                {
+                    publish(app, updates, None, current);
+                }
+                return false;
+            }
+            Countdown::Install => {
+                updates.activity.lock().expect("update activity").countdown_from = None;
+                return true;
+            }
+        }
+    }
+}
+
+fn hidden_restart_marker() -> Option<PathBuf> {
+    crate::hub_home().ok().map(|home| home.join("update-restart-hidden"))
+}
+
+/// The window was hidden when the update restarted the app: the new process stays in the tray.
+fn remember_hidden_restart() {
+    if let Some(path) = hidden_restart_marker() {
+        let _ = fs::write(path, b"1");
+    }
+}
+
+fn forget_hidden_restart() {
+    if let Some(path) = hidden_restart_marker() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Whether this launch follows an automatic update made while the window was hidden. Reading
+/// it removes it, so only the one launch right after stays hidden.
+pub fn take_hidden_restart() -> bool {
+    let Some(path) = hidden_restart_marker() else {
+        return false;
+    };
+    let fresh = fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(5 * 60));
+    let _ = fs::remove_file(&path);
+    fresh
+}
+
+/// Quitting the app installs a downloaded update (when the switch is on), so the next launch
+/// is the new version without a restart in between. The hub keeps running and is replaced by
+/// the new one when the app next starts (startup.rs `ensure_running`).
+pub fn install_on_exit(app: &AppHandle) {
+    if !configured(app) || !load_mirror_config().auto_install {
+        return;
+    }
+    let updates = app.state::<Updates>();
+    let Ok(_operation) = updates.operation.try_lock() else {
+        return;
+    };
+    let Some((update, bytes)) = updates.ready.lock().expect("downloaded update").take() else {
+        return;
+    };
+    if let Err(error) = update.install(&bytes) {
+        eprintln!("[updates] install on quit failed: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn away() -> Moment {
+        Moment {
+            enabled: true,
+            ready: true,
+            hold: false,
+            snoozed: false,
+            focused: false,
+            idle: IDLE_AWAY,
+            away: IDLE_AWAY,
+        }
+    }
+
+    #[test]
+    fn installs_once_the_person_has_been_away() {
+        assert!(should_auto_install(&away()));
+        assert!(should_auto_install(&Moment {
+            focused: true,
+            idle: IDLE_FOCUSED,
+            away: Duration::ZERO,
+            ..away()
+        }));
+    }
+
+    #[test]
+    fn waits_while_the_person_is_here() {
+        // Typing a minute ago, window in front.
+        assert!(!should_auto_install(&Moment {
+            focused: true,
+            idle: Duration::from_secs(60),
+            away: Duration::ZERO,
+            ..away()
+        }));
+        // In front and quiet, but not for long enough yet.
+        assert!(!should_auto_install(&Moment {
+            focused: true,
+            idle: IDLE_FOCUSED - Duration::from_secs(1),
+            away: Duration::ZERO,
+            ..away()
+        }));
+        // Just switched to another app after typing.
+        assert!(!should_auto_install(&Moment {
+            away: Duration::from_secs(10),
+            ..away()
+        }));
+        // Out of focus, but input arrived recently (e.g. scrolling over it).
+        assert!(!should_auto_install(&Moment {
+            idle: Duration::from_secs(30),
+            ..away()
+        }));
+    }
+
+    #[test]
+    fn never_without_the_switch_an_update_or_while_something_would_be_lost() {
+        assert!(!should_auto_install(&Moment { enabled: false, ..away() }));
+        assert!(!should_auto_install(&Moment { ready: false, ..away() }));
+        assert!(!should_auto_install(&Moment { hold: true, ..away() }));
+        assert!(!should_auto_install(&Moment { snoozed: true, ..away() }));
+    }
+
+    #[test]
+    fn countdown_installs_unless_the_person_comes_back() {
+        let start = Instant::now();
+        assert_eq!(countdown_step(start, start, None, false, true), Countdown::Wait(10));
+        assert_eq!(
+            countdown_step(start, start + Duration::from_millis(9_200), None, false, true),
+            Countdown::Wait(1)
+        );
+        assert_eq!(
+            countdown_step(start, start + COUNTDOWN, Some(start - Duration::from_secs(1)), false, true),
+            Countdown::Install
+        );
+        let touched = Some(start + Duration::from_secs(3));
+        assert_eq!(
+            countdown_step(start, start + Duration::from_secs(4), touched, false, true),
+            Countdown::Cancel
+        );
+        assert_eq!(countdown_step(start, start, None, true, true), Countdown::Cancel);
+        assert_eq!(countdown_step(start, start, None, false, false), Countdown::Cancel);
+    }
+
+    #[test]
+    fn checks_every_twenty_minutes_and_back_off_on_failures() {
+        assert_eq!(next_check_delay(0), CHECK_EVERY);
+        assert_eq!(next_check_delay(1), CHECK_EVERY * 2);
+        assert_eq!(next_check_delay(2), CHECK_EVERY * 4);
+        assert_eq!(next_check_delay(4), CHECK_BACKOFF_MAX);
+        assert_eq!(next_check_delay(u32::MAX), CHECK_BACKOFF_MAX);
+    }
+
+    #[test]
+    fn auto_install_defaults_on_and_survives_older_config_files() {
+        assert!(MirrorConfig::default().auto_install);
+        let old: MirrorConfig = serde_json::from_str(r#"{"mode":"direct","custom_url":""}"#).unwrap();
+        assert!(old.auto_install);
+        let off: MirrorConfig = serde_json::from_str(r#"{"auto_install":false}"#).unwrap();
+        assert!(!off.auto_install);
+    }
 }
