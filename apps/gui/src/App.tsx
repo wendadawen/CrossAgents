@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { ChevronLeft, Cpu, Inbox, MessageCircle, MonitorSmartphone, Settings as SettingsIcon } from "lucide-react";
+import { ChevronLeft, Cpu, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
@@ -378,7 +378,8 @@ export function App() {
   const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
     { id: "chats", label: "对话", href: chatsHref, icon: <MessageCircle size={18} strokeWidth={1.8} /> },
     { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={18} strokeWidth={1.8} />, badge: todoCount },
-    { id: "nodes", label: "节点", href: "#/nodes", icon: <MonitorSmartphone size={18} strokeWidth={1.8} /> },
+    // 「工具」 (v3-d-tool): 用量 first; 节点 is one of its tabs. The root-tab id stays "nodes".
+    { id: "nodes", label: "工具", href: "#/usage", icon: <Wrench size={18} strokeWidth={1.8} /> },
     { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={18} strokeWidth={1.8} /> },
   ];
 

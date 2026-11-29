@@ -31,7 +31,6 @@ import { useQuota } from "../lib/quotaStore";
 import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
 import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";
-import { QuestionCards } from "../questions";
 import { RemoteDirPicker } from "../RemoteDirPicker";
 import "../usage.css";
 import { CHATS, homeOf, isChat, isConversation, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
@@ -976,7 +975,6 @@ export function HomeView() {
       <div className="page-inner home ca-home">
         <h1 className="ca-home-title">新对话</h1>
 
-        <QuestionCards agents={everyone} />
         <div className="composer home-composer" onDrop={files.onDrop} onDragOver={files.onDragOver}>
           {mention.menu}
           <HeldFiles files={files.held} onRemove={files.remove} />

@@ -211,6 +211,7 @@ function ToolTabs() {
     { href: "#/expertise", label: "偏好", show: true },
     { href: "#/lessons", label: "经验", show: lessons.show && !lessons.disabled },
     { href: "#/extensions", label: "扩展", show: true },
+    { href: "#/nodes", label: "节点", show: true },
   ].filter((t) => t.show);
   return (
     <nav className="ca-tool-tabs" aria-label="工具">

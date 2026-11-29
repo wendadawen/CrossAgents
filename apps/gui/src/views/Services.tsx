@@ -37,6 +37,9 @@ function vendorReadiness(plugin: PluginInfo | undefined, accounts: AccountQuota[
 /** How the vendor's own login is named (AccountStatus.auth_mode). */
 const AUTH_WORDS: Record<string, string> = {
   chatgpt: "ChatGPT",
+  "claude.ai": "Claude 账号",
+  oauth_token: "令牌",
+  console: "Console",
   api_key: "API",
   api_override: "API",
   google: "Google",
