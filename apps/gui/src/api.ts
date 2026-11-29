@@ -126,6 +126,7 @@ import type { TerminalTakeoverRequest } from "@bindings/TerminalTakeoverRequest"
 import type { ResolvePathsRequest } from "@bindings/ResolvePathsRequest";
 import type { ResolvePathsResponse } from "@bindings/ResolvePathsResponse";
 import { noteForbidden, noteHub } from "./lib/features";
+import { refusalHint } from "./lib/errors";
 
 /**
  * Whose files a path is relative to: a session's working directory, a run's integration
@@ -687,7 +688,7 @@ export function errorText(err: unknown): string {
   if (/connection refused|failed to fetch|networkerror/i.test(msg)) {
     return "无法连接到 Hub 服务，请检查服务是否正在运行";
   }
-  return msg;
+  return refusalHint(msg) ?? msg;
 }
 
 export type IntegrationStatus = { outcome: string; snapshot?: string; integration?: string; applied?: string | null; diff?: string };

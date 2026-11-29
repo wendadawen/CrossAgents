@@ -191,47 +191,6 @@
 .ca-home .home-note:empty {
   display: none;
 }
-.ca-home-recent {
-  margin-top: var(--sp-8);
-}
-.ca-home-recent > .v3-gh {
-  margin: 0 0 var(--sp-1);
-  padding: 0;
-  font-size: var(--fs-ui);
-  font-weight: var(--fw-medium);
-}
-.ca-home-recent-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 36px;
-  padding: 0 var(--sp-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--fs-row);
-  text-align: left;
-  cursor: pointer;
-}
-.ca-home-recent-row:hover {
-  background: var(--hover);
-}
-.ca-home-recent-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ca-home-recent-time {
-  flex: none;
-  color: var(--ink-3);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 /* -- 设置: a 200px list of sections on the left, the section on the right. -- */
 .page.ca-set {
   background: var(--surface);
@@ -371,7 +330,10 @@
 .ca-svc-row.on .ca-svc-chev {
   opacity: 1;
 }
+/* A cell's text stays on one line; what does not fit is cut with an ellipsis, and the full text is
+   the cell's title (the page's tooltip). */
 .ca-svc-trunc {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

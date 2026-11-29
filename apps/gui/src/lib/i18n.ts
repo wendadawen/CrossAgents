@@ -183,7 +183,6 @@ const zhCN = {
   "home.existing": "已有的",
   "home.auto": "自动",
   "home.noModels": "暂无可用模型，请检查智能体与账号。",
-  "home.needWorkspace": "选一个工作区，agent 会在那里干活。",
   "home.options": "选项",
   "home.worker": "默认执行会话",
   "home.permission": "权限",

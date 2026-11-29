@@ -50,6 +50,7 @@ import { ExtensionDetail } from "./extensions/page/Detail";
 import { ExtensionsView } from "./extensions/page/Extensions";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { FEATURE_LABELS, useFeatureSupport, type FeatureSupport } from "./lib/features";
+import { TitleTipLayer } from "./TitleTip";
 
 export { navigate };
 
@@ -680,6 +681,7 @@ export function App() {
     <div className="window">
       <Titlebar />
       {app}
+      <TitleTipLayer />
     </div>
   );
 }

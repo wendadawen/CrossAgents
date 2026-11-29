@@ -46,6 +46,7 @@ mod tests {
     #[test]
     fn desktop_functions_keep_the_existing_permissions() {
         assert!(allowed(&Method::POST, "/v1/agents"));
+        assert!(allowed(&Method::POST, "/v1/works/one/title"));
         assert!(allowed(&Method::DELETE, "/v1/agents/one/messages/two"));
         assert!(allowed(
             &Method::POST,

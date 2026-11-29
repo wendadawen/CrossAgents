@@ -15,6 +15,7 @@ import { supportNote } from "../lib/attachments";
 // `draft` is this file's word for the text being typed, so the module keeps the plural.
 import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
+import { queueSourceLabel } from "../lib/queueSource";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
 import { useIsTouch } from "../lib/useInputMode";
@@ -37,7 +38,7 @@ const QUEUE_OPEN = "crossagents.queueOpen";
  * 排队中 · 原因 on the bubble itself (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). These are shown
  * as they are; the hub owns when they go out.
  */
-export function QueuePanel({ agent, queued, delivery }: { agent: Agent; queued: TranscriptTurn[]; delivery: DeliveryStatus }) {
+export function QueuePanel({ agent, agents, queued, delivery }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus }) {
   const [open, setOpen] = useState(() => {
     try {
       return localStorage.getItem(QUEUE_OPEN) !== "0";
@@ -66,15 +67,20 @@ export function QueuePanel({ agent, queued, delivery }: { agent: Agent; queued: 
         <span className="muted small">{queueHeading(delivery.state, displayName(agent))}</span>
       </button>
       {open &&
-        queued.map((turn) => (
-          <div key={turn.message_id} className="queue-row">
-            <span className="queue-kind" title="编排">
-              编排
-            </span>
-            {!!turn.attachments?.length && <MiniFiles agent={agent.id} files={turn.attachments} />}
-            {turn.input && <span className="queue-text">{isKickoff(turn.input) ? "开始新一轮" : turn.input.split("\n")[0]}</span>}
-          </div>
-        ))}
+        queued.map((turn) => {
+          const label = queueSourceLabel(turn.from, agents);
+          return (
+            <div key={turn.message_id} className="queue-row">
+              {label && (
+                <span className="queue-kind" title={`来自${label}`}>
+                  {label}
+                </span>
+              )}
+              {!!turn.attachments?.length && <MiniFiles agent={agent.id} files={turn.attachments} />}
+              {turn.input && <span className="queue-text">{isKickoff(turn.input) ? "开始新一轮" : turn.input.split("\n")[0]}</span>}
+            </div>
+          );
+        })}
     </div>
   );
 }
@@ -300,12 +306,6 @@ export function Composer({
               </span>
             ) : (
               <ModelEffortPicks agent={agent} />
-            )}
-            {/* A capability note, not a state: hidden while a turn runs, so it never reads as "stopped". */}
-            {capabilities?.resume && !running && (
-              <span className="chip hide-narrow" tabIndex={0} title="这是能力说明，不是状态：进程停了或 hub 重启后，下次发消息会接着同一个会话、上下文还在" aria-label="这是能力说明，不是状态：进程停了或 hub 重启后，下次发消息会接着同一个会话、上下文还在">
-                支持续接
-              </span>
             )}
           </div>
           <div className="composer-bar-actions">

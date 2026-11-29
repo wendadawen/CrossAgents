@@ -65,6 +65,17 @@ export function deliveryFailure(err: unknown): DeliveryFailure {
   };
 }
 
+/**
+ * The hub's and the desktop client's own English refusals, in Chinese, for any call's error
+ * (api.ts errorText). undefined: not one of these, so the message stays as it is.
+ */
+export function refusalHint(message: string): string | undefined {
+  if (/not available in the desktop client|没有放行这个操作/i.test(message)) return "桌面端没有放行这个操作：请更新桌面客户端后再试";
+  if (/work title is empty/i.test(message)) return "工作组名称不能为空";
+  if (/invalid work id/i.test(message)) return "工作组编号不对：刷新页面后再试";
+  return undefined;
+}
+
 function knownHint(text: string): string | undefined {
   const missing = /cannot start (.+?): (?:program not found|.*cannot find the file|.*No such file)/i.exec(text);
   if (missing) {

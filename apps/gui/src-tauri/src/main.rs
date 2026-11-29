@@ -81,7 +81,7 @@ impl Hub {
             return Err("Only local Hub API routes are available".into());
         }
         if !routes::allowed(method, url.path()) {
-            return Err("This operation is not available in the desktop client".into());
+            return Err("桌面端没有放行这个操作".into());
         }
         Ok(url)
     }
