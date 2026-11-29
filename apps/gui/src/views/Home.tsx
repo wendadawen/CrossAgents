@@ -5,9 +5,10 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, ApiError, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
-import { replaceNavigate } from "../router";
+import { navigate, replaceNavigate } from "../router";
+import { listTime } from "../lib/listTime";
 import { useIsTouch } from "../lib/useInputMode";
-import { Avatar, BrandMark, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
+import { Avatar, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
 import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, normalizeNodeOs, selectNode, useNodePlugins, useNodes, useSelectedNode } from "../nodes";
@@ -30,9 +31,9 @@ import { useQuota } from "../lib/quotaStore";
 import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
 import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";
-import { QuestionCards } from "../questions";
 import { RemoteDirPicker } from "../RemoteDirPicker";
-import { CHATS, homeOf, isChat, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
+import "../usage.css";
+import { CHATS, homeOf, isChat, isConversation, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
 
 const DRAFT: draft.Where = { kind: "home" };
 const PRESET_KEY = "crossagents.preset";
@@ -948,7 +949,7 @@ export function HomeView() {
   const chipLabel = (c: Choice) => {
     const login = accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined;
     const label = usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, quota.data?.accounts ?? [], c.account).label;
-    return `${shortModelLabel(label)}${login ? ` · ${login}` : ""}`;
+    return `${shortModelLabel(label)}${login ? `（${login}）` : ""}`;
   };
 
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
@@ -970,31 +971,10 @@ export function HomeView() {
               : undefined;
 
   return (
-    <div className="page">
-      <div className="page-inner home">
-        <div className="hero">
-          <BrandMark size={30} />
-          <h1>{t("home.title")}</h1>
-          <div className="segmented mode-pick" role="radiogroup" aria-label={t("home.mode")}>
-            <button className={mode === "chat" ? "active" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => setMode("chat")} title={t("home.chatHint")}>
-              <Icon name="chat" size={14} />
-              {t("home.chat")}
-            </button>
-            <button
-              className={mode === "run" ? "active" : ""}
-              role="radio"
-              aria-checked={mode === "run"}
-              disabled={isRemoteNode}
-              onClick={() => setMode("run")}
-              title={isRemoteNode ? "远程节点目前支持 Chat 模式；Work 请切换回中心机器" : t("home.runHint")}
-            >
-              <Icon name="tasks" size={14} />
-              {t("home.run")}
-            </button>
-          </div>
-        </div>
+    <div className="page ca-home-page">
+      <div className="page-inner home ca-home">
+        <h1 className="ca-home-title">新对话</h1>
 
-        <QuestionCards agents={everyone} />
         <div className="composer home-composer" onDrop={files.onDrop} onDragOver={files.onDragOver}>
           {mention.menu}
           <HeldFiles files={files.held} onRemove={files.remove} />
@@ -1010,7 +990,8 @@ export function HomeView() {
             }}
             onClick={mention.sync}
             onKeyDown={(e) => mention.onKeyDown(e) || onKey(e)}
-            placeholder={t(mode === "chat" ? "home.chatPlaceholder" : "home.placeholder")}
+            placeholder={mode === "chat" ? "要做什么？" : t("home.placeholder")}
+            title={t("home.chatPlaceholder")}
             autoFocus={!touch}
           />
           {pathEntry && (
@@ -1060,48 +1041,7 @@ export function HomeView() {
               second row as soon as the chips needed one, so Chat and Work looked different. */}
           <div className="bar">
             <div className="bar-chips">
-              {nodeItems.length > 0 && (
-                <ChipMenu
-                  icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}
-                  label={isRemoteNode ? activeRemote.name : centreLabel}
-                  title={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（中心）`}`}
-                  items={nodeItems}
-                  up
-                />
-              )}
-              <ChipMenu
-                icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current!.path))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
-                label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
-                title={folder ?? current?.path}
-                items={wsItems}
-                up
-              />
-              {(sessionRepo || chatsOnly || chosenSession || chosenImport || (importable.data?.length ?? 0) > 0) && (
-                <ChipMenu
-                  icon={
-                    chosenImport ? (
-                      <VendorMark plugin={chosenImport.plugin} size={16} />
-                    ) : chosenSession ? (
-                      <Avatar agent={chosenSession.agent} size={16} />
-                    ) : (
-                      <Icon name="chat" size={14} />
-                    )
-                  }
-                  label={
-                    chosenImport
-                      ? `${shortImportTitle(chosenImport.title, chosenImport.session_id)} · ${t("session.importTag")}`
-                      : chosenSession
-                        ? `${displayName(chosenSession.agent)}${sessionUse?.restore ? ` · ${t("session.willRestore")}` : ""}`
-                        : t("home.newSession")
-                  }
-                  title={t("home.session")}
-                  items={sessionItems}
-                  searchable
-                  searchPlaceholder="搜索会话、标题、目录、模型…"
-                  emptyText="没有匹配的会话"
-                  up
-                />
-              )}
+              {files.picker}
               {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
                 <ChipMenu
                   className="chip-model"
@@ -1149,7 +1089,6 @@ export function HomeView() {
               )}
             </div>
             <div className="bar-actions">
-              {files.picker}
               {/* Both modes set their options behind this button: a chat's permission, a run's
                   worker, budget and continuation. With the chat's permission on the bar itself,
                   Chat carried one chip more than Work and wrapped a row earlier. */}
@@ -1174,6 +1113,65 @@ export function HomeView() {
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Where the conversation runs and how: project, 单人 / 工作组, machine and session. */}
+        <div className="ca-home-opts">
+          <ChipMenu
+            icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current!.path))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
+            label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
+            title={folder ?? current?.path}
+            items={wsItems}
+          />
+          <div className="v3-seg" role="radiogroup" aria-label="方式">
+            <button type="button" className={mode === "chat" ? "on" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => setMode("chat")} title={t("home.chatHint")}>
+              单人
+            </button>
+            <button
+              type="button"
+              className={mode === "run" ? "on" : ""}
+              role="radio"
+              aria-checked={mode === "run"}
+              disabled={isRemoteNode}
+              onClick={() => setMode("run")}
+              title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "主导拆任务，多个成员并行"}
+            >
+              工作组
+            </button>
+          </div>
+          {nodeItems.length > 0 && (
+            <ChipMenu
+              icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}
+              label={isRemoteNode ? activeRemote.name : centreLabel}
+              title={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（中心）`}`}
+              items={nodeItems}
+            />
+          )}
+          {(sessionRepo || chatsOnly || chosenSession || chosenImport || (importable.data?.length ?? 0) > 0) && (
+            <ChipMenu
+              icon={
+                chosenImport ? (
+                  <VendorMark plugin={chosenImport.plugin} size={16} />
+                ) : chosenSession ? (
+                  <Avatar agent={chosenSession.agent} size={16} />
+                ) : (
+                  <Icon name="chat" size={14} />
+                )
+              }
+              label={
+                chosenImport
+                  ? `${shortImportTitle(chosenImport.title, chosenImport.session_id)}（${t("session.importTag")}）`
+                  : chosenSession
+                    ? `${displayName(chosenSession.agent)}${sessionUse?.restore ? `（${t("session.willRestore")}）` : ""}`
+                    : t("home.newSession")
+              }
+              title={t("home.session")}
+              items={sessionItems}
+              searchable
+              searchPlaceholder="搜索会话、标题、目录、模型…"
+              emptyText="没有匹配的会话"
+            />
+          )}
         </div>
 
         {/* The line under the box keeps its place in both modes: turning Chat into Work must
@@ -1294,8 +1292,32 @@ export function HomeView() {
             <ErrorBox error={error ?? t("session.loadFailed", { error: sessions.error ?? "" })} />
           </div>
         )}
+
+        <RecentConversations agents={agents.data ?? []} />
       </div>
     </div>
+  );
+}
+
+/** 最近: the newest conversations, one click back into each (v3-d-home.png). */
+function RecentConversations({ agents }: { agents: Agent[] }) {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const recent = agents
+    .filter((a) => !a.archived_at && isConversation(a, byId))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .slice(0, 5);
+  if (!recent.length) return null;
+  return (
+    <section className="ca-home-recent" aria-label="最近">
+      <h2 className="v3-gh">最近</h2>
+      {recent.map((a) => (
+        <button key={a.id} type="button" className="ca-home-recent-row" onClick={() => navigate("s", a.id)}>
+          <Avatar agent={a} size={22} />
+          <span className="ca-home-recent-name">{sessionLabel(a) || displayName(a)}</span>
+          <span className="ca-home-recent-time">{listTime(a.created_at)}</span>
+        </button>
+      ))}
+    </section>
   );
 }
 

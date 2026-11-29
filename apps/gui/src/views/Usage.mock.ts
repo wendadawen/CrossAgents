@@ -26,7 +26,8 @@ function account(
     account: { id, provider, label, codebuddy_site: null, home: `C:/Users/me/.crossagents/accounts/${id}`, created_at: ago(60 * 24 * 20) },
     status: {
       logged_in: true,
-      auth_mode: "chatgpt",
+      // Each vendor reports its own login kind: Codex "chatgpt", Claude "claude.ai".
+      auth_mode: provider === "codex" ? "chatgpt" : provider === "claude" ? "claude.ai" : null,
       email: null,
       plan: null,
       subscription_until: null,

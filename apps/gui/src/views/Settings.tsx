@@ -4,15 +4,15 @@
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
 import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
-import { ErrorBox, Icon, InfoTip, SettingLabel, type IconName } from "../components";
-import { useConnectionStatus, useHubInfo } from "../hub";
+import { ErrorBox, SettingLabel, type IconName } from "../components";
+import { useConnectionStatus, useHubInfo, usePlugins } from "../hub";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
@@ -26,6 +26,7 @@ import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
 import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
+import "../usage.css";
 
 const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
@@ -70,59 +71,53 @@ export function SettingsView({ page }: { page?: string }) {
   const route = useRoute();
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
+  const plugins = usePlugins();
+  // The phone list's right-hand values (v3-p-set.png): only facts that are cheap and certain.
+  const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
+  const valueOf = (key: string) => (key === "services" && serviceCount ? `${serviceCount} 个` : key === "about" ? __BUILD__.version : undefined);
 
   return (
     <>
-      <div className="topbar">
-        {isNarrow && isSubpage ? (
-          <button
-            type="button"
-            className="ghost icon small ca-back-btn"
-            onClick={() => stepBack(route)}
-            aria-label="返回设置列表"
-          >
-            <ArrowLeft size={16} />
-          </button>
-        ) : null}
-        <span className="title title-with-tip">
-          {isNarrow && isSubpage ? (
-            <>
-              {current.label}
-              {current.hint && <InfoTip text={current.hint} />}
-            </>
-          ) : (
-            "设置"
+      {isNarrow && (
+        <div className="topbar ca-pg-phhead">
+          {isSubpage && (
+            <button type="button" className="v3-ib ca-back-btn" onClick={() => stepBack(route)} aria-label="返回设置" title="返回设置">
+              <ChevronLeft size={20} />
+            </button>
           )}
-        </span>
-      </div>
-      <div className="page">
+          <h1 className="title" title={isSubpage ? current.hint : undefined}>
+            {isSubpage ? current.label : "设置"}
+          </h1>
+        </div>
+      )}
+      <div className="page ca-set">
         <div className="page-inner settings-layout">
           <nav className="settings-nav" aria-label="设置分类">
             {pages.map((p) => {
               const off = p.key === "devices" && devices.disabled;
               const isActive = p.key === activeKey;
+              const value = isNarrow ? valueOf(p.key) : undefined;
               return (
                 <button
                   key={p.key}
                   className={isActive ? "on" : ""}
                   aria-current={isActive ? "page" : undefined}
                   aria-disabled={off || undefined}
-                  title={off ? devices.reason : undefined}
+                  title={off ? devices.reason : p.hint}
                   disabled={off}
                   onClick={() => navigate("settings", p.key)}
                 >
-                  <Icon name={p.icon} size={15} />
-                  <span>{p.label}</span>
-                  <ChevronRight size={14} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
+                  <span className="ca-set-nav-label">{p.label}</span>
+                  {value && <span className="ca-set-nav-value">{value}</span>}
+                  <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
                 </button>
               );
             })}
           </nav>
           <div className="settings">
-            {(!isNarrow || !isSubpage) && (
-              <h1 className="settings-title title-with-tip">
+            {!isNarrow && (
+              <h1 className="ca-pg-title" title={current.hint}>
                 {current.label}
-                {current.hint && <InfoTip text={current.hint} />}
               </h1>
             )}
             {current.key === "services" ? <ServicesPage /> : current.key === "network" ? <NetworkPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}

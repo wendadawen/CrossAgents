@@ -20,7 +20,7 @@ test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
   assert.deepEqual(parentRouteOf(["new"]), []);
   assert.deepEqual(parentRouteOf(["s", "agent-1"]), []);
   assert.deepEqual(parentRouteOf(["todos"]), []);
-  assert.deepEqual(parentRouteOf(["nodes"]), []);
+  assert.deepEqual(parentRouteOf(["nodes"]), ["usage"]);
   assert.deepEqual(parentRouteOf(["settings"]), []);
   assert.deepEqual(parentRouteOf(["settings", "connection"]), ["settings"]);
   assert.deepEqual(parentRouteOf(["agents"]), ["settings"]);
@@ -30,10 +30,21 @@ test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
   assert.deepEqual(parentRouteOf(["runs", "run-1", "graph"]), ["runs", "run-1"]);
   assert.deepEqual(parentRouteOf(["work", "work-1"]), []);
   assert.deepEqual(parentRouteOf(["work", "work-1", "round-2"]), ["work", "work-1"]);
-  assert.deepEqual(parentRouteOf(["extensions"]), ["nodes"]);
+  assert.deepEqual(parentRouteOf(["extensions"]), ["usage"]);
   assert.deepEqual(parentRouteOf(["extensions", "ext-a"]), ["extensions"]);
   assert.deepEqual(parentRouteOf(["ext", "ext-a", "page-1"]), ["extensions"]);
-  assert.deepEqual(parentRouteOf(["usage"]), ["nodes"]);
+  assert.deepEqual(parentRouteOf(["usage"]), []);
+  for (const tool of ["git", "expertise", "lessons"]) assert.deepEqual(parentRouteOf([tool]), ["usage"]);
+});
+
+test("工具's root is 用量: 节点 and the other tools step back to it", () => {
+  assert.equal(isDetailRoute(["usage"]), false);
+  assert.equal(isDetailRoute(["nodes"]), false);
+  assert.equal(isDetailRoute(["git"]), true);
+  assert.equal(activeRootTab(["usage"]), "nodes");
+  assert.deepEqual(backTargetForTab("nodes"), ["usage"]);
+  assert.equal(routeTransitionDirection(["usage"], ["nodes"]), "tab");
+  assert.equal(routeTransitionDirection(["git"], ["usage"]), "pop");
 });
 
 test("routeTransitionDirection classifies push, pop, and tab changes accurately", () => {
