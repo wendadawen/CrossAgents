@@ -1610,10 +1610,16 @@ mod tests {
             no_proxy_value(Some("*.corp.example")),
             "localhost,127.0.0.1,::1,*.corp.example"
         );
-        // Already exempt: left alone rather than repeated.
+        // A missing loopback form is added even when the inherited list has others: loopback
+        // must never reach the proxy, whatever the person's own NO_PROXY says.
         assert_eq!(
             no_proxy_value(Some("localhost,10.0.0.0/8")),
-            "localhost,10.0.0.0/8"
+            "127.0.0.1,::1,localhost,10.0.0.0/8"
+        );
+        // Every loopback form already listed: left alone rather than repeated.
+        assert_eq!(
+            no_proxy_value(Some("localhost,127.0.0.1,::1,10.0.0.0/8")),
+            "localhost,127.0.0.1,::1,10.0.0.0/8"
         );
     }
 

@@ -1240,7 +1240,9 @@ fn batch_exe(found: &Path) -> Option<PathBuf> {
             .strip_prefix("%~dp0")
             .or_else(|| program.strip_prefix("%dp0%"))
         {
-            Some(relative) => dir.join(relative.trim_start_matches(['\\', '/'])),
+            // `\` is a separator in a batch file whatever platform reads it, so it is
+            // turned into `/` before joining (`Path` on Unix would keep it in the name).
+            Some(relative) => dir.join(relative.trim_start_matches(['\\', '/']).replace('\\', "/")),
             None => PathBuf::from(program),
         };
         let is_exe = program
@@ -1801,6 +1803,9 @@ mod tests {
         }
     }
 
+    // npm's `.cmd` wrappers exist only on Windows (elsewhere npm links the script itself), so
+    // the wrapper tests describe the Windows layout and run there only.
+    #[cfg(windows)]
     #[test]
     fn an_npm_wrapper_runs_its_script_on_node() {
         let dir = tempfile::tempdir().unwrap();
@@ -1834,6 +1839,7 @@ mod tests {
 
     /// The wrapper names the script, so a second npm package needs no code of its own
     /// (Gemini CLI's `bundle/gemini.js`).
+    #[cfg(windows)]
     #[test]
     fn any_npm_wrapper_resolves_the_script_it_names() {
         let dir = tempfile::tempdir().unwrap();
@@ -1868,6 +1874,7 @@ mod tests {
         assert_eq!(found.argv, [display(&node), display(&script)]);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_codex_wrapper_is_replaced_by_its_vendor_binary() {
         let dir = tempfile::tempdir().unwrap();
@@ -2375,6 +2382,7 @@ mod tests {
     /// Windows names an entry point by extension, and never by `.ps1`: Cursor's agent puts
     /// `agent.ps1` beside `agent.cmd`, and the execution policy refuses the script
     /// (docs/DESIGN.md §9.3).
+    #[cfg(windows)]
     #[test]
     fn windows_names_an_entry_point_by_its_extensions() {
         let bare = PathBuf::from(r"C:\Users\me\.local\bin\agent");
