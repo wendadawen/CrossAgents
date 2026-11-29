@@ -524,8 +524,12 @@ pub enum EventKind {
     },
     #[serde(rename = "account.created")]
     AccountCreated { account: Account },
+    #[serde(rename = "account.updated")]
+    AccountUpdated { id: String },
     #[serde(rename = "account.removed")]
     AccountRemoved { id: String },
+    #[serde(rename = "network.changed")]
+    NetworkChanged,
     /// A login started with `POST /v1/accounts/{id}/login` finished.
     /// New quota figures for the account (from an agent's model call); re-read its status.
     #[serde(rename = "account.quota_updated")]
@@ -903,7 +907,9 @@ impl EventKind {
             Self::AgentAdopted { .. } => "agent.adopted",
             Self::AgentSessionStarted { .. } => "agent.session_started",
             Self::AccountCreated { .. } => "account.created",
+            Self::AccountUpdated { .. } => "account.updated",
             Self::AccountRemoved { .. } => "account.removed",
+            Self::NetworkChanged => "network.changed",
             Self::AccountQuotaUpdated { .. } => "account.quota_updated",
             Self::AccountLoginFinished { .. } => "account.login_finished",
             Self::AccountLoginPending { .. } => "account.login_pending",
@@ -978,7 +984,9 @@ impl EventKind {
             | Self::TaskBudget { .. }
             | Self::TaskCheckTimed { .. }
             | Self::AccountCreated { .. }
+            | Self::AccountUpdated { .. }
             | Self::AccountRemoved { .. }
+            | Self::NetworkChanged
             | Self::AccountQuotaUpdated { .. }
             | Self::HumanDismissed { .. }
             | Self::RunBudget { .. }

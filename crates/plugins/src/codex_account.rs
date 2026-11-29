@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -28,7 +28,7 @@ type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 
 pub struct CodexAccounts {
     usage_url: String,
-    live: Mutex<HashMap<PathBuf, (Instant, AccountStatus)>>,
+    live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
     /// Parsed session logs by path, valid while size and mtime are unchanged.
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
     /// The same logs with every request timed (see [`scan_requests`]), for the usage series.
@@ -47,7 +47,7 @@ impl CodexAccounts {
     pub fn with_usage_url(usage_url: impl Into<String>) -> Self {
         Self {
             usage_url: usage_url.into(),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
             detailed: Mutex::default(),
         }
@@ -548,10 +548,8 @@ impl AccountProvider for CodexAccounts {
             .openai_claim("chatgpt_subscription_active_until")
             .and_then(parse_time);
 
-        if let Some((at, cached)) = self.live.lock().unwrap().get(&account.home)
-            && at.elapsed() < LIVE_TTL
-        {
-            return cached.clone();
+        if let Some(cached) = self.live.get(account) {
+            return cached;
         }
 
         let live = if auth.access_token_expired() {
@@ -571,10 +569,7 @@ impl AccountProvider for CodexAccounts {
                 status.credits = credits(&usage["credits"]);
                 status.source = Some(DataSource::Live);
                 status.as_of = Some(Utc::now());
-                self.live
-                    .lock()
-                    .unwrap()
-                    .insert(account.home.clone(), (Instant::now(), status.clone()));
+                self.live.insert(account, status.clone());
             }
             Err(reason) => {
                 let home = account.home.clone();
@@ -738,7 +733,7 @@ impl AccountProvider for CodexAccounts {
     }
 
     fn forget_status(&self, account: &Account) {
-        self.live.lock().unwrap().remove(&account.home);
+        self.live.invalidate_home(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {

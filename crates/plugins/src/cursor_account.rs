@@ -20,11 +20,9 @@
 //! login there has to move `HOME` too (and with it the git/ssh/npm files of the agent). The
 //! agent's own profile stays the user's everywhere else.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -53,8 +51,8 @@ const MAX_CYCLE_SECONDS: u64 = 366 * 24 * 60 * 60;
 const NOT_INSTALLED: &str =
     "the Cursor CLI is not installed (irm 'https://cursor.com/install?win32=true' | iex)";
 
-/// A status read, with when and the models listed alongside.
-type LiveEntry = (Instant, AccountStatus, Vec<ModelInfo>);
+/// Cached status read alongside the discovered models.
+type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
 enum CliLookup {
     /// Look up the CLI on demand so an install while the hub runs is picked up.
@@ -66,14 +64,14 @@ enum CliLookup {
 pub struct CursorAccounts {
     /// How to run the CLI.
     command: CliLookup,
-    live: Mutex<HashMap<PathBuf, LiveEntry>>,
+    live: crate::status_cache::ProxyAwareTtlCache<LiveEntry>,
 }
 
 impl Default for CursorAccounts {
     fn default() -> Self {
         Self {
             command: CliLookup::Live(crate::builtin::cli("cursor")),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
         }
     }
 }
@@ -82,7 +80,7 @@ impl CursorAccounts {
     pub fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
         }
     }
 
@@ -95,7 +93,7 @@ impl CursorAccounts {
 
     fn is_default_home(&self, account: &Account) -> bool {
         self.default_home()
-            .is_some_and(|home| same_path(&home, &account.home))
+            .is_some_and(|home| crate::same_path(&home, &account.home))
     }
 
     /// The environment that points the CLI at this account's own files, except for the
@@ -705,11 +703,6 @@ fn plain(text: &str) -> String {
     out
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
-}
-
 /// The variables that keep a second Cursor login in `home`: the data directory, the file
 /// credential store, and — only where the CLI's login file follows it — the platform's
 /// config directory:
@@ -758,16 +751,11 @@ impl AccountProvider for CursorAccounts {
     }
 
     async fn status(&self, account: &Account) -> AccountStatus {
-        if let Some((at, status, _)) = self.live.lock().unwrap().get(&account.home)
-            && at.elapsed() < LIVE_TTL
-        {
-            return status.clone();
+        if let Some((status, _)) = self.live.get(account) {
+            return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.lock().unwrap().insert(
-            account.home.clone(),
-            (Instant::now(), status.clone(), models),
-        );
+        self.live.insert(account, (status.clone(), models));
         status
     }
 
@@ -780,14 +768,12 @@ impl AccountProvider for CursorAccounts {
     /// The models the CLI listed when the status was last read; the description's list
     /// when it could not.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if !self.live.lock().unwrap().contains_key(&account.home) {
+        if !self.live.contains(account) {
             self.status(account).await;
         }
         self.live
-            .lock()
-            .unwrap()
-            .get(&account.home)
-            .map(|(_, _, models)| models.clone())
+            .get_any(account)
+            .map(|(_, models)| models)
             .filter(|models| !models.is_empty())
             .unwrap_or_else(fallback_models)
     }
@@ -818,7 +804,7 @@ impl AccountProvider for CursorAccounts {
     }
 
     fn forget_status(&self, account: &Account) {
-        self.live.lock().unwrap().remove(&account.home);
+        self.live.invalidate_home(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {

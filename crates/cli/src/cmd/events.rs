@@ -379,7 +379,10 @@ pub fn summary(kind: &EventKind) -> String {
                 account.home.display()
             )
         }
-        EventKind::AccountRemoved { id } | EventKind::AccountQuotaUpdated { id } => id.clone(),
+        EventKind::AccountRemoved { id }
+        | EventKind::AccountUpdated { id }
+        | EventKind::AccountQuotaUpdated { id } => id.clone(),
+        EventKind::NetworkChanged => "network settings updated".to_owned(),
         EventKind::AccountLoginPending { id, url } => {
             format!(
                 "{id} {}",

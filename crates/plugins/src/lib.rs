@@ -28,7 +28,13 @@ pub mod codex_account;
 pub mod cursor_account;
 pub mod manifest;
 pub mod qoder_account;
+pub(crate) mod status_cache;
 pub mod version;
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

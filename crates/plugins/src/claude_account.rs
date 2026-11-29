@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -25,14 +25,14 @@ const LIVE_TTL: Duration = Duration::from_secs(300);
 const RETRY_TTL: Duration = Duration::from_secs(60);
 
 type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
-/// A status read, with when and the models listed alongside.
-type LiveEntry = (Instant, AccountStatus, Vec<ModelInfo>);
+/// Cached status read alongside the discovered models.
+type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
 pub struct ClaudeAccounts {
     /// The Claude Code program name or path, resolved on demand where the description says
     /// to look for it.
     program: String,
-    live: Mutex<HashMap<PathBuf, LiveEntry>>,
+    live: crate::status_cache::ProxyAwareTtlCache<LiveEntry>,
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
 }
 
@@ -46,7 +46,7 @@ impl ClaudeAccounts {
     pub fn new(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
         }
     }
@@ -62,7 +62,7 @@ impl ClaudeAccounts {
     fn env_for(&self, account: &Account) -> Vec<(String, String)> {
         if self
             .default_home()
-            .is_some_and(|home| same_path(&home, &account.home))
+            .is_some_and(|home| crate::same_path(&home, &account.home))
         {
             return Vec::new();
         }
@@ -180,11 +180,6 @@ fn model_efforts_of(model: &Value) -> Option<Vec<String>> {
 
 fn has_quota(status: &AccountStatus) -> bool {
     !status.rate_limits.is_empty() || !status.limits.is_empty()
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
 }
 
 /// Transcripts: `projects/<directory>/<session id>.jsonl`.
@@ -307,37 +302,28 @@ impl AccountProvider for ClaudeAccounts {
     }
 
     async fn status(&self, account: &Account) -> AccountStatus {
-        if let Some((at, status, _)) = self.live.lock().unwrap().get(&account.home)
-            && at.elapsed()
-                < if has_quota(status) {
-                    LIVE_TTL
-                } else {
-                    RETRY_TTL
-                }
-        {
-            return status.clone();
+        if let Some((status, _)) = self.live.get_if(account, |(status, _)| {
+            if has_quota(status) { LIVE_TTL } else { RETRY_TTL }
+        }) {
+            return status;
         }
         let (mut status, mut models) = self.read_status(account).await;
-        let mut live = self.live.lock().unwrap();
         // A refused read keeps the last quota seen, with its time, rather than blanking it.
         if status.logged_in
             && !has_quota(&status)
-            && let Some((_, last, last_models)) = live.get(&account.home)
-            && has_quota(last)
+            && let Some((last, last_models)) = self.live.get_any(account)
+            && has_quota(&last)
         {
             let note = status.note.take();
             status = AccountStatus {
                 note: note.map(|n| format!("{n}; showing the last reading")),
-                ..last.clone()
+                ..last
             };
             if models.is_empty() {
-                models = last_models.clone();
+                models = last_models;
             }
         }
-        live.insert(
-            account.home.clone(),
-            (Instant::now(), status.clone(), models),
-        );
+        self.live.insert(account, (status.clone(), models));
         status
     }
 
@@ -381,14 +367,12 @@ impl AccountProvider for ClaudeAccounts {
 
     /// The models Claude Code listed when the status was last read.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if !self.live.lock().unwrap().contains_key(&account.home) {
+        if !self.live.contains(account) {
             self.status(account).await;
         }
         self.live
-            .lock()
-            .unwrap()
-            .get(&account.home)
-            .map(|(_, _, models)| models.clone())
+            .get_any(account)
+            .map(|(_, models)| models)
             .unwrap_or_default()
     }
 
@@ -409,7 +393,7 @@ impl AccountProvider for ClaudeAccounts {
     }
 
     fn forget_status(&self, account: &Account) {
-        self.live.lock().unwrap().remove(&account.home);
+        self.live.invalidate_home(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {

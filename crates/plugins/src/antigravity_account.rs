@@ -15,7 +15,6 @@
 use std::path::PathBuf;
 #[cfg(not(windows))]
 use std::process::Stdio;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -61,7 +60,7 @@ pub struct AntigravityAccounts {
     login: Option<Vec<String>>,
     /// The description's model list, for when the CLI cannot be asked.
     models: Vec<String>,
-    live: Mutex<Option<(Instant, String, AccountStatus)>>,
+    live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
     model_epoch: std::sync::atomic::AtomicU64,
     model_cache: tokio::sync::Mutex<Option<(Instant, String, Vec<ModelInfo>)>>,
 }
@@ -78,7 +77,7 @@ impl AntigravityAccounts {
             cli: CliLookup::Fixed(cli),
             login,
             models,
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
         }
@@ -93,7 +92,7 @@ impl AntigravityAccounts {
             models: crate::builtin::config("antigravity")
                 .map(|config| config.models.clone())
                 .unwrap_or_default(),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
         }
@@ -286,13 +285,10 @@ impl AccountProvider for AntigravityAccounts {
     }
 
     async fn status(&self, account: &Account) -> AccountStatus {
-        let request_key = self.cache_key(account);
-        if let Some((at, key, status)) = self.live.lock().unwrap().as_ref()
-            && *key == request_key
-            && at.elapsed() < LIVE_TTL
+        if let Some(status) = self.live.get(account)
             && !(status.note.as_deref() == Some(NOT_INSTALLED) && self.command().is_some())
         {
-            return status.clone();
+            return status;
         }
         let (logged_in, _, note) = self.probe(account).await;
         let mut status = AccountStatus {
@@ -328,7 +324,7 @@ impl AccountProvider for AntigravityAccounts {
             status.note = (!notes.is_empty()).then(|| notes.join("\n"));
         }
         status.note = status.note.map(eligibility_note);
-        *self.live.lock().unwrap() = Some((Instant::now(), request_key, status.clone()));
+        self.live.insert(account, status.clone());
         status
     }
 
@@ -403,7 +399,7 @@ impl AccountProvider for AntigravityAccounts {
     }
 
     fn forget_status(&self, _account: &Account) {
-        *self.live.lock().unwrap() = None;
+        self.live.clear();
         // A login or plugin change invalidates both query paths, including a running read.
         self.model_epoch
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -838,7 +834,7 @@ console.log('gemini-3.8-flash-high');
             cli: CliLookup::Live(Some(cli)),
             login: Some(vec!["crossagents".into(), "agy-login".into()]),
             models: Vec::new(),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             model_epoch: std::sync::atomic::AtomicU64::new(0),
             model_cache: tokio::sync::Mutex::default(),
         };

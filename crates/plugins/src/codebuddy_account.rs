@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -39,8 +39,8 @@ const BILLING_PATH: &str = "/billing/meter/get-user-resource-summary";
 const BILLING_TIMEOUT: Duration = Duration::from_secs(15);
 
 type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
-/// A status read, with when and the models listed alongside.
-type LiveEntry = (Instant, AccountStatus, Vec<ModelInfo>);
+/// Cached status read alongside the discovered models.
+type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
 /// Cached `initialize` answer from the CodeBuddy CLI so routine quota refreshes can ask
 /// `billing_summary` over HTTP without cold-spawning a `codebuddy -p` process every minute.
@@ -60,7 +60,7 @@ enum CliLookup {
 pub struct CodebuddyAccounts {
     /// How to run the CLI.
     command: CliLookup,
-    live: Mutex<HashMap<PathBuf, LiveEntry>>,
+    live: crate::status_cache::ProxyAwareTtlCache<LiveEntry>,
     init_cache: Mutex<HashMap<PathBuf, InitCache>>,
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
 }
@@ -69,7 +69,7 @@ impl Default for CodebuddyAccounts {
     fn default() -> Self {
         Self {
             command: CliLookup::Live(crate::builtin::cli("codebuddy")),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             init_cache: Mutex::default(),
             scanned: Mutex::default(),
         }
@@ -80,7 +80,7 @@ impl CodebuddyAccounts {
     pub fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             init_cache: Mutex::default(),
             scanned: Mutex::default(),
         }
@@ -138,7 +138,7 @@ impl CodebuddyAccounts {
         }
         if self
             .default_home()
-            .is_some_and(|home| same_path(&home, &account.home))
+            .is_some_and(|home| crate::same_path(&home, &account.home))
         {
             return Vec::new();
         }
@@ -552,11 +552,6 @@ fn models_of(init: &Value) -> Vec<ModelInfo> {
     models
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
-}
-
 /// A port of this machine nobody listens on right now.
 fn free_port() -> Option<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
@@ -666,16 +661,11 @@ impl AccountProvider for CodebuddyAccounts {
     }
 
     async fn status(&self, account: &Account) -> AccountStatus {
-        if let Some((at, status, _)) = self.live.lock().unwrap().get(&account.home)
-            && at.elapsed() < LIVE_TTL
-        {
-            return status.clone();
+        if let Some((status, _)) = self.live.get(account) {
+            return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.lock().unwrap().insert(
-            account.home.clone(),
-            (Instant::now(), status.clone(), models),
-        );
+        self.live.insert(account, (status.clone(), models));
         status
     }
 
@@ -719,14 +709,12 @@ impl AccountProvider for CodebuddyAccounts {
 
     /// The models the CLI listed when the status was last read.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if !self.live.lock().unwrap().contains_key(&account.home) {
+        if !self.live.contains(account) {
             self.status(account).await;
         }
         self.live
-            .lock()
-            .unwrap()
-            .get(&account.home)
-            .map(|(_, _, models)| models.clone())
+            .get_any(account)
+            .map(|(_, models)| models)
             .unwrap_or_default()
     }
 
@@ -757,7 +745,7 @@ impl AccountProvider for CodebuddyAccounts {
     }
 
     fn forget_status(&self, account: &Account) {
-        self.live.lock().unwrap().remove(&account.home);
+        self.live.invalidate_home(&account.home);
         self.init_cache.lock().unwrap().remove(&account.home);
     }
 

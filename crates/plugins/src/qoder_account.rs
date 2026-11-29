@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -27,7 +27,7 @@ use serde_json::Value;
 const LIVE_TTL: Duration = Duration::from_secs(60);
 
 type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
-type LiveEntry = (Instant, AccountStatus, Vec<ModelInfo>);
+type LiveEntry = (AccountStatus, Vec<ModelInfo>);
 
 enum CliLookup {
     /// Look up `qodercli` on demand so an install while the hub runs is picked up.
@@ -38,7 +38,7 @@ enum CliLookup {
 
 pub struct QoderAccounts {
     command: CliLookup,
-    live: Mutex<HashMap<PathBuf, LiveEntry>>,
+    live: crate::status_cache::ProxyAwareTtlCache<LiveEntry>,
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
 }
 
@@ -46,7 +46,7 @@ impl Default for QoderAccounts {
     fn default() -> Self {
         Self {
             command: CliLookup::Live(crate::builtin::cli("qoder")),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
         }
     }
@@ -56,7 +56,7 @@ impl QoderAccounts {
     pub fn new(command: Option<Vec<String>>) -> Self {
         Self {
             command: CliLookup::Fixed(command),
-            live: Mutex::default(),
+            live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
         }
     }
@@ -72,7 +72,7 @@ impl QoderAccounts {
     fn env_for(&self, account: &Account) -> Vec<(String, String)> {
         if self
             .default_home()
-            .is_some_and(|home| same_path(&home, &account.home))
+            .is_some_and(|home| crate::same_path(&home, &account.home))
         {
             return Vec::new();
         }
@@ -187,11 +187,6 @@ fn apply_auth_status(status: &mut AccountStatus, auth: &Value) {
                 .to_owned(),
         );
     }
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
 }
 
 /// Transcripts: `<home>/projects/<directory>/<session id>.jsonl`.
@@ -331,16 +326,11 @@ impl AccountProvider for QoderAccounts {
     }
 
     async fn status(&self, account: &Account) -> AccountStatus {
-        if let Some((at, status, _)) = self.live.lock().unwrap().get(&account.home)
-            && at.elapsed() < LIVE_TTL
-        {
-            return status.clone();
+        if let Some((status, _)) = self.live.get(account) {
+            return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.lock().unwrap().insert(
-            account.home.clone(),
-            (Instant::now(), status.clone(), models),
-        );
+        self.live.insert(account, (status.clone(), models));
         status
     }
 
@@ -383,14 +373,12 @@ impl AccountProvider for QoderAccounts {
     }
 
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if !self.live.lock().unwrap().contains_key(&account.home) {
+        if !self.live.contains(account) {
             self.status(account).await;
         }
         self.live
-            .lock()
-            .unwrap()
-            .get(&account.home)
-            .map(|(_, _, models)| models.clone())
+            .get_any(account)
+            .map(|(_, models)| models)
             .unwrap_or_default()
     }
 
@@ -420,7 +408,7 @@ impl AccountProvider for QoderAccounts {
     }
 
     fn forget_status(&self, account: &Account) {
-        self.live.lock().unwrap().remove(&account.home);
+        self.live.invalidate_home(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
