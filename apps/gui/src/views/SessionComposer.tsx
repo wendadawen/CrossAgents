@@ -330,7 +330,7 @@ export function Composer({
         if (!note && !hintText) return null;
         return (
           <div className="composer-hint">
-            {note && <span>{note}{hintText ? " · " : ""}</span>}
+            {note && <span>{note}{hintText ? "。" : ""}</span>}
             {hintText}
           </div>
         );

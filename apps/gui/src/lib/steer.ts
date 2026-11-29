@@ -68,9 +68,10 @@ export function composerHint({
         return "处理中，新消息将排队";
     }
   }
-  if (state === "idle") return `Enter 发送 · ${shortcut(platform, "Shift+Enter")} 换行 · agent 离线时会自动启动`;
-  if (state === "starting") return `Enter 排队 · ${shortcut(platform, "Shift+Enter")} 换行 · 会话准备中，起来后按顺序发`;
-  if (state === "held") return `Enter 排队 · ${shortcut(platform, "Shift+Enter")} 换行 · 它不在 hub 里跑，会自己来取消息`;
+  // Idle: nothing to say (docs/design/v3/README.md); the keys are the usual ones.
+  if (state === "idle") return "";
+  if (state === "starting") return `Enter 排队，${shortcut(platform, "Shift+Enter")} 换行。会话准备中，起来后按顺序发`;
+  if (state === "held") return `Enter 排队，${shortcut(platform, "Shift+Enter")} 换行。它不在 hub 里跑，会自己来取消息`;
   const keys = [
     "Enter 排队",
     // A driver that cannot steer still gets the key named, with the reason: the hint explains
@@ -79,7 +80,7 @@ export function composerHint({
     `${shortcut(platform, "Ctrl+Shift+Enter")} 打断并发送`,
   ];
   if (interrupt) keys.push("Esc 中断");
-  return keys.join(" · ");
+  return keys.join("，");
 }
 
 /** What the empty box says: while messages wait, what typing and sending will do with it. */
