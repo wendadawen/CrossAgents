@@ -18,110 +18,82 @@
 }
 
 /* ---- Desktop Left Rail (>= 760px) -------------------------------------------------- */
+/* v3: a 56px column of icon-only buttons; the chosen one is a white tile with a 1px line. */
 
 .ca-rail {
   flex: none;
-  width: 62px;
+  width: var(--rail-w);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  padding: calc(10px + var(--safe-top)) 6px 12px;
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
+  gap: 4px;
+  padding: calc(12px + var(--safe-top)) 0 12px;
+  background: var(--side);
+  border-right: 1px solid var(--line);
   z-index: 15;
 }
 
-.ca-rail-top,
-.ca-rail-bottom {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
+.ca-rail-grow {
+  flex: 1;
 }
 
 .ca-rail-brand {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 12px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: transparent;
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
 }
 
-.ca-rail-brand:hover {
+.ca-rail-brand:hover:not(:disabled) {
   background: var(--hover);
 }
 
 .ca-rail-btn {
   position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  width: 50px;
-  padding: 7px 4px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
   text-decoration: none;
 }
 
 .ca-rail-btn:hover {
   background: var(--hover);
-  color: var(--text);
+  color: var(--ink);
+  text-decoration: none;
 }
 
 .ca-rail-btn.active {
   background: var(--surface);
-  color: var(--accent-text);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.ca-rail-icon-wrap,
-.ca-tab-icon-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.ca-badge {
-  position: absolute;
-  top: -5px;
-  right: -9px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .ca-rail-conn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
   background: var(--surface);
-  color: var(--text-2);
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.ca-rail-conn:hover {
+  color: var(--ink);
   text-decoration: none;
 }
 
@@ -357,96 +329,69 @@
 
 /* ---- Master Conversation List ------------------------------------------------------ */
 
+/* v3 list (docs/design/v3 v3-d-chat / v3-p-list): title + icon buttons, a search field,
+   then rows grouped under 置顶 and each project. A row is one line: face, title, at most one
+   state dot, then the time or the pin; on hover the time gives way to the pin button. */
 .ca-conv-head {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.ca-conv-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 6px;
+  padding: 14px 12px 8px 16px;
 }
 
 .ca-conv-title {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-strong);
+  color: var(--ink);
 }
 
-.ca-conn-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-sunk);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.ca-conn-pill.ok {
-  color: var(--ok-text);
-  background: var(--ok-bg);
-  border-color: transparent;
-}
-
-.ca-conn-pill.warn {
-  color: var(--warn-text);
-  background: var(--warn-bg);
-  border-color: transparent;
-}
-
-.ca-conn-pill.danger {
-  color: var(--danger-text);
-  background: var(--danger-bg);
-  border-color: transparent;
+/* Search opens from an icon only on phones; on the desktop the field is always there. */
+.ca-conv-search-toggle {
+  display: none;
 }
 
 .ca-conv-controls {
   flex: none;
-  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 12px 8px;
 }
 
 .ca-conv-search-box {
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 34px;
+  gap: 8px;
+  height: var(--ctl-h);
   padding: 0 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
   background: var(--surface);
-  color: var(--muted);
+  color: var(--ink-3);
+}
+
+.ca-conv-search-box:focus-within {
+  border-color: var(--act);
 }
 
 .ca-conv-search-box input {
   flex: 1;
   min-width: 0;
+  height: 100%;
   border: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--text);
-  font-size: 13px;
+  color: var(--ink);
+  font-size: var(--fs-ui);
   padding: 0;
 }
 
-.ca-conv-search-box input:focus {
+.ca-conv-search-box input:focus,
+.ca-conv-search-box input:focus-visible {
   outline: none;
 }
 
@@ -466,45 +411,66 @@
   flex: none;
   height: 26px;
   padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 11.5px;
-  font-weight: 500;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 
 .ca-filter-pill.active {
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  border-color: transparent;
-  font-weight: 600;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+}
+
+.ca-conv-offline {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  color: var(--back);
+  text-decoration: none;
+}
+
+.ca-conv-offline:hover {
+  background: var(--hover);
+  text-decoration: none;
 }
 
 .ca-conv-scroll {
   flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  padding: 0 8px 12px;
+}
+
+.ca-conv-group > .v3-gh {
+  margin: 0;
+}
+
+.ca-conv-group:first-child > .v3-gh {
+  padding-top: 4px;
+}
+
+.ca-conv-empty {
+  margin: 0;
+  padding: 28px 12px;
+  text-align: center;
+  font-size: var(--fs-ui);
+  color: var(--ink-3);
 }
 
 .ca-conv-row {
-  width: 100%;
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  text-decoration: none;
+  align-items: center;
+  border-radius: var(--radius-sm);
 }
 
 .ca-conv-row:hover {
@@ -513,109 +479,114 @@
 
 .ca-conv-row.selected {
   background: var(--surface);
-  border-color: var(--border);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
-.ca-conv-body {
+.ca-conv-open {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
 }
 
-.ca-conv-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
+.ca-conv-open:hover:not(:disabled) {
+  background: transparent;
+}
+
+.ca-conv-av {
+  display: inline-flex;
+  flex: none;
+}
+
+.ca-conv-av .avatar-flag,
+.ca-conv-av .presence {
+  display: none;
+}
+
+.ca-conv-av.grp .avatar {
+  border-radius: var(--radius-sm);
+}
+
+.ca-conv-av-blank {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--wait);
 }
 
 .ca-conv-name {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--fs-row);
 }
 
 .ca-conv-time {
   flex: none;
-  font-size: 11px;
-  color: var(--muted);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
-.ca-conv-sub {
-  font-size: 12px;
-  color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ca-conv-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.ca-conv-where {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ca-conv-agent {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 65%;
+.ca-conv-pinned {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.ca-conv-agent-name {
-  flex-shrink: 0;
-  color: var(--text-2);
-  font-weight: 500;
-}
-
-.ca-conv-model {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
-
-.ca-unread-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--accent);
   flex: none;
+  color: var(--ink-3);
 }
 
-.ca-unread-dot.danger {
-  background: var(--danger);
+/* The pin button sits where the time / pin mark was, only while the row is hovered or the
+   button itself has keyboard focus. */
+.ca-conv-pin {
+  display: none;
+  margin-right: 4px;
+}
+
+.ca-conv-row:hover .ca-conv-pin,
+.ca-conv-pin:focus-visible {
+  display: inline-flex;
+}
+
+.ca-conv-row:hover .ca-conv-time,
+.ca-conv-row:hover .ca-conv-pinned,
+.ca-conv-row:has(.ca-conv-pin:focus-visible) .ca-conv-time,
+.ca-conv-row:has(.ca-conv-pin:focus-visible) .ca-conv-pinned {
+  display: none;
+}
+
+.ca-conv-row:hover .ca-conv-pin:hover:not(:disabled) {
+  background: var(--line);
+  color: var(--ink);
 }
 
 .ca-archived-toggle {
-  margin-top: 6px;
   width: 100%;
-  justify-content: flex-start;
-  font-size: 12px;
-  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Touch screens have no hover, and the phone list (v3-p-list) shows no pin button. */
+@media (hover: none) {
+  .ca-conv-row:hover .ca-conv-pin {
+    display: none;
+  }
+
+  .ca-conv-row:hover .ca-conv-time,
+  .ca-conv-row:hover .ca-conv-pinned {
+    display: inline-flex;
+  }
 }
 
 /* ---- Slim Subpage Header (only shown on narrow pushed pages) ---------------------- */
@@ -984,31 +955,78 @@
     flex: none;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    padding: 4px calc(6px + var(--safe-right)) calc(4px + var(--safe-bottom)) calc(6px + var(--safe-left));
+    padding: 6px calc(6px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(6px + var(--safe-left));
     background: var(--surface);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
     z-index: 20;
   }
 
   .ca-tab-btn {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 2px;
-    height: 48px;
-    padding: 4px 2px;
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 500;
+    height: 44px;
+    color: var(--ink-3);
+    font-size: var(--fs-xs);
+    text-decoration: none;
+  }
+
+  .ca-tab-btn:hover {
+    text-decoration: none;
   }
 
   .ca-tab-btn.active {
-    color: var(--accent-text);
-    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .ca-tab-btn .v3-badge {
+    top: -1px;
+    right: calc(50% - 20px);
+  }
+
+  /* v3-p-list: the list header is 52px with a 17px title and icon buttons; search opens from
+     its icon; rows are taller with 15px titles for the thumb. */
+  .ca-conv-head {
+    height: var(--ph-hdr-h);
+    padding: 0 6px 0 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ca-conv-title {
+    font-size: var(--fs-ph-title);
+  }
+
+  .ca-conv-search-toggle {
+    display: inline-flex;
+  }
+
+  .ca-conv-controls {
+    display: none;
+  }
+
+  .ca-conv-controls.open {
+    display: flex;
+    padding-top: 8px;
+  }
+
+  .ca-conv-open {
+    padding: 10px 8px;
+  }
+
+  .ca-conv-name {
+    font-size: var(--fs-title);
+  }
+
+  .ca-shell:not(.ca-is-detail) .ca-master {
+    background: var(--surface);
+    border-right: 0;
+  }
+
+  .ca-conv-scroll {
+    padding-top: 4px;
   }
 
   /* Master-Detail chats collapse cleanly on narrow screens */

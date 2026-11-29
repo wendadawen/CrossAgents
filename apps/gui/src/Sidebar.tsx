@@ -1,5 +1,6 @@
 // Flat project/member navigation. Domain grouping and human work live in pure views.
 import { writeClipboard } from "./lib/clipboard";
+import { storedSet, togglePinned, usePinned } from "./lib/pins";
 import { WorkTitleEditor } from "./lib/WorkTitleEditor";
 import { WORK_RENAMED_TOAST } from "./lib/workTitle";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -1686,51 +1687,10 @@ function Row({
   );
 }
 
-// ---- Pinned rows and collapsed groups, remembered per browser. ----------------------------
-
-function storedSet(key: string) {
-  const listeners = new Set<() => void>();
-  let value = new Set<string>();
-  try {
-    value = new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
-  } catch {
-    // Unreadable or unavailable storage: start empty.
-  }
-  return {
-    replace(items: string[]) {
-      value = new Set(items);
-      try {
-        localStorage.setItem(key, JSON.stringify(items));
-      } catch {}
-      listeners.forEach((l) => l());
-    },
-    use: () =>
-      useSyncExternalStore(
-        (l) => {
-          listeners.add(l);
-          return () => listeners.delete(l);
-        },
-        () => value,
-      ),
-    toggle(item: string) {
-      value = new Set(value);
-      if (value.has(item)) value.delete(item);
-      else value.add(item);
-      try {
-        localStorage.setItem(key, JSON.stringify([...value]));
-      } catch {
-        // The choice then lasts for this page only.
-      }
-      listeners.forEach((l) => l());
-    },
-  };
-}
+// ---- Pinned rows and collapsed groups, remembered per browser (src/lib/pins.ts). ------------
 
 const projectOrder = storedSet("crossagents.projectOrder");
-const pins = storedSet("crossagents.pinned");
 const collapsedGroups = storedSet("crossagents.collapsed");
-const usePinned = pins.use;
-const togglePinned = pins.toggle;
 const useCollapsed = collapsedGroups.use;
 const toggleCollapsed = collapsedGroups.toggle;
 
