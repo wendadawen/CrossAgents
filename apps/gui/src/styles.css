@@ -629,12 +629,6 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .plan-task + .plan-task { border-top: 1px solid var(--border); }
 .plan-task .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plan-task details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
-.plan-settings { padding: 10px 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
-.plan-settings .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.plan-settings details summary { cursor: pointer; }
-.plan-settings .caps { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 8px; }
-.plan-settings .caps label { display: flex; flex-direction: column; gap: 2px; }
-.plan-settings .caps input { width: 100%; }
 /* The executor picker on a planned task (src/views/Run.tsx usePlanApproval): a chip menu. */
 .who-pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
 .reasoning-picks { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -867,16 +861,6 @@ a.button.primary:hover { background: var(--accent-hover); }
 .presence.warn { background: var(--warn); }
 .presence.danger { background: var(--danger); }
 .presence.live { animation: breathe-seg 1.6s ease-in-out infinite; }
-/* The lead's (planner's) flag at the avatar's top-right (components.tsx LeadFlag): an amber
-   cloth with a dark outline and pole, readable on every avatar colour and in both themes. */
-.avatar-flag {
-  position: absolute; top: -22%; right: -22%; display: block; line-height: 0; pointer-events: auto;
-  filter: drop-shadow(0 0 1px var(--surface));
-}
-.avatar-flag svg { display: block; overflow: visible; }
-.avatar-flag .flag-pole { fill: none; stroke: #3a2a10; stroke-width: 1.4; stroke-linecap: round; }
-.avatar-flag .flag-cloth { fill: #f5b82e; stroke: #3a2a10; stroke-width: 0.9; stroke-linejoin: round; }
-
 /* Agent settings and saved sessions. */
 .team-page { display: flex; flex-direction: column; gap: 16px; max-width: 980px; }
 .settings-sessions, .settings-session-list { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
@@ -901,8 +885,6 @@ a.button.primary:hover { background: var(--accent-hover); }
 .settings-session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
 .settings-session[data-unusable] .settings-session-link { color: var(--muted); }
 .member-name { font-weight: 600; font-size: 15px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip.relation { max-width: 100%; min-width: 0; gap: 5px; }
-.chip.relation .relation-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chip.strength { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-unusable { margin: 8px 0 0; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; font-size: 12px; line-height: 1.45; color: var(--danger-text); }
 .member-unusable .chip { flex: none; }
@@ -2215,8 +2197,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .participants .part-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .participants a.hand-who { text-decoration: none; }
 .participants a.hand-who:hover { text-decoration: underline; }
-.exec-bar { display: flex; align-items: center; gap: 10px; margin: 0 16px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--accent-bg); color: var(--text-2); font-size: 13px; flex-wrap: wrap; }
-.exec-bar a { color: var(--accent-text); }
 
 /* What a session lost on the way back (src/notices.ts): at the top until closed. */
 .notice-bar { display: flex; flex-direction: column; gap: 6px; margin: 8px 16px 0; }
@@ -2261,11 +2241,10 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .live-bar .live-quiet { color: var(--warn-text); white-space: nowrap; }
 .live-bar.quiet { border-color: color-mix(in srgb, var(--warn-text) 30%, var(--border)); background: var(--warn-bg); }
 .live-bar.quiet .busy-dots i { animation: none; opacity: 0.45; }
-.live-bar + .exec-bar { margin-top: 6px; }
 /* The rail floats at the right from under the topbar: the bars stay left of it, like the
    conversation and the composer do (`.pane.with-rail .convo`). */
-.pane.with-rail > .live-bar, .pane.with-rail > .exec-bar, .pane.with-rail > .notice-bar { margin-right: 296px; }
-.pane.with-rail.run-side > .live-bar, .pane.with-rail.run-side > .exec-bar, .pane.with-rail.run-side > .notice-bar { margin-right: 366px; }
+.pane.with-rail > .live-bar, .pane.with-rail > .notice-bar { margin-right: 296px; }
+.pane.with-rail.run-side > .live-bar, .pane.with-rail.run-side > .notice-bar { margin-right: 366px; }
 
 .row-live {
   max-width: 100%;

@@ -323,9 +323,14 @@ impl CursorSession {
             totals.total += used;
             totals.clone()
         };
+        // The CLI never says the window: the model's best-known one, so the context ring
+        // shows (docs/design/v4 第 16 点); 0 for `auto` and a family nobody knows.
+        let size =
+            crate::context_window::context_window_for(self.model.lock().expect("model").as_deref())
+                .unwrap_or(0);
         self.emit(SessionEventKind::Usage {
             used,
-            size: 0,
+            size,
             cost_usd: None,
             tokens: Some(tokens),
         });
@@ -1277,7 +1282,7 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         assert_eq!(usages.len(), 1, "one Usage event per turn");
         let (used, size, cost_usd, tokens) = &usages[0];
         assert_eq!(*used, 120); // input + output
-        assert_eq!(*size, 0);
+        assert_eq!(*size, 272_000, "gpt-5's window: the CLI never says one");
         assert!(cost_usd.is_none());
         assert_eq!(
             tokens.as_ref().unwrap(),
@@ -1304,6 +1309,14 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         assert_eq!(tokens.total, 240);
         assert_eq!(tokens.reasoning_output, 14);
         assert_eq!(tokens.output, 40);
+
+        // The CLI never says the window: a model whose family is known gets its window.
+        session
+            .set_model(Some("claude-4.5-sonnet"), None)
+            .await
+            .unwrap();
+        session.prompt("three").await.unwrap();
+        assert_eq!(drain_usage(&mut rx)[0].1, 200_000);
         session.shutdown().await;
     }
 }

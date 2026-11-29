@@ -7,10 +7,10 @@ const idle = { working: false };
 const at = (iso: string) => ({ working: false, personSentAt: iso });
 
 test("the round's title says which round and whether it is still closing", () => {
-  assert.equal(roundEndTitle(3, false), "第 3 轮已完成");
-  assert.equal(roundEndTitle(3, true), "第 3 轮收尾中");
-  assert.equal(roundEndTitle(0, false), "完成");
-  assert.equal(roundEndTitle(0, true), "收尾中");
+  assert.equal(roundEndTitle(3, false), "第 3 轮做完了");
+  assert.equal(roundEndTitle(3, true), "第 3 轮在收尾");
+  assert.equal(roundEndTitle(0, false), "做完了");
+  assert.equal(roundEndTitle(0, true), "在收尾");
 });
 
 test("a completed round folds once the person has written after it last changed", () => {

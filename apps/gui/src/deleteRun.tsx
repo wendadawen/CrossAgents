@@ -53,11 +53,11 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
           删除是彻底的：run 的记录、任务和它的工作目录都会消失。会话不删：参与过的会话留在工作区，run 自己开的执行会话归档，可以恢复。事件日志保留，可以按 run id 查。
         </p>
         <dl className="kv small">
-          <dt>主导</dt>
+          <dt>Leader</dt>
           <dd>
             {lead}
             {copiedLead ? (
-              <span className="muted"> · 为这个 run 复制出来的主导，run 结束时已归档，对话保留、可以恢复</span>
+              <span className="muted"> · 为这一轮复制出来的 Leader，这一轮结束时已归档，对话保留、可以恢复</span>
             ) : (
               <span className="muted"> · 在工作区里，不受影响</span>
             )}

@@ -381,9 +381,9 @@ function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onRe
 
   return (
     <div className="composer-wrap">
-      <div className="plan-dock" tabIndex={-1} ref={ref} onKeyDown={onKey} role="dialog" aria-label="Plan 待审批">
+      <div className="plan-dock" tabIndex={-1} ref={ref} onKeyDown={onKey} role="dialog" aria-label="计划待批准">
         <header>
-          <StateWord state={{ glyph: "○", word: "Plan 待审批", tone: "warn", bucket: "needs_you", live: false }} />
+          <StateWord state={{ glyph: "○", word: "计划待批准", tone: "warn", bucket: "needs_you", live: false }} />
           <span className="muted small">{run.plan.length} 个任务</span>
           <span className="spacer" />
           <a className="small" href={`#/runs/${run.id}`}>
@@ -393,12 +393,11 @@ function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onRe
         <div className="plan-dock-body">
           <PlanTasks run={run} pick={choices.pick} />
           {run.note && <div className="small muted plan-dock-note">上次驳回：{run.note}</div>}
-          {choices.settings}
         </div>
         <footer>
           {rejecting ? (
             <>
-              <textarea rows={2} autoFocus placeholder="驳回理由（必填），会转给 Planner" value={reason} onChange={(e) => setReason(e.target.value)} />
+              <textarea rows={2} autoFocus placeholder="驳回理由（必填），会转给 Leader" value={reason} onChange={(e) => setReason(e.target.value)} />
               <button className="danger" disabled={busy || !reason.trim()} onClick={() => act(() => api.rejectRun(run.id, { reason: reason.trim() }))}>
                 驳回
               </button>
@@ -415,7 +414,7 @@ function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onRe
                 <kbd>2</kbd> 驳回并说明
               </button>
               <button className="ghost" onClick={onReply}>
-                <kbd>3</kbd> 先回复协调者
+                <kbd>3</kbd> 先回复 Leader
               </button>
             </>
           )}

@@ -21,7 +21,7 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
 import { ToolImages } from "../toolimages";
@@ -127,7 +127,7 @@ export function SessionView({
   onClosePane,
   questionId,
   focusMessageId,
-  header,
+  head,
   top,
   bottom,
   side,
@@ -140,7 +140,8 @@ export function SessionView({
   onClose?: () => void;
   /** Closes this conversation's half of a split; unlike `onClose`, it is still the main one. */
   onClosePane?: () => void;
-  header?: ReactNode;
+  /** What a page built on this conversation (a work group) adds to its standard header. */
+  head?: HeaderExtras;
   top?: ReactNode;
   bottom?: ReactNode;
   side?: ReactNode;
@@ -260,13 +261,11 @@ export function SessionView({
     const cachedAgent = agents.data?.find((a) => a.id === name || a.name.toLowerCase() === name.toLowerCase());
     return (
       <section className="pane">
-        {/* The run page's header does not wait for the lead's conversation. */}
-        {header ?? (
-          <div className="topbar">
-            <NarrowBackButton />
-            <span className="title">{cachedAgent ? sessionLabel(cachedAgent) : "加载中…"}</span>
-          </div>
-        )}
+        {/* A work group's title does not wait for the lead's conversation. */}
+        <div className="topbar">
+          <NarrowBackButton />
+          <span className="title">{head?.loadingTitle ?? (cachedAgent ? sessionLabel(cachedAgent) : "加载中…")}</span>
+        </div>
         <div className="page-inner">
           {gone ? (
             <div className="empty">
@@ -343,10 +342,20 @@ export function SessionView({
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
     <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d) }}>
-      <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
-        {header ?? <Header agent={agent} capabilities={capabilities} usage={usage} driver={transcript.driver} onOpenCouncil={() => setCouncilOpen(true)} onClose={onClose ?? onClosePane} />}
+      <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side ca-work-pane" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
+        <Header
+          agent={agent}
+          capabilities={capabilities}
+          usage={usage}
+          driver={transcript.driver}
+          execution={execution.data?.execution}
+          reloadExecution={execution.reload}
+          extras={head}
+          onOpenCouncil={() => setCouncilOpen(true)}
+          onClose={onClose ?? onClosePane}
+        />
+        {head?.below}
         <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />
-        <ExecutionBar agent={agent} execution={execution.data?.execution} reload={execution.reload} />
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
         <LeadStateContext.Provider value={{ working: !!runningTurn, personSentAt: lastPersonSentAt(turns) }}>
@@ -428,9 +437,8 @@ export function SessionView({
 type Execution = Awaited<ReturnType<typeof api.agentExecution>>["execution"];
 
 function WorkContext({ name, agent, tasks, led, agents, execution: x }: { name: string; agent: Agent; tasks: { run: Run; task: RunDetail["tasks"][number] }[]; led: RunDetail[]; agents: Agent[]; execution?: Execution }) {
-  // When an active execution is running, ExecutionBar below already shows the run, task and
-  // whether the session is fresh, so we only show the folded related-work list when idle or
-  // when there is a lead_note.
+  // While an execution runs, the header's state word already names the task, so the folded
+  // related-work list only shows when idle or when there is a lead_note.
   const current = tasks.find(({ task }) => task.id === x?.task_id);
   const lead = led.find(({ run }) => run.id === x?.run_id);
   const source = !x && current ? executorOf(current.task, agents, current.task.reviewer === agent.id ? "reviewer" : "worker") : undefined;
@@ -444,57 +452,6 @@ function WorkContext({ name, agent, tasks, led, agents, execution: x }: { name: 
       {tasks.map(({ run, task }) => <button key={task.id} title={run.title} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id, task: task.id }); }}>#{task.key} {task.title}</button>)}
     </div></details>}
   </div>;
-}
-
-/**
- * What the session does for a run right now (docs/tasks/S1.md §3.3): 正在执行 run X · 任务 y,
- * with 中断 — the person's messages still wait their turn behind it, so this is how they take
- * the session back. Nothing when no run holds it.
- */
-function ExecutionBar({ agent, execution: x, reload }: { agent: Agent; execution?: Execution; reload: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  if (!x) return null;
-  async function interrupt() {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await api.interruptExecution(agent.id);
-      reload();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-  // What the hub says the agent is doing now wins; the execution's own kind is the fallback.
-  const kind = relationKind(agent);
-  const leading = kind ? kind === "lead" : x.role === "lead";
-  const reviewing = kind ? kind === "reviewing" : x.role === "reviewer";
-  const doing = leading ? "主导" : reviewing ? "审查" : "在做";
-  return (
-    <div className="exec-bar" role="status" title={`${x.fresh ? "为它新开的执行会话" : "本人，带着自己的上下文"}。你发的消息会排在这一轮后面`}>
-      <Icon name="branch" size={14} />
-      <span>
-        <span className="v3-st act">{doing}</span> <a href={`#/runs/${x.run_id}`}>{x.run_title}</a>
-        {x.task_key && x.task_id && (
-          <>
-            {" "}
-            <a href={`#/runs/${x.run_id}/tasks/${x.task_id}`}>
-              <code className="bare">#{x.task_key}</code>
-            </a>
-          </>
-        )}
-      </span>
-      <span className="spacer" />
-      {error && <span className="error small">{error}</span>}
-      {x.task_id && (
-        <button className="v3-btn" disabled={busy} onClick={() => void interrupt()} title="中断这一轮：执行记为被人打断，会话回到工作区，主导收到通知后改派">
-          中断
-        </button>
-      )}
-    </div>
-  );
 }
 
 /**
@@ -584,16 +541,43 @@ function ResumePanel({ agent, onClose }: { agent: Agent; onClose: () => void }) 
 }
 
 
+/** One item a page adds to the header's ⋯, after the conversation's own. */
+export type HeaderMenuItem = { key: string; label: string; sub?: string; icon?: IconName; danger?: boolean; onPick: () => void };
+
+/**
+ * What a page built on a conversation (a work group: docs/design/v4 §2.1) adds to the
+ * conversation's own header, instead of replacing it: the lead's name, model and context ring
+ * stay.
+ */
+export type HeaderExtras = {
+  /** Takes the title's place (the group's name, click to rename); the agent's name moves under it. */
+  title?: ReactNode;
+  /** What the header says before the conversation has loaded. */
+  loadingTitle?: string;
+  /** The page's state word (在做 / 等你 / 失败), shown before the agent's own. */
+  state?: { word: string; tone: string; detail?: string };
+  /** The pin's key (pinKey.work); the conversation's own otherwise. */
+  pin?: string;
+  menu?: HeaderMenuItem[];
+  /** Under the header: a phone's progress strip, a toast. */
+  below?: ReactNode;
+};
+
 /**
  * The conversation's header (docs/design/v3 v3-d-chat / v3-p-chat): its title, who and which
  * model, one state word while it works or failed (nothing while idle), and on the right the
- * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail.
+ * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail. A session working a task
+ * says 在做 #key / 检查 #key as its state word, linked to the task; 中断任务 #key is in ⋯
+ * (docs/design/v4 第 15 点). A Leader says nothing extra: its work group's page is the round.
  */
 function Header({
   agent,
   capabilities,
   usage,
   driver,
+  execution: x,
+  reloadExecution,
+  extras,
   onOpenCouncil,
   onClose,
 }: {
@@ -601,6 +585,9 @@ function Header({
   capabilities: Capabilities | null;
   usage: TranscriptUsage | null;
   driver: string | null;
+  execution?: Execution;
+  reloadExecution: () => void;
+  extras?: HeaderExtras;
   onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
@@ -610,15 +597,23 @@ function Header({
   const [resume, setResume] = useState(false);
   const stop = useArmed();
   const nodes = useNodes();
-  const pinned = usePinned().has(pinKey.session(agent.id));
+  const pin = extras?.pin ?? pinKey.session(agent.id);
+  const pinned = usePinned().has(pin);
   const pinWord = pinned ? "取消置顶" : "置顶";
-  const state = agentStateWord(agent.status);
+  const own = agentStateWord(agent.status);
+  const state = extras?.state ?? own;
+  // What the hub says the agent is doing now wins; the execution's own role is the fallback.
+  const kind = relationKind(agent);
+  const leading = kind ? kind === "lead" : x?.role === "lead";
+  const reviewing = kind ? kind === "reviewing" : x?.role === "reviewer";
+  const task = x && !leading && x.task_id && x.task_key ? { id: x.task_id, key: x.task_key, run: x.run_id } : undefined;
   const remoteNode = isRemoteNodeId(agent.node)
     ? nodes.data?.find((n) => !n.local && (n.id === agent.node || n.name === agent.node))
     : undefined;
   const external = agent.plugin === "external";
   // The topic is the conversation's title when it has one; the agent's name then moves under it.
-  const topic = agent.topic?.trim();
+  const titled = !!extras?.title;
+  const topic = titled ? undefined : agent.topic?.trim();
   const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
 
   async function run(action: () => Promise<unknown>) {
@@ -638,7 +633,9 @@ function Header({
       <div className="topbar ca-chat-head">
         <NarrowBackButton label="返回对话列表" />
         <span className="who-block ca-chat-titles">
-          {topic ? (
+          {titled ? (
+            extras!.title
+          ) : topic ? (
             <span className="title ca-chat-title" title={topic}>
               {topic}
             </span>
@@ -646,19 +643,25 @@ function Header({
             <AgentName agent={agent} />
           )}
           <span className="ca-chat-who" title={driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}>
-            {topic && <AgentName agent={agent} small />}
+            {(topic || titled) && <AgentName agent={agent} small />}
             {model && (
-              <span className={topic ? "ca-chat-model" : undefined}>
-                {topic ? "，" : ""}
+              <span className={topic || titled ? "ca-chat-model" : undefined}>
+                {topic || titled ? "，" : ""}
                 {model}
               </span>
             )}
           </span>
         </span>
-        {state && (
-          <span className={`v3-st ${state.tone}`} role="status">
-            {state.word}
-          </span>
+        {task ? (
+          <a className="v3-st act" role="status" href={`#/runs/${task.run}/tasks/${task.id}`} title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}>
+            {reviewing ? "检查" : "在做"} #{task.key}
+          </a>
+        ) : (
+          state && (
+            <span className={`v3-st ${state.tone}`} role="status" title={"detail" in state ? state.detail : undefined}>
+              {state.word}
+            </span>
+          )
         )}
         {isRemoteNodeId(agent.node) && (
           <a
@@ -678,7 +681,7 @@ function Header({
         <div className="spacer" />
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         <ToolsToggle />
-        <button type="button" className="v3-ib ca-chat-pin" onClick={() => togglePinned(pinKey.session(agent.id))} title={pinWord} aria-label={pinWord} aria-pressed={pinned}>
+        <button type="button" className="v3-ib ca-chat-pin" onClick={() => togglePinned(pin)} title={pinWord} aria-label={pinWord} aria-pressed={pinned}>
           <PinIcon filled={pinned} />
         </button>
         <MoreMenu
@@ -686,6 +689,8 @@ function Header({
           stopArmed={stop.armed}
           resume={resume}
           interrupt={agent.status === "running" && capabilities?.interrupt !== false ? () => run(() => api.cancelAgent(agent.id)) : undefined}
+          interruptTask={task ? { key: task.key, onPick: () => void run(() => api.interruptExecution(agent.id)).then(reloadExecution) } : undefined}
+          extra={extras?.menu}
           stop={agent.status !== "stopped" ? (close) => stop.click(() => { close(); void run(() => api.stopAgent(agent.id)); }) : undefined}
           toggleResume={() => setResume(!resume)}
           graph={!external ? () => openTool("graph", { agent: agent.name }) : undefined}
@@ -725,16 +730,21 @@ function MoreMenu({
   stopArmed,
   resume,
   interrupt,
+  interruptTask,
   stop,
   toggleResume,
   graph,
   council,
   profile,
+  extra,
 }: {
   busy: boolean;
   stopArmed: boolean;
   resume: boolean;
   interrupt?: () => void;
+  /** Takes the session off the task it works for a run; the Leader then hands the task on. */
+  interruptTask?: { key: string; onPick: () => void };
+  extra?: HeaderMenuItem[];
   /** Called with `close`, which the second (confirming) click uses. */
   stop?: (close: () => void) => void;
   toggleResume: () => void;
@@ -812,7 +822,26 @@ function MoreMenu({
               </span>
             </button>
           )}
-          {(interrupt || stop) && <div className="more-sep" role="separator" />}
+          {interruptTask && (
+            <button role="menuitem" disabled={busy} onClick={pick(interruptTask.onPick)}>
+              <Icon name="stop" size={13} />
+              <span className="more-text">
+                <span>中断任务 #{interruptTask.key}</span>
+                <small>这次执行记为被你打断，会话回到项目里，Leader 收到通知后改派</small>
+              </span>
+            </button>
+          )}
+          {(interrupt || interruptTask || stop) && <div className="more-sep" role="separator" />}
+          {extra?.map((item) => (
+            <button key={item.key} role="menuitem" className={item.danger ? "danger" : undefined} onClick={pick(item.onPick)}>
+              {item.icon ? <Icon name={item.icon} size={13} /> : <span className="icon more-icon-gap" aria-hidden="true" />}
+              <span className="more-text">
+                <span>{item.label}</span>
+                {item.sub && <small>{item.sub}</small>}
+              </span>
+            </button>
+          ))}
+          {!!extra?.length && <div className="more-sep" role="separator" />}
           <button role="menuitem" onClick={pick(toggleResume)}>
             <Icon name="terminal" size={13} />
             <span className="more-text">

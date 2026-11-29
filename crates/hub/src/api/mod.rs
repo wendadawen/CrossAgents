@@ -3030,13 +3030,30 @@ async fn update_run_policy(
     Path(key): Path<String>,
     Json(req): Json<UpdateRunPolicyRequest>,
 ) -> ApiResult<Json<RunDetail>> {
-    if req.continuation.is_none() && !req.reset_attempts && req.lead_models.is_none() {
+    if req.continuation.is_none()
+        && !req.reset_attempts
+        && req.lead_models.is_none()
+        && req.plan_approval.is_none()
+        && req.land.is_none()
+    {
         return Err(AppError::bad_request(
-            "say what to change: continuation (on or off, with its limits), lead_models, or reset_attempts",
+            "say what to change: continuation (on or off, with its limits), lead_models, plan_approval, land, or reset_attempts",
         ));
     }
     let id = resolve_run(&state, &key).await?;
     let mut run = state.store().get_run(id).await?;
+    if let Some(plan_approval) = req.plan_approval {
+        // As approving a plan settles it (the GUI's plan card did the same): a run that starts
+        // by itself does not leave questions waiting on a person who said not to wait.
+        run.config.policy.plan_approval = plan_approval;
+        run.config.policy.human_ask = match plan_approval {
+            crossagents_core::PlanApproval::Auto => crossagents_core::AskPolicy::Timeout,
+            crossagents_core::PlanApproval::Required => crossagents_core::AskPolicy::Allow,
+        };
+    }
+    if let Some(land) = req.land {
+        run.config.policy.land = land;
+    }
     if let Some(lead_models_update) = req.lead_models {
         run.config.policy.lead_models = lead_models_update.and_then(|mut m| {
             m.plan = m.plan.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());

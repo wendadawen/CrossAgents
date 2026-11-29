@@ -22,6 +22,7 @@ pub mod codebuddy_native;
 pub mod codex_native;
 #[cfg(windows)]
 mod conpty;
+pub mod context_window;
 pub mod cursor_native;
 pub mod hooks;
 pub mod host;

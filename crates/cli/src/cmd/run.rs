@@ -299,6 +299,8 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
                 }),
                 reset_attempts: reset,
                 lead_models: None,
+                plan_approval: None,
+                land: None,
             };
             let detail: RunDetail = client.post(&format!("/v1/runs/{run}/policy"), &req).await?;
             if ctx.json {

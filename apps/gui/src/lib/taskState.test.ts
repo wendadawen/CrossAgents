@@ -39,7 +39,7 @@ test("every state is a glyph and a word, and says what it waits for", () => {
   assert.equal(taskState(task("pending", { depends_on: ["db"] }), run).word, "排队中");
   assert.equal(taskState(task("running", { attempts: 2 })).word, "第 2 次尝试");
   assert.equal(taskState(task("waiting_answer")).word, "等回答");
-  assert.equal(taskState(task("stalled")).word, "停了 · 未上报");
+  assert.equal(taskState(task("stalled")).word, "卡住");
   assert.equal(taskState(task("passed")).word, "待检查");
   assert.deepEqual([taskState(task("merged")).glyph, taskState(task("failed")).glyph], ["✓", "✕"]);
 });
@@ -80,7 +80,7 @@ test("plans awaiting approval need you; tasks are grouped in bucket order", () =
 });
 
 test("progress reads as one phrase", () => {
-  assert.equal(progress([task("merged"), task("running"), task("failed")]), "1/3 已合并 · 1 进行中 · 1 失败");
+  assert.equal(progress([task("merged"), task("running"), task("failed")]), "1/3 完成 · 1 进行中 · 1 失败");
   assert.equal(progress([]), "");
 });
 

@@ -11,10 +11,10 @@ export type LeadActivity = { working: boolean; personSentAt?: string };
 /** Provided by SessionView around its conversation; the default is a quiet, idle conversation. */
 export const LeadStateContext = createContext<LeadActivity>({ working: false });
 
-/** The round's title on the line: 第 N 轮已完成 / 第 N 轮收尾中 (no N: plain 完成 / 收尾中). */
+/** The round's title on the line: 第 N 轮做完了 / 第 N 轮在收尾 (no N: plain 做完了 / 在收尾). */
 export function roundEndTitle(n: number, closing: boolean): string {
-  if (n <= 0) return closing ? "收尾中" : "完成";
-  return closing ? `第 ${n} 轮收尾中` : `第 ${n} 轮已完成`;
+  if (n <= 0) return closing ? "在收尾" : "做完了";
+  return closing ? `第 ${n} 轮在收尾` : `第 ${n} 轮做完了`;
 }
 
 /** The last message the person (their words or an answer; not an agent, a notice or a withdrawn one) sent to the conversation. */

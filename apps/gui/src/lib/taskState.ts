@@ -60,9 +60,9 @@ export function taskState(task: Reported, siblings?: Sibling[]): State {
     case "passed":
       return reportedState(task.report);
     case "stalled":
-      return s("○", "停了 · 未上报", "warn", "waiting");
+      return s("○", "卡住", "warn", "waiting");
     case "merged":
-      return s("✓", "已合并", "ok", "ended");
+      return s("✓", "完成", "ok", "ended");
     case "failed":
       return s("✕", "失败", "danger", "ended");
     case "cancelled":
@@ -94,13 +94,13 @@ export function groupTasks<T extends Reported>(tasks: T[]): { bucket: Bucket; ta
   return BUCKETS.map((bucket) => ({ bucket, tasks: tasks.filter((t) => taskState(t).bucket === bucket) })).filter((g) => g.tasks.length);
 }
 
-/** "3/5 已合并 · 2 进行中", the run's progress in one phrase. */
+/** "3/5 完成 · 2 进行中", the run's progress in one phrase. */
 export function progress(tasks: Reported[]): string {
   if (!tasks.length) return "";
   const merged = tasks.filter((t) => t.status === "merged").length;
   const active = tasks.filter((t) => taskState(t).bucket === "active").length;
   const failed = tasks.filter((t) => t.status === "failed").length;
-  return [`${merged}/${tasks.length} 已合并`, active && `${active} 进行中`, failed && `${failed} 失败`].filter(Boolean).join(" · ");
+  return [`${merged}/${tasks.length} 完成`, active && `${active} 进行中`, failed && `${failed} 失败`].filter(Boolean).join(" · ");
 }
 
 /**

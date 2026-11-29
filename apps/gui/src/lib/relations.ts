@@ -41,7 +41,7 @@ export function relationKind(agent: unknown): RelationKind | "idle" | undefined 
   return now ? now.kind : "idle";
 }
 
-/** 「主导 <run>」/「在做 #key」/「在审 #key」/「空闲」; "" when the hub does not say. */
+/** 「Leader，<轮标题>」/「在做 #key」/「在审 #key」/「空闲」; "" when the hub does not say. */
 export function relationText(agent: unknown): string {
   const now = nowOf(agent);
   if (now === undefined) return "";
@@ -49,7 +49,7 @@ export function relationText(agent: unknown): string {
   const key = now.task_key ? ` #${now.task_key}` : "";
   switch (now.kind) {
     case "lead":
-      return `主导 ${now.run_title || "一个 run"}`.trim();
+      return now.run_title ? `Leader，${now.run_title}` : "Leader";
     case "working":
       return key ? `在做${key}` : `在做 ${now.run_title}`.trim();
     case "reviewing":
@@ -80,5 +80,3 @@ export function strengthsOf(agent: unknown): string[] {
   return raw.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim());
 }
 
-/** Whether the agent leads a run right now (the flag on its avatar). */
-export const isLeading = (agent: unknown) => nowOf(agent)?.kind === "lead";

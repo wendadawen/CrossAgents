@@ -283,14 +283,14 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           <>
             <span className="peer-from">
               {showAvatars && sender && <Avatar agent={sender} size={16} />}
-              成员 {sender ? displayName(sender) : "另一个 agent"} 向主导提问
+              {sender ? displayName(sender) : "另一个 agent"} 问 Leader
             </span>
             <span className="peer-task">
               · <code>#{asked.key}</code>
               {askedTask && <StateWord state={taskState(askedTask.task, askedTask.tasks)} />}
             </span>
-            <span className="peer-badge" title="这是成员问主导的，你不用回答">
-              主导处理
+            <span className="peer-badge" title="这是问 Leader 的，你不用回答">
+              Leader 处理
             </span>
           </>
         ) : from.kind === "agent" ? (

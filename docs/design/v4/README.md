@@ -315,6 +315,16 @@ v3 把界面的样子（名词、单个状态词、悬停解释、收起过程�
 - 打开 Leader 或执行者的对话：顶栏下面没有带分支图标的一整行。执行者正在做任务时，顶栏标题旁边写「在做 #api」，点它打开任务；⋯ 里有「中断任务 #api」。
 - 一轮进行中，顶栏的上下文圆环和百分比随每一步变化，不用等这一轮结束；会话刚开、hub 刚重启时也一样，圆环不会中途变空。Cursor 的对话也有圆环。
 
+**实现时的调整（work-ui）**
+- run 自己的页面（`#/runs/:id`）属于工作组时，不跳转，而是直接画工作组页的这一轮（`RunView` 里渲染 `WorkView`）。跳转会让任务链接 `#/runs/<run>/tasks/<task>` 离开工作组页、右侧任务栏也跟着没了；原地渲染两边完全一致，路由不变。
+- `SessionView` 的扩展点是一个 `head` 参数（`title`、`state`、`pin`、`menu`、`below`），不是分开的 `title` / `menuItems`；`below` 用来放手机的进度条和改名提示。轮次结束后顶栏不显示轮次状态时，退回显示 Leader 自己的状态词（它正在回答时仍是「在做」）。
+- 结尾块只留一个合并按钮「合并到 <base>」（普通合并），去掉「压缩合并」；「看改动」在对话里展开这一轮的 diff（原「查看改动」），⋯ 里的「看改动」打开提交图。
+- 「设置」抽屉每行下面有一行小字说明当前选项的效果（如「等你批准再开始」），不靠悬停。合并方式原来是 PR 的，抽屉里保留「PR」这一档直到用户改掉。
+- hub：`plan_approval` 改成自动时，`human_ask` 跟着改成 `timeout`（和原来计划卡批准时的做法一致），改回手动则是 `allow`。
+- 驱动：`context_window_for` 挪到 `crates/drivers/src/context_window.rs`，并认 Claude Code 的别名（`opus`、`sonnet[1m]` 等）。Claude 的翻译器从启动参数、`system/init` 和每次请求的 `message_start` 记下模型名。
+- 删除的文件：`costbar.tsx/.css`、`swimlane.tsx/.css`、`trace.tsx`、`lib/swimlane.ts`（及测试）、`views/RunCost.mock.ts`、`views/RunSwimlane.mock.ts`；`continuation` 场景改为 `leader-stopped`。
+- 没改的：对话里的「需要你 · n」（`inlineask.tsx`，和输入框上方的待办条同名，全局用词，不只属于工作组）、对话里轮次分隔线的状态（`runState`：已完成 / 进行中）。
+
 ### 5.2 usage：用量做成一等公民
 
 **改的文件**

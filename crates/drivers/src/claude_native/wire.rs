@@ -736,6 +736,10 @@ pub struct Translator {
     /// hardcodes `modelUsage[*].contextWindow = 0`.
     turn_last_raw_input: Option<u64>,
     context_usage_ratio: Option<f64>,
+    /// The model the session runs, from the launch and then from `system/init` and each
+    /// request's `message_start`. Claude Code says the window only in a turn's `result`, so
+    /// until then the window is the model's best-known one (crate::context_window).
+    model: Option<String>,
 }
 
 /// CodeBuddy's usage, which is not Claude Code's although the frames look alike (verified
@@ -788,9 +792,35 @@ impl Translator {
         }
     }
 
+    /// A translator that already knows the model the session was launched on.
+    pub fn with_model(flavor: Flavor, model: Option<String>) -> Self {
+        Self {
+            model: model.filter(|m| !m.trim().is_empty()),
+            ..Self::new(flavor)
+        }
+    }
+
     /// Last known context window size in tokens (0 if not yet observed).
     pub fn context_size(&self) -> u64 {
         self.context_size
+    }
+
+    /// The window to report: the one the CLI said, else (Claude Code only; Qoder and
+    /// CodeBuddy recover theirs their own way) the model's best-known one, else 0.
+    fn window(&self) -> u64 {
+        if self.context_size > 0 || self.flavor != Flavor::Claude {
+            return self.context_size;
+        }
+        crate::context_window::context_window_for(self.model.as_deref()).unwrap_or(0)
+    }
+
+    fn note_model(&mut self, model: Option<&Value>) {
+        if let Some(model) = model
+            .and_then(Value::as_str)
+            .filter(|m| !m.trim().is_empty())
+        {
+            self.model = Some(model.to_owned());
+        }
     }
 
     /// Qoder writes `contextWindow: 0` in `modelUsage` but includes
@@ -886,6 +916,10 @@ impl Translator {
                 })
                 .unwrap_or_default(),
             Some("system") => match message.get("subtype").and_then(Value::as_str) {
+                Some("init") => {
+                    self.note_model(message.get("model"));
+                    Vec::new()
+                }
                 // Claude Code compacted the conversation by itself (its context filled up):
                 // the earlier messages are gone from the model's context. A `/compact` the
                 // hub asked for does not show here, because `compacting` filters it.
@@ -925,6 +959,7 @@ impl Translator {
                 if let Some(usage) = event.pointer("/message/usage") {
                     self.note_qoder_ratio(usage, true);
                 }
+                self.note_model(event.pointer("/message/model"));
                 self.streaming = event
                     .pointer("/message/id")
                     .and_then(Value::as_str)
@@ -968,7 +1003,7 @@ impl Translator {
                 self.message_output = output;
                 vec![SessionEventKind::Usage {
                     used: self.context_used,
-                    size: self.context_size,
+                    size: self.window(),
                     cost_usd: None,
                     tokens: Some(TokenUsage {
                         output: self.tokens.output + self.turn_output + output,
@@ -1183,6 +1218,7 @@ impl Translator {
             .unwrap_or(self.context_size);
         self.context_used = used;
         self.context_size = size;
+        let size = self.window();
         let total_cost = result.get("total_cost_usd").and_then(Value::as_f64);
         let cost_usd = total_cost.map(|total| {
             let turn = (total - self.cost_so_far).max(0.0);
@@ -2325,6 +2361,44 @@ mod tests {
         );
         assert_eq!(mcp.result.as_deref(), Some("[]"));
         assert!(mcp.arguments.unwrap().contains("\"all\": true"));
+    }
+
+    /// A new process does not know its window until the first turn's `result`: the deltas
+    /// before it say the model's best-known one, so the context ring is there from the first
+    /// request (docs/design/v4 第 16 点), and the window the result says wins after it.
+    #[test]
+    fn a_new_translator_reports_the_model_s_window_before_the_result() {
+        let delta = json!({ "type": "stream_event", "event": { "type": "message_delta",
+            "usage": { "input_tokens": 50_000, "output_tokens": 10 } } });
+        let size_of = |events: &[SessionEventKind]| match &events[0] {
+            SessionEventKind::Usage { size, .. } => *size,
+            other => panic!("{other:?}"),
+        };
+
+        let mut t = Translator::with_model(Flavor::Claude, Some("claude-opus-5-5".into()));
+        assert_eq!(size_of(&t.translate(&delta)), 200_000);
+
+        // The launch named no model: `system/init` says it.
+        let mut t = Translator::new(Flavor::Claude);
+        t.translate(
+            &json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5[1m]" }),
+        );
+        assert_eq!(size_of(&t.translate(&delta)), 1_000_000);
+
+        // The result's window wins from then on.
+        let (_, end) = t.turn_end(
+            &json!({ "type": "result", "usage": { "input_tokens": 50_000, "output_tokens": 10 },
+                "modelUsage": { "claude-sonnet-5-5": { "contextWindow": 400_000 } } }),
+            false,
+        );
+        assert_eq!(size_of(&end), 400_000);
+        let next = json!({ "type": "stream_event", "event": { "type": "message_delta",
+            "usage": { "input_tokens": 60_000, "output_tokens": 20 } } });
+        assert_eq!(size_of(&t.translate(&next)), 400_000);
+
+        // An unknown model stays unknown rather than made up.
+        let mut t = Translator::with_model(Flavor::Claude, Some("mystery-1".into()));
+        assert_eq!(size_of(&t.translate(&delta)), 0);
     }
 
     /// The GUI reads the turn's output rate from usage events: the deltas of a streaming turn

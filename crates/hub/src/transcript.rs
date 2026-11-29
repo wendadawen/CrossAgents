@@ -370,15 +370,13 @@ impl Fold {
                 tokens,
                 ..
             } => {
-                // The breakdown arrives after the turn; keep the last one until then.
-                let parts = self.usage.as_mut().and_then(|u| u.parts.take());
-                self.usage = Some(TranscriptUsage {
-                    used: *used,
-                    size: *size,
-                    cost_usd: *cost_usd,
-                    tokens: tokens.clone(),
-                    parts,
-                });
+                self.usage = Some(merge_usage(
+                    self.usage.take(),
+                    *used,
+                    *size,
+                    *cost_usd,
+                    tokens.clone(),
+                ));
             }
             EventKind::AgentContext { parts, .. } => {
                 if let Some(usage) = self.usage.as_mut() {
@@ -410,6 +408,31 @@ impl Fold {
             None => self.turns.iter().rposition(|t| t.started_at.is_some()),
         }?;
         Some(&mut self.turns[index].items)
+    }
+}
+
+/// A usage report folded into the last one (docs/design/v4 第 16 点). A driver that does not
+/// know the context window yet says `size` 0 (Claude learns it only from the turn's result):
+/// that keeps the window already known instead of emptying the ring until the turn ends. A
+/// report with neither figure only carries tokens and cost. The breakdown (`parts`) arrives
+/// after the turn; the last one is kept until then.
+fn merge_usage(
+    prev: Option<TranscriptUsage>,
+    used: u64,
+    size: u64,
+    cost_usd: Option<f64>,
+    tokens: Option<crossagents_core::TokenUsage>,
+) -> TranscriptUsage {
+    let (prev_used, prev_size, parts) = prev
+        .map(|u| (u.used, u.size, u.parts))
+        .unwrap_or((0, 0, None));
+    let empty = used == 0 && size == 0;
+    TranscriptUsage {
+        used: if empty { prev_used } else { used },
+        size: if size == 0 { prev_size } else { size },
+        cost_usd,
+        tokens,
+        parts,
     }
 }
 
@@ -867,5 +890,30 @@ mod tests {
         let (out, det) = full.take_tool_call("tc-3").expect("tool call found");
         assert_eq!(out.as_deref(), Some("huge output 3"));
         assert!(det.is_none());
+    }
+
+    #[test]
+    fn a_report_without_the_window_keeps_the_one_known() {
+        let usage = |used, size| TranscriptUsage {
+            used,
+            size,
+            cost_usd: None,
+            tokens: None,
+            parts: None,
+        };
+        let merged = merge_usage(Some(usage(10_000, 200_000)), 50_000, 0, Some(0.5), None);
+        assert_eq!((merged.used, merged.size), (50_000, 200_000));
+        assert_eq!(merged.cost_usd, Some(0.5));
+        // Neither figure: only tokens and cost move.
+        let merged = merge_usage(Some(merged), 0, 0, Some(0.7), None);
+        assert_eq!(
+            (merged.used, merged.size, merged.cost_usd),
+            (50_000, 200_000, Some(0.7))
+        );
+        // A window that is said wins, and nothing known before is fine.
+        let merged = merge_usage(Some(merged), 60_000, 1_000_000, None, None);
+        assert_eq!((merged.used, merged.size), (60_000, 1_000_000));
+        let first = merge_usage(None, 5_000, 0, None, None);
+        assert_eq!((first.used, first.size), (5_000, 0));
     }
 }

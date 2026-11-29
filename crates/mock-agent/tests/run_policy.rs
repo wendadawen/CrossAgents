@@ -10,7 +10,9 @@ use common::{TestHub, git_repo};
 use crossagents_api_types::{
     AgentStatus, ContinuationUpdate, EventKind, Run, RunDetail, RunId, UpdateRunPolicyRequest,
 };
-use crossagents_core::{AgentId, AgentKey, HumanItem, HumanItemKind, PlanApproval};
+use crossagents_core::{
+    AgentId, AgentKey, AskPolicy, HumanItem, HumanItemKind, LandPolicy, PlanApproval,
+};
 use serde_json::{Value, json};
 
 /// A run whose lead has nothing to do: it is woken by the clock, not by a task.
@@ -128,6 +130,8 @@ fn update(enabled: bool, max_attempts: Option<u32>, reset: bool) -> UpdateRunPol
         reset_attempts: reset,
         // 这个 helper 只改续跑策略，不动阶段换档。
         lead_models: None,
+        plan_approval: None,
+        land: None,
     }
 }
 
@@ -403,6 +407,48 @@ async fn only_the_person_may_change_the_policy() {
     assert!(current.config.policy.continuation.is_none());
     assert!(current.continuation.is_none());
     assert_eq!(wake_count(&t, &run).await, 0);
+}
+
+/// 计划 and 合并 are the two settings a work group shows (docs/design/v4 §2.1): either can be
+/// changed while the round goes, alone, and nothing else in the policy moves with it.
+#[tokio::test]
+async fn plan_approval_and_land_can_be_changed() {
+    let repo = git_repo();
+    let t = setup(repo.path()).await;
+    let run = start(
+        &t,
+        json!({"continuation":{"max_attempts":2,"interval_seconds":3600}}),
+    )
+    .await;
+    let resp = t
+        .post(
+            &format!("/v1/runs/{}/policy", run.id),
+            json!({"plan_approval":"auto"}),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    let policy = get(&t, run.id).await.config.policy;
+    assert_eq!(policy.plan_approval, PlanApproval::Auto);
+    assert_eq!(
+        policy.human_ask,
+        AskPolicy::Timeout,
+        "an automatic plan does not wait on questions"
+    );
+    assert_eq!(policy.land, LandPolicy::Manual, "land was not named");
+    assert_eq!(policy.continuation.unwrap().max_attempts, 2);
+
+    let resp = t
+        .post(
+            &format!("/v1/runs/{}/policy", run.id),
+            json!({"land":"auto","plan_approval":"required"}),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+    let policy = get(&t, run.id).await.config.policy;
+    assert_eq!(
+        (policy.plan_approval, policy.land, policy.human_ask),
+        (PlanApproval::Required, LandPolicy::Auto, AskPolicy::Allow)
+    );
 }
 
 /// A body that asks for nothing is refused instead of being a silent no-op.
