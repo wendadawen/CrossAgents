@@ -44,3 +44,120 @@
 .pane.with-rail .convo-wrap .turn-map { right: 278px; }
 .pane.with-rail.run-side .convo-wrap .turn-map { right: 348px; }
 .convo-wrap .convo-inner { padding-right: clamp(24px, calc(48px - (100% - 780px) / 2), 48px); }
+
+/* ── v3 conversation (docs/design/v3 v3-d-chat, v3-p-chat; tokens in IMPLEMENTATION.md) ──
+   Everything is scoped to `.pane.ca-chat`, one step deeper than styles.css and mobile.css. */
+.pane.ca-chat { background: var(--ground); }
+
+/* Header: title, who and model, one state word; context ring, 置顶, ⋯ on the right. */
+.pane.ca-chat > .ca-chat-head {
+  height: var(--hdr-h); min-height: var(--hdr-h); padding: 0 var(--sp-3) 0 var(--sp-5); gap: 10px;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.pane.ca-chat > .ca-chat-head > .ca-chat-titles { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 0 1 auto; }
+.pane.ca-chat > .ca-chat-head .ca-chat-titles .title {
+  font-size: var(--fs-title); font-weight: var(--fw-strong); color: var(--ink); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pane.ca-chat > .ca-chat-head .ca-chat-who {
+  display: flex; align-items: baseline; min-width: 0; font-size: var(--fs-ui); color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pane.ca-chat > .ca-chat-head .ca-chat-who .ca-chat-name {
+  display: inline; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: text;
+}
+.pane.ca-chat > .ca-chat-head .ca-chat-who .ca-chat-name:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.pane.ca-chat > .ca-chat-head .v3-st { flex-shrink: 0; }
+.pane.ca-chat > .ca-chat-head .ca-chat-pin { color: var(--ink-2); }
+
+/* The context ring: 「上下文 38%」, orange from 80%, the tokens in the hover text. */
+.pane.ca-chat .ca-ctx {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2);
+  font-size: var(--fs-meta); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.pane.ca-chat .ca-ctx:hover:not(:disabled), .pane.ca-chat .ca-ctx.open { background: var(--hover-soft); color: var(--ink); }
+.pane.ca-chat .ca-ctx.high { color: var(--back); }
+.ca-ctx-ring { flex: none; }
+.ca-ctx-ring .track { stroke: var(--line); }
+.ca-ctx-ring .fill { stroke: var(--act); }
+.ca-ctx.high .ca-ctx-ring .fill { stroke: var(--back); }
+
+/* The column. */
+.pane.ca-chat .convo { background: var(--ground); }
+.pane.ca-chat .convo-inner { max-width: var(--col-w); padding-top: var(--sp-6); padding-left: 28px; gap: 18px; }
+.pane.ca-chat .turn { gap: 6px; }
+
+/* The person's own words: a white bubble on the right. */
+.pane.ca-chat .turn .bubble:not(.system) {
+  max-width: min(520px, 82%); padding: 10px 14px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius-xl) var(--radius-xl) 2px var(--radius-xl);
+  line-height: 1.65;
+}
+.pane.ca-chat .turn .person-message.with-avatar .bubble { max-width: 100%; }
+
+/* The agent's reply: its name, 「过程」, then the text. */
+.pane.ca-chat .ca-chat-by { gap: 8px; margin-top: 2px; font-size: var(--fs-ui); color: var(--ink-3); }
+.pane.ca-chat .ca-chat-by .who { color: var(--ink); font-weight: var(--fw-strong); }
+.pane.ca-chat .agent-text .prose { font-size: var(--fs-body); line-height: var(--lh-prose); }
+
+.pane.ca-chat .ca-proc { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.pane.ca-chat .ca-proc-toggle {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent;
+  color: var(--ink-3); font-size: var(--fs-meta); line-height: var(--lh-ui);
+}
+.pane.ca-chat .ca-proc-toggle:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.pane.ca-chat .ca-proc-toggle.bad { color: var(--back); }
+.ca-proc-chev { transition: transform 0.12s; }
+.ca-proc-toggle[aria-expanded="true"] .ca-proc-chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .ca-proc-chev { transition: none; } }
+.pane.ca-chat .ca-proc-list {
+  align-self: stretch; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  margin-bottom: 4px; padding: 8px 12px; border-left: 2px solid var(--line);
+  font-family: var(--font-mono); font-size: var(--fs-meta); line-height: 1.8; color: var(--ink-3);
+}
+.pane.ca-chat .ca-proc-list .tool { font-size: var(--fs-meta); color: var(--ink-3); padding: 0; border: 0; background: transparent; text-align: left; }
+.pane.ca-chat .ca-proc-list .tool:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.pane.ca-chat .ca-proc-list .tool .dot.ok { display: none; }
+.pane.ca-chat .ca-proc-list .thought summary { font-family: var(--font-sans); font-size: var(--fs-meta); color: var(--ink-3); }
+
+/* The person's answer to a question: the question, then 「你的回答」. */
+.pane.ca-chat .ca-chat-qa {
+  align-self: stretch; padding: 2px 0 2px 12px; border-left: 2px solid var(--you-line);
+  font-size: var(--fs-ui); line-height: 1.6; color: var(--ink-2);
+}
+.pane.ca-chat .ca-chat-q {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+.pane.ca-chat .ca-chat-a { color: var(--ink); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.pane.ca-chat .ca-chat-qa-late { color: var(--ink-3); font-size: var(--fs-sm); }
+
+.pane.ca-chat .ca-chat-changes { align-self: flex-start; font-size: var(--fs-meta); }
+
+/* Above the input: this conversation's own questions, as the yellow bar. */
+.pane.ca-chat .dock > .dock-asks, .pane.ca-chat .dock > .queue, .pane.ca-chat .dock > .run-strip, .pane.ca-chat .dock > .needs-you {
+  width: calc(100% - 56px); max-width: var(--col-w);
+}
+.pane.ca-chat .dock-asks .ask {
+  background: var(--you-soft); border: 1px solid var(--you-line); border-radius: var(--radius-lg);
+  padding: 10px 12px 10px 14px; gap: 8px;
+}
+.pane.ca-chat .dock-asks .ask .ask-text { color: var(--you); font-weight: var(--fw-strong); font-size: var(--fs-body); }
+.pane.ca-chat .dock-asks .ask-notice .ask-text { color: var(--ink-2); font-weight: 400; font-size: var(--fs-ui); }
+.pane.ca-chat .dock-asks .ask-head .muted { color: var(--ink-2); }
+.pane.ca-chat .dock-asks .ask-options button.default { border-color: var(--you); }
+.pane.ca-chat .composer { max-width: var(--col-w); border-color: var(--line); }
+.pane.ca-chat .composer:focus-within { border-color: var(--line-strong); }
+
+/* Phone: back, title with the agent under it, the ring, ⋯ (v3-p-chat). */
+@media (max-width: 759px) {
+  .pane.ca-chat > .ca-chat-head { height: var(--ph-hdr-h); min-height: var(--ph-hdr-h); padding: 0 6px 0 4px; gap: 4px; }
+  .pane.ca-chat > .ca-chat-head > .ca-chat-titles { flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 0; margin-left: 4px; }
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles .title { font-size: var(--fs-ph-title); line-height: 1.25; max-width: 100%; }
+  .pane.ca-chat > .ca-chat-head .ca-chat-who { font-size: var(--fs-sm); line-height: 1.3; max-width: 100%; }
+  .pane.ca-chat > .ca-chat-head .ca-chat-model, .pane.ca-chat > .ca-chat-head .ca-chat-pin, .pane.ca-chat > .ca-chat-head .ca-chat-tool { display: none; }
+  .pane.ca-chat .ca-ctx { padding: 0 6px; }
+  .pane.ca-chat .convo-inner { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
+  .pane.ca-chat .dock > .dock-asks, .pane.ca-chat .dock > .queue, .pane.ca-chat .dock > .run-strip, .pane.ca-chat .dock > .needs-you { width: calc(100% - 24px); }
+}

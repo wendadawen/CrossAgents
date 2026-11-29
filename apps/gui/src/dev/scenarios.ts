@@ -259,7 +259,7 @@ export const SCENARIOS: Scenario[] = [
     // Answered elsewhere: with no open question the dock is short and the turn has room.
     return { ...scene, state: { ...scene.state, questions: [] }, script: [] };
   } },
-  { key: "delivery", label: "消息送达状态", hint: "自己发的消息一行到底：排队原因、已撤回、失败可重试", build: () => {
+  { key: "delivery", label: "消息送达状态", hint: "自己发的消息一行到底：排队原因、失败可重试；撤回的消息不留在对话里", build: () => {
     // A session with one turn running and messages waiting. The person's messages stay in the
     // chat with their state on the bubble (P0-1); only the orchestrator's waits list 接下来.
     const scene = soloSession();
@@ -268,13 +268,10 @@ export const SCENARIOS: Scenario[] = [
     const waiting = t.turns.filter((x) => !x.started_at && !x.completed_at);
     Object.assign(waiting[0], { queued_reason: "owner_queue_ahead" });
     Object.assign(waiting[1], { queued_reason: "turn_running" });
-    // One the person took back: the row stays, marked (P0-1).
-    const back = turn({ input: "这条算了，撤回吧。", minutesAgo: 0.15, queued: true, items: [] });
-    Object.assign(back.turn, { withdrawn: true });
     // An orchestration message waiting: this is what 接下来 lists.
     const orch = turn({ input: "再核对一遍文档里的命令。", from: { kind: "orchestrator", run_id: "run-delivery-preview" }, minutesAgo: 0.05, queued: true, items: [] });
     Object.assign(orch.turn, { queued_reason: "turn_running" });
-    t.turns = [...t.turns, back.turn, orch.turn];
+    t.turns = [...t.turns, orch.turn];
     t.delivery = { state: "turn", queued: 4 };
     // Type a message the mock refuses: its row says 失败 and offers 重试 (P2-6).
     const type = (text: string) => {

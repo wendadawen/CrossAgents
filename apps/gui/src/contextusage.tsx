@@ -1,6 +1,6 @@
 // The context meter is a button: it opens what the window holds in words, and 压缩上下文 —
-// which never depends on a threshold, so the person can always find it (the header keeps a
-// conspicuous button once it is over half full). The same popup serves the topbar meter and
+// which never depends on a threshold, so the person can always find it. In the header it is a
+// ring and 「上下文 38%」, orange from 80%, the tokens on hover. The same popup serves the topbar meter and
 // the info rail's 上下文 card; the agent's own status says why it cannot run right now, and a
 // failure is the hub's own sentence, not a silent no-op.
 
@@ -9,6 +9,7 @@ import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { api, errorText } from "./api";
 import { Icon, displayName } from "./components";
+import { contextLevel } from "./lib/conversation";
 
 /** Why 压缩上下文 cannot start now, in the words on screen; undefined when it can. */
 export function compactBlocked(agent: Agent): string | undefined {
@@ -55,6 +56,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   const compact = useCompact(agent);
   const has = !!usage && usage.size > 0;
   const pct = has ? pctOf(usage) : 0;
+  const level = contextLevel(usage);
 
   const anchor = () => {
     const el = ref.current?.querySelector("button");
@@ -92,19 +94,18 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
     // right of the pane), and `topbar` is the pane header itself (48px tall with a bottom border).
     <div className={`ctx-pop ${variant === "rail" ? "ctx-pop-rail" : "ctx-pop-topbar"}`} ref={ref}>
       {variant === "topbar" ? (
-        has ? (
-          <button className={`meter-btn ${open ? "open" : ""} ${pct >= 50 ? "attention" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
-            <Meter usage={usage} />
-            <Icon name="chevron" size={12} />
-          </button>
-        ) : (
-          <button className={`ghost small ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
-            <span className="row" style={{ gap: 5 }}>
-              <Icon name="sliders" size={13} />
-              上下文
-            </span>
-          </button>
-        )
+        <button
+          type="button"
+          className={`ca-ctx ${level?.high ? "high" : ""} ${open ? "open" : ""}`}
+          onClick={() => setOpen(!open)}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          title={level ? level.tokens : "还没有用量"}
+          aria-label={level ? `上下文 ${level.pct}%，${level.tokens}` : "上下文"}
+        >
+          <Ring pct={level?.pct ?? 0} />
+          {level ? `上下文 ${level.pct}%` : "上下文"}
+        </button>
       ) : (
         <button className={`rail-context ctx-rail-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
           {has ? (
@@ -184,15 +185,14 @@ function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: Tra
   );
 }
 
-/** How full the context is, the same bar as in the header before it became a button. */
-function Meter({ usage }: { usage: TranscriptUsage }) {
-  const pct = pctOf(usage);
+/** How full the context is, as the header's 18px ring (docs/design/v3 v3-d-chat). */
+function Ring({ pct }: { pct: number }) {
+  const r = 7;
+  const c = 2 * Math.PI * r;
   return (
-    <span className="meter">
-      <span className="track">
-        <span className={`fill ${pct >= 80 ? "warn" : ""}`} style={{ width: `${pct}%`, display: "block" }} />
-      </span>
-      {pct}%
-    </span>
+    <svg className="ca-ctx-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <circle className="track" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" />
+      {pct > 0 && <circle className="fill" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" strokeDasharray={`${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}`} transform="rotate(-90 9 9)" strokeLinecap="round" />}
+    </svg>
   );
 }

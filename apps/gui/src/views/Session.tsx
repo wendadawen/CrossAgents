@@ -21,12 +21,11 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, loadAgentImage, type ImageLoad, OneLine, StatusChip, Vendor, VendorMark, agentTitle, agentTone, beyondFirstLine, displayName, firstLine, firstSentence, RelationChip, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
 import { ToolImages } from "../toolimages";
 import { StepProducts } from "../stepproducts";
-import { outcomeOf } from "../lib/stepOutcome";
 import { ChangeStat, DiffView } from "../diffview";
 import { parseDiff, tailLines, type DiffFile } from "../lib/diff";
 import { errorHint } from "../lib/errors";
@@ -50,8 +49,8 @@ import { planWaitsForPerson } from "../lib/policy";
 import { runState, taskState } from "../lib/taskState";
 import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveKey, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
 import { LiveExtras, type LiveTurn } from "../liveTurn";
-import { Ellipsis } from "lucide-react";
-import { PeerMessage, StateWord, useArmed } from "../parts";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import { PeerMessage, useArmed } from "../parts";
 import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
 import { dismissNotice, useNotices } from "../notices";
@@ -67,25 +66,16 @@ import { NeedsYouStrip, RunStrip } from "../strips";
 import { useHubData } from "../hub";
 import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
-import { ContextUsageButton, useCompact } from "../contextusage";
+import { ContextUsageButton } from "../contextusage";
+import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
+import { PinIcon } from "../shell/ConversationListPane";
+import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
 import { ProfileEditor } from "./Agents";
 import { Composer, QueuePanel } from "./SessionComposer";
 import { AgentText, Bubble, CiteContext, fromPerson, MessageAppearance, PersonMessage } from "./SessionMessage";
 import { SteerItem, TurnEnded } from "./SessionSteer";
 import { SessionModeration } from "./SessionModeration";
-
-const started = (turn: TranscriptTurn) => !!turn.started_at || !!turn.completed_at;
-
-/**
- * Whether a turn is drawn in the conversation. A person's own message keeps its row from
- * submit to end, queued or running or withdrawn, so it never moves to 接下来 and back
- * (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1).
- */
-const inConversation = (turn: TranscriptTurn) => started(turn) || fromPerson(turn) || !!turnExtras(turn).withdrawn;
-
-/** What 接下来 lists: orchestration messages, waiting; the person's own stay in the chat. */
-const inNextUp = (turn: TranscriptTurn) => !started(turn) && !fromPerson(turn) && !turnExtras(turn).withdrawn;
 
 /**
  * The latest started turn, when it failed because the gateway's content moderation refused the
@@ -186,8 +176,8 @@ export function SessionView({
   }, [questionId, questionLookup, name]);
   useEffect(() => {
     if (!questionId || !questions.data) return;
-    // The id is the item's own; the card is found by it, whichever agent the item is from.
-    const index = pending(questions.data.items).findIndex((item) => item.id === questionId);
+    // The id is the item's own; the cards above this input are only this agent's (QuestionCards `from`).
+    const index = questionsFrom(pending(questions.data.items), agentId).findIndex((item) => item.id === questionId);
     if (index < 0) return;
     const area = questionArea.current;
     if (!area) return;
@@ -212,7 +202,7 @@ export function SessionView({
     observer.observe(area, { childList: true, subtree: true });
     locate();
     return () => observer.disconnect();
-  }, [questionId, questions.data]);
+  }, [questionId, questions.data, agentId]);
   const outgoing = useOutbox(agentId, transcript?.turns);
   const { hidden: railOff } = useRail();
   // The run's side slot: a rail beside the conversation while it has room, else a drawer the
@@ -353,8 +343,8 @@ export function SessionView({
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
     <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d) }}>
-      <section className={`pane ${rail ? "with-rail" : ""} ${side ? "run-side" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
-        {header ?? <Header agent={agent} capabilities={capabilities} usage={usage} driver={transcript.driver} tasks={tasks} rail={rail} onOpenCouncil={() => setCouncilOpen(true)} onClose={onClose ?? onClosePane} />}
+      <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
+        {header ?? <Header agent={agent} capabilities={capabilities} usage={usage} driver={transcript.driver} onOpenCouncil={() => setCouncilOpen(true)} onClose={onClose ?? onClosePane} />}
         <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />
         <ExecutionBar agent={agent} execution={execution.data?.execution} reload={execution.reload} />
         <NoticeBar agent={agent} />
@@ -394,7 +384,7 @@ export function SessionView({
           {/* One strip is enough: the pane beside leaves it to the main one. A run page passes its
               own strip (`top`), scoped to that run, so the dock's list would add every other run's
               「告诉你」 (docs/tasks/SELF.md B3). */}
-          {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
+          {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} from={agent.id} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
           {!onClose && !sidebar.docked && <NeedsYouStrip agents={everyone} tree={runs} />}
           {!side && <RunStrip runs={liveRuns} agents={everyone} />}
           <QueuePanel agent={agent} queued={queued} delivery={transcript.delivery} />
@@ -450,8 +440,8 @@ function WorkContext({ name, agent, tasks, led, agents, execution: x }: { name: 
     {source?.fresh && <span>{source.template ? `使用 ${displayName(source.template)} 的配置创建` : "新建的执行会话"}</span>}
     {lead?.run.lead_note && <span>{lead.run.lead_note}</span>}
     {showRelated && <details><summary>关联工作</summary><div className="session-work-list">
-      {led.map(({ run }) => <button key={run.id} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id }); }}>{run.title} · 计划</button>)}
-      {tasks.map(({ run, task }) => <button key={task.id} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id, task: task.id }); }}>{task.key} {task.title} · {run.title}</button>)}
+      {led.map(({ run }) => <button key={run.id} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id }); }}>{run.title}（计划）</button>)}
+      {tasks.map(({ run, task }) => <button key={task.id} title={run.title} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id, task: task.id }); }}>#{task.key} {task.title}</button>)}
     </div></details>}
   </div>;
 }
@@ -481,27 +471,26 @@ function ExecutionBar({ agent, execution: x, reload }: { agent: Agent; execution
   const kind = relationKind(agent);
   const leading = kind ? kind === "lead" : x.role === "lead";
   const reviewing = kind ? kind === "reviewing" : x.role === "reviewer";
-  const doing = leading ? "正在主导" : reviewing ? "正在审查" : "正在执行";
+  const doing = leading ? "主导" : reviewing ? "审查" : "在做";
   return (
-    <div className="exec-bar" role="status">
+    <div className="exec-bar" role="status" title={`${x.fresh ? "为它新开的执行会话" : "本人，带着自己的上下文"}。你发的消息会排在这一轮后面`}>
       <Icon name="branch" size={14} />
       <span>
-        {doing} <a href={`#/runs/${x.run_id}`}>{x.run_title}</a>
+        <span className="v3-st act">{doing}</span> <a href={`#/runs/${x.run_id}`}>{x.run_title}</a>
         {x.task_key && x.task_id && (
           <>
-            {" · 任务 "}
+            {" "}
             <a href={`#/runs/${x.run_id}/tasks/${x.task_id}`}>
               <code className="bare">#{x.task_key}</code>
             </a>
           </>
         )}
-        <span className="muted"> · {x.fresh ? "为它新开的执行会话" : "本人，带着自己的上下文"}；你发的消息会排在这一轮后面</span>
       </span>
       <span className="spacer" />
       {error && <span className="error small">{error}</span>}
       {x.task_id && (
-        <button disabled={busy} onClick={() => void interrupt()} title="中断这一轮：执行记为被人打断，会话回到工作区，主导收到通知后改派">
-          中断执行
+        <button className="v3-btn" disabled={busy} onClick={() => void interrupt()} title="中断这一轮：执行记为被人打断，会话回到工作区，主导收到通知后改派">
+          中断
         </button>
       )}
     </div>
@@ -595,13 +584,16 @@ function ResumePanel({ agent, onClose }: { agent: Agent; onClose: () => void }) 
 }
 
 
+/**
+ * The conversation's header (docs/design/v3 v3-d-chat / v3-p-chat): its title, who and which
+ * model, one state word while it works or failed (nothing while idle), and on the right the
+ * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail.
+ */
 function Header({
   agent,
   capabilities,
   usage,
   driver,
-  tasks,
-  rail,
   onOpenCouncil,
   onClose,
 }: {
@@ -609,9 +601,6 @@ function Header({
   capabilities: Capabilities | null;
   usage: TranscriptUsage | null;
   driver: string | null;
-  tasks: { run: Run; task: RunDetail["tasks"][number] }[];
-  /** The info rail is showing the model, context and tasks: the header leaves them out. */
-  rail: boolean;
   onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
@@ -619,12 +608,18 @@ function Header({
   const [error, setError] = useState<string>();
   const [profile, setProfile] = useState(false);
   const [resume, setResume] = useState(false);
-  const compact = useCompact(agent);
   const stop = useArmed();
   const nodes = useNodes();
+  const pinned = usePinned().has(pinKey.session(agent.id));
+  const pinWord = pinned ? "取消置顶" : "置顶";
+  const state = agentStateWord(agent.status);
   const remoteNode = isRemoteNodeId(agent.node)
     ? nodes.data?.find((n) => !n.local && (n.id === agent.node || n.name === agent.node))
     : undefined;
+  const external = agent.plugin === "external";
+  // The topic is the conversation's title when it has one; the agent's name then moves under it.
+  const topic = agent.topic?.trim();
+  const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -640,43 +635,38 @@ function Header({
 
   return (
     <>
-      <div className="topbar">
+      <div className="topbar ca-chat-head">
         <NarrowBackButton label="返回对话列表" />
-        {agent.plugin === "external" ? (
-          <Avatar agent={agent} size={26} />
-        ) : (
-          <button className={`avatar-btn ${profile ? "on" : ""}`} onClick={() => setProfile(!profile)} title="编辑名片：名字、头像、人设和模型" aria-expanded={profile}>
-            <Avatar agent={agent} size={26} />
-          </button>
-        )}
-        <span className="who-block">
-          <AgentName agent={agent} />
-          <span className="who-sub">
-            {agent.plugin !== "external" && (
-              <span className="who-agent">
-                <VendorMark plugin={agent.plugin} size={11} />
-                <span>{vendorName(agent.plugin)}</span>
+        <span className="who-block ca-chat-titles">
+          {topic ? (
+            <span className="title ca-chat-title" title={topic}>
+              {topic}
+            </span>
+          ) : (
+            <AgentName agent={agent} />
+          )}
+          <span className="ca-chat-who" title={driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}>
+            {topic && <AgentName agent={agent} small />}
+            {model && (
+              <span className={topic ? "ca-chat-model" : undefined}>
+                {topic ? "，" : ""}
+                {model}
               </span>
             )}
-            {agent.topic
-              ? agent.plugin !== "external"
-                ? ` · ${agent.topic}`
-                : agent.topic
-              : agent.plugin === "external"
-                ? agentTitle(agent)
-                : agent.model
-                  ? ` · ${prettyModel(agent.model)}`
-                  : null}
           </span>
         </span>
-        <StatusChip status={agent.status} tone={agentTone(agent.status)} />
+        {state && (
+          <span className={`v3-st ${state.tone}`} role="status">
+            {state.word}
+          </span>
+        )}
         {isRemoteNodeId(agent.node) && (
           <a
             href="#/settings/devices"
-            className={`chip node-chip ${remoteNode && !remoteNode.online ? "dim" : ""}`}
+            className={`chip node-chip hide-narrow ${remoteNode && !remoteNode.online ? "dim" : ""}`}
             title={
               remoteNode
-                ? `运行在节点 ${remoteNode.name}（${remoteNode.hostname} · ${remoteNode.online ? "在线" : "离线"}）`
+                ? `运行在节点 ${remoteNode.name}（${remoteNode.hostname}，${remoteNode.online ? "在线" : "离线"}）`
                 : `运行在远程节点 ${agent.node}`
             }
           >
@@ -685,48 +675,12 @@ function Header({
             <span className={`dot ${remoteNode?.online ? "ok" : "off"}`} aria-hidden="true" />
           </a>
         )}
-        {!rail && (
-          <>
-            <RelationChip agent={agent} className="hide-narrow" />
-            <span className="chip hide-narrow">
-              <Vendor plugin={agent.plugin} model={agent.model} title={driver ? `${vendorName(agent.plugin)} · driver: ${driver}` : undefined} />
-            </span>
-            {tasks.map(({ run, task }) => (
-              <a key={task.id} className="chip" href={`#/runs/${run.id}/tasks/${task.id}`} title={`${task.title} · ${run.title}`}>
-                <code className="bare">#{task.key}</code>
-                <StateWord state={taskState(task)} />
-              </a>
-            ))}
-          </>
-        )}
         <div className="spacer" />
-        {/* Always an entry: the meter opens usage and 压缩上下文; over half full the header keeps
-            a conspicuous button of its own. */}
-        {!rail && <ContextUsageButton agent={agent} usage={usage} variant="topbar" />}
-        {agent.status === "idle" && usage && usage.size > 0 && usage.used / usage.size >= 0.5 && (
-          <button className="ghost small" disabled={compact.busy} onClick={() => void compact.compact()} title="让 agent 把历史压缩成摘要，腾出上下文" aria-label="压缩上下文">
-            <span className="row" style={{ gap: 5 }}>
-              <Icon name="shrink" size={13} />
-              {/* Compacting is under way: that word stays even on a narrow topbar. */}
-              <span className={compact.busy ? undefined : "topbar-label"}>{compact.busy ? "压缩中…" : "压缩上下文"}</span>
-            </span>
-          </button>
-        )}
-        {onOpenCouncil && (
-          <button
-            type="button"
-            className="ghost small"
-            onClick={onOpenCouncil}
-            title="发起多模型 Council（并行对比 / 2 轮交叉互评）"
-            aria-label="多模型 Council"
-          >
-            <span className="row" style={{ gap: 5 }}>
-              <Scale size={13} />
-              <span className="topbar-label">Council</span>
-            </span>
-          </button>
-        )}
+        <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         <ToolsToggle />
+        <button type="button" className="v3-ib ca-chat-pin" onClick={() => togglePinned(pinKey.session(agent.id))} title={pinWord} aria-label={pinWord} aria-pressed={pinned}>
+          <PinIcon filled={pinned} />
+        </button>
         <MoreMenu
           busy={busy}
           stopArmed={stop.armed}
@@ -734,10 +688,12 @@ function Header({
           interrupt={agent.status === "running" && capabilities?.interrupt !== false ? () => run(() => api.cancelAgent(agent.id)) : undefined}
           stop={agent.status !== "stopped" ? (close) => stop.click(() => { close(); void run(() => api.stopAgent(agent.id)); }) : undefined}
           toggleResume={() => setResume(!resume)}
-          graph={agent.plugin !== "external" ? () => openTool("graph", { agent: agent.name }) : undefined}
+          graph={!external ? () => openTool("graph", { agent: agent.name }) : undefined}
+          council={onOpenCouncil}
+          profile={!external ? () => setProfile(!profile) : undefined}
         />
         {onClose && (
-          <button className="ghost icon split-close" onClick={onClose} title="关闭这一栏" aria-label="关闭这一栏">
+          <button className="v3-ib split-close" onClick={onClose} title="关闭这一栏" aria-label="关闭这一栏">
             <Icon name="close" size={15} />
           </button>
         )}
@@ -748,10 +704,9 @@ function Header({
         </div>
       )}
       {resume && <ResumePanel agent={agent} onClose={() => setResume(false)} />}
-      {(error || compact.error) && (
+      {error && (
         <div style={{ padding: "8px 20px 0" }}>
-          {error && <ErrorBox error={error} />}
-          {compact.error && <ErrorBox error={compact.error} />}
+          <ErrorBox error={error} />
         </div>
       )}
     </>
@@ -773,6 +728,8 @@ function MoreMenu({
   stop,
   toggleResume,
   graph,
+  council,
+  profile,
 }: {
   busy: boolean;
   stopArmed: boolean;
@@ -782,6 +739,8 @@ function MoreMenu({
   stop?: (close: () => void) => void;
   toggleResume: () => void;
   graph?: () => void;
+  council?: () => void;
+  profile?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -824,9 +783,9 @@ function MoreMenu({
     <span className="more-anchor" ref={ref} onKeyDown={open ? onKey : undefined}>
       <button
         ref={button}
-        className={`ghost icon more-toggle ${open ? "on" : ""}`}
+        className={`v3-ib more-toggle ${open ? "on" : ""}`}
         onClick={() => setOpen(!open)}
-        title="更多：中断本轮、停止进程、终端恢复、提交图"
+        title="更多"
         aria-label="更多操作"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -861,6 +820,24 @@ function MoreMenu({
               <small>复制原生恢复命令，在终端里用同一个 session id 接着聊</small>
             </span>
           </button>
+          {profile && (
+            <button role="menuitem" onClick={pick(profile)}>
+              <Icon name="account" size={13} />
+              <span className="more-text">
+                <span>名片</span>
+                <small>名字、头像、人设和模型</small>
+              </span>
+            </button>
+          )}
+          {council && (
+            <button role="menuitem" onClick={pick(council)}>
+              <Scale size={13} className="icon" aria-hidden="true" />
+              <span className="more-text">
+                <span>Council</span>
+                <small>几个模型并行回答，再交叉互评</small>
+              </span>
+            </button>
+          )}
           {graph && (
             <button role="menuitem" onClick={pick(graph)}>
               <Icon name="branch" size={13} />
@@ -880,7 +857,7 @@ function MoreMenu({
  * The agent's name; click to rename. A name the hub made up says so, as an invitation to give
  * it one. The agent hears its new name with its next message.
  */
-function AgentName({ agent }: { agent: Agent }) {
+function AgentName({ agent, small = false }: { agent: Agent; small?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(agent.name);
   const [error, setError] = useState<string>();
@@ -918,12 +895,12 @@ function AgentName({ agent }: { agent: Agent }) {
   const generated = agent.name_source === "generated";
   return (
     <button
-      className="title name-button"
+      className={small ? "ca-chat-name name-button" : "title name-button"}
       onClick={() => {
         setValue(agent.name);
         setEditing(true);
       }}
-      title={`${sessionLabel(agent) !== agent.name ? `@${agent.name} · ` : ""}${generated ? "名字是自动起的，点一下改名" : "点一下改名"}`}
+      title={`${sessionLabel(agent) !== agent.name ? `@${agent.name}，` : ""}${generated ? "名字是自动起的，点一下改名" : "点一下改名"}`}
     >
       {sessionLabel(agent)}
     </button>
@@ -937,7 +914,7 @@ function Sending({ message, agent }: { message: Outgoing; agent: Agent }) {
   const delivery = useDelivery(agent.id);
   const state =
     message.steered ? "已插入本轮，等模型读取"
-    : message.queued ? `排队中 · ${reasonText(message.queued)}`
+    : message.queued ? "排队"
     : delivery?.state === "held" ? `等 ${displayName(agent)} 自己来取`
     : delivery?.state === "starting" || agent.status === "stopped" || agent.status === "starting" || agent.status === "error" ? `正在唤起 ${displayName(agent)}…`
     : "发送中…";
@@ -964,7 +941,7 @@ function Sending({ message, agent }: { message: Outgoing; agent: Agent }) {
             <i />
             <i />
           </span>
-          <span className="muted small">{state}</span>
+          <span className="muted small" title={message.queued ? reasonText(message.queued) : undefined}>{state}</span>
         </div>
       )}
     </div>
@@ -979,14 +956,13 @@ function Sending({ message, agent }: { message: Outgoing; agent: Agent }) {
 function WaitingTurn({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
   const [error, setError] = useState<string>();
   const extras = turnExtras(turn);
-  if (extras.withdrawn) return <div className="turn-note" style={{ alignSelf: "flex-end" }}>— 已撤回，没有发给 {displayName(agent)}</div>;
   const act = (action: () => Promise<unknown>) => {
     setError(undefined);
     action().catch((err) => setError(errorText(err)));
   };
   return (
     <div className="turn-note row" style={{ alignSelf: "flex-end", gap: 8 }}>
-      <span>排队中{extras.queued_reason ? ` · ${reasonText(extras.queued_reason)}` : ""}</span>
+      <span className="v3-st" title={extras.queued_reason ? reasonText(extras.queued_reason) : undefined}>排队</span>
       <button className="ghost small" title="打断当前这一轮，先发这条（还是同一条消息）" onClick={() => act(() => api.sendMessageNow(agent.id, turn.message_id))}>
         立即发送
       </button>
@@ -1141,8 +1117,7 @@ function Conversation({
             <div className="empty">
               <h1>和 {displayName(agent)} 开始对话</h1>
               <p>
-                {agent.plugin}
-                {agent.model ? `/${agent.model}` : ""} · <code>{agent.cwd}</code>
+                <code title={agent.model ? `${agent.plugin}/${agent.model}` : agent.plugin}>{agent.cwd}</code>
               </p>
             </div>
           )}
@@ -1249,7 +1224,7 @@ function SwitchNote({ change }: { change: ModelSwitch }) {
   return (
     <div className="switch-note" title={`${time(change.at)} · 下一条消息会告诉 agent 这次切换`}>
       <Icon name="brain" size={13} />
-      <span>{parts.join(" · ")}</span>
+      <span>{parts.join("，")}</span>
       <span className="switch-at">{clock(change.at)}</span>
     </div>
   );
@@ -1264,6 +1239,8 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
   const cards = useToolCards();
   // A tool an extension draws itself is a block of its own, never folded into a step summary.
   const blocks = workGroups(turn.items, (item) => !!cardFor(item, cards));
+  // The person's answer to a question: the question and the answer, never the text the agent got.
+  const answered = answerOf(turn.from);
   return (
     <div className="turn" data-turn={turn.message_id}>
       {fromPerson(turn) ? (
@@ -1274,23 +1251,22 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
           </PersonMessage>
           {!turn.started_at && <WaitingTurn turn={turn} agent={agent} />}
         </>
+      ) : answered ? (
+        <AnswerNote answer={answered} at={turn.sent_at} />
       ) : (
         <PeerMessage turn={turn} agents={agents} tree={tree} showAvatars={showAvatars} />
       )}
       {turn.items.length > 0 && (
-        <div className="author">
+        <div className="author ca-chat-by" title={time(turn.started_at ?? turn.sent_at)}>
           {showAvatars && <Avatar agent={agent} size={22} />}
           <span className="who">{displayName(agent)}</span>
-          <span className="what">
-            {agent.plugin !== "external" ? <Vendor plugin={agent.plugin} model={agent.model} /> : agentTitle(agent)}
-          </span>
         </div>
       )}
       <TurnEnded.Provider value={!!turn.completed_at}>
       <ShownLive.Provider value={{ id: shownLive, set: setShownLive }}>
         {blocks.map((block, i) =>
           block.kind === "steps" ? (
-            <Steps key={i} steps={block.steps} closed={block.closed} live={running && i === blocks.length - 1 ? setShownLive : undefined} />
+            <Steps key={i} steps={block.steps} live={running && i === blocks.length - 1 ? setShownLive : undefined} />
           ) : (
             <Item key={i} item={block.item} />
           ),
@@ -1303,6 +1279,20 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
     </div>
   );
 });
+
+/**
+ * The person's answer to an agent's question, where it was sent: the question, then
+ * 「你的回答」. A default the agent had already gone on with is said on a line of its own.
+ */
+function AnswerNote({ answer, at }: { answer: AnsweredQuestion; at: string }) {
+  return (
+    <div className="ca-chat-qa" title={time(at)}>
+      <div className="ca-chat-q">{answer.question}</div>
+      <div className="ca-chat-a">你的回答：{answer.answer}</div>
+      {answer.defaulted && <div className="ca-chat-qa-late">回答前已按默认「{answer.defaulted}」继续</div>}
+    </div>
+  );
+}
 
 function Item({ item }: { item: TranscriptItem }) {
   const cards = useToolCards();
@@ -1370,7 +1360,7 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
   if (action === "agent_spawn") {
     const name = str(result.agent) ?? str(args.name) ?? "（未命名）";
     const model = str(result.model) ?? str(args.model);
-    what = refused ? `想招 ${str(args.name) ?? "一位队友"}${str(args.model) ? `（${str(args.model)}）` : ""}` : `${name}${model ? ` · ${model}` : ""}`;
+    what = refused ? `想招 ${str(args.name) ?? "一位队友"}${str(args.model) ? `（${str(args.model)}）` : ""}` : `${name}${model ? `（${model}）` : ""}`;
   } else if (action === "agent_retire") what = str(args.name) ?? "";
   else if (action === "agent_set_model") what = `${str(args.name) ?? ""} → ${str(args.model) ?? "默认"}`;
   else what = str(args.task_id) ?? str(args.task) ?? str(args.summary)?.slice(0, 80) ?? "";
@@ -1381,7 +1371,7 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
   const answered = Object.keys(result).length ? undefined : plainText(call.detail?.result);
   const summary = (running ? ["进行中", what] : refused ? [what, firstSentence(reason)] : [what, action !== "agent_spawn" && answered && firstSentence(answered)])
     .filter(Boolean)
-    .join(" · ");
+    .join("：");
   const detail =
     (refused && reason) || call.detail?.arguments ? (
       <>
@@ -1407,73 +1397,43 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
   );
 }
 
-/** Steps shown while a run is open: the newest few, the rest behind "N 个更早的步骤". */
-const OPEN_STEPS = 3;
-
 /**
  * The tool call whose live output the conversation already shows. `Steps` reports it while it
- * shows its newest steps; the live line under the turn then leaves that call's command and output
- * out, so the same lines are never written twice (the step is where they belong).
+ * is open; the live line under the turn then leaves that call's command and output out, so the
+ * same lines are never written twice (the step is where they belong).
  */
 const ShownLive = createContext<{ id: string | null; set: (id: string | null) => void }>({ id: null, set: () => {} });
 
 /**
- * A run of tool calls and reasoning. Closed runs read as one summary line (failures stay
- * listed under it); open ones show the newest steps. A click overrides either.
+ * A run of tool calls, commands, file reads and reasoning: folded to one 「过程」 entry
+ * (docs/design/v3/README.md), never a count of what it did. Opened, it lists each step, and a
+ * step opens to its output. A step that failed tints the entry; why is in the list.
  *
- * `live` is set on the turn's last block while the turn runs: the newest step's live output is on
- * screen here, and Steps says so, so the live line does not repeat it.
+ * `live` is set on the turn's last block while the turn runs: while the newest step is on screen
+ * here, Steps says so, and the live line does not repeat it.
  */
-function Steps({ steps, closed, live }: { steps: Step[]; closed: boolean; live?: (id: string | null) => void }) {
-  const [manual, setManual] = useState<boolean>();
-  const expanded = manual ?? !closed;
-  const [all, setAll] = useState(false);
-  const hidden = expanded ? (all || steps.length <= OPEN_STEPS ? 0 : steps.length - OPEN_STEPS) : steps.length;
-  // What `live` reports is whether the newest step is on screen: the block open (not folded to
-  // its summary) and the newest step past the "+N 个更早的步骤" fold.
+function Steps({ steps, live }: { steps: Step[]; live?: (id: string | null) => void }) {
+  const [open, setOpen] = useState(false);
   const newest = steps[steps.length - 1];
-  const shown = expanded && steps.length - 1 >= hidden && newest?.type === "tool_call" ? newest.tool_call_id : null;
+  const shown = open && newest?.type === "tool_call" ? newest.tool_call_id : null;
   useEffect(() => {
     live?.(shown);
   }, [live, shown]);
-
-  if (!expanded) {
-    const bad = steps.filter(failed);
-    // Named by what it produced, with what it left under the line (§2.7).
-    return (
-      <div className="steps">
-        <button className="steps-summary" onClick={() => setManual(true)} aria-expanded={false} title="展开这一轮做了什么">
-          <span className="disclosure" aria-hidden="true">
-            ▸
-          </span>
-          <span className={bad.length ? "fail" : "pass"}>{bad.length ? "✕" : "✓"}</span>
-          {outcomeOf(steps).title}
-        </button>
-        <StepProducts steps={steps} />
-        {bad.map((s, i) => (
-          <StepRow key={i} step={s} />
-        ))}
-      </div>
-    );
-  }
+  const bad = steps.some(failed);
   return (
-    <div className="steps">
-      {closed && (
-        <button className="steps-summary" onClick={() => setManual(false)} aria-expanded={true}>
-          <span className="disclosure" aria-hidden="true">
-            ▾
-          </span>
-          {outcomeOf(steps).title}
-        </button>
+    <div className="steps ca-proc">
+      <button type="button" className={`ca-proc-toggle ${bad ? "bad" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title={bad ? "有一步没有成功，展开看原因" : "工具调用、命令和读写的文件"}>
+        <ChevronRight size={14} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="ca-proc-chev" />
+        过程
+      </button>
+      {open && (
+        <div className="ca-proc-list">
+          {steps.map((s, i) => (
+            <StepRow key={i} step={s} />
+          ))}
+          <StepProducts steps={steps} />
+        </div>
       )}
-      {hidden > 0 && (
-        <button className="tools-more" onClick={() => setAll(true)}>
-          ▸ {hidden} 个更早的步骤
-        </button>
-      )}
-      {steps.slice(hidden).map((s, i) => (
-        <StepRow key={i} step={s} />
-      ))}
     </div>
   );
 }
@@ -1493,7 +1453,7 @@ function StepRow({ step }: { step: Step }) {
       <div className="tool" title={`${step.kind} · ${step.decision}`}>
         <span className={allowed ? "pass" : "fail"}>{allowed ? "✓" : "✕"}</span>
         <span className="title muted">
-          {allowed ? "已授权" : "已拒绝"} · {step.title}
+          {allowed ? "已授权" : "已拒绝"}：{step.title}
         </span>
       </div>
     );
@@ -1534,7 +1494,7 @@ function ToolStep({ step }: { step: ToolCall }) {
           tone="danger"
           icon={<><Icon name="close" size={13} />{hasImages && <span className="tool-image-indicator" aria-label="含图片"><ImageIcon size={14} /></span>}</>}
           title={stepLine(step, cwd)}
-          summary={[code != null && code !== 0 ? `退出 ${code}` : "", reason || "失败"].filter(Boolean).join(" · ")}
+          summary={[code != null && code !== 0 ? `退出 ${code}` : "", reason || "失败"].filter(Boolean).join("，")}
         >
           {more ? <ToolDetailView step={step} changes={changes} /> : undefined}
         </OneLine>
@@ -1642,12 +1602,12 @@ function ToolsToggle() {
     <>
       {/* Only what is folded. Open, a dock's own header has the button that folds it away: one place, like Codex. */}
       {terminalsAvailable() && !bottomShows && (
-        <button className="ghost icon" onClick={() => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows)} title={`终端（${shortcut(shortcutPlatform, "Ctrl+`", true)}）`} aria-label="终端">
+        <button className="v3-ib ca-chat-tool" onClick={() => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows)} title={`终端（${shortcut(shortcutPlatform, "Ctrl+`", true)}）`} aria-label="终端">
           <Icon name="terminal" size={16} />
         </button>
       )}
       {!(right.open || (float && peek)) && (
-        <button className="ghost icon" onClick={toggleTools} title="工具列：改动、文件、任务、提交图" aria-label="工具列">
+        <button className="v3-ib ca-chat-tool" onClick={toggleTools} title="工具列：改动、文件、任务、提交图" aria-label="工具列">
           <Icon name="panel" size={16} />
         </button>
       )}
@@ -1723,80 +1683,28 @@ const STOP_TEXT: Record<string, string> = {
   interrupted: "本轮随上一个 hub 中断，结果未知，未自动重跑",
 };
 
-/** After a finished turn: how long it worked, when, and why it stopped if not normally. */
+/** Under a finished turn only when it did not end normally: why it stopped. */
 function TurnFoot({ turn }: { turn: TranscriptTurn }) {
-  const start = turn.started_at ?? turn.sent_at;
-  const worked = duration(new Date(turn.completed_at!).getTime() - new Date(start).getTime());
   const reason = turn.stop_reason && turn.stop_reason !== "end_turn" ? turn.stop_reason : null;
+  if (!reason) return null;
+  const start = turn.started_at ?? turn.sent_at;
   return (
     <div className={`turn-note ${reason === "error" || reason === "interrupted" ? "danger" : ""}`} title={range(start, turn.completed_at)}>
-      {reason ? `— ${STOP_TEXT[reason] ?? reason} · ` : ""}已工作 {worked} · {clock(turn.completed_at!)}
+      {STOP_TEXT[reason] ?? reason}
     </div>
   );
 }
-
-/** Files named on the summary line before the rest become "+N". */
-const NAMED_FILES = 2;
 
 /**
- * What a turn changed, under its reply: `✎ 改了 3 个文件 +12 −4 · src/auth.rs · src/login.tsx · +1 ▸`.
- * Opens to one row per file: its stat, "查看变更" (this turn's diff in the tool column) and
- * "复制路径". Read-only turns have no line.
+ * A turn that changed files ends with 「查看改动」: its diff opens in the tool column. No count of
+ * files or lines (docs/design/v3/README.md); the paths are in the hover text.
  */
 function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
-  const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState<string>();
-  const stat = turn.diff!;
-  const named = stat.files.slice(0, NAMED_FILES);
-  const rest = stat.files.length - named.length;
-  const view = (file?: string) => openTool("changes", { agent: agent.name, turn: turn.message_id, file });
-  const copy = async (path: string) => {
-    try {
-      await writeClipboard(path);
-      setCopied(path);
-      setTimeout(() => setCopied(undefined), 1500);
-    } catch {
-      // The path is on screen to copy by hand.
-    }
-  };
+  const files = turn.diff!.files;
+  if (!files.length) return null;
   return (
-    <div className={`turn-changes ${open ? "open" : ""}`}>
-      <button className="tch-line" onClick={() => setOpen(!open)} aria-expanded={open} title={stat.source === "hub" ? "由 hub 比较本轮前后的工作区得出" : undefined}>
-        <span className="tch-pen" aria-hidden="true">
-          <Icon name="diff" size={13} />
-        </span>
-        改了 {stat.files.length} 个文件 <ChangeStat files={[stat]} />
-        {named.map((f) => (
-          <span key={f.path} className="tch-file">
-            · {f.path}
-          </span>
-        ))}
-        {rest > 0 && <span className="tch-file">· +{rest}</span>}
-        <span className="disclosure" aria-hidden="true">
-          {open ? "▾" : "▸"}
-        </span>
-      </button>
-      {open && (
-        <div className="tch-rows">
-          {stat.files.map((f) => (
-            <div key={f.path} className="tch-row">
-              <span className="tch-path mono" title={f.path}>
-                {f.path}
-              </span>
-              <ChangeStat files={[f]} />
-              <span className="tch-actions">
-                <button className="link" onClick={() => view(f.path)}>
-                  查看变更
-                </button>
-                <button className="link" onClick={() => copy(f.path)}>
-                  {copied === f.path ? "已复制" : "复制路径"}
-                </button>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <button type="button" className="v3-link ca-chat-changes" onClick={() => openTool("changes", { agent: agent.name, turn: turn.message_id })} title={files.map((f) => f.path).join("\n")}>
+      查看改动
+    </button>
   );
 }
-
