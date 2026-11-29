@@ -1,39 +1,33 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
-import type { Task } from "@bindings/Task";
 import type { Run } from "@bindings/Run";
 import { LeadStateContext, readFolded, shouldFold, writeFolded } from "../lib/endingBanner";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { RunPolicy } from "@bindings/RunPolicy";
-import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
+import type { PlanApproval } from "@bindings/PlanApproval";
+import type { LandPolicy } from "@bindings/LandPolicy";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
-import { ApplyButton } from "../apply";
-import { ApiError, api, errorText } from "../api";
+import { api, errorText } from "../api";
 import { DeleteRunDialog } from "../deleteRun";
-import { HandoffChain, OutcomeChip, freshLabel, isEscalated } from "../handoff";
+import { HandoffChain, isEscalated } from "../handoff";
 import { TaskRuns } from "../attempts";
 import {
   Avatar,
   ErrorBox,
   FileScopeProvider,
-  Icon,
   List,
-  OneLine,
   Prose,
   StatusChip,
   agentLine,
   agentName,
   agentTitle,
   ago,
-  beyondFirstLine,
-  displayName,
   firstSentence,
   isAgent,
   relationText,
-  runTone,
   sessionLabel,
   sessionHref,
   taskTone,
@@ -44,46 +38,25 @@ import {
 import { ChipMenu, type MenuItem } from "../menu";
 import { sessionStateKey } from "../lib/sessionChoice";
 import { onHubEvent, useHubData, type HubEvent, usePlugins } from "../hub";
-import { BUCKET_LABEL, groupTasks, progress, taskState } from "../lib/taskState";
-import { PRESETS, budgetText, presetOf, presetPolicy, type Preset } from "../lib/policy";
-import {
-  MAX_ATTEMPTS_LIMIT,
-  MAX_INTERVAL_SECONDS,
-  MAX_STUCK_MINUTES,
-  canReset,
-  draftOf,
-  draftProblems,
-  failureText,
-  isExhausted,
-  policyBody,
-  resetBody,
-  type ContinuationField,
-} from "../lib/continuation";
+import { budgetText } from "../lib/policy";
 import { accountOf, effortOf, prettyModel, vendorLabel } from "../lib/models";
 import { modelPickValue, parseModelPick, reasoningWorkerRequest, workerAgentRequest, workerModelGroups, workerModelLabel, workerTarget, type ReasoningChoice } from "../lib/workerModels";
 import { ReasoningPicks } from "../reasoningPicks";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
-import { useOperation } from "../lib/features";
 import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
 import { refusedTasks, unusableOf } from "../lib/unusable";
-import { StateWord, TaskChanges } from "../parts";
+import { TaskChanges } from "../parts";
 import { RunChanges, TaskReview } from "../review";
-import { InlineNeeds } from "../inlineask";
-import { RelayBanner } from "../relay";
 import { useQuestions } from "../questions";
 import { openInRun } from "../notices";
-import { RunTraceView } from "../trace";
-import { RunSwimlane } from "../swimlane";
-import { RunCostBar } from "../costbar";
-import { RailCard } from "../rail";
-import { t, type Key } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { wsKey } from "../workspace";
-import { RunModeTag } from "../runmode";
 import { openTool } from "../panes";
-import { RelatedLessons, RunIssues } from "../lessons/RunIssues";
+import { RelatedLessons } from "../lessons/RunIssues";
 import { useQuota } from "../lib/quotaStore";
-import { SessionView, useSideSlot } from "./Session";
+import { SessionView } from "./Session";
+import { MoreMenu, ProgressStrip, RunNeeds, RunPanels, RunSide, Seg, SettingsButton, StateWordV3, runWord, type MoreItem, type PanelKey } from "./RunSide";
 
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
@@ -108,23 +81,13 @@ export function useRun(runId: string) {
 }
 
 const ACTIVE = ["planning", "awaiting_approval", "running", "paused"];
-/** A continuation phase's words: the dictionary key for it. */
-const CONTINUATION_LABELS: Record<string, Key> = {
-  ended: "continuation.phase.ended", paused: "continuation.phase.paused", waiting_approval: "continuation.phase.waiting_approval",
-  unavailable: "continuation.phase.unavailable", waiting_human: "continuation.phase.waiting_human", working: "continuation.phase.working",
-  waiting_tasks: "continuation.phase.waiting_tasks", waiting_checks: "continuation.phase.waiting_checks", finalize: "continuation.phase.finalize",
-  continue: "continuation.phase.continue", recover: "continuation.phase.recover", exhausted: "continuation.phase.exhausted",
-};
-
-/** What a continuation's phase says, in words; a phase the table lacks is shown as the hub sent it. */
-const continuationLabel = (phase: string) => (CONTINUATION_LABELS[phase] ? t(CONTINUATION_LABELS[phase]) : phase);
 
 /**
- * A run is its lead's conversation (docs/tasks/W1.md §8). The conversation keeps only what the
- * person has to answer — the questions above the composer, the plan waiting for approval, the
- * landing buttons, a run that paused or failed. The run's structure — tasks and their hands, the
- * plan before it is split, who takes part, the notes, the trace, the policy — is in the rail
- * beside it (a drawer when the window is too narrow for one).
+ * A run is its lead's conversation (docs/tasks/W1.md §8), drawn like a work group's round
+ * (docs/design/v3): a header with the title, one state word, 设置 and ⋯; beside the
+ * conversation the round's side (RunSide.tsx) — progress, what needs the person, the tasks, the
+ * facts. The rest — 成员, 花费明细, 详情 (branch, notes, issues, trace), 本轮设置 — slides in from
+ * the right when asked for.
  */
 export function RunView({
   runId,
@@ -138,6 +101,7 @@ export function RunView({
   const detail = useRun(runId);
   const agents = useAgents();
   const [deleting, setDeleting] = useState(false);
+  const [panel, setPanel] = useState<PanelKey | null>(null);
   // What waits on the person here, like the strip above the composer: it also stands where it
   // happened, in the timeline (docs/research/magpie-lancer.md §2.6).
   const questions = useQuestions();
@@ -159,12 +123,12 @@ export function RunView({
   if (!detail.data) {
     return (
       <>
-        <div className="topbar">
+        <div className="topbar ca-work-hdr">
           <NarrowBackButton />
-          <span className="title">{detail.error ? "运行详情加载失败" : "运行详情"}</span>
+          <h1 className="ca-work-title">{detail.error ? "加载失败" : "加载中…"}</h1>
         </div>
         <div className="page">
-          <div className="page-inner">{detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>}</div>
+          <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
         </div>
       </>
     );
@@ -172,61 +136,49 @@ export function RunView({
   const { run, tasks } = detail.data;
   // This run's open questions and 「告诉你」 notices, and no other run's (docs/tasks/SELF.md B3).
   const asks = openInRun(questions.data?.items ?? [], run);
-  const planner = agentName(agents.data, run.planner);
-  const plannerAgent = agents.data?.find((a) => a.id === run.planner);
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
+  const word = runWord(run, tasks);
+
+  const more: MoreItem[] = [
+    { key: "settings", label: "本轮设置", phone: true, onPick: () => setPanel("settings") },
+    ...(run.work_id
+      ? [{ key: "work", label: "所属工作组", title: "这个工作组的全部轮次", onPick: () => (location.hash = `#/work/${encodeURIComponent(run.work_id!)}/${encodeURIComponent(run.id)}`) }]
+      : []),
+    { key: "details", label: "详情", title: "分支、目录、笔记、问题和追溯", onPick: () => setPanel("details") },
+    { key: "members", label: "成员", title: "谁做了哪个任务、交接和时间线", onPick: () => setPanel("members") },
+    { key: "cost", label: "花费明细", onPick: () => setPanel("cost") },
+    ...(!run.in_place ? [{ key: "graph", label: "提交图", title: "在右侧工具列看这个 run 的分支和提交", onPick: () => openTool("graph") }] : []),
+    { key: "sep", sep: true as const },
+    {
+      key: "delete",
+      label: ACTIVE.includes(run.status) ? "取消并删除" : "删除",
+      title: ACTIVE.includes(run.status) ? "先取消，再删除它的一切" : "删除这个 run、它的任务、agent 和工作区",
+      danger: true,
+      onPick: () => setDeleting(true),
+    },
+  ];
 
   const header = (
-    <div className="topbar">
-      <NarrowBackButton />
-      <span className="title">{run.title}</span>
-      <StatusChip status={run.status} tone={runTone(run.status)} />
-      <RunModeTag run={run} />
-      {run.work_id && (
-        <a className="chip" href={`#/work/${encodeURIComponent(run.work_id)}/${encodeURIComponent(run.id)}`} title="查看所属工作组的全部轮次">
-          所属工作组
-        </a>
-      )}
-      {/* Narrow, the header's panel button already carries the progress: one copy. */}
-      <ProgressChip tasks={tasks} />
-      <div className="spacer" />
-      <ApplyButton run={run} />
-      <SidePanelToggle tasks={tasks} />
-      {!run.in_place && (
-        <button className="ghost small graph-toggle" onClick={() => openTool("graph")} title="在右侧工具列看这个 run 的分支和提交">
-          <span className="row" style={{ gap: 5 }}>
-            <Icon name="branch" size={13} />
-            提交图
-          </span>
-        </button>
-      )}
-      <LeadChip agent={plannerAgent} name={planner} href={sessionHref(run.planner)} />
-      <button
-        className="danger"
-        title={ACTIVE.includes(run.status) ? "先取消，再删除它的一切" : "删除这个 run、它的任务、agent 和工作区"}
-        onClick={() => setDeleting(true)}
-      >
-        {ACTIVE.includes(run.status) ? "取消并删除" : "删除"}
-      </button>
-    </div>
+    <>
+      <div className="topbar ca-work-hdr">
+        <NarrowBackButton />
+        <div className="ca-work-hdr-main">
+          <h1 className="ca-work-title" title={run.request}>
+            {run.title}
+          </h1>
+          <StateWordV3 word={word} className="ca-work-hdr-st" />
+        </div>
+        <SettingsButton onClick={() => setPanel("settings")} />
+        <MoreMenu items={more} />
+      </div>
+      <ProgressStrip run={run} tasks={tasks} agents={agents.data} />
+    </>
   );
 
-  // Only what needs the person: a run that paused, one that ended badly. Both read as one line
-  // and open for the whole note; everything else about the run is in the rail.
+  // Without the side beside the conversation, what needs the person stands above it.
   const top = (
     <div className="run-head">
-      <RelayBanner run={run} tasks={tasks} agents={agents.data} />
-      <InlineNeeds items={asks} agents={agents.data ?? []} />
-      {run.status === "paused" && (
-        <OneLine tone="warn" icon={<span aria-hidden="true">❚❚</span>} title="已暂停" summary={firstSentence(run.note ?? "等你决定")}>
-          {`${run.note ?? "等你决定"}。在「问你」里选择加预算继续，或取消这个 run。`}
-        </OneLine>
-      )}
-      {run.note && !["awaiting_approval", "paused", "planning"].includes(run.status) && (
-        <OneLine tone="danger" icon={<Icon name="close" size={13} />} title="run 的说明" summary={firstSentence(run.note)}>
-          {beyondFirstLine(run.note)}
-        </OneLine>
-      )}
+      <RunNeeds run={run} asks={asks} agents={agents.data} place="top" />
       <ErrorBox error={detail.error} />
     </div>
   );
@@ -234,11 +186,12 @@ export function RunView({
   const bottom =
     run.status === "completed" || (run.status === "running" && allEnded) ? <Ending run={run} closing={run.status === "running"} onDone={detail.reload} /> : undefined;
 
-  const side = <RunRail run={run} tasks={tasks} agents={agents.data} selectedTask={selectedTask} onPolicyChange={detail.reload} />;
+  const side = <RunSide run={run} tasks={tasks} agents={agents.data} asks={asks} selectedTask={selectedTask} onPanel={setPanel} />;
 
   return (
     <FileScopeProvider value={{ kind: "run", run: run.id }}>
-      <SessionView key={run.planner} name={run.planner} header={header} top={top} bottom={bottom} side={side} />
+      <SessionView key={run.planner} name={run.planner} header={header} top={top} bottom={bottom} side={side} sideLabel="进度" />
+      <RunPanels panel={panel} onClose={() => setPanel(null)} run={run} tasks={tasks} agents={agents.data} onDone={detail.reload} plan={<PlanList run={run} />} />
       {deleting && (
         <DeleteRunDialog
           detail={detail.data}
@@ -253,508 +206,10 @@ export function RunView({
 }
 
 /**
- * Who took part (docs/tasks/S1.md §3.5): each task's executions in turn, from its handoff
- * cards — the session (linked; an archived execution session opens too, and can be restored),
- * whether it was started for the task or worked on it itself, and how it went. The run owns
- * none of them: they belong to the workspace.
- */
-function Participants({ tasks, agents }: { tasks: Task[]; agents?: Agent[] }) {
-  const [error, setError] = useState<string>();
-  const worked = tasks.filter((t) => t.handoffs.length > 0);
-  if (!worked.length) return null;
-  async function restore(id: string) {
-    setError(undefined);
-    try {
-      await api.archiveAgent(id, false);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-  return (
-    <div className="participants">
-      <ErrorBox error={error} />
-      {worked.map((task) => (
-        <div key={task.id} className="part-task">
-          <div className="part-head">
-            <code className="board-key">#{task.key}</code> <span>{task.title}</span>
-          </div>
-          <ul className="plain part-list">
-            {task.handoffs.map((h, i) => {
-              const who = agents?.find((a) => a.id === h.to);
-              return (
-                <li key={h.id} className="part-row">
-                  <span className="muted small">执行 {i + 1}</span>
-                  <a className="hand-who" href={sessionHref(h.to)} title="打开这个会话">
-                    {who && <Avatar agent={who} size={16} />}
-                    {who ? displayName(who) : h.to_name || "?"}
-                  </a>
-                  <span className="chip">{freshLabel(h)}</span>
-                  <OutcomeChip handoff={h} />
-                  {who?.archived_at && (
-                    <>
-                      <span className="chip">已归档</span>
-                      <button className="ghost small" onClick={() => void restore(h.to)} title="恢复后可以再被指定用本人（fresh: false）">
-                        恢复
-                      </button>
-                    </>
-                  )}
-                  {!who && <span className="muted small">会话已删除</span>}
-                  <span className="spacer" />
-                  <span className="muted small" title={time(h.at)}>
-                    {ago(h.at)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** The run's tasks by what they need, each opening its details beside. */
-function TaskBoard({ run, tasks, agents, selectedTask }: { run: Run; tasks: Task[]; agents?: Agent[]; selectedTask?: string }) {
-  return (
-    <section className="task-board">
-      {groupTasks(tasks).map((group) => (
-        <div key={group.bucket} className="board-group">
-          <div className="board-label">
-            {BUCKET_LABEL[group.bucket]} · {group.tasks.length}
-          </div>
-          <div className="board">
-            {group.tasks.map((task) => (
-              <div key={task.id} className="board-item">
-              <a className={`board-row ${selectedTask === task.id || selectedTask === task.key ? "active" : ""}`} href={`#/runs/${run.id}/tasks/${task.id}`}>
-                <code className="board-key">#{task.key}</code>
-                <div style={{ minWidth: 0 }}>
-                  <div className="t">{task.title}</div>
-                  <div className="sub row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                    <TaskOwner task={task} agents={agents} fallback={run.config.worker} />
-                    {isEscalated(task) && " · 已升级"}
-                    {task.progress && !task.status.match(/merged|failed|cancelled/) && (
-                      <span className="board-progress" title={task.progress}>
-                        · {task.progress}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <StateWord state={taskState(task, tasks)} />
-              </a>
-              <HandoffChain handoffs={task.handoffs} agents={agents} />
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-/** "已合并 2/4", while the rail beside the conversation shows the tasks anyway. */
-export function ProgressChip({ tasks }: { tasks: Task[] }) {
-  const { narrow } = useSideSlot();
-  if (narrow || !tasks.length) return null;
-  const done = tasks.filter((t) => t.status === "merged").length;
-  return (
-    <span className="chip">
-      已合并 {done}/{tasks.length}
-    </span>
-  );
-}
-
-/** The lead, when the header has room for it: the conversation is the lead's anyway. */
-function LeadChip({ agent, name, href }: { agent?: Agent; name: string; href: string }) {
-  const { narrow } = useSideSlot();
-  if (narrow) return null;
-  return agent ? <Who agent={agent} label="主导" /> : <a className="chip" href={href}>主导 · {name}</a>;
-}
-
-/**
- * The header's way into the run's panels: when the window is too narrow (or the rail is turned
- * off) to keep them beside the conversation, this opens them over it — with the task progress, so
- * the header still says how the run is doing without them.
- */
-function SidePanelToggle({ tasks }: { tasks: Task[] }) {
-  const { narrow, open, toggle } = useSideSlot();
-  if (!narrow) return null;
-  const done = tasks.filter((t) => t.status === "merged").length;
-  return (
-    <button
-      className={`ghost small side-toggle ${open ? "on" : ""}`}
-      onClick={toggle}
-      aria-label={open ? "收起 run 的面板" : "打开 run 的面板"}
-      aria-expanded={open}
-      title="任务、计划、参与者、笔记、追溯和策略"
-    >
-      <Icon name="panel" size={14} />
-      {tasks.length > 0 ? `任务 ${done}/${tasks.length}` : "面板"}
-    </button>
-  );
-}
-
-/**
- * The run's structure, in the rail beside its conversation: what the tasks are doing (and whose
- * hands they passed through), the plan while it is not split into tasks yet, where the run works
- * and on what policy, who took part, what the agents noted, and the trace. Each section is a
- * panel that folds by its heading; the trace and the participants start folded.
- */
-export function RunRail({
-  run,
-  tasks,
-  agents,
-  selectedTask,
-  onPolicyChange,
-}: {
-  run: Run;
-  tasks: Task[];
-  agents?: Agent[];
-  selectedTask?: string;
-  onPolicyChange: () => void;
-}) {
-  return (
-    <>
-      {tasks.length > 0 ? (
-        <RailCard id="run-tasks" title="任务" aside={progress(tasks)} tip="这一轮拆出的任务和每个任务的进度。想看某个任务现在做到哪一步时看这里。">
-          <TaskBoard run={run} tasks={tasks} agents={agents} selectedTask={selectedTask} />
-        </RailCard>
-      ) : (
-        run.plan.length > 0 && (
-          <RailCard id="run-plan" title="计划" aside={`${run.plan.length} 个任务`} tip="主导拟定的任务列表，要等你批准后才开始执行。批准前可以在这里改每个任务的执行人。">
-            <PlanList run={run} />
-          </RailCard>
-        )
-      )}
-      {tasks.length > 0 && <RailCard id="run-swimlane" title="泳道" tip="各任务的时间线：每个任务何时开始、在哪个执行人手上、何时结束。"><RunSwimlane runId={run.id} /></RailCard>}
-      <RailCard id="run-facts" title="run" tip="这一轮的事实：分支、基线、检查等。出了问题、需要对照代码状态时看这里。">
-        <RunFacts run={run} agents={agents} />
-      </RailCard>
-      <RailCard id="run-policy" title="策略与预算" tip="这一轮的规则：是否需要你批准计划、由谁落地、花费上限。想改这些设置时看这里。">
-        <PolicyChip run={run} />
-        <ContinuationMeta key={run.id} run={run} agents={agents} onDone={onPolicyChange} />
-        <LeadPhaseModelsCard key={`${run.id}:pm`} run={run} agents={agents} onDone={onPolicyChange} />
-      </RailCard>
-      <RailCard id="run-cost" title="费用" tip="这一轮到目前为止花了多少钱。对照「策略与预算」里的上限看。">
-        <RunCostBar runId={run.id} />
-      </RailCard>
-      {tasks.some((t) => t.handoffs.length > 0) && (
-        <RailCard id="run-participants" title="参与者" defaultOpen={false} tip="这一轮里交接过任务的成员，以及他们之间的交接关系。">
-          <Participants tasks={tasks} agents={agents} />
-        </RailCard>
-      )}
-      <RunNotes runId={run.id} />
-      <RunIssues runId={run.id} lead={run.planner} />
-      {tasks.length > 0 && (
-        <RailCard id="run-trace" title="追溯" defaultOpen={false} tip="这一轮每一步的来龙去脉，谁在什么时候做了什么。出问题要回溯时展开看。">
-          <RunTraceView runId={run.id} />
-        </RailCard>
-      )}
-    </>
-  );
-}
-
-/** Where the run works and who works in it, one line each. */
-function RunFacts({ run, agents }: { run: Run; agents?: Agent[] }) {
-  return (
-    <div className="rail-facts">
-      {run.in_place ? (
-        <InPlaceNote run={run} />
-      ) : (
-        <div className="rail-line" title={`${run.base_branch} → ${run.branch}`}>
-          <Icon name="branch" size={14} />
-          <span className="rail-main">
-            <code>{run.base_branch}</code> → <code>{run.branch}</code>
-          </span>
-        </div>
-      )}
-      <div className="rail-line" title={run.repo}>
-        <Icon name="folder" size={14} />
-        <span className="rail-main">{run.repo}</span>
-      </div>
-      <div className="rail-line">
-        <Icon name="team" size={14} />
-        <span className="rail-main">
-          默认 {agentName(agents, run.config.worker)}
-          {run.config.escalate && ` → 升级 ${agentName(agents, run.config.escalate)}`} · 并行 {run.config.max_parallel}
-        </span>
-      </div>
-      <div className="rail-line">
-        <TeamStack ids={run.config.team.length ? run.config.team : [run.config.worker]} agents={agents} />
-      </div>
-      <div className="rail-line" title={time(run.created_at)}>
-        <span className="rail-main muted">创建于 {ago(run.created_at)}</span>
-      </div>
-    </div>
-  );
-}
-
-/** What to say about a limit the person has to fix before the policy can be saved. */
-const INVALID_FIELD: Record<ContinuationField, Key> = {
-  maxAttempts: "continuation.invalidMax",
-  intervalSeconds: "continuation.invalidInterval",
-  stuckMinutes: "continuation.invalidStuck",
-};
-
-/**
- * How the run goes on by itself (docs/CONTINUATION.md): the hub's facts about it, and the
- * person's hand on the policy — on or off, its limits, and, once the wakeups ran out, its
- * allowance handed out again. Nothing here happens by itself; a refusal is shown, not
- * swallowed.
- */
-function ContinuationMeta({ run, agents, onDone }: { run: Run; agents?: Agent[]; onDone: () => void }) {
-  const state = run.continuation;
-  const exhausted = isExhausted(run);
-  const [open, setOpen] = useState(exhausted);
-  const [draft, setDraft] = useState(() => draftOf(run));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [note, setNote] = useState<Key>();
-  const problems = draftProblems(draft);
-
-  async function act(body: UpdateRunPolicyRequest, done: Key, failed: Key) {
-    setBusy(true);
-    setError(undefined);
-    setNote(undefined);
-    try {
-      await api.updateRunPolicy(run.id, body);
-      setNote(done);
-      onDone();
-    } catch (err) {
-      setError(t(failed, { error: failureText(err instanceof ApiError ? err.status : 0, errorText(err)) }));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <details
-      className={exhausted ? "warn-text" : "muted"}
-      open={open}
-      onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
-    >
-      <summary>
-        {state
-          ? t("continuation.summary", {
-              phase: continuationLabel(state.phase),
-              attempts: state.attempts,
-              max: run.config.policy.continuation?.max_attempts ?? 0,
-            })
-          : t("continuation.off")}
-      </summary>
-      {state && (
-        <>
-          <p>{state.next_step}</p>
-          <p>{t("continuation.owner", { name: agentName(agents, state.owner) })}</p>
-          {state.next_at && <p>{t("continuation.nextCheck", { time: time(state.next_at) })}</p>}
-          {state.delivery_error && <p>{t("continuation.deliveryError", { error: state.delivery_error })}</p>}
-        </>
-      )}
-      <div className="row row-top">
-        <div className="field">
-          <span>{t("continuation.title")}</span>
-          <label className="field-check">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              disabled={busy}
-              onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-            />
-            {t("continuation.enable")}
-          </label>
-          <span className="muted small">{t("continuation.hint")}</span>
-        </div>
-        <label className="field">
-          <span>{t("continuation.maxAttempts")}</span>
-          <input
-            type="number"
-            min={1}
-            max={MAX_ATTEMPTS_LIMIT}
-            value={draft.maxAttempts}
-            disabled={busy || !draft.enabled}
-            onChange={(e) => setDraft({ ...draft, maxAttempts: e.target.value })}
-          />
-        </label>
-        <label className="field">
-          <span>{t("continuation.interval")}</span>
-          <input
-            type="number"
-            min={1}
-            max={MAX_INTERVAL_SECONDS}
-            value={draft.intervalSeconds}
-            disabled={busy || !draft.enabled}
-            onChange={(e) => setDraft({ ...draft, intervalSeconds: e.target.value })}
-          />
-        </label>
-        <label className="field">
-          <span>{t("continuation.stuck")}</span>
-          <input
-            type="number"
-            min={1}
-            max={MAX_STUCK_MINUTES}
-            placeholder={t("continuation.stuckOff")}
-            value={draft.stuckMinutes}
-            disabled={busy || !draft.enabled}
-            onChange={(e) => setDraft({ ...draft, stuckMinutes: e.target.value })}
-          />
-          <span className="muted small">{t("continuation.stuckHint")}</span>
-        </label>
-      </div>
-      {problems.length > 0 && (
-        <p className="warn-text small">
-          {problems.map((field) => t(INVALID_FIELD[field])).join(" ")}
-        </p>
-      )}
-      <div className="row">
-        <button
-          className={exhausted ? "ghost small" : "primary small"}
-          disabled={busy || problems.length > 0}
-          title={problems.length > 0 ? t("continuation.saveDisabled") : t("continuation.hint")}
-          onClick={() => {
-            const body = policyBody(draft);
-            if (body) void act(body, "continuation.saved", "continuation.saveFailed");
-          }}
-        >
-          {t("continuation.save")}
-        </button>
-        <button
-          className={exhausted ? "primary small" : "ghost small"}
-          disabled={busy || !canReset(run)}
-          title={canReset(run) ? t("continuation.resetHint") : t("continuation.resetDisabled")}
-          onClick={() => void act(resetBody(), "continuation.resetDone", "continuation.resetFailed")}
-        >
-          {t("continuation.reset")}
-        </button>
-        {note && <span className="small muted">{t(note)}</span>}
-      </div>
-      {!canReset(run) && <p className="small muted">{t("continuation.resetDisabled")}</p>}
-      <ErrorBox error={error} />
-    </details>
-  );
-}
-
-/**
- * Phase-based lead model switching: lets the user assign distinct models to the lead agent for
- * Planning (deep reasoning), Coordination (fast/cheap while workers run), and Verification
- * (reviewing final results; blank falls back to Planning).
- */
-function LeadPhaseModelsCard({ run, agents, onDone }: { run: Run; agents?: Agent[]; onDone: () => void }) {
-  const plugins = usePlugins();
-  const lead = agents?.find((a) => a.id === run.planner);
-  const current = run.config.policy.lead_models;
-  const [plan, setPlan] = useState(current?.plan ?? "");
-  const [coordinate, setCoordinate] = useState(current?.coordinate ?? "");
-  const [verify, setVerify] = useState(current?.verify ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState(false);
-
-  const pluginInfo = plugins.data?.find((p) => p.name === lead?.plugin);
-  const offered = pluginInfo?.models ?? [];
-  const optionsFor = (val: string) => {
-    const list = [...offered];
-    if (val && !list.includes(val)) list.unshift(val);
-    return list;
-  };
-  const hasAny = Boolean(current?.plan || current?.coordinate || current?.verify);
-  const summaryParts = [
-    current?.plan ? t("phaseModels.planTag", { model: prettyModel(current.plan) }) : null,
-    current?.coordinate ? t("phaseModels.coordinateTag", { model: prettyModel(current.coordinate) }) : null,
-    current?.verify ? t("phaseModels.verifyTag", { model: prettyModel(current.verify) }) : null,
-  ].filter(Boolean);
-  const dirty =
-    plan.trim() !== (current?.plan ?? "") ||
-    coordinate.trim() !== (current?.coordinate ?? "") ||
-    verify.trim() !== (current?.verify ?? "");
-
-  async function save(next: { plan: string; coordinate: string; verify: string }) {
-    setBusy(true);
-    setError(undefined);
-    setSaved(false);
-    try {
-      const p = next.plan.trim() || null;
-      const c = next.coordinate.trim() || null;
-      const v = next.verify.trim() || null;
-      const payload = !p && !c && !v ? null : { plan: p, coordinate: c, verify: v };
-      await api.updateRunPolicy(run.id, { reset_attempts: false, lead_models: payload });
-      setPlan(p ?? "");
-      setCoordinate(c ?? "");
-      setVerify(v ?? "");
-      setSaved(true);
-      onDone();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <details className="phase-models muted">
-      <summary>
-        {hasAny ? t("phaseModels.summary", { parts: summaryParts.join(" / ") }) : t("phaseModels.off")}
-      </summary>
-      <p className="small muted phase-models-hint">
-        {t("phaseModels.hint", { lead: lead ? ` (${lead.name} · ${vendorLabel(lead.plugin)}) ` : " " })}
-      </p>
-      <div className="phase-models-grid">
-        <label className="phase-models-row">
-          <span>{t("phaseModels.planLabel")}</span>
-          <select value={plan} disabled={busy} onChange={(e) => { setPlan(e.target.value); setSaved(false); }}>
-            <option value="">{t("phaseModels.unchanged")}</option>
-            {optionsFor(plan).map((m) => (
-              <option key={m} value={m}>{prettyModel(m)}</option>
-            ))}
-          </select>
-        </label>
-        <label className="phase-models-row">
-          <span>{t("phaseModels.coordinateLabel")}</span>
-          <select value={coordinate} disabled={busy} onChange={(e) => { setCoordinate(e.target.value); setSaved(false); }}>
-            <option value="">{t("phaseModels.unchanged")}</option>
-            {optionsFor(coordinate).map((m) => (
-              <option key={m} value={m}>{prettyModel(m)}</option>
-            ))}
-          </select>
-        </label>
-        <label className="phase-models-row">
-          <span>{t("phaseModels.verifyLabel")}</span>
-          <select value={verify} disabled={busy} onChange={(e) => { setVerify(e.target.value); setSaved(false); }}>
-            <option value="">{plan ? t("phaseModels.followPlan", { model: prettyModel(plan) }) : t("phaseModels.unchanged")}</option>
-            {optionsFor(verify).map((m) => (
-              <option key={m} value={m}>{prettyModel(m)}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="phase-models-actions">
-        <button
-          type="button"
-          className="small"
-          disabled={busy || !dirty}
-          onClick={() => void save({ plan, coordinate, verify })}
-        >
-          {busy ? t("phaseModels.saving") : t("phaseModels.save")}
-        </button>
-        {hasAny && (
-          <button
-            type="button"
-            className="ghost small"
-            disabled={busy}
-            onClick={() => void save({ plan: "", coordinate: "", verify: "" })}
-          >
-            {t("phaseModels.clear")}
-          </button>
-        )}
-        {saved && <span className="small muted">{t("phaseModels.saved")}</span>}
-      </div>
-      <ErrorBox error={error} />
-    </details>
-  );
-}
-
-/**
- * The end of a run: while the lead wraps up (every task ended), or once it is done. One line says
- * how it went and carries the buttons the person has to press — land it, close it; the summary,
- * where the result landed and the whole diff open under it.
+ * The end of a run: while the lead wraps up (every task ended), or once it is done. A result
+ * still to merge waits on the person, so it reads as v3's yellow bar above the composer
+ * (可以合并到 main, 查看改动 / 合并); a round that needs nothing more is one quiet line. The
+ * summary, where the result landed and the whole diff open under it with 查看改动 / 查看.
  */
 export function Ending({
   run,
@@ -776,6 +231,7 @@ export function Ending({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [open, setOpen] = useState(false);
   async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setError(undefined);
@@ -803,161 +259,103 @@ export function Ending({
     writeFolded(run.id, true);
     setFolded(true);
     setPeek(false);
+    setOpen(false);
   }
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
     : closing
-      ? "所有任务都已结束，等主导落地和写总结"
+      ? "任务都结束了，等主导合并和写总结"
       : landed
-        ? `已落地到 ${run.base_branch}`
+        ? `已合并到 ${run.base_branch}`
         : run.in_place
           ? "改动已直接写在文件夹里"
           : empty
-            ? "没有改动，不用落地"
-            : `结果在 ${run.branch}，还没进 ${run.base_branch}`;
-  const heading = title ?? (closing ? "收尾中" : "完成");
+            ? "没有改动，不用合并"
+            : `结果在 ${run.branch}`;
+  const heading = landable && !closing ? `可以合并到 ${run.base_branch}` : (title ?? (closing ? "收尾中" : "完成"));
+  const waits = landable || closing;
+  const land = landable && (
+    <>
+      <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交再合并">
+        压缩合并
+      </button>
+      <button type="button" className="v3-btn primary" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
+        合并
+      </button>
+    </>
+  );
   if (collapsed) {
-    // The folded row keeps the way to land it: 待落地 and the land buttons stay on the line.
+    // The folded row keeps the way to land it: the merge buttons stay on the line.
     return (
-      <div className="done-line done-fold">
-        <button type="button" className="ghost small done-fold-open" aria-expanded={false} onClick={() => setPeek(true)} title="展开这一轮的结果">
-          <span className="done-glyph" aria-hidden="true">✓</span> {heading} · 查看
+      <div className={`ca-end folded ${landable ? "v3-ask" : ""}`}>
+        <button type="button" className="ca-end-open" aria-expanded={false} onClick={() => setPeek(true)} title="展开这一轮的结果">
+          <span className="ca-end-glyph" aria-hidden="true">
+            ✓
+          </span>
+          {title ?? "完成"}
         </button>
-        {landable && <span className="done-pending">待落地</span>}
-        {landable && (
-          <>
-            <button className="primary small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
-              合并进 {run.base_branch}
-            </button>
-            <button className="ghost small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交">
-              压缩合并
-            </button>
-          </>
-        )}
+        <span className="spacer" />
+        {land}
         <ErrorBox error={error} />
       </div>
     );
   }
   return (
-    <div className="done-line">
-      <OneLine tone={closing ? "warn" : "ok"} icon={<span className="done-glyph" aria-hidden="true">{closing ? "○" : "✓"}</span>} title={heading} summary={gist}>
-        {run.in_place ? (
-          <div className="small muted">
-            改动已直接写在 <code>{run.repo}</code>
-          </div>
-        ) : empty ? (
-          <div className="small muted">没有改动，不用落地</div>
-        ) : landed ? (
-          <div className="small">
-            已落地到 <code>{run.base_branch}</code>：{landed.mode === "pr" ? <a href={landed.reference} target="_blank" rel="noreferrer">{landed.reference}</a> : <code>{landed.reference}</code>}
-            <span className="muted"> · {landed.by === "person" ? "你" : landed.by} · {ago(landed.at)}</span>
-          </div>
-        ) : (
-          <div className="small muted">
-            结果在 <code>{run.branch}</code>，还没进 <code>{run.base_branch}</code>
-          </div>
-        )}
-        {landable && <RunChanges run={run} />}
-        {run.summary && <Prose text={run.summary} />}
-        <ErrorBox error={error} />
-      </OneLine>
-      <div className="done-actions">
-        {landable && (
-          <>
-            <button className="primary small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
-              合并进 {run.base_branch}
-            </button>
-            <button className="ghost small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交">
-              压缩合并
-            </button>
-          </>
-        )}
+    <div className="ca-end-wrap">
+      <div className={`ca-end ${waits ? "v3-ask" : "quiet"}`} role="status">
+        <div className="q">
+          <b>{heading}</b>
+          <span title={run.summary ?? undefined}>{landable && !closing && title ? `${title}，${gist}` : gist}</span>
+        </div>
+        <button type="button" className="v3-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {landable ? "查看改动" : "查看"}
+        </button>
+        {land}
         {closing && (
-          <button className="ghost small" disabled={busy} onClick={() => act(() => api.finishRun(run.id))}>
-            结束 run
+          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="不等主导，直接结束这一轮">
+            结束
           </button>
         )}
         {canFold && (
-          <button className="ghost small" onClick={fold} title="收成一行；需要落地时这一行仍会提示">
-            收起
+          <button type="button" className="v3-ib sm" onClick={fold} title="收成一行；需要合并时这一行仍会提示" aria-label="收起">
+            <span aria-hidden="true">–</span>
           </button>
         )}
       </div>
-    </div>
-  );
-}
-
-
-/** Notes the run's agents keep for each other (note_write, scope "run"). */
-function RunNotes({ runId }: { runId: string }) {
-  const notes = useHubData(() => api.notes("run", runId), [runId], (e) => e.type === "note.written");
-  const list = notes.data?.notes ?? [];
-  if (!list.length) return null;
-  return (
-    <RailCard id="run-notes" title="笔记" aside={String(list.length)} tip="执行过程中记下的要点，给后续的任务和你看。">
-      {list.map((n) => (
-        <div key={n.key} className="note">
-          <code>{n.key}</code>
-          <Prose text={n.text} />
+      {open && (
+        <div className="ca-end-detail">
+          {run.in_place ? (
+            <p>
+              改动已直接写在 <code>{run.repo}</code>
+            </p>
+          ) : empty ? (
+            <p>没有改动，不用合并</p>
+          ) : landed ? (
+            <p>
+              已合并到 <code>{run.base_branch}</code>：
+              {landed.mode === "pr" ? (
+                <a href={landed.reference} target="_blank" rel="noreferrer">
+                  {landed.reference}
+                </a>
+              ) : (
+                <code>{landed.reference}</code>
+              )}
+              <span className="ca-end-by" title={time(landed.at)}>
+                {landed.by === "person" ? "你" : landed.by}，{ago(landed.at)}
+              </span>
+            </p>
+          ) : (
+            <p>
+              结果在 <code>{run.branch}</code>，还没进 <code>{run.base_branch}</code>
+            </p>
+          )}
+          {landable && <RunChanges run={run} />}
+          {run.summary && <Prose text={run.summary} />}
         </div>
-      ))}
-    </RailCard>
-  );
-}
-
-/** "全托管 · 上限 $5 · 2 小时". */
-/** A run outside git works in the folder itself; git can be set up for the runs after it. */
-function InPlaceNote({ run }: { run: Run }) {
-  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
-  const [error, setError] = useState<string>();
-  // `git init` at a caller-supplied path is admin since #retier (access.rs): a write device's
-  // 403 greys the button and says which level is missing.
-  const init = useOperation("repos.init");
-  const denied = init.refused ? `初始化 git 需要「管理」（admin）级别，这个凭据不够。hub 说：${init.reason}` : undefined;
-  async function start() {
-    setState("busy");
-    setError(undefined);
-    try {
-      await api.initRepo(run.repo);
-      setState("done");
-    } catch (err) {
-      setError(errorText(err));
-      setState("idle");
-    }
-  }
-  return (
-    <span className="row" style={{ gap: 6 }}>
-      <span className="chip warn" title="这个文件夹没有 git：任务一次一个、直接改文件，没有分支、对比和合并，改坏了也无法自动撤销。">
-        无版本控制 · 直接改文件
-      </span>
-      {state === "done" ? (
-        <span>已初始化 git，之后的 Work 会用独立工作树</span>
-      ) : (
-        <button
-          className="ghost small"
-          disabled={state === "busy" || !!denied}
-          onClick={start}
-          title={denied ?? `在 ${run.repo} 里 git init，并把现有文件提交为第一个版本`}
-        >
-          初始化 git
-        </button>
       )}
-      {denied && <span className="chip warn" title={denied}>要 admin 级别</span>}
-      {error && <span className="chip danger" title={error}>初始化失败</span>}
-    </span>
-  );
-}
-
-function PolicyChip({ run }: { run: Run }) {
-  const policy = run.config.policy;
-  const preset = PRESETS.find((p) => p.key === presetOf(policy));
-  const budget = budgetText(policy.budget);
-  return (
-    <span className="chip" title={preset?.hint}>
-      {preset?.label ?? "自定义托管"}
-      {budget && ` · 上限 ${budget}`}
-    </span>
+      <ErrorBox error={error} />
+    </div>
   );
 }
 
@@ -1015,37 +413,6 @@ function Who({ agent, label }: { agent: Agent; label?: string }) {
   );
 }
 
-/** Who works on a task: the live worker, else the teammate it was assigned (clones are
- * removed once a task is merged), else the run's default worker. */
-function TaskOwner({ task, agents, fallback }: { task: Task; agents?: Agent[]; fallback: string }) {
-  const find = (id: string | null) => (id ? agents?.find((a) => a.id === id) : undefined);
-  const who = find(task.assignee) ?? find(task.worker_template) ?? find(fallback);
-  if (!who) return <span>—</span>;
-  return (
-    <>
-      <Avatar agent={who} size={16} />
-      <span>{sessionLabel(who)}</span>
-      <span className="muted">{relationText(who) || agentTitle(who)}</span>
-    </>
-  );
-}
-
-/** The run's team as overlapping avatars. */
-function TeamStack({ ids, agents }: { ids: string[]; agents?: Agent[] }) {
-  const team = ids.map((id) => agents?.find((a) => a.id === id)).filter((a): a is Agent => !!a);
-  if (!team.length) return null;
-  return (
-    <span className="row" style={{ gap: 6 }} title={team.map((a) => agentLine(a)).join("\n")}>
-      <span className="stack">
-        {team.slice(0, 6).map((a) => (
-          <Avatar key={a.id} agent={a} size={20} />
-        ))}
-      </span>
-      团队 {team.length} 人
-    </span>
-  );
-}
-
 /** The plan as a list of tasks, specs folded away. */
 function PlanList({ run }: { run: Run }) {
   return (
@@ -1076,7 +443,11 @@ export function usePlanApproval(run: Run, busy: boolean) {
     (e) => e.type.startsWith("agent.") || e.type === "run.status_changed" || e.type === "task.handed_off",
   );
   const policy = run.config.policy;
-  const [preset, setPreset] = useState<Preset>(presetOf(policy) ?? "manual");
+  // 计划 and 合并, each 手动 / 自动; a question waits for the person unless the plan starts by
+  // itself (as 半托管 / 全托管 did).
+  const [planMode, setPlanMode] = useState<PlanApproval>(policy.plan_approval);
+  const [landMode, setLandMode] = useState<LandPolicy>(policy.land);
+  const settledPolicy = (): RunPolicy => ({ ...policy, plan_approval: planMode, land: landMode, human_ask: planMode === "auto" ? "timeout" : "allow" });
   // Per task: "" is the run's default worker, `agent:<id>` a teammate, `model:<plugin>/<model>`
   // a new worker on the model's own plugin and a login of it.
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -1125,7 +496,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
   const permPluginOf = (task: PlannedTask): string | undefined =>
     assigneeOf(task)?.plugin ?? parseModelPick(pickOf(task))?.plugin ?? fallback?.plugin;
   // A guard run with a worker set to bypass: it acts without asking (approval.rs `unguarded`).
-  const guardRun = presetPolicy(preset, policy).approvals === "guard";
+  const guardRun = policy.approvals === "guard";
 
   /** The worker a pick stands for: a teammate, or a new agent on the model's own plugin.
    * A new agent is made with the permission chosen for the row; `created` keeps it so a later
@@ -1182,7 +553,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
         if (agent && permissionOf(agent) !== permOf(task)) await applyPermission(agent, permOf(task));
       }
       const settled: RunPolicy = {
-        ...presetPolicy(preset, policy),
+        ...settledPolicy(),
         budget: {
           max_usd: capOf(maxUsd),
           max_minutes: capOf(maxMinutes),
@@ -1355,47 +726,59 @@ export function usePlanApproval(run: Run, busy: boolean) {
   };
   const capsText = budgetText({ max_usd: capOf(maxUsd), max_minutes: capOf(maxMinutes), max_tokens: maxTokens.trim() ? Number(maxTokens) * 1000 : null });
 
+  const manual: { key: string; label: string }[] = [
+    { key: "manual", label: "手动" },
+    { key: "auto", label: "自动" },
+  ];
+  // 本轮设置 on the plan card: one line each, the explanations in the titles (docs/design/v3).
   const settings = (
-      <div className="plan-settings">
-        <div className="row">
-          <span className="muted small">托管</span>
-          <div className="segmented">
-            {PRESETS.map((p) => (
-              <button key={p.key} className={preset === p.key ? "active" : ""} title={p.hint} disabled={busy} onClick={() => { setPreset(p.key); setRefused({}); }}>
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="small muted">
-          {PRESETS.find((p) => p.key === preset)?.hint}
-          {preset === "full" && "。只对这一次生效"}
-          {preset === "full" && !capsText && "，没有设上限"}
-        </div>
-        <details>
-          <summary className="small muted">更多{capsText ? ` · ${capsText}` : ""}</summary>
-          <div className="caps">
-            <label>
-              <span className="small muted">预算 $</span>
-              <input type="number" min={0} step="0.5" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} placeholder="不限" />
-            </label>
-            <label>
-              <span className="small muted">时间（分钟）</span>
-              <input type="number" min={1} value={maxMinutes} onChange={(e) => setMaxMinutes(e.target.value)} placeholder="不限" />
-            </label>
-            <label>
-              <span className="small muted">Token（千）</span>
-              <input type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder="不限" />
-            </label>
-            {!run.in_place && (
-              <label>
-                <span className="small muted">并行数</span>
-                <input type="number" min={1} value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} />
-              </label>
-            )}
-          </div>
-        </details>
+    <div className="plan-settings ca-plan-set">
+      <div className="ca-work-row">
+        <span className="ca-work-row-l">
+          <span className="v3-tip" title="手动：计划等你批准后才开始；以后重拆的计划也一样。自动：直接开工，问题 30 分钟没回就按默认。">
+            计划
+          </span>
+        </span>
+        <Seg<string> label="计划" value={planMode === "auto" ? "auto" : "manual"} options={manual} disabled={busy} onChange={(v) => { setPlanMode(v === "auto" ? "auto" : "required"); setRefused({}); }} />
       </div>
+      <div className="ca-work-row">
+        <span className="ca-work-row-l">
+          <span className="v3-tip" title={`手动：完成后由你合并到 ${run.base_branch}。自动：主导自己合并。`}>合并</span>
+        </span>
+        <Seg<string>
+          label="合并"
+          value={landMode}
+          options={landMode === "pr" ? [...manual, { key: "pr", label: "PR" }] : manual}
+          disabled={busy}
+          onChange={(v) => { setLandMode(v as LandPolicy); setRefused({}); }}
+        />
+      </div>
+      {!run.in_place && (
+        <div className="ca-work-row">
+          <label className="ca-work-row-l" htmlFor={`par-${run.id}`}>
+            <span className="v3-tip" title="同时进行的任务数">并发</span>
+          </label>
+          <input id={`par-${run.id}`} type="number" min={1} value={maxParallel} disabled={busy} onChange={(e) => setMaxParallel(e.target.value)} />
+        </div>
+      )}
+      <div className="ca-work-row">
+        <label className="ca-work-row-l" htmlFor={`usd-${run.id}`}>
+          <span className="v3-tip" title={`花到这个数就暂停，等你决定；空着是不限。${capsText ? `现在：${capsText}` : ""}`}>预算</span>
+        </label>
+        <input id={`usd-${run.id}`} type="number" min={0} step="0.5" value={maxUsd} disabled={busy} onChange={(e) => setMaxUsd(e.target.value)} placeholder="不限" aria-label="预算（美元）" />
+      </div>
+      <details className="ca-plan-more">
+        <summary>上限</summary>
+        <div className="ca-work-row">
+          <label className="ca-work-row-l" htmlFor={`min-${run.id}`}>时长</label>
+          <input id={`min-${run.id}`} type="number" min={1} value={maxMinutes} disabled={busy} onChange={(e) => setMaxMinutes(e.target.value)} placeholder="不限" title="分钟" />
+        </div>
+        <div className="ca-work-row">
+          <label className="ca-work-row-l" htmlFor={`tok-${run.id}`}>Token</label>
+          <input id={`tok-${run.id}`} type="number" min={1} value={maxTokens} disabled={busy} onChange={(e) => setMaxTokens(e.target.value)} placeholder="不限" title="千" />
+        </div>
+      </details>
+    </div>
   );
 
   return { pick, settings, approve, ready: !!agents.data };

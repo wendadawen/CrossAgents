@@ -149,6 +149,12 @@ const zhCN = {
   "continuation.forbidden": "需要写入权限才能修改策略。",
   "continuation.saveFailed": "没能保存：{error}",
   "continuation.resetFailed": "没能重新加额度：{error}",
+  "continuation.row.stall": "停滞提醒",
+  "continuation.row.times": "次数",
+  "continuation.row.interval": "间隔",
+  "continuation.row.report": "上报",
+  "continuation.row.woken": "已唤醒",
+  "continuation.row.clear": "清零",
 
   "home.title": "今天想做点什么？",
   "home.placeholder": "描述要做的事，比如：把登录页改成 OAuth，旧的密码登录保留",

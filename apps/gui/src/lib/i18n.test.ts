@@ -12,7 +12,7 @@ test("beside hint preserves Windows wording", () => {
 });
 
 /** Files that take their strings from the dictionary. */
-const MIGRATED = ["../Sidebar.tsx", "../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
+const MIGRATED = ["../Sidebar.tsx", "../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "../views/RunSide.tsx", "./continuation.ts"];
 
 /** Every literal key passed to `t(...)` in `file`. */
 function keysIn(file: string): string[] {
@@ -47,9 +47,9 @@ const CJK = /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/;
 const CONTINUATION_SOURCE: [file: string, from: string, to: string][] = [
   ["../views/Home.tsx", 't("home.continuation")', 't("home.parallel")'],
   ["../strips.tsx", 'run.continuation?.phase === "exhausted"', 'className="rs-link"'],
-  ["../views/Run.tsx", "const CONTINUATION_LABELS", "export function RunView"],
-  ["../views/Run.tsx", "<ContinuationMeta", "onDone={onPolicyChange} />"],
-  ["../views/Run.tsx", "function ContinuationMeta", "function Ending"],
+  ["../views/RunSide.tsx", "const CONTINUATION_LABELS", "const continuationLabel"],
+  ["../views/RunSide.tsx", "<StallRows", "/>"],
+  ["../views/RunSide.tsx", "function StallRows", "function SettingsPanel"],
 ];
 
 test("every key the migrated files use is in the dictionary", () => {
