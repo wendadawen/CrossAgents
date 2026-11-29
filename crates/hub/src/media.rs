@@ -244,8 +244,9 @@ pub fn spec_of_path(path: &Path) -> Option<MediaSpec> {
 /// attachments directory.
 pub fn locate(root: &Path, attachments_dir: Option<&Path>, input: &str) -> Result<PathBuf, FileError> {
     let normalized = normalize_input_path(input);
-    let temp = std::env::temp_dir();
-    let mut roots: Vec<&Path> = vec![root, &temp];
+    let temps = crate::paths::temp_roots();
+    let mut roots: Vec<&Path> = vec![root];
+    roots.extend(temps.iter().map(PathBuf::as_path));
     if let Some(att) = attachments_dir
         && att.exists()
     {
@@ -449,5 +450,27 @@ mod tests {
 
         let normalized = normalize_input_path("file:///C:/Users/me/tts%20out.mp3");
         assert_eq!(normalized, "C:/Users/me/tts out.mp3");
+    }
+
+    /// Agents write files to `/tmp` (really `/private/tmp` on macOS, not `temp_dir()` there):
+    /// a file under it is found, and `/etc` is still refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_under_tmp_is_found_and_outside_paths_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let name = format!("crossagents-media-tmp-test-{}.txt", std::process::id());
+        let in_tmp = std::path::Path::new("/tmp").join(&name);
+        std::fs::write(&in_tmp, b"hello").unwrap();
+        let expected = dunce::canonicalize(&in_tmp).unwrap();
+        let found = locate(&ws, None, &in_tmp.display().to_string());
+        std::fs::remove_file(&in_tmp).ok();
+        assert_eq!(found.unwrap(), expected);
+
+        for input in ["/etc/hosts", "/tmp/../etc/hosts"] {
+            let err = locate(&ws, None, input).unwrap_err();
+            assert!(matches!(err, FileError::Outside(_)), "{input}: {err}");
+        }
     }
 }

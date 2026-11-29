@@ -207,6 +207,27 @@ pub fn confine_any(roots: &[&Path], input: &str) -> Result<Confined, FileError> 
     Err(first.unwrap_or_else(|| FileError::Outside(input.to_owned())))
 }
 
+/// The system temp directories an agent may leave a file in, canonical and without repeats:
+/// `std::env::temp_dir()`, and on unix also `/tmp` (on macOS `temp_dir()` is under
+/// `/var/folders/…`, while agents write to `/tmp`, really `/private/tmp`). A directory that
+/// does not exist is left out. Every entry that accepts a file "in the system temp directory"
+/// takes its roots from here, so the set is the same everywhere.
+pub fn temp_roots() -> Vec<PathBuf> {
+    let mut candidates = vec![std::env::temp_dir()];
+    #[cfg(unix)]
+    candidates.push(PathBuf::from("/tmp"));
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for candidate in candidates {
+        let Ok(canonical) = dunce::canonicalize(&candidate) else {
+            continue;
+        };
+        if !roots.contains(&canonical) {
+            roots.push(canonical);
+        }
+    }
+    roots
+}
+
 /// The part of [`confine`] made before the file system is asked, for an entry that resolves
 /// the path itself afterwards (canonically, as `resolve_in_root` does): refuses a NUL byte,
 /// a `..` above `root`, and an absolute path on another drive or share than `root`'s, so a
