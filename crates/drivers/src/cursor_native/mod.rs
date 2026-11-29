@@ -30,7 +30,7 @@ use tokio::sync::mpsc;
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{
-    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, system_proxy_env,
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, system_proxy_env_for,
     without_internal_env,
 };
 use wire::{ChatArgs, Line, Turn};
@@ -127,7 +127,7 @@ impl Driver for CursorNativeDriver {
         let egress = EgressPolicy::from_env(&spec.env)
             .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
         let extra = check_proxy(&spec.env, Some("api2.cursor.sh"), egress).await?;
-        let mut process_env = system_proxy_env();
+        let mut process_env = system_proxy_env_for(&spec.env);
         process_env.extend(without_internal_env(&spec.env));
         process_env.extend(extra);
         crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
@@ -352,7 +352,7 @@ impl CursorSession {
         let egress = EgressPolicy::from_env(&self.env)
             .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
         let extra = check_proxy(&self.env, Some("api2.cursor.sh"), egress).await?;
-        let mut env = system_proxy_env();
+        let mut env = system_proxy_env_for(&self.env);
         env.extend(self.env.iter().cloned());
         env.extend(extra);
         self.emit(SessionEventKind::TurnStarted { turn_id: None });

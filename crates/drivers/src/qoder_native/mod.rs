@@ -28,7 +28,7 @@ use crate::claude_native::ClaudeNativeDriver;
 use crate::claude_native::dialect::StreamJsonHooks;
 use crate::claude_native::wire::{self, Flavor};
 use crate::locate::Cli;
-use crate::process::{check_proxy, hide_console, system_proxy_env, without_internal_env};
+use crate::process::{check_proxy, hide_console, system_proxy_env_for, without_internal_env};
 
 /// How long `qodercli status -o json` and `qodercli --list-models` may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(12);
@@ -323,7 +323,7 @@ fn base36(mut n: u64) -> String {
 /// cannot run or prints non-JSON output.
 pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option<Value> {
     let (program, extra) = command.split_first()?;
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
         .await
@@ -361,7 +361,7 @@ pub async fn list_models(
     let (program, extra) = command
         .split_first()
         .ok_or_else(|| CoreError::Agent("empty qodercli launch command".into()))?;
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let remove = prepare_env(&mut process_env);
@@ -473,7 +473,7 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
     let egress = EgressPolicy::from_env(env)
         .unwrap_or_else(|| EgressPolicy::default_for_provider(Flavor::Qoder.program()));
     let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
     crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;

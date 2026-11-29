@@ -222,6 +222,26 @@ impl Accounts {
         self.network.effective_proxy_choice(account.proxy.as_deref())
     }
 
+    /// Fails for an account set to `proxy_only` when it has no usable proxy: an explicit
+    /// `proxy` (an agent's override, else the account's own) must be a proxy URL, and with
+    /// none named the system or environment proxy must exist. Every path that would reach
+    /// the vendor calls this first, so none of them falls back to this machine's address.
+    fn ensure_usable_proxy(&self, account: &Account, proxy: Option<&str>) -> Result<(), CoreError> {
+        let resolved = proxy
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.effective_proxy_for(account));
+        let usable = proxy_usable(
+            resolved.as_deref(),
+            crossagents_drivers::process::effective_proxy_url(&[]).is_some(),
+        );
+        match proxy_only_refusal(account, usable) {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
     pub fn cached_status(&self, id: &str) -> Option<AccountStatus> {
         self.statuses
             .lock()
@@ -636,6 +656,9 @@ impl Accounts {
             return Ok(cached.unwrap_or_else(|| paused_status(reason)));
         }
         let account = self.store().get_account(id).await?;
+        if let Err(err) = self.ensure_usable_proxy(&account, None) {
+            return Ok(paused_status(err.to_string()));
+        }
         let provider = self.provider(&account.provider)?.clone();
         let cached = self.statuses.lock().unwrap().get(id).cloned();
         let mut status = match cached {
@@ -715,6 +738,7 @@ impl Accounts {
                 status
             }
             None => {
+                self.ensure_usable_proxy(&account, None)?;
                 let effective = self.with_effective_proxy(&account);
                 let fresh = provider.status(&effective).await;
                 let (status, _, signal) = record_status(&self.statuses, id, fresh);
@@ -937,6 +961,9 @@ impl Accounts {
 
     /// Reads `account`'s status in the background, unless a read is already running.
     fn refresh_status(&self, account: Account, provider: Arc<dyn AccountProvider>) {
+        if self.ensure_usable_proxy(&account, None).is_err() {
+            return;
+        }
         if !self.refreshing.lock().unwrap().insert(account.id.clone()) {
             return;
         }
@@ -984,6 +1011,7 @@ impl Accounts {
 
     pub async fn models(&self, id: &str) -> Result<Vec<crossagents_core::ModelInfo>, CoreError> {
         let account = self.store().get_account(id).await?;
+        self.ensure_usable_proxy(&account, None)?;
         let effective = self.with_effective_proxy(&account);
         let models = self.provider(&account.provider)?.models(&effective).await;
         for model in &models {
@@ -1173,6 +1201,15 @@ impl Accounts {
             apply_proxy_pairs(&mut env, proxy);
         }
         let explicit_proxy = agent_proxy.map(str::to_owned).or(resolved_proxy);
+        if let Some(account) = account_obj.as_ref() {
+            let usable = proxy_usable(
+                explicit_proxy.as_deref(),
+                crossagents_drivers::process::effective_proxy_url(&[]).is_some(),
+            );
+            if let Some(err) = proxy_only_refusal(account, usable) {
+                return Err(err);
+            }
+        }
         let policy = if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref()) {
             match account_obj.as_ref().and_then(|a| a.egress) {
                 Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
@@ -1217,6 +1254,7 @@ impl Accounts {
         by: AccountUsageGroup,
     ) -> Result<AccountUsageResponse, CoreError> {
         let account = self.store().get_account(id).await?;
+        self.ensure_usable_proxy(&account, None)?;
         let sessions = self.provider(&account.provider)?.sessions(&account).await?;
         let owners = if matches!(
             by,
@@ -1336,6 +1374,7 @@ impl Accounts {
                 manual: Some(steps),
             });
         }
+        self.ensure_usable_proxy(&raw_account, None)?;
         let label = if account.label.trim().is_empty() {
             account.id.as_str()
         } else {
@@ -1841,6 +1880,30 @@ pub fn account_of(agent: &Agent) -> Option<String> {
         .get("account")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
+}
+
+/// Whether the traffic has a proxy to go through: an explicit proxy URL, or, when no explicit
+/// choice is named (`proxy` is `None`), the system or environment proxy. `"direct"` and an
+/// invalid value are not usable.
+fn proxy_usable(proxy: Option<&str>, system_proxy: bool) -> bool {
+    crossagents_drivers::process::is_explicit_proxy_url(proxy) || (proxy.is_none() && system_proxy)
+}
+
+/// The refusal for an account that is set to `proxy_only` (its own `egress`, not the default)
+/// and has no usable proxy. `None` for every other account, whatever its proxy: `None`
+/// egress and `allow_direct` keep their old behaviour.
+fn proxy_only_refusal(account: &Account, usable: bool) -> Option<CoreError> {
+    if usable || account.egress != Some(EgressPolicy::ProxyOnly) {
+        return None;
+    }
+    let name = if account.label.trim().is_empty() {
+        account.id.as_str()
+    } else {
+        account.label.as_str()
+    };
+    Some(CoreError::Conflict(format!(
+        "账号 {name} 设为只走代理，但没有可用的代理；请在服务页给它配代理，或把出口策略改成允许直连"
+    )))
 }
 
 fn apply_proxy_pairs(env: &mut Vec<(String, String)>, proxy: &str) {
@@ -3961,6 +4024,63 @@ mod egress_tests {
             home: PathBuf::from("/accounts").join(id),
             created_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn a_proxy_only_account_with_no_usable_proxy_is_refused_in_chinese_without_an_address() {
+        let mut pinned = account("claude", "claude-work", Some(EgressPolicy::ProxyOnly));
+        pinned.label = "工作账号".into();
+        let err = proxy_only_refusal(&pinned, false).expect("refused");
+        let CoreError::Conflict(message) = err else {
+            panic!("expected a conflict");
+        };
+        assert!(message.contains("工作账号"), "{message}");
+        assert!(message.contains("只走代理"), "{message}");
+        assert!(message.contains("允许直连"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+    }
+
+    #[test]
+    fn a_proxy_only_account_with_a_usable_proxy_is_not_refused() {
+        let pinned = account("claude", "claude-work", Some(EgressPolicy::ProxyOnly));
+        assert!(proxy_only_refusal(&pinned, true).is_none());
+    }
+
+    #[test]
+    fn an_account_without_its_own_proxy_only_setting_keeps_the_direct_fallback() {
+        // Unset (None, i.e. the provider default) and allow_direct: no refusal, as before.
+        for egress in [None, Some(EgressPolicy::AllowDirect)] {
+            let plain = account("claude", "claude-plain", egress);
+            assert!(proxy_only_refusal(&plain, false).is_none(), "{egress:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_explicit_proxy_url_or_the_system_proxy_is_usable() {
+        assert!(proxy_usable(Some("http://127.0.0.1:1"), false));
+        assert!(proxy_usable(Some("socks5://127.0.0.1:1"), false));
+        assert!(!proxy_usable(Some("direct"), true), "direct is not a proxy");
+        assert!(!proxy_usable(Some("not a proxy"), true), "invalid is not a proxy");
+        assert!(proxy_usable(None, true), "no explicit choice follows the system proxy");
+        assert!(!proxy_usable(None, false), "nothing to follow");
+    }
+
+    #[tokio::test]
+    async fn a_proxy_only_account_is_refused_before_any_probe_without_a_proxy() {
+        let accounts = accounts(None, &[], &[]).await;
+        let mut pinned = account("claude", "claude-work", Some(EgressPolicy::ProxyOnly));
+        pinned.proxy = None;
+        // The account's own proxy is `direct`: explicitly no proxy, so refused.
+        let mut direct = pinned.clone();
+        direct.proxy = Some("direct".into());
+        let err = accounts
+            .ensure_usable_proxy(&direct, None)
+            .expect_err("direct is refused for proxy_only");
+        assert!(err.to_string().contains("claude-work"), "{err}");
+        // An agent's own proxy override names a usable proxy, so the account passes.
+        assert!(accounts
+            .ensure_usable_proxy(&direct, Some("http://127.0.0.1:1"))
+            .is_ok());
     }
 
     async fn accounts(
