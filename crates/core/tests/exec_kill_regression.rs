@@ -19,7 +19,8 @@
 //! §5 says that is the limit of the guarantee; the `#[cfg(unix)]` test pins that behaviour
 //! too, so a future change cannot quietly claim more.
 //!
-//! The Unix half has not been run (this machine is Windows), as §5 records.
+//! On Unix nothing like a job ends the killed executor's process group, so item 1 relies on
+//! the newcomer ending that group in the predecessor check (`exec::holders`); run on macOS.
 
 #![allow(unsafe_code)]
 
