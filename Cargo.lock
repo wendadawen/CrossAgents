@@ -1083,7 +1083,6 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "crossagents-core",
- "crossagents-drivers",
  "crossagents-store-sqlite",
  "dunce",
  "jsonschema",
