@@ -16,10 +16,15 @@ type TurnLike = {
 export const typedByPerson = (from: Sender) => !from || from.kind === "human";
 
 /**
- * Sent on the person's behalf: their own words, or their answer to a question. Both stay in the
- * conversation from the moment they are sent; neither waits in 接下来.
+ * Sent by the person: their own words, or their answer to a question (`kind: "answer"`, which
+ * the hub treats like `human` too). Every place that asks 「人发的吗」 uses this, so an answer
+ * never reads as an agent's or the orchestrator's message. A missing sender is a message
+ * recorded before senders were, which was the person's.
  */
-export const sentByPerson = (from: Sender) => typedByPerson(from) || from?.kind === "answer";
+export const isPerson = (from: Sender) => !from || from.kind === "human" || from.kind === "answer";
+
+/** Sent on the person's behalf: stays in the conversation from the moment it is sent, never in 接下来. */
+export const sentByPerson = isPerson;
 
 const started = (turn: TurnLike) => !!turn.started_at || !!turn.completed_at;
 

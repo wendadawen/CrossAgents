@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, questionsFrom, sentByPerson, tokenCount, typedByPerson, withoutWithdrawn } from "./conversation.ts";
+import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, withoutWithdrawn } from "./conversation.ts";
 
 const turn = (id: string, from: { kind: string } | null, started = false) => ({
   message_id: id,
@@ -97,4 +97,14 @@ test("the header's state is one word, and nothing while idle", () => {
   assert.deepEqual(agentStateWord("error"), { word: "出错", tone: "back" });
   assert.equal(agentStateWord("idle"), undefined);
   assert.equal(agentStateWord("stopped"), undefined);
+});
+
+test("isPerson: the person's words and their answers, and old messages without a sender", () => {
+  assert.equal(isPerson({ kind: "human" }), true);
+  assert.equal(isPerson(answer), true);
+  assert.equal(isPerson(null), true);
+  assert.equal(isPerson(undefined), true);
+  assert.equal(isPerson({ kind: "agent" }), false);
+  assert.equal(isPerson({ kind: "orchestrator" }), false);
+  assert.equal(isPerson({ kind: "notice" }), false);
 });

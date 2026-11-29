@@ -149,3 +149,12 @@ test("type filters combine, and asking for none leaves nothing", () => {
   assert.equal(filterFeed(feed, { types: new Set(), scope: { kind: "all" }, agents }).length, 0);
   assert.equal(senderName({ kind: "orchestrator", run_id: "r1" }, nameOf), "调度");
 });
+
+test("an answer to a question reads as the person's: the question and the answer, not the agent's text", () => {
+  const answer = { kind: "answer" as const, question_id: "q1", question: "要不要默认只看错误？", answer: "要" };
+  const feed = entries([
+    event(1, "agent.input", { id: "worker", message_id: "m9", text: "The person answered your question: ...", queued: false, from: answer }),
+  ]);
+  assert.deepEqual(feed.map((e) => feedSummary(e, nameOf)), ["你 → Rex：回答「要不要默认只看错误？」：要"]);
+  assert.equal(senderName(answer, nameOf), "你");
+});
