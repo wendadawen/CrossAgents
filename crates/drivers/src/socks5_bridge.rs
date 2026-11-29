@@ -91,6 +91,14 @@ pub async fn resolve_cli_proxy(raw: &str) -> Result<String, CoreError> {
             redact_proxy_url(trimmed)
         ))
     })?;
+    // The gateway speaks SOCKS5 only. A SOCKS4 URL handed to the CLI as-is is up to the CLI
+    // to honour or ignore, and an ignored proxy is a direct connection: refuse it here.
+    if matches!(parsed.scheme.as_str(), "socks4" | "socks4a") {
+        return Err(CoreError::Agent(format!(
+            "SOCKS4 proxy {} is not supported; use socks5:// or http:// (refusing to hand it to the CLI, which may fall back to a direct connection)",
+            parsed.redacted_url()
+        )));
+    }
     let upstream = if matches!(parsed.scheme.as_str(), "socks5" | "socks5h" | "socks") {
         Upstream::Socks5 {
             host: parsed.host.clone(),
@@ -679,6 +687,33 @@ fn parse_host_port(raw: &str, default_port: u16) -> Option<(String, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn socks4_upstream_fails_closed_instead_of_reaching_the_cli_unbridged() {
+        // Accepted by `normalize_proxy_url`, but the gateway cannot speak it: the session must
+        // fail rather than pass the URL to a CLI that may go direct when it does not know it.
+        for raw in ["socks4://127.0.0.1:1080", "socks4a://127.0.0.1:1080"] {
+            let err = resolve_cli_proxy(raw).await.expect_err(raw);
+            assert!(err.to_string().contains("SOCKS4"), "{err}");
+        }
+        let mut env = vec![
+            ("HTTPS_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
+            ("HTTP_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
+        ];
+        let err = rewrite_proxy_env(&mut env).await.expect_err("socks4 env must not pass");
+        assert!(!err.to_string().contains("pw-secret"), "{err}");
+        // The supported schemes keep their behaviour: http passes through, socks5 is bridged.
+        assert_eq!(
+            resolve_cli_proxy("http://127.0.0.1:7890").await.unwrap(),
+            "http://127.0.0.1:7890"
+        );
+        assert!(
+            resolve_cli_proxy("socks5://127.0.0.1:1080")
+                .await
+                .unwrap()
+                .starts_with("http://ca:")
+        );
+    }
 
     #[tokio::test]
     async fn connect_relays_through_authenticated_socks5_and_rejects_bad_auth() {
