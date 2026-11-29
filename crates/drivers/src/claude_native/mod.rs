@@ -7,6 +7,7 @@
 //! uuid, so turns can be named for forks without asking Claude Code. Protocol notes:
 //! docs/research/claude-stream-json.md.
 
+pub mod dialect;
 pub mod wire;
 
 use std::collections::HashMap;
@@ -27,6 +28,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 
+use self::dialect::{ClaudeHooks, INIT_TIMEOUT, StreamJsonHooks};
 use self::wire::{Flavor, Launch, Start, Translator};
 use crate::launch::{self, BoxRead, BoxWrite, ExitWatch, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
@@ -37,10 +39,6 @@ use crate::process::{
 /// `entrypoint` of the sessions CrossAgents starts, in Claude Code's transcripts.
 pub const ENTRYPOINT: &str = "crossagents";
 
-const INIT_TIMEOUT: Duration = Duration::from_secs(60);
-/// `qodercli >= 1.1.101` silently ignores `control_request` (`initialize`) in headless
-/// `-p --input-format stream-json`, so probe briefly before falling back to no-control mode.
-const QODER_INIT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// For interrupting and reading the quota after a turn.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -55,6 +53,7 @@ pub struct ClaudeNativeDriver {
     name: String,
     models: Vec<String>,
     flavor: Flavor,
+    hooks: Arc<dyn StreamJsonHooks>,
     /// The CLI the description names, found again whenever a session starts
     /// (docs/DESIGN.md §9.3).
     cli: Cli,
@@ -64,20 +63,22 @@ impl ClaudeNativeDriver {
     /// `cli` is the description's CLI: `native_command` when it gives one, else whatever the
     /// description finds. The stream-json arguments are added to it.
     pub fn new(name: impl Into<String>, cli: Cli, models: Vec<String>) -> Self {
-        Self::with_flavor(name, cli, models, Flavor::Claude)
+        Self::with_dialect(name, cli, models, Flavor::Claude, Arc::new(ClaudeHooks))
     }
 
-    /// The same protocol, launched with the flags `flavor` accepts.
-    pub fn with_flavor(
+    /// The same protocol, launched with the flags `flavor` and `hooks` define.
+    pub fn with_dialect(
         name: impl Into<String>,
         cli: Cli,
         models: Vec<String>,
         flavor: Flavor,
+        hooks: Arc<dyn StreamJsonHooks>,
     ) -> Self {
         Self {
             name: name.into(),
             models,
             flavor,
+            hooks,
             cli,
         }
     }
@@ -103,7 +104,15 @@ impl ClaudeNativeDriver {
 
     async fn start(&self, spec: SessionSpec, start: Start) -> Result<ClaudeSession, CoreError> {
         let command = self.command_for(&spec);
-        ClaudeSession::spawn(command, launch_for(&spec), start, spec, self.flavor).await
+        ClaudeSession::spawn(
+            command,
+            launch_for(&spec),
+            start,
+            spec,
+            self.flavor,
+            self.hooks.clone(),
+        )
+        .await
     }
 }
 
@@ -150,7 +159,7 @@ impl Driver for ClaudeNativeDriver {
             // boundary: measured with claude 2.1.317, a steer written during a 12 s tool
             // was read right after the tool result and changed the turn's answer. CodeBuddy
             // only reads between turns, so its flavor stays off.
-            steer: self.flavor == Flavor::Claude,
+            steer: self.flavor.caps().steer,
             mcp: true,
             multi_session: false,
             resume: true,
@@ -229,6 +238,7 @@ impl Driver for ClaudeNativeDriver {
             command,
             spec,
             self.flavor,
+            self.hooks.clone(),
             turn_running,
         ))))
     }
@@ -873,6 +883,7 @@ pub struct ClaudeSession {
     process: Arc<ProcessHandle>,
     command: Vec<String>,
     flavor: Flavor,
+    hooks: Arc<dyn StreamJsonHooks>,
     last_limits: Mutex<Option<Instant>>,
     /// The turn a previous hub started, taken over with the process.
     adopted: Mutex<Option<oneshot::Receiver<StopReason>>>,
@@ -892,7 +903,7 @@ impl ClaudeSession {
     /// it). Supported by Claude Code and Qoder CLI; CodeBuddy does not know the request.
     /// Best effort.
     async fn refresh_context(&self) {
-        if !matches!(self.flavor, Flavor::Claude | Flavor::Qoder)
+        if !self.flavor.caps().supports_context_usage
             || self.shared.control_unsupported.load(Ordering::SeqCst)
         {
             return;
@@ -928,6 +939,7 @@ impl ClaudeSession {
         command: Vec<String>,
         spec: SessionSpec,
         flavor: Flavor,
+        hooks: Arc<dyn StreamJsonHooks>,
         turn_running: bool,
     ) -> Self {
         let Launched {
@@ -949,6 +961,7 @@ impl ClaudeSession {
             process,
             command,
             flavor,
+            hooks,
             last_limits: Mutex::new(None),
             adopted: Mutex::new(adopted),
         }
@@ -959,41 +972,34 @@ impl ClaudeSession {
         start: Start,
         spec: SessionSpec,
         flavor: Flavor,
+        hooks: Arc<dyn StreamJsonHooks>,
     ) -> Result<Self, CoreError> {
         let (program, extra) = command.split_first().ok_or_else(|| {
             CoreError::Agent(format!("empty {} launch command", flavor.program()))
         })?;
         let program = PathBuf::from(program);
+        let caps = flavor.caps();
         if let Start::Resume(from) | Start::Fork { from, .. } = &start {
-            match flavor {
-                Flavor::Codebuddy => {
-                    crate::codebuddy_native::adopt_transcript(from, &spec.agent.cwd, &spec.env);
-                }
-                Flavor::Qoder => {
-                    crate::qoder_native::adopt_transcript(from, &spec.agent.cwd, &spec.env);
-                }
-                Flavor::Claude => {}
-            }
+            hooks.adopt_transcript(from, &spec.agent.cwd, &spec.env);
         }
         let session_id = match &start {
             Start::New(id) | Start::Resume(id) | Start::Fork { id, .. } => id.clone(),
         };
         let mut args = extra.to_vec();
         args.extend(wire::args(&launch, &start, flavor));
-        let mut env = match flavor {
-            Flavor::Qoder => vec![
-                // Without this, Qoder CLI zeroes out every token count in stream-json.
-                ("QODER_EXPOSE_TOKEN_USAGE".to_owned(), "1".to_owned()),
-            ],
-            Flavor::Claude | Flavor::Codebuddy => vec![
-                (
-                    "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(),
-                    "1".to_owned(),
-                ),
-                // Names the sessions' origin in Claude Code's transcripts (usage by origin).
-                ("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()),
-            ],
-        };
+        let mut env = Vec::new();
+        if caps.expose_qoder_token_usage {
+            // Without this, Qoder CLI zeroes out every token count in stream-json.
+            env.push(("QODER_EXPOSE_TOKEN_USAGE".to_owned(), "1".to_owned()));
+        }
+        if caps.use_claude_checkpoint_env {
+            env.push((
+                "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".to_owned(),
+                "1".to_owned(),
+            ));
+            // Names the sessions' origin in Claude Code's transcripts (usage by origin).
+            env.push(("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()));
+        }
         env.push(("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()));
         env.extend(system_proxy_env());
         env.extend(spec.env.iter().cloned());
@@ -1007,11 +1013,7 @@ impl ClaudeSession {
         // `allow_direct` may exempt a host the proxy cannot reach but a direct connection
         // can; `proxy_only` never does, so the account is not exposed (docs/ACCOUNT-RISK.md).
         env.extend(check_proxy(&spec.env, Some(&api_host), egress).await?);
-        let env_remove = match flavor {
-            Flavor::Codebuddy => crate::codebuddy_native::prepare_env(&mut env),
-            Flavor::Qoder => crate::qoder_native::prepare_env(&mut env),
-            Flavor::Claude => Vec::new(),
-        };
+        let env_remove = hooks.prepare_env(&mut env);
         let launched = launch::launch(LaunchSpec {
             program,
             args,
@@ -1031,30 +1033,25 @@ impl ClaudeSession {
         } = launched;
         let process = Arc::new(process);
         let shared = Shared::new(session_id.clone(), stdin, &spec, flavor, &process);
-        let replayed =
-            (flavor == Flavor::Codebuddy && matches!(start, Start::Resume(_))).then(|| {
-                let (tx, rx) = oneshot::channel();
-                *shared.replay.lock().expect("replay lock") = Some(tx);
-                rx
-            });
+        let replayed = (caps.replays_on_resume && matches!(start, Start::Resume(_))).then(|| {
+            let (tx, rx) = oneshot::channel();
+            *shared.replay.lock().expect("replay lock") = Some(tx);
+            rx
+        });
         tokio::spawn(read(shared.clone(), stdout, tail.clone(), process.watch()));
-        let init_timeout = if flavor == Flavor::Qoder {
-            QODER_INIT_TIMEOUT
-        } else {
-            INIT_TIMEOUT
-        };
         if let Err(err) = shared
-            .control(json!({ "subtype": "initialize" }), init_timeout)
+            .control(json!({ "subtype": "initialize" }), caps.init_timeout)
             .await
         {
-            let qoder_headless_no_control = flavor == Flavor::Qoder
+            let silent_no_control = caps.tolerate_silent_init
                 && !shared.exited.load(Ordering::SeqCst)
                 && err.to_string().contains("no answer");
-            if qoder_headless_no_control {
+            if silent_no_control {
                 shared.control_unsupported.store(true, Ordering::SeqCst);
                 tracing::debug!(
                     %session_id,
-                    "qodercli stayed running without answering initialize; continuing without control protocol (1.1.101+)"
+                    "{} stayed running without answering initialize; continuing without control protocol",
+                    flavor.program()
                 );
             } else {
                 shared.closing.store(true, Ordering::SeqCst);
@@ -1080,6 +1077,7 @@ impl ClaudeSession {
             process,
             command,
             flavor,
+            hooks,
             last_limits: Mutex::new(None),
             adopted: Mutex::new(None),
         })
@@ -1155,16 +1153,17 @@ impl ClaudeSession {
             }
             *last = Some(Instant::now());
         }
-        let request = match self.flavor {
-            Flavor::Qoder => json!({ "subtype": "get_usage_info" }),
-            Flavor::Claude | Flavor::Codebuddy => {
-                json!({ "subtype": "get_usage", "skip_behaviors": true })
-            }
+        let qoder_usage = self.flavor.caps().qoder_usage_protocol;
+        let request = if qoder_usage {
+            json!({ "subtype": "get_usage_info" })
+        } else {
+            json!({ "subtype": "get_usage", "skip_behaviors": true })
         };
         if let Ok(usage) = self.shared.control(request, CLEANUP_TIMEOUT).await {
-            let limits = match self.flavor {
-                Flavor::Qoder => wire::qoder_usage_limits(&usage),
-                Flavor::Claude | Flavor::Codebuddy => wire::usage_limits(&usage),
+            let limits = if qoder_usage {
+                wire::qoder_usage_limits(&usage)
+            } else {
+                wire::usage_limits(&usage)
             };
             if let Some(limits) = limits {
                 self.shared
@@ -1326,27 +1325,30 @@ impl DriverSession for ClaudeSession {
             ),
         };
         let id = new_id();
-        let start = if self.flavor == Flavor::Codebuddy {
-            // CodeBuddy's `--fork-session` ignores `--session-id` and names the fork itself,
-            // so the fork is written here, under our id, and resumed.
-            crate::codebuddy_native::fork_transcript(
-                &self.shared.session_id,
-                &id,
-                at.as_deref(),
-                &spec.agent.cwd,
-                &spec.env,
-            )?;
-            Start::Resume(id)
-        } else {
-            Start::Fork {
+        let start = match self.hooks.fork_transcript(
+            &self.shared.session_id,
+            &id,
+            at.as_deref(),
+            &spec.agent.cwd,
+            &spec.env,
+        )? {
+            Some(start) => start,
+            None => Start::Fork {
                 from: self.shared.session_id.clone(),
                 id,
                 at,
-            }
+            },
         };
         let command = spec.command.clone().unwrap_or_else(|| self.command.clone());
-        let session =
-            ClaudeSession::spawn(command, launch_for(&spec), start, spec, self.flavor).await?;
+        let session = ClaudeSession::spawn(
+            command,
+            launch_for(&spec),
+            start,
+            spec,
+            self.flavor,
+            self.hooks.clone(),
+        )
+        .await?;
         Ok(Box::new(session))
     }
 
@@ -1358,7 +1360,7 @@ impl DriverSession for ClaudeSession {
                     .into(),
             ));
         }
-        if self.flavor == Flavor::Qoder {
+        if self.flavor.caps().combined_set_model_effort {
             if let Some(model) = model {
                 let mut request = json!({ "subtype": "set_model", "model": model });
                 if let Some(effort) = effort {
@@ -1605,6 +1607,7 @@ mod interrupt_tests {
             process,
             command: vec![],
             flavor: Flavor::Claude,
+            hooks: Arc::new(ClaudeHooks),
             last_limits: Mutex::new(None),
             adopted: Mutex::new(None),
         }

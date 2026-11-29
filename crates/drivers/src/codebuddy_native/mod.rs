@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -28,12 +29,39 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::claude_native::ClaudeNativeDriver;
-use crate::claude_native::wire::{self, Flavor};
+use crate::claude_native::dialect::StreamJsonHooks;
+use crate::claude_native::wire::{self, Flavor, Start};
 use crate::locate::Cli;
 use crate::process::{check_proxy, hide_console, system_proxy_env, without_internal_env};
 
 /// How long [`probe`] waits for the CLI to answer `initialize`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+
+struct CodebuddyHooks;
+
+impl StreamJsonHooks for CodebuddyHooks {
+    fn adopt_transcript(&self, session_id: &str, cwd: &Path, env: &[(String, String)]) {
+        adopt_transcript(session_id, cwd, env);
+    }
+
+    fn prepare_env(&self, env: &mut Vec<(String, String)>) -> Vec<String> {
+        prepare_env(env)
+    }
+
+    fn fork_transcript(
+        &self,
+        from: &str,
+        id: &str,
+        at: Option<&str>,
+        cwd: &Path,
+        env: &[(String, String)],
+    ) -> Result<Option<Start>, CoreError> {
+        // CodeBuddy's `--fork-session` ignores `--session-id` and names the fork itself,
+        // so the fork is written here, under our id, and resumed.
+        fork_transcript(from, id, at, cwd, env)?;
+        Ok(Some(Start::Resume(id.to_owned())))
+    }
+}
 
 /// The `codebuddy-native` driver for one Profile.
 pub struct CodebuddyNativeDriver {
@@ -50,7 +78,13 @@ impl CodebuddyNativeDriver {
         let name = name.into();
         let missing = cli.missing_message(&name);
         Self {
-            inner: ClaudeNativeDriver::with_flavor(name, cli, models, Flavor::Codebuddy),
+            inner: ClaudeNativeDriver::with_dialect(
+                name,
+                cli,
+                models,
+                Flavor::Codebuddy,
+                Arc::new(CodebuddyHooks),
+            ),
             missing,
         }
     }

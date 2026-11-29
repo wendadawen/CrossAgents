@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -25,6 +25,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::claude_native::ClaudeNativeDriver;
+use crate::claude_native::dialect::StreamJsonHooks;
 use crate::claude_native::wire::{self, Flavor};
 use crate::locate::Cli;
 use crate::process::{check_proxy, hide_console, system_proxy_env, without_internal_env};
@@ -33,6 +34,18 @@ use crate::process::{check_proxy, hide_console, system_proxy_env, without_intern
 const QUERY_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long [`probe_usage`] waits for `initialize` and `get_usage_info`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+struct QoderHooks;
+
+impl StreamJsonHooks for QoderHooks {
+    fn adopt_transcript(&self, session_id: &str, cwd: &Path, env: &[(String, String)]) {
+        adopt_transcript(session_id, cwd, env);
+    }
+
+    fn prepare_env(&self, env: &mut Vec<(String, String)>) -> Vec<String> {
+        prepare_env(env)
+    }
+}
 
 /// Built-in Qoder model preset keys (`qodercli --list-models` prints their display names).
 const PRESETS: [(&str, &str); 5] = [
@@ -70,7 +83,13 @@ impl QoderNativeDriver {
         let name = name.into();
         let missing = cli.missing_message(&name);
         Self {
-            inner: ClaudeNativeDriver::with_flavor(name, cli, models, Flavor::Qoder),
+            inner: ClaudeNativeDriver::with_dialect(
+                name,
+                cli,
+                models,
+                Flavor::Qoder,
+                Arc::new(QoderHooks),
+            ),
             pinned: false,
             discovered_models: Mutex::new(None),
             missing,
