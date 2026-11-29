@@ -2292,7 +2292,7 @@ pub struct UpdateRunPolicyRequest {
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
-    #[ts(optional)]
+    #[ts(optional, type = "import('./LeadPhaseModels').LeadPhaseModels | null")]
     pub lead_models: Option<Option<crossagents_core::LeadPhaseModels>>,
     /// Absent: keep it. Whether a plan (the next one, and a re-plan of this run) waits for the
     /// person; `auto` also lets questions fall back to their default after the ask timeout,

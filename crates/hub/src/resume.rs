@@ -547,8 +547,10 @@ mod tests {
     #[test]
     fn says_when_the_session_file_is_kept_for_another_directory() {
         let mut f = claude(Path::new(r"C:\repo"));
+        // Forward slashes: a separator on every platform, so the folder is found on the
+        // machine the test runs on too (a backslash is only one on Windows).
         f.session_file = Some(PathBuf::from(
-            r"C:\Users\me\.claude\projects\C--repo--crossagents-worktrees-ab12-integration\0b5c-11.jsonl",
+            "C:/Users/me/.claude/projects/C--repo--crossagents-worktrees-ab12-integration/0b5c-11.jsonl",
         ));
         f.live = true;
         let r = build(&f, Shell::PowerShell);
@@ -564,7 +566,7 @@ mod tests {
         );
 
         f.session_file = Some(PathBuf::from(
-            r"C:\Users\me\.claude\projects\C--repo\0b5c-11.jsonl",
+            "C:/Users/me/.claude/projects/C--repo/0b5c-11.jsonl",
         ));
         let r = build(&f, Shell::PowerShell);
         assert!(

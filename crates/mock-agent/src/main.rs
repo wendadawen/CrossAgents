@@ -242,7 +242,12 @@ impl RpcHandler for MockAgent {
                     PathBuf::from(params["cwd"].as_str().unwrap_or("."));
                 *self.script.server.lock().await = params["mcpServers"]
                     .as_array()
-                    .and_then(|servers| servers.first())
+                    .and_then(|servers| {
+                        servers
+                            .iter()
+                            .find(|server| server["name"] == "crossagents")
+                            .or_else(|| servers.first())
+                    })
                     .map(|server| McpLaunch {
                         command: server["command"].as_str().unwrap_or_default().to_owned(),
                         args: server["args"]

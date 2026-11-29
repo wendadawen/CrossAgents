@@ -1757,6 +1757,8 @@ mod tests {
         // A checkout belongs to one project: binding it elsewhere moves it.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_str().unwrap().to_owned();
+        // Bound as the hub resolves it (macOS's temp dir is a link into /private).
+        let at = dunce::canonicalize(dir.path()).unwrap();
         bind_project(&store, "b", None, Some(&path), false)
             .await
             .unwrap();
@@ -1766,13 +1768,13 @@ mod tests {
         let projects = store.list_projects().await.unwrap();
         let b = projects.iter().find(|p| p.id == "b").unwrap();
         assert!(
-            !b.paths.iter().any(|at| at.path == dir.path()),
+            !b.paths.iter().any(|bound| bound.path == at),
             "{:?}",
             b.paths
         );
         let a = projects.iter().find(|p| p.id == "a").unwrap();
         assert!(
-            a.paths.iter().any(|at| at.path == dir.path()),
+            a.paths.iter().any(|bound| bound.path == at),
             "{:?}",
             a.paths
         );
@@ -1783,11 +1785,14 @@ mod tests {
         let store = crossagents_store_sqlite::SqliteStore::open_in_memory()
             .await
             .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let mut project = project_at("a", "repo", dir.path().to_str().unwrap(), &[]);
+        let tmp = tempfile::tempdir().unwrap();
+        // A bound checkout is stored resolved, as `bind_project` binds it (macOS's temp dir
+        // is a link into /private).
+        let dir = dunce::canonicalize(tmp.path()).unwrap();
+        let mut project = project_at("a", "repo", dir.to_str().unwrap(), &[]);
         project.unconfirmed_remote = Some("github.com/someone/CrossAgents".into());
         store.put_project(&project).await.unwrap();
-        let fresh = bind_project(&store, "a", None, Some(dir.path().to_str().unwrap()), true)
+        let fresh = bind_project(&store, "a", None, Some(dir.to_str().unwrap()), true)
             .await
             .unwrap();
         assert_ne!(fresh.id, "a");
@@ -1802,7 +1807,7 @@ mod tests {
         assert!(old.paths.is_empty());
         assert!(old.unconfirmed_remote.is_none());
         // The directory now resolves to the project it was split into.
-        let (resolved, _) = resolve(&projects, dir.path(), None);
+        let (resolved, _) = resolve(&projects, &dir, None);
         assert_eq!(resolved.id, fresh.id);
     }
 }

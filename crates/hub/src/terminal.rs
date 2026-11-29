@@ -566,9 +566,18 @@ impl Terminals {
         for terminal in all {
             terminal.kill();
         }
+        // The CLIs launched in this process are told to the newest hub's terminals, whichever
+        // hub started them. Only when this is the process's one hub are they surely its own;
+        // with several (tests run hubs side by side) each hub's runtime ends its own sessions,
+        // and killing here would end another hub's agent mid-start.
+        let me = std::ptr::from_ref(self).cast::<()>();
+        let sole = crossagents_drivers::launch::sole_system_host_observer(me);
+        crossagents_drivers::launch::remove_system_host_observer(me);
         let hosts: Vec<_> = lock(&self.system_hosts).drain().map(|(_, h)| h).collect();
-        for host in hosts {
-            (host.killer)();
+        if sole {
+            for host in hosts {
+                (host.killer)();
+            }
         }
     }
 }

@@ -471,7 +471,9 @@ async fn events_replay_history_then_follow_live() {
 
     let resp = t.get("/v1/events?since=0").send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let reader = tokio::spawn(read_events(resp, 3));
+    // Deleting stops the session first, which says what it now does with messages
+    // (docs/tasks/DELIVERY-AUDIT.md §8 P1-4), then removes it.
+    let reader = tokio::spawn(read_events(resp, 4));
 
     // Give the stream time to replay history before producing a live event.
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -479,7 +481,15 @@ async fn events_replay_history_then_follow_live() {
 
     let events = reader.await.unwrap();
     let types: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
-    assert_eq!(types, ["hub.started", "agent.created", "agent.removed"]);
+    assert_eq!(
+        types,
+        [
+            "hub.started",
+            "agent.created",
+            "agent.delivery_changed",
+            "agent.removed"
+        ]
+    );
     let seqs: Vec<_> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert!(seqs.windows(2).all(|w| w[0] < w[1]));
 
@@ -686,7 +696,8 @@ async fn drivers_say_which_files_they_take() {
     assert_eq!(codex["driver"], "codex-native");
     assert_eq!(
         codex["capabilities"]["attachments"],
-        json!({ "image": true, "pdf": false, "text": true })
+        // A PDF goes to Codex as a path its tools open (codex_native's capabilities).
+        json!({ "image": true, "pdf": true, "text": true })
     );
     let claude: Value = t
         .get("/v1/agents/clauder/transcript")
@@ -726,9 +737,19 @@ async fn drivers_say_which_files_they_take() {
         json!({ "image": true, "pdf": true, "text": true })
     );
 
-    // No `codex` process is needed: the driver's answer is known without one.
+    // A kind the driver does not take is refused, not dropped. Codex now takes PDFs as
+    // paths (above); Antigravity's CLI still does not. No `agy` process is needed: the
+    // driver's answer is known without one.
+    assert_eq!(
+        create("agy", "antigravity", "antigravity-native")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
     let resp = t
-        .post("/v1/agents/codexer/messages")
+        .post("/v1/agents/agy/messages")
         .json(&json!({
             "text": "read this",
             "attachments": [{ "name": "spec.pdf", "mime": "application/pdf", "data": "JVBERg==" }],
@@ -740,7 +761,7 @@ async fn drivers_say_which_files_they_take() {
     let offered = resp.text().await.unwrap();
     assert!(offered.contains("spec.pdf"), "{offered}");
     assert!(offered.contains("PDFs"), "{offered}");
-    assert!(offered.contains("codex-native"), "{offered}");
+    assert!(offered.contains("antigravity-native"), "{offered}");
     assert!(offered.contains("images, text"), "{offered}");
 }
 
