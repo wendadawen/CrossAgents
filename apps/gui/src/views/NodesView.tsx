@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Activity, BookOpen, FolderOpen, GitBranch, Lightbulb, Plug } from "lucide-react";
+import { BookOpen, FolderOpen, GitBranch, Lightbulb, Plug } from "lucide-react";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import { ApiError, api, errorText } from "../api";
 import { ErrorBox } from "../components";
@@ -106,7 +106,6 @@ export function NodesView({
   }
 
   const tools = [
-    { href: "#/usage", label: "用量与额度", icon: <Activity size={15} />, disabled: false },
     {
       href: "#/git",
       label: "Git 仓库",

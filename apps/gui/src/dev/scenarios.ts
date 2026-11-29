@@ -380,36 +380,20 @@ export const SCENARIOS: Scenario[] = [
       status: { ...template.status, logged_in: false, rate_limits: [], plan: null, note: "请完成对应站点的本人登录" },
       agents: [],
     }));
-    return { state, route: "#/usage", script: [
+    return { state, route: "#/settings/services", script: [
       { at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "添加账号")?.click() },
       { at: 800, act: () => document.querySelector(".card.form")?.scrollIntoView({ block: "start" }) },
     ] };
   } },
-  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态、邮箱和模型；额度留空，显示暂无额度数据", build: () => {
-    const state = usageScene();
-    return { state, route: "#/usage", script: [
-      { at: 700, act: () => [...document.querySelectorAll(".account-row")].find((row) =>
-        row.querySelector(".account-name")?.textContent?.includes("Cursor"),
-      )?.querySelector<HTMLButtonElement>(".account-who")?.click() },
-    ] };
-  } },
-  { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，展开详情查看原因、出口信息及登录限制。", build: () => {
+  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/usage", script: [] }) },
+  { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，各有一句话提示，悬停看原因。", build: () => {
     const state = accountsRiskScene();
     return { state, route: "#/usage", script: [
       { at: 600, act: () => {
-        if (document.querySelector(".account-egress")) throw new Error("exit line should only show in account details");
         if (!document.querySelector(".account-row.is-blocked .health")) throw new Error("exit held badge missing");
-        document.querySelector<HTMLButtonElement>(".account-row.is-blocked .account-who")?.click();
-      } },
-      { at: 850, act: () => {
-        if (!document.querySelector(".account-alert.warn")) throw new Error("exit held block missing");
-        document.querySelector<HTMLButtonElement>(".account-row.is-risk .account-who")?.click();
-      } },
-      { at: 1100, act: () => {
-        if (!document.querySelector(".account-alert.danger")) throw new Error("at-risk block missing");
-        if (!document.querySelector(".account-row.is-risk .account-egress")) throw new Error("exit line missing from account details");
-        if (!document.querySelector<HTMLButtonElement>(".account-alert.danger")?.closest(".account-row")?.querySelector("button[disabled]")) throw new Error("re-login should be disabled for the at-risk account");
-        document.querySelector(".account-alert.danger")?.scrollIntoView({ block: "center" });
+        if (!document.querySelector(".account-row.is-blocked .account-alert-line.warn")) throw new Error("exit held line missing");
+        if (!document.querySelector(".account-row.is-risk .account-alert-line.danger")) throw new Error("at-risk line missing");
+        if (document.querySelector(".account-row button")) throw new Error("用量 cards carry no buttons");
       } },
     ] };
   } },
@@ -1010,12 +994,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "resume-cmd-none", label: "恢复命令：没开过会话", hint: "Iris 从没开过会话：复制按钮置灰，写明原因", build: () => resumeScene("never") },
   { key: "resume-cmd-acp", label: "恢复命令：驱动不能恢复", hint: "ACP 队友：驱动不能恢复会话，复制按钮置灰", build: () => resumeScene("acp") },
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
-  { key: "usage-30", label: "用量：30 天", hint: "切换至 30 天", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "30 天")?.click() }] }) },
-  { key: "usage-all", label: "用量：全部", hint: "切换至全部", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "全部")?.click() }] }) },
-  { key: "usage-hover", label: "用量：每日明细", hint: "聚焦日期", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 1200, act: () => document.querySelector<SVGElement>(".usage-svg rect[tabindex]")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })) }] }) },
-  { key: "usage-empty", label: "用量：无数据", hint: "没有本地日志", build: () => ({ state: usageScene("empty"), script: [], route: "#/usage" }) },
-  { key: "usage-issues", label: "用量：来源错误", hint: "未计价模型及来源读取失败", build: () => ({ state: usageScene("issues"), script: [], route: "#/usage" }) },
-  { key: "usage-session", label: "用量：会话口径", hint: "无法确定单次请求", build: () => ({ state: usageScene("session"), script: [], route: "#/usage" }) },
+  { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/usage" }; } },
   { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/usage" }) },
   { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/expertise" }) },
   { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/lessons" }; } },

@@ -1,22 +1,15 @@
-// Account quota at a glance, with management and usage history on demand.
+// 用量: each account's subscription quota; account management for 设置 → AI 服务.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
-import type { AccountUsageGroup } from "@bindings/AccountUsageGroup";
 import type { ImportableAccount } from "@bindings/ImportableAccount";
 import type { LoginStarted } from "@bindings/LoginStarted";
-import type { ModelInfo } from "@bindings/ModelInfo";
 import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
-import type { TokenTotals } from "@bindings/TokenTotals";
 import { api, errorText } from "../api";
-import { DayColumns, RankBars, compact, dailySeries } from "../charts";
-import { ErrorBox, Field, Icon, VendorMark, ago, vendorName } from "../components";
-import { useSharedHubResource } from "../hub";
+import { ErrorBox, Field, VendorMark, vendorName } from "../components";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
-import { prettyModel } from "../lib/models";
-import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
 import {
   copyLoginOptionLabel,
   formatAccountLabel,
@@ -33,15 +26,7 @@ import { withoutAddresses } from "./services/redact";
 
 export { prefetchQuota, useQuota };
 
-type MeterMode = "remain" | "used";
 type AccountHealth = Level | "unknown";
-
-const HEALTH_LABEL: Record<AccountHealth, string> = {
-  ok: "充足",
-  warn: "偏紧",
-  danger: "需关注",
-  unknown: "暂无额度数据",
-};
 
 function accountHealth({ status, at_risk, egress_block }: AccountQuota): AccountHealth {
   if (!status.logged_in || at_risk || egress_block || status.limit_reached) return "danger";
@@ -49,74 +34,26 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
   return windows.length ? level(Math.max(...windows.map((w) => w.used_percent))) : "unknown";
 }
 
+/** 用量: one card per account — what is left in each limit window and when it resets. */
 export function QuotaSection() {
   const quota = useQuota();
   const perspective = useHubPerspective();
-  const [open, setOpen] = useState<string>();
-  const [meterMode, setMeterMode] = useState<MeterMode>("remain");
-  const [statusFilter, setStatusFilter] = useState<AccountHealth | "all">("all");
-  const [vendorFilter, setVendorFilter] = useState("all");
   const accounts = quota.data?.accounts ?? [];
-  const vendors = [...new Set(accounts.map(({ account }) => account.provider))];
-  const vendor = vendors.includes(vendorFilter) ? vendorFilter : "all";
-  const filtered = accounts.filter((a) => vendor === "all" || a.account.provider === vendor);
-  const counts = { ok: 0, warn: 0, danger: 0, unknown: 0 };
-  for (const a of filtered) counts[accountHealth(a)]++;
-  const visible = filtered.filter((a) => statusFilter === "all" || accountHealth(a) === statusFilter);
 
   return (
-    <section className="settings-section quota-section">
-      <div className="settings-head quota-header">
-        <h2>订阅与额度</h2>
-        {accounts.length > 0 && <span className="muted small">{accounts.length} 个账号</span>}
-        <div className="spacer" />
-        {accounts.length > 0 && (
-          <div className="segmented small" role="group" aria-label="额度显示方式">
-            <button className={meterMode === "remain" ? "active" : ""} aria-pressed={meterMode === "remain"} onClick={() => setMeterMode("remain")}>剩余</button>
-            <button className={meterMode === "used" ? "active" : ""} aria-pressed={meterMode === "used"} onClick={() => setMeterMode("used")}>已用</button>
-          </div>
-        )}
-      </div>
+    <section className="quota-section">
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
-        <p className="muted">暂无已登录账号，可在「设置 → AI 服务」中添加。</p>
+        <p className="muted quota-empty">
+          还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a>
+        </p>
       )}
       {accounts.length > 0 && (
-        <>
-          <div className="quota-toolbar">
-            {vendors.length > 1 && (
-              <select aria-label="按服务筛选" value={vendor} onChange={(e) => setVendorFilter(e.target.value)}>
-                <option value="all">全部服务</option>
-                {vendors.map((v) => <option key={v} value={v}>{vendorName(v)}</option>)}
-              </select>
-            )}
-            <select aria-label="按额度状态筛选" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as AccountHealth | "all")}>
-              <option value="all">全部状态（{filtered.length}）</option>
-              {(Object.keys(counts) as AccountHealth[]).map((key) => (
-                <option key={key} value={key}>{HEALTH_LABEL[key]}（{counts[key]}）</option>
-              ))}
-            </select>
-          </div>
-
-          {visible.length > 0 ? (
-            <div className="accounts accounts-deck">
-              {visible.map((a) => (
-                <AccountRow
-                  key={a.account.id}
-                  quota={a}
-                  perspective={perspective}
-                  color={seriesColor(accounts.indexOf(a))}
-                  meterMode={meterMode}
-                  mode="readonly"
-                  open={open === a.account.id}
-                  onToggle={() => setOpen(open === a.account.id ? undefined : a.account.id)}
-                  onChange={quota.reload}
-                />
-              ))}
-            </div>
-          ) : <p className="muted quota-no-match">没有匹配的账号。</p>}
-          <AllUsage accounts={accounts} perspective={perspective} />
-        </>
+        <div className="accounts accounts-deck">
+          {accounts.map((a, i) => (
+            <AccountRow key={a.account.id} quota={a} perspective={perspective} color={seriesColor(i)} />
+          ))}
+        </div>
       )}
     </section>
   );
@@ -124,7 +61,7 @@ export function QuotaSection() {
 
 /**
  * Per-vendor account management (add, edit identity/id, per-account self-check, login, remove),
- * hosted inside 设置 → AI 服务. Usage charts and quota meters live strictly in QuotaSection (用量).
+ * hosted inside 设置 → AI 服务. Quota meters live strictly in QuotaSection (用量).
  */
 export function VendorAccountsSection({ provider }: { provider: string }) {
   const quota = useQuota();
@@ -488,28 +425,15 @@ function ServiceAccountCard({
 const seriesColor = (i: number) => `var(--series-${(i % 8) + 1})`;
 
 
-/** Cursor lists every mode of a model as its own ID; keep the first of each base model. */
-function byBase(models: readonly ModelInfo[]): ModelInfo[] {
-  const seen = new Set<string>();
-  return models.filter((m) => {
-    const base = cursorMode(m.id).base;
-    if (seen.has(base)) return false;
-    seen.add(base);
-    return true;
-  });
-}
-
-function QuotaMeter({ window: w, reached, mode, group }: { window: RateWindow; reached: boolean; mode: MeterMode; group?: string }) {
+function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached: boolean; group?: string }) {
   const tone = level(w.used_percent, reached && w.used_percent >= 100);
   const used = Math.max(0, Math.min(100, Math.round(w.used_percent)));
-  const value = mode === "used" ? used : 100 - used;
+  const value = 100 - used;
   const label = windowLabel(w).replace(/限额$/, "") || windowLabel(w);
   const name = group && group !== label ? `${group} · ${label}` : label;
   const reset = resetText(w.resets_at);
-  const pool = w.total != null && w.remaining != null
-    ? `${creditNumber(mode === "used" ? w.total - w.remaining : w.remaining)} / ${creditNumber(w.total)}`
-    : undefined;
-  const amount = `${mode === "used" ? "已用" : "剩余"} ${pool ?? `${value}%`}`;
+  const pool = w.total != null && w.remaining != null ? `${creditNumber(w.remaining)} / ${creditNumber(w.total)}` : undefined;
+  const amount = `剩余 ${pool ?? `${value}%`}`;
 
   return (
     <div className="account-meter">
@@ -524,29 +448,10 @@ function QuotaMeter({ window: w, reached, mode, group }: { window: RateWindow; r
     </div>
   );
 }
-function AccountRow({
-  quota,
-  perspective,
-  color,
-  meterMode,
-  mode,
-  open,
-  onToggle,
-  onChange,
-}: {
-  quota: AccountQuota;
-  perspective: HubPerspective;
-  color: string;
-  meterMode: MeterMode;
-  mode: "readonly" | "manage";
-  open: boolean;
-  onToggle: () => void;
-  onChange: () => void;
-}) {
+
+/** One account on 用量: identity and plan, a bar per limit window, extra credits, reset credits, one-line alerts. */
+function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspective: HubPerspective; color: string }) {
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
-  const [login, setLogin] = useState<LoginStarted>();
-  const [error, setError] = useState<string>();
-  const remove = useArmed();
   const name = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
   const credits = status.credits;
@@ -556,53 +461,12 @@ function AccountRow({
   const windows = status.rate_limits;
   const extraGroups = status.limits.slice(1).filter((g) => g.windows.length > 0);
   const hasWindows = windows.length > 0 || extraGroups.length > 0;
-  const cursor = usesVariantReasoning(account.provider);
-  const models = cursor ? byBase(quota.models) : quota.models;
   const health = accountHealth(quota);
   const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认" : !status.logged_in ? "未登录"
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
-  const detailId = `quota-detail-${account.id}`;
-
-  const wasLoggedIn = useRef(status.logged_in);
-  useEffect(() => {
-    if (status.logged_in && !wasLoggedIn.current) setLogin(undefined);
-    wasLoggedIn.current = status.logged_in;
-  }, [status.logged_in]);
-
-  async function startLogin() {
-    setError(undefined);
-    try {
-      setLogin(await api.login(account.id));
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  const riskAlert = atRisk && (
-    <div className="account-alert danger">
-      <span className="account-alert-title">
-        <span aria-hidden="true">✕</span> 风控暂停
-      </span>
-      <span className="account-alert-text">{atRisk}</span>
-      <span className="account-alert-hint">
-        为避免触发风控不会自动重试，请先在厂商端完成验证。
-        {quota.agents.length > 0 && ` 已暂停 ${quota.agents.length} 个关联会话。`}
-      </span>
-    </div>
-  );
-
-  const blockedAlert = blocked && (
-    <div className="account-alert warn">
-      <span className="account-alert-title">
-        <span aria-hidden="true">!</span> 出口变了 · 等你确认
-      </span>
-      <span className="account-alert-text">{blocked}</span>
-      <span className="account-alert-hint">确认前不会用这个出口启动会话。在通知里选「允许」，再重新启动就能解开。</span>
-    </div>
-  );
 
   return (
-    <article className={`account-row ${open ? "open" : ""} ${atRisk ? "is-risk" : blocked ? "is-blocked" : ""}`}>
+    <article className={`account-row ${atRisk ? "is-risk" : blocked ? "is-blocked" : ""}`}>
       <div className="account-summary">
         <header className="account-heading">
           <span className="account-vendor" style={{ borderColor: color }}>
@@ -619,18 +483,28 @@ function AccountRow({
           {stateLabel && <span className={`health ${blocked && !atRisk ? "warn" : health}`}>{stateLabel}</span>}
         </header>
 
+        {atRisk && (
+          <p className="account-alert-line danger" title={atRisk}>
+            风控暂停：先在厂商那边完成验证，这个账号才会再用。
+          </p>
+        )}
+        {blocked && !atRisk && (
+          <p className="account-alert-line warn" title={blocked}>
+            出口变了：在通知里选「允许」后，才会用这个出口启动会话。
+          </p>
+        )}
+
         {status.logged_in && hasWindows && (
           <div className="account-meters">
-            {windows.map((w) => <QuotaMeter key={w.name} window={w} reached={status.limit_reached} mode={meterMode} />)}
+            {windows.map((w) => <QuotaMeter key={w.name} window={w} reached={status.limit_reached} />)}
             {extraGroups.map((g) => g.windows.map((w) => (
-              <QuotaMeter key={`${g.id}-${w.name}`} window={w} reached={g.reached} mode={meterMode} group={g.name ?? g.model ?? g.id} />
+              <QuotaMeter key={`${g.id}-${w.name}`} window={w} reached={g.reached} group={g.name ?? g.model ?? g.id} />
             )))}
           </div>
         )}
         {status.logged_in && !hasWindows && (
           <div className="account-missing">
             <span>{status.note ? "额度暂不可用" : "暂无额度数据"}</span>
-            {models.length > 0 && <span className="muted small">{models.length} 个可用模型</span>}
           </div>
         )}
         {status.logged_in && balance != null && (
@@ -638,159 +512,9 @@ function AccountRow({
             <span>额外额度</span><strong>{balance}</strong>
           </div>
         )}
-
-        {mode === "manage" && (
-          <>
-            {riskAlert}
-            {blockedAlert}
-            {login && (
-              <div className="notice">
-                {login.manual ? (
-                  <>
-                    这个账号要在终端里登录：
-                    {login.manual.map((step, i) => (
-                      <span key={step}>
-                        {i === 0 ? "运行 " : "，再输入 "}
-                        <code>{step}</code>
-                      </span>
-                    ))}
-                    。登录好后这里会在一分钟内变成已登录。
-                  </>
-                ) : login.url ? (
-                  <>
-                    在浏览器里完成登录：
-                    <a href={login.url} target="_blank" rel="noreferrer">
-                      打开登录页
-                    </a>
-                    ，登录好后这里会自动变成已登录。
-                  </>
-                ) : (
-                  <span title={login.command}>
-                    已在你的浏览器里打开授权页，完成授权后这里会自动变成已登录。
-                  </span>
-                )}
-              </div>
-            )}
-            <ErrorBox error={error} />
-          </>
-        )}
-
-        <footer className="account-summary-footer">
-          {mode === "manage" ? (
-            <div className="account-manage-actions">
-              <button
-                type="button"
-                className="ghost small"
-                onClick={startLogin}
-                disabled={!!atRisk}
-                title={atRisk ? "账号因风控暂停，请先完成厂商验证，再手动解除暂停" : undefined}
-              >
-                {status.logged_in ? "重新登录" : "登录"}
-              </button>
-              <button
-                type="button"
-                className={`ghost small danger ${remove.armed ? "armed" : ""}`}
-                onClick={() => remove.click(() => api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))))}
-                title="从 CrossAgents 移除账号，保留账号目录里的文件"
-              >
-                {remove.armed ? "再点一次移除" : "移除"}
-              </button>
-            </div>
-          ) : (
-            <span className="muted small">{quota.agents.length} 个会话</span>
-          )}
-          <button
-            className="ghost small account-who"
-            type="button"
-            aria-expanded={open}
-            aria-controls={open ? detailId : undefined}
-            onClick={onToggle}
-          >
-            {open ? "收起详情" : mode === "manage" ? "详情" : "用量详情"}
-            <span className={`disclose ${open ? "open" : ""}`}><Icon name="chevron" size={13} /></span>
-          </button>
-        </footer>
+        {status.logged_in && <ResetCredits credits={status.reset_credits} />}
       </div>
-
-      {open && (
-        <div className="account-detail" id={detailId}>
-          {mode === "readonly" && riskAlert}
-          {mode === "readonly" && blockedAlert}
-          {status.email && <p className="account-detail-note">{status.email}</p>}
-          {quota.agents.length > 0 && (
-            <div className="account-members">
-              <h4>关联会话</h4>
-              <div className="models">
-                {quota.agents.map((agent) => <span key={agent} className="chip">@{agent}</span>)}
-              </div>
-            </div>
-          )}
-          <ResetCredits credits={status.reset_credits} />
-          {models.length > 0 && (
-            <details className="account-models">
-              <summary>{models.length} 个可用模型</summary>
-              <div className="models">
-                {models.map((m) => (
-                  <span key={m.id} className="chip" title={m.description ?? undefined}>
-                    {cursor ? prettyModel(cursorMode(m.id).base) : m.name || m.id}
-                    {m.context_window ? ` · ${Math.round(m.context_window / 1000)}k` : ""}
-                    {m.credit_multiplier != null && <span className="muted"> · ×{m.credit_multiplier}</span>}
-                  </span>
-                ))}
-              </div>
-            </details>
-          )}
-          <div className="account-foot">
-            <span>
-              {status.source === "live" ? "实时" : status.source === "snapshot" ? "来自本地会话记录" : "暂无额度数据"}
-              {status.as_of ? ` · ${ago(status.as_of)}更新` : ""}
-            </span>
-            {status.note && <p className="account-detail-note">{withoutAddresses(status.note)}</p>}
-          </div>
-          <TokenUsage id={account.id} />
-        </div>
-      )}
     </article>
-  );
-}
-
-/** Every account's tokens per day in one chart, stacked by account in the accounts' colours. */
-function AllUsage({ accounts, perspective }: { accounts: AccountQuota[]; perspective: HubPerspective }) {
-  const [metric, setMetric] = useState<Metric>("output");
-  const ids = accounts.map((a) => a.account.id);
-  const idsKey = ids.join(",");
-  const usage = useSharedHubResource(
-    ids.length ? `accountUsageAll:${idsKey}` : null,
-    () => Promise.all(ids.map((id) => api.accountUsage(id, "day"))),
-    (e) => e.type === "agent.usage",
-  );
-  const metrics = metricsFor(usage.data?.map((u) => u.total) ?? []);
-  const m = metrics.find((x) => x.key === metric) ?? metrics[0];
-  const series = accounts.map((a, i) => ({
-    key: a.account.id,
-    label: `${vendorName(a.account.provider)} · ${formatAccountLabel(a.account.label, a.account.id, perspective)}`,
-    color: seriesColor(i),
-  }));
-  const data = usage.data ? dailySeries(usage.data.map((u) => u.rows.map((r) => ({ day: r.key, value: m.of(r.totals) })))) : [];
-  const total = usage.data?.reduce((s, u) => s + m.of(u.total), 0) ?? 0;
-  return (
-    <div className="all-usage">
-      <div className="token-usage-bar">
-        <h3>全部账号 · Token 用量</h3>
-        {usage.data && <span className="chip">{compact(total)}</span>}
-        <div className="spacer" />
-        <div className="segmented small" aria-label="图上显示">
-          {metrics.map((x) => (
-            <button key={x.key} className={x.key === m.key ? "active" : ""} onClick={() => setMetric(x.key)}>
-              {x.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <ErrorBox error={usage.error} />
-      {usage.data && !data.length && <p className="muted small">没有会话记录。</p>}
-      {data.length > 0 && <DayColumns data={data} series={series} format={(n) => n.toLocaleString()} label={`每天的${m.label}`} />}
-    </div>
   );
 }
 
@@ -817,124 +541,8 @@ function ResetCredits({ credits }: { credits: ResetCredit[] }) {
 }
 
 
-const USAGE_GROUPS: { by: AccountUsageGroup; label: string }[] = [
-  { by: "day", label: "按天" },
-  { by: "model", label: "按模型" },
-  { by: "agent", label: "按 agent" },
-  { by: "origin", label: "按来源" },
-];
-
-type Metric = "input" | "output" | "reasoning" | "sessions" | "credits";
-const METRICS: { key: Metric; label: string; of: (t: TokenTotals) => number }[] = [
-  { key: "output", label: "输出", of: (t) => t.output_tokens },
-  { key: "input", label: "输入", of: (t) => t.input_tokens },
-  { key: "reasoning", label: "推理", of: (t) => t.reasoning_output_tokens },
-  { key: "sessions", label: "会话", of: (t) => t.sessions },
-  { key: "credits", label: "积分", of: (t) => t.credits ?? 0 },
-];
-
-/** The metrics worth offering: 积分 only where some vendor billed in credits (CodeBuddy). */
-const metricsFor = (totals: TokenTotals[]) => (totals.some((t) => (t.credits ?? 0) > 0) ? METRICS : METRICS.filter((m) => m.key !== "credits"));
-
 /** "466", "1,234.5": credits as people read them. */
 const creditNumber = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 2 });
-
-/** Tokens this login spent, from the vendor's own session logs (also outside CrossAgents). */
-function TokenUsage({ id }: { id: string }) {
-  const [by, setBy] = useState<AccountUsageGroup>("day");
-  const [metric, setMetric] = useState<Metric>("output");
-  const [table, setTable] = useState(false);
-  const usage = useSharedHubResource(
-    `accountUsage:${id}:${by}`,
-    () => api.accountUsage(id, by),
-    (e) => e.type === "agent.usage",
-  );
-  const rows = usage.data?.by === by ? usage.data.rows : undefined;
-  const n = (x: number) => x.toLocaleString();
-  const metrics = metricsFor(rows?.map((r) => r.totals) ?? []);
-  const credits = metrics.length === METRICS.length;
-  const m = metrics.find((x) => x.key === metric) ?? metrics[0];
-  return (
-    <div className="token-usage">
-      <div className="token-usage-bar">
-        <div className="segmented small">
-          {USAGE_GROUPS.map((g) => (
-            <button key={g.by} className={g.by === by ? "active" : ""} onClick={() => setBy(g.by)}>
-              {g.label}
-            </button>
-          ))}
-        </div>
-        <div className="spacer" />
-        <div className="segmented small" aria-label="图上显示">
-          {metrics.map((x) => (
-            <button key={x.key} className={x.key === m.key ? "active" : ""} onClick={() => setMetric(x.key)}>
-              {x.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <ErrorBox error={usage.error} />
-      {rows && !rows.length && <p className="muted small">没有会话记录。</p>}
-      {rows && rows.length > 0 &&
-        (by === "day" ? (
-          <DayColumns
-            data={dailySeries([rows.map((r) => ({ day: r.key, value: m.of(r.totals) }))])}
-            series={[{ key: id, label: m.label, color: "var(--accent)" }]}
-            format={n}
-            label={`每天的${m.label}`}
-          />
-        ) : (
-          <RankBars rows={rows.map((r) => ({ key: r.key, label: r.key, value: m.of(r.totals) }))} format={compact} />
-        ))}
-      {rows && rows.length > 0 && (
-        <button className="ghost small table-toggle" onClick={() => setTable(!table)} aria-expanded={table}>
-          {table ? "收起明细" : "查看明细"}
-        </button>
-      )}
-      {rows && rows.length > 0 && table && (
-        <div className="table-scroll">
-          <table className="table compact">
-            <thead>
-              <tr>
-                <th />
-                <th className="num">会话</th>
-                <th className="num">输入</th>
-                <th className="num">缓存命中</th>
-                <th className="num">输出</th>
-                <th className="num">推理</th>
-                {credits && <th className="num">积分</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, 30).map((row) => (
-                <tr key={row.key}>
-                  <td>{row.key}</td>
-                  <td className="num">{row.totals.sessions}</td>
-                  <td className="num">{n(row.totals.input_tokens)}</td>
-                  <td className="num">{Math.round(row.cache_hit_rate * 100)}%</td>
-                  <td className="num">{n(row.totals.output_tokens)}</td>
-                  <td className="num">{n(row.totals.reasoning_output_tokens)}</td>
-                  {credits && <td className="num">{creditNumber(row.totals.credits ?? 0)}</td>}
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>合计</td>
-                <td className="num">{usage.data!.total.sessions}</td>
-                <td className="num">{n(usage.data!.total.input_tokens)}</td>
-                <td className="num">{Math.round(usage.data!.total_cache_hit_rate * 100)}%</td>
-                <td className="num">{n(usage.data!.total.output_tokens)}</td>
-                <td className="num">{n(usage.data!.total.reasoning_output_tokens)}</td>
-                {credits && <td className="num">{creditNumber(usage.data!.total.credits ?? 0)}</td>}
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function suggestAccountId(provider: string, label: string, existingIds: readonly string[]): string {
   const existing = new Set(existingIds);

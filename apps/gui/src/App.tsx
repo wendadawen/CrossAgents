@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { ChevronLeft, Cpu, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
+import { ChevronLeft, Cpu, Gauge, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
@@ -25,7 +25,7 @@ import { useQuestions } from "./questions";
 import { todoItems } from "./lib/todos";
 import { useIsNarrow } from "./lib/layout";
 import { hasActiveBackOverlay } from "./lib/backStack";
-import { activeRootTab, buildHash, isDetailRoute } from "./lib/routes";
+import { activeRootTab, buildHash, isDetailRoute, isToolRoot, type RootTab } from "./lib/routes";
 import { useBackHandler } from "./lib/useBackHandler";
 import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
 import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
@@ -41,6 +41,7 @@ import { SettingsView } from "./views/Settings";
 import { TodosView } from "./views/TodosView";
 import { NodesView } from "./views/NodesView";
 import { UsageView } from "./views/Usage";
+import { ToolTabs, useToolsHome } from "./views/ToolTabs";
 import { ExpertiseView } from "./views/Expertise";
 import { LessonsView } from "./views/Lessons/Lessons";
 import { WorkspaceView } from "./views/Workspace";
@@ -199,6 +200,7 @@ export function App() {
   const floatTools = useToolsFloat();
   const widths = useWidths(sidebar.docked);
   const rootTab = activeRootTab(route);
+  const toolsHome = useToolsHome();
   const detail = isDetailRoute(route);
 
   // Remember the 对话 detail page being viewed, so 「对话」 can come back to it (lib/chatReturn.ts).
@@ -376,11 +378,12 @@ export function App() {
       ? "#/"
       : "#" + buildHash(...chatsReturnTarget(recalledChatRoute(browserSession()), (seg) => !agents.data || agents.data.some((ag) => ag.id === seg || sessionLabel(ag) === seg)));
 
-  const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
+  const navItems: Array<{ id: RootTab; label: string; href: string; icon: ReactNode; badge?: number }> = [
     { id: "chats", label: "对话", href: chatsHref, icon: <MessageCircle size={18} strokeWidth={1.8} /> },
     { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={18} strokeWidth={1.8} />, badge: todoCount },
-    // 「工具」 (v3-d-tool): 用量 first; 节点 is one of its tabs. The root-tab id stays "nodes".
-    { id: "nodes", label: "工具", href: "#/usage", icon: <Wrench size={18} strokeWidth={1.8} /> },
+    { id: "usage", label: "用量", href: "#/usage", icon: <Gauge size={18} strokeWidth={1.8} /> },
+    // 「工具」 opens Git (偏好 when Git is off); 节点 is one of its tabs. The root-tab id stays "nodes".
+    { id: "nodes", label: "工具", href: toolsHome, icon: <Wrench size={18} strokeWidth={1.8} /> },
     { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={18} strokeWidth={1.8} /> },
   ];
 
@@ -400,7 +403,10 @@ export function App() {
           <span className="ca-sub-actions" />
         </div>
       )}
-      <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>
+      <main className="main">
+        {!mismatch && isToolRoot(route) && <ToolTabs section={section} />}
+        {mismatch ? <VersionMismatchView {...mismatch} /> : main}
+      </main>
       {below && tools && (
         <>
           <div
