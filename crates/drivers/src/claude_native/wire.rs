@@ -197,6 +197,20 @@ fn base_url_host(env: &[(String, String)]) -> Option<String> {
 
 pub const DEFAULT_SETTING_SOURCES: &str = "project,local";
 
+/// The `--settings` object a launch passes, if any: hooks off unless allowed, and for
+/// Claude Code no attribution lines in the commits and pull requests it writes.
+fn launch_settings(allow_hooks: bool, flavor: Flavor) -> Option<String> {
+    let mut settings = serde_json::Map::new();
+    if !allow_hooks {
+        settings.insert("disableAllHooks".into(), json!(true));
+    }
+    if flavor == Flavor::Claude {
+        settings.insert("attribution".into(), json!({ "commit": "", "pr": "" }));
+        settings.insert("includeCoAuthoredBy".into(), json!(false));
+    }
+    (!settings.is_empty()).then(|| Value::Object(settings).to_string())
+}
+
 pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -213,10 +227,15 @@ pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     args.push("--include-partial-messages".into());
     args.push("--setting-sources".into());
     args.push(launch.setting_sources.clone());
-    // `--setting-sources project,local` keeps the user's own files out, but the project's
-    // settings.json is one of them and may carry hooks; `--settings` merges over every file,
-    // so this switches hooks off without touching the rest of the settings.
-    args.extend(crate::hooks::args(launch.allow_hooks));
+    // `--settings` merges over every settings file the CLI read, naming only these keys:
+    // - `--setting-sources project,local` keeps the user's own files out, but the project's
+    //   settings.json is one of them and may carry hooks, so hooks go off unless allowed;
+    // - the user's own files (where a person turns attribution off) are not read, so Claude
+    //   Code would sign every commit and pull request it writes: work in the person's
+    //   repository is theirs, and it carries no tool's name.
+    if let Some(settings) = launch_settings(launch.allow_hooks, flavor) {
+        args.extend(["--settings".to_owned(), settings]);
+    }
     // Only `--mcp-config` counts, so nothing from the CLI's own settings arrives with the
     // session. Claude Code and Qoder need that; CodeBuddy reads its own `mcp.json` and loading
     // it twice would start those servers twice (docs/research/multica.md §2.10).
@@ -1822,7 +1841,7 @@ mod tests {
                 .position(|a| a == "--settings")
                 .unwrap_or_else(|| panic!("no --settings for {flavor:?}: {off:?}"));
             let settings: Value = serde_json::from_str(&off[i + 1]).unwrap();
-            assert_eq!(settings, json!({ "disableAllHooks": true }), "{flavor:?}");
+            assert_eq!(settings["disableAllHooks"], json!(true), "{flavor:?}");
 
             let on = args(
                 &Launch {
@@ -1832,7 +1851,27 @@ mod tests {
                 &Start::New("s1".into()),
                 flavor,
             );
-            assert!(!on.contains(&"--settings".to_owned()), "{flavor:?}: {on:?}");
+            let hooks_on = on
+                .iter()
+                .position(|a| a == "--settings")
+                .map(|i| serde_json::from_str::<Value>(&on[i + 1]).unwrap());
+            assert!(
+                hooks_on
+                    .as_ref()
+                    .is_none_or(|s| s.get("disableAllHooks").is_none()),
+                "{flavor:?}: {on:?}"
+            );
+            // Claude Code signs no commit or pull request, whatever the hooks switch says.
+            if flavor == Flavor::Claude {
+                for launched in [&off, &on] {
+                    let i = launched.iter().position(|a| a == "--settings").unwrap();
+                    let settings: Value = serde_json::from_str(&launched[i + 1]).unwrap();
+                    assert_eq!(settings["attribution"], json!({ "commit": "", "pr": "" }));
+                    assert_eq!(settings["includeCoAuthoredBy"], json!(false));
+                }
+            } else {
+                assert!(hooks_on.is_none(), "{flavor:?}: {on:?}");
+            }
         }
     }
 
