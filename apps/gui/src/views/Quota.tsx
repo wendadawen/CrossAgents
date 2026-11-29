@@ -29,6 +29,7 @@ import {
 } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { useArmed } from "../parts";
+import { withoutAddresses } from "./services/redact";
 
 export { prefetchQuota, useQuota };
 
@@ -333,7 +334,7 @@ function ServiceAccountCard({
             {quota.models.length > 0 && <span>· {quota.models.length} 个模型</span>}
             {quota.agents.length > 0 && <span>· {quota.agents.length} 个关联会话</span>}
           </div>
-          {status.note && <div className="setting-hint">{status.note}</div>}
+          {status.note && <div className="setting-hint">{withoutAddresses(status.note)}</div>}
         </div>
         <div className="service-account-badges">
           {account.codebuddy_site && (
@@ -744,7 +745,7 @@ function AccountRow({
               {status.source === "live" ? "实时" : status.source === "snapshot" ? "来自本地会话记录" : "暂无额度数据"}
               {status.as_of ? ` · ${ago(status.as_of)}更新` : ""}
             </span>
-            {status.note && <p className="account-detail-note">{status.note}</p>}
+            {status.note && <p className="account-detail-note">{withoutAddresses(status.note)}</p>}
           </div>
           <TokenUsage id={account.id} />
         </div>

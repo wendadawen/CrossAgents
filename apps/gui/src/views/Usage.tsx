@@ -7,6 +7,7 @@ import { api } from "../api";
 import { RankBars } from "../charts";
 import { ErrorBox, InfoTip } from "../components";
 import { useSharedHubResource } from "../hub";
+import { useFeatureSupport } from "../lib/features";
 import { compactUsage, comparison, niceScale, smoothPath } from "../lib/usage";
 import { splitUsageNotes } from "../lib/usageNotes";
 import { QuotaSection } from "./Quota";
@@ -180,14 +181,56 @@ function AreaChart({
     </div>
   );
 }
-/** Usage across local logs, followed by quota and CrossAgents spend. */
+/** `YYYY-MM-DD` in local time, as the series writes its days. */
+const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** API-equivalent spend since a day (inclusive); null when no day in it has a price. */
+function spendSince(days: readonly UsageSeriesDay[], from: string): number | null {
+  const priced = days.filter((d) => d.date >= from && d.cost_usd !== null);
+  return priced.length ? priced.reduce((sum, d) => sum + (d.cost_usd ?? 0), 0) : null;
+}
+
+/** 今天 / 本周 / 本月, from a 90-day series so a whole calendar month always fits. */
+function spendKpis(days: readonly UsageSeriesDay[], now = new Date()) {
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  return [
+    { key: "today", label: "今天", value: spendSince(days, dayKey(now)) },
+    { key: "week", label: "本周", value: spendSince(days, dayKey(monday)) },
+    { key: "month", label: "本月", value: spendSince(days, dayKey(first)) },
+  ];
+}
+
+/** The 工具 page's tabs (docs/design/v3/v3-d-tool.png); 用量 is this page, the rest are links. */
+function ToolTabs() {
+  const git = useFeatureSupport("git");
+  const lessons = useFeatureSupport("lessons");
+  const tabs = [
+    { href: "#/usage", label: "用量", on: true, show: true },
+    { href: "#/git", label: "Git", show: git.show && !git.disabled },
+    { href: "#/expertise", label: "偏好", show: true },
+    { href: "#/lessons", label: "经验", show: lessons.show && !lessons.disabled },
+    { href: "#/extensions", label: "扩展", show: true },
+  ].filter((t) => t.show);
+  return (
+    <nav className="ca-tool-tabs" aria-label="工具">
+      {tabs.map((t) => (
+        <a key={t.href} href={t.href} className={t.on ? "on" : undefined} aria-current={t.on ? "page" : undefined}>
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/** 工具 → 用量: spend first, then the token series, quota and CrossAgents' own spend. */
 export function UsageView() {
   const [by, setBy] = useState<UsageGroup>("role");
-  const [range, setRange] = useState<UsageSeriesRange>("7d");
-  const [group, setGroup] = useState<UsageSeriesGroup>("total");
+  const [range, setRange] = useState<UsageSeriesRange>("30d");
+  const [group, setGroup] = useState<UsageSeriesGroup>("origin");
   const [source, setSource] = useState("all");
   const [stacked, setStacked] = useState(true);
-  const [cost, setCost] = useState(false);
+  const [cost, setCost] = useState(true);
   const usage = useSharedHubResource(
     `usage:${by}`,
     () => api.usage(by),
@@ -198,6 +241,11 @@ export function UsageView() {
     () => api.usageSeries(range, group, source),
     (e) => e.type === "agent.usage",
   );
+  const quarter = useSharedHubResource(
+    "usageSeries:90d:total:all",
+    () => api.usageSeries("90d", "total", "all"),
+    (e) => e.type === "agent.usage",
+  );
   const rows = usage.data?.by === by ? usage.data.rows : undefined;
   const data = series.data,
     total = data?.total,
@@ -205,20 +253,43 @@ export function UsageView() {
   const delta = data ? comparison(tokens, data.previous_total) : null;
   const errors = data?.sources.filter((s) => s.error) ?? [];
   const notes = data ? splitUsageNotes(data.notes) : { info: [], warnings: [] };
+  const kpis = quarter.data ? spendKpis(quarter.data.days) : undefined;
+  const costTip = `按公开 API 价折算的估算${quarter.data?.unpriced_models.length ? `；未计价模型：${quarter.data.unpriced_models.join("、")}` : ""}`;
+  const rangeLabel = range === "7d" ? "7 天" : range === "30d" ? "30 天" : "90 天";
   return (
     <>
-      <div className="topbar">
-        <NarrowBackButton label="返回节点" />
-        <span className="title">用量</span>
+      <div className="topbar ca-pg-phhead ca-only-narrow">
+        <NarrowBackButton label="返回" />
+        <h1 className="title">用量</h1>
       </div>
-      <div className="page">
-        <div className="page-inner settings usage-page">
+      <div className="ca-pg">
+        <div className="ca-pg-in usage-page">
+          <h1 className="ca-pg-title ca-only-wide">工具</h1>
+          <ToolTabs />
+          {kpis && (
+            <div className="ca-tool-kpi" title={costTip}>
+              {kpis.map((k) => (
+                <div key={k.key}>
+                  <span>{k.label}</span>
+                  <b>{money(k.value)}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          {data && group !== "total" && data.first_day && (
+            <div className="ca-tool-bars">
+              <RankBars
+                rows={data.groups.map((g) => ({
+                  key: g.key,
+                  label: g.label,
+                  value: cost ? (g.cost_usd ?? 0) : g.cached_input + g.new_input + g.output,
+                }))}
+                format={cost ? (n) => money(n) : compactUsage}
+              />
+            </div>
+          )}
           <div className="usage-controls">
-            <select
-              aria-label="来源"
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
-            >
+            <select aria-label="来源" value={source} onChange={(e) => setSource(e.target.value)}>
               <option value="all">全部来源</option>
               {data?.sources.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -227,24 +298,16 @@ export function UsageView() {
                 </option>
               ))}
             </select>
-            <div className="segmented small">
+            <div className="v3-seg" role="group" aria-label="分组">
               {groups.map((g) => (
-                <button
-                  key={g.value}
-                  className={group === g.value ? "active" : ""}
-                  onClick={() => setGroup(g.value)}
-                >
+                <button key={g.value} type="button" className={group === g.value ? "on" : ""} aria-pressed={group === g.value} onClick={() => setGroup(g.value)}>
                   {g.label}
                 </button>
               ))}
             </div>
-            <div className="segmented small">
+            <div className="v3-seg" role="group" aria-label="时间范围">
               {ranges.map((r) => (
-                <button
-                  key={r.value}
-                  className={range === r.value ? "active" : ""}
-                  onClick={() => setRange(r.value)}
-                >
+                <button key={r.value} type="button" className={range === r.value ? "on" : ""} aria-pressed={range === r.value} onClick={() => setRange(r.value)}>
                   {r.label}
                 </button>
               ))}
@@ -261,9 +324,7 @@ export function UsageView() {
             </details>
           )}
           <ErrorBox error={series.error} />
-          {series.loading && (
-            <div className="usage-skeleton" aria-label="正在加载用量" />
-          )}
+          {series.loading && <div className="usage-skeleton" aria-label="正在加载用量" />}
           {data && total && (
             <>
               <div className="usage-metrics">
@@ -271,139 +332,75 @@ export function UsageView() {
                   <span>Token</span>
                   <strong>{compactUsage(tokens)}</strong>
                   {range !== "all" && delta && (
-                    <em
-                      className={
-                        tokens < (data.previous_total ?? 0) ? "down" : "up"
-                      }
-                    >
-                      {delta} 较前{" "}
-                      {range === "7d"
-                        ? "7 天"
-                        : range === "30d"
-                          ? "30 天"
-                          : "90 天"}
+                    <em className={tokens < (data.previous_total ?? 0) ? "down" : "up"}>
+                      {delta} 较前 {rangeLabel}
                     </em>
                   )}
                   <small>
-                    输入 {compactUsage(total.cached_input + total.new_input)} ·
-                    输出 {compactUsage(total.output)}
+                    输入 {compactUsage(total.cached_input + total.new_input)}，输出 {compactUsage(total.output)}
                   </small>
                 </div>
                 <div>
                   <span>缓存命中</span>
                   <strong>
-                    {total.cached_input + total.new_input
-                      ? Math.round(
-                          (total.cached_input /
-                            (total.cached_input + total.new_input)) *
-                            100,
-                        )
-                      : 0}
-                    %
+                    {total.cached_input + total.new_input ? Math.round((total.cached_input / (total.cached_input + total.new_input)) * 100) : 0}%
                   </strong>
                   <small>{compactUsage(total.cached_input)} 来自缓存</small>
                 </div>
                 <div>
                   <span>{total.turns === null ? "会话" : "轮数"}</span>
                   <strong>{compactUsage(total.turns ?? total.sessions)}</strong>
-                  <small>
-                    日均{" "}
-                    {(
-                      (total.turns ?? total.sessions) /
-                      Math.max(1, data.days.length)
-                    ).toFixed(1)}
-                  </small>
+                  <small>日均 {((total.turns ?? total.sessions) / Math.max(1, data.days.length)).toFixed(1)}</small>
                 </div>
                 <div>
                   <span className="usage-metric-label">
                     最大一次
                     <InfoTip
-                      text={
-                        total.max_request === null
-                          ? notes.info.join("；") || "暂未统计到逐次调用详情"
-                          : "单次请求的输入与输出 Token 之和"
-                      }
+                      text={total.max_request === null ? notes.info.join("；") || "暂未统计到逐次调用详情" : "单次请求的输入与输出 Token 之和"}
                     />
                   </span>
-                  <strong>
-                    {total.max_request === null
-                      ? "—"
-                      : compactUsage(total.max_request)}
-                  </strong>
+                  <strong>{total.max_request === null ? "—" : compactUsage(total.max_request)}</strong>
                 </div>
                 <div>
                   <span className="usage-metric-label">
                     API 等价
-                    <InfoTip
-                      text={`按公开 API 价折算的估算${data.unpriced_models.length ? `；未计价模型：${data.unpriced_models.join("、")}` : ""}`}
-                    />
+                    <InfoTip text={`按公开 API 价折算的估算${data.unpriced_models.length ? `；未计价模型：${data.unpriced_models.join("、")}` : ""}`} />
                   </span>
                   <strong>{money(total.cost_usd)}</strong>
                 </div>
               </div>
               {!data.first_day ? (
-                <div className="usage-empty">
-                  暂无用量数据。数据来自各厂商的本地会话日志。
-                </div>
+                <div className="usage-empty">还没有用量。数据来自各厂商的本地会话日志。</div>
               ) : (
                 <section className="usage-card">
                   <div className="usage-chart-head">
                     <div className="usage-legend">
-                      {(cost
-                        ? ["API 等价"]
-                        : ["缓存读入", "新输入", "输出"]
-                      ).map((label, i) => (
+                      {(cost ? ["API 等价"] : ["缓存读入", "新输入", "输出"]).map((label, i) => (
                         <span key={label}>
                           <i className={`usage-dot usage-dot-${i}`} />
                           {label}
                         </span>
                       ))}
-                      {notes.info.length > 0 && (
-                        <InfoTip text={notes.info.join("；")} label="统计口径说明" />
-                      )}
+                      {notes.info.length > 0 && <InfoTip text={notes.info.join("；")} label="统计口径说明" />}
                     </div>
-                    <div className="segmented small">
-                      <button
-                        className={!stacked ? "active" : ""}
-                        onClick={() => setStacked(false)}
-                      >
+                    <div className="v3-seg" role="group" aria-label="画法">
+                      <button type="button" className={!stacked ? "on" : ""} aria-pressed={!stacked} onClick={() => setStacked(false)}>
                         曲线
                       </button>
-                      <button
-                        className={stacked ? "active" : ""}
-                        onClick={() => setStacked(true)}
-                      >
+                      <button type="button" className={stacked ? "on" : ""} aria-pressed={stacked} onClick={() => setStacked(true)}>
                         堆叠
                       </button>
                     </div>
-                    <div className="segmented small">
-                      <button
-                        className={!cost ? "active" : ""}
-                        onClick={() => setCost(false)}
-                      >
+                    <div className="v3-seg" role="group" aria-label="单位">
+                      <button type="button" className={!cost ? "on" : ""} aria-pressed={!cost} onClick={() => setCost(false)}>
                         Token
                       </button>
-                      <button
-                        className={cost ? "active" : ""}
-                        onClick={() => setCost(true)}
-                      >
+                      <button type="button" className={cost ? "on" : ""} aria-pressed={cost} onClick={() => setCost(true)}>
                         API 等价
                       </button>
                     </div>
                   </div>
                   <AreaChart days={data.days} stacked={stacked} cost={cost} />
-                  {group !== "total" && (
-                    <RankBars
-                      rows={data.groups.map((g) => ({
-                        key: g.key,
-                        label: g.label,
-                        value: cost
-                          ? (g.cost_usd ?? 0)
-                          : g.cached_input + g.new_input + g.output,
-                      }))}
-                      format={cost ? (n) => money(n) : compactUsage}
-                    />
-                  )}
                 </section>
               )}
               {notes.warnings.map((note, i) => (
@@ -414,31 +411,21 @@ export function UsageView() {
             </>
           )}
           <QuotaSection />
-          <section className="settings-section">
+          <section className="settings-section ca-tool-spend">
             <div className="settings-head">
               <h2>CrossAgents 里的花费</h2>
-              {usage.data && (
-                <span className="chip accent">
-                  {usd(usage.data.total_cost_usd)}
-                </span>
-              )}
+              {usage.data && <span className="ca-tool-spend-total">{usd(usage.data.total_cost_usd)}</span>}
               <div className="spacer" />
-              <div className="segmented small">
+              <div className="v3-seg" role="group" aria-label="花费分组">
                 {GROUPS.map((g) => (
-                  <button
-                    key={g.by}
-                    className={g.by === by ? "active" : ""}
-                    onClick={() => setBy(g.by)}
-                  >
+                  <button key={g.by} type="button" className={g.by === by ? "on" : ""} aria-pressed={g.by === by} onClick={() => setBy(g.by)}>
                     {g.label}
                   </button>
                 ))}
               </div>
             </div>
             <ErrorBox error={usage.error} />
-            {rows && !rows.length && (
-              <div className="empty">还没有用量记录。</div>
-            )}
+            {rows && !rows.length && <div className="ca-pg-quiet">还没有用量记录。</div>}
             {rows && rows.some((r) => r.cost_reported && r.cost_usd > 0) && (
               <RankBars
                 rows={rows
@@ -453,18 +440,10 @@ export function UsageView() {
             )}
             {rows && rows.length > 0 && (
               <div className="table-scroll">
-                <table className="table">
+                <table className="table ca-tool-table">
                   <thead>
                     <tr>
-                      <th>
-                        {by === "run"
-                          ? "任务"
-                          : by === "agent"
-                            ? "智能体"
-                            : by === "model"
-                              ? "模型"
-                              : "角色"}
-                      </th>
+                      <th>{by === "run" ? "任务" : by === "agent" ? "智能体" : by === "model" ? "模型" : "角色"}</th>
                       <th className="num">智能体数</th>
                       <th className="num">会话</th>
                       <th className="num">成本</th>
@@ -478,25 +457,15 @@ export function UsageView() {
                           {by === "run" ? (
                             <a href={`#/runs/${row.key}`}>{row.key}</a>
                           ) : by === "agent" ? (
-                            <a href={`#/s/${encodeURIComponent(row.key)}`}>
-                              {row.key}
-                            </a>
+                            <a href={`#/s/${encodeURIComponent(row.key)}`}>{row.key}</a>
                           ) : (
                             row.key
                           )}
                         </td>
                         <td className="num">{row.agents}</td>
                         <td className="num">{row.sessions}</td>
-                        <td className="num">
-                          {row.cost_reported ? (
-                            usd(row.cost_usd)
-                          ) : (
-                            <span className="muted">未上报</span>
-                          )}
-                        </td>
-                        <td className="num">
-                          {row.peak_context.toLocaleString()}
-                        </td>
+                        <td className="num">{row.cost_reported ? usd(row.cost_usd) : <span className="muted">未上报</span>}</td>
+                        <td className="num">{row.peak_context.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>

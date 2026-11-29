@@ -1,18 +1,36 @@
+/* The account's model requests go through a relay: a 设置 → AI 服务 note, in the you-colours
+   because the person may want to act on it (docs/design/v3/IMPLEMENTATION.md). */
 .api-override-notice {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--warn);
-  border-radius: 8px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  font-size: 13px;
-  line-height: 1.55;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--you-line);
+  border-radius: var(--radius-lg);
+  background: var(--you-soft);
+  color: var(--ink-2);
+  font-size: var(--fs-ui);
+  line-height: var(--lh-ui);
 }
 
 .api-override-notice p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.api-override-notice strong {
+  margin-right: var(--sp-2);
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+}
+
+.api-override-flag {
+  display: inline-block;
+  margin-right: var(--sp-2);
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--you);
+  font-size: var(--fs-sm);
 }
