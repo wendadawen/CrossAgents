@@ -16,7 +16,8 @@ import { FileViewerHost } from "./FileViewer";
 import { TabDragLayer } from "./tabs";
 import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { BrowserHost } from "./browser";
-import { BrandMark } from "./components";
+import { BrandMark, sessionLabel, useAgents } from "./components";
+import { browserSession, chatsReturnTarget, recalledChatRoute, rememberChatRoute } from "./lib/chatReturn";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
@@ -199,7 +200,13 @@ export function App() {
   const rootTab = activeRootTab(route);
   const detail = isDetailRoute(route);
 
+  // Remember the 对话 detail page being viewed, so 「对话」 can come back to it (lib/chatReturn.ts).
+  useEffect(() => {
+    rememberChatRoute(route, browserSession());
+  }, [route]);
+
   const questions = useQuestions();
+  const agents = useAgents();
   const runs = useRunTree();
   const remoteSnap = useRemoteSnapshot();
   const todoCount = todoItems({
@@ -361,8 +368,15 @@ export function App() {
   const below = !isNarrow && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
   useBackHandler(Boolean(drawer && floatTools), closeTools);
 
+  // From another tab, 「对话」 returns to the conversation last open here (a conversation that no
+  // longer exists falls back to the home); on the 对话 tab itself it stays `#/`.
+  const chatsHref =
+    rootTab === "chats"
+      ? "#/"
+      : "#" + buildHash(...chatsReturnTarget(recalledChatRoute(browserSession()), (seg) => !agents.data || agents.data.some((ag) => ag.id === seg || sessionLabel(ag) === seg)));
+
   const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
-    { id: "chats", label: "对话", href: "#/", icon: <MessageSquare size={19} /> },
+    { id: "chats", label: "对话", href: chatsHref, icon: <MessageSquare size={19} /> },
     { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={19} />, badge: todoCount },
     { id: "nodes", label: "节点", href: "#/nodes", icon: <FolderKanban size={19} /> },
     { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={19} /> },
