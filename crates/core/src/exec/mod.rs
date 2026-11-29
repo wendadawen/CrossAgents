@@ -54,7 +54,9 @@
 //! records of that lock and, if one names a root process that is still running (same PID and
 //! creation time), releases the locks and tries again. The record only ever makes a newcomer
 //! wait longer; a record of a process that is gone is deleted and ignored. This closes the
-//! window L0 measured on Windows, and is harmless on Unix.
+//! window L0 measured on Windows. On Unix there is no job to end the killed executor's tree,
+//! so the newcomer ends the recorded process group itself (`SIGKILL`, only when the record's
+//! root PID, creation time and group still match) and then waits for the root to be gone.
 //!
 //! # Holder records
 //!

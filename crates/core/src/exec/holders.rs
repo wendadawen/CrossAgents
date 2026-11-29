@@ -123,6 +123,7 @@ pub fn predecessor_alive(locks_dir: &Path, path: &Path, access: Access) -> bool 
         if alive_since(pid, holder.root_created) {
             if access == Access::Exclusive || holder.access == Access::Exclusive {
                 conflict = true;
+                end_orphaned_tree(&holder, pid);
             }
         } else {
             // PID gone, or reused by another process: the record is about a process that is
@@ -132,6 +133,43 @@ pub fn predecessor_alive(locks_dir: &Path, path: &Path, access: Access) -> bool 
     }
     conflict
 }
+
+/// Ends the process group a killed executor left behind (Unix only).
+///
+/// [`predecessor_alive`] is only asked after the caller has taken the OS lock, and a
+/// conflicting record whose root process still runs then means its executor is gone without
+/// ending its tree: a running executor still holds the lock, and one that ends normally waits
+/// for the tree and deletes its record before it lets go. On Windows the job's
+/// `KILL_ON_JOB_CLOSE` ends that tree within milliseconds (§5, conclusion 1). Unix has no
+/// such thing — the group would run on, unsupervised, and the newcomer would wait for it
+/// until its timeout. So the newcomer does what the job does: `SIGKILL` to the group, then
+/// the usual retry finds the root gone.
+///
+/// Only a record that proves it is still about the same tree is acted on: the creation time
+/// must be recorded and match (a reused PID is never signalled — where the platform cannot
+/// tell creation times, nothing is killed and the newcomer just waits), the recorded tree
+/// must be the group led by the root (`spawn_tree_strict` makes them equal), and the root
+/// must still lead that group.
+#[cfg(unix)]
+fn end_orphaned_tree(holder: &Holder, pid: u32) {
+    let Some(created) = holder.root_created else {
+        return;
+    };
+    let Some(group) = holder
+        .tree
+        .as_deref()
+        .and_then(|tree| tree.parse::<u32>().ok())
+    else {
+        return;
+    };
+    if group != pid || proc::group_of(pid) != Some(group) || proc::created(pid) != Some(created) {
+        return;
+    }
+    crate::process::kill_group(group);
+}
+
+#[cfg(not(unix))]
+fn end_orphaned_tree(_holder: &Holder, _pid: u32) {}
 
 /// What [`cleanup`] removed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,9 +350,39 @@ mod proc {
         rest.split_whitespace().nth(19)?.parse().ok()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    /// The process's start time from `proc_pidinfo(PROC_PIDTBSDINFO)`, in microseconds since
+    /// the epoch. `None` for a process that is gone (a zombie included).
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn created(pid: u32) -> Option<u64> {
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a zeroed struct of exactly `size` bytes that the call fills in;
+        // an unknown pid only fails the call.
+        unsafe {
+            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+            let written = libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            );
+            if written != size {
+                return None;
+            }
+            Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
     pub(super) fn created(_pid: u32) -> Option<u64> {
         None
+    }
+
+    /// The process group `pid` is in, if it still exists.
+    pub(super) fn group_of(pid: u32) -> Option<u32> {
+        // SAFETY: `getpgid` only reads; an unknown pid fails with `ESRCH`.
+        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        u32::try_from(group).ok()
     }
 }
 
