@@ -78,6 +78,8 @@ import type { EnableExtensionRequest } from "@bindings/EnableExtensionRequest";
 import type { SetExtensionAutoTrustRequest } from "@bindings/SetExtensionAutoTrustRequest";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
+import type { Work } from "@bindings/Work";
+import type { RenameWorkRequest } from "@bindings/RenameWorkRequest";
 import type { WorkDetail } from "@bindings/WorkDetail";
 import type { ListHistoryResponse } from "@bindings/ListHistoryResponse";
 import type { ListProjectsResponse } from "@bindings/ListProjectsResponse";
@@ -468,6 +470,9 @@ export const api = {
   listWorks: () => request<ListWorksResponse>("GET", "/v1/works"),
   /** One work group with its rounds, and what ended rounds left behind (deleted ones too). */
   getWork: (id: string) => request<WorkDetail>("GET", `/v1/works/${enc(id)}`),
+  /** Renames a work group; the hub trims the title and refuses a blank one. */
+  renameWork: (id: string, title: string) =>
+    request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
   /** What runs left in a workspace, including the ones since deleted; every workspace's
    * without `repo`. Read-only: a deleted run's record never goes away. */
   history: (repo?: string) => request<ListHistoryResponse>("GET", `/v1/history${repo ? `?repo=${enc(repo)}` : ""}`),

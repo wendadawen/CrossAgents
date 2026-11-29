@@ -1,5 +1,7 @@
 // Flat project/member navigation. Domain grouping and human work live in pure views.
 import { writeClipboard } from "./lib/clipboard";
+import { WorkTitleEditor } from "./lib/WorkTitleEditor";
+import { WORK_RENAMED_TOAST } from "./lib/workTitle";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent as ReactDragEvent, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HubInfo } from "@bindings/HubInfo";
@@ -295,8 +297,32 @@ const workProject = (work: Work) => wsKey(work.repo);
  * One work group: its title, the latest loaded round's state and mode; its rounds fold out
  * below. The rounds behind the fold are read on opening it, not for every row on the list.
  */
-function WorkRow({ work, runs, lead, active, selected }: { work: Work; runs: Run[]; lead?: Agent; active: boolean; selected?: string }) {
+function WorkRow({
+  work,
+  runs,
+  lead,
+  active,
+  selected,
+  onToast,
+}: {
+  work: Work;
+  runs: Run[];
+  lead?: Agent;
+  active: boolean;
+  selected?: string;
+  onToast: (msg: string) => void;
+}) {
   const [open, setOpen] = useState(false);
+  // Renaming happens in the row itself: the title turns into a field until it is saved or dropped.
+  const [editing, setEditing] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const saveTitle = (title: string) => {
+    setEditing(false);
+    api.renameWork(work.id, title).then(
+      () => onToast(WORK_RENAMED_TOAST),
+      (err) => onToast(errorText(err)),
+    );
+  };
   const detail = useWorkDetail(work.id, open);
   // What the sidebar already has: the recent runs. A group with none of them loaded is just its
   // title — no state, no mode.
@@ -315,7 +341,13 @@ function WorkRow({ work, runs, lead, active, selected }: { work: Work; runs: Run
   const label = current ? t("sidebar.workTitle", { title: work.title, n: count }) : work.title;
   const who = lead ? displayName(lead) : undefined;
   return (
-    <div className="work-row-wrap">
+    <div
+      className="work-row-wrap"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu({ x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 80) });
+      }}
+    >
       <div className={`nav-row work-row ${active ? "active" : ""}`}>
         <button
           className="icon-btn work-fold"
@@ -325,25 +357,55 @@ function WorkRow({ work, runs, lead, active, selected }: { work: Work; runs: Run
         >
           <Icon name={open ? "chevron" : "chevronRight"} size={12} />
         </button>
-        <a
-          className="row-link"
-          href={href}
-          title={label + (who ? " · " + who : "") + (mode ? " · " + mode.label : "")}
-          aria-current={active ? "page" : undefined}
-        >
-          {lead && (
-            <span className="work-lead-face" aria-hidden="true">
-              <Avatar agent={lead} size={16} />
+        {editing ? (
+          <WorkTitleEditor
+            className="work-rename-input"
+            label="工作组名称"
+            value={work.title}
+            onSave={saveTitle}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <a
+            className="row-link"
+            href={href}
+            title={label + (who ? " · " + who : "") + (mode ? " · " + mode.label : "")}
+            aria-current={active ? "page" : undefined}
+          >
+            {lead && (
+              <span className="work-lead-face" aria-hidden="true">
+                <Avatar agent={lead} size={16} />
+              </span>
+            )}
+            <span className="row-main">
+              <span className="row-label">{work.title}</span>
             </span>
-          )}
-          <span className="row-main">
-            <span className="row-label">{work.title}</span>
-          </span>
-          {current && leadsInPlace(current) && <RunModeTag run={current} compact className="row-mode" />}
-          {count > 0 && <span className="work-round-badge">{t("sidebar.roundsCount", { n: count })}</span>}
-        </a>
+            {current && leadsInPlace(current) && <RunModeTag run={current} compact className="row-mode" />}
+            {count > 0 && <span className="work-round-badge">{t("sidebar.roundsCount", { n: count })}</span>}
+          </a>
+        )}
         {dot && <span className={`row-dot ${dot}`} aria-hidden="true" />}
       </div>
+      {menu && (
+        <>
+          <div className="menu-scrim" onClick={() => setMenu(null)} />
+          <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                setEditing(true);
+              }}
+            >
+              <span className="menu-text">
+                <span className="menu-label">重命名</span>
+              </span>
+            </button>
+          </div>
+        </>
+      )}
       {open && (
         <ul className="work-round-list">
           {rounds.map((round, i) => {
@@ -373,7 +435,21 @@ function WorkRow({ work, runs, lead, active, selected }: { work: Work; runs: Run
 }
 
 /** A project's work groups, newest first: its three newest, and 「更多」 for the rest. */
-function WorkList({ works, runs, agents, route, headed = true }: { works: Work[]; runs: RunDetail[]; agents: Agent[]; route: string[]; headed?: boolean }) {
+function WorkList({
+  works,
+  runs,
+  agents,
+  route,
+  headed = true,
+  onToast,
+}: {
+  works: Work[];
+  runs: RunDetail[];
+  agents: Agent[];
+  route: string[];
+  headed?: boolean;
+  onToast: (msg: string) => void;
+}) {
   const [all, setAll] = useState(false);
   if (!works.length) return null;
   const shown = all ? works : works.slice(0, WORKS_PER_PROJECT);
@@ -395,6 +471,7 @@ function WorkList({ works, runs, agents, route, headed = true }: { works: Work[]
           runs={runs.filter((d) => d.run.work_id === work.id).map((d) => d.run)}
           active={route[0] === "work" && route[1] === work.id}
           selected={route[0] === "work" && route[1] === work.id ? route[2] : undefined}
+          onToast={onToast}
         />
       ))}
       {/* One toggle, in place: it keeps keyboard focus where it was (see Capped). */}
@@ -408,7 +485,7 @@ function WorkList({ works, runs, agents, route, headed = true }: { works: Work[]
 }
 
 /** The work groups no project claims — folded at the end, so they are never dropped. */
-function OtherWorks({ works, runs, agents, route }: { works: Work[]; runs: RunDetail[]; agents: Agent[]; route: string[] }) {
+function OtherWorks({ works, runs, agents, route, onToast }: { works: Work[]; runs: RunDetail[]; agents: Agent[]; route: string[]; onToast: (msg: string) => void }) {
   const collapsed = useCollapsed();
   const closed = collapsed.has(OTHER_WORKS);
   if (!works.length) return null;
@@ -425,7 +502,7 @@ function OtherWorks({ works, runs, agents, route }: { works: Work[]; runs: RunDe
           {t("sidebar.other")}
         </button>
       </div>
-      {!closed && <WorkList works={works} runs={runs} agents={agents} route={route} headed={false} />}
+      {!closed && <WorkList works={works} runs={runs} agents={agents} route={route} headed={false} onToast={onToast} />}
     </section>
   );
 }
@@ -815,14 +892,14 @@ export function Sidebar({ route }: { route: string[] }) {
                         >
                           {(m) => row(m, foldKey, sessionMembers.map((x) => x.agent.id), nodeOffline)}
                         </Capped>
-                        {!searching && isCentre && <WorkList works={groupWorks} runs={runs} agents={everyone} route={route} />}
+                        {!searching && isCentre && <WorkList works={groupWorks} runs={runs} agents={everyone} route={route} onToast={flashToast} />}
                       </Group>
                     );
                   })}
                   {!searching && isRemote && machine.groups.length === 0 && (
                     <p className="machine-empty">{nodeOffline ? "节点离线" : "暂无会话 · 点右侧 + 新建"}</p>
                   )}
-                  {!searching && !isRemote && <OtherWorks works={otherWorks} runs={runs} agents={everyone} route={route} />}
+                  {!searching && !isRemote && <OtherWorks works={otherWorks} runs={runs} agents={everyone} route={route} onToast={flashToast} />}
                 </Machine>
               );
             })}
