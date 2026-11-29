@@ -7,6 +7,7 @@ import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { VendorCliSection } from "./Agents";
 import { VendorAccountsSection } from "./Quota";
+import { ApiOverrideNotice } from "./services/ApiOverrideNotice";
 import { VendorModelsSection } from "./services/VendorModelsSection";
 
 export { VendorModelsSection };
@@ -105,6 +106,7 @@ export function ServicesPage() {
             pluginName={activeVendor}
             hasAccounts={activeAccounts.length > 0}
           />
+          <ApiOverrideNotice accounts={activeAccounts} />
           <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />
           <VendorModelsSection
             key={`models-${activeVendor}`}
