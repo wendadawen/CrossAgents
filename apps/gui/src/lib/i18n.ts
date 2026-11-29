@@ -1,40 +1,9 @@
 // UI strings (docs/tasks/V6-GUI.md §7). `t(key, vars)` looks a key up in the current locale and
-// fills `{name}` placeholders. Only zh-CN exists so far; Sidebar.tsx, Home.tsx, strips.tsx and
+// fills `{name}` placeholders. Only zh-CN exists so far; the conversation list, Home.tsx, strips.tsx and
 // the continuation parts of Run.tsx are moved over, the rest follow. Terms stay as they are in
 // every locale: run, Planner, Worker, Reviewer, hub. i18n.test.ts checks that no key is missing.
 
-import { shortcutPlatform, type ShortcutPlatform } from "./shortcuts.ts";
-
-export function besideHint(platform: ShortcutPlatform): string {
-  return `${platform === "mac" ? "⌘" : "Ctrl"}+单击或中键：在旁边打开`;
-}
-
 const zhCN = {
-  "sidebar.standalone": "独立会话",
-  "sidebar.needsYou": "需要你 · {n}",
-  "sidebar.doneUnread": "完成未读 · {n}",
-  "sidebar.unread": "未读",
-  "sidebar.answer": "回答",
-  "sidebar.confirm": "确认",
-  "sidebar.view": "查看",
-  "sidebar.moreTodos": "还有 {n} 项",
-  "sidebar.missingAgent": "会话已不可用，无法打开处理位置。",
-  "sidebar.unknownAgent": "原成员",
-  "sidebar.unavailable": "处理位置不可用，请检查关联工作。",
-  "sidebar.expandProject": "展开 {name} 的成员与工作组",
-  "sidebar.collapseProject": "收起 {name} 的成员与工作组",
-  "sidebar.other": "其他",
-  "sidebar.expandOther": "展开其他工作组",
-  "sidebar.collapseOther": "收起其他工作组",
-  "sidebar.moreWorks": "更多 {n}",
-  "sidebar.moveUp": "项目上移",
-  "sidebar.connecting": "连接中",
-  "sidebar.unknownStatus": "状态未确认",
-  "sidebar.needsAction": "待处理 {n}",
-  "sidebar.working": "执行中",
-  "sidebar.stopped": "已停止",
-  "sidebar.idle": "空闲",
-  "sidebar.noActivity": "暂无活动",
   "common.clear": "清除",
   "common.more": "更多 ({n})",
   "common.less": "收起",
@@ -53,34 +22,6 @@ const zhCN = {
   "outcome.failed": "失败",
   "outcome.cancelled": "已取消",
 
-  "sidebar.search": "搜索",
-  "sidebar.searchLabel": "搜索成员名字、话题和当前任务",
-  "sidebar.new": "新建",
-  "sidebar.newIn": "在 {name} 里新建",
-  "sidebar.pinned": "置顶",
-  "sidebar.works": "工作组",
-  "sidebar.workTitle": "{title} · {n} 轮",
-  "sidebar.roundsCount": "{n} 轮",
-  "sidebar.roundN": "第 {n} 轮",
-  "sidebar.expandRounds": "展开 {name} 的各轮",
-  "sidebar.collapseRounds": "收起 {name} 的各轮",
-  "sidebar.noRounds": "还没有轮次",
-  "sidebar.pin": "置顶",
-  "sidebar.archive": "归档（连同它招来的队友）",
-  "sidebar.archived": "已归档 ({n})",
-  "sidebar.restore": "恢复",
-  "sidebar.archivedOne": "{name} 已归档",
-  "sidebar.undo": "撤销",
-  "sidebar.undoFailed": "没能恢复 {name}：{reason}",
-  "sidebar.archiveFailed": "没能归档 {name}：{reason}",
-  "sidebar.unpin": "取消置顶",
-  "sidebar.showTeam": "展开队友",
-  "sidebar.hideTeam": "收起队友",
-  "sidebar.noMatch": "没有匹配「{query}」的成员。",
-  "sidebar.empty": "还没有会话。点「新建」开始。",
-  "sidebar.besideHint": besideHint(shortcutPlatform),
-  "sidebar.openBeside": "在旁边打开",
-  "sidebar.merged": "{merged}/{total} 已合并",
 
   "quota.fleet": "号池 {ok}/{total} 可用",
   "quota.peekTitle": "账号号池状态",

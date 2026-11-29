@@ -929,8 +929,23 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, { path, name, mime: "text/plain", kind: "text", size: 0, offset: 0, data: "", eof: true });
       }
       if (p === "/v1/search/sessions") {
+        // What a person typed and what agents said (text items), matched as plain words.
         const q = (url.searchParams.get("q") ?? "").trim();
-        return json(200, { query: q, hits: [] });
+        const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+        const archived = url.searchParams.get("archived") === "true";
+        const hits = [];
+        for (const a of s.agents) {
+          if (a.archived_at && !archived) continue;
+          for (const turn of s.transcripts.get(a.id)?.turns ?? []) {
+            const texts: [string, string][] = [["user", turn.input]];
+            for (const item of turn.items) if (item.type === "output") texts.push(["assistant", item.text]);
+            for (const [role, text] of texts) {
+              if (!terms.length || !terms.every((t) => text.toLowerCase().includes(t))) continue;
+              hits.push({ agent_id: a.id, agent_name: a.name, topic: a.topic, cwd: a.cwd, archived: !!a.archived_at, message_id: turn.message_id, role, snippet: text.replace(/\s+/g, " ").slice(0, 180), ts: turn.sent_at, seq: 0 });
+            }
+          }
+        }
+        return json(200, { query: q, hits: hits.slice(0, Number(url.searchParams.get("limit") ?? 20)) });
       }
       if (p === "/v1/council") {
         if ((method as string) === "POST") {

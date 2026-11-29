@@ -14,6 +14,7 @@ import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MODES, setTheme, useTheme } from "./lib/theme";
 import { toggleRail, useRail } from "./rail";
 import { COMPACT, toggleSidebar, useSidebarHidden } from "./titlebar";
+import { listCovered, requestConvSearch } from "./lib/convSearch";
 
 type Command = Parameters<NonNullable<CrossAgentsBridge["command"]>>[0];
 
@@ -195,19 +196,13 @@ export function MenuBar() {
 }
 
 function focusSearch() {
-  if (!document.querySelector(".ca-conv-search-box input")) {
+  if (!document.querySelector(".ca-conv-search-box input") || listCovered()) {
     window.location.hash = "/";
   }
   if (document.querySelector(".ca-chats-collapsed")) {
     toggleSidebar();
   }
-  requestAnimationFrame(() => {
-    const input = document.querySelector<HTMLInputElement>(".ca-conv-search-box input");
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  });
+  requestConvSearch();
 }
 
 const SHORTCUTS: [string, string][] = [

@@ -1600,6 +1600,14 @@ async fn set_agent_cwd(
     let cwd = if crate::runtime::is_remote_agent(&existing) {
         PathBuf::from(raw)
     } else {
+        // Moving a session out of its project: its own chat directory under the hub home,
+        // which a session started in a project never had (made as `create_agent` makes it).
+        let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
+        if PathBuf::from(raw) == own_chat_dir {
+            std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
+                AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
+            })?;
+        }
         let cwd = dunce::canonicalize(raw)
             .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
         if !cwd.is_dir() {

@@ -1,18 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { besideHint, dictionaries, hasKey, missingKeys, setLocale, t } from "./i18n.ts";
-
-test("beside hint uses Command on Mac", () => {
-  assert.equal(besideHint("mac"), "⌘+单击或中键：在旁边打开");
-});
-
-test("beside hint preserves Windows wording", () => {
-  assert.equal(besideHint("other"), "Ctrl+单击或中键：在旁边打开");
-});
+import { dictionaries, hasKey, missingKeys, setLocale, t } from "./i18n.ts";
 
 /** Files that take their strings from the dictionary. */
-const MIGRATED = ["../Sidebar.tsx", "../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
+const MIGRATED = ["../shell/ConvRowMenu.tsx", "../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
 
 /** Every literal key passed to `t(...)` in `file`. */
 function keysIn(file: string): string[] {
@@ -38,7 +30,6 @@ test("every locale has every key", () => {
 
 test("placeholders are filled, unknown ones are left alone", () => {
   assert.equal(t("common.more", { n: 3 }), "更多 (3)");
-  assert.equal(t("sidebar.merged", { merged: 1, total: 4 }), "1/4 已合并");
   assert.equal(t("hub.offline", {}), "未连接：{reason}");
   assert.equal(t("home.run"), "工作组");
 });
@@ -61,7 +52,6 @@ const RETIRED = ["主导", "成员", "并发", "分阶段", "停滞提醒", "持
 
 test("the retired words are not in the dictionary's work-group keys", () => {
   for (const [key, text] of Object.entries(dictionaries["zh-CN"])) {
-    if (key.startsWith("sidebar.")) continue; // the old sidebar (Sidebar.tsx) is on its way out
     for (const word of RETIRED) assert.ok(!String(text).includes(word), `${key} still says ${word}: ${text}`);
   }
 });
