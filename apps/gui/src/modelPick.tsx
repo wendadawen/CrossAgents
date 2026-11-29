@@ -12,7 +12,7 @@ import { accountOf, effortLabel, effortLevels, effortOf, prettyModel } from "./l
 import { modelDisplay } from "./lib/modelDisplay";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import { ReasoningPicks } from "./reasoningPicks";
-import { useQuota } from "./views/Quota";
+import { useQuota } from "./lib/quotaStore";
 import { ChipMenu, type MenuItem } from "./menu";
 
 export function ModelEffortPicks({ agent }: { agent: Agent }) {

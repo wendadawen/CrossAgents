@@ -37,7 +37,7 @@ import { startNew } from "./menubar";
 import { level, resetText, tightest } from "./lib/quota";
 import { openBeside } from "./panes";
 import { useExtensions } from "./extensions/defaults";
-import { useQuota } from "./views/Quota";
+import { useQuota } from "./lib/quotaStore";
 import { markWords } from "./lib/connection";
 import { useConnectionState } from "./lib/useConnection";
 import { OsIcon } from "./osIcon";

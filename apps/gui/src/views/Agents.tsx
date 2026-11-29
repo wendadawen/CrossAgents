@@ -18,7 +18,13 @@ import {
   sessionHref,
   useAgents,
 } from "../components";
-import { onHubEvent, usePlugins, useSharedHubResource } from "../hub";
+import {
+  recordInstallJobError,
+  useInstallJobs,
+  usePlugins,
+  useSharedHubResource,
+  type InstallJobProgress,
+} from "../hub";
 import { useArmed } from "../parts";
 import { AvatarChoice } from "./AvatarGallery";
 import { ConnectExternal, ConnectInstructions } from "./External";
@@ -138,7 +144,7 @@ export function VendorCliSection({
 }) {
   const plugins = usePlugins();
   const [confirm, setConfirm] = useState<Job>();
-  const [jobs, setJobs] = useState<Record<string, Progress>>({});
+  const jobs = useInstallJobs();
   // A click the hub refused because that plugin already has a job: said in words, per row.
   const [refused, setRefused] = useState<{ plugin: string; text: string }>();
   // The POST is out; the probes themselves show in each row's `probing`.
@@ -176,38 +182,18 @@ export function VendorCliSection({
       });
   }, [reload]);
 
-  useEffect(
-    () =>
-      onHubEvent((e) => {
-        if (e.type === "cli.install.started") {
-          const { plugin, action } = e.data;
-          setJobs((all) => ({ ...all, [plugin]: { plugin, action, lines: [], dropped: 0 } }));
-        } else if (e.type === "cli.install.output") {
-          const { plugin, line, dropped } = e.data;
-          setJobs((all) => {
-            const job = all[plugin];
-            if (!job) return all;
-            // Only the tail is kept: an installer may print thousands of lines.
-            return { ...all, [plugin]: { ...job, lines: [...job.lines, line].slice(-200), dropped } };
-          });
-        } else if (e.type === "cli.install.finished") {
-          const { plugin, ok, reason, code } = e.data;
-          setRefused((said) => (said?.plugin === plugin ? undefined : said));
-          setJobs((all) => {
-            const job = all[plugin];
-            if (!job) return all;
-            return { ...all, [plugin]: { ...job, done: { ok, reason: reason ?? undefined, code: code ?? undefined } } };
-          });
-        }
-      }),
-    [],
-  );
-
   const plugin = (plugins.data ?? []).find((p) => p.name === pluginName);
   const cli = plugin?.cli;
+  const activeJob = jobs[pluginName];
   const probing = !!cli?.probing;
   const selfChecking = !!cli?.self_checking;
   const detecting = asking || probing;
+
+  useEffect(() => {
+    if (activeJob) {
+      setRefused((said) => (said?.plugin === pluginName ? undefined : said));
+    }
+  }, [activeJob, pluginName]);
 
   useEffect(() => {
     if (!probing) return;
@@ -241,10 +227,7 @@ export function VendorCliSection({
         reload();
         return;
       }
-      setJobs((all) => ({
-        ...all,
-        [job.plugin]: { plugin: job.plugin, action: job.action, lines: [], dropped: 0, done: { ok: false, reason: errorText(err) } },
-      }));
+      recordInstallJobError(job.plugin, job.action, errorText(err));
     }
   }
 
@@ -417,13 +400,6 @@ export function VendorCliSection({
 }
 
 type Job = { plugin: string; action: "install" | "upgrade"; argv: string[]; described_by?: string };
-type Progress = {
-  plugin: string;
-  action: string;
-  lines: string[];
-  dropped: number;
-  done?: { ok: boolean; reason?: string; code?: number };
-};
 
 /** What a description says it came from, in words for the confirmation box. */
 function describedBy(source?: string): string {
@@ -553,7 +529,7 @@ function InstallConfirm({ job, onCancel, onRun }: { job: Job; onCancel: () => vo
 }
 
 /** What the running install printed, last lines first thing shown; the rest folds away. */
-function InstallProgress({ job }: { job: Progress }) {
+function InstallProgress({ job }: { job: InstallJobProgress }) {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? job.lines : job.lines.slice(-6);
   const running = !job.done;

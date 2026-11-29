@@ -26,7 +26,7 @@ import { chatBody, newChatRequest, runSessionFields, sessionStateKey, usabilityO
 import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
 import * as draft from "../lib/draft";
-import { useQuota } from "./Quota";
+import { useQuota } from "../lib/quotaStore";
 import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
 import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";

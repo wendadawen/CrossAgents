@@ -7,6 +7,7 @@ import type { Agent } from "@bindings/Agent";
 import type { Event as HubEvent } from "@bindings/Event";
 import type { HubInfo } from "@bindings/HubInfo";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
+import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { Work } from "@bindings/Work";
 import { api, errorText, getBridge, refuseRequests } from "./api";
@@ -226,6 +227,7 @@ export const NODES_KEY = "nodes";
 export const WORKS_KEY = "works";
 export const QUESTIONS_KEY = "questions";
 export const QUOTA_KEY = "quota";
+export const NETWORK_KEY = "network";
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
 const isAgentEvent = (e: HubEvent) =>
@@ -240,6 +242,13 @@ const isNodeEvent = (e: HubEvent) =>
   e.type === "device.revoked";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
+const isNetworkEvent = (e: HubEvent) =>
+  e.type === "network.changed" ||
+  e.type === "account.created" ||
+  e.type === "account.updated" ||
+  e.type === "account.removed";
+
+const loadNetwork = (): Promise<NetworkOverview> => api.network();
 
 const agentsLoadedListeners = new Set<(agents: readonly Agent[]) => void>();
 export function onAgentsLoaded(listener: (agents: readonly Agent[]) => void): () => void {
@@ -284,6 +293,73 @@ const fallbackPredicates = new Map<string, (event: HubEvent) => boolean>();
 
 export function onHubReset(listener: () => void): () => void {
   return hubCache.onReset(listener);
+}
+
+export type InstallJobProgress = {
+  plugin: string;
+  action: string;
+  lines: string[];
+  dropped: number;
+  done?: { ok: boolean; reason?: string; code?: number };
+};
+
+const installJobListeners = new Set<() => void>();
+let installJobsSnapshot: Record<string, InstallJobProgress> = {};
+function emitInstallJobs() {
+  installJobListeners.forEach((l) => l());
+}
+onHubReset(() => {
+  if (Object.keys(installJobsSnapshot).length === 0) return;
+  installJobsSnapshot = {};
+  emitInstallJobs();
+});
+onHubEvent((e) => {
+  if (e.type === "cli.install.started") {
+    const { plugin, action } = e.data;
+    installJobsSnapshot = {
+      ...installJobsSnapshot,
+      [plugin]: { plugin, action, lines: [], dropped: 0 },
+    };
+    emitInstallJobs();
+  } else if (e.type === "cli.install.output") {
+    const { plugin, line, dropped } = e.data;
+    const job = installJobsSnapshot[plugin];
+    if (!job) return;
+    // Only the tail is kept: an installer may print thousands of lines.
+    installJobsSnapshot = {
+      ...installJobsSnapshot,
+      [plugin]: { ...job, lines: [...job.lines, line].slice(-200), dropped },
+    };
+    emitInstallJobs();
+  } else if (e.type === "cli.install.finished") {
+    const { plugin, ok, reason, code } = e.data;
+    const job = installJobsSnapshot[plugin];
+    if (!job) return;
+    installJobsSnapshot = {
+      ...installJobsSnapshot,
+      [plugin]: { ...job, done: { ok, reason: reason ?? undefined, code: code ?? undefined } },
+    };
+    emitInstallJobs();
+  }
+});
+
+/** Persistent per-plugin CLI install/upgrade progress shared across vendor tab switches. */
+export function useInstallJobs(): Record<string, InstallJobProgress> {
+  return useSyncExternalStore(
+    (l) => {
+      installJobListeners.add(l);
+      return () => installJobListeners.delete(l);
+    },
+    () => installJobsSnapshot,
+  );
+}
+
+export function recordInstallJobError(plugin: string, action: string, reason: string): void {
+  installJobsSnapshot = {
+    ...installJobsSnapshot,
+    [plugin]: { plugin, action, lines: [], dropped: 0, done: { ok: false, reason } },
+  };
+  emitInstallJobs();
 }
 
 onHubEvent((event) => {
@@ -476,6 +552,17 @@ export function useSharedQuestions() {
   return useSharedHubResource<ListQuestionsResponse>(QUESTIONS_KEY, loadQuestions, isQuestionEvent, {
     pinned: true,
   });
+}
+
+export function useSharedNetwork() {
+  return useSharedHubResource<NetworkOverview>(NETWORK_KEY, loadNetwork, isNetworkEvent, {
+    pinned: true,
+  });
+}
+
+export function seedNetworkOverview(data: NetworkOverview): void {
+  fallbackPredicates.set(NETWORK_KEY, isNetworkEvent);
+  hubCache.seed(NETWORK_KEY, data, loadNetwork, { pinned: true });
 }
 
 /**

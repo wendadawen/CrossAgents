@@ -81,7 +81,7 @@ import { wsKey } from "../workspace";
 import { RunModeTag } from "../runmode";
 import { openTool } from "../panes";
 import { RelatedLessons, RunIssues } from "../lessons/RunIssues";
-import { useQuota } from "./Quota";
+import { useQuota } from "../lib/quotaStore";
 import { SessionView, useSideSlot } from "./Session";
 
 function concerns(runId: string, e: HubEvent): boolean {

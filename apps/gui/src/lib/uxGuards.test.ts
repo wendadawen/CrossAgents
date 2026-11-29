@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-const srcDir = new URL("..", import.meta.url).pathname;
+const srcDir = fileURLToPath(new URL("..", import.meta.url));
 const repoRoot = join(srcDir, "../../..");
 
 function readGui(rel: string): string {
@@ -200,6 +201,7 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
 
 test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCard, supports editing & self-check, and fixes Network add-proxy UX", () => {
   const servicesTsx = readGui("views/Services.tsx");
+  const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
   const quotaTsx = readGui("views/Quota.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
@@ -208,7 +210,7 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(servicesTsx.includes("key={`accounts-${activeVendor}`}"), true);
   assert.equal(servicesTsx.includes("key={`models-${activeVendor}`}"), true);
   assert.equal(servicesTsx.includes("key={activeVendor}"), false);
-  assert.equal(servicesTsx.includes("model-account-pills"), true);
+  assert.equal(vendorModelsTsx.includes("model-account-pills"), true);
 
   const cardStart = quotaTsx.indexOf("function ServiceAccountCard(");
   const cardEnd = quotaTsx.indexOf("/** Account i's colour in every chart", cardStart);

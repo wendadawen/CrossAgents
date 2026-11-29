@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { NetworkOverview } from "@bindings/NetworkOverview";
+import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorText } from "../api";
 import { ErrorBox, InfoTip, SettingLabel, VendorMark } from "../components";
+import { seedNetworkOverview, useSharedNetwork } from "../hub";
 import { isImeEvent } from "../lib/ime";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,
@@ -15,47 +15,33 @@ import {
 import { planLabel } from "../lib/quota";
 import { formatAccountLabel } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
-import { useQuota } from "./Quota";
+import { useQuota } from "../lib/quotaStore";
 
 export function NetworkPage() {
   const perspective = useHubPerspective();
   const quota = useQuota();
-  const [overview, setOverview] = useState<NetworkOverview>();
-  const [loading, setLoading] = useState(true);
+  const network = useSharedNetwork();
+  const overview = network.data;
+  const loading = network.loading && !overview;
   const [probingAll, setProbingAll] = useState(false);
   const [probingId, setProbingId] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [customUrl, setCustomUrl] = useState("");
   const [customLabel, setCustomLabel] = useState("");
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(undefined);
-    try {
-      setOverview(await api.network());
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const error = actionError ?? network.error;
 
   async function saveDefaultProxy(next: string | null) {
     setSaving(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       const updated = await api.updateNetwork({ default_proxy: next });
-      setOverview(updated);
+      seedNetworkOverview(updated);
       const probed = await api.probeNetwork({});
-      setOverview(probed);
+      seedNetworkOverview(probed);
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -64,7 +50,7 @@ export function NetworkPage() {
   async function toggleCnGuard(provider: string) {
     if (!overview) return;
     setSaving(true);
-    setError(undefined);
+    setActionError(undefined);
     const active = new Set(overview.cn_guard_providers);
     if (active.has(provider)) {
       active.delete(provider);
@@ -72,9 +58,9 @@ export function NetworkPage() {
       active.add(provider);
     }
     try {
-      setOverview(await api.updateNetwork({ cn_guard_providers: [...active] }));
+      seedNetworkOverview(await api.updateNetwork({ cn_guard_providers: [...active] }));
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -82,12 +68,12 @@ export function NetworkPage() {
 
   async function saveAccountProxy(accountId: string, next: string | null) {
     setProbingId(accountId);
-    setError(undefined);
+    setActionError(undefined);
     try {
       await api.setAccountEgress(accountId, { proxy: next });
-      setOverview(await api.probeNetwork({ account_id: accountId }));
+      seedNetworkOverview(await api.probeNetwork({ account_id: accountId }));
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setProbingId((cur) => (cur === accountId ? undefined : cur));
     }
@@ -95,11 +81,11 @@ export function NetworkPage() {
 
   async function probeAll() {
     setProbingAll(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
-      setOverview(await api.probeNetwork({}));
+      seedNetworkOverview(await api.probeNetwork({}));
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setProbingAll(false);
     }
@@ -107,11 +93,11 @@ export function NetworkPage() {
 
   async function probeOne(accountId: string) {
     setProbingId(accountId);
-    setError(undefined);
+    setActionError(undefined);
     try {
-      setOverview(await api.probeNetwork({ account_id: accountId }));
+      seedNetworkOverview(await api.probeNetwork({ account_id: accountId }));
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setProbingId((cur) => (cur === accountId ? undefined : cur));
     }
@@ -121,7 +107,7 @@ export function NetworkPage() {
     const url = customUrl.trim();
     if (!url) return;
     setSaving(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       await api.saveEgressProxy({
         url,
@@ -130,16 +116,16 @@ export function NetworkPage() {
       if (setAsDefault) {
         const normalized = url.includes("://") ? url : `http://${url}`;
         const next = await api.updateNetwork({ default_proxy: normalized });
-        setOverview(next);
-        setOverview(await api.probeNetwork({}));
+        seedNetworkOverview(next);
+        seedNetworkOverview(await api.probeNetwork({}));
       } else {
-        setOverview(await api.network());
+        seedNetworkOverview(await api.network());
       }
       setCustomUrl("");
       setCustomLabel("");
       setAdding(false);
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setSaving(false);
     }
@@ -147,16 +133,16 @@ export function NetworkPage() {
 
   async function removeCustomProxy(url: string) {
     setSaving(true);
-    setError(undefined);
+    setActionError(undefined);
     try {
       await api.saveEgressProxy({ url, remove: true });
       if (overview?.default_proxy?.toLowerCase() === url.toLowerCase()) {
-        setOverview(await api.updateNetwork({ default_proxy: null }));
+        seedNetworkOverview(await api.updateNetwork({ default_proxy: null }));
       } else {
-        setOverview(await api.network());
+        seedNetworkOverview(await api.network());
       }
     } catch (err) {
-      setError(errorText(err));
+      setActionError(errorText(err));
     } finally {
       setSaving(false);
     }

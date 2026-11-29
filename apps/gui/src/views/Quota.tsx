@@ -12,7 +12,8 @@ import type { TokenTotals } from "@bindings/TokenTotals";
 import { api, errorText } from "../api";
 import { DayColumns, RankBars, compact, dailySeries } from "../charts";
 import { ErrorBox, Field, Icon, VendorMark, ago, vendorName } from "../components";
-import { QUOTA_KEY, prefetchHubResource, refreshHubResource, useSharedHubResource, type HubEvent } from "../hub";
+import { useSharedHubResource } from "../hub";
+import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prettyModel } from "../lib/models";
 import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
@@ -29,61 +30,7 @@ import {
 import { useHubPerspective } from "../lib/usePerspective";
 import { useArmed } from "../parts";
 
-/** Live figures are cached by the hub for a minute; re-read about as often. */
-const REFRESH_MS = 60_000;
-
-function quotaVisible() {
-  return typeof document === "undefined" || document.visibilityState === "visible";
-}
-
-const loadQuota = () => api.quota();
-const isQuotaEvent = (e: HubEvent) => e.type.startsWith("account.");
-let quotaSubscribers = 0;
-let quotaTimer: ReturnType<typeof setInterval> | undefined;
-
-function ensureQuotaIfVisible() {
-  if (!quotaVisible()) return;
-  prefetchHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
-    maxAgeMs: REFRESH_MS,
-    canLoad: quotaVisible,
-    pinned: true,
-  });
-}
-
-function periodicQuotaRefresh() {
-  if (quotaVisible()) void refreshHubResource(QUOTA_KEY);
-}
-
-export function prefetchQuota() {
-  ensureQuotaIfVisible();
-}
-
-export function useQuota() {
-  // Even the sidebar's quota summary can start vendor CLIs through the hub.
-  const quota = useSharedHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
-    maxAgeMs: REFRESH_MS,
-    canLoad: quotaVisible,
-    pinned: true,
-  });
-  useEffect(() => {
-    quotaSubscribers++;
-    if (quotaSubscribers === 1 && typeof window !== "undefined" && typeof document !== "undefined") {
-      quotaTimer = setInterval(periodicQuotaRefresh, REFRESH_MS);
-      window.addEventListener("focus", ensureQuotaIfVisible);
-      document.addEventListener("visibilitychange", ensureQuotaIfVisible);
-    }
-    return () => {
-      quotaSubscribers = Math.max(0, quotaSubscribers - 1);
-      if (quotaSubscribers === 0 && typeof window !== "undefined" && typeof document !== "undefined") {
-        clearInterval(quotaTimer);
-        quotaTimer = undefined;
-        window.removeEventListener("focus", ensureQuotaIfVisible);
-        document.removeEventListener("visibilitychange", ensureQuotaIfVisible);
-      }
-    };
-  }, []);
-  return quota;
-}
+export { prefetchQuota, useQuota };
 
 type MeterMode = "remain" | "used";
 type AccountHealth = Level | "unknown";
