@@ -19,6 +19,7 @@ import { queueSourceLabel } from "../lib/queueSource";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
 import { useIsTouch } from "../lib/useInputMode";
+import { useIsNarrow } from "../lib/layout";
 import { isImeEvent } from "../lib/ime";
 import { mentionsFor, useMention } from "../mention";
 import { ModelEffortPicks } from "../modelPick";
@@ -38,33 +39,46 @@ const QUEUE_OPEN = "crossagents.queueOpen";
  * 排队中 · 原因 on the bubble itself (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). These are shown
  * as they are; the hub owns when they go out.
  */
-export function QueuePanel({ agent, agents, queued, delivery }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus }) {
-  const [open, setOpen] = useState(() => {
+export function QueuePanel({ agent, agents, queued, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
+  const [remembered, setRemembered] = useState(() => {
     try {
       return localStorage.getItem(QUEUE_OPEN) !== "0";
     } catch {
       return true;
     }
   });
+  // A phone (docs/design/v4 §6.3): one line over the composer, opened by a tap and never
+  // remembered open, so it does not stand on the conversation every time it is opened.
+  const [opened, setOpened] = useState(false);
+  const open = compact ? opened : remembered;
   if (!queued.length) return null;
 
   const toggle = () => {
-    setOpen(!open);
+    if (compact) {
+      setOpened(!opened);
+      return;
+    }
+    setRemembered(!remembered);
     try {
-      localStorage.setItem(QUEUE_OPEN, open ? "0" : "1");
+      localStorage.setItem(QUEUE_OPEN, remembered ? "0" : "1");
     } catch {
       // Remembered for this page only.
     }
   };
+  const firstText = queued[0]?.input ? (isKickoff(queued[0].input) ? "开始新一轮" : queued[0].input.split("\n")[0]) : "";
 
   return (
-    <div className="queue">
+    <div className={`queue ${compact ? "queue-compact" : ""}`.trim()}>
       <button className="queue-head" onClick={toggle} aria-expanded={open}>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
         接下来 · {queued.length}
-        <span className="muted small">{queueHeading(delivery.state, displayName(agent))}</span>
+        {compact && !open ? (
+          <span className="queue-peek">{firstText}</span>
+        ) : (
+          <span className="muted small">{queueHeading(delivery.state, displayName(agent))}</span>
+        )}
       </button>
       {open &&
         queued.map((turn) => {
@@ -153,6 +167,12 @@ export function Composer({
   const files = useHeld(setError, support, driver);
   const note = supportNote(support, driver);
   const touch = useIsTouch();
+  const narrow = useIsNarrow();
+  // A phone (docs/design/v4 §6.3): one line, the input and send, until the person starts on a
+  // message; model, reasoning and attach come with focus or a draft. A tap on those keeps it
+  // open: a blur right after a press inside the composer is that press, not leaving it.
+  const [focused, setFocused] = useState(false);
+  const pressedInside = useRef(0);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -259,6 +279,8 @@ export function Composer({
     void send(action === "interrupt-send" ? "now" : action === "steer" ? "steer" : "queue");
   }
 
+  const collapsed = narrow && touch && !focused && !draft.trim() && !files.held.length;
+
   if (plan) {
     return <PlanDock key={plan.run.id} run={plan.run} onDone={onPlanDone} onReply={() => setDeferred([...deferred, plan.run.id])} />;
   }
@@ -275,7 +297,22 @@ export function Composer({
           Plan 待审批 · {plans[0].run.plan.length} 个任务 · 展开审批
         </button>
       )}
-      <div className="composer" onDrop={files.onDrop} onDragOver={files.onDragOver}>
+      <div
+        className={`composer ${collapsed ? "composer-collapsed" : ""}`.trim()}
+        onDrop={files.onDrop}
+        onDragOver={files.onDragOver}
+        onPointerDown={() => (pressedInside.current = Date.now())}
+        onFocus={() => setFocused(true)}
+        onBlur={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          const box = e.currentTarget;
+          // Let a press inside finish first (iOS does not focus a tapped button).
+          window.setTimeout(() => {
+            if (Date.now() - pressedInside.current < 400 || box.contains(document.activeElement)) return;
+            setFocused(false);
+          }, 200);
+        }}
+      >
         {slash.menu}
         {mention.menu}
         <HeldFiles files={files.held} onRemove={files.remove} />
@@ -324,9 +361,13 @@ export function Composer({
         </div>
       </div>
       {(() => {
+        // A phone says only what is wrong or under way (a note, 压缩中): how sending queues is
+        // already the placeholder's line (docs/design/v4 §6.3).
         const hintText = compact.busy
           ? "压缩中…"
-          : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
+          : narrow && touch
+            ? ""
+            : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
         if (!note && !hintText) return null;
         return (
           <div className="composer-hint">

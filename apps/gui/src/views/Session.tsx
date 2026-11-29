@@ -45,6 +45,7 @@ import { shownTab } from "../lib/docks";
 import { terminalsAvailable, toggleTerminal, useTabShows } from "../terminal";
 import { useWidths } from "../lib/widths";
 import { useSidebar } from "../titlebar";
+import { useIsNarrow } from "../lib/layout";
 import { planWaitsForPerson } from "../lib/policy";
 import { runState, taskState } from "../lib/taskState";
 import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveKey, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
@@ -225,6 +226,7 @@ export function SessionView({
   useEffect(() => (agentId ? view(agentId) : undefined), [agentId]);
 
   const sidebar = useSidebar();
+  const narrow = useIsNarrow();
   const { state: panesState } = useLayout();
   const floatTools = useWidths(sidebar.docked).float;
   const toolsOpen = panesState.docks.right.open && !floatTools;
@@ -355,7 +357,8 @@ export function SessionView({
           onClose={onClose ?? onClosePane}
         />
         {head?.below}
-        <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />
+        {/* A phone: one screen, one question (docs/design/v4 §6.4); the folded list goes. */}
+        {!narrow && <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
         <LeadStateContext.Provider value={{ working: !!runningTurn, personSentAt: lastPersonSentAt(turns) }}>
@@ -394,9 +397,10 @@ export function SessionView({
               own strip (`top`), scoped to that run, so the dock's list would add every other run's
               「告诉你」 (docs/tasks/SELF.md B3). */}
           {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} from={agent.id} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
-          {!onClose && !sidebar.docked && <NeedsYouStrip agents={everyone} tree={runs} />}
+          {/* Who else waits on you is the list's and 待办's question; a phone's conversation keeps to its own. */}
+          {!onClose && !sidebar.docked && !narrow && <NeedsYouStrip agents={everyone} tree={runs} />}
           {!side && <RunStrip runs={liveRuns} agents={everyone} />}
-          <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={transcript.delivery} />
+          <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={transcript.delivery} compact={narrow} />
           {agent.status === "error" && transcript.error && !isModerationError(transcript.error) && (
             <div className="error-bar" role="alert" title={transcript.error}>
               <strong>{errorHint(transcript.error, transcript.exit)}</strong>
@@ -559,8 +563,10 @@ export type HeaderExtras = {
   /** The pin's key (pinKey.work); the conversation's own otherwise. */
   pin?: string;
   menu?: HeaderMenuItem[];
-  /** Under the header: a phone's progress strip, a toast. */
+  /** Under the header: a toast. */
   below?: ReactNode;
+  /** Where the side does not fit (a phone): under the title, in place of who and which model. */
+  sub?: ReactNode;
 };
 
 /**
@@ -615,6 +621,7 @@ function Header({
   const titled = !!extras?.title;
   const topic = titled ? undefined : agent.topic?.trim();
   const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
+  const sub = useSideSlot().narrow ? extras?.sub : undefined;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -642,15 +649,17 @@ function Header({
           ) : (
             <AgentName agent={agent} />
           )}
-          <span className="ca-chat-who" title={driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}>
-            {(topic || titled) && <AgentName agent={agent} small />}
-            {model && (
-              <span className={topic || titled ? "ca-chat-model" : undefined}>
-                {topic || titled ? "，" : ""}
-                {model}
-              </span>
-            )}
-          </span>
+          {sub ?? (
+            <span className="ca-chat-who" title={driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}>
+              {(topic || titled) && <AgentName agent={agent} small />}
+              {model && (
+                <span className={topic || titled ? "ca-chat-model" : undefined}>
+                  {topic || titled ? "，" : ""}
+                  {model}
+                </span>
+              )}
+            </span>
+          )}
         </span>
         {task ? (
           <a className="v3-st act" role="status" href={`#/runs/${task.run}/tasks/${task.id}`} title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}>
@@ -1217,7 +1226,8 @@ function RoundDivider({ round }: { round: RoundMark & { round_id?: string } }) {
         {round.title}
       </span>
       <span className={`round-state ${state.tone}`}>
-        <span aria-hidden="true">{state.glyph}</span> {state.word}
+        {/* A round that ended well, landed or not, is 「完成」 (docs/design/v4 第 4 节, §6.4). */}
+        <span aria-hidden="true">{state.glyph}</span> {state.tone === "ok" ? "完成" : state.word}
       </span>
       <span className="round-at" title={time(round.at)}>
         {clock(round.at)}

@@ -3,7 +3,7 @@
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
 // round's state word only while it is 在做 / 等你 / 失败, and the group's few doors in ⋯: 设置
 // (计划 / 合并), 改名, 看改动, 删除这一轮. Beside the conversation sits the selected round's side
-// (RunSide.tsx); a phone gets the progress as a strip under the header that opens the same side.
+// (RunSide.tsx); a phone gets the progress under the title, in the header, and it opens the same side.
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
@@ -196,7 +196,6 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   const word = currentRun ? headWord(currentRun, tasks) : undefined;
   const below = (
     <>
-      {currentRun && <ProgressStrip run={currentRun} tasks={tasks} agents={agents.data} />}
       {toast && (
         <div className="work-toast" role="status">
           {toast}
@@ -228,7 +227,15 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
     <SessionView
       key={work.lead}
       name={work.lead}
-      head={{ title, loadingTitle: work.title, state: word, pin: pinKey.work(work.id), menu, below }}
+      head={{
+        title,
+        loadingTitle: work.title,
+        state: word,
+        pin: pinKey.work(work.id),
+        menu,
+        below,
+        sub: currentRun ? <ProgressStrip run={currentRun} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,
+      }}
       top={top}
       bottom={bottom}
       side={side}

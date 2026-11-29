@@ -8,11 +8,16 @@ import { startExtensionsUi } from "./extensions/wire";
 import { startEvents } from "./hub";
 import { startChatProfileSync } from "./lib/chatProfile";
 import { startTheme } from "./lib/theme";
+import { startPhoneViewport } from "./lib/phoneViewport";
 import { installTauriBridge } from "./tauriBridge";
 import "./fonts.css";
 import "./styles.css";
 import "./shell/shell.css";
 import "./mobile.css";
+// Last: the phone layer overrides the desktop and narrow rules above it (docs/design/v4 §6.0.1).
+import "./phone.css";
+
+startPhoneViewport();
 
 function RemoteAppShell({
   client,

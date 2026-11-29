@@ -49,10 +49,19 @@ test("patchManifestXml injects permissions, FileProvider, KeepAliveService idemp
     'android:resource="@xml/apk_update_paths"',
     'android:name=".KeepAliveService"',
     'android:foregroundServiceType="remoteMessaging"',
+    'android:windowSoftInputMode="adjustResize"',
   ]) {
     assert.ok(once.includes(needle), `expected manifest to include ${needle}`);
   }
   assert.equal(patchManifestXml(once), once);
+});
+
+test("patchManifestXml makes the keyboard resize MainActivity, replacing a pan", () => {
+  const panned = SAMPLE_MANIFEST.replace('android:exported="true"', 'android:exported="true" android:windowSoftInputMode="adjustPan|stateHidden"');
+  const out = patchManifestXml(panned);
+  assert.ok(out.includes('android:windowSoftInputMode="adjustResize"'));
+  assert.ok(!out.includes("adjustPan"));
+  assert.equal(out.match(/windowSoftInputMode/g).length, 1);
 });
 
 test("patchMainActivityKt supports braceful and braceless MainActivity idempotently", () => {
@@ -67,6 +76,9 @@ test("patchMainActivityKt supports braceful and braceless MainActivity idempoten
   assert.ok(braceful.includes("override fun onDestroy()"));
   assert.ok(braceful.includes("crossAgentsUpdater?.destroy()"));
   assert.ok(braceful.includes("enableEdgeToEdge()"));
+  assert.ok(braceful.includes("fitPageToVisibleArea()"));
+  assert.ok(braceful.includes("WindowInsetsCompat.Type.ime()"));
+  assert.ok(braceful.includes("import androidx.core.view.ViewCompat"));
   assert.equal(patchMainActivityKt(braceful), braceful);
 
   const braceless = patchMainActivityKt(SAMPLE_ACTIVITY_BRACELESS);

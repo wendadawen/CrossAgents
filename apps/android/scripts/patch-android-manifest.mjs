@@ -41,6 +41,7 @@ const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
         webView.addJavascriptInterface(updater, "CrossAgentsAndroidUpdater")
         webView.addJavascriptInterface(KeepAliveBridge(this), "CrossAgentsAndroidKeepAlive")
         super.onWebViewCreate(webView)
+        fitPageToVisibleArea()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
@@ -52,6 +53,24 @@ const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
                 }
             }
         })
+    }
+
+    // The template's enableEdgeToEdge() draws the page under the status bar, the navigation bar
+    // and the keyboard, and on Android 15 the window no longer shrinks for the keyboard either:
+    // the WebView kept its full height and Chromium panned the whole page up to show the input,
+    // so the header slid under the status bar (docs/design/v4/phone-real/work-chat-keyboard.jpg).
+    // Pad the content view by the bars and by the keyboard instead, so the page is laid out in
+    // exactly the area the person can see: the header stays, the conversation gets shorter and
+    // the composer sits on the keyboard. Consumed here, so nothing below pads a second time.
+    private fun fitPageToVisibleArea() {
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(content)
     }
 
     override fun onResume() {
@@ -81,6 +100,15 @@ export function patchManifestXml(rawXml) {
     xml = xml.replace("<application", `${inserted}\n    <application`);
   }
 
+  // The keyboard resizes the window (pre-Android 11 needs this to report the keyboard's insets
+  // at all), never pans it: a pan pushes the page's header off the top (MainActivity
+  // fitPageToVisibleArea).
+  xml = xml.replace(/<activity\b[^>]*android:name="\.MainActivity"[^>]*>/s, (tag) =>
+    /android:windowSoftInputMode="[^"]*"/.test(tag)
+      ? tag.replace(/android:windowSoftInputMode="[^"]*"/, 'android:windowSoftInputMode="adjustResize"')
+      : tag.replace("<activity", '<activity\n            android:windowSoftInputMode="adjustResize"'),
+  );
+
   if (!xml.includes("android:usesCleartextTraffic=")) {
     xml = xml.replace("<application", '<application\n        android:usesCleartextTraffic="true"');
   }
@@ -108,6 +136,9 @@ export function patchMainActivityKt(rawSource) {
   for (const importLine of [
     "import android.webkit.WebView",
     "import androidx.activity.OnBackPressedCallback",
+    "import android.view.ViewGroup",
+    "import androidx.core.view.ViewCompat",
+    "import androidx.core.view.WindowInsetsCompat",
   ]) {
     if (!source.includes(importLine)) {
       const pkgMatch = source.match(/^package\s+[^\r\n]+/m);

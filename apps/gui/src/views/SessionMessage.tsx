@@ -1,12 +1,16 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Quote } from "lucide-react";
+import { Copy, Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
 import { ChatAvatar } from "../ChatAvatar";
 import { CopyButton, Prose, time } from "../components";
 import { DEFAULT_CHAT_PROFILE } from "../lib/chatProfile";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../lib/messageText";
 import { typedByPerson } from "../lib/conversation";
+import { writeClipboard } from "../lib/clipboard";
+import { useIsTouch } from "../lib/useInputMode";
+import { useLongPress } from "../lib/useLongPress";
+import { AdaptiveSheet } from "../shell/AdaptiveSheet";
 import { noticeLines } from "../lib/notices";
 import type { TranscriptTurn } from "../session";
 import "./sessionmessage.css";
@@ -35,6 +39,55 @@ export function PersonMessage({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * What a long press on a message opens on a touch screen (docs/design/v4 §6.3): the copy and
+ * quote a mouse finds by hovering, which a finger cannot.
+ */
+function MessageSheet({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+  const cite = useContext(CiteContext);
+  const [failed, setFailed] = useState(false);
+  return (
+    <AdaptiveSheet open title={title} onClose={onClose} className="ca-row-sheet">
+      <div className="ca-row-sheet-list" role="menu" aria-label={title}>
+        <button
+          type="button"
+          role="menuitem"
+          className="ca-row-menu-item"
+          onClick={() =>
+            void writeClipboard(text).then(onClose, () => setFailed(true))
+          }
+        >
+          <Copy size={16} aria-hidden="true" />
+          <span className="ca-row-menu-label">{failed ? "没能复制，再试一次" : "复制"}</span>
+        </button>
+        {cite && (
+          <button
+            type="button"
+            role="menuitem"
+            className="ca-row-menu-item"
+            onClick={() => {
+              onClose();
+              cite(text);
+            }}
+          >
+            <Quote size={16} aria-hidden="true" />
+            <span className="ca-row-menu-label">引用到输入框</span>
+          </button>
+        )}
+      </div>
+    </AdaptiveSheet>
+  );
+}
+
+/** A long press on a touch screen opens the message's sheet; nothing changes for a mouse. */
+function useMessageSheet(title: string, text: string) {
+  const touch = useIsTouch();
+  const [open, setOpen] = useState(false);
+  const press = useLongPress(() => setOpen(true), touch);
+  const sheet = open ? <MessageSheet title={title} text={text} onClose={() => setOpen(false)} /> : null;
+  return { press, sheet };
+}
+
 /** What the message carried to the agent besides the person's words, kept out of the bubble's text. */
 export function RideAlong({ notices }: { notices?: string[] }) {
   const lines = noticeLines(notices);
@@ -59,8 +112,10 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
   const long = request === undefined && turn.input.length > FOLD_INPUT;
   // Cut before parsing, so a fold in the middle of a fence or a link stays text (lib/messageText).
   const shown = long && !open ? foldText(turn.input) : visible;
+  const { press, sheet } = useMessageSheet("这条消息", turn.input);
   return (
-    <div className="bubble bubble-md" title={time(turn.sent_at)}>
+    <div className="bubble bubble-md" title={time(turn.sent_at)} {...press}>
+      {sheet}
       <div className="bubble-text">
         <Prose text={shown} />
       </div>
@@ -121,8 +176,10 @@ export function AgentText({ text }: { text: string }) {
     setPop({ x: rect.left + rect.width / 2, y: Math.max(40, rect.top - 8), text: picked });
   };
 
+  const { press, sheet } = useMessageSheet("这段回复", text);
   return (
-    <div className="agent-text" ref={boxRef} onMouseUp={onMouseUp}>
+    <div className="agent-text" ref={boxRef} onMouseUp={onMouseUp} {...press}>
+      {sheet}
       <Prose text={text} />
       <div className="copy-row">
         {cite && (

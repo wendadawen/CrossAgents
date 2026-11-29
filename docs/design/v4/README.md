@@ -373,6 +373,37 @@ v3 把界面的样子（名词、单个状态词、悬停解释、收起过程�
 
 **这一节单独交给 mobile 任务。** 依据：v3 原型的手机图（`docs/design/v3/v3-p-*.png`），以及在本分支上用 mock 场景、390×844、打开触屏模拟截的现状（`docs/design/v4/phone-now/*.png`）。截图只能看到布局和触屏分支，真机上才有的问题（软键盘、安全区、Android 返回键）放在 6.8，需要真机确认。
 
+### 6.0.0 手机端的根本原因（mobile 任务补，真机截图 `phone-real/` 之后）
+
+用户在 Android 包上报的那一屏（`phone-real/work-chat.jpg`、`work-chat-keyboard.jpg`）里的每个问题，都能归到两条原因上。一条是「手机端是把桌面布局缩窄得来的」，这条判断成立；另一条是「手机特有的约束从来不是设计的出发点」，这条也成立，但它最严重的后果（软键盘）不在网页布局里，而在原生层。
+
+**一、桌面才有的东西原样带到了触屏上。** 代码里的证据：
+
+| 带过来的东西 | 桌面上为什么合理 | 在手机上变成了什么 | 证据 |
+|---|---|---|---|
+| 悬停才出现的复制 / 引用 | 鼠标悬停时出现，不占地方 | 触屏没有悬停，于是改成「一直半透明显示」，压在正文上 | `views/sessionmessage.css:54` `@media (hover: none) { opacity: 0.45 }` |
+| 自绘滚动条、轮次小地图 | 鼠标可以拖、可以悬停看目录 | 无条件渲染，在手机上是正文右侧一根刻度条和一个「—」 | `views/Session.tsx` `Conversation` 里的 `ScrollThumb`、`TurnMap` |
+| 「别人在等你」的 chip（「4 个已完成」） | 侧栏收起时，这是侧栏信息的替身 | 手机上侧栏永远「收起」，于是每段对话的输入框上都多出一行别人的事 | `Session.tsx` `!sidebar.docked && <NeedsYouStrip>` |
+| 「关联工作」、顶栏下的进度条 | 宽屏有空间，多一栏信息不挤 | 手机上每一样各占一行，叠起来占掉半屏 | `WorkContext`、`ProgressStrip` |
+| 记住上次打开的东西 | 桌面列表一直在左边，「对话」回到上次那段对话 = 回到原样 | 手机上列表就是「对话」这个 tab 的页面，回到上次那段对话 = 跳进一个工作组，回不到列表 | `App.tsx` `chatsHref` 用 `recalledChatRoute`；排队面板的展开状态记在 localStorage |
+
+**二、手机特有的约束没有被当成出发点。**
+
+- **软键盘（真机截图第二张，这是根因）**：Android 包由 Tauri 模板生成，`MainActivity` 调用了 `enableEdgeToEdge()`，页面画在状态栏、导航栏和键盘底下；Android 15 起，edge-to-edge 的窗口不再因为键盘缩小（`adjustResize` 不起作用），而我们的原生层没有处理 inset。于是 WebView 始终是全屏高，Chromium 为了让输入框可见，把整页往上平移，顶栏滑进了状态栏底下。网页这边也从没处理过：viewport 没有 `interactive-widget`，代码里没有任何 `visualViewport`。验证：在一个会因键盘缩小页面的环境里（mock 把视口压到 520px），旧布局本身是对的（`phone-before/work-phone-keyboard.png`），所以问题出在「页面没被缩小」，不在 CSS。
+- **安全区**：viewport 没有 `viewport-fit=cover`，`env(safe-area-inset-*)` 在 iOS 上恒为 0；Android WebView 里也是 0。
+- **一屏一件事、返回栈**：tab 应该永远回到它的根页面，这是手机的返回栈约定；被桌面的「回到上次」盖掉了。
+- **单手、手指**：返回按钮 28px、顶栏标题不限宽时把返回按钮挤出去；正文 14px。
+- **横向溢出**：`.convo { overflow: auto }` 让任何一个比屏幕宽的后代（行内代码里的长路径、长链接、旧版的执行条卡片）都能让整段对话左右滚动。在 mock 场景里用 390px 扫了 24 个场景，现在的代码里没有再找到超宽的元素（真机那一屏的版本更早，那里有已被 work-ui 删掉的「主导」执行条）；所以这里定规则从源头堵住，而不是找一个元素修。
+
+**三、手机端规则（mobile 任务按这几条实现，写在 `apps/gui/src/phone.css` 文件头，后加的手机样式都放这里）**
+
+1. **页面就是看得见的那块。** 外壳高度取 visual viewport（`lib/phoneViewport.ts` 写 `--app-height`）；Android 原生层按状态栏、导航栏和键盘给内容让位（`apps/android/scripts/patch-android-manifest.mjs` 的 `fitPageToVisibleArea`，并把 `windowSoftInputMode` 设为 `adjustResize`）；viewport 加 `interactive-widget=resizes-content, viewport-fit=cover`。结果：键盘弹出时顶栏不动，只有消息区变矮，输入框贴在键盘上，状态栏的位置一直留着。
+2. **正文上不浮东西，触屏上不出现只为鼠标准备的东西。** 不渲染自绘滚动条和小地图，不显示复制图标；长按消息（500ms）弹出底部菜单：复制、引用。
+3. **页面永不横向滚动。** 正文、行内代码、链接在窄屏上任意处折行；代码块、表格、图在自己的框里滚动。
+4. **次要的东西只占一行或不占行。** 工作组进度放进顶栏标题下面；排队面板一行、默认收起、不记忆；别人的事交给列表和待办；输入框平时一行，开始写才出现模型和推理。
+5. **tab 永远打开它的根页面，在根页面再点一次回到顶部。** 桌面保持「回到上次那段对话」，因为桌面的列表一直在旁边。
+6. **手指的尺寸。** 返回、⋯、上下文圆环的可点区域 44×44；返回按钮不收缩，标题单行省略，状态词不省略；正文 15px，次要文字 13px；页面标题、分组标题、行左对齐在 16px。
+
 ### 6.0 先弄清楚手机端是怎么来的
 
 - 手机端**没有单独的界面**。同一套组件，在宽度小于 760px 时由 `useIsNarrow()`（`lib/layout.ts:7`）和各个 css 里的 `@media (max-width: 759px)` 换成单栏：列表和详情前后两屏（`App.tsx:592-640`）、底部 tabbar（`App.tsx:653-668`，样式 `shell/shell.css:931-960`）、详情页左边缘右滑返回（`App.tsx:473-550`）。触屏另由 `useIsTouch()`（`lib/useInputMode.ts:10`，`pointer: coarse`）区分。
