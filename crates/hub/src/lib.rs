@@ -141,6 +141,9 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             None
         }
     };
+    // The common user-tool directories a desktop-launched hub's `PATH` lacks: the checks and
+    // setup of a run get them appended, as the agents' sessions already do.
+    let tool_dirs = crossagents_drivers::process::common_tool_dirs();
     let token = ensure_token(&paths)?;
     let read_token = ensure_token_at(&paths.token_read())?;
     let store = Arc::new(SqliteStore::open(&paths.db()).await?);
@@ -240,6 +243,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         url: OnceLock::new(),
         worktrees: paths.home.join("worktrees"),
         shims: shims.clone(),
+        tool_dirs: tool_dirs.clone(),
         orchestrator: Arc::new(OnceLock::new()),
     });
     let cli_runs = Arc::new(cli_runs::CliRuns::load(paths.cli_runs()));
@@ -330,12 +334,14 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             worktrees: Some(paths.home.join("worktrees")),
             locks: Some(paths.home.join("locks")),
             shims: shims.clone(),
+            tool_dirs: tool_dirs.clone(),
             ..ShellVerifier::default()
         }),
         OrchestratorConfig {
             worktrees: paths.home.join("worktrees"),
             locks: paths.home.join("locks"),
             shims,
+            tool_dirs,
             max_nudges: 2,
             build_cache_limit: config.build_cache_limit,
         },

@@ -232,24 +232,15 @@ fn search(dirs: impl IntoIterator<Item = PathBuf>, name: &str, skip: &Path) -> O
 }
 
 /// Where rustup puts a Rust tool: `$CARGO_HOME/bin` when that is set, then `~/.cargo/bin`
-/// (`%USERPROFILE%\.cargo\bin` on Windows), then the common user-tool directories the drivers
-/// already search for CLIs.
+/// (`%USERPROFILE%\.cargo\bin` on Windows). Nothing else: a rustup `cargo` lives there, and
+/// searching the system directories too would find it wherever a symlink to it sits.
 fn rust_fallback_dirs() -> Vec<PathBuf> {
     let cargo_home = std::env::var_os("CARGO_HOME").filter(|value| !value.is_empty());
-    let home = home_dir();
-    fallback_dirs_in(
-        cargo_home.as_deref(),
-        home.as_deref(),
-        crossagents_drivers::process::common_tool_dirs(),
-    )
+    fallback_dirs_in(cargo_home.as_deref(), home_dir().as_deref())
 }
 
 /// [`rust_fallback_dirs`] from its inputs, for tests.
-fn fallback_dirs_in(
-    cargo_home: Option<&OsStr>,
-    home: Option<&Path>,
-    common: Vec<PathBuf>,
-) -> Vec<PathBuf> {
+fn fallback_dirs_in(cargo_home: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(cargo_home) = cargo_home {
         dirs.push(Path::new(cargo_home).join("bin"));
@@ -257,7 +248,6 @@ fn fallback_dirs_in(
     if let Some(home) = home {
         dirs.push(home.join(".cargo").join("bin"));
     }
-    dirs.extend(common);
     dirs
 }
 
@@ -400,22 +390,20 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_fallback_is_cargo_home_then_home_then_the_common_tool_dirs() {
+    fn the_rust_fallback_is_cargo_home_then_home_and_nothing_else() {
         let cargo_home = Path::new("/work/cargo-home");
         let home = Path::new("/home/demo");
-        let common = vec![PathBuf::from("/opt/homebrew/bin")];
 
         assert_eq!(
-            fallback_dirs_in(Some(cargo_home.as_os_str()), Some(home), common.clone()),
+            fallback_dirs_in(Some(cargo_home.as_os_str()), Some(home)),
             vec![
                 PathBuf::from("/work/cargo-home/bin"),
                 PathBuf::from("/home/demo/.cargo/bin"),
-                PathBuf::from("/opt/homebrew/bin"),
             ]
         );
         // No CARGO_HOME: only the home directory's.
         assert_eq!(
-            fallback_dirs_in(None, Some(home), Vec::new()),
+            fallback_dirs_in(None, Some(home)),
             vec![PathBuf::from("/home/demo/.cargo/bin")]
         );
     }

@@ -209,9 +209,15 @@ fn shim_runs_the_real_program_on_path_beyond_its_own_directory() {
 #[test]
 fn shim_says_so_when_there_is_no_real_program() {
     let setup = Setup::new();
+    // No rustup `cargo` for the shim to fall back to: `HOME` (and `CARGO_HOME`) point at an
+    // empty directory, so `~/.cargo/bin` is not there.
+    let empty_home = tempfile::tempdir().unwrap();
     let mut command = Command::new(setup.shim_path());
     command
         .env("PATH", &setup.shims)
+        .env("HOME", empty_home.path())
+        .env("USERPROFILE", empty_home.path())
+        .env_remove("CARGO_HOME")
         .env("CROSSAGENTS_HOME", setup.home.path())
         .env_remove("CROSSAGENTS_HELD")
         .env_remove("CROSSAGENTS_RESOURCES")

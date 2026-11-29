@@ -207,6 +207,7 @@ pub async fn prepare(
     worktrees: &Path,
     locks: &Path,
     shims: Option<&Path>,
+    tool_dirs: &[PathBuf],
 ) -> Prepared {
     let commands = match commands(checkout) {
         Ok(commands) => commands,
@@ -232,6 +233,7 @@ pub async fn prepare(
                 worktrees,
                 locks,
                 shims,
+                tool_dirs,
             )
             .await
         } else {
@@ -378,7 +380,7 @@ setup = [
 ]
 "#,
         );
-        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None).await;
+        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None, &[]).await;
         // The one whose paths are not there never ran; the others did, in order.
         assert!(prepared.results.len() == 2, "{:?}", prepared.results);
         assert!(prepared.results[0].result.passed);
@@ -450,6 +452,7 @@ setup = [
                 &root_in_background,
                 &locks_in_background,
                 None,
+                &[],
             )
             .await
         });
@@ -481,7 +484,7 @@ setup = [
             "auth",
             "[run]\nsetup = [{ command = \"npm ci\", dir = \"apps/gui\" }]\n",
         );
-        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None).await;
+        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None, &[]).await;
         let note = prepared.note().expect("a missing directory says nothing");
         assert!(note.contains("apps/gui"), "{note}");
         assert!(note.contains("there is no"), "{note}");
@@ -496,7 +499,7 @@ setup = [
             "auth",
             "[run]\nsetup = [{ command = \"x\", pths = [] }]\n",
         );
-        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None).await;
+        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None, &[]).await;
         assert!(prepared.failed());
         let note = prepared.note().expect("an invalid file says nothing");
         assert!(note.contains(crate::project::FILE), "{note}");
@@ -513,7 +516,7 @@ setup = [
         );
         std::fs::create_dir_all(checkout.join("apps/gui")).unwrap();
         std::fs::write(checkout.join("apps/gui/package.json"), "{}").unwrap();
-        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None).await;
+        let prepared = prepare(&checkout, &root, &home.path().join("locks"), None, &[]).await;
         assert!(prepared.results[0].result.passed);
         assert_eq!(prepared.note(), None);
         assert!(!prepared.failed());
