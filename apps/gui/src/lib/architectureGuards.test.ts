@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { catalogEvent } from "./catalogEvents.ts";
+
+const srcDir = fileURLToPath(new URL("..", import.meta.url));
+const repoRoot = join(srcDir, "../../..");
+
+function readRepo(rel: string): string {
+  return readFileSync(join(repoRoot, rel), "utf8");
+}
+
+function readGui(rel: string): string {
+  return readFileSync(join(srcDir, rel), "utf8");
+}
+
+function walkRsFiles(relDir: string): string[] {
+  const out: string[] = [];
+  const visit = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.name.endsWith(".rs")) out.push(full);
+    }
+  };
+  visit(join(repoRoot, relDir));
+  return out;
+}
+
+test("Guard 1: claude_native has zero sibling-driver dependencies and uses DialectCaps + StreamJsonHooks", () => {
+  const claudeFiles = walkRsFiles("crates/drivers/src/claude_native");
+  assert.ok(claudeFiles.length >= 2);
+  for (const file of claudeFiles) {
+    const src = readFileSync(file, "utf8");
+    assert.equal(src.includes("codebuddy_native"), false, `${file} must not reference codebuddy_native`);
+    assert.equal(src.includes("qoder_native"), false, `${file} must not reference qoder_native`);
+  }
+
+  const dialectRs = readRepo("crates/drivers/src/claude_native/dialect.rs");
+  assert.equal(dialectRs.includes("pub struct DialectCaps"), true);
+  assert.equal(dialectRs.includes("pub trait StreamJsonHooks"), true);
+
+  for (const sibling of [
+    "crates/drivers/src/codebuddy_native/mod.rs",
+    "crates/drivers/src/qoder_native/mod.rs",
+  ]) {
+    const src = readRepo(sibling);
+    assert.equal(src.includes("ClaudeNativeDriver::with_dialect"), true, sibling);
+    assert.equal(/impl\s+StreamJsonHooks\s+for\s+/.test(src), true, sibling);
+  }
+});
+
+test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host gateway, MCP bypass, link direct & no credential leaks", () => {
+  const bridge = readRepo("crates/drivers/src/socks5_bridge.rs");
+  for (const sym of [
+    "rewrite_proxy_env",
+    "resolve_cli_proxy",
+    "socks5_connect",
+    "proxy_auth_header",
+    "HTTP/1.1 501 Not Implemented",
+  ]) {
+    assert.equal(bridge.includes(sym), true, `socks5_bridge missing ${sym}`);
+  }
+
+  const hostServe = readRepo("crates/drivers/src/host/serve.rs");
+  assert.equal(hostServe.includes("crate::socks5_bridge::rewrite_proxy_env"), true);
+
+  const mcpCmd = readRepo("crates/cli/src/cmd/mcp.rs");
+  assert.equal(mcpCmd.includes(".no_proxy()"), true);
+
+  const hubLink = readRepo("crates/hub/src/link.rs");
+  assert.equal(hubLink.includes('eq_ignore_ascii_case("direct")'), true);
+  assert.equal(hubLink.includes("socks5_bridge::resolve_cli_proxy"), true);
+  assert.equal(hubLink.includes("reload_for_network"), true);
+
+  const linkLib = readRepo("crates/link/src/lib.rs");
+  assert.equal(linkLib.includes('eq_ignore_ascii_case("direct")'), true);
+  assert.equal(linkLib.includes("redact_proxy_in_err"), true);
+
+  const hubInstall = readRepo("crates/hub/src/install.rs");
+  assert.equal(hubInstall.includes("run_with_proxy"), true);
+
+  const webPush = readRepo("crates/hub/src/web_push.rs");
+  assert.equal(webPush.includes("http_client_for_proxy_async"), true);
+
+  const rawLeak = /proxy[^;\n]*\{(?:proxy|raw):\?\}/i;
+  for (const dir of ["crates/hub/src", "crates/link/src"]) {
+    for (const file of walkRsFiles(dir)) {
+      const prodOnly = readFileSync(file, "utf8").split("#[cfg(test)]")[0];
+      assert.equal(rawLeak.test(prodOnly), false, `raw proxy credential interpolation in ${file}`);
+    }
+  }
+});
+
+test("Guard 3: all 6 plugin providers use ProxyAwareTtlCache and implement forget_status", () => {
+  const statusCache = readRepo("crates/plugins/src/status_cache.rs");
+  assert.equal(statusCache.includes("(PathBuf, Option<String>)"), true);
+
+  for (const provider of [
+    "claude_account.rs",
+    "codex_account.rs",
+    "codebuddy_account.rs",
+    "cursor_account.rs",
+    "qoder_account.rs",
+    "antigravity_account.rs",
+  ]) {
+    const src = readRepo(`crates/plugins/src/${provider}`);
+    assert.equal(src.includes("ProxyAwareTtlCache"), true, `${provider} missing ProxyAwareTtlCache`);
+    assert.equal(src.includes("fn forget_status"), true, `${provider} missing fn forget_status`);
+  }
+});
+
+test("Guard 4: Rust EventKind and bindings/Event.ts share exact bidirectional wire event types", () => {
+  const eventRs = readRepo("crates/core/src/event.rs");
+  const start = eventRs.indexOf("pub enum EventKind");
+  const end = eventRs.indexOf("\n}\n", start);
+  assert.ok(start !== -1 && end > start, "cannot locate pub enum EventKind");
+  const enumBlock = eventRs.slice(start, end);
+  const rsTypes = new Set(
+    [...enumBlock.matchAll(/#\[serde\(rename\s*=\s*"([^"]+)"\)\]/g)].map((m) => m[1]),
+  );
+
+  const eventTs = readRepo("bindings/Event.ts");
+  const tsTypes = new Set(
+    [...eventTs.matchAll(/"type":\s*"([^"]+)"/g)].map((m) => m[1]),
+  );
+
+  const onlyInRust = [...rsTypes].filter((t) => !tsTypes.has(t));
+  const onlyInTs = [...tsTypes].filter((t) => !rsTypes.has(t));
+  assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from bindings/Event.ts");
+  assert.deepEqual(onlyInTs, [], "bindings/Event.ts variants missing from Rust EventKind");
+  assert.ok(rsTypes.size >= 87);
+  assert.equal(rsTypes.has("account.updated"), true);
+  assert.equal(rsTypes.has("network.changed"), true);
+});
+
+test("Guard 5: GUI shared stores, catalog events, and extracted modules stay intact", () => {
+  assert.equal(catalogEvent("cli.install.output"), undefined);
+  assert.equal(catalogEvent("account.updated"), "refresh");
+  assert.equal(catalogEvent("network.changed"), "refresh");
+
+  const networkTsx = readGui("views/Network.tsx");
+  assert.equal(networkTsx.includes("useSharedNetwork"), true);
+  assert.equal(networkTsx.includes("seedNetworkOverview"), true);
+  assert.equal(networkTsx.includes("useState<NetworkOverview>"), false);
+
+  const agentsTsx = readGui("views/Agents.tsx");
+  assert.equal(agentsTsx.includes("useInstallJobs"), true);
+  assert.equal(agentsTsx.includes("setJobs("), false);
+
+  const servicesTsx = readGui("views/Services.tsx");
+  assert.equal(servicesTsx.includes("./services/VendorModelsSection"), true);
+
+  const quotaStoreTs = readGui("lib/quotaStore.ts");
+  assert.equal(quotaStoreTs.includes("export function useQuota"), true);
+  assert.equal(quotaStoreTs.includes("export function prefetchQuota"), true);
+
+  const settingRowTsx = readGui("ui/SettingRow.tsx");
+  assert.equal(settingRowTsx.includes("./SettingRow.module.css"), true);
+});
