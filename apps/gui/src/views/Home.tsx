@@ -5,8 +5,7 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, ApiError, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
-import { navigate, replaceNavigate } from "../router";
-import { listTime } from "../lib/listTime";
+import { replaceNavigate } from "../router";
 import { useIsTouch } from "../lib/useInputMode";
 import { Avatar, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
 import { useSharedHubResource } from "../hub";
@@ -33,7 +32,7 @@ import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";
 import { RemoteDirPicker } from "../RemoteDirPicker";
 import "../usage.css";
-import { CHATS, homeOf, isChat, isConversation, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
+import { CHATS, homeOf, isChat, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
 
 const DRAFT: draft.Where = { kind: "home" };
 const PRESET_KEY = "crossagents.preset";
@@ -966,9 +965,7 @@ export function HomeView() {
             ? isRemoteNode
               ? `节点「${activeRemote.name}」上没有检测到可用的 CLI 模型`
               : t("home.noModels")
-            : mode === "run" && !where
-              ? t("home.needWorkspace")
-              : undefined;
+            : undefined;
 
   return (
     <div className="page ca-home-page">
@@ -1293,31 +1290,8 @@ export function HomeView() {
           </div>
         )}
 
-        <RecentConversations agents={agents.data ?? []} />
       </div>
     </div>
-  );
-}
-
-/** 最近: the newest conversations, one click back into each (v3-d-home.png). */
-function RecentConversations({ agents }: { agents: Agent[] }) {
-  const byId = new Map(agents.map((a) => [a.id, a]));
-  const recent = agents
-    .filter((a) => !a.archived_at && isConversation(a, byId))
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-    .slice(0, 5);
-  if (!recent.length) return null;
-  return (
-    <section className="ca-home-recent" aria-label="最近">
-      <h2 className="v3-gh">最近</h2>
-      {recent.map((a) => (
-        <button key={a.id} type="button" className="ca-home-recent-row" onClick={() => navigate("s", a.id)}>
-          <Avatar agent={a} size={22} />
-          <span className="ca-home-recent-name">{sessionLabel(a) || displayName(a)}</span>
-          <span className="ca-home-recent-time">{listTime(a.created_at)}</span>
-        </button>
-      ))}
-    </section>
   );
 }
 

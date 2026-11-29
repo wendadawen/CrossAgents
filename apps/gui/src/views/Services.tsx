@@ -188,11 +188,11 @@ export function ServicesPage() {
                 {open ? <ChevronDown size={15} className="ca-svc-chev" aria-hidden="true" /> : <ChevronRight size={15} className="ca-svc-chev" aria-hidden="true" />}
               </span>
               <span className="ca-svc-cell" role="cell" data-label="账号" title={others.length ? [who, ...others.map((a) => a.status.email ?? a.account.label ?? a.account.id)].join("\n") : undefined}>
-                <span className="ca-svc-trunc">{who}</span>
+                <span className="ca-svc-trunc" title={who}>{who}</span>
                 {others.length > 0 && <span className="ca-svc-more">+{others.length}</span>}
               </span>
               <span className="ca-svc-cell" role="cell" data-label="登录方式">
-                <span className={way.off ? "ca-svc-off" : undefined}>{way.text}</span>
+                <span className={way.off ? "ca-svc-trunc ca-svc-off" : "ca-svc-trunc"} title={way.text}>{way.text}</span>
                 {way.relay && (
                   <span className="ca-svc-flag" title={lead?.status.note ? withoutAddresses(lead.status.note) : "模型请求经中转发出，不走订阅登录"}>
                     中转

@@ -387,7 +387,7 @@ export function SessionView({
           {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} from={agent.id} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
           {!onClose && !sidebar.docked && <NeedsYouStrip agents={everyone} tree={runs} />}
           {!side && <RunStrip runs={liveRuns} agents={everyone} />}
-          <QueuePanel agent={agent} queued={queued} delivery={transcript.delivery} />
+          <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={transcript.delivery} />
           {agent.status === "error" && transcript.error && !isModerationError(transcript.error) && (
             <div className="error-bar" role="alert" title={transcript.error}>
               <strong>{errorHint(transcript.error, transcript.exit)}</strong>
