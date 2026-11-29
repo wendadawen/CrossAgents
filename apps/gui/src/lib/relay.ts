@@ -20,7 +20,7 @@ export type RelayLeg = {
 
 export type Relay = {
   legs: RelayLeg[];
-  /** The person is the next hand: a worker asked something, or its question is open. */
+  /** The person is the next hand. Only a human question makes it so; a worker's question goes to its issuer. */
   needsYou: boolean;
 };
 
@@ -37,7 +37,7 @@ const OUTCOME: Record<HandoffOutcome, Pick<RelayLeg, "glyph" | "state">> = {
   cancelled: { glyph: "○", state: "done" },
 };
 
-/** The person the task waits for: its worker asked something and no answer came yet. */
+/** The worker asked its issuer something and no answer came yet. */
 export const awaitsAnswer = (task: Task): boolean => task.status === "waiting_answer" || !!task.report?.question;
 
 /** A teammate by id, else by the name a card carries (any case); undefined when it is gone. */
@@ -77,13 +77,10 @@ export function relayOf(task: Task, run: Run, agents?: Agent[]): Relay {
   const last = legs[legs.length - 1];
   let needsYou = false;
   if (awaitsAnswer(task)) {
-    // The worker asked: the baton is with the person now, not with the worker.
-    if (last?.state === "current") {
-      last.state = "next";
-      last.glyph = "○";
-    }
-    push("你", undefined, "○", "waiting");
-    needsYou = true;
+    // The worker asked its issuer (task_ask): the issuer answers it next, not the person. Only a
+    // question from human_ask is the person's to answer (lib/todos.ts), so this is not 「等你」.
+    const issuer = teammate(agents, task.issuer) ?? teammate(agents, run.planner);
+    push(issuer?.name ?? "主导", issuer, "○", "next");
   } else if (MOVING.has(task.status) || task.status === "pending") {
     // It moves with the hand that holds it; nobody is next yet.
   } else if (task.status === "passed" || task.status === "stalled") {

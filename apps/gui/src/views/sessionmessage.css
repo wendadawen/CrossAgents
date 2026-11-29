@@ -73,3 +73,16 @@
 }
 .turn .agent-text > .copy-row .msg-copy { background: var(--canvas); }
 .turn .agent-text > .copy-row .msg-copy:hover:not(:disabled), .turn .agent-text > .copy-row .msg-copy:focus-visible { background: linear-gradient(var(--hover), var(--hover)), var(--canvas); }
+
+/* The tag on a member's question to the issuer (parts.tsx PeerMessage): it is for the lead to
+   answer, so it reads as a note, not as a request waiting on the person. */
+.turn .peer-badge {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+}
