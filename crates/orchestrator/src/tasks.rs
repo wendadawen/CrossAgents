@@ -1319,6 +1319,7 @@ impl Orchestrator {
             &self.config.worktrees,
             &self.config.locks,
             self.config.shims.as_deref(),
+            &self.config.tool_dirs,
         )
         .await;
         let duration_ms = started.elapsed().as_millis() as u64;

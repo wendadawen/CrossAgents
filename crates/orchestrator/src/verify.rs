@@ -49,6 +49,9 @@ pub struct ShellVerifier {
     /// so `cargo` there is the executor's shim (docs/tasks/LOCKS.md §4.6). `None` leaves
     /// `PATH` alone.
     pub shims: Option<PathBuf>,
+    /// The common user-tool directories appended to a check's `PATH` when they exist
+    /// (`workspace::worktree_env`); empty leaves them out.
+    pub tool_dirs: Vec<PathBuf>,
 }
 
 impl Default for ShellVerifier {
@@ -59,6 +62,7 @@ impl Default for ShellVerifier {
             worktrees: None,
             locks: None,
             shims: None,
+            tool_dirs: Vec::new(),
         }
     }
 }
@@ -179,7 +183,12 @@ impl Verifier for ShellVerifier {
         for command in commands {
             let mut cmd = shell(command);
             if let Some(root) = self.worktrees.as_deref() {
-                cmd.envs(worktree_env(root, dir, self.shims.as_deref()));
+                cmd.envs(worktree_env(
+                    root,
+                    dir,
+                    self.shims.as_deref(),
+                    &self.tool_dirs,
+                ));
             }
             cmd.current_dir(dir)
                 .stdin(Stdio::null())
@@ -312,6 +321,7 @@ pub async fn run_command(
     worktrees: &Path,
     locks: &Path,
     shims: Option<&Path>,
+    tool_dirs: &[PathBuf],
 ) -> CheckResult {
     let verifier = ShellVerifier {
         timeout,
@@ -319,6 +329,7 @@ pub async fn run_command(
         worktrees: Some(worktrees.to_path_buf()),
         locks: Some(locks.to_path_buf()),
         shims: shims.map(Path::to_path_buf),
+        tool_dirs: tool_dirs.to_vec(),
     };
     let mut results = verifier.check(dir, &[command.to_owned()]).await;
     results.pop().unwrap_or(CheckResult {

@@ -191,6 +191,7 @@ impl Orchestrator {
                 &self.config.worktrees,
                 &self.config.locks,
                 self.config.shims.as_deref(),
+                &self.config.tool_dirs,
             )
             .await;
             if let Some(note) = prepared.note() {

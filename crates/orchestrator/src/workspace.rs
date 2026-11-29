@@ -1,6 +1,7 @@
 //! Where tasks run and how their results are merged: git worktrees (docs/DESIGN.md §8), or,
 //! for a directory outside version control, the directory itself.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
@@ -762,10 +763,16 @@ pub fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
 /// The environment agents and the hub's checks get when `cwd` is in one of a run's worktrees
 /// under `root`: what the checkout's presets and `crossagents.toml` declare (docs/tasks/
 /// TOOLCHAIN.md §3), placeholders filled in, its resources in [`project::RESOURCES_ENV`]
-/// (docs/tasks/LOCKS.md §3), and — when the project keeps any shims — `shims` at the front of
-/// `PATH` (§4.6). The same for both, or they would build into different directories. Empty
-/// outside a run worktree.
-pub fn worktree_env(root: &Path, cwd: &Path, shims: Option<&Path>) -> Vec<(String, String)> {
+/// (docs/tasks/LOCKS.md §3), and `PATH` (§4.6): `shims` at its front when the project keeps any
+/// shims, then this process's `PATH`, then `tool_dirs` (the common user-tool directories the hub
+/// was given: a desktop-launched hub's `PATH` lacks them). The same for both, or they would build
+/// into different directories. Empty outside a run worktree.
+pub fn worktree_env(
+    root: &Path,
+    cwd: &Path,
+    shims: Option<&Path>,
+    tool_dirs: &[PathBuf],
+) -> Vec<(String, String)> {
     let Some(env) = worktree_run_env(root, cwd) else {
         return Vec::new();
     };
@@ -780,22 +787,95 @@ pub fn worktree_env(root: &Path, cwd: &Path, shims: Option<&Path>) -> Vec<(Strin
     }
     // `cargo` typed in the worktree is the executor's (§4.6). A project that shims nothing
     // gets no shim directory at all, which is what `[run] shims = []` asks for.
-    if let Some(dir) = shims
-        && !env.shims.is_empty()
-    {
-        vars.push(("PATH".to_owned(), path_with(dir)));
+    let shim_dir = shims.filter(|_| !env.shims.is_empty());
+    if shim_dir.is_some() || !tool_dirs.is_empty() {
+        vars.push(("PATH".to_owned(), path_with(shim_dir, tool_dirs)));
     }
     vars
 }
 
-/// `dir` in front of this process's `PATH`: the original value, not a replacement.
-fn path_with(dir: &Path) -> String {
-    let current = std::env::var_os("PATH").unwrap_or_default();
-    let parts = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&current));
-    match std::env::join_paths(parts) {
+/// `PATH` for a check or an agent's command: `shim_dir` first, then this process's `PATH`,
+/// then the `tool_dirs` that exist, each directory once.
+fn path_with(shim_dir: Option<&Path>, tool_dirs: &[PathBuf]) -> String {
+    let current = std::env::var_os("PATH");
+    path_with_in(shim_dir, current.as_deref(), tool_dirs)
+}
+
+/// [`path_with`] from its inputs, for tests.
+fn path_with_in(shim_dir: Option<&Path>, current: Option<&OsStr>, tool_dirs: &[PathBuf]) -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let inherited = current.map(std::env::split_paths).into_iter().flatten();
+    let extra = tool_dirs.iter().filter(|dir| dir.is_dir()).cloned();
+    for candidate in shim_dir
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(inherited)
+        .chain(extra)
+    {
+        if !candidate.as_os_str().is_empty() && !dirs.contains(&candidate) {
+            dirs.push(candidate);
+        }
+    }
+    match std::env::join_paths(&dirs) {
         Ok(path) => path.to_string_lossy().into_owned(),
         // A `PATH` entry with a separator in it cannot be joined; the shim alone still works.
-        Err(_) => dir.display().to_string(),
+        Err(_) => shim_dir
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn the_shim_dir_leads_then_the_inherited_path_then_the_existing_tool_dirs_once_each() {
+        let temp = tempfile::tempdir().unwrap();
+        let cargo_bin = temp.path().join("cargo-bin");
+        let homebrew = temp.path().join("homebrew");
+        std::fs::create_dir_all(&cargo_bin).unwrap();
+        std::fs::create_dir_all(&homebrew).unwrap();
+        let missing = temp.path().join("not-installed");
+        let current = std::env::join_paths([homebrew.as_path(), Path::new("/usr/bin")]).unwrap();
+        let tool_dirs = [homebrew.clone(), missing, cargo_bin.clone()];
+
+        let joined = path_with_in(
+            Some(Path::new("/home/shims/0.3.60")),
+            Some(current.as_os_str()),
+            &tool_dirs,
+        );
+        let expected = std::env::join_paths([
+            Path::new("/home/shims/0.3.60"),
+            homebrew.as_path(),
+            Path::new("/usr/bin"),
+            cargo_bin.as_path(),
+        ])
+        .unwrap();
+        assert_eq!(joined, expected.to_string_lossy());
+    }
+
+    #[test]
+    fn a_missing_path_still_gets_the_shim_dir_and_the_existing_tool_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let nvm = temp.path().join("nvm-bin");
+        std::fs::create_dir_all(&nvm).unwrap();
+        let joined = path_with_in(Some(Path::new("/home/shims/0.3.60")), None, &[nvm.clone()]);
+        let expected =
+            std::env::join_paths([Path::new("/home/shims/0.3.60"), nvm.as_path()]).unwrap();
+        assert_eq!(joined, expected.to_string_lossy());
+    }
+
+    #[test]
+    fn without_a_shim_dir_the_path_is_the_inherited_one_and_the_tool_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let tool = temp.path().join("tool-bin");
+        std::fs::create_dir_all(&tool).unwrap();
+        let joined = path_with_in(None, Some(OsStr::new("/usr/bin:/bin")), &[tool.clone()]);
+        let expected =
+            std::env::join_paths([Path::new("/usr/bin"), Path::new("/bin"), tool.as_path()])
+                .unwrap();
+        assert_eq!(joined, expected.to_string_lossy());
     }
 }
 

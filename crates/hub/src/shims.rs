@@ -173,15 +173,54 @@ pub fn invoked_as(argv0: &OsStr) -> Option<&'static str> {
         .find(|known| stem.eq_ignore_ascii_case(known))
 }
 
-/// The real `name` on this process's `PATH`, skipping the directory the shim is in.
+/// The Rust tools a hub run may find where rustup put them when `PATH` does not name them: a
+/// GUI-launched hub does not inherit the login shell's `PATH`, and rustup's `~/.cargo/bin`
+/// is not on it.
+const RUST_TOOLS: &[&str] = &[
+    "cargo",
+    "rustc",
+    "rustup",
+    "rustdoc",
+    "rustfmt",
+    "cargo-clippy",
+    "clippy-driver",
+];
+
+/// The real `name` on this process's `PATH`, skipping the directory the shim is in; for a
+/// Rust tool that `PATH` does not name, see [`real_in`].
 pub fn real(name: &str, skip: &Path) -> Option<PathBuf> {
-    real_in(name, &std::env::var_os("PATH")?, skip)
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    real_in(name, &path, skip)
 }
 
-/// [`real`] against a `PATH` value, for tests and callers that carry their own.
+/// [`real`] against a `PATH` value, for tests and callers that carry their own. A Rust tool
+/// `PATH` does not name is looked for in [`rust_fallback_dirs`] next, still skipping `skip`.
 pub fn real_in(name: &str, path: &OsStr, skip: &Path) -> Option<PathBuf> {
+    real_in_with(name, path, skip, rust_fallback_dirs)
+}
+
+/// [`real_in`] with the fallback directories given, so that a test can name its own. The
+/// fallback is only computed when `PATH` has no `name` and `name` is a Rust tool.
+fn real_in_with(
+    name: &str,
+    path: &OsStr,
+    skip: &Path,
+    fallback: impl FnOnce() -> Vec<PathBuf>,
+) -> Option<PathBuf> {
     let skip = exec::identity(skip);
-    for dir in std::env::split_paths(path) {
+    if let Some(found) = search(std::env::split_paths(path), name, &skip) {
+        return Some(found);
+    }
+    if !RUST_TOOLS.contains(&name) {
+        return None;
+    }
+    search(fallback(), name, &skip)
+}
+
+/// The first directory of `dirs` holding `name`, not being `skip` (the shim's own directory,
+/// compared by identity).
+fn search(dirs: impl IntoIterator<Item = PathBuf>, name: &str, skip: &Path) -> Option<PathBuf> {
+    for dir in dirs {
         if dir.as_os_str().is_empty() || exec::identity(&dir) == skip {
             continue;
         }
@@ -190,6 +229,38 @@ pub fn real_in(name: &str, path: &OsStr, skip: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Where rustup puts a Rust tool: `$CARGO_HOME/bin` when that is set, then `~/.cargo/bin`
+/// (`%USERPROFILE%\.cargo\bin` on Windows). Nothing else: a rustup `cargo` lives there, and
+/// searching the system directories too would find it wherever a symlink to it sits.
+fn rust_fallback_dirs() -> Vec<PathBuf> {
+    let cargo_home = std::env::var_os("CARGO_HOME").filter(|value| !value.is_empty());
+    fallback_dirs_in(cargo_home.as_deref(), home_dir().as_deref())
+}
+
+/// [`rust_fallback_dirs`] from its inputs, for tests.
+fn fallback_dirs_in(cargo_home: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(cargo_home) = cargo_home {
+        dirs.push(Path::new(cargo_home).join("bin"));
+    }
+    if let Some(home) = home {
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    dirs
+}
+
+/// The user's home directory: `USERPROFILE` on Windows, `HOME` elsewhere.
+fn home_dir() -> Option<PathBuf> {
+    let keys = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    keys.iter()
+        .find_map(|key| std::env::var_os(key).filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
 }
 
 /// `name` in `dir`, as Windows would run it: `PATHEXT` decides which files count, in its
@@ -215,12 +286,13 @@ mod tests {
 
     #[test]
     fn a_program_knows_when_it_was_started_as_a_shim() {
-        for argv0 in [
-            "cargo",
-            "cargo.exe",
-            "C:\\home\\shims\\0.1.0\\CARGO.EXE",
-            "/home/shims/0.1.0/cargo",
-        ] {
+        // A Windows path has a file name only on Windows: elsewhere its `\` is part of the name.
+        let windows_path = "C:\\home\\shims\\0.1.0\\CARGO.EXE";
+        let mut yes = vec!["cargo", "cargo.exe", "/home/shims/0.1.0/cargo"];
+        if cfg!(windows) {
+            yes.push(windows_path);
+        }
+        for argv0 in yes {
             assert_eq!(invoked_as(OsStr::new(argv0)), Some("cargo"), "{argv0}");
         }
         for argv0 in [
@@ -255,17 +327,85 @@ mod tests {
         let path = std::env::join_paths([shims.as_path(), real.parent().unwrap()]).unwrap();
 
         // The shim's own directory comes first and is skipped: the real one is found.
-        let found = real_in("cargo", &path, &shims).expect("the real cargo");
+        let found = real_in_with("cargo", &path, &shims, Vec::new).expect("the real cargo");
         assert_eq!(exec::identity(&found), exec::identity(&real));
 
         // Without the skip it would find itself, which is what it must never do.
-        let found = real_in("cargo", &path, &temp.path().join("elsewhere")).expect("a cargo");
+        let found = real_in_with("cargo", &path, &temp.path().join("elsewhere"), Vec::new)
+            .expect("a cargo");
         assert_eq!(exec::identity(&found), exec::identity(&shim));
 
         // A program that is not there is not found.
-        assert!(real_in("cargo", &path, &shims).is_some());
         let empty = std::env::join_paths([shims.as_path()]).unwrap();
-        assert!(real_in("cargo", &empty, &shims).is_none());
+        assert!(real_in_with("cargo", &empty, &shims, Vec::new).is_none());
+    }
+
+    /// The `PATH` a shell has when the hub was started by the desktop: the shim, and nothing
+    /// that holds rustup's `cargo`.
+    fn shim_only_path(shims: &Path) -> std::ffi::OsString {
+        std::env::join_paths([shims]).unwrap()
+    }
+
+    #[test]
+    fn a_rust_tool_missing_from_path_is_found_in_cargo_home_and_the_shim_dir_is_still_skipped() {
+        let temp = tempfile::tempdir().unwrap();
+        let shims = temp.path().join("shims");
+        let shim = program(&shims, "cargo");
+        // `$CARGO_HOME/bin`, where rustup put cargo; the shim dir is also listed as a fallback
+        // to show it is skipped there too.
+        let cargo_home_bin = temp.path().join("cargo-home").join("bin");
+        let rustup_cargo = program(&cargo_home_bin, "cargo");
+        let path = shim_only_path(&shims);
+
+        let found = real_in_with("cargo", &path, &shims, || {
+            vec![shims.clone(), cargo_home_bin.clone()]
+        })
+        .expect("rustup's cargo, from the fallback");
+        assert_eq!(exec::identity(&found), exec::identity(&rustup_cargo));
+        assert_ne!(exec::identity(&found), exec::identity(&shim));
+
+        // Only the shim directory as fallback: the shim is never the real program.
+        assert!(real_in_with("cargo", &path, &shims, || vec![shims.clone()]).is_none());
+    }
+
+    #[test]
+    fn path_wins_over_the_rust_fallback_and_only_rust_tools_fall_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let shims = temp.path().join("shims");
+        program(&shims, "cargo");
+        let on_path = program(&temp.path().join("on-path"), "cargo");
+        let cargo_home_bin = temp.path().join("cargo-home").join("bin");
+        program(&cargo_home_bin, "cargo");
+        let path = std::env::join_paths([shims.as_path(), on_path.parent().unwrap()]).unwrap();
+
+        let found = real_in_with("cargo", &path, &shims, || vec![cargo_home_bin.clone()])
+            .expect("the cargo on PATH");
+        assert_eq!(exec::identity(&found), exec::identity(&on_path));
+
+        // A tool that is not a Rust one never falls back, even where it sits.
+        program(&cargo_home_bin, "not-a-rust-tool");
+        let fallback = || vec![cargo_home_bin.clone()];
+        let path = shim_only_path(&shims);
+        assert!(real_in_with("not-a-rust-tool", &path, &shims, fallback).is_none());
+    }
+
+    #[test]
+    fn the_rust_fallback_is_cargo_home_then_home_and_nothing_else() {
+        let cargo_home = Path::new("/work/cargo-home");
+        let home = Path::new("/home/demo");
+
+        assert_eq!(
+            fallback_dirs_in(Some(cargo_home.as_os_str()), Some(home)),
+            vec![
+                PathBuf::from("/work/cargo-home/bin"),
+                PathBuf::from("/home/demo/.cargo/bin"),
+            ]
+        );
+        // No CARGO_HOME: only the home directory's.
+        assert_eq!(
+            fallback_dirs_in(None, Some(home)),
+            vec![PathBuf::from("/home/demo/.cargo/bin")]
+        );
     }
 
     #[test]

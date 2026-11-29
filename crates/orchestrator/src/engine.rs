@@ -35,6 +35,10 @@ pub struct OrchestratorConfig {
     /// `<home>/shims/<version>`, where the hub put its shims: a run worktree's `PATH` starts
     /// with it, so `cargo` there goes through the executor (§4.6). `None` leaves `PATH` alone.
     pub shims: Option<PathBuf>,
+    /// Common user-tool directories (`~/.cargo/bin`, nvm, Homebrew, …) that a desktop-launched
+    /// hub's `PATH` lacks. Appended, when they exist, to the `PATH` the checks and setup run
+    /// with, after the shims and the hub's own `PATH` (`workspace::worktree_env`).
+    pub tool_dirs: Vec<PathBuf>,
     /// No longer used: the hub does not nudge (H1). Kept so configurations still load.
     pub max_nudges: u32,
     /// Soft budget for all build output under `worktrees` (`workspace::build_cache_size`):
@@ -839,6 +843,7 @@ impl Orchestrator {
                     &self.config.worktrees,
                     &self.config.locks,
                     self.config.shims.as_deref(),
+                    &self.config.tool_dirs,
                 )
                 .await,
             )
@@ -1955,6 +1960,7 @@ The person changed: {}",
                     &self.config.worktrees,
                     &self.config.locks,
                     self.config.shims.as_deref(),
+                    &self.config.tool_dirs,
                 )
                 .await,
             );

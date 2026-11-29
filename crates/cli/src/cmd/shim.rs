@@ -19,7 +19,7 @@
 //! real program directly: a shim that fails where the plain program would work would be
 //! worse than no shim (§4.6).
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -55,12 +55,23 @@ fn run(name: &str) -> Result<i32> {
         return Ok(EXIT_NOT_FOUND);
     };
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // The program's own directory is on its PATH too, so that a rustup `cargo` found outside
+    // PATH still finds the `rustc` beside it.
+    let path = child_path(&program);
     match executor::declared_build() {
-        Some(build) => under_the_lock(name, &program, &args, build),
+        Some(build) => under_the_lock(name, &program, &args, &path, build),
         // No `build` declared: this is no run worktree, and the program runs as it would
         // without the shim.
-        None => direct(&program, &args),
+        None => direct(&program, &args, &path),
     }
+}
+
+/// The `PATH` the real program runs with: this process's, plus `program`'s directory.
+fn child_path(program: &Path) -> OsString {
+    crossagents_drivers::process::path_with_program_dir(
+        std::env::var_os("PATH").as_deref(),
+        program,
+    )
 }
 
 /// The real program under the run's `build` resource: what
@@ -69,11 +80,13 @@ fn under_the_lock(
     name: &str,
     program: &Path,
     args: &[OsString],
+    path: &OsStr,
     build: exec::Resource,
 ) -> Result<i32> {
     let locks_dir = executor::locks_dir()?;
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
+    cmd.env("PATH", path);
     let mut request = Request::new(command_line(name, args), vec![build]);
     request.agent = env("CROSSAGENTS_AGENT");
     request.run = env("CROSSAGENTS_RUN");
@@ -99,9 +112,10 @@ fn under_the_lock(
 }
 
 /// The program, unchanged: no locks, no process tree of the executor's.
-fn direct(program: &Path, args: &[OsString]) -> Result<i32> {
+fn direct(program: &Path, args: &[OsString], path: &OsStr) -> Result<i32> {
     let status = std::process::Command::new(program)
         .args(args)
+        .env("PATH", path)
         .status()
         .with_context(|| format!("cannot run {}", program.display()))?;
     Ok(status.code().unwrap_or(1))
