@@ -8,6 +8,7 @@ import { api, errorText } from "./api";
 import { Avatar, ErrorBox, displayName, sessionHref } from "./components";
 import { useSharedQuestions } from "./hub";
 import { remaining } from "./lib/policy";
+import { questionsFrom } from "./lib/conversation";
 import { pending } from "./lib/questionRoute";
 import { navigate } from "./App";
 
@@ -20,16 +21,20 @@ export function useQuestions() {
 
 export { pending };
 
-export function QuestionCards({ agents }: { agents: Agent[] }) {
+/**
+ * What waits for the person. `from` narrows it to one agent's own items: a conversation shows
+ * only what its agent asked, never another session's questions (lib/conversation.ts).
+ */
+export function QuestionCards({ agents, from }: { agents: Agent[]; from?: string }) {
   const questions = useQuestions();
   const [all, setAll] = useState(false);
-  const items = pending(questions.data?.items ?? []);
+  const items = questionsFrom(pending(questions.data?.items ?? []), from);
   if (!items.length) return null;
   const shown = all ? items : items.slice(0, FIT);
   return (
     <div className="asks" role="region" aria-label="等你回答">
       {shown.map((item) => (
-        <AskCard key={item.id} item={item} agent={agents.find((a) => a.id === item.from)} />
+        <AskCard key={item.id} item={item} agent={agents.find((a) => a.id === item.from)} own={from !== undefined} />
       ))}
       {items.length > shown.length && (
         <button className="tools-more" onClick={() => setAll(true)}>
@@ -40,7 +45,8 @@ export function QuestionCards({ agents }: { agents: Agent[] }) {
   );
 }
 
-function AskCard({ item, agent }: { item: HumanItem; agent?: Agent }) {
+/** `own`: shown in the asking agent's own conversation, where its name would only repeat the header. */
+function AskCard({ item, agent, own = false }: { item: HumanItem; agent?: Agent; own?: boolean }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -75,7 +81,7 @@ function AskCard({ item, agent }: { item: HumanItem; agent?: Agent }) {
     e.preventDefault();
     if (text.trim()) void answer(text.trim());
   };
-  const who = agent ? (
+  const who = own ? null : agent ? (
     <a className="ask-who" href={sessionHref(agent)}>
       <Avatar agent={agent} size={18} />
       {displayName(agent)}

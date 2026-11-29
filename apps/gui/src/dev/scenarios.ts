@@ -14,7 +14,7 @@ import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
 import { accountsRiskScene, usageScene } from "../views/Usage.mock";
 import { expertiseScene } from "../views/Expertise.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
-import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, transcript, turn, uid } from "./fixtures";
+import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
 import { setBottomHeight, setSidebarWidth, setToolsWidth, SIDEBAR } from "../lib/widths";
@@ -259,7 +259,9 @@ export const SCENARIOS: Scenario[] = [
     // Answered elsewhere: with no open question the dock is short and the turn has room.
     return { ...scene, state: { ...scene.state, questions: [] }, script: [] };
   } },
-  { key: "delivery", label: "消息送达状态", hint: "自己发的消息一行到底：排队原因、已撤回、失败可重试", build: () => {
+  { key: "chat-v3", label: "对话页 v3", hint: "执行过程收起成「过程」、回答显示成问题加你的回答、顶栏上下文圆环、输入框上方只有本会话的问题（Yara 的问题不在这里）", build: () => chatV3() },
+  { key: "chat-v3-full", label: "对话页 v3：上下文快满", hint: "上下文 ≥80% 时圆环变橙", build: () => chatV3(170_000) },
+  { key: "delivery", label: "消息送达状态", hint: "自己发的消息一行到底：排队原因、失败可重试；撤回的消息不留在对话里", build: () => {
     // A session with one turn running and messages waiting. The person's messages stay in the
     // chat with their state on the bubble (P0-1); only the orchestrator's waits list 接下来.
     const scene = soloSession();
@@ -268,13 +270,10 @@ export const SCENARIOS: Scenario[] = [
     const waiting = t.turns.filter((x) => !x.started_at && !x.completed_at);
     Object.assign(waiting[0], { queued_reason: "owner_queue_ahead" });
     Object.assign(waiting[1], { queued_reason: "turn_running" });
-    // One the person took back: the row stays, marked (P0-1).
-    const back = turn({ input: "这条算了，撤回吧。", minutesAgo: 0.15, queued: true, items: [] });
-    Object.assign(back.turn, { withdrawn: true });
     // An orchestration message waiting: this is what 接下来 lists.
     const orch = turn({ input: "再核对一遍文档里的命令。", from: { kind: "orchestrator", run_id: "run-delivery-preview" }, minutesAgo: 0.05, queued: true, items: [] });
     Object.assign(orch.turn, { queued_reason: "turn_running" });
-    t.turns = [...t.turns, back.turn, orch.turn];
+    t.turns = [...t.turns, orch.turn];
     t.delivery = { state: "turn", queued: 4 };
     // Type a message the mock refuses: its row says 失败 and offers 重试 (P2-6).
     const type = (text: string) => {
@@ -1662,6 +1661,45 @@ function filesPaneOutline() {
       ...scene.script,
       { at: 1750, act: () => document.querySelector<HTMLElement>(".md-ol-line:nth-child(3)")?.focus() },
     ] as Step[],
+  };
+}
+
+/** The v3 conversation (docs/design/v3 v3-d-chat): what each part of the page looks like now. */
+function chatV3(used = 76_000) {
+  const solo = soloSession();
+  const jasper = agent({ name: "jasper", plugin: "claude", model: "claude-opus-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: "评测分数排查", profile: { display_name: "Jasper", color: "amber" } });
+  const yara = agent({ name: "yara", plugin: "codex", model: "gpt-5", role: "worker", status: "running", cwd: NOTES_REPO, topic: "工作组改名与代理审查", profile: { display_name: "Yara", color: "sky" } });
+  const ask = turn({
+    input: "看一下 evolueval 里这三个任务分数为什么低。",
+    minutesAgo: 30,
+    items: [tool("打开 evolueval 任务详情", "fetch"), say("页面跳到了 OA 登录页，需要你先登录。")],
+  });
+  const answered = turn({
+    input: "The person answered your question \"需要在内置浏览器里登录 OA\": 已登录",
+    from: { kind: "answer", question_id: "q-oa", question: "需要在内置浏览器里登录 OA", answer: "已登录" },
+    minutesAgo: 20,
+    items: [
+      tool("打开 evolueval 任务详情", "fetch"),
+      tool("读取 3 个任务的评分记录", "read"),
+      think("对比参考答案和模型输出。"),
+      say("三个任务分数低，原因各不相同：\n\n- task-17：参考答案过期，模型答对了但被判错。\n- task-23：超时，生成被截断。\n- task-31：确实答错，提示词缺少单位约束。\n\n前两个需要修数据集，第三个可以改提示词。要我先改哪个？"),
+    ],
+  });
+  const question = (id: string, from: string, text: string, options: string[]) => ({
+    id, kind: "question" as const, from, run_id: null, task_id: null, text, detail: null, options, default: null,
+    timeout_at: null, status: "open" as const, answer: null, answered_at: null, action: null, created_at: new Date().toISOString(),
+  });
+  const transcripts = new Map(solo.state.transcripts);
+  transcripts.set(jasper.id, transcript(jasper, [ask, answered], used));
+  return {
+    state: {
+      ...solo.state,
+      agents: [jasper, yara, ...solo.state.agents],
+      transcripts,
+      questions: [question("q-fix", jasper.id, "先修哪个？", ["task-17", "task-23", "task-31"]), question("q-yara", yara.id, "要不要把旧名字留作别名？", ["留", "不留"])],
+    },
+    route: `#/s/${jasper.name}`,
+    script: [],
   };
 }
 
