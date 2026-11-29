@@ -301,9 +301,10 @@ export function Composer({
             ) : (
               <ModelEffortPicks agent={agent} />
             )}
-            {capabilities?.resume && (
-              <span className="chip hide-narrow" tabIndex={0} title="可恢复：这个会话的进程停了或 hub 重启后，下次发消息会用同一个 session id 接着聊，上下文还在" aria-label="可恢复：进程停止后，下次发消息会接着同一个会话，上下文还在">
-                可恢复
+            {/* A capability note, not a state: hidden while a turn runs, so it never reads as "stopped". */}
+            {capabilities?.resume && !running && (
+              <span className="chip hide-narrow" tabIndex={0} title="这是能力说明，不是状态：进程停了或 hub 重启后，下次发消息会接着同一个会话、上下文还在" aria-label="这是能力说明，不是状态：进程停了或 hub 重启后，下次发消息会接着同一个会话、上下文还在">
+                支持续接
               </span>
             )}
           </div>
