@@ -11,7 +11,6 @@ import { useFeatureSupport } from "../lib/features";
 import { compactUsage, comparison, niceScale, smoothPath } from "../lib/usage";
 import { splitUsageNotes } from "../lib/usageNotes";
 import { QuotaSection } from "./Quota";
-import { NarrowBackButton } from "../shell/BackButton";
 import "../usage.css";
 
 const GROUPS: { by: UsageGroup; label: string }[] = [
@@ -259,13 +258,9 @@ export function UsageView() {
   const rangeLabel = range === "7d" ? "7 天" : range === "30d" ? "30 天" : "90 天";
   return (
     <>
-      <div className="topbar ca-pg-phhead ca-only-narrow">
-        <NarrowBackButton label="返回" />
-        <h1 className="title">用量</h1>
-      </div>
       <div className="ca-pg">
         <div className="ca-pg-in usage-page">
-          <h1 className="ca-pg-title ca-only-wide">工具</h1>
+          <h1 className="ca-pg-title">工具</h1>
           <ToolTabs />
           {kpis && (
             <div className="ca-tool-kpi" title={costTip}>
