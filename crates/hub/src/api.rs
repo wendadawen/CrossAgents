@@ -1072,6 +1072,25 @@ async fn create_agent(
     }
     let id = AgentId::new();
     let mut config = req.config;
+    if let Some(raw_val) = config.get("proxy") {
+        match raw_val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let normalized = crossagents_drivers::process::normalize_proxy_url(raw)
+                    .ok_or_else(|| {
+                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
+                        AppError::bad_request(format!(
+                            "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
+                        ))
+                    })?;
+                config["proxy"] = normalized.into();
+            }
+            None => {
+                if let Some(obj) = config.as_object_mut() {
+                    obj.remove("proxy");
+                }
+            }
+        }
+    }
     let cwd = if let Some(node) = &remote_node {
         if req.worktree == Some(true) {
             return Err(AppError::bad_request(
@@ -1273,8 +1292,9 @@ async fn agent_settings(
             Some(raw) => {
                 let normalized = crossagents_drivers::process::normalize_proxy_url(raw)
                     .ok_or_else(|| {
+                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
                         AppError::bad_request(format!(
-                            "invalid proxy address {raw:?} (expected \"direct\", http://host:port or socks5://host:port)"
+                            "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
                         ))
                     })?;
                 agent.config["proxy"] = normalized.into();
@@ -2631,6 +2651,7 @@ async fn run_cli_job(
         action,
         argv: argv.clone(),
         described_by: config.described_by.clone(),
+        proxy: state.network.default_proxy(),
     };
     state
         .installer
@@ -4415,7 +4436,10 @@ async fn update_network(
         .update(req.default_proxy, req.cn_guard_providers)
         .await?;
     if proxy_changed {
-        state.accounts.invalidate_for_network_change();
+        state.accounts.invalidate_for_network_change().await;
+        if let Ok(addr) = hub_addr(&state) {
+            state.link.reload_for_network(&state, addr).await;
+        }
         if let Ok(agents) = state.store().list_agents().await {
             for mut agent in agents {
                 let has_own_proxy = agent

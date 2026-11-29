@@ -125,6 +125,7 @@ impl EgressPolicy {
     /// The policy named by [`EGRESS_ENV`] in `env` (the session's own environment), if any.
     pub fn from_env(env: &[(String, String)]) -> Option<Self> {
         env.iter()
+            .rev()
             .find_map(|(key, value)| key.eq_ignore_ascii_case(EGRESS_ENV).then_some(value))
             .and_then(|value| match value.trim() {
                 "proxy_only" => Some(Self::ProxyOnly),

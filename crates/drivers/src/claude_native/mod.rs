@@ -1471,7 +1471,13 @@ pub async fn probe_account(
     env: &[(String, String)],
 ) -> Result<(Value, Value), CoreError> {
     let api_host = Flavor::Claude.api_host(env);
-    let egress = EgressPolicy::from_env(env).unwrap_or(EgressPolicy::AllowDirect);
+    let egress = EgressPolicy::from_env(env).unwrap_or_else(|| {
+        if crate::process::effective_proxy_url(env).is_some() {
+            EgressPolicy::default_for_provider("claude")
+        } else {
+            EgressPolicy::AllowDirect
+        }
+    });
     let direct = check_proxy(env, Some(&api_host), egress).await?;
     let mut process_env = system_proxy_env();
     process_env.extend(without_internal_env(env));

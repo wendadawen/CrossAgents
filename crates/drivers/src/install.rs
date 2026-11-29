@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::process::{hide_console, resolve_program};
+use crate::process::{apply_env_with_proxy_overrides, hide_console, proxy_env_for, resolve_program};
 
 /// How long an install or upgrade may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -49,12 +49,35 @@ pub async fn run<F>(argv: &[String], on_line: F) -> Run
 where
     F: FnMut(String, u64),
 {
-    run_within(argv, TIMEOUT, OUTPUT_LIMIT, on_line).await
+    run_within_with_proxy(argv, None, TIMEOUT, OUTPUT_LIMIT, on_line).await
+}
+
+/// Runs `argv` through an explicit proxy choice (`None` = system/env proxy, `"direct"` = bypass,
+/// or explicit proxy URL bridged via the local egress gateway).
+pub async fn run_with_proxy<F>(argv: &[String], proxy: Option<&str>, on_line: F) -> Run
+where
+    F: FnMut(String, u64),
+{
+    run_within_with_proxy(argv, proxy, TIMEOUT, OUTPUT_LIMIT, on_line).await
 }
 
 /// [`run`] with the deadline and the line cap given: what the tests drive with a short
 /// timeout and a small cap, instead of waiting ten minutes for a 500-line cap.
-pub async fn run_within<F>(argv: &[String], timeout: Duration, limit: usize, mut on_line: F) -> Run
+pub async fn run_within<F>(argv: &[String], timeout: Duration, limit: usize, on_line: F) -> Run
+where
+    F: FnMut(String, u64),
+{
+    run_within_with_proxy(argv, None, timeout, limit, on_line).await
+}
+
+/// [`run_with_proxy`] with the deadline and the line cap given.
+pub async fn run_within_with_proxy<F>(
+    argv: &[String],
+    proxy: Option<&str>,
+    timeout: Duration,
+    limit: usize,
+    mut on_line: F,
+) -> Run
 where
     F: FnMut(String, u64),
 {
@@ -64,6 +87,14 @@ where
             ..Run::default()
         };
     };
+    let mut env = proxy_env_for(proxy);
+    if let Err(err) = crate::socks5_bridge::rewrite_proxy_env(&mut env).await {
+        on_line(format!("proxy setup failed: {err}"), 0);
+        return Run {
+            not_started: true,
+            ..Run::default()
+        };
+    }
     let program = resolve_program(program);
     let mut command = Command::new(&program);
     command
@@ -72,6 +103,10 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    apply_env_with_proxy_overrides(&mut command, &env);
+    command
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .env("DISABLE_AUTOUPDATER", "1");
     hide_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,

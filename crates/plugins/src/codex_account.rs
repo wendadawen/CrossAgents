@@ -737,6 +737,10 @@ impl AccountProvider for CodexAccounts {
         }
     }
 
+    fn forget_status(&self, account: &Account) {
+        self.live.lock().unwrap().remove(&account.home);
+    }
+
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
         vec![("CODEX_HOME".to_owned(), account.home.display().to_string())]
     }

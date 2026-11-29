@@ -49,6 +49,8 @@ pub struct JobSpec {
     pub argv: Vec<String>,
     /// `built-in`, a manifest's path, or `config.toml`.
     pub described_by: Option<String>,
+    /// Hub network default proxy at the moment the job was queued.
+    pub proxy: Option<String>,
 }
 
 /// The installs and upgrades running now, by plugin.
@@ -138,7 +140,7 @@ impl Installer {
                 }
             })
         };
-        let outcome = install::run(&job.argv, |line, dropped| {
+        let outcome = install::run_with_proxy(&job.argv, job.proxy.as_deref(), |line, dropped| {
             let _ = tx.send((line, dropped));
         })
         .await;

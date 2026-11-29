@@ -33,7 +33,9 @@ use crossagents_core::{
     ModelInfo, RateWindow, SessionUsage, mask_email,
 };
 use crossagents_drivers::locate::{Cli, os_name};
-use crossagents_drivers::process::{hide_console, resolve_program, system_proxy_env};
+use crossagents_drivers::process::{
+    hide_console, resolve_program, system_proxy_env, without_internal_env,
+};
 use serde_json::Value;
 
 /// The CLI is asked at most this often per account.
@@ -129,7 +131,7 @@ impl CursorAccounts {
         crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut env)
             .await
             .map_err(|e| e.to_string())?;
-        for (key, value) in &env {
+        for (key, value) in &without_internal_env(&env) {
             if value.is_empty() {
                 child.env_remove(key);
             } else {

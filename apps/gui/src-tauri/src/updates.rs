@@ -464,7 +464,14 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
             if *use_proxy
                 && let Some(proxy_url) = proxy.as_ref()
             {
-                builder = builder.proxy(proxy_url.clone());
+                if proxy_url.scheme().starts_with("socks") {
+                    eprintln!(
+                        "[updates] skipping unsupported SOCKS proxy scheme: {}",
+                        proxy_url.scheme()
+                    );
+                } else {
+                    builder = builder.proxy(proxy_url.clone());
+                }
             }
             if !base_endpoints.is_empty() {
                 let mapped: Vec<Url> = base_endpoints

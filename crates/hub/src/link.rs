@@ -127,9 +127,22 @@ impl LinkService {
     async fn start(&self, state: &Arc<AppState>, hub: SocketAddr, config: &Config) {
         let mut inner = self.inner.lock().await;
         inner.error = None;
-        let proxy = resolve_proxy(self.network.default_proxy().as_deref());
+        let display_proxy = resolve_proxy(self.network.default_proxy().as_deref());
+        let dial_proxy = match display_proxy.as_deref() {
+            Some(raw) if raw.eq_ignore_ascii_case("direct") => Some("direct".to_owned()),
+            Some(raw) => match crossagents_drivers::socks5_bridge::resolve_cli_proxy(raw).await {
+                Ok(bridged) => Some(bridged),
+                Err(err) => {
+                    let msg = err.to_string();
+                    tracing::warn!(error = %msg, "link: cannot prepare proxy gateway");
+                    inner.error = Some(msg);
+                    return;
+                }
+            },
+            None => None,
+        };
         let network = Network {
-            proxy: proxy.clone(),
+            proxy: dial_proxy,
             relay: config.relay.as_deref().and_then(|r| r.parse().ok()),
         };
         let endpoint = match crossagents_link::load_or_create_key(&self.key_file()) {
@@ -144,7 +157,7 @@ impl LinkService {
                 return;
             }
         };
-        tracing::info!(endpoint = %endpoint.id(), proxy = ?proxy.as_deref().map(redact), "link: entrance open");
+        tracing::info!(endpoint = %endpoint.id(), proxy = ?display_proxy.as_deref().map(redact), "link: entrance open");
         let cancel = CancellationToken::new();
         let gate: Arc<dyn Gate> = Arc::new(HubGate {
             state: Arc::downgrade(state),
@@ -159,8 +172,19 @@ impl LinkService {
             endpoint,
             cancel,
             task,
-            proxy,
+            proxy: display_proxy,
         });
+    }
+
+    /// Re-binds the P2P entrance when Hub's `default_proxy` changes so `iroh` picks up the
+    /// updated HTTP/SOCKS5/`direct` route immediately.
+    pub async fn reload_for_network(&self, state: &Arc<AppState>, hub: SocketAddr) {
+        let config = self.config();
+        if !config.enabled {
+            return;
+        }
+        self.stop().await;
+        self.start(state, hub, &config).await;
     }
 
     /// Closes the entrance (hub stopping, or turned off).
@@ -280,10 +304,11 @@ fn digest(secret: &str) -> String {
 }
 
 /// Resolves the proxy used to reach relay servers: explicit Hub default wins (`"direct"`
-/// means no proxy), else falls back to [`hub_proxy`].
+/// stays `"direct"` so `crossagents_link::bind` skips `proxy_from_env`), else falls back to
+/// [`hub_proxy`].
 pub(crate) fn resolve_proxy(default_proxy: Option<&str>) -> Option<String> {
     match default_proxy.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) if raw.eq_ignore_ascii_case("direct") => None,
+        Some(raw) if raw.eq_ignore_ascii_case("direct") => Some("direct".to_owned()),
         Some(url) => Some(url.to_owned()),
         None => hub_proxy(),
     }

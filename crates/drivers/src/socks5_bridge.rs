@@ -1,12 +1,14 @@
-//! Loopback HTTP-to-SOCKS5 bridge for CLIs and HTTP clients that do not natively speak `socks5://`
-//! (e.g. Claude Code CLI sends HTTP `CONNECT` even when `HTTPS_PROXY=socks5://...` is set).
+//! Loopback HTTP egress gateway for CLIs and HTTP clients that either do not natively speak
+//! `socks5://` (e.g. Claude, Codex, Cursor, CodeBuddy, Qoder) or use an authenticated `http://`
+//! upstream whose real credentials must stay inside memory rather than leaking into child
+//! process environments, `Bash` subshells, logs, or `runtime-host` spec files.
 //!
-//! Each distinct upstream SOCKS5 proxy gets one lazily spawned `127.0.0.1:<port>` listener protected
-//! by a per-bridge random HTTP Basic auth credential (`http://ca:<token>@127.0.0.1:<port>`), so
-//! child processes get an authenticated `http://` proxy URL while all upstream traffic still leaves
-//! strictly through the configured SOCKS5 server (with zero direct fallback).
+//! Each distinct upstream proxy gets one lazily spawned `127.0.0.1:<port>` listener protected by
+//! a per-bridge random HTTP Basic auth credential (`http://ca:<token>@127.0.0.1:<port>`), with
+//! LRU eviction when the bridge table grows large.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -19,90 +21,147 @@ use tokio::sync::Mutex;
 
 use crate::process::{
     ProxyUrl, effective_proxy_url, explicit_proxy_env, is_proxy_env_key, is_socks_proxy_url,
-    redact_proxy_url, socks5_connect,
+    proxy_auth_header, redact_proxy_url, socks5_connect,
 };
 
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BRIDGES: usize = 64;
 
 #[derive(Clone)]
-struct UpstreamSocks5 {
-    host: String,
-    port: u16,
-    auth: Option<String>,
+enum Upstream {
+    Socks5 {
+        host: String,
+        port: u16,
+        auth: Option<String>,
+    },
+    Http {
+        host: String,
+        port: u16,
+        auth_header: String,
+    },
 }
 
 struct BridgeEntry {
     local_url: String,
     task: tokio::task::JoinHandle<()>,
+    last_used: Arc<AtomicU64>,
 }
 
 static BRIDGES: LazyLock<Mutex<HashMap<String, BridgeEntry>>> = LazyLock::new(Default::default);
+static TICK: AtomicU64 = AtomicU64::new(1);
 
-/// Returns a local authenticated `http://ca:<token>@127.0.0.1:<port>` bridge URL when `raw`
-/// names a SOCKS5/SOCKS proxy, or returns the trimmed `raw` unchanged otherwise.
+fn next_tick() -> u64 {
+    TICK.fetch_add(1, Ordering::Relaxed)
+}
+
+fn canonical_bridge_key(parsed: &ProxyUrl) -> String {
+    let host_part = if parsed.host.contains(':') {
+        format!("[{}]", parsed.host)
+    } else {
+        parsed.host.clone()
+    };
+    let scheme = match parsed.scheme.as_str() {
+        "socks5" | "socks5h" | "socks" => "socks5",
+        other => other,
+    };
+    match &parsed.auth {
+        Some(creds) => format!("{scheme}://{creds}@{host_part}:{}", parsed.port),
+        None => format!("{scheme}://{host_part}:{}", parsed.port),
+    }
+}
+
+/// Returns a local authenticated `http://ca:<token>@127.0.0.1:<port>` gateway URL when `raw`
+/// names a SOCKS5/SOCKS proxy or an authenticated `http://user:pass@` proxy. Unauthenticated
+/// `http://host:port` and `"direct"` pass through unchanged, and invalid URLs fail closed.
 pub async fn resolve_cli_proxy(raw: &str) -> Result<String, CoreError> {
     let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let looks_like_socks = lower.starts_with("socks5://")
-        || lower.starts_with("socks5h://")
-        || lower.starts_with("socks://")
-        || is_socks_proxy_url(trimmed);
-    if !looks_like_socks {
-        return Ok(trimmed.to_owned());
+    if trimmed.is_empty() {
+        return Err(CoreError::Agent(
+            "empty proxy address; refusing bare-IP direct fallback".to_owned(),
+        ));
+    }
+    if trimmed.eq_ignore_ascii_case("direct") {
+        return Ok("direct".to_owned());
     }
     let parsed = ProxyUrl::parse(trimmed).ok_or_else(|| {
         CoreError::Agent(format!(
-            "invalid SOCKS5 proxy address {:?}; refusing bare-IP direct fallback",
+            "invalid proxy address {:?}; refusing bare-IP direct fallback",
             redact_proxy_url(trimmed)
         ))
     })?;
-    if !matches!(parsed.scheme.as_str(), "socks5" | "socks5h" | "socks") {
+    let upstream = if matches!(parsed.scheme.as_str(), "socks5" | "socks5h" | "socks") {
+        Upstream::Socks5 {
+            host: parsed.host.clone(),
+            port: parsed.port,
+            auth: parsed.auth.clone(),
+        }
+    } else if parsed.scheme == "http" && parsed.auth.is_some() {
+        Upstream::Http {
+            host: parsed.host.clone(),
+            port: parsed.port,
+            auth_header: proxy_auth_header(parsed.auth.as_deref()),
+        }
+    } else {
         return Ok(parsed.url);
-    }
+    };
 
+    let cache_key = canonical_bridge_key(&parsed);
     let mut bridges = BRIDGES.lock().await;
-    if let Some(entry) = bridges.get(&parsed.url)
+    if let Some(entry) = bridges.get(&cache_key)
         && !entry.task.is_finished()
     {
+        entry.last_used.store(next_tick(), Ordering::Relaxed);
         return Ok(entry.local_url.clone());
+    }
+
+    bridges.retain(|_, entry| !entry.task.is_finished());
+    while bridges.len() >= MAX_BRIDGES {
+        let Some(oldest_key) = bridges
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used.load(Ordering::Relaxed))
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        if let Some(removed) = bridges.remove(&oldest_key) {
+            removed.task.abort();
+        }
     }
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|err| {
         CoreError::Agent(format!(
-            "cannot start local HTTP-to-SOCKS5 bridge for {}: {err}",
+            "cannot start local egress gateway for {}: {err}",
             parsed.redacted_url()
         ))
     })?;
     let port = listener
         .local_addr()
-        .map_err(|err| CoreError::Agent(format!("cannot read bridge port: {err}")))?
+        .map_err(|err| CoreError::Agent(format!("cannot read gateway port: {err}")))?
         .port();
 
     let token = uuid::Uuid::new_v4().simple().to_string();
-    let expected_auth = Arc::new(format!("Basic {}", STANDARD.encode(format!("ca:{token}"))));
+    let expected_b64 = Arc::new(STANDARD.encode(format!("ca:{token}")));
     let local_url = format!("http://ca:{token}@127.0.0.1:{port}");
-    let upstream = UpstreamSocks5 {
-        host: parsed.host.clone(),
-        port: parsed.port,
-        auth: parsed.auth.clone(),
-    };
     let redacted = parsed.redacted_url();
+    let last_used = Arc::new(AtomicU64::new(next_tick()));
+    let activity = last_used.clone();
 
     let task = tokio::spawn(async move {
-        tracing::debug!(port, upstream = %redacted, "HTTP-to-SOCKS5 loopback bridge started");
+        tracing::debug!(port, upstream = %redacted, "local egress gateway started");
         loop {
             match listener.accept().await {
                 Ok((stream, _peer)) => {
+                    activity.store(next_tick(), Ordering::Relaxed);
                     let upstream = upstream.clone();
-                    let expected_auth = expected_auth.clone();
+                    let expected_b64 = expected_b64.clone();
                     tokio::spawn(async move {
-                        handle_client(stream, upstream, expected_auth).await;
+                        handle_client(stream, upstream, expected_b64).await;
                     });
                 }
                 Err(err) => {
-                    tracing::warn!(port, error = %err, "HTTP-to-SOCKS5 bridge accept failed");
+                    tracing::warn!(port, error = %err, "local egress gateway accept failed");
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
@@ -110,10 +169,11 @@ pub async fn resolve_cli_proxy(raw: &str) -> Result<String, CoreError> {
     });
 
     bridges.insert(
-        parsed.url,
+        cache_key,
         BridgeEntry {
             local_url: local_url.clone(),
             task,
+            last_used,
         },
     );
     Ok(local_url)
@@ -127,9 +187,39 @@ pub async fn resolve_optional_proxy(proxy: Option<&str>) -> Result<Option<String
     Ok(Some(resolve_cli_proxy(raw).await?))
 }
 
-/// Rewrites any `socks5://` / `socks5h://` / `socks://` entries in `env` to local authenticated
-/// HTTP CONNECT bridge URLs so every vendor CLI works seamlessly through SOCKS5 proxies. Also bridges
-/// inherited/system SOCKS5 proxies when `env` sets no proxy keys and is not configured for `"direct"`.
+fn compact_shadowed_proxy_keys(env: &mut Vec<(String, String)>) {
+    let keep_idx = {
+        let mut keep_idx = vec![true; env.len()];
+        let mut seen_keys: Vec<&str> = Vec::new();
+        for (idx, (key, _)) in env.iter().enumerate().rev() {
+            if !is_proxy_env_key(key) {
+                continue;
+            }
+            if seen_keys.iter().any(|seen| *seen == key.as_str()) {
+                keep_idx[idx] = false;
+            } else {
+                seen_keys.push(key.as_str());
+            }
+        }
+        keep_idx
+    };
+    let mut i = 0;
+    env.retain(|_| {
+        let keep = keep_idx[i];
+        i += 1;
+        keep
+    });
+}
+
+fn needs_gateway(raw: &str) -> bool {
+    is_socks_proxy_url(raw)
+        || ProxyUrl::parse(raw).is_some_and(|p| p.scheme == "http" && p.auth.is_some())
+}
+
+/// Rewrites SOCKS5 and authenticated HTTP proxy entries in `env` to local authenticated HTTP
+/// gateway URLs so vendor CLIs work uniformly without exposing real upstream passwords. Also
+/// bridges inherited/system SOCKS5 or authenticated HTTP proxies when `env` sets no proxy keys
+/// and is not configured for `"direct"`.
 pub async fn rewrite_proxy_env(env: &mut Vec<(String, String)>) -> Result<(), CoreError> {
     if env
         .iter()
@@ -139,22 +229,22 @@ pub async fn rewrite_proxy_env(env: &mut Vec<(String, String)>) -> Result<(), Co
     {
         return Ok(());
     }
-    if env
+
+    compact_shadowed_proxy_keys(env);
+
+    let saw_proxy_key = env.iter().any(|(key, _)| is_proxy_env_key(key));
+    let any_non_empty = env
         .iter()
-        .rev()
-        .find(|(key, _)| is_proxy_env_key(key))
-        .is_some_and(|(_, val)| val.is_empty())
-    {
+        .any(|(key, val)| is_proxy_env_key(key) && !val.trim().is_empty());
+    if saw_proxy_key && !any_non_empty {
         return Ok(());
     }
 
-    let mut saw_proxy_key = false;
     let mut cache: HashMap<String, String> = HashMap::new();
     for (key, value) in env.iter_mut() {
         if !is_proxy_env_key(key) {
             continue;
         }
-        saw_proxy_key = true;
         let trimmed = value.trim();
         if trimmed.is_empty() {
             continue;
@@ -169,48 +259,122 @@ pub async fn rewrite_proxy_env(env: &mut Vec<(String, String)>) -> Result<(), Co
         *value = resolved;
     }
 
-    if !saw_proxy_key
-        && let Some(sys) = effective_proxy_url(&[])
-        && is_socks_proxy_url(&sys)
-    {
-        let bridged = resolve_cli_proxy(&sys).await?;
-        let has_no_proxy = env.iter().any(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"));
-        for (k, v) in explicit_proxy_env(Some(&bridged)) {
-            if has_no_proxy && k.eq_ignore_ascii_case("NO_PROXY") {
-                continue;
+    if !saw_proxy_key {
+        let inherited = effective_proxy_url(&[]).filter(|u| needs_gateway(u)).or_else(|| {
+            ["ALL_PROXY", "all_proxy"].iter().find_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty() && needs_gateway(v))
+            })
+        });
+        if let Some(sys) = inherited {
+            let bridged = resolve_cli_proxy(&sys).await?;
+            let has_no_proxy = env.iter().any(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"));
+            for (k, v) in explicit_proxy_env(Some(&bridged)) {
+                if has_no_proxy && k.eq_ignore_ascii_case("NO_PROXY") {
+                    continue;
+                }
+                env.push((k, v));
             }
-            env.push((k, v));
         }
     }
     Ok(())
 }
 
-async fn connect_upstream(
-    upstream: &UpstreamSocks5,
+async fn read_upstream_head(stream: &mut TcpStream) -> Result<(Vec<u8>, usize), String> {
+    let mut buf = Vec::with_capacity(512);
+    tokio::time::timeout(UPSTREAM_TIMEOUT, async {
+        let mut chunk = [0u8; 1024];
+        loop {
+            if let Some(end) = find_header_end(&buf) {
+                return Ok::<(Vec<u8>, usize), String>((buf, end));
+            }
+            if buf.len() >= MAX_HEADER_BYTES {
+                return Err("upstream HTTP response header too large".to_owned());
+            }
+            let n = stream.read(&mut chunk).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("upstream HTTP proxy closed connection".to_owned());
+            }
+            let take = n.min(MAX_HEADER_BYTES - buf.len());
+            buf.extend_from_slice(&chunk[..take]);
+        }
+    })
+    .await
+    .map_err(|_| "upstream HTTP CONNECT timed out".to_owned())?
+}
+
+async fn connect_http_tunnel(
+    host: &str,
+    port: u16,
+    auth_header: &str,
+    dst_host: &str,
+    dst_port: u16,
+) -> Result<(TcpStream, Vec<u8>), String> {
+    let mut stream = tokio::time::timeout(UPSTREAM_TIMEOUT, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| "upstream HTTP proxy connect timed out".to_owned())?
+        .map_err(|e| e.to_string())?;
+    let host_part = if dst_host.contains(':') && !dst_host.starts_with('[') {
+        format!("[{dst_host}]")
+    } else {
+        dst_host.to_owned()
+    };
+    let req = format!(
+        "CONNECT {host_part}:{dst_port} HTTP/1.1\r\n\
+         Host: {host_part}:{dst_port}\r\n\
+         {auth_header}Proxy-Connection: Keep-Alive\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let (buf, head_end) = read_upstream_head(&mut stream).await?;
+    let status_line = std::str::from_utf8(&buf[..head_end])
+        .ok()
+        .and_then(|s| s.lines().next())
+        .unwrap_or_default();
+    let code = status_line
+        .split_ascii_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse::<u16>().ok());
+    if !code.is_some_and(|c| (200..300).contains(&c)) {
+        return Err(format!("upstream HTTP CONNECT refused: {status_line}"));
+    }
+    let leftover = buf[head_end + 4..].to_vec();
+    Ok((stream, leftover))
+}
+
+fn is_basic_auth_match(header_val: &str, expected_b64: &str) -> bool {
+    let trimmed = header_val.trim();
+    let Some((scheme, token)) = trimmed.split_once(char::is_whitespace) else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("Basic") && token.trim() == expected_b64
+}
+
+async fn connect_socks_upstream(
+    host: &str,
+    port: u16,
+    auth: Option<&str>,
     dst_host: &str,
     dst_port: u16,
 ) -> Result<TcpStream, String> {
-    let mut stream = tokio::time::timeout(
-        UPSTREAM_TIMEOUT,
-        TcpStream::connect((upstream.host.as_str(), upstream.port)),
-    )
-    .await
-    .map_err(|_| "upstream SOCKS5 connect timed out".to_owned())?
-    .map_err(|err| err.to_string())?;
+    let mut stream = tokio::time::timeout(UPSTREAM_TIMEOUT, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| "upstream SOCKS5 connect timed out".to_owned())?
+        .map_err(|err| err.to_string())?;
     tokio::time::timeout(
         UPSTREAM_TIMEOUT,
-        socks5_connect(&mut stream, upstream.auth.as_deref(), dst_host, dst_port),
+        socks5_connect(&mut stream, auth, dst_host, dst_port),
     )
     .await
     .map_err(|_| "upstream SOCKS5 handshake timed out".to_owned())??;
     Ok(stream)
 }
 
-async fn handle_client(
-    mut client: TcpStream,
-    upstream: UpstreamSocks5,
-    expected_auth: Arc<String>,
-) {
+async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: Arc<String>) {
     let mut buf = Vec::with_capacity(2048);
     let read_result = tokio::time::timeout(HEADER_TIMEOUT, async {
         let mut chunk = [0u8; 4096];
@@ -273,7 +437,7 @@ async fn handle_client(
     let authorized = headers.iter().any(|line| {
         line.split_once(':').is_some_and(|(name, val)| {
             name.trim().eq_ignore_ascii_case("Proxy-Authorization")
-                && val.trim() == expected_auth.as_str()
+                && is_basic_auth_match(val, expected_b64.as_str())
         })
     });
     if !authorized {
@@ -294,17 +458,41 @@ async fn handle_client(
                 .await;
             return;
         };
-        let Ok(mut up) = connect_upstream(&upstream, &dst_host, dst_port).await else {
-            let _ = client
-                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-                .await;
-            return;
+        let (mut up, up_leftover) = match &upstream {
+            Upstream::Socks5 { host, port, auth } => {
+                match connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port).await
+                {
+                    Ok(stream) => (stream, Vec::new()),
+                    Err(_) => {
+                        let _ = client
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                }
+            }
+            Upstream::Http {
+                host,
+                port,
+                auth_header,
+            } => match connect_http_tunnel(host, *port, auth_header, &dst_host, dst_port).await {
+                Ok(pair) => pair,
+                Err(_) => {
+                    let _ = client
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+            },
         };
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .is_err()
         {
+            return;
+        }
+        if !up_leftover.is_empty() && client.write_all(&up_leftover).await.is_err() {
             return;
         }
         if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
@@ -314,49 +502,115 @@ async fn handle_client(
         return;
     }
 
-    let host_header = headers.iter().find_map(|line| {
-        let (name, val) = line.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case("Host")
-            .then_some(val.trim())
+    let has_upgrade = headers.iter().any(|line| {
+        line.split_once(':')
+            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("Upgrade"))
     });
-    let Some((dst_host, dst_port, path)) = parse_http_forward_target(target, host_header) else {
-        let _ = client
-            .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
-            .await;
-        return;
-    };
-    let Ok(mut up) = connect_upstream(&upstream, &dst_host, dst_port).await else {
-        let _ = client
-            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-            .await;
-        return;
-    };
 
-    let mut forward = format!("{method} {path} {version}\r\n");
-    for line in &headers {
-        let name = line.split_once(':').map_or("", |(n, _)| n.trim());
-        if name.eq_ignore_ascii_case("Proxy-Authorization")
-            || name.eq_ignore_ascii_case("Proxy-Connection")
-            || name.eq_ignore_ascii_case("Connection")
-        {
-            continue;
+    match &upstream {
+        Upstream::Http {
+            host,
+            port,
+            auth_header,
+        } => {
+            let Ok(mut up) = tokio::time::timeout(UPSTREAM_TIMEOUT, TcpStream::connect((host.as_str(), *port)))
+                .await
+                .map_err(|_| ())
+                .and_then(|r| r.map_err(|_| ()))
+            else {
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            };
+            let mut forward = format!("{method} {target} {version}\r\n{auth_header}");
+            for line in &headers {
+                let name = line.split_once(':').map_or("", |(n, _)| n.trim());
+                if name.eq_ignore_ascii_case("Proxy-Authorization")
+                    || name.eq_ignore_ascii_case("Proxy-Connection")
+                    || (!has_upgrade && name.eq_ignore_ascii_case("Connection"))
+                {
+                    continue;
+                }
+                forward.push_str(line);
+                forward.push_str("\r\n");
+            }
+            if !has_upgrade {
+                forward.push_str("Connection: close\r\n");
+            }
+            forward.push_str("\r\n");
+            if up.write_all(forward.as_bytes()).await.is_err() {
+                return;
+            }
+            if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
         }
-        forward.push_str(line);
-        forward.push_str("\r\n");
+        Upstream::Socks5 { host, port, auth } => {
+            if has_https_scheme(target) {
+                let _ = client
+                    .write_all(b"HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            }
+            let host_header = headers.iter().find_map(|line| {
+                let (name, val) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("Host")
+                    .then_some(val.trim())
+            });
+            let Some((dst_host, dst_port, path)) = parse_http_forward_target(target, host_header)
+            else {
+                let _ = client
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            };
+            let Ok(mut up) =
+                connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port).await
+            else {
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                    .await;
+                return;
+            };
+
+            let mut forward = format!("{method} {path} {version}\r\n");
+            for line in &headers {
+                let name = line.split_once(':').map_or("", |(n, _)| n.trim());
+                if name.eq_ignore_ascii_case("Proxy-Authorization")
+                    || name.eq_ignore_ascii_case("Proxy-Connection")
+                    || (!has_upgrade && name.eq_ignore_ascii_case("Connection"))
+                {
+                    continue;
+                }
+                forward.push_str(line);
+                forward.push_str("\r\n");
+            }
+            if !has_upgrade {
+                forward.push_str("Connection: close\r\n");
+            }
+            forward.push_str("\r\n");
+            if up.write_all(forward.as_bytes()).await.is_err() {
+                return;
+            }
+            if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
+                return;
+            }
+            let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
+        }
     }
-    forward.push_str("Connection: close\r\n\r\n");
-    if up.write_all(forward.as_bytes()).await.is_err() {
-        return;
-    }
-    if !leftover.is_empty() && up.write_all(leftover).await.is_err() {
-        return;
-    }
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn has_https_scheme(target: &str) -> bool {
+    target
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
 }
 
 fn strip_http_scheme(target: &str) -> Option<&str> {
@@ -564,5 +818,94 @@ mod tests {
         rewrite_proxy_env(&mut direct_env).await.unwrap();
         assert!(direct_env[0].1.is_empty());
         assert_eq!(direct_env[1].1, "*");
+
+        // Shadowed system socks5:// followed by an explicit local HTTP proxy compacts the
+        // shadowed entry away instead of spinning up a SOCKS5 bridge.
+        let mut shadowed_env = vec![
+            ("HTTPS_PROXY".to_owned(), "socks5://127.0.0.1:1".to_owned()),
+            ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:7890".to_owned()),
+        ];
+        rewrite_proxy_env(&mut shadowed_env).await.unwrap();
+        assert_eq!(shadowed_env.len(), 1);
+        assert_eq!(shadowed_env[0].1, "http://127.0.0.1:7890");
+    }
+
+    #[tokio::test]
+    async fn authenticated_http_upstream_is_bridged_and_hides_real_password() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let up_addr = upstream.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = upstream.accept().await.unwrap();
+            let mut req = [0u8; 1024];
+            let n = stream.read(&mut req).await.unwrap();
+            let text = String::from_utf8_lossy(&req[..n]);
+            let expected = format!(
+                "Proxy-Authorization: Basic {}\r\n",
+                STANDARD.encode(b"alice:top-secret")
+            );
+            assert!(text.starts_with("CONNECT api.openai.com:443 HTTP/1.1"), "{text}");
+            assert!(text.contains(&expected), "{text}");
+            stream
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+            let mut ping = [0u8; 4];
+            stream.read_exact(&mut ping).await.unwrap();
+            assert_eq!(&ping, b"PING");
+            stream.write_all(b"PONG").await.unwrap();
+        });
+
+        let bridge_url = resolve_cli_proxy(&format!("http://alice:top-secret@{up_addr}"))
+            .await
+            .unwrap();
+        assert!(bridge_url.starts_with("http://ca:"), "{bridge_url}");
+        assert!(!bridge_url.contains("top-secret"));
+        let parsed = ProxyUrl::parse(&bridge_url).unwrap();
+        let auth_hdr = format!("basic {}", STANDARD.encode(parsed.auth.as_deref().unwrap()));
+
+        let mut client = TcpStream::connect(("127.0.0.1", parsed.port))
+            .await
+            .unwrap();
+        let req = format!(
+            "CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+        let mut ok_buf = vec![0u8; 128];
+        let mut total = 0;
+        while find_header_end(&ok_buf[..total]).is_none() {
+            total += client.read(&mut ok_buf[total..]).await.unwrap();
+        }
+        assert!(String::from_utf8_lossy(&ok_buf[..total]).starts_with("HTTP/1.1 200"));
+        client.write_all(b"PING").await.unwrap();
+        let mut pong = [0u8; 4];
+        client.read_exact(&mut pong).await.unwrap();
+        assert_eq!(&pong, b"PONG");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn https_absolute_uri_over_socks5_returns_501_and_schemes_share_listener() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let a = resolve_cli_proxy(&format!("socks5://u:p@{addr}")).await.unwrap();
+        let b = resolve_cli_proxy(&format!("socks5h://u:p@{addr}")).await.unwrap();
+        assert_eq!(a, b);
+
+        let parsed = ProxyUrl::parse(&a).unwrap();
+        let auth_hdr = format!("Basic {}", STANDARD.encode(parsed.auth.as_deref().unwrap()));
+        let mut client = TcpStream::connect(("127.0.0.1", parsed.port))
+            .await
+            .unwrap();
+        let req = format!(
+            "GET https://203.107.1.1/183012/ss HTTP/1.1\r\nHost: 203.107.1.1\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
+        );
+        client.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = [0u8; 128];
+        let n = client.read(&mut resp).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&resp[..n]).starts_with("HTTP/1.1 501"),
+            "{}",
+            String::from_utf8_lossy(&resp[..n])
+        );
     }
 }

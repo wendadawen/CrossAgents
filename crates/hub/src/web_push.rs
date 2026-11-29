@@ -77,6 +77,7 @@ pub struct TestPushResponse {
 
 pub struct WebPushService {
     home: PathBuf,
+    network: Option<Arc<crate::network::NetworkService>>,
     key_pair: ES256KeyPair,
     public_key: String,
     subs: Mutex<Vec<PushSubscriptionRecord>>,
@@ -85,6 +86,14 @@ pub struct WebPushService {
 
 impl WebPushService {
     pub fn new(home: &Path) -> Self {
+        Self::build(home, None)
+    }
+
+    pub fn with_network(home: &Path, network: Arc<crate::network::NetworkService>) -> Self {
+        Self::build(home, Some(network))
+    }
+
+    fn build(home: &Path, network: Option<Arc<crate::network::NetworkService>>) -> Self {
         let (key_pair, public_key) = load_or_create_vapid_key(&home.join("web-push-vapid.key"))
             .unwrap_or_else(|err| {
                 tracing::warn!(error = %err, "web_push: falling back to ephemeral VAPID key");
@@ -94,6 +103,7 @@ impl WebPushService {
         let client = build_http_client();
         Self {
             home: home.to_path_buf(),
+            network,
             key_pair,
             public_key,
             subs: Mutex::new(subs),
@@ -259,6 +269,27 @@ impl WebPushService {
             return (0, 0);
         }
 
+        let client = {
+            let proxy = self
+                .network
+                .as_ref()
+                .and_then(|n| crate::link::resolve_proxy(n.default_proxy().as_deref()))
+                .or_else(crate::link::hub_proxy);
+            match crossagents_plugins::http_client_for_proxy_async(
+                proxy.as_deref(),
+                Duration::from_secs(15),
+                None,
+            )
+            .await
+            {
+                Ok(c) => c,
+                Err(err) => {
+                    tracing::warn!(error = %err, "web_push: falling back to startup HTTP client");
+                    self.client.clone()
+                }
+            }
+        };
+
         let mut sent = 0usize;
         let mut failed = 0usize;
         let mut gone_endpoints = Vec::<String>::new();
@@ -272,8 +303,7 @@ impl WebPushService {
                     continue;
                 }
             };
-            let mut builder = self
-                .client
+            let mut builder = client
                 .post(req.uri().to_string())
                 .header("TTL", "3600")
                 .header("Urgency", "high");
@@ -317,6 +347,7 @@ impl WebPushService {
 fn build_http_client() -> reqwest::Client {
     let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
     if let Some(proxy_url) = crate::link::hub_proxy()
+        && !crossagents_drivers::process::is_socks_proxy_url(&proxy_url)
         && let Ok(proxy) = reqwest::Proxy::all(&proxy_url)
     {
         builder = builder.proxy(proxy);

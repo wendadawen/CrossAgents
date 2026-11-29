@@ -30,9 +30,10 @@ use crossagents_drivers::antigravity_native::wire::parse_models;
 use crossagents_drivers::locate::Cli;
 #[cfg(not(windows))]
 use crossagents_drivers::process::apply_proxy_env;
+use crossagents_drivers::process::explicit_proxy_env;
 #[cfg(windows)]
 use crossagents_drivers::process::proxy_env_for;
-use crossagents_drivers::process::{explicit_proxy_env, resolve_program};
+use crossagents_drivers::process::resolve_program;
 use serde_json::Value;
 
 /// Live status is refreshed at most this often.
@@ -172,12 +173,12 @@ impl AntigravityAccounts {
                         .map_err(|e| e.to_string())?,
                 ),
                 None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-                    Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => Some(
+                    Some(sys) => Some(
                         crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys)
                             .await
                             .map_err(|e| e.to_string())?,
                     ),
-                    _ => None,
+                    None => None,
                 },
             };
             let mut child = tokio::process::Command::new(resolve_program(program));
@@ -391,16 +392,7 @@ impl AccountProvider for AntigravityAccounts {
             Some(cli) => command.extend(cli),
             None => command.push("agy".into()),
         }
-        let proxy_env = explicit_proxy_env(account.proxy.as_deref());
-        let env_remove = proxy_env
-            .iter()
-            .filter(|(_, v)| v.is_empty())
-            .map(|(k, _)| k.clone())
-            .collect();
-        let env = proxy_env
-            .into_iter()
-            .filter(|(_, v)| !v.is_empty())
-            .collect();
+        let (env, env_remove) = crate::login_env_with_proxy(Vec::new(), account.proxy.as_deref());
         LoginCommand {
             command,
             env,

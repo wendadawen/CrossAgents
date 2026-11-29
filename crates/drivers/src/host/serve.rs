@@ -228,7 +228,7 @@ fn write_record(dir: &Path, record: &HostRecord) -> std::io::Result<()> {
 /// Runs the host until the agent has ended and its end was read.
 pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
     let spec_path = dir.join(format!("{id}.spec.json"));
-    let spec: HostSpec = std::fs::read(&spec_path)
+    let mut spec: HostSpec = std::fs::read(&spec_path)
         .map_err(|e| e.to_string())
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
         .map_err(|e| format!("cannot read {}: {e}", spec_path.display()))?;
@@ -261,6 +261,14 @@ pub async fn serve(dir: PathBuf, id: String) -> Result<(), String> {
         exited: false,
         error: None,
     };
+
+    // Host-owned local egress gateway: survives Hub restarts and keeps upstream passwords in RAM.
+    if let Err(err) = crate::socks5_bridge::rewrite_proxy_env(&mut spec.env).await {
+        record.exited = true;
+        record.error = Some(err.to_string());
+        let _ = write_record(&dir, &record);
+        return Err(err.to_string());
+    }
 
     let (child_stdin, child_stdout, child_stderr, mut child) = match spawn_child(&spec) {
         Ok(spawned) => spawned,

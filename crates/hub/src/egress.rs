@@ -176,8 +176,8 @@ pub async fn discover_candidates(
     .await;
 
     for port in open_ports.into_iter().flatten() {
-        let url = format!("http://127.0.0.1:{port}");
-        push_unique(url, format!("本机 :{port}"), "local");
+        let http_url = format!("http://127.0.0.1:{port}");
+        push_unique(http_url, format!("本机 :{port}"), "local");
     }
 
     let echo = echo_url.map(str::to_owned);
@@ -186,14 +186,32 @@ pub async fn discover_candidates(
         async move {
             let started = Instant::now();
             let proxy_arg = (value != "direct").then_some(value.as_str());
-            let (ip, asn, country) = probe_exit(echo.as_deref(), proxy_arg).await;
+            let (mut ip, mut asn, mut country) = probe_exit(echo.as_deref(), proxy_arg).await;
+            let mut final_value = value;
+            let mut final_label = label;
+            // Pure SOCKS5 local ports (e.g. 1080 / 7891 / 10808) reject HTTP GET echo; retry
+            // as socks5:// when an auto-scanned local port did not answer over HTTP.
+            if source == "local"
+                && ip.is_none()
+                && let Some(port) = final_value.strip_prefix("http://127.0.0.1:")
+            {
+                let socks_url = format!("socks5://127.0.0.1:{port}");
+                let (sip, sasn, scountry) = probe_exit(echo.as_deref(), Some(&socks_url)).await;
+                if sip.is_some() {
+                    ip = sip;
+                    asn = sasn;
+                    country = scountry;
+                    final_value = socks_url;
+                    final_label = format!("本机 SOCKS5 :{port}");
+                }
+            }
             let latency_ms = ip.is_some().then(|| started.elapsed().as_millis() as u64);
             let error = ip
                 .is_none()
                 .then(|| "无法通过该入口探测到出口 IP".to_owned());
             EgressCandidate {
-                value,
-                label,
+                value: final_value,
+                label: final_label,
                 source,
                 ip,
                 country,

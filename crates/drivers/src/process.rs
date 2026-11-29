@@ -450,12 +450,27 @@ fn no_proxy_env_both() -> Vec<(String, String)> {
 }
 
 fn no_proxy_value(inherited: Option<&str>) -> String {
-    match inherited {
-        Some(inherited) if !inherited.contains("localhost") && !inherited.contains("127.0.0.1") => {
-            format!("{LOCAL_BYPASS},{inherited}")
+    let Some(inherited) = inherited.map(str::trim).filter(|s| !s.is_empty()) else {
+        return LOCAL_BYPASS.to_owned();
+    };
+    if inherited == "*" {
+        return "*".to_owned();
+    }
+    let has_entry = |needle: &str| {
+        inherited
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(needle))
+    };
+    let mut extras = Vec::new();
+    for entry in ["localhost", "127.0.0.1", "::1"] {
+        if !has_entry(entry) {
+            extras.push(entry);
         }
-        Some(inherited) => inherited.to_owned(),
-        None => LOCAL_BYPASS.to_owned(),
+    }
+    if extras.is_empty() {
+        inherited.to_owned()
+    } else {
+        format!("{},{inherited}", extras.join(","))
     }
 }
 
@@ -513,11 +528,12 @@ pub async fn check_proxy(
         return Ok(Vec::new());
     };
     probe(&proxy).await?;
-    let Some(host) = reach.filter(|_| {
-        matches!(
-            proxy.scheme.as_str(),
-            "http" | "socks5" | "socks5h" | "socks"
-        )
+    let Some(host) = reach.filter(|h| {
+        !is_loopback_host(h)
+            && matches!(
+                proxy.scheme.as_str(),
+                "http" | "socks5" | "socks5h" | "socks"
+            )
     }) else {
         return Ok(Vec::new());
     };
@@ -586,6 +602,12 @@ fn goes_direct(host: &str) -> bool {
         .is_some_and(|found| found.elapsed() < DIRECT_TTL)
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+    trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// `NO_PROXY` for a CLI that has to reach `host` directly: what it would have had anyway
 /// (the caller's own value first, else the hub's merged with loopback), plus the host's
 /// domain, so its sibling hosts (`api.` next to `www.`) go direct as well.
@@ -593,18 +615,25 @@ fn bypass_env(overrides: &[(String, String)], host: &str) -> Vec<(String, String
     let domain = host.strip_prefix("www.").unwrap_or(host);
     let own = overrides
         .iter()
+        .rev()
         .find(|(key, value)| key.eq_ignore_ascii_case("NO_PROXY") && !value.is_empty())
-        .cloned();
-    let (key, value) = own.unwrap_or_else(|| {
+        .map(|(_, value)| value.clone());
+    let base = own.unwrap_or_else(|| {
         no_proxy_env()
             .into_iter()
             .next()
             .expect("no_proxy_env names one variable")
+            .1
     });
-    if value.split(',').any(|entry| entry.trim() == domain) {
-        return vec![(key, value)];
-    }
-    vec![(key, format!("{value},{domain}"))]
+    let updated = if base.split(',').any(|entry| entry.trim() == domain) {
+        base
+    } else {
+        format!("{base},{domain}")
+    };
+    vec![
+        ("NO_PROXY".to_owned(), updated.clone()),
+        ("no_proxy".to_owned(), updated),
+    ]
 }
 
 /// Whether `host` answers a TLS hello on port 443 without any proxy.
@@ -625,9 +654,18 @@ async fn reach_directly(host: &str) -> bool {
 }
 
 /// The proxy a vendor CLI would use: `env` first, then the hub's own `HTTPS_PROXY` /
-/// `ALL_PROXY` (children inherit them), then the Windows system proxy. `None` when traffic
-/// goes out directly.
+/// `ALL_PROXY` (children inherit them), then the system proxy. `None` when traffic goes out
+/// directly.
 fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl> {
+    const PROXY_KEYS: [&str; 6] = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ];
+
     if overrides
         .iter()
         .rev()
@@ -636,32 +674,37 @@ fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl> {
     {
         return None;
     }
-    if overrides
-        .iter()
-        .rev()
-        .find(|(name, _)| is_proxy_env_key(name))
-        .is_some_and(|(_, value)| value.is_empty())
-    {
-        return None;
-    }
-    let lookup = |key: &str| -> Option<String> {
+
+    let last_override = |key: &str| -> Option<&str> {
         overrides
             .iter()
             .rev()
-            .find(|(name, value)| name == key && !value.is_empty())
-            .map(|(_, value)| value.clone())
-            .or_else(|| std::env::var(key).ok().filter(|value| !value.is_empty()))
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.trim())
     };
-    if let Some(raw) = [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ]
-    .iter()
-    .find_map(|key| lookup(key))
+    let mut saw_override_key = false;
+    let mut any_non_empty_override = false;
+    for key in PROXY_KEYS {
+        if let Some(val) = last_override(key) {
+            saw_override_key = true;
+            if !val.is_empty() {
+                any_non_empty_override = true;
+                break;
+            }
+        }
+    }
+    if saw_override_key && !any_non_empty_override {
+        return None;
+    }
+    if let Some(raw) = PROXY_KEYS
+        .iter()
+        .find_map(|key| last_override(key).filter(|val| !val.is_empty()))
+    {
+        return ProxyUrl::parse(raw);
+    }
+    if let Some(raw) = PROXY_KEYS
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
     {
         return ProxyUrl::parse(&raw);
     }
@@ -700,7 +743,7 @@ fn percent_decode(raw: &str) -> Vec<u8> {
     out
 }
 
-fn proxy_auth_header(auth: Option<&str>) -> String {
+pub(crate) fn proxy_auth_header(auth: Option<&str>) -> String {
     let Some(creds) = auth.filter(|s| !s.is_empty()) else {
         return String::new();
     };
@@ -783,14 +826,37 @@ pub(crate) async fn socks5_connect(
         }
         other => return Err(format!("SOCKS5 proxy refused auth method 0x{other:02x}")),
     }
-    let host_bytes = target_host.as_bytes();
-    if host_bytes.len() > 255 {
-        return Err("target hostname exceeds 255 bytes".to_owned());
-    }
-    let mut req = Vec::with_capacity(7 + host_bytes.len());
-    req.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
-    req.extend_from_slice(host_bytes);
-    req.extend_from_slice(&target_port.to_be_bytes());
+    let req = match target_host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+    {
+        Ok(std::net::IpAddr::V4(v4)) => {
+            let mut buf = Vec::with_capacity(10);
+            buf.extend_from_slice(&[0x05, 0x01, 0x00, 0x01]);
+            buf.extend_from_slice(&v4.octets());
+            buf.extend_from_slice(&target_port.to_be_bytes());
+            buf
+        }
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let mut buf = Vec::with_capacity(22);
+            buf.extend_from_slice(&[0x05, 0x01, 0x00, 0x04]);
+            buf.extend_from_slice(&v6.octets());
+            buf.extend_from_slice(&target_port.to_be_bytes());
+            buf
+        }
+        Err(_) => {
+            let host_bytes = target_host.as_bytes();
+            if host_bytes.len() > 255 {
+                return Err("target hostname exceeds 255 bytes".to_owned());
+            }
+            let mut buf = Vec::with_capacity(7 + host_bytes.len());
+            buf.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
+            buf.extend_from_slice(host_bytes);
+            buf.extend_from_slice(&target_port.to_be_bytes());
+            buf
+        }
+    };
     stream.write_all(&req).await.map_err(|e| e.to_string())?;
     let mut head = [0u8; 4];
     stream
@@ -821,36 +887,39 @@ pub(crate) async fn socks5_connect(
     Ok(())
 }
 
-/// Read an explicitly configured HTTP echo through the selected HTTP proxy only.
-/// Unsupported URLs, proxy schemes, timeouts and malformed replies are unknown.
+const ECHO_TIMEOUT: Duration = Duration::from_secs(6);
+
+fn parse_http_echo_authority(authority: &str) -> Option<(&str, u16)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.is_empty() {
+            return None;
+        }
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
+            None if after.is_empty() => 80u16,
+            None => return None,
+        };
+        return Some((host, port));
+    }
+    match authority.rsplit_once(':') {
+        Some((h, p)) => (!h.is_empty()).then_some((h, p.parse::<u16>().ok().filter(|p| *p > 0)?)),
+        None => (!authority.is_empty()).then_some((authority, 80u16)),
+    }
+}
+
+/// Read an explicitly configured `http://` echo URL through the selected HTTP or SOCKS5 proxy.
+/// Refuses `"direct"`, unsupported schemes, timeouts and malformed replies (returns `None`).
 pub async fn proxy_echo(url: &str, proxy_url: &str) -> Option<String> {
-    let proxy = ProxyUrl::parse(proxy_url)?;
-    if proxy.scheme != "http" {
+    let trimmed = proxy_url.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("direct") {
         return None;
     }
-    let rest = url.strip_prefix("http://")?;
-    let authority = rest.split('/').next()?;
-    if authority.is_empty() || authority.contains('@') || url.contains(['\r', '\n', '#']) {
-        return None;
-    }
-    let auth_header = proxy_auth_header(proxy.auth.as_deref());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
-            .await
-            .ok()?;
-        let request = format!(
-            "GET {url} HTTP/1.0\r\nHost: {authority}\r\n{auth_header}Connection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await.ok()?;
-        read_http_body(&mut stream).await
-    })
-    .await
-    .ok()
-    .flatten()
+    candidate_echo(url, Some(trimmed)).await
 }
 
 /// Reads an `http://` URL either directly (`proxy_url == None` or `"direct"`) or through an
-/// HTTP / SOCKS5 proxy, for egress candidate discovery in the GUI.
+/// HTTP / SOCKS5 proxy, for egress candidate discovery and fingerprinting.
 pub async fn candidate_echo(url: &str, proxy_url: Option<&str>) -> Option<String> {
     let rest = url.strip_prefix("http://")?;
     let (authority, path) = match rest.find('/') {
@@ -860,31 +929,32 @@ pub async fn candidate_echo(url: &str, proxy_url: Option<&str>) -> Option<String
     if authority.is_empty() || authority.contains('@') || url.contains(['\r', '\n', '#']) {
         return None;
     }
-    let (target_host, target_port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().ok()?),
-        None => (authority, 80u16),
-    };
+    let (target_host, target_port) = parse_http_echo_authority(authority)?;
     match proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-        None | Some("direct") | Some("DIRECT") => {
-            tokio::time::timeout(Duration::from_secs(3), async {
-                let mut stream = TcpStream::connect((target_host, target_port)).await.ok()?;
-                let request = format!(
-                    "GET {path} HTTP/1.0\r\nHost: {authority}\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n"
-                );
-                stream.write_all(request.as_bytes()).await.ok()?;
-                read_http_body(&mut stream).await
-            })
-            .await
-            .ok()
-            .flatten()
+        None => direct_echo(target_host, target_port, authority, path).await,
+        Some(raw) if raw.eq_ignore_ascii_case("direct") => {
+            direct_echo(target_host, target_port, authority, path).await
         }
         Some(raw) => {
             let proxy = ProxyUrl::parse(raw)?;
             if proxy.scheme == "http" {
-                return proxy_echo(url, raw).await;
+                let auth_header = proxy_auth_header(proxy.auth.as_deref());
+                return tokio::time::timeout(ECHO_TIMEOUT, async {
+                    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
+                        .await
+                        .ok()?;
+                    let request = format!(
+                        "GET {url} HTTP/1.0\r\nHost: {authority}\r\nUser-Agent: curl/8.0\r\n{auth_header}Connection: close\r\n\r\n"
+                    );
+                    stream.write_all(request.as_bytes()).await.ok()?;
+                    read_http_body(&mut stream).await
+                })
+                .await
+                .ok()
+                .flatten();
             }
             if matches!(proxy.scheme.as_str(), "socks5" | "socks5h" | "socks") {
-                return tokio::time::timeout(Duration::from_secs(3), async {
+                return tokio::time::timeout(ECHO_TIMEOUT, async {
                     let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
                         .await
                         .ok()?;
@@ -904,6 +974,25 @@ pub async fn candidate_echo(url: &str, proxy_url: Option<&str>) -> Option<String
             None
         }
     }
+}
+
+async fn direct_echo(
+    target_host: &str,
+    target_port: u16,
+    authority: &str,
+    path: &str,
+) -> Option<String> {
+    tokio::time::timeout(ECHO_TIMEOUT, async {
+        let mut stream = TcpStream::connect((target_host, target_port)).await.ok()?;
+        let request = format!(
+            "GET {path} HTTP/1.0\r\nHost: {authority}\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.ok()?;
+        read_http_body(&mut stream).await
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 async fn read_http_body(stream: &mut TcpStream) -> Option<String> {
@@ -980,12 +1069,12 @@ async fn reach_through(proxy: &ProxyUrl, host: &str) -> Result<(), CoreError> {
     };
     if matches!(proxy.scheme.as_str(), "socks5" | "socks5h" | "socks") {
         if let Err(err) =
-            tokio::time::timeout(PROXY_CONNECT_TIMEOUT, socks5_connect(&mut stream, proxy.auth.as_deref(), host, 443))
+            tokio::time::timeout(REACH_TIMEOUT, socks5_connect(&mut stream, proxy.auth.as_deref(), host, 443))
                 .await
                 .unwrap_or_else(|_| {
                     Err(format!(
                         "SOCKS5 handshake timed out after {}s",
-                        PROXY_CONNECT_TIMEOUT.as_secs()
+                        REACH_TIMEOUT.as_secs()
                     ))
                 })
         {
@@ -1107,6 +1196,40 @@ pub(crate) struct ProxyUrl {
     pub(crate) auth: Option<String>,
 }
 
+fn parse_proxy_host_port(host_port: &str, default_port: u16) -> Option<(String, u16)> {
+    if host_port.is_empty() || host_port.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let (host, port) = match host_port.strip_prefix('[') {
+        // `[::1]:7890`
+        Some(rest) => {
+            let (host, after) = rest.split_once(']')?;
+            let port = match after.strip_prefix(':') {
+                Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0)?,
+                None if after.is_empty() => default_port,
+                None => return None,
+            };
+            (host.to_owned(), port)
+        }
+        None => {
+            if host_port.matches(':').count() > 1 {
+                return None;
+            }
+            match host_port.rsplit_once(':') {
+                Some((host, port)) => {
+                    let parsed = port.parse::<u16>().ok().filter(|p| *p > 0)?;
+                    (host.to_owned(), parsed)
+                }
+                None => (host_port.to_owned(), default_port),
+            }
+        }
+    };
+    if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    Some((host, port))
+}
+
 impl ProxyUrl {
     pub(crate) fn parse(raw: &str) -> Option<Self> {
         let raw = raw.trim();
@@ -1115,38 +1238,36 @@ impl ProxyUrl {
         }
         let (scheme, rest) = raw.split_once("://").unwrap_or(("http", raw));
         let scheme = scheme.to_ascii_lowercase();
-        let authority = rest.split(['/', '?', '#']).next()?;
-        let (auth, host_port) = match authority.rsplit_once('@') {
-            Some((creds, hp)) if !creds.is_empty() => (Some(creds.to_owned()), hp),
-            Some((_, hp)) => (None, hp),
-            None => (None, authority),
-        };
+        if !matches!(
+            scheme.as_str(),
+            "http" | "https" | "socks" | "socks4" | "socks4a" | "socks5" | "socks5h"
+        ) {
+            return None;
+        }
         let default_port = match scheme.as_str() {
             "https" => 443,
             "socks" | "socks4" | "socks4a" | "socks5" | "socks5h" => 1080,
             _ => 80,
         };
-        let (host, port) = match host_port.strip_prefix('[') {
-            // `[::1]:7890`
-            Some(rest) => {
-                let (host, after) = rest.split_once(']')?;
-                let port = match after.strip_prefix(':') {
-                    Some(p) => p.parse().ok()?,
-                    None if after.is_empty() => default_port,
-                    None => return None,
-                };
-                (host.to_owned(), port)
-            }
-            None => match host_port.rsplit_once(':') {
-                Some((host, port)) if port.parse::<u16>().is_ok() => {
-                    (host.to_owned(), port.parse().ok()?)
+        let (auth, host, port) = if let Some((creds, after_at)) = rest.rsplit_once('@') {
+            let hp = after_at.split(['/', '?', '#']).next()?;
+            if let Some((h, p)) = parse_proxy_host_port(hp, default_port) {
+                let creds = (!creds.is_empty()).then(|| creds.to_owned());
+                (creds, h, p)
+            } else {
+                // Only valid without auth if no `/` / `?` / `#` precedes `@` in authority.
+                let authority = rest.split(['/', '?', '#']).next()?;
+                if authority.contains('@') {
+                    return None;
                 }
-                _ => (host_port.to_owned(), default_port),
-            },
+                let (h, p) = parse_proxy_host_port(authority, default_port)?;
+                (None, h, p)
+            }
+        } else {
+            let authority = rest.split(['/', '?', '#']).next()?;
+            let (h, p) = parse_proxy_host_port(authority, default_port)?;
+            (None, h, p)
         };
-        if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace()) {
-            return None;
-        }
         let host_part = if host.contains(':') {
             format!("[{host}]")
         } else {
@@ -1284,15 +1405,26 @@ fn parse_proxy_settings(reg: &str) -> Option<String> {
         return None;
     }
     let server = value("ProxyServer")?;
-    // Either `host:port` for every protocol or `http=host:port;https=host:port`.
+    // Either `host:port` for every protocol or `http=host:port;https=host:port;socks=host:port`.
     let address = if server.contains('=') {
         let by_scheme = |scheme: &str| {
             server.split(';').find_map(|part| {
                 let (s, addr) = part.split_once('=')?;
-                (s.eq_ignore_ascii_case(scheme)).then(|| addr.to_owned())
+                (s.trim().eq_ignore_ascii_case(scheme))
+                    .then(|| addr.trim().to_owned())
+                    .filter(|a| !a.is_empty())
             })
         };
-        by_scheme("https").or_else(|| by_scheme("http"))?
+        if let Some(addr) = by_scheme("https").or_else(|| by_scheme("http")) {
+            addr
+        } else {
+            let socks = by_scheme("socks")?;
+            return Some(if socks.contains("://") {
+                socks
+            } else {
+                format!("socks5://{socks}")
+            });
+        }
     } else {
         server
     };
@@ -1566,10 +1698,16 @@ mod tests {
         let env = [("NO_PROXY".to_owned(), "localhost,127.0.0.1".to_owned())];
         assert_eq!(
             bypass_env(&env, "www.codebuddy.ai"),
-            [(
-                "NO_PROXY".to_owned(),
-                "localhost,127.0.0.1,codebuddy.ai".to_owned()
-            )]
+            [
+                (
+                    "NO_PROXY".to_owned(),
+                    "localhost,127.0.0.1,codebuddy.ai".to_owned()
+                ),
+                (
+                    "no_proxy".to_owned(),
+                    "localhost,127.0.0.1,codebuddy.ai".to_owned()
+                ),
+            ]
         );
         let env = [("NO_PROXY".to_owned(), "localhost,codebuddy.ai".to_owned())];
         assert_eq!(
@@ -1821,5 +1959,101 @@ mod tests {
             Some("203.0.113.9")
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn proxy_echo_supports_authenticated_socks5_and_rejects_direct() {
+        assert_eq!(proxy_echo("http://echo.invalid/ip", "direct").await, None);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proxy = format!("socks5://bob:s3cr3t@{addr}");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut greet = [0u8; 4];
+            stream.read_exact(&mut greet).await.unwrap();
+            stream.write_all(&[0x05, 0x02]).await.unwrap();
+            let mut auth = [0u8; 2];
+            stream.read_exact(&mut auth).await.unwrap();
+            let mut creds = vec![0u8; usize::from(auth[1]) + 1];
+            stream.read_exact(&mut creds).await.unwrap();
+            let mut pass = vec![0u8; usize::from(*creds.last().unwrap())];
+            stream.read_exact(&mut pass).await.unwrap();
+            stream.write_all(&[0x01, 0x00]).await.unwrap();
+            let mut req = [0u8; 4];
+            stream.read_exact(&mut req).await.unwrap();
+            // 198.51.100.77 should be encoded with ATYP=0x01 (IPv4 literal), not 0x03!
+            assert_eq!(req, [0x05, 0x01, 0x00, 0x01]);
+            let mut dst = [0u8; 6];
+            stream.read_exact(&mut dst).await.unwrap();
+            assert_eq!(&dst[..4], &[198, 51, 100, 77]);
+            assert_eq!(u16::from_be_bytes([dst[4], dst[5]]), 80);
+            stream
+                .write_all(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50")
+                .await
+                .unwrap();
+            let mut http_req = [0u8; 512];
+            let n = stream.read(&mut http_req).await.unwrap();
+            assert!(String::from_utf8_lossy(&http_req[..n]).starts_with("GET /ip "));
+            stream
+                .write_all(b"HTTP/1.0 200 OK\r\n\r\n203.0.113.42")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            proxy_echo("http://198.51.100.77/ip", &proxy)
+                .await
+                .as_deref(),
+            Some("203.0.113.42")
+        );
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn hardens_proxy_parsing_redaction_env_precedence_and_windows_socks() {
+        // Passwords containing `/`, `?`, `#`, `@` parse cleanly and redact without leaking prefix.
+        let tricky = "http://user:p/a?s#s@proxy.example.test:18080";
+        assert_eq!(normalize_proxy_url(tricky).as_deref(), Some(tricky));
+        assert_eq!(
+            redact_proxy_url(tricky),
+            "http://user:***@proxy.example.test:18080"
+        );
+
+        // Invalid or out-of-range ports are rejected instead of wrapped as IPv6.
+        assert_eq!(normalize_proxy_url("http://proxy.local:99999"), None);
+        assert_eq!(normalize_proxy_url("http://proxy.local:0"), None);
+        assert_eq!(normalize_proxy_url("http://proxy.local:"), None);
+        assert_eq!(normalize_proxy_url("http://2001:db8::1"), None);
+        assert_eq!(
+            normalize_proxy_url("socks5://[::1]:1080").as_deref(),
+            Some("socks5://[::1]:1080")
+        );
+
+        // `no_proxy_value` fills missing loopback entries even when `localhost` is present.
+        assert_eq!(
+            no_proxy_value(Some("localhost,internal.corp")),
+            "127.0.0.1,::1,localhost,internal.corp"
+        );
+
+        // Overrides beat any inherited casing, and partial empty keys do not wipe explicit keys.
+        let env = vec![
+            ("HTTP_PROXY".to_owned(), String::new()),
+            (
+                "https_proxy".to_owned(),
+                "socks5://127.0.0.1:31080".to_owned(),
+            ),
+        ];
+        assert_eq!(
+            effective_proxy_url(&env).as_deref(),
+            Some("socks5://127.0.0.1:31080")
+        );
+
+        // Windows `socks=` scheme fallback.
+        let reg = "ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ socks=127.0.0.1:10808\n";
+        assert_eq!(
+            parse_proxy_settings(reg).as_deref(),
+            Some("socks5://127.0.0.1:10808")
+        );
     }
 }

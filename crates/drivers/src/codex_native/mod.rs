@@ -48,11 +48,13 @@ pub struct CodexNativeDriver {
     cli: Cli,
 }
 
-/// Sessions with the same launch command and environment share a process.
+/// Sessions with the same launch command, environment, and resolved effective proxy share a
+/// process (so system-proxy switches start a fresh `app-server` instead of reusing stale routes).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ProcessKey {
     command: Vec<String>,
     env: Vec<(String, String)>,
+    resolved_proxy: Option<String>,
 }
 
 impl CodexNativeDriver {
@@ -121,6 +123,7 @@ impl CodexNativeDriver {
         ProcessKey {
             command: spec.command.clone().unwrap_or_else(|| self.command.clone()),
             env: wire::sorted_env(&spec.env),
+            resolved_proxy: crate::process::effective_proxy_url(&spec.env),
         }
     }
 
@@ -320,6 +323,38 @@ struct AppServer {
     router: Arc<Router>,
 }
 
+fn codex_api_host(env: &[(String, String)]) -> String {
+    let base_url = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_BASE_URL"))
+        .map(|(_, v)| v.clone())
+        .or_else(|| std::env::var("OPENAI_BASE_URL").ok());
+    if let Some(raw) = base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        let authority = authority.rsplit('@').next().unwrap_or(authority);
+        let host = match authority.strip_prefix('[') {
+            Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
+            None => authority.split(':').next().unwrap_or(authority),
+        };
+        if !host.is_empty() {
+            return host.to_owned();
+        }
+    }
+    let has_api_key = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_API_KEY"))
+        .map(|(_, v)| !v.trim().is_empty())
+        .unwrap_or_else(|| std::env::var("OPENAI_API_KEY").is_ok_and(|v| !v.trim().is_empty()));
+    if has_api_key {
+        "api.openai.com".to_owned()
+    } else {
+        "chatgpt.com".to_owned()
+    }
+}
+
 impl AppServer {
     async fn spawn(
         key: &ProcessKey,
@@ -329,10 +364,18 @@ impl AppServer {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty codex launch command".into()))?;
-        let egress = EgressPolicy::from_env(&key.env).unwrap_or(EgressPolicy::AllowDirect);
-        check_proxy(&key.env, None, egress).await?;
+        let egress = EgressPolicy::from_env(&key.env).unwrap_or_else(|| {
+            if crate::process::effective_proxy_url(&key.env).is_some() {
+                EgressPolicy::default_for_provider("codex")
+            } else {
+                EgressPolicy::AllowDirect
+            }
+        });
+        let reach_host = codex_api_host(&key.env);
+        let extra = check_proxy(&key.env, Some(&reach_host), egress).await?;
         let mut launch_env = system_proxy_env();
         launch_env.extend(key.env.iter().cloned());
+        launch_env.extend(extra);
         let mut launch_args = args.to_vec();
         if launch_args.first().map(String::as_str) == Some("app-server")
             && !launch_args

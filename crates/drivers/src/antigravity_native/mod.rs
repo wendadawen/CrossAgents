@@ -664,10 +664,13 @@ impl AntigravitySession {
         let args = self.args();
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Antigravity launch command".into()))?;
-        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
-        check_proxy(&self.env, None, egress).await?;
+        let egress = EgressPolicy::from_env(&self.env)
+            .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
+        let extra =
+            check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
         let mut env = system_proxy_env();
         env.extend(self.env.iter().cloned());
+        env.extend(extra);
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
         let launched = crate::launch::launch(LaunchSpec {
             program,
@@ -996,10 +999,13 @@ impl AntigravitySession {
         if self.permission == PermissionPolicy::Bypass {
             launch.args.push("--dangerously-skip-permissions".into());
         }
-        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
-        check_proxy(&self.env, None, egress).await?;
+        let egress = EgressPolicy::from_env(&self.env)
+            .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
+        let extra =
+            check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
         launch.env = system_proxy_env();
         launch.env.extend(self.env.iter().cloned());
+        launch.env.extend(extra);
         launch
             .env
             .push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));

@@ -224,6 +224,21 @@ pub struct Network {
     pub relay: Option<RelayUrl>,
 }
 
+fn redact_proxy_in_err(proxy: &str) -> String {
+    let trimmed = proxy.trim();
+    if let Some((prefix, host)) = trimmed.rsplit_once('@') {
+        let scheme_user = match prefix.split_once("://") {
+            Some((scheme, creds)) => match creds.split_once(':') {
+                Some((user, _)) => format!("{scheme}://{user}:***"),
+                None => format!("{scheme}://***"),
+            },
+            None => "***".to_owned(),
+        };
+        return format!("{scheme_user}@{host}");
+    }
+    trimmed.to_owned()
+}
+
 /// An endpoint with n0's relays (or `network.relay`) and address lookup, through the proxy.
 pub async fn bind(secret: Option<SecretKey>, accept: bool, network: &Network) -> Result<Endpoint> {
     let mut transport_builder = QuicTransportConfig::builder()
@@ -239,11 +254,13 @@ pub async fn bind(secret: Option<SecretKey>, accept: bool, network: &Network) ->
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        Some(proxy) => builder.proxy_url(
-            proxy
+        Some(raw) if raw.eq_ignore_ascii_case("direct") => builder,
+        Some(proxy) => {
+            let url = proxy
                 .parse()
-                .map_err(|e| anyhow!("invalid proxy {proxy:?}: {e}"))?,
-        ),
+                .map_err(|e| anyhow!("invalid proxy {:?}: {e}", redact_proxy_in_err(proxy)))?;
+            builder.proxy_url(url)
+        }
         None => builder.proxy_from_env(),
     };
     if let Some(relay) = &network.relay {

@@ -449,9 +449,17 @@ impl Accounts {
         &self.network
     }
 
-    pub fn invalidate_for_network_change(&self) {
+    pub async fn invalidate_for_network_change(&self) {
         self.statuses.lock().unwrap().clear();
         self.model_reads.lock().unwrap().entries.clear();
+        if let Ok(accounts) = self.store().list_accounts().await {
+            for raw in accounts {
+                if let Ok(provider) = self.provider(&raw.provider) {
+                    let effective = self.with_effective_proxy(&raw);
+                    provider.forget_status(&effective);
+                }
+            }
+        }
     }
 
     pub fn effective_proxy_for(&self, account: &Account) -> Option<String> {
@@ -1486,6 +1494,7 @@ impl Accounts {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let mut account_obj: Option<Account> = None;
         let mut resolved_proxy = agent_proxy.map(str::to_owned);
         let mut env = match account_of(agent) {
             Some(id) => {
@@ -1497,14 +1506,18 @@ impl Accounts {
                     apply_proxy_pairs(&mut env, &proxy);
                     resolved_proxy = Some(proxy);
                 }
+                account_obj = Some(account);
                 env
             }
             None => {
                 let mut env = Vec::new();
-                let proxy = if let Some(id) = self.account_for(agent).await
-                    && let Ok(account) = self.store().get_account(&id).await
-                {
-                    self.effective_proxy_for(&account)
+                let resolved_account = if let Some(id) = self.account_for(agent).await {
+                    self.store().get_account(&id).await.ok()
+                } else {
+                    None
+                };
+                let proxy = if let Some(account) = resolved_account.as_ref() {
+                    self.effective_proxy_for(account)
                 } else {
                     self.network.default_proxy()
                 };
@@ -1514,15 +1527,29 @@ impl Accounts {
                     apply_proxy_pairs(&mut env, &proxy);
                     resolved_proxy = Some(proxy);
                 }
+                account_obj = resolved_account;
                 env
             }
         };
         if let Some(proxy) = agent_proxy {
             apply_proxy_pairs(&mut env, proxy);
         }
-        let policy = if crossagents_drivers::process::is_explicit_proxy_url(resolved_proxy.as_deref())
+        let explicit_proxy = agent_proxy.map(str::to_owned).or(resolved_proxy);
+        let policy = if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref()) {
+            match account_obj.as_ref().and_then(|a| a.egress) {
+                Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
+                _ => EgressPolicy::ProxyOnly,
+            }
+        } else if explicit_proxy
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("direct"))
         {
-            EgressPolicy::ProxyOnly
+            EgressPolicy::AllowDirect
+        } else if crossagents_drivers::process::effective_proxy_url(&[]).is_some() {
+            account_obj
+                .as_ref()
+                .map(|a| self.egress_for(a))
+                .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
         } else {
             EgressPolicy::AllowDirect
         };
@@ -1671,6 +1698,24 @@ impl Accounts {
                 manual: Some(steps),
             });
         }
+        let label = if account.label.trim().is_empty() {
+            account.id.as_str()
+        } else {
+            account.label.as_str()
+        };
+        if let Some(probe) = self
+            .network
+            .enforce_cn_guard(
+                &account.provider,
+                label,
+                self.echo_url(),
+                account.proxy.as_deref(),
+                account.egress == Some(EgressPolicy::AllowDirect),
+            )
+            .await?
+        {
+            self.record_exit_probe(&account.id, &probe).await;
+        }
         let mut login = provider.login_command(&account);
         for (key, value) in &mut login.env {
             if crossagents_drivers::process::is_proxy_env_key(key) && !value.trim().is_empty() {
@@ -1680,10 +1725,8 @@ impl Accounts {
         let resolved_proxy = match account.proxy.as_deref() {
             Some(p) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(p).await?),
             None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-                Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => {
-                    Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?)
-                }
-                _ => None,
+                Some(sys) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?),
+                None => None,
             },
         };
         let (program, args) = login
@@ -2148,37 +2191,7 @@ async fn lookup_fingerprint(
     proxy: &str,
 ) -> Option<(Option<String>, Option<String>, Option<String>)> {
     let body = crossagents_drivers::process::proxy_echo(url, proxy).await?;
-    if body.len() > 16384 {
-        return None;
-    }
-    let json = serde_json::from_str::<serde_json::Value>(&body).ok();
-    let raw = json
-        .as_ref()
-        .and_then(|v| v.get("ip"))
-        .and_then(|v| v.as_str())
-        .unwrap_or(body.trim());
-    let ip = raw.parse::<std::net::IpAddr>().ok()?.to_string();
-    let asn = json
-        .as_ref()
-        .and_then(|v| v.get("asn"))
-        .and_then(|v| v.as_str())
-        .filter(|v| {
-            let digits = v
-                .strip_prefix("AS")
-                .or_else(|| v.strip_prefix("as"))
-                .unwrap_or(v);
-            !digits.is_empty()
-                && digits.bytes().all(|b| b.is_ascii_digit())
-                && digits.parse::<u32>().is_ok()
-        })
-        .map(str::to_owned);
-    let country = json
-        .as_ref()
-        .and_then(|v| v.get("country"))
-        .and_then(|v| v.as_str())
-        .filter(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_alphabetic()))
-        .map(str::to_ascii_uppercase);
-    Some((Some(ip), asn, country))
+    crate::egress::parse_echo_body(&body)
 }
 
 fn fingerprint_item(from: AgentId, text: String, question: bool) -> crossagents_core::HumanItem {

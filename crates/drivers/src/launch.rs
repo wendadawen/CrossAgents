@@ -234,14 +234,37 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
     // read; it is internal and must not reach the vendor CLI, whichever driver launches it.
     spec.env
         .retain(|(key, _)| !key.eq_ignore_ascii_case(EGRESS_ENV));
-    // If an explicit `"direct"` override set empty proxy markers at the end of `spec.env`,
-    // strip any earlier proxy variables and remove them from the child environment.
-    if spec
-        .env
-        .iter()
-        .rev()
-        .find(|(key, _)| crate::process::is_proxy_env_key(key))
-        .is_some_and(|(_, value)| value.is_empty())
+    // Check direct markers properly: only treat as direct when NO_PROXY == "*" OR every
+    // proxy key's last entry in `spec.env` is empty.
+    let direct_by_empty_keys = {
+        let proxy_keys = [
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ];
+        let mut saw = false;
+        let mut non_empty = false;
+        for key in proxy_keys {
+            if let Some((_, val)) = spec.env.iter().rev().find(|(k, _)| k == key) {
+                saw = true;
+                if !val.trim().is_empty() {
+                    non_empty = true;
+                    break;
+                }
+            }
+        }
+        saw && !non_empty
+    };
+    if direct_by_empty_keys
+        || spec
+            .env
+            .iter()
+            .rev()
+            .find(|(key, _)| key.eq_ignore_ascii_case("NO_PROXY"))
+            .is_some_and(|(_, val)| val.trim() == "*")
     {
         spec.env
             .retain(|(key, _)| !crate::process::is_proxy_env_key(key));
@@ -262,7 +285,6 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             }
         }
     }
-    crate::socks5_bridge::rewrite_proxy_env(&mut spec.env).await?;
     if let Some(owner) = &spec.owner
         && let Some(settings) = host::settings()
     {
@@ -280,7 +302,7 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             .await
             .map_err(|e| CoreError::Agent(format!("cannot start {}: {e}", spec.label)));
     }
-    direct(spec)
+    direct(spec).await
 }
 
 /// Takes over the process a previous hub left for `owner`, if there is one.
@@ -301,7 +323,8 @@ impl Killer for DirectKiller {
     }
 }
 
-fn direct(spec: LaunchSpec) -> Result<Launched, CoreError> {
+async fn direct(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
+    crate::socks5_bridge::rewrite_proxy_env(&mut spec.env).await?;
     #[cfg(windows)]
     {
         match crate::conpty::spawn(&spec) {

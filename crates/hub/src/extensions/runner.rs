@@ -1103,6 +1103,10 @@ impl Runner {
             )
             .env("CROSSAGENTS_TOKEN", token)
             .env("CROSSAGENTS_EXTENSION_DATA", &enabled.data);
+        let self_has_proxy_key = self
+            .proxy
+            .iter()
+            .any(|(k, _)| crossagents_drivers::process::is_proxy_env_key(k));
         if let Some(default_proxy) = self.network.get().and_then(|n| n.default_proxy()) {
             let bridged =
                 match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&default_proxy).await
@@ -1115,7 +1119,7 @@ impl Runner {
                     }
                 };
             crossagents_drivers::process::apply_proxy_env(&mut cmd, Some(&bridged));
-        } else if !self.proxy.is_empty() {
+        } else if self_has_proxy_key {
             let mut proxy_env = self.proxy.clone();
             if let Err(err) =
                 crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut proxy_env).await
@@ -1124,12 +1128,10 @@ impl Runner {
                     why: format!("cannot start {program}: {err}"),
                 };
             }
-            for (k, v) in &proxy_env {
-                cmd.env(k, v);
-            }
+            crossagents_drivers::process::apply_env_with_proxy_overrides(&mut cmd, &proxy_env);
         } else {
             let bridged = match crossagents_drivers::process::effective_proxy_url(&[]) {
-                Some(sys) if crossagents_drivers::process::is_socks_proxy_url(&sys) => {
+                Some(sys) => {
                     match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await {
                         Ok(url) => Some(url),
                         Err(err) => {
@@ -1139,7 +1141,7 @@ impl Runner {
                         }
                     }
                 }
-                _ => None,
+                None => None,
             };
             crossagents_drivers::process::apply_proxy_env(&mut cmd, bridged.as_deref());
         }

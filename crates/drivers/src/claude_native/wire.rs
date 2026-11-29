@@ -134,7 +134,9 @@ impl Flavor {
     /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`, and Qoder CLI talks to
     /// `api.qoder.sh` (or `gateway.qoder.com.cn` for the mainland site).
     pub fn api_host(self, env: &[(String, String)]) -> String {
-        if let Some(host) = base_url_host(env) {
+        if self == Self::Claude
+            && let Some(host) = base_url_host(env)
+        {
             return host;
         }
         match self {
@@ -177,6 +179,7 @@ impl Flavor {
 fn base_url_host(env: &[(String, String)]) -> Option<String> {
     let value = env
         .iter()
+        .rev()
         .find(|(key, _)| key.eq_ignore_ascii_case("ANTHROPIC_BASE_URL"))
         .map(|(_, value)| value.clone())
         .or_else(|| std::env::var("ANTHROPIC_BASE_URL").ok())?;

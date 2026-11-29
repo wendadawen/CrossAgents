@@ -94,8 +94,8 @@ pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
         session_id: f.session_id.clone(),
         ..ResumeCommandResponse::default()
     };
-    let (env, stripped) = printable_env(&f.env);
-    out.env = env;
+    let summary = printable_env(&f.env);
+    out.env = summary.env;
     match command(f, shell, &out.env) {
         Ok(command) => out.command = Some(command),
         Err(why) => {
@@ -103,9 +103,21 @@ pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
             return out;
         }
     }
-    if stripped {
+    if summary.stripped {
         out.notes
             .push("代理地址里的用户名和密码没有写进命令，需要的话自己补上".into());
+    }
+    if summary.direct_override {
+        out.notes
+            .push("该会话配置为「直连」，若你当前终端里设了系统或环境代理请先取消后再运行".into());
+    }
+    if summary.has_socks_proxy
+        && f.kind
+            .is_some_and(|k| k != DriverKind::AntigravityNative)
+    {
+        out.notes.push(
+            "该 CLI 在独立终端中不能直接使用 socks5:// 代理；在 CrossAgents 内会自动走内置本地网关，终端里请改填 http:// 代理端口".into(),
+        );
     }
     if f.live {
         out.notes.push(format!(
@@ -225,46 +237,90 @@ fn quote_arg(shell: Shell, arg: &str) -> String {
     }
 }
 
-/// The config directories and proxies of `env`, first value of each name, and whether a
-/// proxy's user and password were taken out.
-fn printable_env(env: &[(String, String)]) -> (Vec<ResumeEnv>, bool) {
-    let mut out: Vec<ResumeEnv> = Vec::new();
-    let mut stripped = false;
-    for (name, value) in env {
-        let config = CONFIG_DIRS.contains(&name.as_str());
-        let proxy = PROXIES.contains(&name.as_str());
-        if !(config || proxy) || value.is_empty() || out.iter().any(|e| &e.name == name) {
-            continue;
-        }
-        let value = if proxy {
-            let (clean, had) = without_credentials(value);
-            stripped |= had;
-            clean
-        } else {
-            value.clone()
-        };
-        out.push(ResumeEnv {
-            name: name.clone(),
-            value,
-        });
-    }
-    (out, stripped)
+struct PrintableEnvSummary {
+    env: Vec<ResumeEnv>,
+    stripped: bool,
+    direct_override: bool,
+    has_socks_proxy: bool,
 }
 
-/// `http://user:pass@host:8080` → `http://host:8080`.
+/// The config directories and proxies of `env` (last winning value per key), whether a proxy's
+/// credentials were stripped, whether explicit `"direct"` suppressed proxies, and whether a
+/// proxy URL uses SOCKS.
+fn printable_env(env: &[(String, String)]) -> PrintableEnvSummary {
+    let direct_no_proxy = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"))
+        .is_some_and(|(_, v)| v.trim() == "*");
+    let mut resolved_proxies: Vec<(String, String)> = Vec::new();
+    let mut direct_by_empty = false;
+    for key in PROXIES {
+        if let Some((_, val)) = env.iter().rev().find(|(k, _)| k == key) {
+            if val.trim().is_empty() {
+                direct_by_empty = true;
+            } else {
+                resolved_proxies.push(((*key).to_owned(), val.clone()));
+            }
+        }
+    }
+    let direct_override = direct_no_proxy || (direct_by_empty && resolved_proxies.is_empty());
+
+    let mut out: Vec<ResumeEnv> = Vec::new();
+    let mut stripped = false;
+    let mut has_socks_proxy = false;
+    let mut seen_config: Vec<String> = Vec::new();
+    for (name, _) in env.iter().rev() {
+        if CONFIG_DIRS.contains(&name.as_str()) && !seen_config.contains(name) {
+            if let Some((_, value)) = env.iter().rev().find(|(k, _)| k == name)
+                && !value.is_empty()
+            {
+                seen_config.push(name.clone());
+                out.push(ResumeEnv {
+                    name: name.clone(),
+                    value: value.clone(),
+                });
+            }
+        }
+    }
+    out.reverse();
+
+    if !direct_override {
+        for (name, value) in resolved_proxies {
+            has_socks_proxy |= crossagents_drivers::process::is_socks_proxy_url(&value);
+            let (clean, had) = without_credentials(&value);
+            stripped |= had;
+            out.push(ResumeEnv {
+                name,
+                value: clean,
+            });
+        }
+    }
+
+    PrintableEnvSummary {
+        env: out,
+        stripped,
+        direct_override,
+        has_socks_proxy,
+    }
+}
+
+/// `http://user:pass@host:8080` → `http://host:8080`, preserving `rsplit_once('@')` so
+/// passwords containing `/`, `?`, or `#` never bypass stripping.
 fn without_credentials(url: &str) -> (String, bool) {
     let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let Some(at) = rest[..authority_end].rfind('@') else {
-        return (url.to_owned(), false);
-    };
-    let clean = &rest[at + 1..];
-    let clean = if scheme.is_empty() {
-        clean.to_owned()
-    } else {
-        format!("{scheme}://{clean}")
-    };
-    (clean, true)
+    if let Some((_creds, after_at)) = rest.rsplit_once('@') {
+        let host_prefix = after_at.split(['/', '?', '#']).next().unwrap_or("");
+        if !host_prefix.is_empty() {
+            let clean = if scheme.is_empty() {
+                after_at.to_owned()
+            } else {
+                format!("{scheme}://{after_at}")
+            };
+            return (clean, true);
+        }
+    }
+    (url.to_owned(), false)
 }
 
 fn is_claude_flavor(kind: Option<DriverKind>) -> bool {
@@ -406,6 +462,17 @@ mod tests {
             "{:?}",
             r.notes
         );
+
+        // Passwords containing `/`, `?`, `#` still get stripped cleanly, and last override wins.
+        f.env = vec![
+            ("HTTPS_PROXY".into(), "http://old:p1@old.corp:8080".into()),
+            ("HTTPS_PROXY".into(), "socks5://me:p/a?s#s@proxy.corp:1080".into()),
+        ];
+        let r = build(&f, Shell::Sh);
+        assert!(!r.command.as_deref().unwrap().contains("p/a?s#s"));
+        assert!(!r.command.as_deref().unwrap().contains("old.corp"));
+        assert_eq!(r.env[0].value, "socks5://proxy.corp:1080");
+        assert!(r.notes.iter().any(|n| n.contains("socks5://")));
     }
 
     #[test]
@@ -505,6 +572,24 @@ mod tests {
             "{:?}",
             r.notes
         );
+    }
+
+    #[test]
+    fn resolves_direct_override_and_config_dir_last_value() {
+        let mut f = claude(Path::new("/w"));
+        f.env = vec![
+            ("HTTPS_PROXY".into(), "http://127.0.0.1:7890".into()),
+            ("HTTPS_PROXY".into(), String::new()),
+            ("NO_PROXY".into(), "*".into()),
+            ("CLAUDE_CONFIG_DIR".into(), "/old".into()),
+            ("CLAUDE_CONFIG_DIR".into(), "/new".into()),
+        ];
+        let r = build(&f, Shell::Sh);
+        assert_eq!(r.env.len(), 1);
+        assert_eq!(r.env[0].name, "CLAUDE_CONFIG_DIR");
+        assert_eq!(r.env[0].value, "/new");
+        assert!(!r.command.as_deref().unwrap().contains("7890"));
+        assert!(r.notes.iter().any(|n| n.contains("直连")));
     }
 
     #[test]

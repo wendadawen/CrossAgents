@@ -118,8 +118,12 @@ impl RpcHandler for McpProxy {
 pub async fn run() -> Result<()> {
     let url = std::env::var(URL_ENV).with_context(|| format!("{URL_ENV} is not set"))?;
     let token = std::env::var(TOKEN_ENV).with_context(|| format!("{TOKEN_ENV} is not set"))?;
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
     let proxy = Arc::new(McpProxy {
-        http: reqwest::Client::new(),
+        http,
         url,
         token,
     });

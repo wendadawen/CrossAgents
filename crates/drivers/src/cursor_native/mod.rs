@@ -123,10 +123,12 @@ impl Driver for CursorNativeDriver {
         let command = self.command(&spec)?;
         let (program, args) = crate::argv::launch_command(&command, vec!["create-chat".into()])
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
-        let egress = EgressPolicy::from_env(&spec.env).unwrap_or(EgressPolicy::AllowDirect);
-        check_proxy(&spec.env, None, egress).await?;
+        let egress = EgressPolicy::from_env(&spec.env)
+            .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
+        let extra = check_proxy(&spec.env, Some("api2.cursor.sh"), egress).await?;
         let mut process_env = system_proxy_env();
         process_env.extend(without_internal_env(&spec.env));
+        process_env.extend(extra);
         crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
         let mut create = Command::new(program);
         create
@@ -345,10 +347,12 @@ impl CursorSession {
         });
         let (program, all_args) = crate::argv::launch_command(&self.command, args)
             .ok_or_else(|| CoreError::Agent("empty Cursor launch command".into()))?;
-        let egress = EgressPolicy::from_env(&self.env).unwrap_or(EgressPolicy::AllowDirect);
-        check_proxy(&self.env, None, egress).await?;
+        let egress = EgressPolicy::from_env(&self.env)
+            .unwrap_or_else(|| EgressPolicy::default_for_provider("cursor"));
+        let extra = check_proxy(&self.env, Some("api2.cursor.sh"), egress).await?;
         let mut env = system_proxy_env();
         env.extend(self.env.iter().cloned());
+        env.extend(extra);
         self.emit(SessionEventKind::TurnStarted { turn_id: None });
         let launched = crate::launch::launch(LaunchSpec {
             program,
