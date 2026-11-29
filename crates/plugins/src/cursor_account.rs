@@ -20,6 +20,7 @@
 //! login there has to move `HOME` too (and with it the git/ssh/npm files of the agent). The
 //! agent's own profile stays the user's everywhere else.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
