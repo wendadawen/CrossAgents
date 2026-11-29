@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
 import type { Run } from "@bindings/Run";
+import { LeadStateContext, readFolded, shouldFold, writeFolded } from "../lib/endingBanner";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
@@ -755,7 +756,24 @@ function LeadPhaseModelsCard({ run, agents, onDone }: { run: Run; agents?: Agent
  * how it went and carries the buttons the person has to press — land it, close it; the summary,
  * where the result landed and the whole diff open under it.
  */
-export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; onDone: () => void }) {
+export function Ending({
+  run,
+  closing,
+  onDone,
+  title,
+  foldable = false,
+}: {
+  run: Run;
+  closing: boolean;
+  onDone: () => void;
+  /** Replaces 完成 / 收尾中 as the line's title (Work names the round). */
+  title?: string;
+  /**
+   * Work's round: a completed round folds to a small row once the lead is working again or the
+   * person has written since, and stays folded if the person folded it. Run's line never folds.
+   */
+  foldable?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function act(action: () => Promise<unknown>) {
@@ -775,6 +793,17 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
   const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
   const empty = !!diff.data && !diff.data.diff.trim();
   const landable = !landed && !run.in_place && !empty;
+  const lead = useContext(LeadStateContext);
+  const canFold = foldable && run.status === "completed";
+  // The person's own fold is remembered per run; 展开 for a moment is not kept.
+  const [folded, setFolded] = useState(() => readFolded(run.id));
+  const [peek, setPeek] = useState(false);
+  const collapsed = canFold && !peek && (folded || shouldFold({ status: run.status, updatedAt: run.updated_at, activity: lead }));
+  function fold() {
+    writeFolded(run.id, true);
+    setFolded(true);
+    setPeek(false);
+  }
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -787,9 +816,32 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
           : empty
             ? "没有改动，不用落地"
             : `结果在 ${run.branch}，还没进 ${run.base_branch}`;
+  const heading = title ?? (closing ? "收尾中" : "完成");
+  if (collapsed) {
+    // The folded row keeps the way to land it: 待落地 and the land buttons stay on the line.
+    return (
+      <div className="done-line done-fold">
+        <button type="button" className="ghost small done-fold-open" aria-expanded={false} onClick={() => setPeek(true)} title="展开这一轮的结果">
+          <span className="done-glyph" aria-hidden="true">✓</span> {heading} · 查看
+        </button>
+        {landable && <span className="done-pending">待落地</span>}
+        {landable && (
+          <>
+            <button className="primary small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
+              合并进 {run.base_branch}
+            </button>
+            <button className="ghost small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交">
+              压缩合并
+            </button>
+          </>
+        )}
+        <ErrorBox error={error} />
+      </div>
+    );
+  }
   return (
     <div className="done-line">
-      <OneLine tone={closing ? "warn" : "ok"} icon={<span className="done-glyph" aria-hidden="true">{closing ? "○" : "✓"}</span>} title={closing ? "收尾中" : "完成"} summary={gist}>
+      <OneLine tone={closing ? "warn" : "ok"} icon={<span className="done-glyph" aria-hidden="true">{closing ? "○" : "✓"}</span>} title={heading} summary={gist}>
         {run.in_place ? (
           <div className="small muted">
             改动已直接写在 <code>{run.repo}</code>
@@ -824,6 +876,11 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
         {closing && (
           <button className="ghost small" disabled={busy} onClick={() => act(() => api.finishRun(run.id))}>
             结束 run
+          </button>
+        )}
+        {canFold && (
+          <button className="ghost small" onClick={fold} title="收成一行；需要落地时这一行仍会提示">
+            收起
           </button>
         )}
       </div>
