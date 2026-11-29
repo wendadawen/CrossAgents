@@ -1382,10 +1382,15 @@ impl Accounts {
             command.env_remove(key);
         }
         command.envs(&login.env);
+        let login_env: Vec<(String, String)> = login
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         crossagents_drivers::process::apply_cli_path_with_env(
             &mut command,
             &program_path,
-            &login.env,
+            &login_env,
         );
         crossagents_drivers::process::apply_proxy_env(&mut command, resolved_proxy.as_deref());
         command
