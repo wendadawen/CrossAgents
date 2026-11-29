@@ -1368,6 +1368,9 @@ pub fn rate_limit_event(info: &Value) -> RateLimits {
 /// The slash commands and skills a `system`/`init` message declares (Claude Code's own:
 /// `slash_commands` and `skills`, arrays of names). `None` for any other message, so callers
 /// can tell "the CLI reported none" from "the CLI said nothing".
+///
+/// Claude Code also lists every skill's name in `slash_commands`, so a name can arrive twice:
+/// it is kept once, as a skill, after the plain commands. Each name appears at most once.
 pub fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
     if message.get("type").and_then(Value::as_str) != Some("system")
         || message.get("subtype").and_then(Value::as_str) != Some("init")
@@ -1381,12 +1384,16 @@ pub fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            // The field carries names without `/`; a fork may keep it.
+            .map(|name| name.trim_start_matches('/'))
+            .filter(|name| !name.is_empty())
     };
+    let skills: Vec<&str> = names("skills").collect();
+    let mut seen = std::collections::HashSet::new();
     let mut commands = Vec::new();
+    // A name that is also a skill is listed below as one, not here.
     for name in names("slash_commands") {
-        // The field carries names without `/`; a fork may keep it.
-        let name = name.trim_start_matches('/');
-        if !name.is_empty() {
+        if !skills.contains(&name) && seen.insert(name) {
             commands.push(AgentCommand {
                 name: name.to_owned(),
                 description: None,
@@ -1394,8 +1401,8 @@ pub fn commands(message: &Value) -> Option<Vec<AgentCommand>> {
             });
         }
     }
-    for name in names("skills") {
-        if !name.is_empty() {
+    for name in skills {
+        if seen.insert(name) {
             commands.push(AgentCommand {
                 name: name.to_owned(),
                 description: None,
@@ -2505,6 +2512,38 @@ mod tests {
         );
         assert!(commands(&json!({ "type": "system", "subtype": "api_retry" })).is_none());
         assert!(commands(&json!({ "type": "assistant" })).is_none());
+    }
+
+    #[test]
+    fn a_skill_listed_in_both_fields_is_offered_once_as_a_skill() {
+        // Claude Code 2.1 also puts every skill's name into `slash_commands`.
+        let init = json!({
+            "type": "system", "subtype": "init", "session_id": "s1",
+            "slash_commands": ["compact", "deploy-check", "/notes", "clear"],
+            "skills": ["deploy-check", "notes"],
+        });
+        let parsed = commands(&init).unwrap();
+        let names: Vec<(&str, AgentCommandKind)> =
+            parsed.iter().map(|c| (c.name.as_str(), c.kind)).collect();
+        assert_eq!(
+            names,
+            [
+                ("compact", AgentCommandKind::Command),
+                ("clear", AgentCommandKind::Command),
+                ("deploy-check", AgentCommandKind::Skill),
+                ("notes", AgentCommandKind::Skill),
+            ]
+        );
+
+        // A name repeated within one field is kept once too.
+        let repeated = json!({
+            "type": "system", "subtype": "init",
+            "slash_commands": ["compact", "compact"],
+            "skills": ["notes", "notes"],
+        });
+        let parsed = commands(&repeated).unwrap();
+        let names: Vec<&str> = parsed.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["compact", "notes"]);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { matchCommands, type SlashCommand, type SlashGroup } from "./lib/slash";
+import { dedupeGroups } from "./lib/slashDedupe";
 import { isImeEvent } from "./lib/ime";
 
 /**
@@ -24,10 +25,12 @@ export const SLASH_MENU_ID = "composer-slash-menu";
  * first look at keys (true: handled), spread `textarea` onto it for the combobox aria, and
  * render `menu` inside the composer box.
  */
-export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (v: string) => void, groups: SlashMenuGroup[]) {
+export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (v: string) => void, rawGroups: SlashMenuGroup[]) {
   // The text after the slash while the menu is open; undefined: closed.
   const [query, setQuery] = useState<string>();
   const [cursor, setCursor] = useState(0);
+  // Each command once, whatever the drivers report: rows with one key would stack up on re-render.
+  const groups = dedupeGroups(rawGroups);
 
   const sync = () => {
     const el = ref.current;
@@ -45,8 +48,17 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
   const label = (key: string) => groups.find((g) => g.key === key)?.label ?? key;
   const idOf = (c: SlashCommand) => `${SLASH_MENU_ID}-${c.key.replace(/[^\w-]/g, "-")}`;
 
+  // Keep the active row in view by scrolling the menu alone (scrollIntoView would also scroll the
+  // page and the chat behind it). The menu is the item's offsetParent, being position: absolute.
   useEffect(() => {
-    if (open && shown[at]) document.getElementById(idOf(shown[at]))?.scrollIntoView({ block: "nearest" });
+    if (!open || !shown[at]) return;
+    const menuEl = document.getElementById(SLASH_MENU_ID);
+    const item = document.getElementById(idOf(shown[at]));
+    if (!menuEl || !item) return;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < menuEl.scrollTop) menuEl.scrollTop = top;
+    else if (bottom > menuEl.scrollTop + menuEl.clientHeight) menuEl.scrollTop = bottom - menuEl.clientHeight;
   }, [open, at, query]);
 
   const pick = (c: SlashEntry) => {
@@ -87,7 +99,7 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
   };
 
   const menu = open ? (
-    <div className="menu up left mention-menu slash-menu" role="listbox" id={SLASH_MENU_ID} aria-label="指令">
+    <div className="menu up left mention-menu slash-menu" role="listbox" id={SLASH_MENU_ID} aria-label="指令" style={{ overscrollBehavior: "contain" }}>
       {shown.map((c, i) => (
         <div key={c.key} style={{ display: "contents" }}>
           {(i === 0 || shown[i - 1].group !== c.group) && <div className="menu-head">{label(c.group)}</div>}
