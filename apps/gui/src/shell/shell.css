@@ -543,28 +543,70 @@
   color: var(--ink-3);
 }
 
-/* The pin button sits where the time / pin mark was, only while the row is hovered or the
-   button itself has keyboard focus. */
-.ca-conv-pin {
+/* The pin and ⋯ buttons sit where the time / pin mark was, only while the row is hovered or
+   one of them has keyboard focus. */
+.ca-conv-acts {
   display: none;
+  flex: none;
+  align-items: center;
+  gap: 2px;
   margin-right: 4px;
 }
 
-.ca-conv-row:hover .ca-conv-pin,
-.ca-conv-pin:focus-visible {
+.ca-conv-row:hover .ca-conv-acts,
+.ca-conv-acts:focus-within {
   display: inline-flex;
 }
 
 .ca-conv-row:hover .ca-conv-time,
 .ca-conv-row:hover .ca-conv-pinned,
-.ca-conv-row:has(.ca-conv-pin:focus-visible) .ca-conv-time,
-.ca-conv-row:has(.ca-conv-pin:focus-visible) .ca-conv-pinned {
+.ca-conv-row:has(.ca-conv-acts:focus-within) .ca-conv-time,
+.ca-conv-row:has(.ca-conv-acts:focus-within) .ca-conv-pinned {
   display: none;
 }
 
-.ca-conv-row:hover .ca-conv-pin:hover:not(:disabled) {
+.ca-conv-row:hover .ca-conv-acts .v3-ib:hover:not(:disabled) {
   background: var(--line);
   color: var(--ink);
+}
+
+.ca-conv-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--act);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-row);
+}
+
+.ca-conv-rename:focus,
+.ca-conv-rename:focus-visible {
+  outline: none;
+}
+
+/* A row dragged onto a project's group moves there; the group it would land in lights up. */
+.ca-conv-row[draggable="true"] {
+  cursor: grab;
+}
+
+.ca-conv-group.drop {
+  border-radius: var(--radius-sm);
+  background: var(--act-soft);
+  box-shadow: inset 0 0 0 1px var(--act);
+}
+
+.ca-conv-group.drop > .v3-gh {
+  color: var(--act);
+}
+
+.ca-conv-drop-hint {
+  margin: 0;
+  padding: 6px 8px 10px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
 }
 
 .ca-archived-toggle {
@@ -576,15 +618,193 @@
   cursor: pointer;
 }
 
-/* Touch screens have no hover, and the phone list (v3-p-list) shows no pin button. */
+/* 「内容里有」: the conversations whose words hold the query, each with the passage. */
+.ca-hits-wait {
+  margin-left: 6px;
+  font-weight: normal;
+  color: var(--ink-3);
+}
+
+.ca-hit {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ca-hit:hover {
+  background: var(--hover);
+}
+
+.ca-hit-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ca-hit-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ca-hit-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunk);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.ca-hit-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.ca-hit-snippet mark {
+  padding: 0 1px;
+  border-radius: var(--radius-xs);
+  background: var(--you-soft);
+  color: var(--ink);
+}
+
+/* What a menu action did, with 撤销 for an archive; at the foot of the list. */
+.ca-conv-toast {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: var(--fs-sm);
+  box-shadow: var(--shadow-float);
+}
+
+.ca-conv-toast-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-conv-toast-undo {
+  flex: none;
+  border: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--surface);
+  font: inherit;
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* A row's menu: at the pointer or under ⋯ on the desktop, a bottom sheet on touch. */
+.ca-row-menu {
+  position: fixed;
+  z-index: 110;
+  min-width: 180px;
+  max-width: min(320px, calc(100vw - 16px));
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.ca-row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ca-row-menu-item:hover,
+.ca-row-menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.ca-row-menu-item.off {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.ca-row-menu-item.off:hover {
+  background: transparent;
+}
+
+.ca-row-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-row-menu-back {
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: 4px;
+}
+
+.ca-row-sheet-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ca-row-sheet-list .ca-row-menu-item {
+  min-height: 48px;
+  font-size: var(--fs-body);
+}
+
+/* Touch screens have no hover: no buttons on the row (a long press opens its menu), and the
+   press does not select text or raise the system callout. */
 @media (hover: none) {
-  .ca-conv-row:hover .ca-conv-pin {
+  .ca-conv-row:hover .ca-conv-acts {
     display: none;
   }
 
   .ca-conv-row:hover .ca-conv-time,
   .ca-conv-row:hover .ca-conv-pinned {
     display: inline-flex;
+  }
+
+  .ca-conv-row {
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 }
 

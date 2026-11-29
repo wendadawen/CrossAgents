@@ -52,6 +52,7 @@ import { ExtensionsView } from "./extensions/page/Extensions";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { FEATURE_LABELS, useFeatureSupport, type FeatureSupport } from "./lib/features";
 import { TitleTipLayer } from "./TitleTip";
+import { listCovered, requestConvSearch } from "./lib/convSearch";
 
 export { navigate };
 
@@ -261,12 +262,8 @@ export function App() {
       } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!sidebarRef.current.docked) toggleSidebar();
-        if (!document.querySelector(".ca-conv-search-box input")) navigate();
-        requestAnimationFrame(() => {
-          const search = document.querySelector<HTMLInputElement>(".ca-conv-search-box input");
-          search?.focus();
-          search?.select();
-        });
+        if (!document.querySelector(".ca-conv-search-box input") || listCovered()) navigate();
+        requestConvSearch();
       } else if (e.key === "F11") {
         e.preventDefault();
         getBridge()?.command?.("fullscreen");
