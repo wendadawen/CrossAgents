@@ -14,6 +14,7 @@ import { ChangeStat } from "./diffview";
 import { useHubData } from "./hub";
 import { sumStats } from "./lib/diff";
 import { isKickoff } from "./lib/messageText";
+import { taskQuestionOf } from "./lib/peerQuestion";
 import { taskState, type State } from "./lib/taskState";
 import { clock } from "./lib/time";
 import { duration } from "./lib/workGroups";
@@ -266,6 +267,11 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
   const sender = from.kind === "agent" ? agents.find((a) => a.id === from.agent_id) : undefined;
   const found = from.kind === "orchestrator" ? findTask(tree, from.task_id) : undefined;
   const run = from.kind === "orchestrator" ? (found?.run ?? tree?.find((d) => d.run.id === from.run_id)?.run) : undefined;
+  // A member's question to the issuer (task_ask): the issuer answers it, the person does not.
+  const asked = from.kind === "agent" ? taskQuestionOf(turn.input) : undefined;
+  const body = asked ? asked.body : turn.input;
+  const askedTask = asked ? findTask(tree, asked.taskId) : undefined;
+  const card = found ?? askedTask;
 
   return (
     <div className={`peer ${open ? "open" : ""}`}>
@@ -273,7 +279,21 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
         <span className="peer-arrow" aria-hidden="true">
           ↙
         </span>
-        {from.kind === "agent" ? (
+        {asked ? (
+          <>
+            <span className="peer-from">
+              {showAvatars && sender && <Avatar agent={sender} size={16} />}
+              成员 {sender ? displayName(sender) : "另一个 agent"} 向主导提问
+            </span>
+            <span className="peer-task">
+              · <code>#{asked.key}</code>
+              {askedTask && <StateWord state={taskState(askedTask.task, askedTask.tasks)} />}
+            </span>
+            <span className="peer-badge" title="这是成员问主导的，你不用回答">
+              主导处理
+            </span>
+          </>
+        ) : from.kind === "agent" ? (
           <span className="peer-from">
             来自 {showAvatars && sender && <Avatar agent={sender} size={16} />}
             {sender ? displayName(sender) : "另一个 agent"}
@@ -295,17 +315,17 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           </span>
         )}
         {!found && run && <span className="peer-run">{run.title}</span>}
-        <span className="peer-preview">{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(turn.input)}</span>
+        <span className="peer-preview">{from.kind === "orchestrator" && isKickoff(turn.input) ? "开始新一轮" : preview(body)}</span>
         <span className="disclosure" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>
       </button>
       {open && (
         <div className="peer-body">
-          {found && <TaskCard task={found.task} run={found.run} agents={agents} siblings={found.tasks} />}
-          <div className="peer-text">{turn.input}</div>
+          {card && <TaskCard task={card.task} run={card.run} agents={agents} siblings={card.tasks} />}
+          <div className="peer-text">{body}</div>
           <div className="copy-row">
-            <CopyButton className="msg-copy" text={turn.input} iconOnly title="复制这条消息的 markdown 原文" />
+            <CopyButton className="msg-copy" text={body} iconOnly title="复制这条消息的 markdown 原文" />
           </div>
           {sender && (
             <div className="small muted">
