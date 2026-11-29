@@ -67,7 +67,16 @@ async fn questions_wait_for_the_answer() {
     let EventKind::AgentInput { from, .. } = answer.kind else {
         unreachable!()
     };
-    assert_eq!(from, Some(MessageSource::Human));
+    // The agent hears the answer as an answer (question and reply), not as the person's words.
+    assert_eq!(
+        from,
+        Some(MessageSource::Answer {
+            question_id: item.id.clone(),
+            question: "Which database?".into(),
+            answer: "sqlite".into(),
+            defaulted: None,
+        })
+    );
     let open: Value = t.get("/v1/questions").await.json().await.unwrap();
     assert!(open["items"].as_array().unwrap().is_empty());
     // Answering twice is refused.
@@ -122,8 +131,21 @@ async fn unanswered_questions_take_the_default_and_say_so() {
         )
         .await;
     assert_eq!(resp.status(), 200);
-    w.until("late answer", input_to(boss_id, "has now answered"))
+    let late = w
+        .until("late answer", input_to(boss_id, "has now answered"))
         .await;
+    let EventKind::AgentInput { from, .. } = late.kind else {
+        unreachable!()
+    };
+    assert_eq!(
+        from,
+        Some(MessageSource::Answer {
+            question_id: item.id.clone(),
+            question: "Ship on Friday?".into(),
+            answer: "no".into(),
+            defaulted: Some("yes".into()),
+        })
+    );
 }
 
 #[tokio::test]
