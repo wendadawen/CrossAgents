@@ -403,30 +403,6 @@
     justify-content: flex-end;
   }
 
-  .quota-toolbar {
-    gap: 6px;
-    flex-wrap: nowrap;
-  }
-
-  .quota-toolbar .spacer {
-    display: none;
-  }
-
-  .quota-toolbar select {
-    flex: 1 1 0;
-    min-width: 0;
-    font-size: 13px;
-    height: 32px;
-    min-height: 32px;
-    padding: 0 22px 0 8px;
-  }
-
-  .quota-toolbar .quota-add-btn {
-    height: 32px;
-    padding: 0 10px;
-    font-size: 13px;
-  }
-
   .composer .bar .chip-pick {
     max-width: min(176px, calc(100vw - 120px));
     height: 28px;

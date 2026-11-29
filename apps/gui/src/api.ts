@@ -4,8 +4,6 @@ import type { ApplyRerun } from "@bindings/ApplyRerun";
 // browser they go to the same origin (the Vite dev server forwards them, see vite.config.ts).
 
 import type { Account } from "@bindings/Account";
-import type { AccountUsageGroup } from "@bindings/AccountUsageGroup";
-import type { AccountUsageResponse } from "@bindings/AccountUsageResponse";
 import type { ChangesResponse } from "@bindings/ChangesResponse";
 import type { CommitGraph } from "@bindings/CommitGraph";
 import type { GitBranchesResponse } from "@bindings/GitBranchesResponse";
@@ -109,9 +107,6 @@ import type { MergeProjectsRequest } from "@bindings/MergeProjectsRequest";
 import type { ListRunIssuesResponse } from "@bindings/ListRunIssuesResponse";
 import type { AcceptRequest, Candidate, CandidateStatus, ConflictDecision, ExpertiseCard, ExpertiseEntry, Maintenance, OwnerKind, ProjectInfo } from "./lib/expertise";
 import type { UsageResponse } from "@bindings/UsageResponse";
-import type { UsageSeriesGroup } from "@bindings/UsageSeriesGroup";
-import type { UsageSeriesRange } from "@bindings/UsageSeriesRange";
-import type { UsageSeriesResponse } from "@bindings/UsageSeriesResponse";
 import type { FileTreeResponse } from "@bindings/FileTreeResponse";
 import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileStatusResponse } from "@bindings/FileStatusResponse";
@@ -532,14 +527,6 @@ export const api = {
   initRepo: (path: string) => request<InitRepoRequest>("POST", "/v1/repos/init", { path } satisfies InitRepoRequest),
 
   usage: (by: UsageGroup) => request<UsageResponse>("GET", `/v1/usage?by=${by}`),
-  /** Token use and cost day by day, across every account (`source: "all"`) or one.
-   * `granularity` says whether days count calls or sessions; see the response's notes. */
-  usageSeries: (range: UsageSeriesRange = "30d", group: UsageSeriesGroup = "total", source = "all") =>
-    request<UsageSeriesResponse>(
-      "GET",
-      `/v1/usage/series?range=${range}&group=${group}&source=${enc(source)}`,
-    ),
-
   /** One owner's expertise profile (person: owner_id "me"; project: the repo key). */
   expertise: async (owner_kind: OwnerKind, owner_id: string): Promise<ExpertiseEntry[]> =>
     (await request<ListExpertiseResponse>("GET", `/v1/expertise?${expertiseQuery(owner_kind, owner_id)}`)).entries,
@@ -640,8 +627,6 @@ export const api = {
   importCandidates: () => request<ImportAccountsResponse>("GET", "/v1/accounts/import"),
   importAccount: (req: ImportAccountRequest) => request<Account>("POST", "/v1/accounts/import", req),
   deleteAccount: (id: string) => request<void>("DELETE", `/v1/accounts/${enc(id)}`),
-  accountUsage: (id: string, by: AccountUsageGroup) =>
-    request<AccountUsageResponse>("GET", `/v1/accounts/${enc(id)}/usage?by=${by}`),
   login: (id: string) => request<LoginStarted>("POST", `/v1/accounts/${enc(id)}/login`),
   setAccountEgress: (id: string, req: SetAccountEgressRequest) =>
     request<Account>("POST", `/v1/accounts/${enc(id)}/egress`, req),

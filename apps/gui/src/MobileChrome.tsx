@@ -22,7 +22,7 @@ function routeTitle(route: string[], agents: ReturnType<typeof useAgents>["data"
     case "runs":
       return "协作任务";
     case "usage":
-      return "用量与配额";
+      return "用量";
     case "expertise":
       return "个人偏好";
     case "lessons":

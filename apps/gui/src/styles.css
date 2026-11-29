@@ -322,15 +322,15 @@ select {
 select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--border-strong) 55%, var(--text) 30%); }
 select:disabled { opacity: 0.5; cursor: default; }
 select option, select optgroup { background-color: var(--surface); color: var(--text); }
-select.select-pill, .permission-compact select, .usage-controls select, select.git-project {
+select.select-pill, .permission-compact select, select.git-project {
   width: auto; height: 28px; min-height: 28px; padding: 0 26px 0 11px; border-radius: 999px;
   border-color: var(--border); background-color: transparent; color: var(--text-2); font-size: 12.5px;
 }
 select.select-pill:hover:not(:disabled), .permission-compact select:hover:not(:disabled),
-.usage-controls select:hover:not(:disabled), select.git-project:hover:not(:disabled) {
+select.git-project:hover:not(:disabled) {
   background-color: var(--hover); border-color: var(--border); color: var(--text);
 }
-select.select-pill:focus, .permission-compact select:focus, .usage-controls select:focus, select.git-project:focus { border-color: var(--focus); }
+select.select-pill:focus, .permission-compact select:focus, select.git-project:focus { border-color: var(--focus); }
 textarea { resize: vertical; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
@@ -1292,8 +1292,6 @@ button.small, .segmented.small button { font-size: 12px; padding: 3px 10px; }
 .quota-bar.danger span { background: var(--danger); }
 .quota-value { font-size: 12.5px; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .quota-row.plain .quota-value { grid-column: 2 / -1; }
-.account-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; }
-.token-usage { display: flex; flex-direction: column; gap: 8px; }
 .table.compact th, .table.compact td { padding: 6px 10px; font-size: 12.5px; }
 .models { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted); }
 .choice { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
@@ -1702,30 +1700,6 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .health.warn { background: var(--warn-bg); color: var(--warn-text); }
 .health.danger { background: var(--danger-bg); color: var(--danger-text); }
 
-/* Charts (src/charts.tsx). */
-.token-usage-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.table-toggle { align-self: flex-start; }
-.chart { position: relative; width: 100%; }
-.chart svg { display: block; overflow: visible; }
-.chart-grid { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
-.chart-tick { fill: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-.chart-bar { fill: var(--accent); transition: fill 0.1s; }
-.chart-tip {
-  position: absolute; top: 0; min-width: 140px; pointer-events: none; z-index: 5;
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-float);
-  padding: 6px 10px; font-size: 12px;
-}
-.chart-tip-head { color: var(--muted); margin-bottom: 2px; font-variant-numeric: tabular-nums; }
-.chart-tip-row { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
-.chart-tip-row b { margin-left: auto; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.chart-key { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
-.rank { display: flex; flex-direction: column; gap: 6px; }
-.rank-row { display: grid; grid-template-columns: minmax(90px, 180px) minmax(0, 1fr) 64px; align-items: center; gap: 10px; font-size: 12.5px; }
-.rank-label { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-track { height: 12px; display: flex; }
-.rank-bar { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
-.rank-bar.other { background: var(--muted); }
-.rank-value { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* Categorical series colours (dataviz reference palette, validated for both modes). Assigned in
    this order to entities that keep their slot (accounts in list order), never cycled. */
@@ -1739,19 +1713,15 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 }
 
 /* Subscription overview */
-.quota-section { container-type: inline-size; gap: 14px; }
-.quota-header { flex-wrap: wrap; }
-.quota-header > .muted { white-space: nowrap; }
-.quota-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
-.quota-toolbar select { width: auto; max-width: 100%; font-size: 12.5px; }
-.quota-add-btn { flex: 0 0 auto; white-space: nowrap; }
-.quota-no-match { padding: 16px 0; }
+.quota-section { container-type: inline-size; display: grid; gap: 14px; }
+.quota-empty a { color: var(--accent); }
+.account-alert-line { margin: 0; padding: 6px 10px; border-radius: var(--radius); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: help; }
+.account-alert-line.danger { background: var(--danger-bg); color: var(--danger-text); }
+.account-alert-line.warn { background: var(--warn-bg); color: var(--warn-text); }
 
 .accounts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 @container (min-width: 740px) {
   .accounts-deck { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .accounts-deck .account-row.open { grid-column: 1 / -1; }
-  .accounts-deck .account-row.open .account-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
 }
 .account-row { display: flex; flex-direction: column; min-width: 0; }
 .accounts-deck .account-row { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
@@ -1786,40 +1756,11 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .account-missing { display: grid; gap: 4px; color: var(--text-2); font-size: 13px; }
 .account-balance { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; }
 .account-balance strong { text-align: end; font-variant-numeric: tabular-nums; }
-.account-summary-footer {
-  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
-  gap: 8px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border);
-}
-button.account-who { display: inline-flex; align-items: center; gap: 4px; }
-
-.account-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; border-top: 1px solid var(--border); }
-.account-detail-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.account-detail h4 { margin: 0; font-size: 13px; font-weight: 600; }
-.account-detail-heading h4 { margin-inline-end: auto; }
-.account-detail .token-usage { overflow-x: auto; }
-.account-detail-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.account-egress { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; }
-.account-egress-label { font-weight: 600; }
-.egress-value { font-variant-numeric: tabular-nums; }
-.egress-route { border-radius: 999px; padding: 0 6px; background: var(--ok-bg); color: var(--ok-text); }
-.egress-route.direct, .egress-route.unknown { background: var(--warn-bg); color: var(--warn-text); }
-.account-egress .egress-picker { flex: 1 1 100%; }
-.account-members, .account-models[open] { display: grid; gap: 6px; }
-.account-members .chip, .account-models .chip { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
-.account-models summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); }
 .account-alert { display: grid; gap: 4px; padding: 9px 12px; border-radius: var(--radius); border-left: 3px solid; font-size: 12px; }
 .account-alert.danger { background: var(--danger-bg); color: var(--danger-text); }
 .account-alert.warn { background: var(--warn-bg); color: var(--warn-text); }
 .account-alert-title { font-weight: 600; }
 .account-alert-text, .account-alert-hint { overflow-wrap: anywhere; }
-
-.all-usage { display: flex; flex-direction: column; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
-.all-usage h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
-.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.chart-legend i { width: 10px; height: 10px; border-radius: 2px; }
-.chart g.on .chart-bar { filter: brightness(1.15); }
-.chart-tip-row.total { border-top: 1px solid var(--border); margin-top: 3px; padding-top: 3px; }
 
 /* 对话 | 团队 run on the start page. */
 .mode-pick { margin-top: 2px; }
@@ -3324,7 +3265,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .service-tab-dot.warn { background: var(--warn); }
 .service-tab-dot.off { background: var(--muted); opacity: 0.55; }
 .external-mcp-fold { margin-top: 2px; }
-.account-manage-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 .error-banner-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
