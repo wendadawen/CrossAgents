@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Held } from "../attach";
-import { MAX_DRAFT_BYTES, forget, isEmpty, keyOf, read, trim, unpack, write, type Store, type Where } from "./draft.ts";
+import { MAX_DRAFT_BYTES, forget, hasUnkept, isEmpty, keyOf, read, trim, unpack, write, type Store, type Where } from "./draft.ts";
 
 const HOME: Where = { kind: "home" };
 
@@ -103,4 +103,19 @@ test("forgetting a draft leaves the others alone", () => {
   forget(HOME, store);
   assert.equal(read(HOME, store), undefined);
   assert.equal(read({ kind: "session", agent: "a1" }, store)?.text, "会话");
+});
+
+test("a draft storage does not take whole holds the automatic update until it is sent or kept", () => {
+  const store = stubStore();
+  const where: Where = { kind: "session", agent: "hold" };
+  assert.equal(hasUnkept(), false);
+  write(where, { text: "带图", title: "", held: [held("big.png", "x".repeat(200))] }, store, 100);
+  assert.equal(hasUnkept(), true);
+  write(where, { text: "只剩文字", title: "", held: [] }, store, 100);
+  assert.equal(hasUnkept(), false);
+  const refusing: Store = { ...store, setItem: () => { throw new Error("full"); } };
+  write(where, { text: "存不下", title: "", held: [] }, refusing);
+  assert.equal(hasUnkept(), true);
+  forget(where, store);
+  assert.equal(hasUnkept(), false);
 });

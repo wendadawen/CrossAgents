@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UpdateState } from "../bridge";
+import { afterReport, countingDown, shouldReport, type Reported } from "./autoUpdate";
+import { hasUnkept } from "./draft";
 
 /**
  * Where the GUI's own update stands, kept current (src-tauri/src/updates.rs). `null` where nothing
@@ -14,4 +16,35 @@ export function useUpdateState(): [UpdateState | null | undefined, (state: Updat
     return bridge.onState(setState);
   }, [bridge]);
   return [state, setState];
+}
+
+/**
+ * Tells the desktop when the person types, clicks or scrolls, and whether a draft would be
+ * lost, so a downloaded update installs only once they are away (lib/autoUpdate.ts).
+ */
+export function useActivityReport(state: UpdateState | null | undefined) {
+  const bridge = window.crossagents?.updates;
+  const counting = useRef(false);
+  counting.current = countingDown(state);
+  useEffect(() => {
+    const send = bridge?.activity;
+    if (!send) return;
+    let last: Reported = {};
+    const report = (input: boolean) => {
+      const now = Date.now();
+      const hold = hasUnkept();
+      if (!shouldReport(last, now, input, hold, counting.current)) return;
+      last = afterReport(last, now, input, hold);
+      send.call(bridge, input, hold);
+    };
+    const onInput = () => report(true);
+    const events = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
+    for (const name of events) window.addEventListener(name, onInput, { capture: true, passive: true });
+    // Drafts are written a moment after typing, so the hold is looked at again on its own.
+    const timer = setInterval(() => report(false), 5_000);
+    return () => {
+      for (const name of events) window.removeEventListener(name, onInput, { capture: true });
+      clearInterval(timer);
+    };
+  }, [bridge]);
 }

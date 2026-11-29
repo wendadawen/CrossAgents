@@ -301,6 +301,10 @@ fn main() {
         updates::updates_install,
         updates::updates_get_mirror,
         updates::updates_set_mirror,
+        updates::updates_get_auto_install,
+        updates::updates_set_auto_install,
+        updates::updates_activity,
+        updates::updates_snooze,
     ];
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -431,7 +435,10 @@ fn main() {
             desktop::install_tray(app.handle())?;
             desktop::install_notice_actions(app.handle())?;
             updates::start_auto_check(app.handle().clone());
-            desktop::show_window(app.handle());
+            // After an automatic update made while the window was hidden, stay in the tray.
+            if !updates::take_hidden_restart() {
+                desktop::show_window(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -447,6 +454,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<remote::Remote>().stop();
+                updates::install_on_exit(app);
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
