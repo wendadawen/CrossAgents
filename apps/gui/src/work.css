@@ -504,3 +504,8 @@
   line-height: 1.55;
   color: var(--text-2);
 }
+
+/* A finished round folded to one row above the composer: its title, 待落地 when landing waits. */
+.done-line.done-fold { align-items: center; gap: 8px; }
+.done-line.done-fold .done-fold-open { display: inline-flex; align-items: center; gap: 6px; }
+.done-line .done-pending { font-size: 12px; color: var(--warn); }

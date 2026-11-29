@@ -26,6 +26,7 @@ import { runState } from "../lib/taskState";
 import { StateWord } from "../parts";
 import { Ending, ProgressChip, RunRail, useRun } from "./Run";
 import { SessionView, useSideSlot, type RoundMark } from "./Session";
+import { roundEndTitle } from "../lib/endingBanner";
 import "../work.css";
 
 /** How a round reads in the pane and in the conversation's separator. */
@@ -381,9 +382,18 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
     </div>
   ) : null;
 
+  // The round's number is its place in the group (marksOf): the line names it.
+  const roundNo = currentRun ? rounds.findIndex((r) => r.id === currentRun.id) + 1 : 0;
   const bottom =
     currentRun && (currentRun.status === "completed" || (currentRun.status === "running" && allEnded)) ? (
-      <Ending run={currentRun} closing={currentRun.status === "running"} onDone={reloadAll} />
+      <Ending
+        key={currentRun.id}
+        run={currentRun}
+        closing={currentRun.status === "running"}
+        onDone={reloadAll}
+        title={roundEndTitle(roundNo, currentRun.status === "running")}
+        foldable
+      />
     ) : undefined;
 
   const side = (
