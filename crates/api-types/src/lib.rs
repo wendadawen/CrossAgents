@@ -2565,6 +2565,13 @@ pub struct CreateWorkRequest {
     pub lead: String,
 }
 
+/// `POST /v1/works/{id}/title`: the group's new title, trimmed by the hub.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RenameWorkRequest {
+    pub title: String,
+}
+
 /// `POST /v1/works/{id}/runs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

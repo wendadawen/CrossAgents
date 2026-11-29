@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
-import { api } from "../api";
+import { api, errorText } from "../api";
 import { ApplyButton } from "../apply";
 import { ErrorBox, FileScopeProvider, Icon, OneLine, agentName, ago, firstSentence, sessionHref, time, useAgents } from "../components";
 import { DeleteRunDialog } from "../deleteRun";
@@ -20,6 +20,8 @@ import { RelayBanner } from "../relay";
 import { navigate } from "../App";
 import { NarrowBackButton } from "../shell/BackButton";
 import { RunModeTag, leadsInPlace } from "../runmode";
+import { WorkTitleEditor } from "../lib/WorkTitleEditor";
+import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 import { runState } from "../lib/taskState";
 import { StateWord } from "../parts";
 import { Ending, ProgressChip, RunRail, useRun } from "./Run";
@@ -159,6 +161,13 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
   const agents = useAgents();
   const questions = useQuestions();
   const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
   const rounds = useMemo(() => (detail.data?.runs ?? []).slice().sort((a, b) => a.created_at.localeCompare(b.created_at)), [detail.data]);
   const marks = useMemo(() => marksOf(rounds), [rounds]);
   const ids = rounds.map((r) => r.id).join(",");
@@ -221,7 +230,40 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
   const header = (
     <div className="topbar work-topbar">
       <NarrowBackButton />
-      <span className="title">{work.title}</span>
+      {renaming ? (
+        <WorkTitleEditor
+          className="work-title-input"
+          label="工作组名称"
+          value={work.title}
+          onCancel={() => setRenaming(false)}
+          onSave={(title) => {
+            setRenaming(false);
+            api.renameWork(work.id, title).then(
+              () => {
+                detail.reload();
+                setToast(WORK_RENAMED_TOAST);
+              },
+              (err) => setToast(errorText(err)),
+            );
+          }}
+        />
+      ) : (
+        <span
+          className="title work-title"
+          role="button"
+          tabIndex={0}
+          title="点击改名"
+          onClick={() => setRenaming(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setRenaming(true);
+            }
+          }}
+        >
+          {work.title}
+        </span>
+      )}
       {currentRun && (
         <span className="chip state-chip">
           <StateWord state={runState(currentRun.status)} />
@@ -312,7 +354,16 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
     <SessionView
       key={work.lead}
       name={work.lead}
-      header={header}
+      header={
+        <>
+          {header}
+          {toast && (
+            <div className="work-toast" role="status">
+              {toast}
+            </div>
+          )}
+        </>
+      }
       top={top}
       bottom={bottom}
       side={side}
