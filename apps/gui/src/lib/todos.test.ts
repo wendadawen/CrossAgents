@@ -58,8 +58,9 @@ test("auto approval does not invent approval cards; actual human requests remain
 });
 
 test("oldest wait comes first; activity timestamps and input order do not change it", () => {
-  const r = { ...run({ status: "awaiting_approval" }), pending_since: at(8) };
-  const t = { ...task(), pending_since: at(3) };
+  // A run without a planner: the person decides its passed tasks, so they are todos.
+  const r = { ...run({ status: "awaiting_approval", planner: "" }), pending_since: at(8) };
+  const t = { ...task({ issuer: null }), pending_since: at(3) };
   const inputs = [human("late", { created_at: at(9) }), human("early", { created_at: at(2), timeout_at: at(1) })];
   const details = [{ run: r, tasks: [t] }];
   const result = derive(inputs, details);
@@ -69,7 +70,7 @@ test("oldest wait comes first; activity timestamps and input order do not change
   assert.deepEqual(derive(inputs.slice().reverse(), details), result);
   assert.deepEqual(todoItems({ items: inputs, runs: details, now: now + 86400000 }), result);
   // Legacy records without a transition timestamp have a stable creation-time fallback.
-  assert.equal(derive([], [{ run: run(), tasks: [task()] }])[0].since, at(2));
+  assert.equal(derive([], [{ run: run({ planner: "" }), tasks: [task({ issuer: null })] }])[0].since, at(2));
 });
 
 test("cap defaults to three, reports remaining items, and expands without mutating input", () => {
@@ -83,9 +84,11 @@ test("cap defaults to three, reports remaining items, and expands without mutati
 
 test("latest handoff determines task waiting order ahead of creation time", () => {
   const handoff = (hour: number) => ({ at: at(hour) } as Task["handoffs"][number]);
-  const olderTask = task({ id: "created-first", created_at: at(1), handoffs: [handoff(2), handoff(8)] });
-  const newerTask = task({ id: "created-later", created_at: at(3), handoffs: [handoff(5)] });
-  const details = [{ run: run(), tasks: [olderTask, newerTask] }];
+  // Person-decided tasks: a run without a planner and tasks without an issuer.
+  const personRun = run({ planner: "" });
+  const olderTask = task({ id: "created-first", created_at: at(1), issuer: null, handoffs: [handoff(2), handoff(8)] });
+  const newerTask = task({ id: "created-later", created_at: at(3), issuer: null, handoffs: [handoff(5)] });
+  const details = [{ run: personRun, tasks: [olderTask, newerTask] }];
   const result = derive([], details);
   assert.deepEqual(result.map(({ id, since }) => ({ id, since })), [
     { id: "created-later", since: at(5) },
@@ -95,8 +98,8 @@ test("latest handoff determines task waiting order ahead of creation time", () =
   newerTask.updated_at = at(11);
   assert.deepEqual(derive([], details), result);
   // Explicit transition times override the legacy handoff approximation.
-  assert.equal(derive([], [{ run: run(), tasks: [{ ...olderTask, pending_since: at(9) }] }])[0].since, at(9));
-  assert.equal(derive([], [{ run: run(), tasks: [task({ handoffs: [] })] }])[0].since, at(2));
+  assert.equal(derive([], [{ run: personRun, tasks: [{ ...olderTask, pending_since: at(9) }] }])[0].since, at(9));
+  assert.equal(derive([], [{ run: personRun, tasks: [task({ issuer: null, handoffs: [] })] }])[0].since, at(2));
 });
 
 test("unavailable runs and missing tasks retain the todo and explain the missing target", () => {
@@ -110,13 +113,32 @@ test("unavailable runs and missing tasks retain the todo and explain the missing
 });
 
 test("task approval and acceptance use persistent task destinations with escaped IDs", () => {
-  const r = run({ id: "run / 1" });
-  const t = task({ id: "task / 1", run_id: r.id });
+  const r = run({ id: "run / 1", planner: "" });
+  const t = task({ id: "task / 1", run_id: r.id, issuer: null });
   const approval = human("approval", { action: "approval", run_id: r.id, task_id: t.id });
   const items = derive([approval], [{ run: r, tasks: [t, t] }]);
   assert.equal(items.length, 2);
   assert.ok(items.every((item) => item.href === "#/runs/run%20%2F%201/tasks/task%20%2F%201"));
   assert.equal(items.find((item) => item.kind === "acceptance")?.action, "confirm");
+});
+
+test("passed tasks in a run with a planner are the lead's to accept, not the person's", () => {
+  // The planner is the default issuer (tasks.rs issuer_or); acceptance is its decision.
+  assert.deepEqual(derive([], [{ run: run(), tasks: [task({ issuer: "lead" })] }]), []);
+  assert.deepEqual(derive([], [{ run: run(), tasks: [task({ issuer: null })] }]), []);
+  assert.deepEqual(derive([], [{ run: run(), tasks: [task({ issuer: "lead", status: "passed" }), task({ id: "other", issuer: null })] }]), []);
+  // The nav badge counts todoItems, so it must not count these either.
+  assert.equal(todoCount(derive([], [{ run: run(), tasks: [task({ issuer: "lead" })] }])), 0);
+});
+
+test("a task the person decides is still a todo: a run with no planner and no issuer", () => {
+  const items = derive([], [{ run: run({ planner: "" }), tasks: [task({ issuer: null })] }]);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].kind, "acceptance");
+  assert.equal(items[0].action, "confirm");
+  assert.equal(items[0].href, "#/runs/run/tasks/task");
+  // An issuer names the agent that decides, so the person has nothing to do even without a planner.
+  assert.deepEqual(derive([], [{ run: run({ planner: "" }), tasks: [task({ issuer: "lead" })] }]), []);
 });
 
 test("failures managed by a running issuer are quiet; paused or failed work needs intervention", () => {

@@ -83,6 +83,10 @@ export function todoItems({ items, runs, now }: TodoInput): TodoItem[] {
     if (run.status === "completed" || run.status === "cancelled" || run.status === "failed") continue;
     for (const task of tasks) {
       if (task.status !== "passed") continue;
+      // Only the issuer decides a result (tasks.rs require_issuer): the task's issuer, or
+      // the run's planner when it has none. The person decides only when neither exists;
+      // otherwise acceptance is the lead's and must not surface as the person's todo.
+      if (task.issuer || run.planner) continue;
       add(`task:${task.id}`, { id: task.id, agent: task.assignee ?? task.issuer ?? run.planner, kind: "acceptance",
         summary: task.title, action: "confirm", href: path("runs", run.id, "tasks", task.id),
         since: task.pending_since ?? task.handoffs?.at(-1)?.at ?? task.created_at });

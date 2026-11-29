@@ -1342,6 +1342,11 @@ button.small, .segmented.small button { font-size: 12px; padding: 3px 10px; }
 button.icon { display: inline-grid; place-items: center; padding: 4px 6px; }
 button.ghost.icon.on { color: var(--text); background: var(--selected); }
 a.button.small { font-size: 12.5px; padding: 4px 10px; background: var(--surface); }
+/* Same metrics and colours as button.primary.small (the OpenQuestionCard button). Without
+   this, a.button.small's surface background overrode a.button.primary's accent fill and
+   left the white label on a light box. */
+a.button.small.primary { font-size: 12px; padding: 3px 10px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+a.button.small.primary:hover { background: var(--accent-hover); }
 
 /* Under a reply: what the turn changed. */
 .turn-changes { display: flex; flex-direction: column; gap: 4px; margin-top: -4px; }
