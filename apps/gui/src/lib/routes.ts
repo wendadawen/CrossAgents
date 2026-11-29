@@ -47,7 +47,8 @@ export function activeRootTab(route: readonly string[]): RootTab {
 export function isDetailRoute(route: readonly string[]): boolean {
   const [section = "", second] = route;
   if (!section) return false;
-  if (section === "todos" || section === "nodes") return false;
+  // 「工具」's root is 用量 (#/usage); 节点 keeps the tab bar too, since NodesView has no back button.
+  if (section === "todos" || section === "nodes" || section === "usage") return false;
   if (section === "settings") return Boolean(second);
   if (section === "agents") return true;
   if (section === "new" || section === "s" || section === "w" || section === "work" || section === "runs") {
@@ -55,7 +56,6 @@ export function isDetailRoute(route: readonly string[]): boolean {
   }
   if (
     section === "git" ||
-    section === "usage" ||
     section === "expertise" ||
     section === "lessons" ||
     section === "extensions" ||
@@ -71,7 +71,7 @@ export function backTargetForTab(tab: RootTab): string[] {
     case "todos":
       return ["todos"];
     case "nodes":
-      return ["nodes"];
+      return ["usage"];
     case "settings":
       return ["settings"];
     default:
@@ -86,11 +86,12 @@ export function backTargetForTab(tab: RootTab): string[] {
 export function parentRouteOf(route: readonly string[]): string[] | null {
   const [section = "", second, third] = route;
   if (!section) return null;
-  if (section === "todos" || section === "nodes") return [];
+  if (section === "todos" || section === "usage") return [];
+  if (section === "nodes") return ["usage"];
   if (section === "settings") return second ? ["settings"] : [];
   if (section === "agents") return ["settings"];
   if (section === "ext") return ["extensions"];
-  if (section === "extensions") return second ? ["extensions"] : ["nodes"];
+  if (section === "extensions") return second ? ["extensions"] : ["usage"];
   if (section === "runs") {
     if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
       return ["runs", second];

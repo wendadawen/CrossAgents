@@ -8,6 +8,7 @@
 import type { Agent } from "@bindings/Agent";
 import type { MessageSource } from "@bindings/MessageSource";
 import type { HubEvent } from "../hub.ts";
+import { answerOf, isPerson } from "./conversation.ts";
 
 export const FEED_TYPES = ["error", "reply", "tool", "message"] as const;
 export type FeedType = (typeof FEED_TYPES)[number];
@@ -234,7 +235,7 @@ export function buildFeed(events: readonly HubEvent[]): FeedEntry[] {
 /** Who a message came from, as a person reads it; undefined when the event did not say. */
 export function senderName(from: MessageSource | undefined, nameOf: (id: string) => string | undefined): string | undefined {
   if (!from) return undefined;
-  if (from.kind === "human") return "你";
+  if (isPerson(from)) return "你";
   if (from.kind === "agent") return nameOf(from.agent_id) ?? "某个 agent";
   if (from.kind === "orchestrator") return "调度";
   return "通知";
@@ -246,7 +247,10 @@ export function feedSummary(entry: FeedEntry, nameOf: (id: string) => string | u
   if (entry.type === "message") {
     if (entry.toHuman) return `${agent} → 你：${entry.text}`;
     const from = senderName(entry.from, nameOf);
-    return from ? `${from} → ${agent}：${entry.text}` : `${agent}：${entry.text}`;
+    // An answer to a question: the question and the answer, not the text the agent was sent.
+    const answered = answerOf(entry.from);
+    const text = answered ? `回答「${answered.question}」：${answered.answer}` : entry.text;
+    return from ? `${from} → ${agent}：${text}` : `${agent}：${text}`;
   }
   return entry.failed ? `${entry.text}（失败）` : entry.text;
 }

@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrossAgents 界面原型 v3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#22262A;--ink2:#565D63;--ink3:#6B7278;--faint:#9AA19D;
+  --ground:#F1F3F2;--surface:#FFFFFF;--side:#E9ECEA;--line:#D9DEDB;--hover:#E2E6E4;--hover2:#F4F6F5;
+  --act:#1D5C8A;--act-h:#164A70;--act-soft:#E3EDF5;
+  --you:#8A4B00;--you-soft:#FCEFD9;--you-line:#EFCF9C;
+  --ok:#2C6E49;--back:#A0521A;--wait:#B9C0BC;
+  --f:"Instrument Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;color:var(--ink);font-family:var(--f);font-size:14px;background:#C9CFCC}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+.ico{width:18px;height:18px;flex:none}
+.sm{width:15px;height:15px}
+
+/* gallery */
+.gal-bar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:#2B3034;color:#E8ECEA;font-size:13px}
+.gal-bar button{border:1px solid #4A5157;background:transparent;color:#E8ECEA;border-radius:6px;padding:4px 10px}
+.gal-bar button[aria-pressed="true"]{background:#E8ECEA;color:#22262A}
+.gal{display:flex;flex-wrap:wrap;gap:28px;padding:24px;align-items:flex-start}
+.cap{font-size:12px;color:#3D4448;margin:0 0 6px}
+body.bare{background:var(--surface)}
+body.bare .gal-bar{display:none}
+body.bare .gal{padding:0;gap:0}
+body.bare .cap{display:none}
+
+/* desktop shell */
+.desk{width:1280px;height:800px;display:flex;background:var(--surface);overflow:hidden;border:1px solid #B9C0BC}
+body.bare .desk,body.bare .phone{border:0;border-radius:0}
+.rail{width:56px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:4px}
+.logo{width:30px;height:30px;border-radius:8px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px;margin-bottom:12px}
+.rb{position:relative;width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:var(--ink2);display:flex;align-items:center;justify-content:center}
+.rb:hover{background:var(--hover)}
+.rb.on{background:var(--surface);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.badge{position:absolute;top:4px;right:4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--you);color:#fff;font-size:10px;line-height:16px;font-weight:600}
+.rail .grow{flex:1}
+.me{width:30px;height:30px;border-radius:50%;background:#C8D6E2;color:var(--act);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+
+.list{width:264px;flex:none;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.list-h{display:flex;align-items:center;gap:6px;padding:14px 12px 8px 16px}
+.list-h h2{margin:0;font-size:15px;flex:1}
+.ib{width:32px;height:32px;border:0;border-radius:6px;background:transparent;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center}
+.ib:hover{background:var(--hover)}
+.search{margin:0 12px 8px;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:6px;background:var(--surface);border:1px solid var(--line);color:var(--ink3);font-size:13px}
+.search input{border:0;outline:0;background:transparent;flex:1;min-width:0;font-size:13px}
+.groups{flex:1;overflow-y:auto;padding:4px 8px 12px}
+.gh{font-size:12px;color:var(--ink3);padding:12px 8px 4px;display:flex;align-items:center;gap:6px}
+.row{position:relative;display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;border-radius:6px;padding:7px 8px;text-align:left}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.av{width:22px;height:22px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff}
+.av.grp{border-radius:6px}
+.row .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.row .m{font-size:12px;color:var(--ink3);flex:none}
+.dot{width:7px;height:7px;border-radius:50%;flex:none}
+.pin{display:none;width:26px;height:26px;border:0;border-radius:5px;background:transparent;color:var(--ink3);align-items:center;justify-content:center;flex:none}
+.row:hover .pin{display:inline-flex}
+.row:hover .m{display:none}
+.pin:hover{background:var(--line);color:var(--ink)}
+.pinned-mark{color:var(--ink3);flex:none}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface)}
+.hdr{display:flex;align-items:center;gap:10px;height:56px;padding:0 12px 0 20px;border-bottom:1px solid var(--line);flex:none}
+.hdr h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdr .who{font-size:13px;color:var(--ink3);white-space:nowrap}
+.st{font-size:13px;font-weight:500;white-space:nowrap}
+.grow{flex:1}
+.ctx{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2);padding:0 8px;height:30px;border-radius:6px;cursor:help;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ctx:hover{background:var(--hover2)}
+.tb{height:32px;padding:0 12px;border:1px solid var(--line);background:var(--surface);border-radius:6px;font-size:13px;white-space:nowrap}
+.tb:hover{background:var(--hover2)}
+
+/* conversation */
+.conv{flex:1;overflow-y:auto;background:var(--ground)}
+.col{max-width:720px;margin:0 auto;padding:24px 28px 12px;display:flex;flex-direction:column;gap:18px}
+.mine{align-self:flex-end;max-width:520px;background:var(--surface);border:1px solid var(--line);border-radius:12px 12px 2px 12px;padding:10px 14px;line-height:1.65}
+.ans .by{font-size:13px;color:var(--ink3);margin-bottom:4px;display:flex;align-items:center;gap:8px}
+.ans .by b{color:var(--ink);font-weight:600}
+.ans p{margin:0 0 8px;line-height:1.75}
+.ans ul{margin:0 0 8px;padding-left:20px;line-height:1.75}
+.proc{border:0;background:transparent;padding:0;color:var(--ink3);font-size:12.5px;display:inline-flex;align-items:center;gap:4px;margin-bottom:6px}
+.proc:hover{color:var(--ink)}
+.proc-list{margin:0 0 10px;padding:8px 12px;border-left:2px solid var(--line);font-size:12.5px;color:var(--ink3);line-height:1.8;font-family:ui-monospace,Menlo,monospace}
+.qa{align-self:stretch;border-left:2px solid var(--you-line);padding:2px 0 2px 12px;font-size:13px;color:var(--ink2);line-height:1.6}
+.qa .a{color:var(--ink);font-weight:500}
+.peer{font-size:13px;color:var(--ink2);border-left:2px solid var(--line);padding:2px 0 2px 12px;line-height:1.6}
+.mark{font-size:12px;color:var(--ink3);display:flex;align-items:center;gap:12px}
+.mark::after{content:"";flex:1;height:1px;background:var(--line)}
+.link{border:0;background:transparent;padding:0;color:var(--act);font-size:13px}
+.link:hover{text-decoration:underline}
+.ask{margin:0 auto;max-width:720px;width:calc(100% - 56px);display:flex;align-items:center;gap:12px;background:var(--you-soft);border:1px solid var(--you-line);border-radius:10px;padding:10px 12px 10px 14px}
+.ask .q{flex:1;min-width:0}
+.ask .q b{display:block;color:var(--you);font-size:14px}
+.ask .q span{font-size:13px;color:var(--ink2)}
+.b{height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:13px;white-space:nowrap}
+.b:hover{background:var(--hover2)}
+.b.p{background:var(--act);border-color:var(--act);color:#fff;font-weight:500}.b.p:hover{background:var(--act-h)}
+.comp{margin:12px auto 18px;max-width:720px;width:calc(100% - 56px);background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px 14px}
+.comp textarea{width:100%;border:0;outline:0;resize:none;background:transparent;line-height:1.6}
+.comp-bar{display:flex;align-items:center;gap:6px}
+.chip{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:12.5px;display:inline-flex;align-items:center;gap:6px;color:var(--ink2)}
+.send{width:32px;height:32px;border:0;border-radius:6px;background:var(--act);color:#fff;display:inline-flex;align-items:center;justify-content:center}
+
+/* work rail */
+.split{flex:1;display:flex;min-height:0}
+.split .chat{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--ground)}
+.prog{width:300px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--surface)}
+.prog-top{padding:16px 18px 14px;border-bottom:1px solid var(--line)}
+.sel{border:0;background:transparent;padding:0;font-size:13px;color:var(--ink2);display:inline-flex;gap:4px;align-items:center}
+.big{font-size:30px;font-weight:600;margin:8px 0 0;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.big small{font-size:15px;font-weight:500;color:var(--ink3);margin-left:2px}
+.ticks{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:10px 0 0}
+.tick{height:20px;border:0;border-radius:2px;padding:0}
+.tasks{flex:1;overflow-y:auto;padding:6px}
+.task{display:flex;gap:10px;align-items:center;width:100%;border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:6px}
+.task:hover{background:var(--hover2)}
+.task .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.task .s{font-size:12px;flex:none}
+.facts{border-top:1px solid var(--line);padding:12px 18px 14px;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;margin:0}
+.facts dt{color:var(--ink3)}.facts dd{margin:0;text-align:right}
+.facts .link{grid-column:1/-1;justify-self:start;margin-top:2px}
+[title].tip{text-decoration:underline dotted var(--faint);text-underline-offset:3px;cursor:help}
+
+/* home */
+.home{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--ground);padding:40px}
+.home h1{font-size:24px;font-weight:600;margin:0 0 20px}
+.home .comp{margin:0;width:640px;max-width:100%}
+.home .opts{display:flex;gap:8px;margin-top:10px;width:640px;max-width:100%;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:transparent;padding:0 12px;height:28px;font-size:12.5px;color:var(--ink2)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--ink);color:#fff}
+.recent{width:640px;max-width:100%;margin-top:32px}
+.recent h2{font-size:13px;color:var(--ink3);font-weight:500;margin:0 0 6px}
+
+/* page lists (todos, settings, tools) */
+.page{flex:1;overflow-y:auto;background:var(--surface)}
+.page-in{max-width:840px;margin:0 auto;padding:24px 32px}
+.page-in h1{font-size:20px;margin:0 0 16px;font-weight:600}
+.item{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.item .k{width:64px;flex:none;font-size:12.5px;font-weight:500}
+.item .w{flex:1;min-width:0}
+.item .w b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .w span{font-size:12.5px;color:var(--ink3)}
+.item .acts{display:flex;gap:6px;flex:none}
+.snav{width:200px;flex:none;border-right:1px solid var(--line);padding:16px 8px;background:var(--surface)}
+.snav button{display:block;width:100%;border:0;background:transparent;text-align:left;padding:8px 12px;border-radius:6px;font-size:13.5px;color:var(--ink2)}
+.snav button:hover{background:var(--hover2)}
+.snav button.on{background:var(--act-soft);color:var(--act);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--ink3);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr.svc:hover td{background:var(--hover2)}
+.svc-n{display:flex;align-items:center;gap:10px;font-weight:500}
+.logo-s{width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:600}
+.flag{font-size:12px;padding:1px 6px;border-radius:4px;background:var(--you-soft);color:var(--you);margin-left:6px}
+.meter{width:90px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:inline-block;vertical-align:middle;margin-right:8px}
+.meter i{display:block;height:100%;background:var(--act)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.tabs button{border:0;background:transparent;padding:8px 12px;font-size:13.5px;color:var(--ink2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--ink);font-weight:500}
+.kpi{display:flex;gap:40px;margin-bottom:24px}
+.kpi div span{display:block;font-size:12.5px;color:var(--ink3)}
+.kpi div b{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.bars .r{display:grid;grid-template-columns:120px 1fr 70px;gap:12px;align-items:center;padding:8px 0;font-size:13px}
+.bars .r i{display:block;height:10px;border-radius:2px;background:var(--act)}
+.bars .r em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+
+/* settings drawer */
+.drawer{position:absolute;top:0;right:0;bottom:0;width:380px;background:var(--surface);border-left:1px solid var(--line);box-shadow:-12px 0 32px rgba(34,38,42,.08);display:flex;flex-direction:column}
+.drawer h2{font-size:15px;margin:0;flex:1}
+.drawer .dh{display:flex;align-items:center;padding:14px 12px 8px 20px}
+.drawer section{padding:4px 20px}
+.drawer h3{font-size:12px;color:var(--ink3);font-weight:500;margin:14px 0 2px}
+.sr{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--line);font-size:13.5px}
+.sr .l{flex:1}
+select{height:30px;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:0 8px;font-size:13px}
+.sw{position:relative;width:36px;height:20px;flex:none}
+.sw input{appearance:none;margin:0;width:36px;height:20px;border-radius:10px;background:var(--line)}
+.sw input:checked{background:var(--act)}
+.sw span{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;pointer-events:none}
+.sw input:checked+span{left:19px}
+.drawer footer{margin-top:auto;display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+
+/* phone */
+.phone{width:390px;height:844px;background:var(--surface);display:flex;flex-direction:column;overflow:hidden;border:1px solid #B9C0BC;border-radius:28px;position:relative}
+.ph-h{display:flex;align-items:center;gap:4px;height:52px;padding:0 6px 0 4px;border-bottom:1px solid var(--line);flex:none}
+.ph-h h1{margin:0 0 0 8px;font-size:17px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph-h .sub{display:block;font-size:12px;color:var(--ink3);font-weight:400}
+.tabbar{display:flex;border-top:1px solid var(--line);padding:6px 0 18px;flex:none;background:var(--surface)}
+.tabbar button{flex:1;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--ink3);position:relative}
+.tabbar button.on{color:var(--ink)}
+.tabbar .badge{top:-2px;right:calc(50% - 20px)}
+.ph-body{flex:1;overflow-y:auto}
+.ph-body .groups{padding:4px 8px}
+.ph-body .row{padding:10px 8px}
+.ph-body .row .t{font-size:15px}
+.ph-body .col{padding:16px 14px 8px}
+.ph-body .mine{max-width:290px}
+.ph-comp{margin:8px 10px 10px;display:flex;align-items:flex-end;gap:8px;border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 12px;background:var(--surface)}
+.ph-comp textarea{flex:1;border:0;outline:0;resize:none;background:transparent;line-height:1.5;padding:7px 0}
+.strip{display:flex;align-items:center;gap:10px;width:100%;border:0;border-bottom:1px solid var(--line);background:var(--surface);padding:9px 14px;text-align:left;flex:none}
+.strip .mini{display:grid;grid-template-columns:repeat(12,6px);gap:2px}
+.strip .mini i{height:14px;border-radius:1px;display:block}
+.strip .x{flex:1;font-size:13px;color:var(--ink2)}
+.sheet-bg{position:absolute;inset:0;background:rgba(34,38,42,.32)}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:76%;background:var(--surface);border-radius:14px 14px 0 0;display:flex;flex-direction:column}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:8px auto 2px}
+.ph-list .item{padding:14px 16px}
+.ph-list .item .k{width:auto}
+.cell{display:flex;align-items:center;gap:12px;width:100%;border:0;background:transparent;border-bottom:1px solid var(--line);padding:14px 16px;text-align:left;font-size:15px}
+.cell .v{color:var(--ink3);font-size:13px}
+</style>
+</head>
+<body>
+<div class="gal-bar" id="bar"></div>
+<div class="gal" id="gal"></div>
+
+<script>
+(function(){
+const I={
+  chat:'<path d="M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  inbox:'<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6H3v-6z"/>',
+  tool:'<path d="M14.7 6.3a4 4 0 0 0-5.3 5.3L4 17v3h3l5.4-5.4a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.6-.6-2.4z"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/>',
+  pin:'<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/>',
+  pinf:'<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" fill="currentColor"/><path d="M12 14v6"/>',
+  search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  down:'<path d="M6 9l6 6 6-6"/>',
+  right:'<path d="M9 6l6 6-6 6"/>',
+  back:'<path d="M15 18l-6-6 6-6"/>',
+  more:'<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>',
+  send:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  clip:'<path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3.3 3.3 0 0 1 4.7 4.7L10.2 17.7a1.7 1.7 0 0 1-2.4-2.4L15.5 7.6"/>',
+  x:'<path d="M6 6l12 12M18 6L6 18"/>',
+  sliders:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
+};
+const ic=(n,c='ico')=>`<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
+const AV={Y:'#1D5C8A',J:'#8A5A2B',C:'#5B6B3A',A:'#3F6E8C',O:'#6B5B8A',W:'#2C6E49'};
+const av=(l,grp)=>`<span class="av${grp?' grp':''}" style="background:${AV[l]||'#6B7278'}" aria-hidden="true">${l}</span>`;
+
+const ST={queue:['排队','#6B7278','#B9C0BC'],plan:['待批准','#6B7278','#B9C0BC'],doing:['进行中','#1D5C8A','#1D5C8A'],check:['检查中','#1D5C8A','#7FA6C6'],back:['需修改','#A0521A','#A0521A'],done:['完成','#2C6E49','#2C6E49']};
+const TASKS=[['工作组改名','done'],['工作组页说明','done'],['返回原会话','done'],['账号显示邮箱','done'],['「可恢复」改名','done'],['待办误报修复','done'],['完成横条标轮次','done'],['成员提问归主导','check'],['待办隐藏主导验收','back'],['检查环境补 PATH','doing'],['代理审查','queue'],['禁止静默直连','queue']];
+
+/* ---------- shared pieces ---------- */
+function rail(on){
+  const b=(k,n,l,badge)=>`<button class="rb${on===k?' on':''}" aria-label="${l}" title="${l}">${ic(n)}${badge?`<span class="badge">${badge}</span>`:''}</button>`;
+  return `<nav class="rail" aria-label="主导航"><div class="logo" aria-hidden="true">CA</div>${b('chat','chat','对话')}${b('todo','inbox','待办',3)}${b('tool','tool','工具')}${b('set','gear','设置')}<span class="grow"></span><span class="me" aria-label="我">W</span></nav>`;
+}
+function sessionRows(sel){
+  const r=(id,l,t,m,opt={})=>`<div class="row${sel===id?' on':''}" role="button" tabindex="0">${av(l,opt.grp)}<span class="t">${t}</span>${opt.dot?`<span class="dot" style="background:${opt.dot}" title="${opt.dotT}"></span>`:''}${opt.pinned?`<span class="pinned-mark" title="已置顶">${ic('pinf','sm')}</span>`:`<span class="m">${m}</span>`}<button class="pin" aria-label="${opt.pinned?'取消置顶':'置顶'}" title="${opt.pinned?'取消置顶':'置顶'}">${ic(opt.pinned?'pinf':'pin','sm')}</button></div>`;
+  return `<div class="gh">${ic('pinf','sm')}置顶</div>
+   ${r('hy','J','Hy-Decision 开发','',{pinned:true})}
+   ${r('eval','J','评测分数排查','',{pinned:true,dot:'#1D5C8A',dotT:'进行中'})}
+   <div class="gh">CrossAgents</div>
+   ${r('work','Y','工作组改名与代理审查','12:48',{grp:true,dot:'#8A4B00',dotT:'待你批准'})}
+   ${r('yara','Y','Yara','12:40',{dot:'#8A4B00',dotT:'待你确认'})}
+   ${r('codex','C','Codex 调试','昨天')}
+   ${r('ag','A','Antigravity 会话复盘','周三')}
+   <div class="gh">evolueval</div>
+   ${r('ev2','O','分数对齐','周二')}
+   ${r('ev3','W','日志清洗','11-24')}`;
+}
+function listCol(sel){
+  return `<aside class="list" aria-label="对话列表"><div class="list-h"><h2>对话</h2><button class="ib" aria-label="新对话" title="新对话">${ic('plus')}</button></div>
+  <label class="search">${ic('search','sm')}<input placeholder="搜索" aria-label="搜索对话"></label>
+  <div class="groups">${sessionRows(sel)}</div></aside>`;
+}
+function ctx(pct,used){
+  const r=7,c=2*Math.PI*r,col=pct>=80?'#A0521A':'#1D5C8A';
+  return `<span class="ctx" title="上下文 ${used} tokens，用满后会自动压缩较早的内容"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${r}" fill="none" stroke="#D9DEDB" stroke-width="2.4"/><circle cx="9" cy="9" r="${r}" fill="none" stroke="${col}" stroke-width="2.4" stroke-dasharray="${(c*pct/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 9 9)" stroke-linecap="round"/></svg>上下文 ${pct}%</span>`;
+}
+function composer(ph){
+  return `<div class="comp"><textarea rows="2" placeholder="${ph}" aria-label="消息"></textarea><div class="comp-bar"><button class="ib" aria-label="添加附件" title="添加附件">${ic('clip','sm')}</button><button class="chip" title="切换模型">Opus 5.5 ${ic('down','sm')}</button><span class="grow"></span><button class="send" aria-label="发送">${ic('send','sm')}</button></div></div>`;
+}
+
+/* ---------- desktop screens ---------- */
+function dChat(){
+  return `<div class="desk">${rail('chat')}${listCol('eval')}<main class="main">
+  <header class="hdr"><h1>评测分数排查</h1><span class="who">Jasper，Opus 5.5</span><span class="grow"></span>${ctx(38,'76k / 200k')}<button class="ib" aria-label="取消置顶" title="取消置顶">${ic('pinf','sm')}</button><button class="ib" aria-label="更多">${ic('more')}</button></header>
+  <div class="conv"><div class="col">
+    <div class="mine">看一下 evolueval 里这三个任务分数为什么低。</div>
+    <div class="ans"><div class="by"><b>Jasper</b></div>
+      <button class="proc" aria-expanded="false">${ic('right','sm')}过程</button>
+      <p>页面跳到了 OA 登录页，需要你先登录。</p></div>
+    <div class="qa">需要在内置浏览器里登录 OA<br><span class="a">你的回答：已登录</span></div>
+    <div class="ans"><div class="by"><b>Jasper</b></div>
+      <button class="proc" aria-expanded="true">${ic('down','sm')}过程</button>
+      <div class="proc-list">打开 evolueval 任务详情<br>读取 3 个任务的评分记录<br>比对参考答案</div>
+      <p>三个任务分数低，原因各不相同：</p>
+      <ul><li>task-17：参考答案过期，模型答对了但被判错。</li><li>task-23：超时，生成被截断。</li><li>task-31：确实答错，提示词缺少单位约束。</li></ul>
+      <p>前两个需要修数据集，第三个可以改提示词。要我先改哪个？</p></div>
+  </div></div>
+  ${composer('回复 Jasper')}
+  </main></div>`;
+}
+function dWork(phase){
+  const k=i=>phase==='plan'?'plan':phase==='run'?TASKS[i][1]:'done';
+  const done=phase==='plan'?0:phase==='run'?7:12;
+  const st={plan:['待批准','#8A4B00'],run:['进行中','#1D5C8A'],land:['待合并','#8A4B00'],done:['已合并','#2C6E49']}[phase];
+  const ask={plan:`<div class="ask" role="status"><div class="q"><b>计划待批准</b><span>12 个任务</span></div><button class="b">修改</button><button class="b p">批准</button></div>`,
+             land:`<div class="ask" role="status"><div class="q"><b>可以合并到 main</b><span>测试已通过</span></div><button class="b">查看改动</button><button class="b p">合并</button></div>`}[phase]||'';
+  const lead={plan:'计划已拆好，共 12 个任务。',run:'完成 7 个。「待办隐藏主导验收」退回修改了一处；「代理审查」和「检查环境补 PATH」改同一批文件，排在它后面。',land:'12 个任务都已完成，测试已复跑，没有新增失败。',done:'已合并到 main。'}[phase];
+  return `<div class="desk" style="position:relative">${rail('chat')}${listCol('work')}<main class="main">
+  <header class="hdr"><h1 title="点击改名">工作组改名与代理审查</h1><span class="st" style="color:${st[1]}">${st[0]}</span><span class="grow"></span><button class="tb">${ic('sliders','sm')} 设置</button><button class="ib" aria-label="更多">${ic('more')}</button></header>
+  <div class="split"><div class="chat">
+    <div class="conv"><div class="col">
+      <button class="link" style="align-self:flex-start;color:var(--ink3)">第 1 轮：Antigravity 会话复盘</button>
+      <div class="mark">第 2 轮</div>
+      <div class="mine">1、工作组不能改名<br>2、Work 页看不懂<br>3、Claude 和 Antigravity 看不到账号<br>…</div>
+      <div class="ans"><div class="by"><b>Yara</b></div><button class="proc">${ic('right','sm')}过程</button><p>拆成 12 个任务，进度在右侧。</p></div>
+      <div class="peer">成员提问：能否给 orchestrator 加依赖？<br><span style="color:var(--ink)">Yara：不行，改为由 hub 注入。</span></div>
+      <div class="ans"><div class="by"><b>Yara</b></div><p>${lead}</p></div>
+    </div></div>
+    ${ask}
+    ${composer(phase==='done'?'继续提需求，开始第 3 轮':'回复 Yara')}
+  </div>
+  <aside class="prog" aria-label="进度">
+    <div class="prog-top"><button class="sel">第 2 轮 ${ic('down','sm')}</button>
+      <div class="big">${done}<small> / 12</small></div>
+      <div class="ticks">${TASKS.map((t,i)=>`<button class="tick" style="background:${ST[k(i)][2]}" title="${t[0]}：${ST[k(i)][0]}" aria-label="${t[0]}，${ST[k(i)][0]}"></button>`).join('')}</div></div>
+    <div class="tasks">${TASKS.map((t,i)=>`<button class="task"><span class="n">${t[0]}</span><span class="s" style="color:${ST[k(i)][1]}">${ST[k(i)][0]}</span></button>`).join('')}</div>
+    <dl class="facts"><dt>主导</dt><dd>Opus 5.5</dd><dt>成员</dt><dd>Haiku</dd><dt>并发</dt><dd>3</dd><dt>花费</dt><dd><span class="tip" title="按官方价格估算；经第三方中转时以服务商账单为准">$${{plan:'0.41',run:'3.84',land:'6.12',done:'6.12'}[phase]}</span></dd><button class="link">花费明细</button></dl>
+  </aside></div></main>
+  ${phase==='settings'?'':''}
+  </div>`;
+}
+function dWorkSettings(){
+  const base=dWork('run');
+  const drawer=`<div class="drawer" role="dialog" aria-label="本轮设置"><div class="dh"><h2>本轮设置</h2><button class="ib" aria-label="关闭">${ic('x','sm')}</button></div>
+   <section><h3>审批</h3>
+     <div class="sr"><span class="l tip" title="手动：计划需要你批准后才开始">计划</span><div class="seg"><button class="on">手动</button><button>自动</button></div></div>
+     <div class="sr"><span class="l tip" title="手动：完成后由你合并到 main">合并</span><div class="seg"><button class="on">手动</button><button>自动</button></div></div></section>
+   <section><h3>成员</h3>
+     <div class="sr"><label class="l" for="m1">模型</label><select id="m1"><option>Haiku</option><option>Sonnet</option><option>Opus</option></select></div>
+     <div class="sr"><label class="l tip" for="m2" title="同时进行的任务数">并发</label><select id="m2"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div></section>
+   <section><h3>主导</h3>
+     <div class="sr"><label class="l" for="m3">模型</label><select id="m3"><option>Opus 5.5</option><option>Sonnet 5.5</option></select></div>
+     <div class="sr"><label class="l tip" for="m4" title="规划和验收用主导模型，派活期间换成成员模型">分阶段切换</label><span class="sw"><input type="checkbox" id="m4"><span></span></span></div>
+     <div class="sr"><label class="l tip" for="m5" title="任务停滞时提醒主导，最多 3 次">停滞提醒</label><span class="sw"><input type="checkbox" id="m5" checked><span></span></span></div></section>
+   <section><h3>花费</h3>
+     <div class="sr" style="border:0"><label class="l" for="m6">预算</label><select id="m6"><option>不限</option><option>$5</option><option>$10</option><option>$20</option></select></div></section>
+   <footer><button class="b">取消</button><button class="b p">保存</button></footer></div>`;
+  return base.replace(/<\/div>\s*$/,drawer+'</div>');
+}
+function dHome(){
+  return `<div class="desk">${rail('chat')}${listCol('')}<main class="main"><div class="home">
+   <h1>新对话</h1>
+   ${composer('要做什么？')}
+   <div class="opts"><button class="chip">CrossAgents ${ic('down','sm')}</button><div class="seg" role="group" aria-label="方式"><button class="on">单人</button><button title="主导拆任务，多个成员并行">工作组</button></div><button class="chip">Claude ${ic('down','sm')}</button></div>
+   <div class="recent"><h2>最近</h2>${['评测分数排查','工作组改名与代理审查','Codex 调试'].map((t,i)=>`<div class="row">${av(['J','Y','C'][i],i===1)}<span class="t">${t}</span><span class="m">${['刚刚','12:48','昨天'][i]}</span></div>`).join('')}</div>
+  </div></main></div>`;
+}
+function dTodo(){
+  const it=(k,c,t,s,acts)=>`<div class="item"><span class="k" style="color:${c}">${k}</span><div class="w"><b>${t}</b><span>${s}</span></div><div class="acts">${acts}</div></div>`;
+  return `<div class="desk">${rail('todo')}<main class="main"><div class="page"><div class="page-in"><h1>待办</h1>
+   ${it('待批准','#8A4B00','工作组改名与代理审查','Yara，12 个任务，2 分钟前','<button class="b">查看</button><button class="b p">批准</button>')}
+   ${it('待回答','#8A4B00','选择要先修的问题','Jasper，评测分数排查，刚刚','<button class="b">修数据集</button><button class="b">改提示词</button><button class="b">打开对话</button>')}
+   ${it('待合并','#8A4B00','账号显示与代理修复','Yara，测试已通过，昨天','<button class="b">查看改动</button><button class="b p">合并</button>')}
+  </div></div></main></div>`;
+}
+function dSettings(){
+  const row=(l,c,n,acct,way,flag,exit,quota)=>`<tr class="svc"><td><div class="svc-n"><span class="logo-s" style="background:${c}">${l}</span>${n}</div></td><td>${acct}</td><td>${way}${flag?`<span class="flag" title="${flag}">中转</span>`:''}</td><td>${exit}</td><td>${quota==null?'<span style="color:var(--ink3)">—</span>':`<span class="meter"><i style="width:${quota}%"></i></span>${quota}%`}</td></tr>`;
+  return `<div class="desk">${rail('set')}<nav class="snav" aria-label="设置分类">${['个性化','AI 服务','网络','连接','设备','关于'].map(s=>`<button class="${s==='AI 服务'?'on':''}">${s}</button>`).join('')}</nav>
+   <main class="main"><div class="page"><div class="page-in" style="max-width:920px"><h1>AI 服务</h1>
+   <table><thead><tr><th>服务</th><th>账号</th><th>登录方式</th><th>出口</th><th>剩余额度</th></tr></thead><tbody>
+   ${row('C','#B8643F','Claude','w***@gmail.com','API','模型请求经本机 127.0.0.1:15721 中转，上游出口不受代理控制','英国',null)}
+   ${row('O','#22262A','Codex','w***@qq.com','ChatGPT Plus','','美国',62)}
+   ${row('A','#3F6E8C','Antigravity','w***@gmail.com','Google','','美国',80)}
+   ${row('Cu','#4A4F55','Cursor','w***@tencent.com','企业','','直连',45)}
+   ${row('B','#2C6E49','CodeBuddy','wendadawen','腾讯','','直连',null)}
+   ${row('Q','#6B5B8A','Qoder','wendadawen','阿里云','','直连',90)}
+   </tbody></table></div></div></main></div>`;
+}
+function dTools(){
+  return `<div class="desk">${rail('tool')}<main class="main"><div class="page"><div class="page-in"><h1>工具</h1>
+   <div class="tabs" role="tablist">${['用量','Git','偏好','经验','扩展'].map((t,i)=>`<button role="tab" class="${i?'':'on'}" aria-selected="${!i}">${t}</button>`).join('')}</div>
+   <div class="kpi"><div><span>今天</span><b>$12.40</b></div><div><span>本周</span><b>$58.90</b></div><div><span>本月</span><b>$203.15</b></div></div>
+   <div class="bars">${[['Claude',100,'$6.12'],['Codex',52,'$3.20'],['Antigravity',28,'$1.74'],['Cursor',14,'$0.86'],['Qoder',8,'$0.48']].map(r=>`<div class="r"><span>${r[0]}</span><i style="width:${r[1]}%"></i><em>${r[2]}</em></div>`).join('')}</div>
+  </div></div></main></div>`;
+}
+
+/* ---------- phone screens ---------- */
+const tabbar=on=>`<nav class="tabbar" aria-label="主导航">${[['chat','chat','对话'],['todo','inbox','待办'],['tool','tool','工具'],['set','gear','设置']].map(([k,n,l])=>`<button class="${on===k?'on':''}">${ic(n)}${l}${k==='todo'?'<span class="badge">3</span>':''}</button>`).join('')}</nav>`;
+function pList(){
+  return `<div class="phone"><header class="ph-h"><h1>对话</h1><button class="ib" aria-label="搜索">${ic('search')}</button><button class="ib" aria-label="新对话">${ic('plus')}</button></header>
+   <div class="ph-body"><div class="groups">${sessionRows('').replace(/<button class="pin"[^]*?<\/button>/g,'')}</div></div>${tabbar('chat')}</div>`;
+}
+function pChat(){
+  return `<div class="phone"><header class="ph-h"><button class="ib" aria-label="返回">${ic('back')}</button><h1>评测分数排查<span class="sub">Jasper</span></h1>${ctx(38,'76k / 200k').replace('上下文 ','')}<button class="ib" aria-label="更多">${ic('more')}</button></header>
+   <div class="ph-body" style="background:var(--ground)"><div class="col">
+    <div class="mine">看一下 evolueval 里这三个任务分数为什么低。</div>
+    <div class="qa">需要在内置浏览器里登录 OA<br><span class="a">你的回答：已登录</span></div>
+    <div class="ans"><div class="by"><b>Jasper</b></div><button class="proc">${ic('right','sm')}过程</button>
+      <p>三个任务分数低，原因各不相同：</p><ul><li>task-17：参考答案过期。</li><li>task-23：超时被截断。</li><li>task-31：提示词缺少单位约束。</li></ul><p>要我先改哪个？</p></div>
+   </div></div>
+   <div class="ph-comp"><textarea rows="1" placeholder="回复 Jasper" aria-label="消息"></textarea><button class="send" aria-label="发送">${ic('send','sm')}</button></div></div>`;
+}
+function pWork(){
+  const k=i=>TASKS[i][1];
+  return `<div class="phone"><header class="ph-h"><button class="ib" aria-label="返回">${ic('back')}</button><h1>工作组改名与代理审查<span class="sub">进行中</span></h1><button class="ib" aria-label="更多">${ic('more')}</button></header>
+   <button class="strip" aria-expanded="true"><span class="mini" aria-hidden="true">${TASKS.map((t,i)=>`<i style="background:${ST[k(i)][2]}"></i>`).join('')}</span><span class="x">7 / 12</span>${ic('down','sm')}</button>
+   <div class="ph-body" style="background:var(--ground)"><div class="col"><div class="ans"><div class="by"><b>Yara</b></div><p>完成 7 个，1 个退回修改。</p></div></div></div>
+   <div class="ph-comp"><textarea rows="1" placeholder="回复 Yara" aria-label="消息"></textarea><button class="send" aria-label="发送">${ic('send','sm')}</button></div>
+   <div class="sheet-bg"></div><div class="sheet" role="dialog" aria-label="进度"><div class="grab" aria-hidden="true"></div>
+    <div class="prog-top" style="padding-top:6px"><button class="sel">第 2 轮 ${ic('down','sm')}</button><div class="big">7<small> / 12</small></div><div class="ticks">${TASKS.map((t,i)=>`<span class="tick" style="background:${ST[k(i)][2]}"></span>`).join('')}</div></div>
+    <div class="tasks">${TASKS.map((t,i)=>`<button class="task"><span class="n">${t[0]}</span><span class="s" style="color:${ST[k(i)][1]}">${ST[k(i)][0]}</span></button>`).join('')}</div>
+   </div></div>`;
+}
+function pTodo(){
+  const it=(k,t,s,acts)=>`<div class="item" style="flex-wrap:wrap"><div class="w" style="flex:1 1 100%"><span style="color:var(--you);font-size:12.5px;font-weight:500">${k}</span><b>${t}</b><span>${s}</span></div><div class="acts" style="margin-top:4px">${acts}</div></div>`;
+  return `<div class="phone"><header class="ph-h"><h1>待办</h1></header><div class="ph-body ph-list">
+   ${it('待批准','工作组改名与代理审查','Yara，12 个任务','<button class="b">查看</button><button class="b p">批准</button>')}
+   ${it('待回答','选择要先修的问题','Jasper，刚刚','<button class="b">修数据集</button><button class="b">改提示词</button>')}
+   ${it('待合并','账号显示与代理修复','Yara，测试已通过','<button class="b">查看改动</button><button class="b p">合并</button>')}
+  </div>${tabbar('todo')}</div>`;
+}
+function pSettings(){
+  const c=(l,v)=>`<button class="cell"><span style="flex:1">${l}</span><span class="v">${v||''}</span>${ic('right','sm')}</button>`;
+  return `<div class="phone"><header class="ph-h"><h1>设置</h1></header><div class="ph-body">
+   ${c('个性化')}${c('AI 服务','6 个')}${c('网络','代理已开')}${c('连接','本机')}${c('设备','2 台')}${c('关于','0.3.61')}
+  </div>${tabbar('set')}</div>`;
+}
+
+const SCREENS=[
+ ['d-chat','桌面 · 对话',dChat],['d-work','桌面 · 工作组（进行中）',()=>dWork('run')],['d-work-plan','桌面 · 工作组（待批准）',()=>dWork('plan')],['d-work-set','桌面 · 工作组设置',dWorkSettings],
+ ['d-home','桌面 · 新对话',dHome],['d-todo','桌面 · 待办',dTodo],['d-set','桌面 · 设置 / AI 服务',dSettings],['d-tool','桌面 · 工具 / 用量',dTools],
+ ['p-list','手机 · 对话列表',pList],['p-chat','手机 · 对话',pChat],['p-work','手机 · 工作组',pWork],['p-todo','手机 · 待办',pTodo],['p-set','手机 · 设置',pSettings]
+];
+const want=new URLSearchParams(location.hash.slice(1)).get('s');
+const gal=document.getElementById('gal'),bar=document.getElementById('bar');
+if(want){document.body.classList.add('bare');}
+bar.innerHTML='<strong>CrossAgents 原型 v3</strong>'+SCREENS.map(s=>`<button data-s="${s[0]}">${s[1]}</button>`).join('');
+bar.querySelectorAll('button').forEach(b=>b.onclick=()=>document.getElementById('f-'+b.dataset.s).scrollIntoView({behavior:'smooth'}));
+gal.innerHTML=SCREENS.filter(s=>!want||s[0]===want).map(s=>`<div id="f-${s[0]}"><p class="cap">${s[1]}</p>${s[2]()}</div>`).join('');
+})();
+</script>
+</body>
+</html>

@@ -1,66 +1,140 @@
-/* Design tokens (V6, docs/tasks/V6-GUI.md §4). Neutral graphite on paper, ink for primary
-   actions, colour only where it means something (status, diffs, the vendor behind an agent).
+/* Design tokens (v3, docs/design/v3/IMPLEMENTATION.md). Cool grey-green paper, one slate-blue
+   for actions, one amber for "this waits for you", colour nowhere else except status, diffs and
+   the vendor behind an agent.
 
-   Lightness does the layering: the page is the darkest light surface, cards / the composer /
-   docked panels are white and float on it, the sidebar sits in between. In dark mode the window
-   is darkest and the sidebar and conversation are panels raised on it with a faint white edge.
-   Borders come in two weights: `--border` separates, `--border-strong` is for inputs and focus.
-   A card has a border or a shadow, never both; only floating things (menus, popovers) cast one.
+   The v3 names (--ink, --ground, --side, --line, --act, --you …) are the vocabulary new code
+   uses. The V6 names below them (--text, --page, --sidebar, --border, --accent …) are kept as
+   aliases so every existing view picks up the v3 palette; new code should not add to them.
 
-   Themes are `<html data-theme>` (src/lib/theme.ts): light (素白), light-paper (纸),
-   light-mist (雾), dark. :root is light. 墨 is light (素白) or dark plus `data-accent="ink"`:
-   the accent becomes ink (near black, near white in dark) instead of indigo. */
+   Lightness does the layering: the ground (conversation, pages) is the lightest grey, cards /
+   composer / selected rows are white on it, the side column sits one step darker. A card has a
+   border or a shadow, never both; only floating things (menus, popovers, drawers) cast one.
+
+   Themes are `<html data-theme>` (src/lib/theme.ts): light, light-paper (纸), light-mist (雾),
+   dark. :root is light. 墨 is light or dark plus `data-accent="ink"`. */
 :root {
-  --page: #f5f5f7;
-  /* Where conversations and pages are drawn. */
-  --canvas: var(--page);
-  --sidebar: #f0f0f3;
-  --surface: #ffffff;
-  --surface-sunk: #ebebef;
-  --hover: rgba(24, 24, 27, 0.045);
-  --selected: rgba(24, 24, 27, 0.075);
-  --border: rgba(24, 24, 27, 0.09);
-  --border-strong: rgba(24, 24, 27, 0.17);
-  --text: #18181b;
-  --text-2: #52525a;
-  --muted: #84848c;
+  /* ---- v3 colour ---------------------------------------------------------------------- */
+  --ink: #22262a;          /* body text, primary icons */
+  --ink-2: #565d63;        /* secondary text, idle icons */
+  --ink-3: #6b7278;        /* meta: times, group heads, placeholders */
+  --faint: #9aa19d;        /* dotted underlines, disabled */
+  --ground: #f1f3f2;       /* conversation and page background */
+  --surface: #ffffff;      /* cards, composer, selected row, header */
+  --side: #e9ecea;         /* rail and conversation list */
+  --line: #d9dedb;         /* every 1px divider and input border */
+  --line-strong: #c3cac6;  /* focused inputs, pressed controls */
+  --hover: rgba(34, 38, 42, 0.055);      /* hover on any surface (a tint, works on --side and --surface) */
+  --hover-soft: rgba(34, 38, 42, 0.03);  /* quieter hover on --surface: list items, table rows */
+  --act: #1d5c8a;          /* primary button, links, focus, running mark */
+  --act-h: #164a70;
+  --act-soft: #e3edf5;
+  --on-act: #ffffff;
+  --you: #8a4b00;          /* waits for you: question, approval, merge */
+  --you-soft: #fcefd9;
+  --you-line: #efcf9c;
+  --on-you: #ffffff;
+  --ok: #2c6e49;           /* 完成 */
+  --back: #a0521a;         /* 退回, errors that need a redo */
+  --wait: #b9c0bc;         /* 排队 */
+  --scrim: rgba(34, 38, 42, 0.32);
+  --shadow-float: 0 12px 32px rgba(34, 38, 42, 0.12), 0 2px 6px rgba(34, 38, 42, 0.06);
+  /* Avatar fills (white letter on top). */
+  --av-1: #1d5c8a;
+  --av-2: #8a5a2b;
+  --av-3: #5b6b3a;
+  --av-4: #3f6e8c;
+  --av-5: #6b5b8a;
+  --av-6: #2c6e49;
 
-  /* Accent is macOS system blue: primary buttons, live marks, the selected row, focus. */
-  --accent: #007aff;
-  --accent-hover: #0066d6;
-  --accent-bg: rgba(0, 122, 255, 0.1);
-  --accent-text: #0062cc;
-  --on-accent: #ffffff;
-  --link: #0066cc;
-  --focus: #007aff;
+  /* ---- v3 type ------------------------------------------------------------------------ */
+  --fs-2xs: 10px;    /* badge digits */
+  --fs-xs: 11px;     /* tab bar labels */
+  --fs-sm: 12px;     /* group heads, times */
+  --fs-meta: 12.5px; /* chips, 过程, status words */
+  --fs-ui: 13px;     /* buttons, inputs, secondary lines */
+  --fs-row: 13.5px;  /* list rows, task names */
+  --fs-body: 14px;   /* prose */
+  --fs-title: 15px;  /* header titles, list title */
+  --fs-ph-title: 17px; /* phone header title */
+  --fs-h1: 20px;     /* page titles */
+  --fs-display: 24px; /* home "新对话" */
+  --fs-big: 30px;    /* the one big number (work progress) */
+  --lh-ui: 1.5;
+  --lh-prose: 1.75;
+  --fw-medium: 500;
+  --fw-strong: 600;
+
+  /* ---- v3 space & size ---------------------------------------------------------------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --rail-w: 56px;
+  --list-w: 264px;
+  --hdr-h: 56px;
+  --ph-hdr-h: 52px;
+  --ctl-h: 32px;     /* buttons, search, icon buttons */
+  --ctl-h-sm: 28px;  /* chips, segmented */
+  --col-w: 720px;    /* conversation column */
+  --page-w: 840px;   /* page column (todo, settings, tools) */
+
+  /* ---- v3 radius ---------------------------------------------------------------------- */
+  --radius-xs: 4px;  /* flags, tiny tags */
+  --radius-sm: 6px;  /* rows, buttons, inputs, chips */
+  --radius: 8px;     /* rail buttons, logo */
+  --radius-lg: 10px; /* banners (ask) */
+  --radius-xl: 12px; /* composer, message bubble */
+  --radius-sheet: 14px; /* phone bottom sheet */
+  --radius-pill: 999px;
+
+  /* ---- V6 aliases (existing views) ---------------------------------------------------- */
+  --page: var(--ground);
+  --canvas: var(--ground);
+  --sidebar: var(--side);
+  --surface-sunk: #e9ecea;
+  --selected: rgba(34, 38, 42, 0.07);
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --muted: var(--ink-3);
+  --accent: var(--act);
+  --accent-hover: var(--act-h);
+  --accent-bg: var(--act-soft);
+  --accent-text: var(--act);
+  --on-accent: var(--on-act);
+  --link: var(--act);
+  --focus: var(--act);
 
   /* Status: `--x` for marks and bars, `--x-bg` for tinted fills, `--x-text` for small text on
      those fills (contrast at least 4.5:1). */
-  --ok: #2c7a4b;
-  --ok-bg: #e6f2ea;
-  --ok-text: #1f6640;
-  --warn: #a5650f;
-  --warn-bg: #f8eedb;
-  --warn-text: #84500a;
-  --danger: #c2412d;
-  --danger-bg: #f9e7e3;
-  --danger-text: #a3321f;
-  --add: #2c7a4b;
-  --del: #c2412d;
+  --ok-bg: #e4f0e8;
+  --ok-text: #245c3d;
+  --warn: var(--you);
+  --warn-bg: var(--you-soft);
+  --warn-text: var(--you);
+  --danger: #b23b2a;
+  --danger-bg: #f8e6e2;
+  --danger-text: #9a3121;
+  --add: #2c6e49;
+  --del: #b23b2a;
   /* Messages from the orchestrator or another agent (not a person). */
-  --peer: #efefec;
+  --peer: #eceeed;
 
   /* The vendor behind an agent. */
-  --claude: #c96442;
+  --claude: #b8643f;
   --codex: #0f8f6f;
   --codebuddy: #4f63e0;
 
   /* Panels raised on the window (dark mode). */
   --panel-gap: 0px;
   --panel-edge: transparent;
-  --shadow-float: 0 10px 28px rgba(16, 16, 20, 0.12), 0 2px 6px rgba(16, 16, 20, 0.07);
 
-  /* Inter for Latin, the system's Chinese face through "CA CJK" (fonts.css, scaled to match). */
+  /* Inter for Latin, the system's Chinese face through "CA CJK" (fonts.css, scaled to match).
+     v3 drew with Instrument Sans; the app may only load local fonts, so Inter stands in. */
   --font-sans: "Inter Variable", "Inter", "CA CJK", "PingFang SC", "MiSans", "Noto Sans SC", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-soft: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Inter", "CA CJK Soft", "PingFang SC", "MiSans", "Noto Sans SC", system-ui, sans-serif;
   --font-serif: "Source Serif 4 Variable", "Source Serif 4", "CA CJK Serif", Georgia, "Times New Roman", serif;
@@ -68,124 +142,123 @@
   --font-voice: var(--font-sans);
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, "CA CJK", monospace;
   --mono-size: 12.5px;
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
 
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--fs-body);
+  line-height: var(--lh-ui);
   font-feature-settings: "cv11", "ss03";
-  color: var(--text);
+  color: var(--ink);
   color-scheme: light;
 }
 
 /* 纸: warm, like paper. */
 :root[data-theme="light-paper"] {
-  --page: #faf9f5;
-  --sidebar: #f4f2ec;
+  --ground: #faf9f5;
+  --side: #f1efe8;
   --surface: #ffffff;
   --surface-sunk: #efede6;
-  --hover: rgba(40, 34, 20, 0.045);
   --selected: rgba(40, 34, 20, 0.075);
-  --border: rgba(40, 34, 20, 0.1);
-  --border-strong: rgba(40, 34, 20, 0.19);
-  --text: #1f1e1b;
-  --text-2: #57534b;
-  --muted: #8a857a;
+  --line: #e0dcd2;
+  --line-strong: #cbc6b9;
+  --ink: #1f1e1b;
+  --ink-2: #57534b;
+  --ink-3: #7a756a;
   --peer: #f2f0e9;
 }
 
 /* 雾: cool grey. */
 :root[data-theme="light-mist"] {
-  --page: #f3f4f6;
-  --sidebar: #f9fafb;
+  --ground: #f3f4f6;
+  --side: #f9fafb;
   --surface: #ffffff;
   --surface-sunk: #eaecf0;
-  --hover: rgba(17, 24, 39, 0.045);
   --selected: rgba(17, 24, 39, 0.075);
-  --border: rgba(17, 24, 39, 0.09);
-  --border-strong: rgba(17, 24, 39, 0.17);
-  --text: #111827;
-  --text-2: #4b5363;
-  --muted: #858c99;
+  --line: #e1e4e9;
+  --line-strong: #c9ced6;
+  --ink: #111827;
+  --ink-2: #4b5363;
+  --ink-3: #6b7280;
   --peer: #edeff2;
 }
 
 :root[data-theme="dark"] {
-  --page: #111113;
-  --canvas: #18181a;
-  --sidebar: #161618;
-  --surface: #202023;
-  --surface-sunk: #26262a;
-  --hover: rgba(255, 255, 255, 0.048);
-  --selected: rgba(255, 255, 255, 0.085);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text: #f2f2f5;
-  --text-2: #a1a1aa;
-  --muted: #71717a;
+  --ink: #e4e8e6;
+  --ink-2: #b0b8b4;
+  --ink-3: #8b9490;
+  --faint: #646d69;
+  --ground: #16191b;
+  --surface: #1e2225;
+  --side: #121517;
+  --line: #2e3438;
+  --line-strong: #444c50;
+  --hover: rgba(255, 255, 255, 0.055);
+  --hover-soft: rgba(255, 255, 255, 0.03);
+  --act: #6aa5d6;
+  --act-h: #87b8e0;
+  --act-soft: #1c2d3b;
+  --on-act: #0f1a24;
+  --you: #e2a65a;
+  --you-soft: #33281a;
+  --you-line: #5e4727;
+  --on-you: #1f1608;
+  --ok: #6db58b;
+  --back: #dc8b52;
+  --wait: #4c5458;
+  --scrim: rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --av-1: #2f6d9b;
+  --av-2: #8f6237;
+  --av-3: #5e6e3e;
+  --av-4: #457594;
+  --av-5: #6f6092;
+  --av-6: #337852;
 
-  --accent: #0a84ff;
-  --accent-hover: #2d96ff;
-  --accent-bg: rgba(10, 132, 255, 0.16);
-  --accent-text: #58a6ff;
-  --on-accent: #ffffff;
-  --link: #58a6ff;
-  --focus: #0a84ff;
+  --surface-sunk: #24292c;
+  --selected: rgba(255, 255, 255, 0.07);
 
-  --ok: #5fb683;
   --ok-bg: #1b2a21;
   --ok-text: #86d3a4;
-  --warn: #d9a04e;
-  --warn-bg: #30271a;
-  --warn-text: #ebbb72;
   --danger: #e8735f;
   --danger-bg: #33201c;
   --danger-text: #f3a091;
-  --add: #5fb683;
+  --add: #6db58b;
   --del: #e8735f;
-  --peer: #1d1d20;
+  --peer: #1d2124;
 
   --claude: #d97757;
   --codex: #2bc394;
   --codebuddy: #8a9bff;
 
-  --panel-gap: 6px;
-  --panel-edge: rgba(255, 255, 255, 0.06);
-  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --panel-gap: 0px;
+  --panel-edge: transparent;
   color-scheme: dark;
 }
 
 /* 墨 (shadcn Zinc): monochrome neutral surfaces and ink primary actions; colour stays only
    for status, diffs and vendors. */
 :root[data-accent="ink"]:not([data-theme="dark"]) {
-  --page: #fafafa;
-  --sidebar: #f4f4f5;
+  --ground: #fafafa;
+  --side: #f4f4f5;
   --surface: #ffffff;
   --surface-sunk: #f4f4f5;
-  --accent: #18181b;
-  --accent-hover: #27272a;
-  --accent-bg: rgba(24, 24, 27, 0.075);
-  --accent-text: #18181b;
-  --on-accent: #fafafa;
-  --focus: #52525b;
-  --link: #18181b;
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
+  --act: #18181b;
+  --act-h: #27272a;
+  --act-soft: rgba(24, 24, 27, 0.075);
+  --on-act: #fafafa;
 }
 :root[data-theme="dark"][data-accent="ink"] {
-  --page: #09090b;
-  --canvas: #0f0f11;
-  --sidebar: #0e0e10;
+  --ground: #0f0f11;
+  --side: #0b0b0d;
   --surface: #18181b;
   --surface-sunk: #222226;
-  --accent: #fafafa;
-  --accent-hover: #e4e4e7;
-  --accent-bg: rgba(255, 255, 255, 0.09);
-  --accent-text: #f4f4f5;
-  --on-accent: #09090b;
-  --focus: #a1a1aa;
-  --link: #e4e4e7;
+  --line: #2a2a2f;
+  --line-strong: #3f3f46;
+  --act: #fafafa;
+  --act-h: #e4e4e7;
+  --act-soft: rgba(255, 255, 255, 0.09);
+  --on-act: #09090b;
 }
 
 * { box-sizing: border-box; }
@@ -211,7 +284,7 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
 
 /* ---- Controls ---------------------------------------------------------------------- */
 button {
-  font: inherit; padding: 5px 12px; border-radius: var(--radius); cursor: pointer;
+  font: inherit; padding: 5px 12px; border-radius: var(--radius-sm); cursor: pointer;
   border: 1px solid var(--border-strong); background: transparent; color: var(--text);
   transition: background 0.12s, border-color 0.12s;
 }
@@ -226,7 +299,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   outline: 2px solid var(--focus); outline-offset: 1px;
 }
 input, select, textarea {
-  font: inherit; padding: 6px 9px; border-radius: var(--radius); border: 1px solid var(--border-strong);
+  font: inherit; padding: 6px 9px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
   background: var(--surface); color: var(--text); width: 100%;
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--focus); }
@@ -765,14 +838,15 @@ a.button.primary:hover { background: var(--accent-hover); }
 .avatar-choice-actions { display: flex; gap: 6px; }
 .avatar-choice-actions button { height: 26px; padding: 0 8px; font-size: 12px; }
 .avatar.emoji { font-weight: 400; background: color-mix(in srgb, var(--hue) 22%, var(--surface)); }
-.av-indigo { --hue: #5b5bd6; }
-.av-violet { --hue: #9452d6; }
-.av-rose { --hue: #dc4a5c; }
-.av-amber { --hue: #d07a1c; }
-.av-emerald { --hue: #2a9a68; }
-.av-teal { --hue: #13998c; }
-.av-sky { --hue: #1d84d1; }
-.av-slate { --hue: #6b7280; }
+/* v3 avatar fills: muted, earthy, white letters stay readable on each (≥ 4.5:1). */
+.av-indigo { --hue: #1d5c8a; }
+.av-violet { --hue: #6b5b8a; }
+.av-rose { --hue: #95474f; }
+.av-amber { --hue: #8a5a2b; }
+.av-emerald { --hue: #2c6e49; }
+.av-teal { --hue: #2f6b66; }
+.av-sky { --hue: #3f6e8c; }
+.av-slate { --hue: #5f666b; }
 
 /* The vendor behind an agent or account: Claude's clay asterisk, Codex's ink prompt. */
 .vendor { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; white-space: nowrap; color: var(--text-2); }
@@ -3327,3 +3401,84 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 
 
 
+
+/* ---- v3 shared pieces (docs/design/v3/IMPLEMENTATION.md) ---------------------------------
+   Small, page-independent building blocks every v3 screen uses. Each is a single class with
+   at most one modifier; size and colour come only from the tokens at the top of this file. */
+
+/* Icon-only button: 32px square, no border, tints on hover. `.sm` is the 26px in-row size. */
+.v3-ib {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: var(--ctl-h); height: var(--ctl-h); padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--ink-2); line-height: 1; cursor: pointer;
+}
+.v3-ib.sm { width: 26px; height: 26px; color: var(--ink-3); }
+.v3-ib:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.v3-ib.on { color: var(--ink); }
+
+/* Text button: 32px, 1px line; `.primary` is the one filled action of a place. */
+.v3-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: var(--ctl-h); padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--ink); font-size: var(--fs-ui); white-space: nowrap; cursor: pointer;
+}
+.v3-btn:hover:not(:disabled) { background: var(--hover-soft); }
+.v3-btn.primary { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: var(--fw-medium); }
+.v3-btn.primary:hover:not(:disabled) { background: var(--act-h); border-color: var(--act-h); }
+
+/* Chip: 28px picker / toggle that sits among others (model pick, project pick). */
+.v3-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h-sm); padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--ink-2); font-size: var(--fs-meta); white-space: nowrap; cursor: pointer;
+}
+.v3-chip:hover:not(:disabled) { background: var(--hover-soft); color: var(--ink); }
+
+/* Segmented choice (计划：手动 / 自动). The chosen button carries `.on`. */
+.v3-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface); }
+.v3-seg > button {
+  height: var(--ctl-h-sm); padding: 0 12px; border: 0; border-radius: 0; background: transparent;
+  color: var(--ink-2); font-size: var(--fs-meta);
+}
+.v3-seg > button + button { border-left: 1px solid var(--line); }
+.v3-seg > button.on, .v3-seg > button.on:hover:not(:disabled) { background: var(--ink); color: var(--surface); }
+
+/* A 7px state mark. Colour says which state; the element's title says it in words. */
+.v3-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--wait); }
+.v3-dot.you { background: var(--you); }
+.v3-dot.act { background: var(--act); }
+.v3-dot.ok { background: var(--ok); }
+.v3-dot.back { background: var(--back); }
+
+/* A count on an icon (待办 3). Position it from the parent: it is absolute. */
+.v3-badge {
+  position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--you); color: var(--on-you); font-size: var(--fs-2xs); font-weight: var(--fw-strong);
+  line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+
+/* Status word (排队 / 在做 / 检查 / 退回 / 完成, plus 待批准 etc. that wait for you). */
+.v3-st { font-size: var(--fs-meta); font-weight: var(--fw-medium); white-space: nowrap; color: var(--ink-3); }
+.v3-st.act { color: var(--act); }
+.v3-st.you { color: var(--you); }
+.v3-st.ok { color: var(--ok); }
+.v3-st.back { color: var(--back); }
+
+/* Group head in a list: small, quiet, optional 15px icon before the words. */
+.v3-gh { display: flex; align-items: center; gap: 6px; padding: 12px 8px 4px; font-size: var(--fs-sm); color: var(--ink-3); font-weight: 400; }
+
+/* An explanation lives in the title; this dotted underline says one is there. */
+.v3-tip { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }
+
+/* Inline link-like action. */
+.v3-link { padding: 0; border: 0; background: transparent; color: var(--act); font-size: var(--fs-ui); cursor: pointer; }
+.v3-link:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+
+/* "Waits for you" bar above a composer: question, approval, merge. */
+.v3-ask {
+  display: flex; align-items: center; gap: var(--sp-3); padding: 10px 12px 10px 14px;
+  border: 1px solid var(--you-line); border-radius: var(--radius-lg); background: var(--you-soft);
+}
+.v3-ask > .q { flex: 1; min-width: 0; }
+.v3-ask > .q b { display: block; color: var(--you); font-size: var(--fs-body); font-weight: var(--fw-strong); }
+.v3-ask > .q span { font-size: var(--fs-ui); color: var(--ink-2); }

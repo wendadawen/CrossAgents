@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { RunStatus } from "@bindings/RunStatus";
+import { isPerson } from "./conversation.ts";
 
 /**
  * What the lead's conversation is doing, as the round's bottom (the 完成 line in Work) needs to
@@ -16,14 +17,14 @@ export function roundEndTitle(n: number, closing: boolean): string {
   return closing ? `第 ${n} 轮收尾中` : `第 ${n} 轮已完成`;
 }
 
-/** The last message the person (not an agent, a notice or a withdrawn one) sent to the conversation. */
+/** The last message the person (their words or an answer; not an agent, a notice or a withdrawn one) sent to the conversation. */
 export function lastPersonSentAt(
   turns: ReadonlyArray<{ sent_at: string; from: { kind: string } | null; withdrawn?: boolean }>,
 ): string | undefined {
   for (let i = turns.length - 1; i >= 0; i--) {
     const turn = turns[i];
     if (turn.withdrawn) continue;
-    if (!turn.from || turn.from.kind === "human") return turn.sent_at;
+    if (isPerson(turn.from)) return turn.sent_at;
   }
   return undefined;
 }

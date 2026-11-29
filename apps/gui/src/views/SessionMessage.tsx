@@ -6,12 +6,16 @@ import { ChatAvatar } from "../ChatAvatar";
 import { CopyButton, Prose, time } from "../components";
 import { DEFAULT_CHAT_PROFILE } from "../lib/chatProfile";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../lib/messageText";
+import { typedByPerson } from "../lib/conversation";
 import { noticeLines } from "../lib/notices";
 import type { TranscriptTurn } from "../session";
 import "./sessionmessage.css";
 
-/** A person's message, or one recorded before senders were. */
-export const fromPerson = (turn: TranscriptTurn) => !turn.from || turn.from.kind === "human";
+/**
+ * A person's own words, or a message recorded before senders were: a bubble. Their answer to a
+ * question is drawn as the question and the answer instead (lib/conversation.ts).
+ */
+export const fromPerson = (turn: TranscriptTurn) => typedByPerson(turn.from);
 
 export const MessageAppearance = createContext(DEFAULT_CHAT_PROFILE);
 

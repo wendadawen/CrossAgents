@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "./steer.ts";
 
 test("composer hints use Mac symbols", () => {
-  assert.match(composerHint({ platform: "mac", state: "idle", steer: true, interrupt: true }), /⇧Enter/);
-  assert.match(composerHint({ platform: "mac", state: "turn", steer: true, interrupt: true }), /⌘Enter 插话 · ⇧⌘Enter/);
+  assert.match(composerHint({ platform: "mac", state: "starting", steer: true, interrupt: true }), /⇧Enter/);
+  assert.match(composerHint({ platform: "mac", state: "turn", steer: true, interrupt: true }), /⌘Enter 插话，⇧⌘Enter/);
   assert.match(composerPlaceholder({ platform: "mac", name: "Ada", state: "turn", steer: true }), /⌘Enter 插话/);
 });
 
@@ -46,7 +46,8 @@ test("busy covers every non-idle hub state, not only a running turn", () => {
   for (const state of ["starting", "turn", "held"] as const) {
     assert.equal(composerHint({ platform: "other", state, steer: true, interrupt: true }).startsWith("Enter 排队"), true, state);
   }
-  assert.equal(composerHint({ platform: "other", state: "idle", steer: true, interrupt: true }).startsWith("Enter 发送"), true);
+  // Idle says nothing under the box: nothing waits, Enter simply sends.
+  assert.equal(composerHint({ platform: "other", state: "idle", steer: true, interrupt: true }), "");
 });
 
 test("canSteer reads the capability, and says no when it is unknown", () => {
@@ -57,7 +58,6 @@ test("canSteer reads the capability, and says no when it is unknown", () => {
 });
 
 test("the hint names each key, and explains the driver that cannot steer", () => {
-  assert.equal(composerHint({ platform: "other", state: "idle", steer: true, interrupt: true }), "Enter 发送 · Shift+Enter 换行 · agent 离线时会自动启动");
   const steering = composerHint({ platform: "other", state: "turn", steer: true, interrupt: true });
   assert.match(steering, /Enter 排队/);
   assert.match(steering, /Ctrl\+Enter 插话/);

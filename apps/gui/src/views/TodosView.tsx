@@ -1,31 +1,32 @@
+// 待办 (docs/design/v3/v3-d-todo.png, v3-p-todo.png): one line per thing that waits for the
+// person, status word on the left, what and who in the middle, the actions on the right. The
+// list is lib/todos.ts's todoItems, the same one the rail and the tabbar count, so the badge and
+// this page always agree. Nothing waiting: the page shows its title and nothing else.
+
 import { useState, type FormEvent } from "react";
-import { ArrowRight, CheckCircle2 } from "lucide-react";
-import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import { api, errorText } from "../api";
 import { useRunTree } from "../App";
-import { Avatar, ErrorBox, ago, displayName, useAgents } from "../components";
+import { ErrorBox, ago, displayName, useAgents } from "../components";
 import { remaining } from "../lib/policy";
 import { todoItems, type TodoItem } from "../lib/todos";
 import { useQuestions } from "../questions";
 import { navigate } from "../router";
+import "../usage.css";
 
-const ACTION_KIND: Record<TodoItem["kind"], string> = {
-  approval: "等你批准",
-  question: "等你回答",
-  notice: "通知",
-  acceptance: "待验收",
-  failure: "需处理",
-};
+/** The one status word a line starts with. */
+function stateWord(item: TodoItem, human?: HumanItem): { word: string; tone: "you" | "back" | "" } {
+  if (item.kind === "failure") return { word: "出错", tone: "back" };
+  if (item.kind === "notice") return { word: "通知", tone: "" };
+  if (item.kind === "acceptance") return { word: "待验收", tone: "you" };
+  if (item.kind === "approval") return { word: "待批准", tone: "you" };
+  if (human?.action === "work") return { word: "待确认", tone: "you" };
+  return { word: "待回答", tone: "you" };
+}
 
-function OpenQuestionCard({
-  item,
-  agent,
-}: {
-  item: HumanItem;
-  agent?: Agent;
-}) {
+function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who: string }) {
   const [reply, setReply] = useState("");
+  const [replying, setReplying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -35,6 +36,7 @@ function OpenQuestionCard({
     try {
       await fn();
       setReply("");
+      setReplying(false);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -42,119 +44,88 @@ function OpenQuestionCard({
     }
   }
 
-  const submitCustom = (e: FormEvent) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
     const val = reply.trim();
-    if (!val) return;
-    void run(() => api.answer(item.id, val));
+    if (!val || !human) return;
+    void run(() => api.answer(human.id, val));
   };
 
-  const kindLabel =
-    item.kind === "notice"
-      ? "通知"
-      : item.action === "approval"
-        ? "等你批准"
-        : item.action === "work"
-          ? "分支提案"
-          : "问你";
+  const open = () => {
+    if (item.href) location.hash = item.href.slice(1);
+    else if (human) navigate("s", human.from, "questions", human.id);
+  };
 
-  const toneClass = item.kind === "notice" ? "" : "warn";
-
-  function openTarget() {
-    if (item.action === "approval" && item.run_id) {
-      if (item.task_id) navigate("runs", item.run_id, "tasks", item.task_id);
-      else navigate("runs", item.run_id);
-      return;
-    }
-    navigate("s", item.from, "questions", item.id);
-  }
+  const state = stateWord(item, human);
+  const meta = [who, human?.timeout_at && human.default ? `${remaining(human.timeout_at)}按默认「${human.default}」` : undefined, ago(item.since)]
+    .filter(Boolean)
+    .join("，");
+  const tip = human?.detail ? human.detail : item.reason;
+  const options = human && human.kind !== "notice" ? human.options : [];
+  const freeAnswer = Boolean(human && human.kind !== "notice" && !human.action);
+  // One filled button per line at most: the default answer, else the only way forward.
+  const primaryOpt = human?.default && options.includes(human.default) ? human.default : options.length <= 2 ? options[0] : undefined;
+  const answerPrimary = freeAnswer && !options.length;
+  const openPrimary = !primaryOpt && !answerPrimary && human?.kind !== "notice";
 
   return (
-    <article className="ca-todo-card">
-      <div className="ca-todo-top">
-        <div className="ca-todo-agent">
-          {agent && <Avatar agent={agent} size={22} />}
-          <span className="truncate">{agent ? displayName(agent) : item.from}</span>
-          <span className={`chip small ${toneClass}`}>{kindLabel}</span>
-        </div>
-        <span className="muted small">{ago(item.created_at)}</span>
+    <li className="ca-pg-item">
+      <span className={`v3-st ${state.tone}`.trim()}>{state.word}</span>
+      <div className="ca-pg-item-what">
+        <b className={tip ? "v3-tip" : undefined} title={tip}>
+          {item.summary}
+        </b>
+        <span>{meta}</span>
       </div>
-
-      <p className="ca-todo-summary">{item.text}</p>
-      {item.detail && <p className="ca-todo-detail">{item.detail}</p>}
-      {item.timeout_at && item.default && (
-        <div className="muted small">
-          {remaining(item.timeout_at)}按默认「{item.default}」
-        </div>
-      )}
-
-      {item.kind === "notice" ? (
-        <div className="ca-todo-actions">
-          <button
-            type="button"
-            className="primary small"
-            disabled={busy}
-            onClick={() => void run(() => api.dismiss(item.id))}
-          >
+      <div className="ca-pg-item-acts">
+        {human?.kind === "notice" && (
+          <button type="button" className="v3-btn" disabled={busy} onClick={() => void run(() => api.dismiss(human.id))}>
             知道了
           </button>
-          <button type="button" className="ghost small" onClick={openTarget}>
-            查看对话
-            <ArrowRight size={13} />
+        )}
+        {options.map((opt) => (
+          <button
+            key={opt}
+            type="button"
+            disabled={busy}
+            className={`v3-btn${opt === primaryOpt ? " primary" : ""}`}
+            onClick={() => void run(() => api.answer(human!.id, opt))}
+          >
+            {opt}
           </button>
-        </div>
-      ) : (
-        <>
-          {item.options.length > 0 && (
-            <div className="ca-todo-actions">
-              {item.options.map((opt, idx) => (
-                <button
-                  key={opt}
-                  type="button"
-                  disabled={busy}
-                  className={idx === 0 || opt === item.default ? "primary small" : "ghost small"}
-                  onClick={() => void run(() => api.answer(item.id, opt))}
-                >
-                  {opt}
-                </button>
-              ))}
-              <button type="button" className="ghost small" onClick={openTarget}>
-                查看对话
-                <ArrowRight size={13} />
-              </button>
-            </div>
-          )}
-          {!item.action && (
-            <form className="ca-todo-reply" onSubmit={submitCustom}>
-              <input
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-                placeholder={item.options.length ? "或者写你自己的回答…" : "输入回答…"}
-                aria-label="回复内容"
-              />
-              <button type="submit" className="primary small" disabled={busy || !reply.trim()}>
-                回答
-              </button>
-              {!item.options.length && (
-                <button type="button" className="ghost small" onClick={openTarget}>
-                  查看对话
-                </button>
-              )}
-            </form>
-          )}
-          {item.action && item.options.length === 0 && (
-            <div className="ca-todo-actions">
-              <button type="button" className="primary small" onClick={openTarget}>
-                去处理
-                <ArrowRight size={13} />
-              </button>
-            </div>
-          )}
-        </>
+        ))}
+        {freeAnswer && !replying && (
+          <button type="button" className={`v3-btn${answerPrimary ? " primary" : ""}`} onClick={() => setReplying(true)}>
+            回答
+          </button>
+        )}
+        {(item.href || human) && (
+          <button
+            type="button"
+            className={`v3-btn${openPrimary ? " primary" : ""}`}
+            onClick={open}
+          >
+            {human && !human.action ? "打开对话" : "查看"}
+          </button>
+        )}
+      </div>
+      {replying && (
+        <form className="ca-pg-reply" onSubmit={submit}>
+          <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus />
+          <button type="submit" className="v3-btn primary" disabled={busy || !reply.trim()}>
+            发送
+          </button>
+          <button type="button" className="v3-btn" onClick={() => setReplying(false)}>
+            取消
+          </button>
+        </form>
       )}
-
-      <ErrorBox error={error} />
-    </article>
+      {error && (
+        <div className="ca-pg-item-error">
+          <ErrorBox error={error} />
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -162,73 +133,25 @@ export function TodosView() {
   const questions = useQuestions();
   const runs = useRunTree();
   const agents = useAgents();
-
   const allAgents = agents.data ?? [];
-  const openQuestions = (questions.data?.items ?? []).filter((q) => q.status === "open");
-  const openIds = new Set(openQuestions.map((q) => q.id));
-
-  const derivedTodos = todoItems({
-    items: questions.data?.items ?? [],
-    runs: runs.data ?? [],
-    now: Date.now(),
-  }).filter((item) => !openIds.has(item.id));
-
-  const totalCount = openQuestions.length + derivedTodos.length;
+  const humans = new Map((questions.data?.items ?? []).map((q) => [q.id, q]));
+  // The same call, with the same inputs, as the rail's and the tabbar's count (App.tsx).
+  const items = todoItems({ items: questions.data?.items ?? [], runs: runs.data ?? [], now: Date.now() });
 
   return (
-    <div className="ca-detail-main">
-      <div className="ca-root-head">
-        <h2>待办</h2>
-        <span className="chip small">{totalCount} 项</span>
-      </div>
-      <div className="ca-root-scroll">
-        <div className="ca-root-inner">
-          <ErrorBox error={questions.error || runs.error} />
-          {totalCount === 0 ? (
-            <div className="ca-todo-card" style={{ alignItems: "center", padding: "40px 20px", textAlign: "center" }}>
-              <CheckCircle2 size={28} style={{ color: "var(--ok)" }} />
-              <div style={{ fontWeight: 600 }}>暂时没有待处理事项</div>
-              <div className="muted small">需要你确认权限、审批方案或验收成果时，都会汇总到这里。</div>
-            </div>
-          ) : (
-            <>
-              {openQuestions.map((q) => (
-                <OpenQuestionCard
-                  key={q.id}
-                  item={q}
-                  agent={allAgents.find((a) => a.id === q.from)}
-                />
-              ))}
-              {derivedTodos.map((item) => {
-                const agent = allAgents.find((a) => a.id === item.agent);
-                return (
-                  <article key={item.id} className="ca-todo-card">
-                    <div className="ca-todo-top">
-                      <div className="ca-todo-agent">
-                        {agent && <Avatar agent={agent} size={22} />}
-                        <span className="truncate">{agent ? displayName(agent) : item.agent}</span>
-                        <span className={`chip small ${item.kind === "failure" ? "danger" : "warn"}`}>
-                          {ACTION_KIND[item.kind]}
-                        </span>
-                      </div>
-                      <span className="muted small">{ago(item.since)}</span>
-                    </div>
-                    <p className="ca-todo-summary">{item.summary}</p>
-                    {item.reason && <div className="setting-hint">{item.reason}</div>}
-                    {item.href && (
-                      <div className="ca-todo-actions">
-                        <a className="button primary small" href={item.href}>
-                          去处理
-                          <ArrowRight size={13} />
-                        </a>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </>
-          )}
-        </div>
+    <div className="ca-pg">
+      <div className="ca-pg-in">
+        <h1 className="ca-pg-title">待办</h1>
+        <ErrorBox error={questions.error || runs.error} />
+        {items.length > 0 && (
+          <ul className="ca-pg-items">
+            {items.map((item) => {
+              const human = humans.get(item.id);
+              const agent = allAgents.find((a) => a.id === item.agent);
+              return <TodoRow key={item.id} item={item} human={human} who={agent ? displayName(agent) : item.agent} />;
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );

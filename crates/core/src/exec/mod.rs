@@ -54,7 +54,9 @@
 //! records of that lock and, if one names a root process that is still running (same PID and
 //! creation time), releases the locks and tries again. The record only ever makes a newcomer
 //! wait longer; a record of a process that is gone is deleted and ignored. This closes the
-//! window L0 measured on Windows, and is harmless on Unix.
+//! window L0 measured on Windows. On Unix there is no job to end the killed executor's tree,
+//! so the newcomer ends the recorded process group itself (`SIGKILL`, only when the record's
+//! root PID, creation time and group still match) and then waits for the root to be gone.
 //!
 //! # Holder records
 //!
@@ -666,9 +668,11 @@ fn resolve_existing_prefix(absolute: &Path) -> PathBuf {
             }
             return path;
         }
-        match (anchor.parent(), anchor.file_name()) {
-            (Some(parent), Some(name)) => {
-                tail.push(name.to_os_string());
+        // The last component, not `file_name()`: a path that ends in `..` has no file name,
+        // and it must still be kept in the tail so that the symlinks above it resolve.
+        match (anchor.parent(), anchor.components().next_back()) {
+            (Some(parent), Some(last)) => {
+                tail.push(last.as_os_str().to_os_string());
                 anchor = parent;
             }
             _ => return absolute.to_path_buf(),

@@ -18,6 +18,7 @@ import type { AgentExit } from "@bindings/AgentExit";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { onAgentsLoaded, onHubEvent, onHubReset } from "./hub";
+import { isPerson } from "./lib/conversation";
 import { turnNeedsAttention } from "./lib/delivery";
 import { stepLine } from "./lib/workGroups";
 import { addSample, type RateSample } from "./lib/tokenRate";
@@ -186,7 +187,7 @@ export function startActivity() {
   onHubEvent((e) => {
     switch (e.type) {
       case "agent.input":
-        if (!e.data.from || e.data.from.kind === "human") fromHuman.add(e.data.message_id);
+        if (isPerson(e.data.from)) fromHuman.add(e.data.message_id);
         return;
       case "agent.delivery_changed":
         noteDelivery(e.data.id, e.data.delivery);

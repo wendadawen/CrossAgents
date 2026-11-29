@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { ChevronLeft, Cpu, FolderKanban, Inbox, MessageSquare, Settings as SettingsIcon } from "lucide-react";
+import { ChevronLeft, Cpu, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
@@ -376,10 +376,11 @@ export function App() {
       : "#" + buildHash(...chatsReturnTarget(recalledChatRoute(browserSession()), (seg) => !agents.data || agents.data.some((ag) => ag.id === seg || sessionLabel(ag) === seg)));
 
   const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
-    { id: "chats", label: "对话", href: chatsHref, icon: <MessageSquare size={19} /> },
-    { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={19} />, badge: todoCount },
-    { id: "nodes", label: "节点", href: "#/nodes", icon: <FolderKanban size={19} /> },
-    { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={19} /> },
+    { id: "chats", label: "对话", href: chatsHref, icon: <MessageCircle size={18} strokeWidth={1.8} /> },
+    { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={18} strokeWidth={1.8} />, badge: todoCount },
+    // 「工具」 (v3-d-tool): 用量 first; 节点 is one of its tabs. The root-tab id stays "nodes".
+    { id: "nodes", label: "工具", href: "#/usage", icon: <Wrench size={18} strokeWidth={1.8} /> },
+    { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={18} strokeWidth={1.8} /> },
   ];
 
   const mainCol = (
@@ -556,45 +557,31 @@ export function App() {
       style={{ "--sidebar-width": `${widths.sidebar}px`, "--tools-width": `${widths.tools}px`, "--bottom-height": `${widths.bottom}px` } as CSSProperties}
     >
       <nav className="ca-rail" aria-label="主导航">
-        <div className="ca-rail-top">
-          <button
-            type="button"
-            className="ca-rail-brand"
-            onClick={() => navigate()}
-            title="CrossAgents"
-            aria-label="CrossAgents 首页"
-          >
-            <BrandMark size={24} />
-          </button>
-          {navItems.map((item) => (
-            <a
-              key={item.id}
-              href={item.href}
-              className={`ca-rail-btn ${rootTab === item.id ? "active" : ""}`}
-              aria-current={rootTab === item.id ? "page" : undefined}
-            >
-              <span className="ca-rail-icon-wrap">
-                {item.icon}
-                {item.badge ? <span className="ca-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
-              </span>
-              <span>{item.label}</span>
-            </a>
-          ))}
-        </div>
-        <div className="ca-rail-bottom">
+        <button type="button" className="ca-rail-brand" onClick={() => navigate()} title="CrossAgents" aria-label="CrossAgents 首页">
+          <BrandMark size={20} />
+        </button>
+        {navItems.map((item) => (
           <a
-            href="#/settings/connection"
-            className="ca-rail-conn"
-            title={remoteSnap ? `远程连接：${remoteSnap.phase}` : "连接设置"}
-            aria-label="连接设置"
+            key={item.id}
+            href={item.href}
+            className={`ca-rail-btn ${rootTab === item.id ? "active" : ""}`}
+            aria-current={rootTab === item.id ? "page" : undefined}
+            aria-label={item.badge ? `${item.label}，${item.badge} 项` : item.label}
+            title={item.label}
           >
-            {remoteSnap ? (
-              <span className={`dot ${connDot} ${remoteSnap.phase === "connecting" ? "pulse" : ""}`} />
-            ) : (
-              <Cpu size={16} />
-            )}
+            {item.icon}
+            {item.badge ? <span className="v3-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
           </a>
-        </div>
+        ))}
+        <span className="ca-rail-grow" />
+        <a
+          href="#/settings/connection"
+          className="ca-rail-conn"
+          title={remoteSnap ? `远程连接：${remoteSnap.phase}` : "连接"}
+          aria-label="连接设置"
+        >
+          {remoteSnap ? <span className={`dot ${connDot} ${remoteSnap.phase === "connecting" ? "pulse" : ""}`} /> : <Cpu size={16} strokeWidth={1.8} />}
+        </a>
       </nav>
 
       <div className="ca-stage">
@@ -663,19 +650,18 @@ export function App() {
       </div>
 
       {!detail && (
-        <nav className="ca-tabbar" aria-label="底部导航">
+        <nav className="ca-tabbar" aria-label="主导航">
           {navItems.map((item) => (
             <a
               key={item.id}
               href={item.href}
               className={`ca-tab-btn ${rootTab === item.id ? "active" : ""}`}
               aria-current={rootTab === item.id ? "page" : undefined}
+              aria-label={item.badge ? `${item.label}，${item.badge} 项` : undefined}
             >
-              <span className="ca-tab-icon-wrap">
-                {item.icon}
-                {item.badge ? <span className="ca-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
-              </span>
+              {item.icon}
               <span>{item.label}</span>
+              {item.badge ? <span className="v3-badge">{item.badge > 99 ? "99+" : item.badge}</span> : null}
             </a>
           ))}
         </nav>

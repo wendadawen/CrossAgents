@@ -109,7 +109,7 @@ fn is_reminder_topic(topic: &str) -> bool {
 fn source_of(from: Option<&MessageSource>, reminder: bool) -> RoundSource {
     match from {
         // Events written before the field existed were a person's.
-        None | Some(MessageSource::Human) => RoundSource::Human,
+        None | Some(MessageSource::Human | MessageSource::Answer { .. }) => RoundSource::Human,
         Some(MessageSource::Agent { agent_id }) => RoundSource::Teammate {
             agent_id: *agent_id,
         },
@@ -225,7 +225,7 @@ impl Rounds {
                     *message_id,
                     Waiting {
                         id: *id,
-                        from: *from,
+                        from: from.clone(),
                     },
                 );
             }
@@ -275,7 +275,7 @@ impl Rounds {
                     *message_id,
                     Waiting {
                         id: *id,
-                        from: *from,
+                        from: from.clone(),
                     },
                 );
             }

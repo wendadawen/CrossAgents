@@ -6,7 +6,9 @@ target/
 *.db-wal
 
 # Local Claude Code state (previews, worktrees)
-/.claude/
+/.claude/*
+# Shared skills: .claude/skills/<name> links into .agents/skills/<name>, one copy for every agent
+!/.claude/skills/
 
 # WorkBuddy agent notes
 .workbuddy-ai/

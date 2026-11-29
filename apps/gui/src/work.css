@@ -41,37 +41,6 @@
   display: none;
 }
 
-/* ---- The page's header --------------------------------------------------------------- */
-
-.work-topbar .title {
-  max-width: 30ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The title is a button: a click edits it in place (Enter saves, Esc cancels). */
-.work-topbar .work-title {
-  cursor: text;
-  border-radius: 6px;
-}
-.work-topbar .work-title:hover,
-.work-topbar .work-title:focus-visible {
-  background: var(--hover);
-  outline: none;
-}
-.work-topbar .work-title-input {
-  width: min(30ch, 60vw);
-  min-width: 0;
-  padding: 3px 8px;
-  font: inherit;
-  font-weight: 600;
-  font-size: 15px;
-  border-radius: 6px;
-  border: 1px solid var(--focus);
-  background: var(--surface);
-  color: var(--text);
-}
 /* A work row renamed in place, in the sidebar. */
 .sidebar .work-rename-input {
   flex: 1;
@@ -102,14 +71,6 @@
   color: var(--text-2);
 }
 
-/* The selected round, under the header: its target and what it left behind. */
-.work-round-head {
-  margin: 12px 0 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
 .work-round-line {
   display: flex;
   align-items: center;
@@ -120,20 +81,6 @@
 .work-round-n {
   font-weight: 600;
 }
-.work-round-request {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--text-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.work-round-note {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  color: var(--warn-text);
-  white-space: pre-wrap;
-}
-
 /* ---- The separator where a round began, in the conversation --------------------------- */
 
 .round-note {
@@ -183,89 +130,6 @@
 .round-at {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* ---- The 各轮 pane -------------------------------------------------------------------- */
-
-.round-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.round-row {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: none;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.round-row:hover {
-  background: var(--surface-sunk);
-}
-.round-row.selected {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: var(--accent-bg);
-}
-.round-row-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-.round-n {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.round-when {
-  color: var(--muted);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-.round-row-title {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.round-row-facts {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-.round-row-facts .ok {
-  color: var(--ok-text);
-}
-.round-row-facts .muted {
-  color: var(--muted);
-}
-.round-deleted {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
-}
-.round-deleted ul {
-  margin: 4px 0 0;
-}
-.round-deleted-row {
-  padding: 2px 0;
-  font-size: 12px;
-  color: var(--muted);
-  text-decoration: line-through;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -405,33 +269,6 @@
   padding: 3px 8px;
 }
 
-/* Narrow: the header keeps the work's name, the round's state and its mode; the rest folds
-   into the drawer the 各轮 button opens. */
-@media (max-width: 900px) {
-  .work-topbar .title {
-    max-width: 18ch;
-  }
-  .work-topbar > .chip:not(.mode-tag):not(.state-chip) {
-    display: none;
-  }
-  .work-topbar > a.chip {
-    display: none;
-  }
-}
-
-/* The header's panel buttons (各轮 n, 任务 n/m) when the window is narrow: the icon and the
-   words side by side, never wrapping under each other. */
-.topbar button.side-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.topbar button.side-toggle svg {
-  flex: none;
-}
-
 /* ---- 关联工作 above a conversation (views/Session.tsx's work context) -------------------- */
 /* The same chevron as the other folds, not the browser's text triangle, and room around it. */
 
@@ -482,30 +319,420 @@
   flex: 1;
   min-width: 0;
 }
-.rail-card.work-guide {
-  padding: 8px 10px 10px;
+
+/* ==== v3: a work group's page and a run's page (views/Work.tsx, Run.tsx, RunSide.tsx) ======
+   docs/design/v3/v3-d-work*.png, v3-p-work.png. Tokens and the v3-* pieces come from
+   styles.css (docs/design/v3/IMPLEMENTATION.md); everything here is prefixed ca-work-. */
+
+/* ---- Header: 返回, the title (click to rename), one state word, 设置, ⋯ ------------------ */
+
+.pane > .topbar.ca-work-hdr {
+  height: var(--hdr-h);
+  min-height: var(--hdr-h);
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3) 0 var(--sp-5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
-.work-guide-head {
+.ca-work-hdr-main {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  align-items: baseline;
+  gap: 10px;
 }
-.work-guide-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-}
-.work-guide-steps {
+.ca-work-title {
   margin: 0;
-  padding-left: 18px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-strong);
+  color: var(--ink);
+}
+.ca-work-title:has(> .ca-work-title-btn) { margin-left: -6px; }
+/* The title is a button: a click edits it in place (Enter saves, Esc cancels). */
+.ca-work-title-btn {
+  display: block;
+  max-width: 100%;
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: text;
+}
+.ca-work-title-btn:hover:not(:disabled) { background: var(--hover-soft); color: inherit; }
+.ca-work-title-btn:focus-visible { outline: 2px solid var(--act); outline-offset: -2px; }
+.ca-work-title-input {
+  width: min(36ch, 60vw);
+  min-width: 0;
+  height: var(--ctl-h);
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-strong);
+  border: 1px solid var(--act);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.ca-work-hdr .ca-work-hdr-st { font-size: var(--fs-ui); flex: none; }
+.ca-work-hdr .ca-work-set-btn { padding: 0 12px; color: var(--ink); }
+.ca-work-hdr .ca-work-set-btn .icon { color: var(--ink-2); }
+
+/* ---- The header's ⋯ --------------------------------------------------------------------- */
+
+.ca-work-more { position: relative; display: inline-flex; flex: none; }
+.ca-work-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 168px;
+  padding: var(--sp-1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+.ca-work-more-menu > button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  text-align: left;
+  white-space: nowrap;
+}
+.ca-work-more-menu > button:hover:not(:disabled),
+.ca-work-more-menu > button:focus-visible { background: var(--hover); outline: none; }
+.ca-work-more-menu > button.danger { color: var(--back); }
+.ca-work-more-sep { height: 1px; margin: var(--sp-1) 6px; background: var(--line); }
+.ca-phone-only { display: none !important; }
+
+/* ---- The side beside the conversation ---------------------------------------------------- */
+
+/* The run's rail stops floating: a full-height column from the header down, like v3's. */
+.pane.with-rail.run-side:has(> .ca-work-hdr) > .rail.rail-run:not(.rail-drawer) {
+  top: var(--hdr-h);
+  right: 0;
+  bottom: 0;
+  width: 300px;
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+.pane.with-rail.run-side:has(> .ca-work-hdr) .convo,
+.pane.with-rail.run-side:has(> .ca-work-hdr) .dock { padding-right: 300px; }
+.pane.with-rail.run-side:has(> .ca-work-hdr) .turn-map { right: 312px; }
+.pane.with-rail.run-side:has(> .ca-work-hdr) > .live-bar,
+.pane.with-rail.run-side:has(> .ca-work-hdr) > .exec-bar,
+.pane.with-rail.run-side:has(> .ca-work-hdr) > .notice-bar { margin-right: 316px; }
+
+.ca-work-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
-/* A finished round folded to one row above the composer: its title, 待落地 when landing waits. */
-.done-line.done-fold { align-items: center; gap: 8px; }
-.done-line.done-fold .done-fold-open { display: inline-flex; align-items: center; gap: 6px; }
-.done-line .done-pending { font-size: 12px; color: var(--warn); }
+.ca-work-prog { padding: var(--sp-4) 18px 14px; border-bottom: 1px solid var(--line); flex: none; }
+.ca-work-prog .ca-work-empty { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 第 N 轮 ⌄: the chip menu's trigger, quiet. */
+.ca-round-pick .chip-pick {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-ui);
+  gap: 4px;
+}
+.ca-round-pick .chip-pick:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.ca-round-of { color: var(--ink-3); }
+.ca-round-item { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+
+/* The page's one big number. */
+.ca-work-big {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-big);
+  font-weight: var(--fw-strong);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.ca-work-big small { margin-left: 2px; font-size: var(--fs-title); font-weight: var(--fw-medium); color: var(--ink-3); }
+
+.ca-work-ticks { display: grid; gap: 3px; margin-top: 10px; }
+.ca-work-tick { display: block; height: 20px; border-radius: 2px; background: var(--wait); }
+a.ca-work-tick:hover { outline: 2px solid var(--line-strong); outline-offset: 1px; }
+a.ca-work-tick:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
+.ca-work-tick.act, .ca-work-mini i.act { background: var(--act); }
+.ca-work-tick.check, .ca-work-mini i.check { background: color-mix(in srgb, var(--act) 55%, var(--surface)); }
+.ca-work-tick.back, .ca-work-mini i.back { background: var(--back); }
+.ca-work-tick.ok, .ca-work-mini i.ok { background: var(--ok); }
+.ca-work-tick.you, .ca-work-mini i.you { background: var(--wait); }
+.ca-work-tick.off, .ca-work-mini i.off { background: var(--line); }
+
+/* 需要你: only while something waits on the person. */
+.ca-work-needs.side { padding: var(--sp-3) 14px; border-bottom: 1px solid var(--line); flex: none; max-height: 45%; overflow: auto; }
+.ca-work-needs:not(:has(.ca-work-needs-body > *)) { display: none; }
+.ca-work-needs h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--you); }
+.ca-work-needs-body { display: flex; flex-direction: column; gap: var(--sp-2); }
+.ca-work-needs.side .inline-needs { margin: 0; padding: 0; border: 0; background: none; }
+.ca-work-needs.side .in-head { display: none; }
+.ca-work-needs .v3-ask { padding: 8px 12px; }
+.ca-work-needs .apply-control { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--fs-sm); }
+.ca-work-needs.top { margin-bottom: var(--sp-2); }
+.ca-work-note { margin: 0; font-size: var(--fs-ui); color: var(--back); }
+
+/* The tasks: a name and one state word per line. */
+.ca-work-tasks { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 6px; list-style: none; }
+.ca-work-task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+a.ca-work-task:hover { background: var(--hover-soft); color: var(--ink); text-decoration: none; }
+a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2px; }
+.ca-work-task.on { background: var(--hover); }
+.ca-work-task-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-row); }
+.ca-work-task .v3-st { flex: none; font-size: var(--fs-sm); }
+
+/* 主导 / 成员 / 并发 / 花费 at the foot. */
+.ca-work-facts {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: auto 0 0;
+  padding: var(--sp-3) 18px 14px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-ui);
+}
+.ca-work-facts dt { color: var(--ink-3); }
+.ca-work-facts dd { margin: 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ca-work-facts dd a { color: var(--ink); text-decoration: none; }
+.ca-work-facts dd a:hover { text-decoration: underline; }
+.ca-work-fact-btn { padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.ca-work-fact-btn:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+.ca-work-facts-link { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
+
+/* ---- Narrow: a strip under the header opens the side ------------------------------------- */
+
+.ca-work-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  flex: none;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  text-align: left;
+}
+.ca-work-strip:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
+.ca-work-mini { display: grid; grid-auto-flow: column; grid-auto-columns: 6px; gap: 2px; max-width: 60%; overflow: hidden; }
+.ca-work-mini i { display: block; height: 14px; border-radius: 1px; background: var(--wait); }
+.ca-work-strip-x { flex: 1; font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
+
+/* The side as a drawer over the conversation (a window too narrow for it beside). */
+.pane.run-side:has(> .ca-work-hdr) > .rail-scrim { background: var(--scrim); }
+.pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer {
+  top: var(--hdr-h);
+  width: min(320px, 94%);
+  padding: 0;
+  gap: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+.pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .rail-drawer-head { padding: var(--sp-2) var(--sp-2) 0 18px; flex: none; }
+.pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .ca-work-prog { padding-top: var(--sp-1); }
+
+/* ---- Panels that slide in from the right: 本轮设置, 成员, 花费明细, 详情 --------------------- */
+
+.ca-work-panel-layer { position: fixed; inset: 0; z-index: 90; }
+.ca-work-panel-scrim { position: absolute; inset: 0; background: transparent; }
+.ca-work-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+  outline: none;
+  animation: ca-work-slide 160ms ease-out;
+}
+@keyframes ca-work-slide { from { transform: translateX(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ca-work-panel { animation: none; } }
+.ca-work-panel-head { display: flex; align-items: center; gap: var(--sp-2); padding: 14px var(--sp-3) var(--sp-2) var(--sp-5); flex: none; }
+.ca-work-panel-head h2 { flex: 1; margin: 0; font-size: var(--fs-title); font-weight: var(--fw-strong); }
+.ca-work-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-5) var(--sp-4); }
+.ca-work-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.ca-work-foot-err { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--back); }
+
+.ca-work-sec { padding: var(--sp-1) 0; }
+.ca-work-sec h3 { margin: 14px 0 2px; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--ink-3); }
+
+/* One setting per line: name on the left, its control on the right. */
+.ca-work-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-row);
+}
+.ca-work-row-l { flex: 1; min-width: 0; color: var(--ink); }
+.ca-work-row-v { max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); color: var(--ink-2); }
+.ca-work-row-v.back { color: var(--back); }
+code.ca-work-row-v { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.ca-work-row select,
+.ca-work-row input[type="number"] {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-ui);
+}
+.ca-work-row select { max-width: 60%; }
+.ca-work-row input[type="number"] { width: 96px; }
+.ca-work-row .v3-seg > button:disabled { opacity: 1; cursor: default; }
+.ca-work-row .v3-seg:has(> button:disabled) { opacity: 0.72; }
+.ca-work-warn { margin: 6px 0 0; font-size: var(--fs-sm); color: var(--back); }
+
+/* An on/off switch over a checkbox. */
+.ca-work-sw { position: relative; flex: none; width: 36px; height: 20px; }
+.ca-work-sw > input[type="checkbox"] { appearance: none; -webkit-appearance: none; display: block; width: 36px; height: 20px; margin: 0; border-radius: 10px; background: var(--line-strong); cursor: pointer; }
+.ca-work-sw > input[type="checkbox"]:checked { background: var(--act); }
+.ca-work-sw > input[type="checkbox"]:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+.ca-work-sw > input[type="checkbox"]:disabled { cursor: default; opacity: 0.6; }
+.ca-work-sw span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); pointer-events: none; transition: left 120ms ease; }
+.ca-work-sw > input[type="checkbox"]:checked + span { left: 19px; }
+
+/* 成员 */
+.ca-work-team, .ca-work-part ul { margin: 0; padding: 0; list-style: none; }
+.ca-work-team li, .ca-work-part li { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-ui); }
+.ca-work-team a, .ca-work-part-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); text-decoration: none; }
+.ca-work-team a:hover, .ca-work-part-who:hover { text-decoration: underline; }
+.ca-work-part-tag { font-size: var(--fs-sm); color: var(--ink-3); }
+.ca-work-part { padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
+.ca-work-part:last-child { border-bottom: 0; }
+.ca-work-part-head { font-size: var(--fs-row); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ca-work-part-at { margin-left: auto; font-size: var(--fs-sm); color: var(--ink-3); }
+.ca-work-empty { margin: 0; font-size: var(--fs-ui); color: var(--ink-3); }
+.ca-work-notecard { padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-ui); }
+.ca-work-issues:empty { display: none; }
+.ca-work-guide { margin: var(--sp-2) 0 0; padding-left: 20px; font-size: var(--fs-row); line-height: var(--lh-prose); color: var(--ink-2); }
+
+/* ---- The round's end, in the conversation ----------------------------------------------- */
+
+.ca-end-wrap { display: flex; flex-direction: column; gap: 6px; }
+.ca-end { display: flex; align-items: center; gap: var(--sp-2); }
+.ca-end .q { flex: 1; min-width: 0; }
+.ca-end .q b { display: block; font-size: var(--fs-body); font-weight: var(--fw-strong); }
+.ca-end .q span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); color: var(--ink-2); }
+.ca-end.quiet { padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ca-end.quiet .q b { color: var(--ok); }
+.ca-end.folded { padding: 6px 8px 6px 12px; }
+.ca-end.folded:not(.v3-ask) { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ca-end-open { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--ink-2); font-size: var(--fs-ui); }
+.ca-end-open:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.ca-end-glyph { color: var(--ok); }
+.ca-end-detail { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
+.ca-end-detail > p { margin: 0 0 6px; }
+.ca-end-by { margin-left: 6px; color: var(--ink-3); }
+
+/* ---- 本轮设置 on the plan card (usePlanApproval) ----------------------------------------- */
+
+.plan-settings.ca-plan-set { display: flex; flex-direction: column; gap: 0; padding: 0 14px; }
+.ca-plan-set .ca-work-row { min-height: 40px; }
+.ca-plan-more summary { padding: var(--sp-2) 0; font-size: var(--fs-ui); color: var(--ink-3); cursor: pointer; }
+
+/* ---- Phone ----------------------------------------------------------------------------- */
+
+@media (max-width: 759px) {
+  .pane > .topbar.ca-work-hdr { height: var(--ph-hdr-h); min-height: var(--ph-hdr-h); padding: 0 6px 0 4px; gap: 4px; }
+  .ca-work-hdr-main { flex-direction: column; align-items: flex-start; gap: 0; padding-left: 4px; }
+  .ca-work-title { max-width: 100%; font-size: var(--fs-ph-title); line-height: 1.25; }
+  .ca-work-title:has(> .ca-work-title-btn) { margin-left: 0; }
+  .ca-work-title-btn { padding: 0; }
+  .ca-work-hdr .ca-work-hdr-st { font-size: var(--fs-sm); font-weight: 400; }
+  .ca-work-hdr .ca-work-set-btn { display: none; }
+  .ca-phone-only { display: block !important; }
+  .ca-work-panel { width: 100%; border-left: 0; }
+  .ca-work-panel-scrim { background: var(--scrim); }
+
+  /* The side as v3's bottom sheet: a grab bar, the progress, the tasks. */
+  .pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 76%;
+    border-left: 0;
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  }
+  .pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .rail-drawer-head {
+    position: relative;
+    justify-content: flex-end;
+    min-height: 22px;
+    padding: 8px 8px 0;
+  }
+  .pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .rail-drawer-head::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .rail-drawer-head strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .pane.run-side:has(> .ca-work-hdr) > .rail.rail-drawer .ca-work-facts { display: none; }
+}

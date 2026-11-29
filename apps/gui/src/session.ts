@@ -10,6 +10,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { noteDelivery } from "./activity";
 import { api, errorText } from "./api";
 import { onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
+import { withoutWithdrawn } from "./lib/conversation";
 import { turnStat } from "./lib/diff";
 import {
   reconcileTranscriptWithBuffer,
@@ -28,8 +29,6 @@ export type { Transcript, TranscriptItem, TranscriptTurn };
 export type TurnExtras = {
   /** Why the message waits, while it has not started. */
   queued_reason?: QueuedReason;
-  /** Taken back before it started: the row stays, marked. */
-  withdrawn?: boolean;
 };
 
 /** The extras of a turn (`TranscriptTurn` from a binding that has no fields for them). */
@@ -206,15 +205,8 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     }
     case "agent.input_withdrawn": {
       if (event.data.id !== id) return t;
-      const mid = event.data.message_id;
-      // Not deleted: the row stays and says 已撤回, so a message never vanishes from where it was
-      // sent (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). One that already started cannot be
-      // withdrawn (the hub refuses), but if it is, it stays a started turn.
-      return {
-        ...t,
-        turns: turns.map((x) => (x.message_id === mid && !x.started_at ? ({ ...x, withdrawn: true } as TranscriptTurn & TurnExtras) : x)),
-        last_seq: seq,
-      };
+      // Withdrawn: it was never sent, so it leaves the conversation (lib/conversation.ts).
+      return { ...t, turns: withoutWithdrawn(turns, event.data.message_id), last_seq: seq };
     }
     case "agent.steered": {
       // Handed to the turn running now: it reads this at its next tool boundary. Shown inside
