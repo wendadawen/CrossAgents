@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! lock_kill_helper executor <lock> <data> <job> <job|inherit>                 (Windows)
-//! lock_kill_helper executor <lock> <data> <group> <job|inherit|close|setsid>  (Unix)
+//! lock_kill_helper executor <lock> <data> <group> <job|inherit|close|setsid|tree>  (Unix)
 //! lock_kill_helper writer <data> <interval_ms> <handle|env> <keep|close> <lock>
 //! lock_kill_helper exec <locks dir> <resource path> <command> [args…]
 //! ```
@@ -298,6 +298,11 @@ mod unix {
     /// `inherit`: the writer inherits the lock fd (§5 item 2).
     /// `close`: the writer inherits the lock fd and closes it (§5 item 3, first half).
     /// `setsid`: the writer leaves the process group with `setsid` (§5 item 3, second half).
+    /// `tree`: the arrangement `exec::run` really has — the lock fd is close-on-exec and the
+    /// writer is started with `process_group(0)`, as `spawn_tree_strict` starts the command, so
+    /// the writer is the recorded root and leads the recorded group while the executor stays
+    /// outside it. Killing the executor then leaves that group running with nobody to end it,
+    /// which is what the predecessor check's `killpg` is for.
     // As on Windows: the writer is left unreaped on purpose, the executor is killed from
     // outside.
     #[allow(clippy::zombie_processes)]
@@ -335,7 +340,7 @@ mod unix {
             std::io::Error::last_os_error()
         );
 
-        if mode == "job" || mode == "setsid" {
+        if mode == "job" || mode == "setsid" || mode == "tree" {
             // Only the executor keeps the lock: the child does not inherit the fd.
             // SAFETY: `fd` is ours.
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -359,6 +364,10 @@ mod unix {
                     Ok(())
                 });
             }
+        }
+        if mode == "tree" {
+            // The `setpgid` before `exec` that `spawn_tree_strict` does.
+            command.process_group(0);
         }
 
         let mut writer = command.spawn().expect("start the writer");

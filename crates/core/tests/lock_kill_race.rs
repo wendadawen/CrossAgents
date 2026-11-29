@@ -14,8 +14,8 @@
 //!
 //! A *window* is a round where the child was alive, or wrote, after the lock was ours.
 //!
-//! Windows runs here. The Unix half is written out with `#[cfg(unix)]` but has never run:
-//! §5 says so, and its conclusion stays weak until somebody runs it on Linux.
+//! Both halves run with the normal suite: the Windows half on Windows, the Unix half
+//! (`unix_experiment`) on Linux and macOS.
 //!
 //! ```text
 //! cargo test -p crossagents-core --test lock_kill_race                    # few rounds, prints the counts
@@ -520,21 +520,30 @@ fn inherited_lock_handle_does_not_outlive_the_executor_50() {
     run_inherited_rounds(rounds(50));
 }
 
-// --- Unix: written from the same plan, never run (this machine is Windows) ------------
+// --- Unix: the same plan, with `flock` and process groups --------------------------------
 
 #[cfg(unix)]
 mod unix_experiment {
     //! §5's Unix half: `flock` in a real process, `SIGKILL`, a child that closes the
     //! inherited fd, a child that leaves the process group with `setsid`, and the
-    //! predecessor check by process group (`kill(-pgid, 0)`).
+    //! predecessor check as `exec::predecessor_alive` does it on Unix.
     //!
-    //! **Never run.** It is here so whoever runs L0 on Linux has the experiment ready; §5
-    //! keeps the weak wording until those numbers exist.
+    //! What it shows: `SIGKILL` frees the executor's `flock` at once while its child keeps
+    //! running, and nothing on Unix ends that child — there is no `KILL_ON_JOB_CLOSE`. Only
+    //! waiting for the group to empty (the first version of the check) therefore never
+    //! closes the window, it just waits until the newcomer's timeout. The check that closes
+    //! it is the library's: after taking the lock, a record whose root still runs (same
+    //! creation time), still leads the recorded group, gets that group `SIGKILL`ed
+    //! (`end_orphaned_tree`), and the newcomer retries. `predecessor_group_kill_closes_the_window`
+    //! asserts exactly that, in the arrangement `exec::run` has (helper mode `tree`). A
+    //! writer that left the group with `setsid` is out of its reach (`setsid_writer_outlives_the_group`).
 
     use std::os::unix::io::AsRawFd;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
+
+    use crossagents_core::exec::process_created;
 
     use super::{HELPER, length, round_dir, rounds, wait_until, writer_pid};
 
@@ -558,10 +567,54 @@ mod unix_experiment {
         }
     }
 
-    /// The predecessor check of §5 item 4: is there still a process in group `pgid`?
+    /// `pid` is still the process that was recorded, as `holders::alive_since` asks it: a
+    /// zombie or a reused pid has another (or no) creation time and does not count.
+    fn running(pid: u32, created: Option<u64>) -> bool {
+        match created {
+            Some(created) => process_created(pid) == Some(created) && alive(pid),
+            None => alive(pid),
+        }
+    }
+
+    /// Is there still a process in group `pgid`? Only reported, no longer the check.
     fn group_alive(pgid: u32) -> bool {
         // SAFETY: as for `alive`, with a negated pid for a whole group.
         unsafe { libc::kill(-(pgid as libc::pid_t), 0) == 0 }
+    }
+
+    fn group_of(pid: u32) -> Option<u32> {
+        // SAFETY: `getpgid` only reads; an unknown pid fails with `ESRCH`.
+        u32::try_from(unsafe { libc::getpgid(pid as libc::pid_t) }).ok()
+    }
+
+    /// What the holder record of the killed executor says: `root_pid`, `root_created` and
+    /// `tree` (the group), as `exec::Lease::set_process` writes them.
+    struct Record {
+        root: u32,
+        created: Option<u64>,
+        group: u32,
+    }
+
+    /// `exec::predecessor_alive` for one exclusive record, on Unix: whether the newcomer that
+    /// holds the lock must give it back and retry. When the recorded root still runs, still
+    /// leads the recorded group and the creation time proves it is the same process, the
+    /// group is `SIGKILL`ed first, as `end_orphaned_tree` does. Returns `(conflict, killed)`.
+    fn predecessor_alive(record: &Record) -> (bool, bool) {
+        if !running(record.root, record.created) {
+            return (false, false);
+        }
+        let Some(created) = record.created else {
+            return (true, false);
+        };
+        if record.group != record.root
+            || group_of(record.root) != Some(record.group)
+            || process_created(record.root) != Some(created)
+        {
+            return (true, false);
+        }
+        // SAFETY: killpg only sends a signal, to a group this test's helper created.
+        unsafe { libc::killpg(record.group as libc::pid_t, libc::SIGKILL) };
+        (true, true)
     }
 
     fn sigkill(pid: u32) {
@@ -577,6 +630,8 @@ mod unix_experiment {
         bytes_after_lock: u64,
         group_alive: bool,
         held_back: u32,
+        /// Times the predecessor check `SIGKILL`ed the recorded group.
+        ended_group: u32,
         /// When the lock only came free after the child was killed.
         released_after_child_ms: Option<u128>,
         had_to_kill: bool,
@@ -591,7 +646,10 @@ mod unix_experiment {
     struct Killed {
         /// The writer: the old task still using the resource.
         pid: u32,
-        /// The executor's process group — what the holder record would carry.
+        /// The writer's creation time, taken while it runs.
+        created: Option<u64>,
+        /// The group the holder record would carry: the executor's own, or in mode `tree`
+        /// the writer's, which is how `exec::run` records it.
         group: u32,
         lock: PathBuf,
         data: PathBuf,
@@ -601,8 +659,9 @@ mod unix_experiment {
     /// Starts the executor in `mode` and `SIGKILL`s it once its child is writing.
     ///
     /// The executor makes itself a process-group leader, so its whole tree (the writer
-    /// included, unless the writer leaves with `setsid`) is one group — the same arrangement
-    /// `spawn_tree` gives the executor.
+    /// included, unless the writer leaves with `setsid`) is one group. In mode `tree` the
+    /// writer leads a group of its own instead, the arrangement `spawn_tree_strict` gives the
+    /// command under `exec::run`: the recorded root is then the writer, not the executor.
     fn start_and_kill(round: u32, mode: &str) -> Killed {
         use std::io::BufRead;
 
@@ -619,17 +678,19 @@ mod unix_experiment {
             .stderr(Stdio::inherit())
             .spawn()
             .expect("start the executor");
-        let group = child.id();
         let mut ready = String::new();
         std::io::BufReader::new(child.stdout.take().expect("piped stdout"))
             .read_line(&mut ready)
             .expect("the executor's ready line");
         let pid = writer_pid(&ready);
+        let group = if mode == "tree" { pid } else { child.id() };
         wait_until("the writer's first line", || length(&data) > 0);
+        let created = process_created(pid);
         child.kill().expect("SIGKILL the executor");
         child.wait().expect("reap the executor");
         Killed {
             pid,
+            created,
             group,
             lock,
             data,
@@ -637,10 +698,15 @@ mod unix_experiment {
         }
     }
 
-    /// §5 items 1 and 3; `mode` is `job`, `inherit`, `close` or `setsid`.
+    /// §5 items 1, 3 and 4; `mode` is `job`, `inherit`, `close`, `setsid` or `tree`.
     fn round(round: u32, mode: &str, predecessor_check: bool) -> Round {
         let mut seen = Round::default();
         let killed = start_and_kill(round, mode);
+        let record = Record {
+            root: killed.pid,
+            created: killed.created,
+            group: killed.group,
+        };
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -652,7 +718,13 @@ mod unix_experiment {
         let mut locked = false;
         while Instant::now() < deadline {
             if flock_try(&file) {
-                if predecessor_check && group_alive(killed.group) {
+                if predecessor_check {
+                    let (conflict, ended) = predecessor_alive(&record);
+                    seen.ended_group += u32::from(ended);
+                    if !conflict {
+                        locked = true;
+                        break;
+                    }
                     seen.held_back += 1;
                     flock_unlock(&file);
                     std::thread::yield_now();
@@ -667,7 +739,7 @@ mod unix_experiment {
         seen.acquired = locked;
 
         if locked {
-            seen.writer_alive = alive(killed.pid);
+            seen.writer_alive = running(killed.pid, killed.created);
             seen.group_alive = group_alive(killed.group);
             let before = length(&killed.data);
             // The writer appends continuously; 30 ms is long enough to see a running one.
@@ -708,8 +780,8 @@ mod unix_experiment {
         let count = |what: fn(&Round) -> bool| seen.iter().filter(|round| what(round)).count();
         let summary = format!(
             "{label}: {} rounds | lock taken {} | window {} (writer alive {}, wrote after the \
-             lock {}) | group still had processes when locked {} | held back {} | best \
-             kill→lock {} µs | lock released {} ms after the child was killed | child left \
+             lock {}) | group still had processes when locked {} | held back {} | group \
+             SIGKILLed {} | best kill→lock {} µs | lock released {} ms after the child was killed | child left \
              behind {}",
             seen.len(),
             count(|round| round.acquired),
@@ -718,6 +790,7 @@ mod unix_experiment {
             count(|round| round.bytes_after_lock > 0),
             count(|round| round.group_alive),
             seen.iter().map(|round| round.held_back).sum::<u32>(),
+            seen.iter().map(|round| round.ended_group).sum::<u32>(),
             seen.iter().map(|round| round.acquire_us).min().unwrap_or(0),
             seen.iter()
                 .filter_map(|round| round.released_after_child_ms)
@@ -737,10 +810,22 @@ mod unix_experiment {
         let summary = summarize(mode, &seen);
         // Only the plain case must end with the lock free: when the child inherits the fd
         // (`inherit`, `close`) or leaves the group (`setsid`), "still held" *is* the answer.
-        if mode == "job" {
+        if mode == "job" || mode == "tree" {
             assert!(
                 seen.iter().all(|round| round.acquired),
                 "the lock was never released after SIGKILL; {summary}"
+            );
+        }
+        // With the check, the window is no longer the result but what must not happen: every
+        // round has to find the orphaned group, end it and only then keep the lock.
+        if predecessor_check {
+            assert!(
+                seen.iter().all(|round| !round.window()),
+                "the old writer still ran after the predecessor check let us in; {summary}"
+            );
+            assert!(
+                seen.iter().all(|round| round.ended_group > 0),
+                "the predecessor check did not end the orphaned group; {summary}"
             );
         }
         summary
@@ -773,7 +858,7 @@ mod unix_experiment {
     }
 
     #[test]
-    fn predecessor_group_check_closes_the_window() {
-        run("job", true, rounds(5));
+    fn predecessor_group_kill_closes_the_window() {
+        run("tree", true, rounds(5));
     }
 }
