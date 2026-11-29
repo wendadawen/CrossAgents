@@ -131,7 +131,7 @@ impl Driver for CursorNativeDriver {
         process_env.extend(without_internal_env(&spec.env));
         process_env.extend(extra);
         crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-        let mut create = Command::new(program);
+        let mut create = Command::new(&program);
         create
             .args(&args)
             .current_dir(&spec.agent.cwd)
@@ -140,7 +140,7 @@ impl Driver for CursorNativeDriver {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         apply_env_with_proxy_overrides(&mut create, &process_env);
-        apply_cli_path_with_env(&mut create, Path::new(&program), &process_env);
+        apply_cli_path_with_env(&mut create, &program, &process_env);
         // spawn_tree also hides the console window on Windows.
         let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut create)
             .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;
