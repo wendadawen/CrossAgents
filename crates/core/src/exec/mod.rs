@@ -666,9 +666,11 @@ fn resolve_existing_prefix(absolute: &Path) -> PathBuf {
             }
             return path;
         }
-        match (anchor.parent(), anchor.file_name()) {
-            (Some(parent), Some(name)) => {
-                tail.push(name.to_os_string());
+        // The last component, not `file_name()`: a path that ends in `..` has no file name,
+        // and it must still be kept in the tail so that the symlinks above it resolve.
+        match (anchor.parent(), anchor.components().next_back()) {
+            (Some(parent), Some(last)) => {
+                tail.push(last.as_os_str().to_os_string());
                 anchor = parent;
             }
             _ => return absolute.to_path_buf(),
