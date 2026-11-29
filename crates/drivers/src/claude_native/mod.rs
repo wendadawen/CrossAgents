@@ -365,7 +365,7 @@ impl Shared {
             writer_gate: Mutex::new(()),
             pending: Mutex::default(),
             turn: Mutex::default(),
-            translator: Mutex::new(Translator::new(flavor)),
+            translator: Mutex::new(Translator::with_model(flavor, spec.agent.model.clone())),
             commands: Mutex::default(),
             turn_ends: Mutex::default(),
             events: spec.events.clone(),

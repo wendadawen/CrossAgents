@@ -80,7 +80,7 @@ export function relayOf(task: Task, run: Run, agents?: Agent[]): Relay {
     // The worker asked its issuer (task_ask): the issuer answers it next, not the person. Only a
     // question from human_ask is the person's to answer (lib/todos.ts), so this is not 「等你」.
     const issuer = teammate(agents, task.issuer) ?? teammate(agents, run.planner);
-    push(issuer?.name ?? "主导", issuer, "○", "next");
+    push(issuer?.name ?? "Leader", issuer, "○", "next");
   } else if (MOVING.has(task.status) || task.status === "pending") {
     // It moves with the hand that holds it; nobody is next yet.
   } else if (task.status === "passed" || task.status === "stalled") {
@@ -90,7 +90,7 @@ export function relayOf(task: Task, run: Run, agents?: Agent[]): Relay {
       last.glyph = "✓";
     }
     const issuer = teammate(agents, task.issuer) ?? teammate(agents, run.planner);
-    push(issuer?.name ?? "主导", issuer, "○", "next");
+    push(issuer?.name ?? "Leader", issuer, "○", "next");
   } else if (task.status === "merged") {
     if (last) {
       last.state = "done";

@@ -221,7 +221,7 @@ function PlanRun({ detail, agents }: { detail: RunDetail; agents: Agent[] }) {
           {shortTitle(run.title)}
         </a>
         {lead && <Avatar agent={lead} size={16} />}
-        <span className="ws-run-count" title={tasks.length ? `${merged}/${total} 个任务已合并` : `计划 ${total} 个任务`}>
+        <span className="ws-run-count" title={tasks.length ? `${merged}/${total} 个任务完成` : `计划 ${total} 个任务`}>
           {total > 0 && (tasks.length ? `${merged}/${total}` : total)}
         </span>
         <span className="ws-run-state">
@@ -388,8 +388,8 @@ function Actor({
   const isRun = "planner" in work;
   const note = isRun
     ? copied
-      ? "复制的主导 · 独立执行会话"
-      : "本次协调者"
+      ? "复制的 Leader · 独立执行会话"
+      : "这一轮的 Leader"
     : template && executor && template.id !== executor.id
       ? `使用 ${displayName(template)} 的配置新建`
       : template && !executor
@@ -885,7 +885,7 @@ function ResultRow({ detail, agents, kind }: { detail: RunDetail; agents: Agent[
         <dd>
           {tasks.length ? (
             <>
-              {merged}/{tasks.length} 个任务已合并
+              {merged}/{tasks.length} 个任务完成
               {failedTasks > 0 && <span className="ws-bad"> · {failedTasks} 个失败</span>}
             </>
           ) : run.plan.length ? (

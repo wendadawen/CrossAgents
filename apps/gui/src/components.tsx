@@ -65,8 +65,8 @@ import type { FileScope } from "./api";
 import { openFile } from "./FileViewer";
 import { useResolved } from "./fileResolve";
 import { prettyModel } from "./lib/models";
-import { isLeading, nowOf, relationKind, relationText, sessionLabel } from "./lib/relations";
-export { relationText, sessionLabel, strengthsOf, relationKind, isLeading } from "./lib/relations";
+import { relationText, sessionLabel } from "./lib/relations";
+export { relationText, sessionLabel, strengthsOf, relationKind } from "./lib/relations";
 import { full, when } from "./lib/time";
 
 /** How a status reads at a glance: a colour, and whether it is still moving. */
@@ -130,10 +130,10 @@ const LABELS: Record<string, string> = {
   escalated: "已上报",
   reviewing: "审查中",
   passed: "待检查",
-  merged: "已合并",
+  merged: "完成",
   failed: "失败",
   cancelled: "已取消",
-  stalled: "停了 · 未上报",
+  stalled: "卡住",
 };
 
 export const statusLabel = (s: string) => LABELS[s] ?? s.replace(/_/g, " ");
@@ -654,39 +654,6 @@ export function Mark({ shape, tone, size = 10, title }: { shape: MarkShape; tone
   );
 }
 
-/** The mark for what an agent is doing now: leading a run, reviewing, or working (or idle). */
-export const relationShape = (agent: unknown): MarkShape => {
-  const kind = relationKind(agent);
-  return kind === "lead" ? "planner" : kind === "reviewing" ? "reviewer" : "worker";
-};
-
-/**
- * What the agent is doing now, as a small chip: 「主导 …」/「在做 #key」/「在审 #key」/「空闲」.
- * Nothing when the hub does not say (an older hub).
- */
-export function RelationChip({ agent, className = "" }: { agent: Agent; className?: string }) {
-  const text = relationText(agent);
-  if (!text) return null;
-  const now = nowOf(agent);
-  const tone: Tone = now ? agentTone(agent.status) : { color: "off" };
-  const body = (
-    <>
-      <Mark shape={relationShape(agent)} tone={tone} size={9} />
-      <span className="relation-text">{text}</span>
-    </>
-  );
-  const title = now?.run_title && now.kind !== "lead" ? `${text} · ${now.run_title}` : text;
-  return now?.run_id ? (
-    <a className={`chip relation ${className}`} href={`#/runs/${now.run_id}`} title={title}>
-      {body}
-    </a>
-  ) : (
-    <span className={`chip relation ${className}`} title={title}>
-      {body}
-    </span>
-  );
-}
-
 /** 「Mira 2 · opus · 空闲」: who the session is, the model, and what it is doing now. */
 export function agentLine(agent: Agent): string {
   return [sessionLabel(agent), agent.model ? prettyModel(agent.model) : vendorName(agent.plugin), relationText(agent)].filter(Boolean).join(" · ");
@@ -828,23 +795,6 @@ export function Avatar({ agent, size = 20, status = false }: { agent: Agent; siz
     >
       {image ? <img className="avatar-img" src={image} alt="" draggable={false} /> : text}
       {status && tone.color !== "off" && <span className={`presence ${tone.color} ${tone.live ? "live" : ""}`} />}
-      {isLeading(agent) && <LeadFlag size={size} />}
-    </span>
-  );
-}
-
-/**
- * The small flag at the top-right of a lead's (planner's) avatar. It scales with the avatar
- * and has a dark outline so it reads on any avatar colour and in both themes.
- */
-function LeadFlag({ size }: { size: number }) {
-  const px = Math.max(8, Math.round(size * 0.45));
-  return (
-    <span className="avatar-flag" title="主导" style={{ width: px, height: px }}>
-      <svg viewBox="0 0 12 12" width={px} height={px} aria-hidden="true">
-        <path d="M2.5 11V1.5" className="flag-pole" />
-        <path d="M3 1.8h6.8l-1.7 2.4 1.7 2.4H3z" className="flag-cloth" />
-      </svg>
     </span>
   );
 }

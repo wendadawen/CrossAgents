@@ -286,33 +286,9 @@ struct Live {
     stderr: StderrTail,
 }
 
-/// Best-known context window (in tokens) for an Antigravity model slug, or `None` when the
-/// model family is unknown so the UI does not fabricate a percentage.
-pub fn context_window_for(model: Option<&str>) -> Option<u64> {
-    let m = model?.trim().to_ascii_lowercase();
-    if m.is_empty() || m == "auto" {
-        return None;
-    }
-    if m.contains("gemini") {
-        return Some(1_000_000);
-    }
-    if m.contains("claude") {
-        return Some(if m.contains("1m") { 1_000_000 } else { 200_000 });
-    }
-    if m.starts_with("gpt-4.1") {
-        return Some(1_000_000);
-    }
-    if m.starts_with("gpt-5") || m.contains("codex") {
-        return Some(272_000);
-    }
-    if m.starts_with("gpt-oss-") {
-        return Some(128_000);
-    }
-    if m.starts_with("o3") || m.starts_with("o4") || m.starts_with("gpt-4") {
-        return Some(200_000);
-    }
-    None
-}
+/// Best-known context window for a model slug; shared with the other drivers that do not
+/// report one up front (crate::context_window).
+pub use crate::context_window::context_window_for;
 
 /// Reads the concrete model slug recorded in Antigravity CLI's on-disk transcript when
 /// `init` omitted `model` (happens when `--model` is not passed). Best effort.
