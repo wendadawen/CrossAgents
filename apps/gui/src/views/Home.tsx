@@ -7,6 +7,7 @@ import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
 import { replaceNavigate } from "../router";
 import { useIsTouch } from "../lib/useInputMode";
+import { useIsNarrow } from "../lib/layout";
 import { Avatar, ErrorBox, Field, Icon, VendorMark, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
 import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
@@ -202,6 +203,7 @@ export function HomeView() {
   // the agent takes is only known once it exists; the hub checks then and says why.
   const files = useHeld(setError);
   const touch = useIsTouch();
+  const narrow = useIsNarrow();
   const ref = useRef<HTMLTextAreaElement>(null);
 
   // The files come back once, after `useHeld` exists; the text was restored above.
@@ -901,7 +903,8 @@ export function HomeView() {
   const chipLabel = (c: Choice) => {
     const login = accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined;
     const label = usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, quota.data?.accounts ?? [], c.account).label;
-    return `${shortModelLabel(label)}${login ? `（${login}）` : ""}`;
+    // A phone has room for the model's name only (docs/design/v4 §6.7); the login is in the menu.
+    return `${shortModelLabel(label)}${login && !narrow ? `（${login}）` : ""}`;
   };
 
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
@@ -919,6 +922,70 @@ export function HomeView() {
               ? `节点「${activeRemote.name}」上没有检测到可用的 CLI 模型`
               : t("home.noModels")
             : undefined;
+
+  // The model and its reasoning: inside the box on a desktop; on a phone in the row of choices
+  // under it, which scrolls, so the box keeps only attach and send (docs/design/v4 §6.7).
+  const setup = (
+    <>
+      {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
+        <ChipMenu
+          className="chip-model"
+          icon={<VendorMark plugin={chatModel.plugin} size={14} />}
+          label={chipLabel(chatModel)}
+          title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
+          items={chatItems}
+          searchable
+          footer={effortFooter}
+          openSignal={modelOpenSignal}
+          up
+        />
+      )}
+      {mode === "run" && !chosenSession && !chosenImport && lead && (
+        <ChipMenu
+          className="chip-model"
+          icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
+          label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
+          title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
+          items={leadItems}
+          searchable
+          footer={effortFooter}
+          openSignal={modelOpenSignal}
+          up
+        />
+      )}
+      {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
+      {!chosenSession && !chosenImport && activeChoice && (
+        <ReasoningPicks
+          plugin={activePlugin}
+          model={activeChoice.model}
+          effort={effortOn}
+          onChange={(nextModel, nextEffort) => {
+            if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
+              const next = { ...activeChoice, model: nextModel };
+              if (mode === "chat") {
+                setChatPick(next);
+                save(CHAT_MODEL_KEY, next);
+              } else choose({ kind: "model", ...next });
+            } else {
+              setEffort(nextEffort);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+  const optionsButton = mode === "chat" && (
+    <button
+      type="button"
+      className={`icon-btn options-btn ${options ? "on" : ""}`}
+      onClick={() => setOptions(!options)}
+      aria-expanded={options}
+      title={t("home.options")}
+      aria-label={t("home.options")}
+    >
+      <Icon name="sliders" size={15} />
+    </button>
+  );
 
   return (
     <div className="page ca-home-page">
@@ -992,65 +1059,12 @@ export function HomeView() {
           <div className="bar">
             <div className="bar-chips">
               {files.picker}
-              {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
-                <ChipMenu
-                  className="chip-model"
-                  icon={<VendorMark plugin={chatModel.plugin} size={14} />}
-                  label={chipLabel(chatModel)}
-                  title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
-                  items={chatItems}
-                  searchable
-                  footer={effortFooter}
-                  openSignal={modelOpenSignal}
-                  up
-                />
-              )}
-              {mode === "run" && !chosenSession && !chosenImport && lead && (
-                <ChipMenu
-                  className="chip-model"
-                  icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
-                  label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
-                  title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
-                  items={leadItems}
-                  searchable
-                  footer={effortFooter}
-                  openSignal={modelOpenSignal}
-                  up
-                />
-              )}
-              {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
-              {!chosenSession && !chosenImport && activeChoice && (
-                <ReasoningPicks
-                  plugin={activePlugin}
-                  model={activeChoice.model}
-                  effort={effortOn}
-                  onChange={(nextModel, nextEffort) => {
-                    if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
-                      const next = { ...activeChoice, model: nextModel };
-                      if (mode === "chat") {
-                        setChatPick(next);
-                        save(CHAT_MODEL_KEY, next);
-                      } else choose({ kind: "model", ...next });
-                    } else {
-                      setEffort(nextEffort);
-                    }
-                  }}
-                />
-              )}
+              {!narrow && setup}
             </div>
             <div className="bar-actions">
               {/* A chat's options (its permission, a worktree) wait behind this button; a work
                   group has none to set before it starts (docs/design/v4 §2.4). */}
-              {mode === "chat" && <button
-                type="button"
-                className={`icon-btn options-btn ${options ? "on" : ""}`}
-                onClick={() => setOptions(!options)}
-                aria-expanded={options}
-                title={t("home.options")}
-                aria-label={t("home.options")}
-              >
-                <Icon name="sliders" size={15} />
-              </button>}
+              {!narrow && optionsButton}
               <button
                 className="primary send"
                 disabled={!ready}
@@ -1088,6 +1102,8 @@ export function HomeView() {
               工作组
             </button>
           </div>
+          {narrow && setup}
+          {narrow && optionsButton}
           {nodeItems.length > 0 && (
             <ChipMenu
               icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}

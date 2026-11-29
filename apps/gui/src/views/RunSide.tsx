@@ -389,13 +389,17 @@ export function RunSide({
  * The same progress where the side does not fit (a phone, a narrow window): a strip under the
  * header, small ticks and 7 / 12, that opens the side as a sheet.
  */
-export function ProgressStrip({ run, tasks, agents }: { run: Run; tasks: Task[]; agents?: Agent[] }) {
+export function ProgressStrip({ run, tasks, agents, inline = false, waiting = false }: { run: Run; tasks: Task[]; agents?: Agent[]; inline?: boolean; waiting?: boolean }) {
   const { narrow, open, toggle } = useSideSlot();
   if (!narrow) return null;
   const lines = linesOf(run, tasks, agents);
   const done = lines.filter((l) => l.word.tone === "ok").length;
+  const you = waiting || lines.some((l) => l.word.tone === "you");
+  const label = `${lines.length > 0 ? `完成 ${done} 个，共 ${lines.length} 个` : "进度"}${you ? "，有事等你" : ""}，${open ? "收起" : "打开"}这一轮`;
   return (
-    <button type="button" className="ca-work-strip" onClick={toggle} aria-expanded={open} aria-label={open ? "收起进度" : "打开进度"}>
+    // `inline`: in the header, under the title, in place of the Leader's name (docs/design/v4
+    // §6.4): the progress costs no row of its own on a phone.
+    <button type="button" className={`ca-work-strip ${inline ? "inline" : ""}`.trim()} onClick={toggle} aria-expanded={open} aria-label={label}>
       {lines.length > 0 && (
         <span className="ca-work-mini" aria-hidden="true">
           {lines.map((l) => (
@@ -404,7 +408,8 @@ export function ProgressStrip({ run, tasks, agents }: { run: Run; tasks: Task[];
         </span>
       )}
       <span className="ca-work-strip-x">{lines.length > 0 ? `${done} / ${lines.length}` : "进度"}</span>
-      <Icon name="chevron" size={14} />
+      {you && <span className="ca-work-strip-you">等你</span>}
+      <Icon name="chevron" size={inline ? 12 : 14} />
     </button>
   );
 }

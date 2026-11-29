@@ -287,3 +287,41 @@ export function workRounds(): { state: MockState; script: Step[]; route: string 
 
   return { state, route: `#/work/${work.id}`, script: [] };
 }
+
+/**
+ * The work group the person reported from a real phone (docs/design/v4/phone-real/work-chat.jpg):
+ * a title far wider than a phone, a round of six tasks two of which are done, a message the
+ * orchestrator queued behind the running turn, and a reply carrying a long path, a long URL and
+ * a long command, the kind of content that pushed the conversation sideways.
+ */
+export function workPhone(): { state: MockState; script: Step[]; route: string } {
+  const scene = workRounds();
+  const { state } = scene;
+  const work = state.works![0];
+  work.title = "关注 antigravity 的这个会话 089a4c07-4f2e 里提到的界面第一性原理重设计";
+  const current = state.runs[2];
+  current.run.title = "界面第一性原理重设计（Opus 设计）与 14 个体验问题";
+  const [rex, mia, sam] = ["rex", "mia", "sam"].map((n) => state.agents.find((a) => a.name.toLowerCase() === n)!);
+  const keys = ["design", "work-ui", "usage", "sidebar", "fixes", "mobile"];
+  const plan = keys.map((k) => planned(k, `${k}：${k === "design" ? "写 v4 设计文档" : "按 v4 改界面"}`, "按 docs/design/v4 做。", "mia", [], []));
+  const who = [mia, rex, rex, sam, sam, mia];
+  current.tasks = plan.map((p, i) =>
+    task(current.run, p, { status: i < 2 ? "merged" : i < 4 ? "running" : "pending", assignee: i < 4 ? who[i] : undefined, template: who[i], minutesAgo: 30 - i }),
+  );
+  const lead = state.agents.find((a) => a.id === work.lead)!;
+  const t = state.transcripts.get(lead.id)!;
+  const running = t.turns[t.turns.length - 1];
+  running.items = [
+    ...running.items,
+    say(
+      "清掉，加了单测，现在在改前端对应的那一处，之后还要做工作组页重做：Leader 改名、删掉头部那条执行条，以及让「计划/合并」两个设置可以改，这一项要改 hub 接口。\n\n" +
+        "改动在 `apps/gui/src/views/SessionComposer.tsx:326-336` 和 `crates/crossagents-hub/src/orchestrator/work_settings_and_landing_policy.rs`，对照 https://github.com/wendadawen/CrossAgents/blob/main/docs/design/v4/README.md#6-手机端的根本原因-and-the-rules-that-follow 。\n\n" +
+        "后面的 usage 和 sidebar 没法和 work-ui 同时做：几个任务都要改同一份文案表和演示场景文件，同时改会互相冲突，所以排成一个接一个。",
+    ),
+    tool("Bash npm --prefix apps/gui run typecheck && npm --prefix apps/gui test -- --test-name-pattern=conversation-list-search-and-move", "command", "completed"),
+  ];
+  const queued = turn({ input: "CrossAgents notices (things you asked to hear about): task #usage was handed to Yara and is waiting for review", from: { kind: "orchestrator", run_id: current.run.id }, minutesAgo: 1, items: [], queued: true });
+  t.turns.push(queued.turn);
+  t.delivery = { state: "turn", queued: 1 };
+  return { ...scene, state };
+}

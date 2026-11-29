@@ -121,7 +121,7 @@ function remoteHtmlPlugin(target: "android" | "web"): Plugin {
       ? "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https: wss: http: ws:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
       : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https: wss: http: ws:; object-src 'none'; base-uri 'none'; form-action 'none'";
   const headTags = [
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />',
     '    <meta name="apple-mobile-web-app-capable" content="yes" />',
     '    <meta name="mobile-web-app-capable" content="yes" />',
     '    <meta name="apple-mobile-web-app-title" content="CrossAgents" />',

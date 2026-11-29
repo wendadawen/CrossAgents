@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { ChevronLeft, Cpu, Gauge, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
+import { Cpu, Gauge, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
@@ -30,6 +30,7 @@ import { useBackHandler } from "./lib/useBackHandler";
 import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
 import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPane } from "./shell/ConversationListPane";
+import { NarrowBackButton } from "./shell/BackButton";
 import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn, useToolsFloat } from "./ToolColumn";
@@ -149,6 +150,13 @@ function Sessions({ primary, question, messageId, mobileShell }: { primary: stri
       <div className={`split-session split-beside ${doomed === "beside" ? "doomed" : ""}`}><SessionView key={beside} name={beside} onClose={closeBeside} /><button className="split-switch" onClick={() => focusSession(primary)}>切换到另一会话</button></div>
     </div>
   );
+}
+
+/** Every scrolled list or page on screen back to its top, the way a phone's tab bar does it. */
+function scrollStageToTop() {
+  for (const el of document.querySelectorAll<HTMLElement>(".ca-stage *")) {
+    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) el.scrollTo({ top: 0, behavior: "smooth" });
+  }
 }
 
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
@@ -368,10 +376,13 @@ export function App() {
   const below = !isNarrow && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
   useBackHandler(Boolean(drawer && floatTools), closeTools);
 
-  // From another tab, 「对话」 returns to the conversation last open here (a conversation that no
-  // longer exists falls back to the home); on the 对话 tab itself it stays `#/`.
+  // On a desktop, 「对话」 from another tab returns to the conversation last open here (a
+  // conversation that no longer exists falls back to the home): the list stays beside it, so
+  // coming back to the open conversation is coming back to the page as it was. On a phone the
+  // list is the 对话 tab's own page and a conversation is a page pushed on top of it, so a tab
+  // always opens its root, as every phone's tab bar does (docs/design/v4 §6.0.1 rule 5).
   const chatsHref =
-    rootTab === "chats"
+    rootTab === "chats" || isNarrow
       ? "#/"
       : "#" + buildHash(...chatsReturnTarget(recalledChatRoute(browserSession()), (seg) => !agents.data || agents.data.some((ag) => ag.id === seg || sessionLabel(ag) === seg)));
 
@@ -386,18 +397,12 @@ export function App() {
 
   const mainCol = (
     <div className="ca-main-col">
+      {/* The same header as every page pushed on a tab: the back icon, then the page's name
+          (docs/design/v4 §6.1). */}
       {isNarrow && (section === "new" || (section === "ext" && Boolean(a && b))) && (
-        <div className="ca-sub-header">
-          <button
-            type="button"
-            className="ca-sub-back"
-            onClick={() => stepBack(route)}
-          >
-            <ChevronLeft size={18} />
-            返回
-          </button>
-          <span className="ca-sub-title">{section === "new" ? "新建会话" : "扩展页面"}</span>
-          <span className="ca-sub-actions" />
+        <div className="topbar ca-pg-phhead">
+          <NarrowBackButton onClick={() => stepBack(route)} />
+          <h1 className="title">{section === "new" ? "新对话" : "扩展页面"}</h1>
         </div>
       )}
       <main className="main">
@@ -662,6 +667,12 @@ export function App() {
               className={`ca-tab-btn ${rootTab === item.id ? "active" : ""}`}
               aria-current={rootTab === item.id ? "page" : undefined}
               aria-label={item.badge ? `${item.label}，${item.badge} 项` : undefined}
+              onClick={(e) => {
+                // The tab already showing its root: a second tap goes back to the top.
+                if (rootTab !== item.id || window.location.hash !== item.href) return;
+                e.preventDefault();
+                scrollStageToTop();
+              }}
             >
               {item.icon}
               <span>{item.label}</span>

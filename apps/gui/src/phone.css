@@ -1,0 +1,486 @@
+/* The phone layer (docs/design/v4 §6.0.1). Loaded last (main.tsx), so what is here wins over
+   the desktop rules and the older narrow rules it corrects.
+
+   A phone is not a narrow desktop. Everything in this file follows from that:
+   1. The screen is what the person can see: the shell is as tall as the visual viewport
+      (lib/phoneViewport.ts), so the keyboard makes the conversation shorter and never pushes
+      the header away; the status bar and home indicator keep their room (safe areas).
+   2. Nothing floats over the text, and nothing is there only for a mouse: no drawn scrollbar,
+      no turn map, no copy icons waiting for a hover. A long press opens what a hover would show.
+   3. The page never scrolls sideways. Prose wraps anywhere it must; code, tables and diagrams
+      scroll inside their own box.
+   4. One row for what is secondary: progress lives in the header, the queue is one line, the
+      composer is one line until the person starts typing.
+   5. Touch targets are at least 44px; edges are 16px; text is 15px, secondary 13px. */
+
+/* ---- 1. The visible area ------------------------------------------------------------------ */
+
+html,
+body,
+#root {
+  height: var(--app-height, 100%);
+}
+
+@media (max-width: 759px) {
+  /* While the keyboard is up the tab bar would ride on it; it steps aside. */
+  .ca-keyboard .ca-tabbar {
+    display: none;
+  }
+
+  /* The home indicator is under the keyboard then: no padding for it. */
+  .ca-keyboard .composer-wrap {
+    padding-bottom: var(--sp-2);
+  }
+
+  .composer-wrap {
+    padding: 0 var(--sp-3) calc(var(--sp-2) + var(--safe-bottom));
+  }
+
+  .ca-tab-btn {
+    font-size: var(--fs-sm);
+  }
+}
+
+/* ---- 2. Nothing over the text, nothing for a mouse only -------------------------------- */
+
+@media (max-width: 759px), (pointer: coarse) {
+  .convo-wrap > .scroll-track,
+  .convo-wrap > .turn-map {
+    display: none;
+  }
+
+  /* The native scrollbar is back (the drawn one hid it). */
+  .convo-wrap > .convo {
+    scrollbar-width: auto;
+  }
+}
+
+@media (hover: none) {
+  .turn .msg-copy,
+  .turn .copy-row {
+    display: none;
+  }
+
+  /* A long press opens the message's sheet (SessionMessage useMessageSheet), not the system
+     text callout. */
+  .turn .agent-text,
+  .turn .bubble {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* ---- 3. Never sideways --------------------------------------------------------------------- */
+
+@media (max-width: 759px) {
+  .convo,
+  .page,
+  .ca-conv-scroll {
+    overflow-x: hidden;
+  }
+
+  .prose,
+  .bubble-text,
+  .agent-text {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .prose :not(pre) > code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .prose img,
+  .prose video,
+  .prose svg {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+/* ---- The header of a page pushed on a tab ------------------------------------------------ */
+
+@media (max-width: 759px) {
+  /* Back is always there and always 44px; the title gives way, on one line, with an ellipsis;
+     the state word does not. */
+  .topbar > .ca-back-btn,
+  .topbar .ca-back-btn {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .pane.ca-chat > .ca-chat-head {
+    padding: 0 var(--sp-1) 0 0;
+    gap: 0;
+  }
+
+  .pane.ca-chat > .ca-chat-head > .ca-chat-titles {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 0;
+    overflow: hidden;
+  }
+
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles > .title,
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles > .ca-work-title-btn,
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles .name-button {
+    display: block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  .pane.ca-chat > .ca-chat-head > .v3-st {
+    flex: none;
+    margin: 0 var(--sp-1);
+  }
+
+  .pane.ca-chat > .ca-chat-head .ca-ctx {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .pane.ca-chat > .ca-chat-head .ca-ctx-text {
+    display: none;
+  }
+
+  .pane.ca-chat > .ca-chat-head .more-toggle {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* A work group's progress, in the header under its name (RunSide ProgressStrip inline). */
+  .ca-work-strip.inline {
+    width: auto;
+    max-width: 100%;
+    padding: 0;
+    gap: var(--sp-2);
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: var(--fs-ui);
+    line-height: 1.3;
+  }
+
+  .ca-work-strip.inline .ca-work-mini {
+    grid-auto-columns: 5px;
+    max-width: 96px;
+  }
+
+  .ca-work-strip.inline .ca-work-mini i {
+    height: 10px;
+  }
+
+  .ca-work-strip.inline .ca-work-strip-x {
+    flex: none;
+    font-size: var(--fs-ui);
+  }
+}
+
+.ca-work-strip-you {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--you);
+  font-size: var(--fs-ui);
+  font-weight: var(--fw-strong);
+}
+
+.ca-work-strip-you::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--you);
+}
+
+/* ---- The conversation -------------------------------------------------------------------- */
+
+@media (max-width: 759px) {
+  .pane.ca-chat .convo-inner {
+    padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  }
+
+  /* Reading size on a phone: 15px for what was said. */
+  .pane.ca-chat .turn .agent-text .prose,
+  .pane.ca-chat .turn .bubble-md .prose {
+    font-size: var(--fs-title);
+  }
+
+  /* My own words: a bubble on the right, no 「我」 and no avatar (docs/design/v4 §6.3). */
+  .turn .person-message-name,
+  .turn .person-message > .chat-avatar,
+  .turn .person-message > .avatar {
+    display: none;
+  }
+
+  .turn .person-message,
+  .turn .person-message.with-avatar {
+    gap: 0;
+  }
+
+  .turn .person-message:not(.with-avatar) .bubble,
+  .turn .person-message.with-avatar {
+    max-width: 85%;
+  }
+
+  /* The reply's author: the name only. */
+  .turn .ca-chat-by .avatar {
+    display: none;
+  }
+
+  /* What sits on the composer: as wide as the composer, one line each. */
+  .pane.ca-chat .dock > .dock-asks,
+  .pane.ca-chat .dock > .queue,
+  .pane.ca-chat .dock > .run-strip,
+  .pane.ca-chat .dock > .needs-you {
+    width: calc(100% - 2 * var(--sp-3));
+  }
+
+  .queue.queue-compact .queue-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    min-height: 36px;
+    white-space: nowrap;
+  }
+
+  .queue-peek {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-3);
+    font-size: var(--fs-ui);
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .queue.queue-compact .queue-row {
+    min-width: 0;
+  }
+
+  .queue.queue-compact .queue-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* One line until the person starts on a message (SessionComposer `collapsed`). */
+  .composer.composer-collapsed {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .composer.composer-collapsed > textarea {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .composer.composer-collapsed .bar {
+    flex: none;
+  }
+
+  .composer.composer-collapsed .composer-bar-chips,
+  .composer.composer-collapsed .composer-bar-actions > :not(.send) {
+    display: none;
+  }
+
+  .composer .send {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 759px) {
+  /* The sheet names the round 「第 3 轮」; how many there are is in the picker it opens. */
+  .ca-round-pick .ca-round-of {
+    display: none;
+  }
+}
+
+/* ---- Every page's header: the name 16px from the edge, like the rows under it ----------- */
+
+@media (max-width: 759px) {
+  .topbar.ca-pg-phhead {
+    padding: 0 var(--sp-2) 0 var(--sp-4);
+  }
+
+  .topbar.ca-pg-phhead .title {
+    margin-left: 0;
+  }
+
+  /* A page pushed on a tab: the back icon's 44px stands in for the edge. */
+  .topbar.ca-pg-phhead:has(> .ca-back-btn) {
+    padding-left: 0;
+  }
+
+  .ca-conv-head {
+    padding: 0 var(--sp-1) 0 var(--sp-4);
+  }
+}
+
+/* ---- 对话列表 ------------------------------------------------------------------------------ */
+
+@media (max-width: 759px) {
+  /* 等你 is the one to see from across the room: a bigger dot and a bold title; 在做 a small dot. */
+  .ca-conv-open .v3-dot.you {
+    width: 8px;
+    height: 8px;
+  }
+
+  .ca-conv-open .v3-dot.act {
+    width: 6px;
+    height: 6px;
+  }
+
+  .ca-conv-open:has(.v3-dot.you) .ca-conv-name {
+    font-weight: var(--fw-strong);
+  }
+
+  .ca-conv-group-head,
+  .ca-conv-group > h3 {
+    font-size: var(--fs-ui);
+  }
+}
+
+/* ---- 待办 ---------------------------------------------------------------------------------- */
+
+@media (max-width: 759px) {
+  .ca-pg-item {
+    padding: var(--sp-4);
+  }
+
+  .ca-pg-item-opts {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--sp-2);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ca-pg-item-opts::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ca-pg-item-opts > .v3-btn {
+    flex: none;
+    min-height: 40px;
+  }
+
+  .ca-pg-item-links {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-5);
+  }
+
+  .ca-pg-item-links > .v3-btn {
+    min-height: 40px;
+  }
+
+  .ca-pg-link {
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--act);
+    font-size: var(--fs-ui);
+  }
+
+  .ca-pg-link:hover:not(:disabled) {
+    background: transparent;
+    color: var(--act);
+    text-decoration: underline;
+  }
+}
+
+/* ---- 设置 → AI 服务: one row a service ---------------------------------------------------- */
+
+@media (max-width: 759px) {
+  .ca-svc-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    min-height: 56px;
+    padding: 0;
+  }
+
+  .ca-svc-name {
+    display: contents;
+  }
+
+  .ca-svc-open {
+    flex: none;
+    padding: 0;
+    font-size: var(--fs-body);
+    font-weight: var(--fw-medium);
+  }
+
+  .ca-svc-cell {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .ca-svc-cell::before {
+    content: none;
+  }
+
+  /* 账号 takes what is left and gives way first; the state word keeps its room. */
+  .ca-svc-cell[data-label="账号"] {
+    order: 2;
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    color: var(--ink-3);
+    font-size: var(--fs-ui);
+  }
+
+  .ca-svc-cell[data-label="状态"] {
+    order: 3;
+    flex: none;
+    font-size: var(--fs-ui);
+  }
+
+  .ca-svc-more {
+    display: none;
+  }
+
+  .ca-svc-chev {
+    order: 4;
+    flex: none;
+  }
+}
+
+/* ---- 新对话 -------------------------------------------------------------------------------- */
+
+@media (max-width: 759px) {
+  /* The header says 新对话; the box starts right under it, not in the middle of the screen. */
+  .ca-home-title {
+    display: none;
+  }
+
+  .page-inner.home.ca-home {
+    justify-content: flex-start;
+    min-height: 0;
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+}

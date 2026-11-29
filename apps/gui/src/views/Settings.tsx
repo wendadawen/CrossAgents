@@ -4,15 +4,17 @@
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { errorText } from "../api";
+import { ChevronRight } from "lucide-react";
+import { NarrowBackButton } from "../shell/BackButton";
+import { api, errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
 import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
 import { avatarDataUrlFromFile } from "../avatarImages";
 import { ChatAvatar } from "../ChatAvatar";
 import { ErrorBox, SettingLabel, type IconName } from "../components";
-import { useConnectionStatus, useHubInfo, usePlugins } from "../hub";
+import { useConnectionStatus, useHubInfo, usePlugins, useSharedHubResource, useSharedNetwork } from "../hub";
+import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
@@ -74,17 +76,37 @@ export function SettingsView({ page }: { page?: string }) {
   const plugins = usePlugins();
   // The phone list's right-hand values (v3-p-set.png): only facts that are cheap and certain.
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
-  const valueOf = (key: string) => (key === "services" && serviceCount ? `${serviceCount} 个` : key === "about" ? __BUILD__.version : undefined);
+  // Every row says where it stands now (docs/design/v4 §6.6); nothing when it is not known yet.
+  const network = useSharedNetwork();
+  const remote = useRemoteSnapshot();
+  const deviceList = useSharedHubResource(
+    isNarrow && devices.show && !devices.disabled ? "devices" : null,
+    () => api.listDevices().then((r) => r.devices),
+    (e) => e.type === "device.created" || e.type === "device.updated" || e.type === "device.revoked",
+  );
+  const liveDevices = deviceList.data?.filter((d) => !d.revoked_at).length;
+  const valueOf = (key: string): string | undefined => {
+    switch (key) {
+      case "services":
+        return serviceCount ? `${serviceCount} 个` : undefined;
+      case "network":
+        return network.data ? (network.data.default_proxy ? "代理已开" : "直连") : undefined;
+      case "connection":
+        // A phone reaches a hub by pairing: that hub's host. The desktop app is its own hub.
+        return remote ? remote.pairing?.host || undefined : "本机";
+      case "devices":
+        return liveDevices ? `${liveDevices} 台` : undefined;
+      case "about":
+        return __BUILD__.version;
+    }
+    return undefined;
+  };
 
   return (
     <>
       {isNarrow && (
         <div className="topbar ca-pg-phhead">
-          {isSubpage && (
-            <button type="button" className="v3-ib ca-back-btn" onClick={() => stepBack(route)} aria-label="返回设置" title="返回设置">
-              <ChevronLeft size={20} />
-            </button>
-          )}
+          {isSubpage && <NarrowBackButton onClick={() => stepBack(route)} label="返回设置" />}
           <h1 className="title" title={isSubpage ? current.hint : undefined}>
             {isSubpage ? current.label : "设置"}
           </h1>
