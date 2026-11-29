@@ -445,6 +445,8 @@ type ChildStdio = (
 );
 
 fn spawn_child(spec: &HostSpec) -> std::io::Result<ChildStdio> {
+    let mut spec = spec.clone();
+    crate::process::ensure_cli_path_in_env(&mut spec.env, &spec.program);
     #[cfg(windows)]
     {
         let launch_spec = crate::launch::LaunchSpec {

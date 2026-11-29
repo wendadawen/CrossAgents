@@ -436,6 +436,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     ]);
     child.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
+    crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
     child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

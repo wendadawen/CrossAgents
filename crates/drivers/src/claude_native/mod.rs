@@ -1454,6 +1454,7 @@ pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Val
         .args(["auth", "status"])
         .env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
+    crate::process::apply_cli_path_with_env(&mut command, program, &process_env);
     command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
@@ -1500,6 +1501,7 @@ pub async fn probe_account(
         ])
         .env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut command, &process_env);
+    crate::process::apply_cli_path_with_env(&mut command, program, &process_env);
     command
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())

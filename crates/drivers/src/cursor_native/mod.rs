@@ -30,7 +30,8 @@ use tokio::sync::mpsc;
 use crate::launch::{LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{
-    apply_env_with_proxy_overrides, check_proxy, system_proxy_env, without_internal_env,
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, system_proxy_env,
+    without_internal_env,
 };
 use wire::{ChatArgs, Line, Turn};
 
@@ -139,6 +140,7 @@ impl Driver for CursorNativeDriver {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         apply_env_with_proxy_overrides(&mut create, &process_env);
+        apply_cli_path_with_env(&mut create, Path::new(&program), &process_env);
         // spawn_tree also hides the console window on Windows.
         let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut create)
             .map_err(|e| CoreError::Agent(format!("Cursor create-chat failed: {e}")))?;

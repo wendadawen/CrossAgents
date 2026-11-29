@@ -118,7 +118,8 @@ impl CursorAccounts {
         let (program, rest) = command
             .split_first()
             .ok_or_else(|| "empty Cursor command".to_owned())?;
-        let mut child = tokio::process::Command::new(resolve_program(program));
+        let program_path = resolve_program(program);
+        let mut child = tokio::process::Command::new(&program_path);
         child.args(rest).args(args);
         let mut env = crate::proxy_env_with_base(
             system_proxy_env()
@@ -130,13 +131,15 @@ impl CursorAccounts {
         crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut env)
             .await
             .map_err(|e| e.to_string())?;
-        for (key, value) in &without_internal_env(&env) {
+        let clean_env = without_internal_env(&env);
+        for (key, value) in &clean_env {
             if value.is_empty() {
                 child.env_remove(key);
             } else {
                 child.env(key, value);
             }
         }
+        crossagents_drivers::process::apply_cli_path_with_env(&mut child, &program_path, &clean_env);
         child
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

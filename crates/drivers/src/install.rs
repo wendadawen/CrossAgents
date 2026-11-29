@@ -14,7 +14,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::process::{apply_env_with_proxy_overrides, hide_console, proxy_env_for, resolve_program};
+use crate::process::{
+    apply_cli_path_with_env, apply_env_with_proxy_overrides, hide_console, proxy_env_for,
+    resolve_program,
+};
 
 /// How long an install or upgrade may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -104,6 +107,7 @@ where
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     apply_env_with_proxy_overrides(&mut command, &env);
+    apply_cli_path_with_env(&mut command, &program, &env);
     command
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .env("DISABLE_AUTOUPDATER", "1");

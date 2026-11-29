@@ -180,7 +180,8 @@ impl AntigravityAccounts {
                     None => None,
                 },
             };
-            let mut child = tokio::process::Command::new(resolve_program(program));
+            let program_path = resolve_program(program);
+            let mut child = tokio::process::Command::new(&program_path);
             child
                 .args(rest)
                 .args(args)
@@ -188,6 +189,7 @@ impl AntigravityAccounts {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true);
+            crossagents_drivers::process::apply_cli_path(&mut child, &program_path);
             apply_proxy_env(&mut child, resolved_proxy.as_deref());
             prepare_query(&mut child);
             let output = tokio::time::timeout(CLI_TIMEOUT, child.output())

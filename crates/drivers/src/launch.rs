@@ -285,6 +285,7 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             }
         }
     }
+    crate::process::ensure_cli_path_in_env(&mut spec.env, &spec.program);
     if let Some(owner) = &spec.owner
         && let Some(settings) = host::settings()
     {

@@ -85,6 +85,16 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   const webPush = readRepo("crates/hub/src/web_push.rs");
   assert.equal(webPush.includes("http_client_for_proxy_async"), true);
 
+  const processRs = readRepo("crates/drivers/src/process.rs");
+  assert.equal(processRs.includes("pub fn apply_cli_path("), true);
+  assert.equal(processRs.includes("pub fn apply_cli_path_with_env("), true);
+  assert.equal(processRs.includes("pub fn ensure_cli_path_in_env("), true);
+  assert.equal(readRepo("crates/drivers/src/launch.rs").includes("ensure_cli_path_in_env"), true);
+  assert.equal(readRepo("crates/drivers/src/host/serve.rs").includes("ensure_cli_path_in_env"), true);
+  assert.equal(readRepo("crates/drivers/src/locate.rs").includes("apply_cli_path"), true);
+  assert.equal(readRepo("crates/drivers/src/install.rs").includes("apply_cli_path_with_env"), true);
+  assert.equal(readRepo("crates/hub/src/accounts/mod.rs").includes("apply_cli_path_with_env"), true);
+
   const rawLeak = /proxy[^;\n]*\{(?:proxy|raw):\?\}/i;
   for (const dir of ["crates/hub/src", "crates/link/src"]) {
     for (const file of walkRsFiles(dir)) {

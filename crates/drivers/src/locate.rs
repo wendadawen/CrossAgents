@@ -1133,6 +1133,7 @@ impl Cli {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
+        crate::process::apply_cli_path(&mut command, Path::new(program));
         hide_console(&mut command);
         let child = command.spawn().ok()?;
         let pid = child.id();

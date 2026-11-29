@@ -3,7 +3,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -395,6 +396,94 @@ pub fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)
             cmd.env(key, value);
         }
     }
+}
+
+fn is_path_key(key: &str) -> bool {
+    if cfg!(windows) {
+        key.eq_ignore_ascii_case("PATH")
+    } else {
+        key == "PATH"
+    }
+}
+
+/// Pure PATH builder: prepends `program`'s parent directory (so nvm/fnm/volta shims
+/// resolve their sibling `node` binary first) and appends `extra` dirs without duplicates.
+fn merge_path_dirs(
+    program: Option<&Path>,
+    inherited: Option<&OsStr>,
+    extra: &[PathBuf],
+) -> OsString {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let same = |a: &Path, b: &Path| {
+        if cfg!(windows) {
+            a.to_string_lossy()
+                .eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    let mut push_dir = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && !dirs.iter().any(|have| same(have, &dir)) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(parent) = program.and_then(Path::parent) {
+        push_dir(parent.to_path_buf());
+    }
+    if let Some(raw) = inherited {
+        for dir in std::env::split_paths(raw) {
+            push_dir(dir);
+        }
+    }
+    for dir in extra {
+        push_dir(dir.clone());
+    }
+    std::env::join_paths(&dirs).unwrap_or_else(|_| inherited.unwrap_or_default().to_owned())
+}
+
+/// Builds a child `PATH` that keeps `program`'s directory first and includes
+/// [`crate::locate::Machine::path_dirs`] (nvm, fnm, volta, bun, Homebrew, Windows registry).
+pub fn augmented_path_for(program: Option<&Path>, inherited: Option<&OsStr>) -> OsString {
+    let base = inherited
+        .map(OsStr::to_os_string)
+        .or_else(|| std::env::var_os("PATH"));
+    let extra = crate::locate::Machine::default().path_dirs();
+    merge_path_dirs(program, base.as_deref(), &extra)
+}
+
+/// Sets a child command's `PATH` so GUI-launched processes find sibling runtimes (such as
+/// `node` next to an nvm-installed CLI) even under minimal launchd/desktop `PATH`.
+pub fn apply_cli_path(cmd: &mut Command, program: impl AsRef<Path>) {
+    cmd.env("PATH", augmented_path_for(Some(program.as_ref()), None));
+}
+
+/// Like [`apply_cli_path`], preserving any explicit `PATH` override present in `env`.
+pub fn apply_cli_path_with_env(
+    cmd: &mut Command,
+    program: impl AsRef<Path>,
+    env: &[(String, String)],
+) {
+    let override_path = env
+        .iter()
+        .rev()
+        .find(|(k, _)| is_path_key(k))
+        .map(|(_, v)| OsStr::new(v.as_str()));
+    cmd.env(
+        "PATH",
+        augmented_path_for(Some(program.as_ref()), override_path),
+    );
+}
+
+/// Ensures `env` carries an augmented `PATH` for `program` while preserving any explicit `PATH`.
+pub fn ensure_cli_path_in_env(env: &mut Vec<(String, String)>, program: &Path) {
+    let existing = env
+        .iter()
+        .rev()
+        .find(|(k, _)| is_path_key(k))
+        .map(|(_, v)| OsString::from(v));
+    let merged = augmented_path_for(Some(program), existing.as_deref());
+    env.retain(|(k, _)| !is_path_key(k));
+    env.push(("PATH".to_owned(), merged.to_string_lossy().into_owned()));
 }
 
 /// Whether `key` is one of the proxy environment variables a `"direct"` override clears.
@@ -2054,6 +2143,44 @@ mod tests {
         assert_eq!(
             parse_proxy_settings(reg).as_deref(),
             Some("socks5://127.0.0.1:10808")
+        );
+    }
+
+    #[test]
+    fn merge_path_dirs_prepends_program_parent_and_dedups_extra() {
+        let joined = merge_path_dirs(
+            Some(Path::new("/Users/demo/.nvm/versions/node/v22.22.2/bin/codebuddy")),
+            Some(OsStr::new("/usr/bin:/bin")),
+            &[
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/Users/demo/.nvm/versions/node/v22.22.2/bin"),
+            ],
+        );
+        let dirs: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/Users/demo/.nvm/versions/node/v22.22.2/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+            ]
+        );
+
+        // Bare command names (`parent()` == `""`) must not inject an empty PATH segment.
+        let bare = merge_path_dirs(
+            Some(Path::new("codebuddy")),
+            Some(OsStr::new("/usr/bin")),
+            &[PathBuf::from("/opt/homebrew/bin")],
+        );
+        let bare_dirs: Vec<PathBuf> = std::env::split_paths(&bare).collect();
+        assert_eq!(
+            bare_dirs,
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/homebrew/bin")
+            ]
         );
     }
 }

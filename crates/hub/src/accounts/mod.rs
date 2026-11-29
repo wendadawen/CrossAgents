@@ -1375,12 +1375,18 @@ impl Accounts {
         if let Some(mut old) = self.logins.lock().await.remove(id) {
             old.kill();
         }
-        let mut command = tokio::process::Command::new(resolve_program(program));
+        let program_path = resolve_program(program);
+        let mut command = tokio::process::Command::new(&program_path);
         command.args(args).no_window();
         for key in &login.env_remove {
             command.env_remove(key);
         }
         command.envs(&login.env);
+        crossagents_drivers::process::apply_cli_path_with_env(
+            &mut command,
+            &program_path,
+            &login.env,
+        );
         crossagents_drivers::process::apply_proxy_env(&mut command, resolved_proxy.as_deref());
         command
             .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")

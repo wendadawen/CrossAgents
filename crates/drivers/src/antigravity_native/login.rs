@@ -23,7 +23,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::process::{hide_console, resolve_program};
+use crate::process::{apply_cli_path, hide_console, resolve_program};
 
 /// How long the CLI gets to print its sign-in link.
 const URL_WAIT: Duration = Duration::from_secs(30);
@@ -110,7 +110,8 @@ impl SignIn {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| CoreError::Agent("empty Antigravity command".into()))?;
-        let mut cmd = Command::new(resolve_agy(program));
+        let program_path = resolve_agy(program);
+        let mut cmd = Command::new(&program_path);
         cmd.args(args)
             .arg("acp")
             .arg("--login")
@@ -119,6 +120,7 @@ impl SignIn {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_cli_path(&mut cmd, &program_path);
         hide_console(&mut cmd);
         let mut child = cmd
             .spawn()

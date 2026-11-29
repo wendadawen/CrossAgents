@@ -339,6 +339,7 @@ pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option
     cmd.args(extra).args(["status", "-o", "json"]);
     cmd.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
+    crate::process::apply_cli_path_with_env(&mut cmd, Path::new(program), &process_env);
     cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -371,6 +372,7 @@ pub async fn list_models(
     cmd.args(extra).arg("--list-models");
     cmd.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
+    crate::process::apply_cli_path_with_env(&mut cmd, Path::new(program), &process_env);
     cmd.current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -492,6 +494,7 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
     ]);
     child.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
+    crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
     child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
