@@ -765,7 +765,17 @@ else process.exit(1);
             Some(format!("http://127.0.0.1:{port}/").as_str())
         );
         assert!(!login.opens_browser);
-        assert!(login.env.is_empty() && login.env_remove.is_empty());
+        // The login carries only the proxy policy's variables, whatever this shell has
+        // set: the system proxy variables are passed through, nothing else is added.
+        let (env, env_remove) = crate::login_env_with_proxy(Vec::new(), None);
+        assert_eq!(login.env, env);
+        assert_eq!(login.env_remove, env_remove);
+        let is_proxy_var = |key: &str| {
+            let key = key.to_ascii_uppercase();
+            key.ends_with("_PROXY") || key == "NO_PROXY"
+        };
+        assert!(login.env.keys().all(|k| is_proxy_var(k)));
+        assert!(login.env_remove.iter().all(|k| is_proxy_var(k)));
     }
 
     #[test]
