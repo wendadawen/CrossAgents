@@ -1,102 +1,93 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Plus, Search, X } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Work } from "@bindings/Work";
 import { useDelivery, useUnread } from "../activity";
-import { Avatar, VendorMark, agentTone, ago, displayName, sessionLabel, useAgents, vendorName } from "../components";
+import { Avatar, displayName, sessionLabel, useAgents, vendorName } from "../components";
 import { useConnectionStatus, useHubInfo, useWorks } from "../hub";
 import { useFeatureSupport } from "../lib/features";
-import { CENTRE_MACHINE } from "../lib/sidebarTree";
+import { listTime } from "../lib/listTime";
 import { prettyModel } from "../lib/models";
-import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
+import { pinKey, togglePinned, usePinned } from "../lib/pins";
+import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, isRemoteNodeId, useNodes } from "../nodes";
 import { useQuestions } from "../questions";
 import { navigate, useRoute } from "../router";
-import { isConversation, selectWorkspace, wsName } from "../workspace";
+import { isConversation, projectOf, selectWorkspace, wsName } from "../workspace";
 
-type ConvEntry =
-  | {
-      kind: "work";
-      id: string;
-      title: string;
-      subtitle: string;
-      machineKey: string;
-      machineLabel: string;
-      updatedAt: string;
-      lead?: Agent;
-    }
-  | {
-      kind: "agent";
-      id: string;
-      title: string;
-      subtitle: string;
-      machineKey: string;
-      machineLabel: string;
-      updatedAt: string;
-      agent: Agent;
-      modelLabel: string;
-    };
+/** One row of the list: a conversation, or a work group (shown by its lead). */
+type ConvEntry = {
+  kind: "work" | "agent";
+  id: string;
+  title: string;
+  /** The project it belongs to; "" for a conversation outside any project. */
+  project: string;
+  /** Extra words the search matches: model, vendor, machine. */
+  searchText: string;
+  machineKey: string;
+  updatedAt: string;
+  /** Whose face the row shows and whose state it reports. */
+  agent?: Agent;
+  pin: string;
+};
 
-function ConvRowInner({
-  entry,
-  selected,
-  waiting,
-  unreadKind,
-}: {
-  entry: ConvEntry;
-  selected: boolean;
-  waiting: boolean;
-  unreadKind?: "done" | "error";
-}) {
-  const delivery = useDelivery(entry.kind === "agent" ? entry.agent.id : (entry.lead?.id ?? ""));
-  const liveAgent = entry.kind === "agent" ? entry.agent : entry.lead;
-  const busy = delivery ? delivery.state !== "idle" : liveAgent?.status === "running";
-  const tone = liveAgent ? agentTone(busy ? "running" : liveAgent.status) : { color: "ok" as const };
-  const isError = unreadKind === "error" || liveAgent?.status === "error";
-
+/** The 15px pin used on rows and in the 置顶 head; `filled` once pinned. */
+export function PinIcon({ filled = false, size = 15 }: { filled?: boolean; size?: number }) {
   return (
-    <button
-      type="button"
-      className={`ca-conv-row ${selected ? "selected" : ""}`}
-      onClick={() => navigate(entry.kind === "work" ? "work" : "s", entry.id)}
-    >
-      {liveAgent ? (
-        <Avatar agent={liveAgent} size={32} status />
-      ) : (
-        <span className={`dot ${tone.color}`} style={{ marginTop: 8 }} />
-      )}
-      <div className="ca-conv-body">
-        <div className="ca-conv-top">
-          <span className="ca-conv-name">{entry.title}</span>
-          {waiting ? (
-            <span className="chip small warn">待确认</span>
-          ) : (isError || unreadKind) ? (
-            <span className={`ca-unread-dot ${isError ? "danger" : ""}`} aria-label="未读" />
-          ) : (
-            <span className="ca-conv-time">{ago(entry.updatedAt)}</span>
-          )}
-        </div>
-        <div className="ca-conv-sub">{entry.subtitle || "新会话"}</div>
-        <div className="ca-conv-meta">
-          <span className="ca-conv-where">
-            {entry.kind === "work" ? "工作组 · " : ""}
-            {entry.machineLabel}
+    <svg className="ca-pin-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z" fill={filled ? "currentColor" : "none"} />
+      <path d="M12 14v6" />
+    </svg>
+  );
+}
+
+function ConvRow({ entry, selected, waiting, pinned }: { entry: ConvEntry; selected: boolean; waiting: boolean; pinned: boolean }) {
+  const agent = entry.agent;
+  const delivery = useDelivery(agent?.id ?? "");
+  const unread = useUnread()[agent?.id ?? ""];
+  const busy = agent ? (delivery ? delivery.state !== "idle" : agent.status === "running") : false;
+  const failed = agent?.status === "error" || unread?.kind === "error";
+  // One mark at most, and none when nothing is going on. Waiting is for the person, so it shows
+  // on every row but the one they are already looking at.
+  const mark: { tone: string; word: string } | null =
+    waiting && !selected ? { tone: "you", word: "待你确认" } : failed ? { tone: "back", word: "出错" } : busy ? { tone: "act", word: "在做" } : null;
+  const time = listTime(entry.updatedAt);
+  const pinWord = pinned ? "取消置顶" : "置顶";
+  return (
+    <div className={`ca-conv-row ${selected ? "selected" : ""}`}>
+      <button
+        type="button"
+        className="ca-conv-open"
+        onClick={() => navigate(entry.kind === "work" ? "work" : "s", entry.id)}
+        aria-current={selected ? "page" : undefined}
+        title={entry.title}
+      >
+        <span className={`ca-conv-av ${entry.kind === "work" ? "grp" : ""}`}>
+          {agent ? <Avatar agent={agent} size={22} /> : <span className="avatar ca-conv-av-blank" aria-hidden="true" />}
+        </span>
+        <span className="ca-conv-name">{entry.title}</span>
+        {mark && <span className={`v3-dot ${mark.tone}`} title={mark.word} aria-label={mark.word} role="img" />}
+        {pinned ? (
+          <span className="ca-conv-pinned" title="已置顶">
+            <PinIcon filled />
           </span>
-          {liveAgent && liveAgent.plugin !== "external" && (
-            <span
-              className="ca-conv-agent"
-              title={`Agent CLI：${vendorName(liveAgent.plugin)}${entry.kind === "agent" && entry.modelLabel ? ` · ${entry.modelLabel}` : ""}`}
-            >
-              <VendorMark plugin={liveAgent.plugin} size={11} />
-              <span className="ca-conv-agent-name">{vendorName(liveAgent.plugin)}</span>
-              {entry.kind === "agent" && entry.modelLabel && (
-                <span className="ca-conv-model">· {entry.modelLabel}</span>
-              )}
-            </span>
-          )}
-        </div>
-      </div>
-    </button>
+        ) : (
+          time && <span className="ca-conv-time">{time}</span>
+        )}
+      </button>
+      <button type="button" className="v3-ib sm ca-conv-pin" onClick={() => togglePinned(entry.pin)} title={pinWord} aria-label={`${pinWord}：${entry.title}`}>
+        <PinIcon filled={pinned} />
+      </button>
+    </div>
+  );
+}
+
+function Group({ head, children }: { head: ReactNode; children: ReactNode }) {
+  return (
+    <section className="ca-conv-group">
+      <h3 className="v3-gh">{head}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -109,11 +100,11 @@ export function ConversationListPane() {
   const nodes = useNodes();
   const hubInfo = useHubInfo();
   const questions = useQuestions();
-  const unread = useUnread();
   const connStatus = useConnectionStatus();
-  const snap = useRemoteSnapshot();
+  const pinned = usePinned();
 
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [machineFilter, setMachineFilter] = useState<string>("all");
   const [showArchived, setShowArchived] = useState(false);
 
@@ -132,12 +123,8 @@ export function ConversationListPane() {
     const allAgents = agents.data ?? [];
     const byId = new Map(allAgents.map((a) => [a.id, a]));
     const workLeadIds = new Set<string>((works.data ?? []).map((w: Work) => w.lead));
-    const nodeNameByKey = new Map<string, string>();
-    nodeNameByKey.set(CENTRE_MACHINE, hubLabel);
-    for (const n of remoteNodes) {
-      nodeNameByKey.set(n.id, n.name);
-      nodeNameByKey.set(n.name, n.name);
-    }
+    const machineName = (key: string) =>
+      key === CENTRE_MACHINE ? hubLabel : (remoteNodes.find((n) => n.id === key || n.name === key)?.name ?? (isRemoteNodeId(key) ? key : hubLabel));
 
     const active: ConvEntry[] = [];
     const archived: ConvEntry[] = [];
@@ -149,11 +136,12 @@ export function ConversationListPane() {
         kind: "work",
         id: w.id,
         title: w.title || wsName(w.repo) || "工作组",
-        subtitle: wsName(w.repo) || w.repo,
+        project: wsName(w.repo) || "",
+        searchText: ["工作组", machineName(mKey), lead ? vendorName(lead.plugin) : ""].join(" "),
         machineKey: mKey,
-        machineLabel: nodeNameByKey.get(mKey) ?? (isRemoteNodeId(mKey) ? mKey : hubLabel),
         updatedAt: w.updated_at || w.created_at,
-        lead,
+        agent: lead,
+        pin: pinKey.work(w.id),
       });
     }
 
@@ -161,174 +149,176 @@ export function ConversationListPane() {
       if (workLeadIds.has(a.id)) continue;
       if (!isConversation(a, byId) && !waitingAgents.has(a.id)) continue;
       const mKey = agentMachineKey(a);
-      const dir = wsName(a.home || a.cwd);
-      const title = sessionLabel(a) || displayName(a);
       const entry: ConvEntry = {
         kind: "agent",
         id: a.id,
-        title,
-        subtitle: a.topic || dir || prettyModel(a.model ?? ""),
+        title: sessionLabel(a) || displayName(a),
+        project: projectOf(a) ?? "",
+        searchText: [a.topic ?? "", displayName(a), a.model ? prettyModel(a.model) : "", vendorName(a.plugin), machineName(mKey)].join(" "),
         machineKey: mKey,
-        machineLabel: nodeNameByKey.get(mKey) ?? (isRemoteNodeId(mKey) ? mKey : hubLabel),
         updatedAt: a.created_at,
         agent: a,
-        modelLabel: a.model ? prettyModel(a.model) : "",
+        pin: pinKey.session(a.id),
       };
       if (a.archived_at) archived.push(entry);
       else active.push(entry);
     }
 
-    active.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-    archived.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    const newest = (a: ConvEntry, b: ConvEntry) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    active.sort(newest);
+    archived.sort(newest);
     return { activeEntries: active, archivedEntries: archived };
   }, [agents.data, works.data, remoteNodes, hubLabel, waitingAgents]);
 
+  const q = query.trim().toLowerCase();
   const filterFn = (entry: ConvEntry) => {
     if (machineFilter !== "all" && entry.machineKey !== machineFilter) return false;
-    const q = query.trim().toLowerCase();
     if (!q) return true;
-    return (
-      entry.title.toLowerCase().includes(q) ||
-      entry.subtitle.toLowerCase().includes(q) ||
-      entry.machineLabel.toLowerCase().includes(q) ||
-      (entry.kind === "agent" &&
-        (entry.modelLabel.toLowerCase().includes(q) || vendorName(entry.agent.plugin).toLowerCase().includes(q)))
-    );
+    return [entry.title, entry.project, entry.searchText].some((s) => s.toLowerCase().includes(q));
   };
 
   const visibleActive = activeEntries.filter(filterFn);
   const visibleArchived = archivedEntries.filter(filterFn);
+  const pinnedRows = visibleActive.filter((e) => pinned.has(e.pin));
+  // The rest by project, a project placed by its newest conversation (rows come sorted newest first).
+  const projects = new Map<string, ConvEntry[]>();
+  for (const e of visibleActive) {
+    if (pinned.has(e.pin)) continue;
+    const list = projects.get(e.project) ?? [];
+    list.push(e);
+    projects.set(e.project, list);
+  }
 
-  const connTone = connStatus === "connected" ? "ok" : connStatus === "connecting" ? "warn" : "danger";
-  const connText =
-    connStatus !== "connected"
-      ? connStatus === "connecting"
-        ? "连接中"
-        : "离线"
-      : snap?.linkStatus?.kind === "p2p"
-        ? "P2P"
-        : snap?.linkStatus?.kind === "relay"
-          ? "中继"
-          : snap?.pairing?.mode === "direct"
-            ? "直连"
-            : "在线";
+  const isSelected = (entry: ConvEntry) =>
+    (entry.kind === "agent" && section === "s" && activeId === entry.id) || (entry.kind === "work" && section === "work" && activeId === entry.id);
+  const renderRow = (entry: ConvEntry) => (
+    <ConvRow
+      key={`${entry.kind}:${entry.id}`}
+      entry={entry}
+      selected={isSelected(entry)}
+      waiting={Boolean(entry.agent && waitingAgents.has(entry.agent.id))}
+      pinned={pinned.has(entry.pin)}
+    />
+  );
+
+  const showSearch = searchOpen || !!query;
+  const offline = connStatus !== "connected";
 
   return (
     <>
       <div className="ca-conv-head">
-        <div className="ca-conv-title-wrap">
-          <h2 className="ca-conv-title">对话</h2>
-          <a
-            href="#/settings/connection"
-            className={`ca-conn-pill ${connTone}`}
-            title={`连接状态：${connStatus}`}
-          >
-            <span className={`dot ${connTone} ${connStatus === "connecting" ? "pulse" : ""}`} />
-            <span>{connText}</span>
-          </a>
-        </div>
+        <h2 className="ca-conv-title">对话</h2>
         <button
           type="button"
-          className="primary small"
+          className={`v3-ib ca-conv-search-toggle ${showSearch ? "on" : ""}`}
+          onClick={() => {
+            if (showSearch) setQuery("");
+            setSearchOpen(!showSearch);
+          }}
+          title="搜索"
+          aria-label="搜索对话"
+          aria-expanded={showSearch}
+        >
+          {showSearch ? <X size={18} /> : <Search size={18} />}
+        </button>
+        <button
+          type="button"
+          className="v3-ib"
           onClick={() => {
             selectWorkspace("");
             navigate("new");
           }}
-          aria-label="新建会话"
+          title="新对话"
+          aria-label="新对话"
         >
-          <Plus size={14} />
-          新建
+          <Plus size={18} />
         </button>
       </div>
 
-      <div className="ca-conv-controls">
+      <div className={`ca-conv-controls ${showSearch ? "open" : ""}`}>
         <label className="ca-conv-search-box">
-          <Search size={14} aria-hidden="true" />
+          <Search size={15} aria-hidden="true" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索对话、目录或模型…"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                setSearchOpen(false);
+              }
+            }}
+            placeholder="搜索"
             aria-label="搜索对话"
+            autoFocus={searchOpen}
           />
         </label>
         {remoteNodes.length > 0 && (
-          <div className="ca-filter-pills" role="tablist" aria-label="按机器筛选">
-            <button
-              type="button"
-              className={`ca-filter-pill ${machineFilter === "all" ? "active" : ""}`}
-              onClick={() => setMachineFilter("all")}
-            >
-              全部
-            </button>
-            <button
-              type="button"
-              className={`ca-filter-pill ${machineFilter === CENTRE_MACHINE ? "active" : ""}`}
-              onClick={() => setMachineFilter(CENTRE_MACHINE)}
-            >
-              {hubLabel}
-            </button>
-            {remoteNodes.map((n) => (
+          <div className="ca-filter-pills" role="group" aria-label="机器">
+            {[
+              { key: "all", label: "全部" },
+              { key: CENTRE_MACHINE, label: hubLabel },
+              ...remoteNodes.map((n) => ({ key: n.id, label: n.name })),
+            ].map((m) => (
               <button
-                key={n.id}
+                key={m.key}
                 type="button"
-                className={`ca-filter-pill ${machineFilter === n.id ? "active" : ""}`}
-                onClick={() => setMachineFilter(n.id)}
+                className={`ca-filter-pill ${machineFilter === m.key ? "active" : ""}`}
+                aria-pressed={machineFilter === m.key}
+                onClick={() => setMachineFilter(m.key)}
               >
-                {n.name}
+                {m.label}
               </button>
             ))}
           </div>
         )}
       </div>
 
+      {offline && (
+        <a href="#/settings/connection" className="ca-conv-offline" title="打开连接设置">
+          <span className="v3-dot back" aria-hidden="true" />
+          {connStatus === "connecting" ? "连接中" : "离线"}
+        </a>
+      )}
+
       <div className="ca-conv-scroll">
         {!agents.data ? (
-          <div className="muted small" style={{ padding: "24px 12px", textAlign: "center" }}>
-            读取对话列表…
-          </div>
+          <p className="ca-conv-empty">读取中</p>
         ) : visibleActive.length === 0 ? (
-          <div className="muted small" style={{ padding: "28px 14px", textAlign: "center" }}>
-            {query.trim() || machineFilter !== "all" ? "没有匹配的对话" : "还没有对话，点击右上角「新建」开始"}
-          </div>
+          <p className="ca-conv-empty">{q || machineFilter !== "all" ? "没有匹配的对话" : "还没有对话"}</p>
         ) : (
-          visibleActive.map((entry) => {
-            const selected =
-              (entry.kind === "agent" && section === "s" && activeId === entry.id) ||
-              (entry.kind === "work" && section === "work" && activeId === entry.id);
-            const targetId = entry.kind === "agent" ? entry.id : (entry.lead?.id ?? "");
-            return (
-              <ConvRowInner
-                key={`${entry.kind}:${entry.id}`}
-                entry={entry}
-                selected={selected}
-                waiting={Boolean(targetId && waitingAgents.has(targetId))}
-                unreadKind={targetId ? unread[targetId]?.kind : undefined}
-              />
-            );
-          })
+          <>
+            {pinnedRows.length > 0 && (
+              <Group
+                head={
+                  <>
+                    <PinIcon filled />
+                    置顶
+                  </>
+                }
+              >
+                {pinnedRows.map(renderRow)}
+              </Group>
+            )}
+            {[...projects].map(([project, rows]) => (
+              <Group key={project || "__chats"} head={project || "独立会话"}>
+                {rows.map(renderRow)}
+              </Group>
+            ))}
+          </>
         )}
 
         {visibleArchived.length > 0 && (
-          <>
-            <button
-              type="button"
-              className="ghost small ca-archived-toggle"
-              onClick={() => setShowArchived((v) => !v)}
-            >
-              {showArchived ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              已归档（{visibleArchived.length}）
+          <section className="ca-conv-group">
+            <button type="button" className="v3-gh ca-archived-toggle" onClick={() => setShowArchived((v) => !v)} aria-expanded={showArchived}>
+              {showArchived ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              已归档 {visibleArchived.length}
             </button>
             {showArchived &&
               visibleArchived.map((entry) => (
-                <ConvRowInner
-                  key={`archived:${entry.id}`}
-                  entry={entry}
-                  selected={section === "s" && activeId === entry.id}
-                  waiting={false}
-                />
+                <ConvRow key={`archived:${entry.id}`} entry={entry} selected={isSelected(entry)} waiting={false} pinned={pinned.has(entry.pin)} />
               ))}
-          </>
+          </section>
         )}
       </div>
     </>
