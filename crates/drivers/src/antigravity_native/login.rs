@@ -462,7 +462,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
     /// One request to the page, answered as text.
     async fn call(port: u16, method: &str, path: &str, body: &str) -> String {
-        let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        // The login task binds its listener asynchronously: retry until it is listening.
+        let mut socket = None;
+        for _ in 0..100 {
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(stream) => {
+                    socket = Some(stream);
+                    break;
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+        let mut socket = socket.expect("the login page should be listening");
         let request = format!(
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: \
              application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

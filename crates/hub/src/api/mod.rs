@@ -34,6 +34,7 @@ use crossagents_api_types::{
     ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
     ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent,
     PluginInfo, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
+    RenameWorkRequest,
     ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
     SearchSessionsResponse, SendMessageRequest, SendMessageResponse, SetAccountEgressRequest,
     SetModelRequest, SetPluginModelsRequest, SetTopicRequest, StartCouncilRequest,
@@ -260,6 +261,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/network/probe", post(probe_network))
         .route("/v1/works", get(list_works).post(create_work))
         .route("/v1/works/{id}", get(get_work))
+        .route("/v1/works/{id}/title", post(rename_work))
         .route("/v1/works/{id}/runs", post(create_work_run))
         .route("/v1/history", get(list_history))
         .route(
@@ -2739,6 +2741,31 @@ async fn create_work(
         .create_work_group(&req.title, lead.home().to_path_buf(), lead.id)
         .await?;
     Ok((StatusCode::CREATED, Json(work)))
+}
+
+/// `POST /v1/works/{id}/title`: renames a work group. A blank title is refused, as
+/// `create_work` refuses one; the stored group keeps its runs and lead.
+async fn rename_work(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<RenameWorkRequest>,
+) -> ApiResult<Json<crossagents_core::Work>> {
+    let id = id
+        .parse::<crossagents_core::WorkId>()
+        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
+    let title = req.title.trim();
+    if title.is_empty() {
+        return Err(CoreError::Conflict("the work title is empty".into()).into());
+    }
+    let mut work = state.store().get_work(id).await?;
+    work.title = title.to_owned();
+    work.updated_at = Utc::now();
+    state.store().update_work(&work).await?;
+    let _ = state
+        .bus
+        .publish(EventKind::WorkUpdated { work: work.clone() })
+        .await;
+    Ok(Json(work))
 }
 
 async fn list_works(State(state): State<Arc<AppState>>) -> ApiResult<Json<ListWorksResponse>> {

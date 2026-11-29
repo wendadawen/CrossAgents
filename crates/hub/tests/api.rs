@@ -1946,3 +1946,74 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         "SSE streams must never be gzip-buffered"
     );
 }
+
+/// A work group is renamed in place: `POST /v1/works/{id}/title` trims the new title, keeps the
+/// group's runs and lead, and refuses a blank title.
+#[tokio::test]
+async fn a_work_group_can_be_renamed() {
+    use std::path::PathBuf;
+
+    use crossagents_api_types::WorkDetail;
+    use crossagents_core::{AgentId, Work, WorkId};
+
+    let t = TestHub::start().await;
+    let store = t.hub.bus.store().clone();
+    let created = chrono::Utc::now() - chrono::Duration::hours(1);
+    let lead = AgentId::new();
+    let work = Work {
+        id: WorkId::new(),
+        title: "很长很长的第一轮请求原文".into(),
+        repo: PathBuf::from("/repo"),
+        lead,
+        created_at: created,
+        updated_at: created,
+    };
+    store.insert_work(&work).await.unwrap();
+
+    let renamed: Work = t
+        .post(&format!("/v1/works/{}/title", work.id))
+        .json(&serde_json::json!({ "title": "  登录页改版  " }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(renamed.title, "登录页改版");
+    assert_eq!(renamed.lead, lead);
+    assert!(renamed.updated_at > created);
+
+    // Stored: a fresh read sees the new title, and the group is still there.
+    let detail: WorkDetail = t
+        .get(&format!("/v1/works/{}", work.id))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail.work.title, "登录页改版");
+    assert_eq!(detail.work.updated_at, renamed.updated_at);
+
+    // A blank title is refused and the stored one stays.
+    for blank in ["", "   "] {
+        let res = t
+            .post(&format!("/v1/works/{}/title", work.id))
+            .json(&serde_json::json!({ "title": blank }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::CONFLICT);
+    }
+    let stored = store.get_work(work.id).await.unwrap();
+    assert_eq!(stored.title, "登录页改版");
+
+    // An unknown group is not found.
+    let res = t
+        .post(&format!("/v1/works/{}/title", WorkId::new()))
+        .json(&serde_json::json!({ "title": "无" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::NOT_FOUND);
+}

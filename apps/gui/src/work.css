@@ -50,6 +50,58 @@
   white-space: nowrap;
 }
 
+/* The title is a button: a click edits it in place (Enter saves, Esc cancels). */
+.work-topbar .work-title {
+  cursor: text;
+  border-radius: 6px;
+}
+.work-topbar .work-title:hover,
+.work-topbar .work-title:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.work-topbar .work-title-input {
+  width: min(30ch, 60vw);
+  min-width: 0;
+  padding: 3px 8px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  border-radius: 6px;
+  border: 1px solid var(--focus);
+  background: var(--surface);
+  color: var(--text);
+}
+/* A work row renamed in place, in the sidebar. */
+.sidebar .work-rename-input {
+  flex: 1;
+  min-width: 0;
+  margin: 2px 4px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid var(--focus);
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* The rename's confirmation: a small note that leaves on its own. */
+.work-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 95;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
 /* The selected round, under the header: its target and what it left behind. */
 .work-round-head {
   margin: 12px 0 2px;
@@ -418,3 +470,42 @@
 .app .session-work-context .session-work-list {
   margin-top: 4px;
 }
+
+/* ---- Rail help: the info mark beside a card's title, and the closable 工作组怎么用 card. ---- */
+
+.rail-head-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rail-head-wrap > .rail-head {
+  flex: 1;
+  min-width: 0;
+}
+.rail-card.work-guide {
+  padding: 8px 10px 10px;
+}
+.work-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.work-guide-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.work-guide-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+/* A finished round folded to one row above the composer: its title, 待落地 when landing waits. */
+.done-line.done-fold { align-items: center; gap: 8px; }
+.done-line.done-fold .done-fold-open { display: inline-flex; align-items: center; gap: 6px; }
+.done-line .done-pending { font-size: 12px; color: var(--warn); }

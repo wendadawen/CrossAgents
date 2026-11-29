@@ -437,13 +437,23 @@ mod tests {
             .collect();
         assert!(err(&many).contains("at most 8 files per message (got 9)"));
 
+        let mb = 1024 * 1024;
         let big = file(dir.path(), "big.log", MAX_ATTACHMENT_BYTES + 1);
-        assert!(err(&[big]).contains("big.log is 10 MB; one file may be at most 10 MB"));
+        let max_file_mb = MAX_ATTACHMENT_BYTES / mb;
+        assert!(err(&[big]).contains(&format!(
+            "big.log is {max_file_mb} MB; one file may be at most {max_file_mb} MB"
+        )));
 
-        let parts: Vec<_> = (0..3)
-            .map(|i| file(dir.path(), &format!("part{i}.json"), 8 * 1024 * 1024))
+        // Just over the total: as many whole-size files as it takes to pass the limit.
+        let count = MAX_ATTACHMENTS_TOTAL / MAX_ATTACHMENT_BYTES + 1;
+        let parts: Vec<_> = (0..count)
+            .map(|i| file(dir.path(), &format!("part{i}.json"), MAX_ATTACHMENT_BYTES))
             .collect();
-        assert!(err(&parts).contains("add up to 24 MB; a message may carry at most 20 MB"));
+        let total_mb = count * MAX_ATTACHMENT_BYTES / mb;
+        let total_limit_mb = MAX_ATTACHMENTS_TOTAL / mb;
+        assert!(err(&parts).contains(&format!(
+            "add up to {total_mb} MB; a message may carry at most {total_limit_mb} MB"
+        )));
 
         assert!(err(&[dir.path().join("missing.txt")]).contains("cannot read"));
     }

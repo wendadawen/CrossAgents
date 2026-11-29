@@ -65,16 +65,16 @@ test("a task reads as its hands: the ones done, the one holding it now", () => {
   assert.equal(relayText(relay), "Rex ✓ → Mia");
 });
 
-test("an open question puts the person at the end of the chain", () => {
+test("a worker's question goes to its issuer, not to the person", () => {
   const relay = relayOf(
     task({ status: "waiting_answer", question: "旧会话要迁吗？", handoffs: [hand("Rex", "delivered"), hand("Mia", null)] }),
     run,
     team,
   );
-  assert.deepEqual(relay.legs.map((l) => l.state), ["done", "next", "waiting"]);
-  assert.equal(relay.legs[2].name, "你");
-  assert.equal(relay.needsYou, true);
-  assert.equal(relayText(relay), "Rex ✓ → Mia → 你");
+  assert.deepEqual(relay.legs.map((l) => l.state), ["done", "current", "next"]);
+  assert.equal(relay.legs[2].name, "Ada");
+  assert.equal(relay.needsYou, false);
+  assert.equal(relayText(relay), "Rex ✓ → Mia → Ada");
 });
 
 test("a delivered task goes back to its issuer for the next hand", () => {

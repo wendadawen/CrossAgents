@@ -12,16 +12,17 @@
 //! without reading or exporting the keyring credential. There are no
 //! session files with token counts — per-turn tokens come from the driver's event stream.
 
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, CoreError, Credits, DataSource, LimitGroup,
-    LoginCommand, ModelInfo, RateWindow, SessionUsage,
+    LoginCommand, ModelInfo, RateWindow, SessionUsage, mask_email,
 };
 #[cfg(not(windows))]
 use crossagents_drivers::antigravity_native::prepare_query;
@@ -42,6 +43,11 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 
 const NOT_INSTALLED: &str =
     "the Antigravity CLI is not installed (irm https://antigravity.google/cli/install.ps1 | iex)";
+
+/// The CLI's logs under `<home>/.gemini/antigravity-cli/log/cli-*.log`: only the last
+/// `LOG_TAIL` bytes of each are read, and at most `LOG_FILES_CHECKED` of the newest.
+const LOG_TAIL: u64 = 256 * 1024;
+const LOG_FILES_CHECKED: usize = 8;
 
 const SIGN_IN_NOTE: &str =
     "还没有登录：点「登录」会打开一个本地页面，里面有 Google 授权链接，把授权码粘进去就完成";
@@ -296,8 +302,8 @@ impl AccountProvider for AntigravityAccounts {
         let mut status = AccountStatus {
             logged_in,
             auth_mode: logged_in.then(|| "google".to_owned()),
-            // The credential is in the keyring and the CLI never prints the address.
-            email: None,
+            // The credential is in the keyring; the CLI's log names the account it signed in as.
+            email: account_email(&account.home, logged_in),
             plan: None,
             subscription_until: None,
             rate_limits: Vec::new(),
@@ -412,6 +418,65 @@ impl AccountProvider for AntigravityAccounts {
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
         explicit_proxy_env(account.proxy.as_deref())
     }
+}
+
+/// The masked Google account of a signed-in CLI, from its log. Nothing when signed out.
+fn account_email(home: &Path, logged_in: bool) -> Option<String> {
+    logged_in
+        .then(|| login_email(home))
+        .flatten()
+        .map(|email| mask_email(&email))
+}
+
+/// The address the CLI last signed in as, from the newest logs that record a sign-in.
+fn login_email(home: &Path) -> Option<String> {
+    let dir = home.join(".gemini").join("antigravity-cli").join("log");
+    let mut logs: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("cli-") && name.ends_with(".log")
+        })
+        .filter_map(|entry| {
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect();
+    logs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    logs.iter()
+        .take(LOG_FILES_CHECKED)
+        .find_map(|(_, path)| last_login_in_tail(path))
+}
+
+/// The last sign-in line in the end of one log file.
+fn last_login_in_tail(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(LOG_TAIL).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    text.lines().filter_map(login_email_of_line).last()
+}
+
+/// The address on a `OAuth: authenticated successfully as <email>` or
+/// `applyAuthResult: email=<email>` line.
+fn login_email_of_line(line: &str) -> Option<String> {
+    let rest = ["OAuth: authenticated successfully as ", "applyAuthResult: email="]
+        .iter()
+        .find_map(|marker| line.find(*marker).map(|at| &line[at + marker.len()..]))?;
+    let rest = rest.trim_start_matches(['"', '\'']);
+    let email: String = rest
+        .chars()
+        .take_while(|&c| {
+            !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | ';' | ')' | ']' | '}' | '<' | '>')
+        })
+        .collect();
+    let email = email.trim_end_matches('.');
+    let (user, domain) = email.split_once('@')?;
+    (!user.is_empty() && domain.contains('.')).then(|| email.to_owned())
 }
 
 fn account_key(account: &Account) -> String {
@@ -700,7 +765,17 @@ else process.exit(1);
             Some(format!("http://127.0.0.1:{port}/").as_str())
         );
         assert!(!login.opens_browser);
-        assert!(login.env.is_empty() && login.env_remove.is_empty());
+        // The login carries only the proxy policy's variables, whatever this shell has
+        // set: the system proxy variables are passed through, nothing else is added.
+        let (env, env_remove) = crate::login_env_with_proxy(Vec::new(), None);
+        assert_eq!(login.env, env);
+        assert_eq!(login.env_remove, env_remove);
+        let is_proxy_var = |key: &str| {
+            let key = key.to_ascii_uppercase();
+            key.ends_with("_PROXY") || key == "NO_PROXY"
+        };
+        assert!(login.env.keys().all(|k| is_proxy_var(k)));
+        assert!(login.env_remove.iter().all(|k| is_proxy_var(k)));
     }
 
     #[test]
@@ -953,5 +1028,104 @@ console.log('gemini-3.8-flash-high');
         assert_eq!(status.rate_limits.len(), 2);
         assert_eq!(status.credits.as_ref().unwrap().balance.as_deref(), Some("0"));
         assert_eq!(status.source, Some(DataSource::Live));
+    }
+
+    /// A CLI log directory under a fake home, with `(file name, age, text)` logs.
+    fn write_logs(home: &std::path::Path, logs: &[(&str, u64, &str)]) {
+        let dir = home.join(".gemini").join("antigravity-cli").join("log");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, age_secs, text) in logs {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            let at = SystemTime::now() - Duration::from_secs(*age_secs);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn the_login_email_is_the_last_sign_in_of_the_newest_log_that_has_one() {
+        let home = tempfile::tempdir().unwrap();
+        write_logs(
+            home.path(),
+            &[
+                (
+                    "cli-old.log",
+                    3600,
+                    "OAuth: authenticated successfully as newer-old@example.com\n",
+                ),
+                (
+                    "cli-new.log",
+                    60,
+                    "noise\nOAuth: authenticated successfully as first@example.com\n\
+                     applyAuthResult: email=\"second@example.com\", ok\nnot a line\n",
+                ),
+                ("cli-newest-quiet.log", 10, "just a refresh\n"),
+            ],
+        );
+        assert_eq!(login_email(home.path()).as_deref(), Some("second@example.com"));
+        assert_eq!(
+            account_email(home.path(), true).as_deref(),
+            Some("s***@example.com")
+        );
+    }
+
+    #[test]
+    fn a_signed_out_account_or_a_missing_log_shows_no_email() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(login_email(home.path()), None);
+        write_logs(
+            home.path(),
+            &[("cli-1.log", 5, "OAuth: authenticated successfully as ada@example.com\n")],
+        );
+        assert_eq!(account_email(home.path(), false), None);
+        assert_eq!(
+            account_email(home.path(), true).as_deref(),
+            Some("a***@example.com")
+        );
+    }
+
+    #[test]
+    fn only_the_tail_of_a_large_log_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let padding = "x".repeat(1024).repeat(1024 * 3);
+        let early = "applyAuthResult: email=early@example.com\n";
+        let only_early = format!("{early}{padding}");
+        write_logs(home.path(), &[("cli-early.log", 5, only_early.as_str())]);
+        assert_eq!(login_email(home.path()), None, "the sign-in is before the read window");
+        let with_late = format!("{early}{padding}applyAuthResult: email=late@example.com\n");
+        write_logs(home.path(), &[("cli-late.log", 5, with_late.as_str())]);
+        assert_eq!(login_email(home.path()).as_deref(), Some("late@example.com"));
+    }
+
+    #[test]
+    fn a_line_without_a_real_address_is_not_an_email() {
+        assert_eq!(login_email_of_line("OAuth: authenticated successfully as nobody"), None);
+        assert_eq!(login_email_of_line("applyAuthResult: email=@x.com"), None);
+        assert_eq!(
+            login_email_of_line("OAuth: authenticated successfully as a@b.com."),
+            Some("a@b.com".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_status_shows_no_log_email() {
+        let home = tempfile::tempdir().unwrap();
+        write_logs(
+            home.path(),
+            &[("cli-1.log", 5, "OAuth: authenticated successfully as ada@example.com\n")],
+        );
+        let provider = AntigravityAccounts::new(
+            Some(vec!["node".into(), "/nonexistent/agy.mjs".into()]),
+            None,
+            Vec::new(),
+        );
+        let status = provider.status(&account(home.path())).await;
+        assert!(!status.logged_in);
+        assert_eq!(status.email, None, "signed out: no email shown");
     }
 }

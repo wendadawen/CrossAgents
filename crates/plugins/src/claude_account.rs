@@ -4,7 +4,8 @@
 //! docs/research/claude-stream-json.md); token use from its transcripts under `projects/`.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -72,7 +73,22 @@ impl ClaudeAccounts {
         )]
     }
 
+    /// The live login status, then what `auth status` leaves out: the login's email (from
+    /// `.claude.json`) and whether model requests go to an API override instead.
     async fn read_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
+        let (mut status, models) = self.read_live_status(account).await;
+        if status.logged_in && status.email.is_none() {
+            let file = account_file(&account.home, user_home_without_config_dir().as_deref());
+            status.email = oauth_email(&file).map(|email| mask_email(&email));
+        }
+        let settings = read_json_capped(&account.home.join("settings.json"));
+        if let Some(api) = api_override(settings.as_ref(), |key| std::env::var(key).ok()) {
+            apply_api_override(&mut status, &api);
+        }
+        (status, models)
+    }
+
+    async fn read_live_status(&self, account: &Account) -> (AccountStatus, Vec<ModelInfo>) {
         let mut status = AccountStatus {
             logged_in: false,
             auth_mode: None,
@@ -88,7 +104,7 @@ impl ClaudeAccounts {
             as_of: None,
             note: None,
         };
-        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
             status.note = Some("cannot run claude (install Claude Code or the Claude app)".into());
@@ -130,6 +146,190 @@ impl ClaudeAccounts {
             }
         }
     }
+}
+
+/// The largest settings or account file read for these hints; a bigger one is cut short.
+const CONFIG_READ_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Reads a JSON file of at most `CONFIG_READ_LIMIT` bytes; anything else is `None`.
+fn read_json_capped(path: &Path) -> Option<Value> {
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(CONFIG_READ_LIMIT)
+        .read_to_string(&mut text)
+        .ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The user's home, unless `CLAUDE_CONFIG_DIR` moves Claude Code's files elsewhere.
+fn user_home_without_config_dir() -> Option<PathBuf> {
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return None;
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/// Where Claude Code keeps the login's `.claude.json` (`oauthAccount`): beside the default
+/// directory `~/.claude` (`~/.claude.json`), inside any other config directory.
+fn account_file(home: &Path, user_home: Option<&Path>) -> PathBuf {
+    match user_home {
+        Some(user) if crate::same_path(&user.join(".claude"), home) => user.join(".claude.json"),
+        _ => home.join(".claude.json"),
+    }
+}
+
+/// The login's email, when `.claude.json` has one.
+fn oauth_email(file: &Path) -> Option<String> {
+    read_json_capped(file)?
+        .pointer("/oauthAccount/emailAddress")?
+        .as_str()
+        .map(str::trim)
+        .filter(|email| email.contains('@'))
+        .map(str::to_owned)
+}
+
+/// Where Claude Code's model requests go instead of the subscription login.
+#[derive(Debug, PartialEq)]
+enum ApiOverride {
+    /// `ANTHROPIC_BASE_URL` is set; only its `scheme://host:port` is ever shown.
+    Endpoint {
+        origin: String,
+        loopback: bool,
+        from_settings: bool,
+    },
+    /// An API key or token (or `apiKeyHelper`) is set without a base URL. Values never leave.
+    Credentials,
+}
+
+/// The API override in effect: `settings.json`'s `env` wins over the hub's own environment
+/// (`process`), and `apiKeyHelper` counts as a credential.
+fn api_override(
+    settings: Option<&Value>,
+    process: impl Fn(&str) -> Option<String>,
+) -> Option<ApiOverride> {
+    let settings_env = settings
+        .and_then(|s| s.get("env"))
+        .and_then(Value::as_object);
+    let nonempty = |v: &str| {
+        let v = v.trim();
+        (!v.is_empty()).then(|| v.to_owned())
+    };
+    let lookup = |key: &str| -> Option<(String, bool)> {
+        settings_env
+            .and_then(|env| env.get(key))
+            .and_then(Value::as_str)
+            .and_then(nonempty)
+            .map(|v| (v, true))
+            .or_else(|| process(key).and_then(|v| nonempty(v.as_str())).map(|v| (v, false)))
+    };
+    let base = lookup("ANTHROPIC_BASE_URL");
+    let has_credential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]
+        .iter()
+        .any(|key| lookup(*key).is_some())
+        || settings
+            .and_then(|s| s.get("apiKeyHelper"))
+            .and_then(Value::as_str)
+            .and_then(nonempty)
+            .is_some();
+    match base {
+        Some((raw, from_settings)) => {
+            let (origin, loopback) = match origin_of(&raw) {
+                Some((origin, host)) => (origin, is_loopback(&host)),
+                None => ("（地址格式无法识别，未显示）".to_owned(), false),
+            };
+            Some(ApiOverride::Endpoint {
+                origin,
+                loopback,
+                from_settings,
+            })
+        }
+        None => has_credential.then_some(ApiOverride::Credentials),
+    }
+}
+
+/// `scheme://host[:port]` of an http(s) URL, and its lowercased host. Credentials, path,
+/// query and fragment are dropped.
+fn origin_of(raw: &str) -> Option<(String, String)> {
+    let (scheme, rest) = raw.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host_port)| host_port);
+    let (host, port) = match host_port.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']')?;
+            (host, after.strip_prefix(':'))
+        }
+        None => match host_port.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        },
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = port.filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let shown_host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    let origin = match port {
+        Some(port) => format!("{scheme}://{shown_host}:{port}"),
+        None => format!("{scheme}://{shown_host}"),
+    };
+    Some((origin, host.to_ascii_lowercase()))
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The note the account card shows for an API override. It names the endpoint's origin and
+/// the source, never a credential's value.
+fn api_override_note(api: &ApiOverride) -> String {
+    match api {
+        ApiOverride::Endpoint {
+            origin,
+            loopback,
+            from_settings,
+        } => {
+            let source = if *from_settings {
+                "settings.json 里的"
+            } else {
+                "CrossAgents 进程环境里的"
+            };
+            let mut note = format!(
+                "模型请求发往{source} ANTHROPIC_BASE_URL（{origin}），不走订阅登录。"
+            );
+            if *loopback {
+                note.push_str(
+                    "这是本机中转（如 cc switch），CrossAgents 给账号配的代理不覆盖它的上游出口，上游走哪条网络由中转程序决定。",
+                );
+            }
+            note
+        }
+        ApiOverride::Credentials => {
+            "模型请求使用 API 凭据（settings.json 或进程环境里的 ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY / apiKeyHelper，值不显示），不走订阅登录。"
+                .to_owned()
+        }
+    }
+}
+
+fn apply_api_override(status: &mut AccountStatus, api: &ApiOverride) {
+    status.auth_mode = Some("api_override".into());
+    let note = api_override_note(api);
+    status.note = Some(match status.note.take() {
+        Some(previous) => format!("{note}\n{previous}"),
+        None => note,
+    });
 }
 
 /// The models Claude Code offers (`initialize`), its default first.
@@ -501,5 +701,147 @@ mod tests {
         );
         assert_eq!(models[1].efforts, Some(Vec::new()));
         assert_eq!(models[2].efforts, None);
+    }
+
+    #[test]
+    fn the_login_email_comes_from_the_account_file_beside_the_default_directory() {
+        let user = tempfile::tempdir().unwrap();
+        let default_home = user.path().join(".claude");
+        std::fs::create_dir_all(&default_home).unwrap();
+        // The default directory's account file sits beside it, in the user's home.
+        assert_eq!(
+            account_file(&default_home, Some(user.path())),
+            user.path().join(".claude.json")
+        );
+        // A custom CLAUDE_CONFIG_DIR keeps its own file inside.
+        let work = user.path().join("accounts").join("work");
+        assert_eq!(
+            account_file(&work, Some(user.path())),
+            work.join(".claude.json")
+        );
+        std::fs::write(
+            user.path().join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"ada@example.com","displayName":"Ada"}}"#,
+        )
+        .unwrap();
+        let file = account_file(&default_home, Some(user.path()));
+        assert_eq!(oauth_email(&file).as_deref(), Some("ada@example.com"));
+        assert_eq!(mask_email("ada@example.com"), "a***@example.com");
+
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join(".claude.json"), "{}").unwrap();
+        assert_eq!(oauth_email(&account_file(&work, Some(user.path()))), None);
+        assert_eq!(oauth_email(&user.path().join("missing.json")), None);
+    }
+
+    #[test]
+    fn a_loopback_base_url_is_an_api_override_that_shows_only_its_origin() {
+        let settings = serde_json::json!({ "env": {
+            "ANTHROPIC_BASE_URL": "http://user:pw-secret@127.0.0.1:15721/v1?key=abc-secret",
+            "ANTHROPIC_AUTH_TOKEN": "sk-token-secret" } });
+        let api = api_override(Some(&settings), |_| None).unwrap();
+        assert_eq!(
+            api,
+            ApiOverride::Endpoint {
+                origin: "http://127.0.0.1:15721".into(),
+                loopback: true,
+                from_settings: true,
+            }
+        );
+        let mut status = blank_status(true);
+        apply_api_override(&mut status, &api);
+        assert_eq!(status.auth_mode.as_deref(), Some("api_override"));
+        let note = status.note.clone().unwrap();
+        assert!(note.contains("http://127.0.0.1:15721"), "{note}");
+        assert!(note.contains("不走订阅登录"), "{note}");
+        assert!(note.contains("这是本机中转（如 cc switch）"), "{note}");
+        assert_no_secret(&status);
+    }
+
+    #[test]
+    fn a_remote_base_url_is_an_override_without_the_relay_sentence() {
+        let settings = serde_json::json!({ "env": {
+            "ANTHROPIC_BASE_URL": "https://relay.example.com/anthropic/v1?token=xyz-secret" } });
+        let api = api_override(Some(&settings), |_| None).unwrap();
+        let note = api_override_note(&api);
+        assert!(note.contains("https://relay.example.com"), "{note}");
+        assert!(!note.contains("本机中转"), "{note}");
+        assert!(!note.contains("xyz-secret") && !note.contains("/anthropic"), "{note}");
+    }
+
+    #[test]
+    fn the_hubs_own_environment_counts_and_settings_win() {
+        let process = |key: &str| match key {
+            "ANTHROPIC_BASE_URL" => Some("http://localhost:8080".to_owned()),
+            _ => None,
+        };
+        let api = api_override(None, process).unwrap();
+        assert_eq!(
+            api,
+            ApiOverride::Endpoint {
+                origin: "http://localhost:8080".into(),
+                loopback: true,
+                from_settings: false,
+            }
+        );
+        let settings = serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": "https://a.example.com" } });
+        let api = api_override(Some(&settings), process).unwrap();
+        assert!(matches!(api, ApiOverride::Endpoint { ref origin, from_settings: true, .. } if origin == "https://a.example.com"));
+    }
+
+    #[test]
+    fn credentials_without_a_base_url_are_an_override_and_their_values_stay_hidden() {
+        let settings = serde_json::json!({ "apiKeyHelper": "/opt/key-helper --secret-arg" });
+        assert_eq!(api_override(Some(&settings), |_| None), Some(ApiOverride::Credentials));
+        let settings = serde_json::json!({ "env": { "ANTHROPIC_API_KEY": "sk-key-secret" } });
+        let api = api_override(Some(&settings), |_| None).unwrap();
+        let mut status = blank_status(true);
+        apply_api_override(&mut status, &api);
+        assert_eq!(status.auth_mode.as_deref(), Some("api_override"));
+        assert!(!status.note.clone().unwrap().contains("本机中转"));
+        assert_no_secret(&status);
+        assert_eq!(api_override(None, |_| None), None);
+        let empty = serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": "  " } });
+        assert_eq!(api_override(Some(&empty), |_| None), None);
+    }
+
+    #[test]
+    fn settings_are_read_from_the_account_directory() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join("settings.json"),
+            r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9000","ANTHROPIC_AUTH_TOKEN":"sk-file-secret"}}"#,
+        )
+        .unwrap();
+        let settings = read_json_capped(&home.path().join("settings.json"));
+        let api = api_override(settings.as_ref(), |_| None).unwrap();
+        assert!(matches!(api, ApiOverride::Endpoint { loopback: true, from_settings: true, .. }));
+        assert!(read_json_capped(&home.path().join("missing.json")).is_none());
+    }
+
+    fn blank_status(logged_in: bool) -> AccountStatus {
+        AccountStatus {
+            logged_in,
+            auth_mode: None,
+            email: None,
+            plan: None,
+            subscription_until: None,
+            rate_limits: Vec::new(),
+            limit_reached: false,
+            credits: None,
+            limits: Vec::new(),
+            reset_credits: Vec::new(),
+            source: None,
+            as_of: None,
+            note: None,
+        }
+    }
+
+    /// Nothing secret the settings carried may appear in what the status shows.
+    fn assert_no_secret(status: &AccountStatus) {
+        let shown = serde_json::to_string(status).unwrap();
+        for secret in ["secret", "pw-", "abc-", "sk-"] {
+            assert!(!shown.contains(secret), "{secret} leaked: {shown}");
+        }
     }
 }

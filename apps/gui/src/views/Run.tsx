@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
 import type { Run } from "@bindings/Run";
+import { LeadStateContext, readFolded, shouldFold, writeFolded } from "../lib/endingBanner";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
@@ -414,37 +415,37 @@ export function RunRail({
   return (
     <>
       {tasks.length > 0 ? (
-        <RailCard id="run-tasks" title="任务" aside={progress(tasks)}>
+        <RailCard id="run-tasks" title="任务" aside={progress(tasks)} tip="这一轮拆出的任务和每个任务的进度。想看某个任务现在做到哪一步时看这里。">
           <TaskBoard run={run} tasks={tasks} agents={agents} selectedTask={selectedTask} />
         </RailCard>
       ) : (
         run.plan.length > 0 && (
-          <RailCard id="run-plan" title="计划" aside={`${run.plan.length} 个任务`}>
+          <RailCard id="run-plan" title="计划" aside={`${run.plan.length} 个任务`} tip="主导拟定的任务列表，要等你批准后才开始执行。批准前可以在这里改每个任务的执行人。">
             <PlanList run={run} />
           </RailCard>
         )
       )}
-      {tasks.length > 0 && <RailCard id="run-swimlane" title="泳道"><RunSwimlane runId={run.id} /></RailCard>}
-      <RailCard id="run-facts" title="run">
+      {tasks.length > 0 && <RailCard id="run-swimlane" title="泳道" tip="各任务的时间线：每个任务何时开始、在哪个执行人手上、何时结束。"><RunSwimlane runId={run.id} /></RailCard>}
+      <RailCard id="run-facts" title="run" tip="这一轮的事实：分支、基线、检查等。出了问题、需要对照代码状态时看这里。">
         <RunFacts run={run} agents={agents} />
       </RailCard>
-      <RailCard id="run-policy" title="策略与预算">
+      <RailCard id="run-policy" title="策略与预算" tip="这一轮的规则：是否需要你批准计划、由谁落地、花费上限。想改这些设置时看这里。">
         <PolicyChip run={run} />
         <ContinuationMeta key={run.id} run={run} agents={agents} onDone={onPolicyChange} />
         <LeadPhaseModelsCard key={`${run.id}:pm`} run={run} agents={agents} onDone={onPolicyChange} />
       </RailCard>
-      <RailCard id="run-cost" title="费用">
+      <RailCard id="run-cost" title="费用" tip="这一轮到目前为止花了多少钱。对照「策略与预算」里的上限看。">
         <RunCostBar runId={run.id} />
       </RailCard>
       {tasks.some((t) => t.handoffs.length > 0) && (
-        <RailCard id="run-participants" title="参与者" defaultOpen={false}>
+        <RailCard id="run-participants" title="参与者" defaultOpen={false} tip="这一轮里交接过任务的成员，以及他们之间的交接关系。">
           <Participants tasks={tasks} agents={agents} />
         </RailCard>
       )}
       <RunNotes runId={run.id} />
       <RunIssues runId={run.id} lead={run.planner} />
       {tasks.length > 0 && (
-        <RailCard id="run-trace" title="追溯" defaultOpen={false}>
+        <RailCard id="run-trace" title="追溯" defaultOpen={false} tip="这一轮每一步的来龙去脉，谁在什么时候做了什么。出问题要回溯时展开看。">
           <RunTraceView runId={run.id} />
         </RailCard>
       )}
@@ -755,7 +756,24 @@ function LeadPhaseModelsCard({ run, agents, onDone }: { run: Run; agents?: Agent
  * how it went and carries the buttons the person has to press — land it, close it; the summary,
  * where the result landed and the whole diff open under it.
  */
-export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; onDone: () => void }) {
+export function Ending({
+  run,
+  closing,
+  onDone,
+  title,
+  foldable = false,
+}: {
+  run: Run;
+  closing: boolean;
+  onDone: () => void;
+  /** Replaces 完成 / 收尾中 as the line's title (Work names the round). */
+  title?: string;
+  /**
+   * Work's round: a completed round folds to a small row once the lead is working again or the
+   * person has written since, and stays folded if the person folded it. Run's line never folds.
+   */
+  foldable?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   async function act(action: () => Promise<unknown>) {
@@ -775,6 +793,17 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
   const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
   const empty = !!diff.data && !diff.data.diff.trim();
   const landable = !landed && !run.in_place && !empty;
+  const lead = useContext(LeadStateContext);
+  const canFold = foldable && run.status === "completed";
+  // The person's own fold is remembered per run; 展开 for a moment is not kept.
+  const [folded, setFolded] = useState(() => readFolded(run.id));
+  const [peek, setPeek] = useState(false);
+  const collapsed = canFold && !peek && (folded || shouldFold({ status: run.status, updatedAt: run.updated_at, activity: lead }));
+  function fold() {
+    writeFolded(run.id, true);
+    setFolded(true);
+    setPeek(false);
+  }
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -787,9 +816,32 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
           : empty
             ? "没有改动，不用落地"
             : `结果在 ${run.branch}，还没进 ${run.base_branch}`;
+  const heading = title ?? (closing ? "收尾中" : "完成");
+  if (collapsed) {
+    // The folded row keeps the way to land it: 待落地 and the land buttons stay on the line.
+    return (
+      <div className="done-line done-fold">
+        <button type="button" className="ghost small done-fold-open" aria-expanded={false} onClick={() => setPeek(true)} title="展开这一轮的结果">
+          <span className="done-glyph" aria-hidden="true">✓</span> {heading} · 查看
+        </button>
+        {landable && <span className="done-pending">待落地</span>}
+        {landable && (
+          <>
+            <button className="primary small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
+              合并进 {run.base_branch}
+            </button>
+            <button className="ghost small" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交">
+              压缩合并
+            </button>
+          </>
+        )}
+        <ErrorBox error={error} />
+      </div>
+    );
+  }
   return (
     <div className="done-line">
-      <OneLine tone={closing ? "warn" : "ok"} icon={<span className="done-glyph" aria-hidden="true">{closing ? "○" : "✓"}</span>} title={closing ? "收尾中" : "完成"} summary={gist}>
+      <OneLine tone={closing ? "warn" : "ok"} icon={<span className="done-glyph" aria-hidden="true">{closing ? "○" : "✓"}</span>} title={heading} summary={gist}>
         {run.in_place ? (
           <div className="small muted">
             改动已直接写在 <code>{run.repo}</code>
@@ -826,6 +878,11 @@ export function Ending({ run, closing, onDone }: { run: Run; closing: boolean; o
             结束 run
           </button>
         )}
+        {canFold && (
+          <button className="ghost small" onClick={fold} title="收成一行；需要落地时这一行仍会提示">
+            收起
+          </button>
+        )}
       </div>
     </div>
   );
@@ -838,7 +895,7 @@ function RunNotes({ runId }: { runId: string }) {
   const list = notes.data?.notes ?? [];
   if (!list.length) return null;
   return (
-    <RailCard id="run-notes" title="笔记" aside={String(list.length)}>
+    <RailCard id="run-notes" title="笔记" aside={String(list.length)} tip="执行过程中记下的要点，给后续的任务和你看。">
       {list.map((n) => (
         <div key={n.key} className="note">
           <code>{n.key}</code>

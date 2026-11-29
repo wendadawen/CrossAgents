@@ -98,6 +98,9 @@ pub struct CollabSetup {
     /// `<home>/shims/<version>`, the shims a run worktree's `PATH` starts with
     /// (docs/tasks/LOCKS.md §4.6); `None` leaves `PATH` alone.
     pub shims: Option<PathBuf>,
+    /// The common user-tool directories appended to an agent's `PATH` when they exist
+    /// (`workspace::worktree_env`).
+    pub tool_dirs: Vec<PathBuf>,
     /// Decides guarded agents' permission requests; set once the orchestrator exists.
     pub orchestrator: Arc<OnceLock<Arc<crossagents_orchestrator::Orchestrator>>>,
 }
@@ -112,7 +115,12 @@ impl CollabSetup {
         let account = self.accounts.agent_env(agent).await?;
         let env = with_project_env(
             account,
-            worktree_env(&self.worktrees, &agent.cwd, self.shims.as_deref()),
+            worktree_env(
+                &self.worktrees,
+                &agent.cwd,
+                self.shims.as_deref(),
+                &self.tool_dirs,
+            ),
         );
         Ok(env)
     }
@@ -647,7 +655,7 @@ mod tests {
             // Rust projects: the preset sets the build directory.
             std::fs::write(d.join("Cargo.toml"), "").unwrap();
         }
-        let env = worktree_env(&root, &task, None);
+        let env = worktree_env(&root, &task, None, &[]);
         let target_var = |env: Vec<(String, String)>| {
             env.iter()
                 .find(|(name, _)| name == "CARGO_TARGET_DIR")
@@ -677,19 +685,22 @@ mod tests {
         assert_eq!(resources[0]["name"], "build");
         assert_eq!(resources[0]["path"], value.as_str());
 
-        assert_ne!(target_var(worktree_env(&root, &integration, None)), value);
-        assert_ne!(target_var(worktree_env(&root, &other, None)), value);
+        assert_ne!(
+            target_var(worktree_env(&root, &integration, None, &[])),
+            value
+        );
+        assert_ne!(target_var(worktree_env(&root, &other, None, &[])), value);
         // Chats in a person's checkout, the root itself, the run's directory and the build
         // directories keep the inherited setting.
         std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
-        assert!(worktree_env(&root, dir.path(), None).is_empty());
-        assert!(worktree_env(&root, &root, None).is_empty());
-        assert!(worktree_env(&root, &root.join("ab12cd34"), None).is_empty());
-        assert!(worktree_env(&root, &target, None).is_empty());
+        assert!(worktree_env(&root, dir.path(), None, &[]).is_empty());
+        assert!(worktree_env(&root, &root, None, &[]).is_empty());
+        assert!(worktree_env(&root, &root.join("ab12cd34"), None, &[]).is_empty());
+        assert!(worktree_env(&root, &target, None, &[]).is_empty());
         // A project that is not Rust gets no cargo setting.
         std::fs::remove_file(other.join("Cargo.toml")).unwrap();
         std::fs::write(other.join("package.json"), "{}").unwrap();
-        assert!(worktree_env(&root, &other, None).is_empty());
+        assert!(worktree_env(&root, &other, None, &[]).is_empty());
     }
 
     #[test]
@@ -706,23 +717,40 @@ mod tests {
                 .find(|(name, _)| name == "PATH")
                 .map(|(_, value)| value)
         };
-        let original = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .collect::<Vec<_>>();
+        // Each directory of the original PATH once: the worktree's PATH drops repeats.
+        let mut original: Vec<PathBuf> = Vec::new();
+        for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+            if !original.contains(&dir) {
+                original.push(dir);
+            }
+        }
 
         // Rust: `cargo` in the worktree comes from the shim directory, and the rest of PATH
         // is the original value (LOCKS §4.6).
-        let path = path_of(worktree_env(&root, &task, Some(&shims))).expect("a PATH");
+        let path = path_of(worktree_env(&root, &task, Some(&shims), &[])).expect("a PATH");
         let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert_eq!(entries[0], shims);
-        assert_eq!(entries.len(), original.len() + 1);
+        assert_eq!(entries, [vec![shims.clone()], original].concat());
 
         // `[run] shims = []`: the shim directory is not added at all.
         std::fs::write(task.join("crossagents.toml"), "[run]\nshims = []\n").unwrap();
-        assert!(path_of(worktree_env(&root, &task, Some(&shims))).is_none());
+        assert!(path_of(worktree_env(&root, &task, Some(&shims), &[])).is_none());
 
         // A hub that could not install the shims leaves PATH alone as well.
         std::fs::remove_file(task.join("crossagents.toml")).unwrap();
-        assert!(path_of(worktree_env(&root, &task, None)).is_none());
+        assert!(path_of(worktree_env(&root, &task, None, &[])).is_none());
+
+        // The hub's common tool directories go to the end of the PATH, when they exist.
+        let tools = dir.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        let path = path_of(worktree_env(
+            &root,
+            &task,
+            None,
+            std::slice::from_ref(&tools),
+        ))
+        .expect("a PATH");
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(entries.last(), Some(&tools));
     }
 
     #[test]

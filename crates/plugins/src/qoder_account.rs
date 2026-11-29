@@ -104,7 +104,7 @@ impl QoderAccounts {
             );
             return (status, Vec::new());
         };
-        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let Some(auth) = qoder_native::auth_status(&command, &env).await else {
             status.note = Some("cannot run qodercli status".into());
             return (status, Vec::new());
@@ -392,7 +392,7 @@ impl AccountProvider for QoderAccounts {
             .chain(self.env_for(account))
             .chain([("NO_BROWSER".to_owned(), "1".to_owned())])
             .collect();
-        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref());
+        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref(), account.egress);
         let mut env_remove = qoder_native::prepare_env(&mut combined);
         let (env, proxy_remove) = crate::split_login_env(combined);
         env_remove.extend(proxy_remove);

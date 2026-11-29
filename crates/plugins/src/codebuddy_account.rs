@@ -149,7 +149,7 @@ impl CodebuddyAccounts {
     }
 
     async fn probe_init(&self, account: &Account, command: &[String]) -> Result<InitCache, CoreError> {
-        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let init = codebuddy_native::probe(command, &env).await?;
         let mut models = models_of(&init);
         let login = init.get("account").filter(|a| a.is_object());
@@ -729,7 +729,7 @@ impl AccountProvider for CodebuddyAccounts {
             .into_iter()
             .chain(self.env_for(account))
             .collect();
-        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref());
+        combined = crate::proxy_env_with_base(combined, account.proxy.as_deref(), account.egress);
         let mut env_remove = codebuddy_native::prepare_env(&mut combined);
         let (env, proxy_remove) = crate::split_login_env(combined);
         env_remove.extend(proxy_remove);

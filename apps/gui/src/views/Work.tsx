@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
-import { api } from "../api";
+import { api, errorText } from "../api";
 import { ApplyButton } from "../apply";
 import { ErrorBox, FileScopeProvider, Icon, OneLine, agentName, ago, firstSentence, sessionHref, time, useAgents } from "../components";
 import { DeleteRunDialog } from "../deleteRun";
@@ -20,10 +20,13 @@ import { RelayBanner } from "../relay";
 import { navigate } from "../App";
 import { NarrowBackButton } from "../shell/BackButton";
 import { RunModeTag, leadsInPlace } from "../runmode";
+import { WorkTitleEditor } from "../lib/WorkTitleEditor";
+import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 import { runState } from "../lib/taskState";
 import { StateWord } from "../parts";
 import { Ending, ProgressChip, RunRail, useRun } from "./Run";
 import { SessionView, useSideSlot, type RoundMark } from "./Session";
+import { roundEndTitle } from "../lib/endingBanner";
 import "../work.css";
 
 /** How a round reads in the pane and in the conversation's separator. */
@@ -86,6 +89,52 @@ function RoundRow({
   );
 }
 
+const GUIDE_KEY = "crossagents.workGuideDismissed";
+
+/** Where a work group's rounds come from, once, for someone who has not used Work before. */
+const GUIDE_STEPS = [
+  "你在对话里提需求，每提一次就是一轮。",
+  "主导把需求拆成计划（任务列表）。",
+  "你批准计划，并可以为每个任务选执行人。",
+  "成员各自在分支里干活，主导验收。",
+  "你检查后落地（合入主分支）。下一轮在同一对话里继续提。",
+];
+
+/** A closable card at the top of the side rail: the flow of a work group. Closing it is remembered. */
+function WorkGuide() {
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(GUIDE_KEY, "1");
+    } catch {
+      // Then it comes back on the next visit; nothing else depends on it.
+    }
+    setDismissed(true);
+  };
+  return (
+    <section className="rail-card work-guide" data-card="work-guide">
+      <div className="work-guide-head">
+        <span className="work-guide-title">工作组怎么用</span>
+        <button className="ghost small" onClick={close} aria-label="关闭这张说明">
+          关闭
+        </button>
+      </div>
+      <ol className="work-guide-steps">
+        {GUIDE_STEPS.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** The 各轮 pane: every round one row, the selected one lit; picking one moves the conversation. */
 function RoundsPane({
   workId,
@@ -103,7 +152,7 @@ function RoundsPane({
   deleted: { id: string; title: string; at: string }[];
 }) {
   return (
-    <RailCard id="rounds" title="各轮" aside={`${marks.length} 轮`}>
+    <RailCard id="rounds" title="各轮" aside={`${marks.length} 轮`} tip="同一工作组的每一轮请求。点一轮，对话会跳到那一轮的分隔线。">
       <ol className="round-list">
         {marks.map((mark, i) => (
           <RoundRow
@@ -159,6 +208,13 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
   const agents = useAgents();
   const questions = useQuestions();
   const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(timer);
+  }, [toast]);
   const rounds = useMemo(() => (detail.data?.runs ?? []).slice().sort((a, b) => a.created_at.localeCompare(b.created_at)), [detail.data]);
   const marks = useMemo(() => marksOf(rounds), [rounds]);
   const ids = rounds.map((r) => r.id).join(",");
@@ -221,7 +277,40 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
   const header = (
     <div className="topbar work-topbar">
       <NarrowBackButton />
-      <span className="title">{work.title}</span>
+      {renaming ? (
+        <WorkTitleEditor
+          className="work-title-input"
+          label="工作组名称"
+          value={work.title}
+          onCancel={() => setRenaming(false)}
+          onSave={(title) => {
+            setRenaming(false);
+            api.renameWork(work.id, title).then(
+              () => {
+                detail.reload();
+                setToast(WORK_RENAMED_TOAST);
+              },
+              (err) => setToast(errorText(err)),
+            );
+          }}
+        />
+      ) : (
+        <span
+          className="title work-title"
+          role="button"
+          tabIndex={0}
+          title="点击改名"
+          onClick={() => setRenaming(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setRenaming(true);
+            }
+          }}
+        >
+          {work.title}
+        </span>
+      )}
       {currentRun && (
         <span className="chip state-chip">
           <StateWord state={runState(currentRun.status)} />
@@ -229,13 +318,17 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
       )}
       {currentRun && <RunModeTag run={currentRun} />}
       {rounds.length > 0 && (
-        <span className="chip" title={`这个工作组一共 ${rounds.length} 轮`}>
+        <span className="chip" title={`这是第 ${n} 轮，这个工作组一共 ${rounds.length} 轮。每一轮是你的一次请求连同它的执行过程。`}>
           第 {n} / {rounds.length} 轮
         </span>
       )}
       <ProgressChip tasks={tasks} />
       <div className="spacer" />
-      {currentRun && <ApplyButton run={currentRun} />}
+      {currentRun && (
+        <span title="应用：把这一轮的改动应用到你的原目录（只有原地工作的轮次才有）">
+          <ApplyButton run={currentRun} />
+        </span>
+      )}
       <RoundsToggle n={rounds.length} />
       {currentRun && !currentRun.in_place && (
         <button className="ghost small graph-toggle" onClick={() => openTool("graph")} title="在右侧工具列看这一轮的分支和提交">
@@ -245,7 +338,7 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
           </span>
         </button>
       )}
-      <a className="chip" href={sessionHref(work.lead)} title="主导的会话">
+      <a className="chip" href={sessionHref(work.lead)} title="主导：负责把需求拆成计划、派给成员、验收结果。点开看它的会话。">
         主导 · {agentName(agents.data, work.lead)}
       </a>
       {currentRun && isLastRound && (
@@ -289,13 +382,23 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
     </div>
   ) : null;
 
+  // The round's number is its place in the group (marksOf): the line names it.
+  const roundNo = currentRun ? rounds.findIndex((r) => r.id === currentRun.id) + 1 : 0;
   const bottom =
     currentRun && (currentRun.status === "completed" || (currentRun.status === "running" && allEnded)) ? (
-      <Ending run={currentRun} closing={currentRun.status === "running"} onDone={reloadAll} />
+      <Ending
+        key={currentRun.id}
+        run={currentRun}
+        closing={currentRun.status === "running"}
+        onDone={reloadAll}
+        title={roundEndTitle(roundNo, currentRun.status === "running")}
+        foldable
+      />
     ) : undefined;
 
   const side = (
     <>
+      <WorkGuide />
       <RoundsPane
         workId={workId}
         marks={marks}
@@ -312,7 +415,16 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
     <SessionView
       key={work.lead}
       name={work.lead}
-      header={header}
+      header={
+        <>
+          {header}
+          {toast && (
+            <div className="work-toast" role="status">
+              {toast}
+            </div>
+          )}
+        </>
+      }
       top={top}
       bottom={bottom}
       side={side}

@@ -1009,6 +1009,7 @@ mod tests {
                 worktrees: home.path().join("worktrees"),
                 locks: home.path().join("locks"),
                 shims: None,
+                tool_dirs: Vec::new(),
                 max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },

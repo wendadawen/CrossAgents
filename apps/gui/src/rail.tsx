@@ -10,6 +10,7 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { Avatar, Dot, Icon, VendorMark, agentTone, displayName, sessionHref, statusLabel } from "./components";
 import { ContextUsageButton } from "./contextusage";
+import { InfoTip } from "./InfoTip";
 import { effortLabel, effortOf } from "./lib/models";
 import { taskState } from "./lib/taskState";
 import { openTool } from "./panes";
@@ -255,6 +256,7 @@ export function RailCard({
   id,
   title,
   aside,
+  tip,
   defaultOpen = true,
   children,
 }: {
@@ -262,6 +264,8 @@ export function RailCard({
   title: string;
   /** What the section holds, right of its title: "2/4", "3 个任务". */
   aside?: ReactNode;
+  /** A one-or-two-sentence note on what the card is and when to look at it, behind an info mark. */
+  tip?: string;
   /** Collapsed until opened (the trace, the participants). */
   defaultOpen?: boolean;
   children: ReactNode;
@@ -271,11 +275,14 @@ export function RailCard({
   const open = isOpen(id, defaultOpen);
   return (
     <section className="rail-card" data-card={id}>
-      <button className="rail-head" onClick={() => toggleFold(id, defaultOpen)} aria-expanded={open}>
-        <span className="rail-head-title">{title}</span>
-        {aside && <span className="rail-head-aside">{aside}</span>}
-        <Icon name={open ? "chevron" : "chevronRight"} size={13} />
-      </button>
+      <div className="rail-head-wrap">
+        <button className="rail-head" onClick={() => toggleFold(id, defaultOpen)} aria-expanded={open}>
+          <span className="rail-head-title">{title}</span>
+          {aside && <span className="rail-head-aside">{aside}</span>}
+          <Icon name={open ? "chevron" : "chevronRight"} size={13} />
+        </button>
+        {tip && <InfoTip text={tip} label={`${title}：说明`} />}
+      </div>
       {open && <div className="rail-body">{children}</div>}
     </section>
   );
