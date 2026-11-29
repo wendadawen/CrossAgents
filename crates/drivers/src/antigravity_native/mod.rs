@@ -43,7 +43,7 @@ use tokio::sync::{Notify, mpsc};
 use crate::acp::{AcpLaunch, AcpOptions, AcpSession, ImageTurnOptions};
 use crate::launch::{BoxWrite, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::{StderrTail, check_proxy, hide_console, system_proxy_env};
+use crate::process::{StderrTail, check_proxy, hide_console, system_proxy_env_for};
 use wire::{Event, Step};
 
 const ATTACHMENTS: AttachmentSupport = AttachmentSupport {
@@ -668,7 +668,7 @@ impl AntigravitySession {
             .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
         let extra =
             check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
-        let mut env = system_proxy_env();
+        let mut env = system_proxy_env_for(&self.env);
         env.extend(self.env.iter().cloned());
         env.extend(extra);
         env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
@@ -1003,7 +1003,7 @@ impl AntigravitySession {
             .unwrap_or_else(|| EgressPolicy::default_for_provider("antigravity"));
         let extra =
             check_proxy(&self.env, Some("daily-cloudcode-pa.googleapis.com"), egress).await?;
-        launch.env = system_proxy_env();
+        launch.env = system_proxy_env_for(&self.env);
         launch.env.extend(self.env.iter().cloned());
         launch.env.extend(extra);
         launch

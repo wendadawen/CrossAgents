@@ -27,7 +27,7 @@ use self::wire::{ThreadSettings, TurnEnd, method};
 use crate::jsonrpc::{RpcError, RpcHandler, RpcPeer};
 use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
-use crate::process::{check_proxy, system_proxy_env};
+use crate::process::{check_proxy, system_proxy_env_for};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Control requests answer quickly; turns are awaited separately.
@@ -373,7 +373,7 @@ impl AppServer {
         });
         let reach_host = codex_api_host(&key.env);
         let extra = check_proxy(&key.env, Some(&reach_host), egress).await?;
-        let mut launch_env = system_proxy_env();
+        let mut launch_env = system_proxy_env_for(&key.env);
         launch_env.extend(key.env.iter().cloned());
         launch_env.extend(extra);
         let mut launch_args = args.to_vec();

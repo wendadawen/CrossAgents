@@ -267,6 +267,9 @@ impl Accounts {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        if let Some(acc) = &account {
+            self.ensure_usable_proxy(acc, agent_proxy)?;
+        }
         let explicit_allow_direct = account
             .as_ref()
             .is_some_and(|a| a.egress == Some(EgressPolicy::AllowDirect));
@@ -311,6 +314,7 @@ impl Accounts {
         force: bool,
     ) -> Result<ExitProbeInfo, CoreError> {
         let account = self.store().get_account(id).await?;
+        self.ensure_usable_proxy(&account, None)?;
         let choice = self.effective_proxy_for(&account);
         let info = self
             .network

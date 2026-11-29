@@ -127,6 +127,7 @@ impl CursorAccounts {
                 .chain(self.env_for(account))
                 .collect(),
             account.proxy.as_deref(),
+            account.egress,
         );
         crossagents_drivers::socks5_bridge::rewrite_proxy_env(&mut env)
             .await

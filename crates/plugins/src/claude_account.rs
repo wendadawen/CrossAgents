@@ -104,7 +104,7 @@ impl ClaudeAccounts {
             as_of: None,
             note: None,
         };
-        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref());
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
             status.note = Some("cannot run claude (install Claude Code or the Claude app)".into());

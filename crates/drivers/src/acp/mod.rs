@@ -22,7 +22,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use self::wire::{method, *};
 use crate::jsonrpc::{RpcError, RpcHandler, RpcPeer};
-use crate::process::{check_proxy, resolve_program, system_proxy_env};
+use crate::process::{check_proxy, resolve_program, system_proxy_env_for};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -87,7 +87,7 @@ impl Driver for AcpDriver {
         check_proxy(&spec.env, None, egress).await?;
         let command = spec.command.clone().unwrap_or_else(|| self.command.clone());
         let mut launch = AcpLaunch::from_command(&command, spec.agent.cwd.clone())?;
-        launch.env = system_proxy_env();
+        launch.env = system_proxy_env_for(&spec.env);
         if let (Some(var), Some(model)) = (&self.model_env, &spec.agent.model) {
             launch.env.push((var.clone(), model.clone()));
         }

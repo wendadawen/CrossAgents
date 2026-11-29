@@ -252,13 +252,33 @@ fn windows_no_inherit() {
 /// Empty when there is no system proxy and the hub's own environment names none; when it does
 /// name one, children inherit it and only the loopback exemption is added.
 pub fn system_proxy_env() -> Vec<(String, String)> {
+    system_proxy_env_with(false)
+}
+
+/// [`system_proxy_env`] for a child that runs under the session environment `env`.
+///
+/// Under [`EgressPolicy::ProxyOnly`] the child's `NO_PROXY` is only [`LOCAL_BYPASS`]: the
+/// hub's own `NO_PROXY` entries are not inherited, so nothing but loopback can go direct.
+/// Any other policy (or none) gets [`system_proxy_env`] unchanged.
+pub fn system_proxy_env_for(env: &[(String, String)]) -> Vec<(String, String)> {
+    system_proxy_env_with(EgressPolicy::from_env(env) == Some(EgressPolicy::ProxyOnly))
+}
+
+fn system_proxy_env_with(proxy_only: bool) -> Vec<(String, String)> {
+    let no_proxy = || {
+        if proxy_only {
+            loopback_no_proxy_env_both()
+        } else {
+            no_proxy_env_both()
+        }
+    };
     if names_a_proxy() {
         // The proxy is inherited, but loopback still has to bypass it: the agent's MCP
         // server is `crossagents mcp` talking to the hub on 127.0.0.1.
-        return no_proxy_env_both();
+        return no_proxy();
     }
     let Some(proxy) = system_proxy() else {
-        return Vec::new();
+        return if proxy_only { no_proxy() } else { Vec::new() };
     };
     let mut env = vec![
         ("https_proxy".into(), proxy.clone()),
@@ -268,8 +288,16 @@ pub fn system_proxy_env() -> Vec<(String, String)> {
         ("HTTP_PROXY".into(), proxy.clone()),
         ("ALL_PROXY".into(), proxy),
     ];
-    env.extend(no_proxy_env_both());
+    env.extend(no_proxy());
     env
+}
+
+/// `NO_PROXY` / `no_proxy` set to [`LOCAL_BYPASS`] alone, ignoring what the hub inherited.
+fn loopback_no_proxy_env_both() -> Vec<(String, String)> {
+    vec![
+        ("no_proxy".to_owned(), LOCAL_BYPASS.to_owned()),
+        ("NO_PROXY".to_owned(), LOCAL_BYPASS.to_owned()),
+    ]
 }
 
 /// The Windows/macOS system proxy URL when enabled, or `None`.
@@ -1698,6 +1726,42 @@ mod tests {
             }
         });
         ProxyUrl::parse(&format!("http://127.0.0.1:{port}")).expect("parsed")
+    }
+
+    #[test]
+    fn a_proxy_only_child_keeps_only_loopback_in_no_proxy() {
+        // Whatever the hub inherited (its own NO_PROXY entries, a proxy or none at all),
+        // a proxy_only child may bypass the proxy for loopback and nothing else.
+        let env = [(
+            crossagents_core::EGRESS_ENV.to_owned(),
+            "proxy_only".to_owned(),
+        )];
+        let pairs = system_proxy_env_for(&env);
+        let no_proxy: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"))
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(no_proxy.len(), 2, "{pairs:?}");
+        assert!(no_proxy.iter().all(|v| *v == LOCAL_BYPASS), "{pairs:?}");
+        assert_eq!(
+            loopback_no_proxy_env_both(),
+            vec![
+                ("no_proxy".to_owned(), LOCAL_BYPASS.to_owned()),
+                ("NO_PROXY".to_owned(), LOCAL_BYPASS.to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_child_without_a_proxy_policy_keeps_the_inherited_no_proxy_merge() {
+        // Unchanged for allow_direct and for sessions that name no policy.
+        let direct = [(
+            crossagents_core::EGRESS_ENV.to_owned(),
+            "allow_direct".to_owned(),
+        )];
+        assert_eq!(system_proxy_env_for(&direct), system_proxy_env());
+        assert_eq!(system_proxy_env_for(&[]), system_proxy_env());
     }
 
     #[tokio::test]

@@ -33,7 +33,7 @@ use self::wire::{Flavor, Launch, Start, Translator};
 use crate::launch::{self, BoxRead, BoxWrite, ExitWatch, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{
-    StderrTail, check_proxy, hide_console, system_proxy_env, without_internal_env,
+    StderrTail, check_proxy, hide_console, system_proxy_env_for, without_internal_env,
 };
 
 /// `entrypoint` of the sessions CrossAgents starts, in Claude Code's transcripts.
@@ -1001,7 +1001,7 @@ impl ClaudeSession {
             env.push(("CLAUDE_CODE_ENTRYPOINT".to_owned(), ENTRYPOINT.to_owned()));
         }
         env.push(("DISABLE_AUTOUPDATER".to_owned(), "1".to_owned()));
-        env.extend(system_proxy_env());
+        env.extend(system_proxy_env_for(&spec.env));
         env.extend(spec.env.iter().cloned());
         // The account's egress policy travels in this environment (set by the hub, which
         // knows the account); `launch` drops it before the CLI starts.
@@ -1441,7 +1441,7 @@ impl Drop for ClaudeSession {
 /// `claude auth status` for a config directory (`env` carries its `CLAUDE_CONFIG_DIR`):
 /// logged in or not, how, the email and the plan. `None` when `claude` cannot run.
 pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Value> {
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
         .await
@@ -1482,7 +1482,7 @@ pub async fn probe_account(
         }
     });
     let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
     crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;

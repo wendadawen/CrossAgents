@@ -32,7 +32,7 @@ use crate::claude_native::ClaudeNativeDriver;
 use crate::claude_native::dialect::StreamJsonHooks;
 use crate::claude_native::wire::{self, Flavor, Start};
 use crate::locate::Cli;
-use crate::process::{check_proxy, hide_console, system_proxy_env, without_internal_env};
+use crate::process::{check_proxy, hide_console, system_proxy_env_for, without_internal_env};
 
 /// How long [`probe`] waits for the CLI to answer `initialize`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -417,7 +417,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     let egress = EgressPolicy::from_env(env)
         .unwrap_or_else(|| EgressPolicy::default_for_provider(Flavor::Codebuddy.program()));
     let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env();
+    let mut process_env = system_proxy_env_for(env);
     process_env.extend(without_internal_env(env));
     process_env.extend(direct);
     crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;

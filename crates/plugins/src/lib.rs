@@ -77,9 +77,15 @@ where
 pub(crate) fn proxy_env_with_base(
     mut env: Vec<(String, String)>,
     proxy: Option<&str>,
+    egress: Option<EgressPolicy>,
 ) -> Vec<(String, String)> {
     let pairs = crossagents_drivers::process::explicit_proxy_env(proxy);
     if pairs.is_empty() {
+        // No explicit proxy: the account's own `proxy_only` still has to reach the probe, or a
+        // missing system proxy would let it fall back to a direct connection.
+        if egress == Some(EgressPolicy::ProxyOnly) && EgressPolicy::from_env(&env).is_none() {
+            env.push((EGRESS_ENV.to_owned(), EgressPolicy::ProxyOnly.as_str().to_owned()));
+        }
         return env;
     }
     env.retain(|(key, _)| {
@@ -106,7 +112,7 @@ pub(crate) fn login_env_with_proxy(
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let mut combined = crossagents_drivers::process::system_proxy_env();
     combined.extend(base);
-    let combined = proxy_env_with_base(combined, proxy);
+    let combined = proxy_env_with_base(combined, proxy, None);
     split_login_env(combined)
 }
 
@@ -896,6 +902,18 @@ mod tests {
     }
 
     #[test]
+    fn a_proxy_only_account_without_a_proxy_hands_its_policy_to_the_probe() {
+        // With no proxy named anywhere, the probe must still see `proxy_only` and fail, not
+        // fall back to a direct connection; an unset or allow_direct account gets no marker.
+        let pinned = proxy_env_with_base(vec![], None, Some(EgressPolicy::ProxyOnly));
+        assert_eq!(EgressPolicy::from_env(&pinned), Some(EgressPolicy::ProxyOnly));
+        let unset = proxy_env_with_base(vec![], None, None);
+        assert_eq!(EgressPolicy::from_env(&unset), None);
+        let allowed = proxy_env_with_base(vec![], None, Some(EgressPolicy::AllowDirect));
+        assert_eq!(EgressPolicy::from_env(&allowed), None);
+    }
+
+    #[test]
     fn http_client_for_proxy_rejects_socks_and_invalid_urls_without_direct_fallback() {
         let socks = http_client_for_proxy(
             Some("socks5://127.0.0.1:1080"),
@@ -946,7 +964,7 @@ mod tests {
 
     #[test]
     fn proxy_env_with_base_marks_explicit_proxy_as_proxy_only() {
-        let env = proxy_env_with_base(vec![], Some("http://127.0.0.1:7890"));
+        let env = proxy_env_with_base(vec![], Some("http://127.0.0.1:7890"), None);
         assert!(
             env.iter()
                 .any(|(k, v)| k == EGRESS_ENV && v == "proxy_only"),
@@ -957,7 +975,7 @@ mod tests {
                 .any(|(k, v)| k == "https_proxy" && v == "http://127.0.0.1:7890"),
             "{env:?}"
         );
-        let direct = proxy_env_with_base(vec![], Some("direct"));
+        let direct = proxy_env_with_base(vec![], Some("direct"), None);
         assert!(
             !direct.iter().any(|(k, _)| k == EGRESS_ENV),
             "direct must not force proxy_only: {direct:?}"
