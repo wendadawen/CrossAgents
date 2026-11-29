@@ -296,12 +296,13 @@ mod tests {
 
     #[test]
     fn a_program_knows_when_it_was_started_as_a_shim() {
-        for argv0 in [
-            "cargo",
-            "cargo.exe",
-            "C:\\home\\shims\\0.1.0\\CARGO.EXE",
-            "/home/shims/0.1.0/cargo",
-        ] {
+        // A Windows path has a file name only on Windows: elsewhere its `\` is part of the name.
+        let windows_path = "C:\\home\\shims\\0.1.0\\CARGO.EXE";
+        let mut yes = vec!["cargo", "cargo.exe", "/home/shims/0.1.0/cargo"];
+        if cfg!(windows) {
+            yes.push(windows_path);
+        }
+        for argv0 in yes {
             assert_eq!(invoked_as(OsStr::new(argv0)), Some("cargo"), "{argv0}");
         }
         for argv0 in [
