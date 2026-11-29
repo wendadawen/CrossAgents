@@ -8,10 +8,9 @@ import { api, errorText } from "./api";
 import { Avatar, ErrorBox, displayName, sessionHref } from "./components";
 import { useSharedQuestions } from "./hub";
 import { remaining } from "./lib/policy";
+import { pending } from "./lib/questionRoute";
 import { navigate } from "./App";
 
-/** Defaults taken within this long stay visible, so you can still decide otherwise. */
-const RECENT_MS = 24 * 3600 * 1000;
 /** Cards shown before the rest go behind "还有 N 个". */
 const FIT = 3;
 
@@ -19,12 +18,7 @@ export function useQuestions() {
   return useSharedQuestions();
 }
 
-/** Open questions and notices, newest first, then recent defaults. */
-export function pending(items: HumanItem[], now = Date.now()): HumanItem[] {
-  const open = items.filter((i) => i.status === "open");
-  const defaulted = items.filter((i) => i.status === "defaulted" && now - new Date(i.answered_at ?? i.created_at).getTime() < RECENT_MS);
-  return [...open, ...defaulted];
-}
+export { pending };
 
 export function QuestionCards({ agents }: { agents: Agent[] }) {
   const questions = useQuestions();

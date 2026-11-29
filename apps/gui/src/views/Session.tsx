@@ -55,7 +55,9 @@ import { PeerMessage, StateWord, useArmed } from "../parts";
 import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
 import { dismissNotice, useNotices } from "../notices";
-import { QuestionCards, pending, useQuestions } from "../questions";
+import { QuestionCards, useQuestions } from "../questions";
+import { lookupQuestion, pending } from "../lib/questionRoute";
+import { replaceNavigate } from "../router";
 import { executorOf } from "../lib/projectView";
 import "./sessiontools.css";
 import "./session-polish.css";
@@ -169,9 +171,22 @@ export function SessionView({
   );
   const questions = useQuestions();
   const questionArea = useRef<HTMLDivElement>(null);
+  const questionLookup = lookupQuestion({ id: questionId, items: questions.data?.items, loading: questions.loading, error: questions.error });
+  // 「这条待办已经处理了」 stays on screen after the question id leaves the URL (see below).
+  const [handledNote, setHandledNote] = useState(false);
+  useEffect(() => setHandledNote(false), [name]);
   useEffect(() => {
-    if (!questionId || !questions.data || !agentId) return;
-    const index = pending(questions.data.items).findIndex((item) => item.id === questionId && item.from === agentId);
+    if (!questionId) return;
+    if (questionLookup === "handled") {
+      // Handled: the link's question id is no longer useful, so take it out of the URL.
+      setHandledNote(true);
+      replaceNavigate("s", name);
+    } else if (questionLookup === "open") setHandledNote(false);
+  }, [questionId, questionLookup, name]);
+  useEffect(() => {
+    if (!questionId || !questions.data) return;
+    // The id is the item's own; the card is found by it, whichever agent the item is from.
+    const index = pending(questions.data.items).findIndex((item) => item.id === questionId);
     if (index < 0) return;
     const area = questionArea.current;
     if (!area) return;
@@ -196,7 +211,7 @@ export function SessionView({
     observer.observe(area, { childList: true, subtree: true });
     locate();
     return () => observer.disconnect();
-  }, [questionId, questions.data, agentId]);
+  }, [questionId, questions.data]);
   const outgoing = useOutbox(agentId, transcript?.turns);
   const { hidden: railOff } = useRail();
   // The run's side slot: a rail beside the conversation while it has room, else a drawer the
@@ -376,7 +391,7 @@ export function SessionView({
           {/* One strip is enough: the pane beside leaves it to the main one. A run page passes its
               own strip (`top`), scoped to that run, so the dock's list would add every other run's
               「告诉你」 (docs/tasks/SELF.md B3). */}
-          {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} />{questionId && !questions.loading && (!questions.data || !pending(questions.data.items).some((item) => item.id === questionId && item.from === agent.id)) && <p role="alert" className="question-missing">找不到这条待办：它可能已处理、已过期或不属于此会话。{questions.error && ` ${questions.error}`}</p>}</div>}
+          {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
           {!onClose && !sidebar.docked && <NeedsYouStrip agents={everyone} tree={runs} />}
           {!side && <RunStrip runs={liveRuns} agents={everyone} />}
           <QueuePanel agent={agent} queued={queued} delivery={transcript.delivery} />
