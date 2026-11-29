@@ -127,12 +127,15 @@ async fn one_task(t: &TestHub, goal: String) -> Watcher {
     w
 }
 
-/// The store of a stopped hub's home, to look up what was written.
-async fn reopened(t: TestHub) -> SqliteStore {
+/// The store of a stopped hub's home, to look up what was written. The home comes back too
+/// and must outlive the store: dropping it deleted the directory under the open pool, and a
+/// connection the pool opened later failed with "unable to open database file".
+async fn reopened(t: TestHub) -> (tempfile::TempDir, SqliteStore) {
     let home = t.restart_home().await;
-    SqliteStore::open(&Paths::new(home.path()).db())
+    let store = SqliteStore::open(&Paths::new(home.path()).db())
         .await
-        .unwrap()
+        .unwrap();
+    (home, store)
 }
 
 #[tokio::test]
@@ -173,7 +176,7 @@ async fn a_worker_searches_names_an_entry_and_a_first_try_accept_counts_it() {
         "another project's entry is out of reach: {output}"
     );
 
-    let store = reopened(t).await;
+    let (_home, store) = reopened(t).await;
     let mine = store.expertise_get(MINE).await.unwrap();
     assert_eq!(mine.stats.used, 1, "{mine:?}");
     assert_eq!(mine.stats.merged_first_try, 1, "{mine:?}");
@@ -245,7 +248,7 @@ async fn a_task_sent_back_once_counts_as_reworked() {
     common::lead_accepts_when_waiting(&t, &mut w, "boss", "a", &accept("a")).await;
     w.until("a merged", task_is("a", TaskStatus::Merged)).await;
 
-    let store = reopened(t).await;
+    let (_home, store) = reopened(t).await;
     let mine = store.expertise_get(MINE).await.unwrap();
     assert_eq!(mine.stats.used, 1, "named twice, counted once: {mine:?}");
     assert_eq!(mine.stats.reworked, 1, "{mine:?}");
@@ -284,7 +287,7 @@ async fn a_dropped_task_counts_as_dropped_without_evidence() {
     w.until("a cancelled", task_is("a", TaskStatus::Cancelled))
         .await;
 
-    let store = reopened(t).await;
+    let (_home, store) = reopened(t).await;
     let mine = store.expertise_get(MINE).await.unwrap();
     assert_eq!(mine.stats.used, 1, "{mine:?}");
     assert_eq!(mine.stats.dropped, 1, "{mine:?}");

@@ -303,16 +303,25 @@ async fn ctrl_c_stops_what_is_running_and_not_the_shell() {
     let hub = TestHub::start(LONG).await;
     let term = hub.create().await;
     let mut out = hub.read(&term.id, "win-1").await;
-    let forever = if cfg!(windows) {
-        "ping -t 127.0.0.1"
+    // What is waited for is the command's output, not in the typed line: the PTY echoes what
+    // is typed, and matching that echo sent Ctrl-C before the shell had even started -- which
+    // ended the shell itself, as nothing told it to ignore SIGINT yet. The loop runs in a
+    // child shell: once its output shows, that child is the terminal's foreground job and
+    // Ctrl-C ends it. A loop in the interactive shell itself missed a Ctrl-C that landed
+    // between forking `sleep` and handing it the terminal, and kept going.
+    let (forever, running) = if cfg!(windows) {
+        ("ping -t 127.0.0.1", "TTL=")
     } else {
-        "while :; do echo TTL=; sleep 1; done"
+        (
+            "sh -c 'while :; do echo TICK-$((40+2)); sleep 1; done'",
+            "TICK-42",
+        )
     };
     assert_eq!(
         hub.type_line(&term.id, "win-1", 1, forever).await,
         StatusCode::OK
     );
-    out.until("TTL=").await;
+    out.until(running).await;
     let stop = hub
         .post(&format!("/v1/terminals/{}/input", term.id))
         .json(&json!({ "connection": "win-1", "seq": 2, "data": "\u{3}" }))
@@ -326,7 +335,8 @@ async fn ctrl_c_stops_what_is_running_and_not_the_shell() {
             .await,
         StatusCode::OK
     );
-    out.until("still-here-marker\r\n").await;
+    // The echo of the typed line has `echo ` in front; the shell's answer starts the line.
+    out.until("\nstill-here-marker\r\n").await;
 }
 
 #[tokio::test]

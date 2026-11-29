@@ -1503,13 +1503,28 @@ async fn model_visibility_changes_are_persisted_and_announced_to_other_pickers()
 #[tokio::test]
 async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
     // A description whose install command only waits: nothing is installed, and the state
-    // can be read while it runs. `ping` and `sleep` are there wherever the tests run.
+    // can be read while it runs. It waits until the test lets it go (with a cap so it can
+    // never hang): a fixed `sleep 2` ended before the second request on a loaded machine,
+    // which then got 202 instead of the 409 this checks.
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
     let slow: Vec<String> = if cfg!(windows) {
-        ["cmd", "/c", "ping", "-n", "3", "127.0.0.1"]
-            .map(str::to_owned)
-            .to_vec()
+        vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            format!(
+                "$i=0; while (!(Test-Path -LiteralPath '{}') -and $i -lt 600) {{ Start-Sleep -Milliseconds 100; $i++ }}",
+                release.display()
+            ),
+        ]
     } else {
-        ["sleep", "2"].map(str::to_owned).to_vec()
+        vec![
+            "sh".into(),
+            "-c".into(),
+            "i=0; while [ ! -e \"$0\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done".into(),
+            release.display().to_string(),
+        ]
     };
     let t = TestHub::start_with(|config| {
         config.plugins.insert(
@@ -1546,6 +1561,7 @@ async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
     assert_eq!(again.status(), StatusCode::CONFLICT);
 
     // When it ends the field is empty again: nothing is running any more.
+    std::fs::write(&release, b"").unwrap();
     for _ in 0..100 {
         if installing(&t).await.is_none() {
             break;
