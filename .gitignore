@@ -9,6 +9,8 @@ target/
 /.claude/*
 # Shared skills: .claude/skills/<name> links into .agents/skills/<name>, one copy for every agent
 !/.claude/skills/
+# Project settings for Claude Code (no AI attribution in commits)
+!/.claude/settings.json
 
 # WorkBuddy agent notes
 .workbuddy-ai/

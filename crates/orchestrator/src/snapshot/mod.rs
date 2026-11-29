@@ -138,25 +138,9 @@ pub async fn capture(dir: &Path, run: &str, number: u32) -> Result<Snapshot, Cor
         .to_owned();
 
     let message = format!("crossagents: snapshot {number} of run {run}");
-    let commit = git(
-        dir,
-        &[
-            "-c",
-            "user.name=CrossAgents",
-            "-c",
-            "user.email=crossagents@localhost",
-            "commit-tree",
-            &tree,
-            "-p",
-            &head,
-            "-m",
-            &message,
-        ],
-        None,
-    )
-    .await?
-    .trim()
-    .to_owned();
+    let mut args = crate::workspace::author_args(dir).await;
+    args.extend(["commit-tree", &tree, "-p", &head, "-m", &message]);
+    let commit = git(dir, &args, None).await?.trim().to_owned();
     let reference = format!("refs/crossagents/snapshots/{run}/{number}");
     git(dir, &["update-ref", &reference, &commit], None).await?;
 

@@ -164,12 +164,79 @@ async fn add_changes(path: &Path, extra: &[&str]) -> Result<(), CoreError> {
     Ok(())
 }
 
-const AUTHOR: [&str; 4] = [
+/// The identity the hub commits as only when the repository has none of its own: a commit
+/// in someone's repository is theirs, made with the `user.name` / `user.email` git resolves
+/// there (the repository's, else the person's global one), never under a tool's name.
+const FALLBACK_AUTHOR: [&str; 4] = [
     "-c",
     "user.name=CrossAgents",
     "-c",
     "user.email=crossagents@localhost",
 ];
+
+/// The `-c` arguments a commit in `dir` needs: none when git already knows who commits
+/// there, [`FALLBACK_AUTHOR`] otherwise (a fresh machine with no identity would refuse to
+/// commit at all).
+pub(crate) async fn author_args(dir: &Path) -> Vec<&'static str> {
+    let set = |key: &'static str| async move {
+        git(dir, &["config", "--get", key])
+            .await
+            .is_ok_and(|value| !value.trim().is_empty())
+    };
+    if set("user.name").await && set("user.email").await {
+        Vec::new()
+    } else {
+        FALLBACK_AUTHOR.to_vec()
+    }
+}
+
+/// `message` without the lines that credit a tool rather than a person: `Co-authored-by:`
+/// trailers for AI agents or the hub's own addresses, and "Generated with …" signatures.
+/// Commits the hub makes carry the person's name alone, whatever an agent wrote.
+pub fn without_ai_attribution(message: &str) -> String {
+    let kept: Vec<&str> = message
+        .lines()
+        .filter(|line| !is_ai_attribution(line))
+        .collect();
+    let mut out = kept.join("\n").trim_end().to_owned();
+    if message.ends_with('\n') && !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+fn is_ai_attribution(line: &str) -> bool {
+    // A signature starts the line: "🤖 Generated with …" or "Generated with [Tool](link)",
+    // not a sentence (or a wrapped line) that happens to say it.
+    let start = line.trim_end().to_ascii_lowercase();
+    if (start.starts_with('🤖') && start.contains("generated with"))
+        || start.starts_with("generated with [")
+    {
+        return true;
+    }
+    let lower = line.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("co-authored-by:") else {
+        return false;
+    };
+    // `agents.crossagents.local` is left alone: those trailers are the opt-in co-authors
+    // (crate::coauthor), there only when the person asked for them.
+    const MARKS: [&str; 13] = [
+        "anthropic.com",
+        "openai.com",
+        "@google.com",
+        "crossagents@localhost",
+        "claude",
+        "codex",
+        "gemini",
+        "copilot",
+        "cursor",
+        "antigravity",
+        "codebuddy",
+        "qoder",
+        "noreply@",
+    ];
+    MARKS.iter().any(|mark| rest.contains(mark))
+}
 
 /// Before landing in someone's own checkout of `base`: what they have not committed stays
 /// as it is, so landing goes ahead unless it would get mixed up with that. Staged changes
@@ -272,14 +339,15 @@ async fn merge_or_undo(
     branch: &str,
     message: &str,
 ) -> Result<Result<(), (Vec<String>, String)>, CoreError> {
-    let mut args: Vec<&str> = AUTHOR.to_vec();
+    let message = without_ai_attribution(message);
+    let mut args: Vec<&str> = author_args(into).await;
     args.extend([
         "merge",
         "--no-ff",
         "--no-verify",
         "-q",
         "-m",
-        message,
+        &message,
         branch,
     ]);
     let Err(err) = git(into, &args).await else {
@@ -364,8 +432,9 @@ impl WorkspaceProvider for GitWorkspaces {
         if staged.is_empty() {
             return Ok(false);
         }
-        let mut args: Vec<&str> = AUTHOR.to_vec();
-        args.extend(["commit", "--no-verify", "-q", "-m", message]);
+        let message = without_ai_attribution(message);
+        let mut args: Vec<&str> = author_args(path).await;
+        args.extend(["commit", "--no-verify", "-q", "-m", &message]);
         git_locked(path, &args).await?;
         Ok(true)
     }
@@ -437,6 +506,8 @@ impl WorkspaceProvider for GitWorkspaces {
         mode: LandMode,
         message: &str,
     ) -> Result<String, CoreError> {
+        let cleaned = without_ai_attribution(message);
+        let message = cleaned.as_str();
         if mode == LandMode::Pr {
             git(repo, &["push", "-u", "origin", branch]).await?;
             let output = Command::new("gh")
@@ -475,7 +546,7 @@ impl WorkspaceProvider for GitWorkspaces {
         };
         let dir = temp.clone().unwrap_or_else(|| repo.to_path_buf());
         let result = async {
-            let mut args: Vec<&str> = AUTHOR.to_vec();
+            let mut args: Vec<&str> = author_args(&dir).await;
             match mode {
                 LandMode::Merge => args.extend([
                     "merge",
@@ -496,7 +567,7 @@ impl WorkspaceProvider for GitWorkspaces {
                 )));
             }
             if mode == LandMode::Squash {
-                let mut args: Vec<&str> = AUTHOR.to_vec();
+                let mut args: Vec<&str> = author_args(&dir).await;
                 args.extend(["commit", "--no-verify", "-q", "-m", message]);
                 git(&dir, &args).await?;
             }
@@ -643,7 +714,7 @@ impl GitWorkspaces {
             "Initial commit",
         ];
         if git(dir, &commit).await.is_err() {
-            let mut args: Vec<&str> = AUTHOR.to_vec();
+            let mut args: Vec<&str> = FALLBACK_AUTHOR.to_vec();
             args.extend(commit);
             git(dir, &args).await?;
         }
@@ -1357,6 +1428,79 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn tool_credits_are_taken_out_of_commit_messages() {
+        let message = "fix: a thing\n\nWhy it was wrong.\n\n\
+                       Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\
+                       🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\
+                       Co-authored-by: Codex <codex@openai.com>\n";
+        assert_eq!(
+            without_ai_attribution(message),
+            "fix: a thing\n\nWhy it was wrong.\n"
+        );
+        // A person's co-author stays, and so do the opt-in agent trailers (crate::coauthor).
+        let kept = "feat: x\n\nCo-authored-by: Ana <ana@example.com>\n\
+                    Co-authored-by: Rex <rex@agents.crossagents.local>";
+        assert_eq!(without_ai_attribution(kept), kept);
+        // Text that only mentions a tool is not a credit.
+        let mentions =
+            "feat: show Claude accounts\n\n- strip lines like\n  Generated with Claude Code";
+        assert_eq!(without_ai_attribution(mentions), mentions);
+    }
+
+    #[tokio::test]
+    async fn commits_are_the_repository_owners() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"])
+            .await
+            .unwrap();
+        git(dir.path(), &["config", "user.name", "Wen"])
+            .await
+            .unwrap();
+        git(dir.path(), &["config", "user.email", "wen@example.com"])
+            .await
+            .unwrap();
+        assert!(author_args(dir.path()).await.is_empty());
+
+        std::fs::write(dir.path().join("README"), "hi\n").unwrap();
+        let ws = GitWorkspaces;
+        ws.commit_all(dir.path(), "init").await.unwrap();
+        ws.create_branch(dir.path(), "ca/run", "main")
+            .await
+            .unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        ws.commit_all(
+            dir.path(),
+            "task: a\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+        )
+        .await
+        .unwrap();
+        git(dir.path(), &["checkout", "-q", "main"]).await.unwrap();
+        ws.land(
+            dir.path(),
+            "main",
+            "ca/run",
+            LandMode::Merge,
+            "land\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+        )
+        .await
+        .unwrap();
+
+        let who = git(
+            dir.path(),
+            &["log", "--format=%an <%ae> %cn <%ce>", "main", "ca/run"],
+        )
+        .await
+        .unwrap();
+        for line in who.lines() {
+            assert_eq!(line, "Wen <wen@example.com> Wen <wen@example.com>");
+        }
+        let bodies = git(dir.path(), &["log", "--format=%B", "main"])
+            .await
+            .unwrap();
+        assert!(!bodies.contains("Claude"), "{bodies}");
+    }
+
     #[tokio::test]
     async fn creates_round_branch_in_existing_checkout_without_overwriting() {
         let repo = repo().await;
@@ -1688,7 +1832,7 @@ mod tests {
         // Work elsewhere is no reason to wait, and it stays as it was, uncommitted.
         std::fs::write(repo.path().join("other.txt"), "base\n").unwrap();
         git(repo.path(), &["add", "other.txt"]).await.unwrap();
-        let mut commit_other = AUTHOR.to_vec();
+        let mut commit_other = FALLBACK_AUTHOR.to_vec();
         commit_other.extend(["commit", "-q", "-m", "other"]);
         git(repo.path(), &commit_other).await.unwrap();
         std::fs::write(repo.path().join("other.txt"), "mine, not committed\n").unwrap();

@@ -1,16 +1,14 @@
 //! Who a landing commit is co-authored by (docs/tasks/SELF.md B2).
 //!
-//! The hub makes every commit as one identity (`CrossAgents <crossagents@localhost>`,
-//! `workspace::AUTHOR`), which says nothing about the agents the work came from. So the run's
-//! landing commit ends with one `Co-authored-by:` trailer per agent that took part — the lead,
-//! whoever issued, worked on or reviewed a task, and whoever held one before — and `git log`
-//! or a forge then shows them beside the commit.
+//! The hub commits under the repository's own git identity (`workspace::author_args`): the
+//! work is the person's, and a landing commit carries no credit to tools by default.
 //!
-//! The address is made from the agent's name. `CROSSAGENTS_COAUTHOR_EMAIL` says how, with
-//! `{slug}` (the name lowercased, every run of other characters as one `-`) and `{name}` (the
-//! name as it is), e.g. `{slug}@users.noreply.github.com`. Unset, or blank, it is
-//! [`DEFAULT_EMAIL`]; `off` or `none` adds no trailers, and the commits keep the hub's author
-//! alone — the same as giving the hub a person's git identity instead.
+//! A person who does want the agents named can ask for it: `CROSSAGENTS_COAUTHOR_EMAIL` set
+//! to a pattern adds one `Co-authored-by:` trailer per agent that took part — the lead,
+//! whoever issued, worked on or reviewed a task, and whoever held one before. The pattern
+//! has `{slug}` (the name lowercased, every run of other characters as one `-`) and `{name}`
+//! (the name as it is), e.g. `{slug}@users.noreply.github.com`; `default` is
+//! [`DEFAULT_EMAIL`]. Unset, blank, `off` or `none` adds no trailers.
 
 use crossagents_core::{Agent, AgentId, Run, Task};
 
@@ -41,15 +39,16 @@ impl Format {
         Self::new(std::env::var(EMAIL_ENV).ok().as_deref())
     }
 
-    /// `pattern` as the person wrote it: unset or blank is [`DEFAULT_EMAIL`], `off`/`none` is
-    /// nothing, and a pattern that cannot be an address is said in a warning, not a commit
-    /// that quietly credits nobody.
+    /// `pattern` as the person wrote it: unset, blank, `off` or `none` is nothing (commits are
+    /// the person's alone), `default` is [`DEFAULT_EMAIL`], and a pattern that cannot be an
+    /// address is said in a warning, not a commit that quietly credits nobody.
     pub fn new(pattern: Option<&str>) -> Format {
         let pattern = match pattern.map(str::trim) {
-            None | Some("") => Some(DEFAULT_EMAIL.to_owned()),
+            None | Some("") => None,
             Some(text) if text.eq_ignore_ascii_case("off") || text.eq_ignore_ascii_case("none") => {
                 None
             }
+            Some(text) if text.eq_ignore_ascii_case("default") => Some(DEFAULT_EMAIL.to_owned()),
             Some(text) => Some(text.to_owned()),
         };
         if let Some(text) = &pattern
@@ -351,9 +350,14 @@ mod tests {
     fn the_address_is_made_from_the_name_and_can_be_configured() {
         let id = AgentId::new();
         assert_eq!(
-            Format::new(None).email("Ada Lovelace", id).unwrap(),
+            Format::new(Some("default"))
+                .email("Ada Lovelace", id)
+                .unwrap(),
             "ada-lovelace@agents.crossagents.local"
         );
+        // Nobody is credited unless the person asks for it.
+        assert!(Format::new(None).off());
+        assert!(Format::new(Some("  ")).off());
         // A name that makes no slug falls back to the id, so the address is still one.
         let fallback = Format::new(Some("{slug}@example.com"))
             .email("小美", id)
@@ -399,7 +403,7 @@ mod tests {
         let lead = agent("boss", Some("Rex"));
         let worker = agent("coder", None);
         let ids = [lead.id, worker.id];
-        let coauthors = coauthors(&ids, &[lead, worker], &Format::new(None));
+        let coauthors = coauthors(&ids, &[lead, worker], &Format::new(Some("default")));
         assert_eq!(
             coauthors,
             [
