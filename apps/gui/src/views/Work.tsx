@@ -88,6 +88,52 @@ function RoundRow({
   );
 }
 
+const GUIDE_KEY = "crossagents.workGuideDismissed";
+
+/** Where a work group's rounds come from, once, for someone who has not used Work before. */
+const GUIDE_STEPS = [
+  "你在对话里提需求，每提一次就是一轮。",
+  "主导把需求拆成计划（任务列表）。",
+  "你批准计划，并可以为每个任务选执行人。",
+  "成员各自在分支里干活，主导验收。",
+  "你检查后落地（合入主分支）。下一轮在同一对话里继续提。",
+];
+
+/** A closable card at the top of the side rail: the flow of a work group. Closing it is remembered. */
+function WorkGuide() {
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (dismissed) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(GUIDE_KEY, "1");
+    } catch {
+      // Then it comes back on the next visit; nothing else depends on it.
+    }
+    setDismissed(true);
+  };
+  return (
+    <section className="rail-card work-guide" data-card="work-guide">
+      <div className="work-guide-head">
+        <span className="work-guide-title">工作组怎么用</span>
+        <button className="ghost small" onClick={close} aria-label="关闭这张说明">
+          关闭
+        </button>
+      </div>
+      <ol className="work-guide-steps">
+        {GUIDE_STEPS.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** The 各轮 pane: every round one row, the selected one lit; picking one moves the conversation. */
 function RoundsPane({
   workId,
@@ -105,7 +151,7 @@ function RoundsPane({
   deleted: { id: string; title: string; at: string }[];
 }) {
   return (
-    <RailCard id="rounds" title="各轮" aside={`${marks.length} 轮`}>
+    <RailCard id="rounds" title="各轮" aside={`${marks.length} 轮`} tip="同一工作组的每一轮请求。点一轮，对话会跳到那一轮的分隔线。">
       <ol className="round-list">
         {marks.map((mark, i) => (
           <RoundRow
@@ -271,13 +317,17 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
       )}
       {currentRun && <RunModeTag run={currentRun} />}
       {rounds.length > 0 && (
-        <span className="chip" title={`这个工作组一共 ${rounds.length} 轮`}>
+        <span className="chip" title={`这是第 ${n} 轮，这个工作组一共 ${rounds.length} 轮。每一轮是你的一次请求连同它的执行过程。`}>
           第 {n} / {rounds.length} 轮
         </span>
       )}
       <ProgressChip tasks={tasks} />
       <div className="spacer" />
-      {currentRun && <ApplyButton run={currentRun} />}
+      {currentRun && (
+        <span title="应用：把这一轮的改动应用到你的原目录（只有原地工作的轮次才有）">
+          <ApplyButton run={currentRun} />
+        </span>
+      )}
       <RoundsToggle n={rounds.length} />
       {currentRun && !currentRun.in_place && (
         <button className="ghost small graph-toggle" onClick={() => openTool("graph")} title="在右侧工具列看这一轮的分支和提交">
@@ -287,7 +337,7 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
           </span>
         </button>
       )}
-      <a className="chip" href={sessionHref(work.lead)} title="主导的会话">
+      <a className="chip" href={sessionHref(work.lead)} title="主导：负责把需求拆成计划、派给成员、验收结果。点开看它的会话。">
         主导 · {agentName(agents.data, work.lead)}
       </a>
       {currentRun && isLastRound && (
@@ -338,6 +388,7 @@ export function WorkView({ workId, roundId }: { workId: string; roundId?: string
 
   const side = (
     <>
+      <WorkGuide />
       <RoundsPane
         workId={workId}
         marks={marks}

@@ -470,3 +470,37 @@
 .app .session-work-context .session-work-list {
   margin-top: 4px;
 }
+
+/* ---- Rail help: the info mark beside a card's title, and the closable 工作组怎么用 card. ---- */
+
+.rail-head-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rail-head-wrap > .rail-head {
+  flex: 1;
+  min-width: 0;
+}
+.rail-card.work-guide {
+  padding: 8px 10px 10px;
+}
+.work-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.work-guide-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.work-guide-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+}

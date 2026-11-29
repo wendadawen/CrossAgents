@@ -414,37 +414,37 @@ export function RunRail({
   return (
     <>
       {tasks.length > 0 ? (
-        <RailCard id="run-tasks" title="任务" aside={progress(tasks)}>
+        <RailCard id="run-tasks" title="任务" aside={progress(tasks)} tip="这一轮拆出的任务和每个任务的进度。想看某个任务现在做到哪一步时看这里。">
           <TaskBoard run={run} tasks={tasks} agents={agents} selectedTask={selectedTask} />
         </RailCard>
       ) : (
         run.plan.length > 0 && (
-          <RailCard id="run-plan" title="计划" aside={`${run.plan.length} 个任务`}>
+          <RailCard id="run-plan" title="计划" aside={`${run.plan.length} 个任务`} tip="主导拟定的任务列表，要等你批准后才开始执行。批准前可以在这里改每个任务的执行人。">
             <PlanList run={run} />
           </RailCard>
         )
       )}
-      {tasks.length > 0 && <RailCard id="run-swimlane" title="泳道"><RunSwimlane runId={run.id} /></RailCard>}
-      <RailCard id="run-facts" title="run">
+      {tasks.length > 0 && <RailCard id="run-swimlane" title="泳道" tip="各任务的时间线：每个任务何时开始、在哪个执行人手上、何时结束。"><RunSwimlane runId={run.id} /></RailCard>}
+      <RailCard id="run-facts" title="run" tip="这一轮的事实：分支、基线、检查等。出了问题、需要对照代码状态时看这里。">
         <RunFacts run={run} agents={agents} />
       </RailCard>
-      <RailCard id="run-policy" title="策略与预算">
+      <RailCard id="run-policy" title="策略与预算" tip="这一轮的规则：是否需要你批准计划、由谁落地、花费上限。想改这些设置时看这里。">
         <PolicyChip run={run} />
         <ContinuationMeta key={run.id} run={run} agents={agents} onDone={onPolicyChange} />
         <LeadPhaseModelsCard key={`${run.id}:pm`} run={run} agents={agents} onDone={onPolicyChange} />
       </RailCard>
-      <RailCard id="run-cost" title="费用">
+      <RailCard id="run-cost" title="费用" tip="这一轮到目前为止花了多少钱。对照「策略与预算」里的上限看。">
         <RunCostBar runId={run.id} />
       </RailCard>
       {tasks.some((t) => t.handoffs.length > 0) && (
-        <RailCard id="run-participants" title="参与者" defaultOpen={false}>
+        <RailCard id="run-participants" title="参与者" defaultOpen={false} tip="这一轮里交接过任务的成员，以及他们之间的交接关系。">
           <Participants tasks={tasks} agents={agents} />
         </RailCard>
       )}
       <RunNotes runId={run.id} />
       <RunIssues runId={run.id} lead={run.planner} />
       {tasks.length > 0 && (
-        <RailCard id="run-trace" title="追溯" defaultOpen={false}>
+        <RailCard id="run-trace" title="追溯" defaultOpen={false} tip="这一轮每一步的来龙去脉，谁在什么时候做了什么。出问题要回溯时展开看。">
           <RunTraceView runId={run.id} />
         </RailCard>
       )}
@@ -838,7 +838,7 @@ function RunNotes({ runId }: { runId: string }) {
   const list = notes.data?.notes ?? [];
   if (!list.length) return null;
   return (
-    <RailCard id="run-notes" title="笔记" aside={String(list.length)}>
+    <RailCard id="run-notes" title="笔记" aside={String(list.length)} tip="执行过程中记下的要点，给后续的任务和你看。">
       {list.map((n) => (
         <div key={n.key} className="note">
           <code>{n.key}</code>
