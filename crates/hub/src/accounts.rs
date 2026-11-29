@@ -1494,7 +1494,7 @@ impl Accounts {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let mut account_obj: Option<Account> = None;
+        let account_obj: Option<Account>;
         let mut resolved_proxy = agent_proxy.map(str::to_owned);
         let mut env = match account_of(agent) {
             Some(id) => {

@@ -193,7 +193,7 @@ pub async fn discover_candidates(
             // as socks5:// when an auto-scanned local port did not answer over HTTP.
             if source == "local"
                 && ip.is_none()
-                && let Some(port) = final_value.strip_prefix("http://127.0.0.1:")
+                && let Some(port) = final_value.strip_prefix("http://127.0.0.1:").map(str::to_owned)
             {
                 let socks_url = format!("socks5://127.0.0.1:{port}");
                 let (sip, sasn, scountry) = probe_exit(echo.as_deref(), Some(&socks_url)).await;
