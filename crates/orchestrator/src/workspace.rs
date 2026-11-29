@@ -1,6 +1,7 @@
 //! Where tasks run and how their results are merged: git worktrees (docs/DESIGN.md §8), or,
 //! for a directory outside version control, the directory itself.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
@@ -788,14 +789,60 @@ pub fn worktree_env(root: &Path, cwd: &Path, shims: Option<&Path>) -> Vec<(Strin
     vars
 }
 
-/// `dir` in front of this process's `PATH`: the original value, not a replacement.
+/// `dir` in front of this process's `PATH`, then the common user-tool directories the session
+/// children already get (nvm, `~/.cargo/bin`, Homebrew, …): a desktop-launched hub's `PATH`
+/// lacks them, and the checks and setup need `npm` and `cargo` alike.
 fn path_with(dir: &Path) -> String {
-    let current = std::env::var_os("PATH").unwrap_or_default();
-    let parts = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&current));
-    match std::env::join_paths(parts) {
+    let current = std::env::var_os("PATH");
+    path_with_in(
+        dir,
+        current.as_deref(),
+        &crossagents_drivers::process::common_tool_dirs(),
+    )
+}
+
+/// [`path_with`] from its inputs: `dir`, then `current`, then `extra`, each directory once.
+fn path_with_in(dir: &Path, current: Option<&OsStr>, extra: &[PathBuf]) -> String {
+    let mut dirs: Vec<PathBuf> = vec![dir.to_path_buf()];
+    let inherited = current.map(std::env::split_paths).into_iter().flatten();
+    for candidate in inherited.chain(extra.iter().cloned()) {
+        if !candidate.as_os_str().is_empty() && !dirs.contains(&candidate) {
+            dirs.push(candidate);
+        }
+    }
+    match std::env::join_paths(&dirs) {
         Ok(path) => path.to_string_lossy().into_owned(),
         // A `PATH` entry with a separator in it cannot be joined; the shim alone still works.
         Err(_) => dir.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn the_shim_dir_leads_then_the_inherited_path_then_the_common_tool_dirs_once_each() {
+        let current = OsStr::new("/usr/bin:/bin");
+        let extra = [
+            PathBuf::from("/Users/demo/.cargo/bin"),
+            PathBuf::from("/usr/bin"),
+        ];
+        let joined = path_with_in(Path::new("/home/shims/0.3.60"), Some(current), &extra);
+        assert_eq!(
+            joined,
+            "/home/shims/0.3.60:/usr/bin:/bin:/Users/demo/.cargo/bin"
+        );
+    }
+
+    #[test]
+    fn a_missing_path_still_gets_the_shim_dir_and_the_common_tool_dirs() {
+        let extra = [PathBuf::from("/Users/demo/.nvm/versions/node/v22/bin")];
+        let joined = path_with_in(Path::new("/home/shims/0.3.60"), None, &extra);
+        assert_eq!(
+            joined,
+            "/home/shims/0.3.60:/Users/demo/.nvm/versions/node/v22/bin"
+        );
     }
 }
 
