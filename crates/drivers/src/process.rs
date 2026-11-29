@@ -451,6 +451,28 @@ pub fn augmented_path_for(program: Option<&Path>, inherited: Option<&OsStr>) -> 
     merge_path_dirs(program, base.as_deref(), &extra)
 }
 
+/// The common user-tool directories a GUI-launched process's `PATH` may lack (`~/.cargo/bin`,
+/// nvm, fnm, volta, Homebrew, …): the same list [`augmented_path_for`] appends, so a lookup
+/// that falls back to it does not keep a second list.
+pub fn common_tool_dirs() -> Vec<PathBuf> {
+    std::env::split_paths(&augmented_path_for(None, Some(OsStr::new("")))).collect()
+}
+
+/// `inherited` with `program`'s directory appended when it is not in there yet. A program
+/// found outside `PATH` (rustup's `cargo` runs `rustc` from its own directory) needs its
+/// siblings to be reachable from the child's `PATH` too.
+pub fn path_with_program_dir(inherited: Option<&OsStr>, program: &Path) -> OsString {
+    let mut dirs: Vec<PathBuf> = inherited
+        .map(|raw| std::env::split_paths(raw).collect())
+        .unwrap_or_default();
+    if let Some(parent) = program.parent().filter(|p| !p.as_os_str().is_empty())
+        && !dirs.iter().any(|have| have == parent)
+    {
+        dirs.push(parent.to_path_buf());
+    }
+    std::env::join_paths(&dirs).unwrap_or_else(|_| inherited.unwrap_or_default().to_owned())
+}
+
 /// Sets a child command's `PATH` so GUI-launched processes find sibling runtimes (such as
 /// `node` next to an nvm-installed CLI) even under minimal launchd/desktop `PATH`.
 pub fn apply_cli_path(cmd: &mut Command, program: impl AsRef<Path>) {
@@ -2144,6 +2166,22 @@ mod tests {
             parse_proxy_settings(reg).as_deref(),
             Some("socks5://127.0.0.1:10808")
         );
+    }
+
+    #[test]
+    fn path_with_program_dir_appends_a_program_dir_that_is_not_on_path_only() {
+        let rustup = Path::new("/Users/demo/.cargo/bin/cargo");
+        let joined = path_with_program_dir(Some(OsStr::new("/usr/bin:/bin")), rustup);
+        assert_eq!(joined, OsStr::new("/usr/bin:/bin:/Users/demo/.cargo/bin"));
+
+        // Already on PATH: unchanged.
+        let on_path = Path::new("/usr/bin/cargo");
+        let joined = path_with_program_dir(Some(OsStr::new("/usr/bin:/bin")), on_path);
+        assert_eq!(joined, OsStr::new("/usr/bin:/bin"));
+
+        // No PATH at all: just the program's directory.
+        let joined = path_with_program_dir(None, rustup);
+        assert_eq!(joined, OsStr::new("/Users/demo/.cargo/bin"));
     }
 
     #[test]
