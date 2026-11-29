@@ -1600,6 +1600,14 @@ async fn set_agent_cwd(
     let cwd = if crate::runtime::is_remote_agent(&existing) {
         PathBuf::from(raw)
     } else {
+        // Moving a session out of its project: its own chat directory under the hub home,
+        // which a session started in a project never had (made as `create_agent` makes it).
+        let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
+        if PathBuf::from(raw) == own_chat_dir {
+            std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
+                AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
+            })?;
+        }
         let cwd = dunce::canonicalize(raw)
             .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
         if !cwd.is_dir() {
@@ -3030,13 +3038,34 @@ async fn update_run_policy(
     Path(key): Path<String>,
     Json(req): Json<UpdateRunPolicyRequest>,
 ) -> ApiResult<Json<RunDetail>> {
-    if req.continuation.is_none() && !req.reset_attempts && req.lead_models.is_none() {
+    if req.continuation.is_none()
+        && !req.reset_attempts
+        && req.lead_models.is_none()
+        && req.plan_approval.is_none()
+        && req.land.is_none()
+    {
         return Err(AppError::bad_request(
-            "say what to change: continuation (on or off, with its limits), lead_models, or reset_attempts",
+            "say what to change: continuation (on or off, with its limits), lead_models, plan_approval, land, or reset_attempts",
         ));
     }
     let id = resolve_run(&state, &key).await?;
+    // Under the run's lock, as the continuation clock reads and writes the same record: a
+    // pass that read the run before this write wrote its copy back after it, and the person's
+    // change (a new cap, the stuck report) was silently gone.
+    let guard = state.orchestrator.lock_run(id).await;
     let mut run = state.store().get_run(id).await?;
+    if let Some(plan_approval) = req.plan_approval {
+        // As approving a plan settles it (the GUI's plan card did the same): a run that starts
+        // by itself does not leave questions waiting on a person who said not to wait.
+        run.config.policy.plan_approval = plan_approval;
+        run.config.policy.human_ask = match plan_approval {
+            crossagents_core::PlanApproval::Auto => crossagents_core::AskPolicy::Timeout,
+            crossagents_core::PlanApproval::Required => crossagents_core::AskPolicy::Allow,
+        };
+    }
+    if let Some(land) = req.land {
+        run.config.policy.land = land;
+    }
     if let Some(lead_models_update) = req.lead_models {
         run.config.policy.lead_models = lead_models_update.and_then(|mut m| {
             m.plan = m.plan.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
@@ -3103,6 +3132,7 @@ async fn update_run_policy(
     {
         tracing::error!(%error, run = %id, "cannot publish a policy change");
     }
+    drop(guard);
     run_detail(&state, id).await
 }
 

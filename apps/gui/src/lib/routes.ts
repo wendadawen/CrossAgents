@@ -1,4 +1,4 @@
-export type RootTab = "chats" | "todos" | "nodes" | "settings";
+export type RootTab = "chats" | "todos" | "usage" | "nodes" | "settings";
 
 export function parseHash(hash: string): string[] {
   return hash
@@ -18,15 +18,16 @@ export function buildHash(...parts: string[]): string {
   return "/" + parts.map(encodeURIComponent).join("/");
 }
 
-/** Which of the 4 top-level destinations owns `route`. */
+/** Which of the 5 top-level destinations owns `route`. */
 export function activeRootTab(route: readonly string[]): RootTab {
   const section = route[0] ?? "";
   switch (section) {
     case "todos":
       return "todos";
+    case "usage":
+      return "usage";
     case "nodes":
     case "git":
-    case "usage":
     case "expertise":
     case "lessons":
     case "extensions":
@@ -47,31 +48,31 @@ export function activeRootTab(route: readonly string[]): RootTab {
 export function isDetailRoute(route: readonly string[]): boolean {
   const [section = "", second] = route;
   if (!section) return false;
-  // 「工具」's root is 用量 (#/usage); 节点 keeps the tab bar too, since NodesView has no back button.
-  if (section === "todos" || section === "nodes" || section === "usage") return false;
+  if (section === "todos" || section === "usage" || isToolRoot(route)) return false;
   if (section === "settings") return Boolean(second);
   if (section === "agents") return true;
   if (section === "new" || section === "s" || section === "w" || section === "work" || section === "runs") {
     return true;
   }
-  if (
-    section === "git" ||
-    section === "expertise" ||
-    section === "lessons" ||
-    section === "extensions" ||
-    section === "ext"
-  ) {
-    return true;
-  }
-  return false;
+  return section === "extensions" || section === "ext";
+}
+
+/** The 工具 pages that carry its tabs and keep the tab bar: Git, 偏好, 经验, 扩展 (the list), 节点. */
+export function isToolRoot(route: readonly string[]): boolean {
+  const [section = "", second] = route;
+  if (section === "extensions") return !second;
+  return section === "git" || section === "expertise" || section === "lessons" || section === "nodes";
 }
 
 export function backTargetForTab(tab: RootTab): string[] {
   switch (tab) {
     case "todos":
       return ["todos"];
-    case "nodes":
+    case "usage":
       return ["usage"];
+    // 偏好 is always on; 工具's own link prefers Git when it is (views/ToolTabs.tsx).
+    case "nodes":
+      return ["expertise"];
     case "settings":
       return ["settings"];
     default:
@@ -86,12 +87,11 @@ export function backTargetForTab(tab: RootTab): string[] {
 export function parentRouteOf(route: readonly string[]): string[] | null {
   const [section = "", second, third] = route;
   if (!section) return null;
-  if (section === "todos" || section === "usage") return [];
-  if (section === "nodes") return ["usage"];
+  if (section === "todos" || section === "usage" || isToolRoot(route)) return [];
   if (section === "settings") return second ? ["settings"] : [];
   if (section === "agents") return ["settings"];
   if (section === "ext") return ["extensions"];
-  if (section === "extensions") return second ? ["extensions"] : ["usage"];
+  if (section === "extensions") return ["extensions"];
   if (section === "runs") {
     if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
       return ["runs", second];

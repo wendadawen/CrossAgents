@@ -1922,6 +1922,7 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
         let mut got_info = false;
         let mut got_sse = false;
         let mut sent_requests = false;
+        let mut publisher: Option<tokio::task::JoinHandle<()>> = None;
         let mut buf = vec![0u8; 4096];
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
 
@@ -1986,19 +1987,27 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
                         let _ = client_sock.send_to(&t.contents, t.destination).await;
                     }
                 }
-                // Trigger a real event on the hub bus after opening SSE.
+                // Trigger real events on the hub bus after opening SSE. The proxy subscribes to
+                // the live stream asynchronously (`since: 0` replays nothing), so a single event
+                // published at a fixed delay is lost when the subscription lands later under
+                // load. Keep publishing until the test sees one arrive.
                 let bus = hub.bus.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(120)).await;
-                    let _ = bus
-                        .publish(crossagents_core::EventKind::HubStarted {
-                            version: "webrtc-test".into(),
-                        })
-                        .await;
-                });
+                publisher = Some(tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        let _ = bus
+                            .publish(crossagents_core::EventKind::HubStarted {
+                                version: "webrtc-test".into(),
+                            })
+                            .await;
+                    }
+                }));
             }
 
             if got_pong && got_info && got_sse {
+                if let Some(p) = publisher.take() {
+                    p.abort();
+                }
                 break;
             }
 

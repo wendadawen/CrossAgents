@@ -191,47 +191,6 @@
 .ca-home .home-note:empty {
   display: none;
 }
-.ca-home-recent {
-  margin-top: var(--sp-8);
-}
-.ca-home-recent > .v3-gh {
-  margin: 0 0 var(--sp-1);
-  padding: 0;
-  font-size: var(--fs-ui);
-  font-weight: var(--fw-medium);
-}
-.ca-home-recent-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 36px;
-  padding: 0 var(--sp-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--fs-row);
-  text-align: left;
-  cursor: pointer;
-}
-.ca-home-recent-row:hover {
-  background: var(--hover);
-}
-.ca-home-recent-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ca-home-recent-time {
-  flex: none;
-  color: var(--ink-3);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 /* -- 设置: a 200px list of sections on the left, the section on the right. -- */
 .page.ca-set {
   background: var(--surface);
@@ -314,7 +273,7 @@
 .ca-svc-head,
 .ca-svc-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.3fr) minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 0.7fr) minmax(130px, 1fr);
+  grid-template-columns: minmax(140px, 1.3fr) minmax(0, 1.6fr) minmax(72px, 0.6fr);
   align-items: center;
   column-gap: var(--sp-4);
   padding: 0 10px;
@@ -371,7 +330,10 @@
 .ca-svc-row.on .ca-svc-chev {
   opacity: 1;
 }
+/* A cell's text stays on one line; what does not fit is cut with an ellipsis, and the full text is
+   the cell's title (the page's tooltip). */
 .ca-svc-trunc {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -383,38 +345,6 @@
 }
 .ca-svc-off {
   color: var(--ink-3);
-}
-.ca-svc-flag {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--you-soft);
-  color: var(--you);
-  font-size: var(--fs-sm);
-  cursor: help;
-}
-.ca-svc-quota {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-variant-numeric: tabular-nums;
-}
-.ca-meter {
-  display: inline-block;
-  flex: none;
-  width: 90px;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 3px;
-  background: var(--line);
-}
-.ca-meter > i {
-  display: block;
-  height: 100%;
-  background: var(--act);
-}
-.ca-meter.low > i {
-  background: var(--back);
 }
 .ca-svc-detail {
   display: flex;
@@ -431,7 +361,7 @@
   font-weight: var(--fw-strong);
 }
 
-/* -- 工具: tabs, three sums, a bar per source, then the details. -- */
+/* -- 工具: the tabs across its pages (views/ToolTabs.tsx). -- */
 .ca-tool-tabs {
   display: flex;
   gap: var(--sp-1);
@@ -452,73 +382,16 @@
 .ca-tool-tabs a:hover {
   color: var(--ink);
 }
+.ca-tool-strip {
+  flex: none;
+  margin-bottom: 0;
+  padding: 0 var(--sp-4);
+  background: var(--canvas);
+}
 .ca-tool-tabs a.on {
   border-bottom-color: var(--ink);
   color: var(--ink);
   font-weight: var(--fw-medium);
-}
-.ca-tool-kpi {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-4) 40px;
-  margin-bottom: var(--sp-6);
-}
-.ca-tool-kpi span {
-  display: block;
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-}
-.ca-tool-kpi b {
-  font-size: var(--fs-display);
-  font-weight: var(--fw-strong);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-}
-.ca-tool-bars {
-  margin-bottom: var(--sp-8);
-}
-.ca-pg .rank {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.ca-pg .rank-row {
-  grid-template-columns: 120px minmax(0, 1fr) 70px;
-  gap: var(--sp-3);
-  padding: var(--sp-2) 0;
-  font-size: var(--fs-ui);
-}
-.ca-pg .rank-label {
-  color: var(--ink);
-}
-.ca-pg .rank-track {
-  height: 10px;
-}
-.ca-pg .rank-bar {
-  border-radius: 2px;
-  background: var(--act);
-}
-.ca-pg .rank-bar.other {
-  background: var(--faint);
-}
-.usage-page .usage-card {
-  border-color: var(--line);
-  border-radius: var(--radius-lg);
-}
-.usage-page .usage-metrics strong {
-  font-size: var(--fs-h1);
-  font-weight: var(--fw-strong);
-}
-.usage-page .usage-metrics > div {
-  border-left-color: var(--line);
-}
-.usage-page > .settings-section {
-  margin-top: var(--sp-8);
-}
-.ca-tool-spend-total {
-  color: var(--ink-2);
-  font-size: var(--fs-ui);
-  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 759px) {
@@ -640,212 +513,5 @@
   }
   .ca-svc-cell > * {
     max-width: 100%;
-  }
-
-  /* 工具 */
-  .ca-tool-kpi {
-    gap: var(--sp-4) var(--sp-6);
-  }
-  .ca-pg .rank-row {
-    grid-template-columns: 96px minmax(0, 1fr) 64px;
-  }
-}
-
-/* -- Usage details (the series chart, metrics and notes) -------------------------------- */
-/* The chart palette follows the shared series colours in both themes. */
-.usage-controls,
-.usage-chart-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.usage-controls {
-  margin: 0 0 16px;
-}
-/* .usage-controls select is styled as a pill with the other selects in styles.css. */
-.usage-controls .v3-seg:last-child {
-  margin-left: auto;
-}
-.usage-metrics {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  margin: 0 0 20px;
-}
-.usage-metrics > div {
-  padding: 0 18px;
-  border-left: 1px solid var(--border);
-  min-width: 0;
-}
-.usage-metrics > div:first-child {
-  padding-left: 0;
-  border: 0;
-}
-.usage-metrics span,
-.usage-metrics small {
-  color: var(--text-2);
-  font-size: 12px;
-}
-.usage-metrics strong {
-  display: block;
-  font-size: 27px;
-  margin: 8px 0 5px;
-  font-weight: 650;
-}
-.usage-metrics small {
-  display: block;
-}
-.usage-metrics em {
-  font-size: 11px;
-  font-style: normal;
-}
-.usage-metrics em.up {
-  color: var(--ok-text);
-}
-.usage-metrics em.down {
-  color: var(--danger-text);
-}
-.usage-metric-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.usage-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
-  min-width: 0;
-}
-.usage-chart-head .usage-legend {
-  margin-right: auto;
-}
-.usage-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 16px;
-  color: var(--text-2);
-  font-size: 12px;
-}
-.usage-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  margin-right: 6px;
-}
-.usage-dot-0 {
-  background: var(--series-1);
-}
-.usage-dot-1 {
-  background: var(--series-3);
-}
-.usage-dot-2 {
-  background: var(--series-4);
-}
-.usage-chart-wrap {
-  position: relative;
-  margin-top: 16px;
-}
-.usage-svg {
-  display: block;
-  max-width: 100%;
-}
-.usage-svg .chart-tick {
-  font-size: 11px;
-}
-.usage-area {
-  stroke-width: 2;
-  fill-opacity: 0.22;
-}
-.usage-area-0 {
-  fill: var(--series-1);
-  stroke: var(--series-1);
-}
-.usage-area-1 {
-  fill: var(--series-3);
-  stroke: var(--series-3);
-}
-.usage-area-2 {
-  fill: var(--series-4);
-  stroke: var(--series-4);
-}
-.usage-marker {
-  stroke: var(--text-2);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-  pointer-events: none;
-}
-.usage-tip {
-  position: absolute;
-  top: 20px;
-  z-index: 2;
-  width: 200px;
-  padding: 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--surface);
-  box-shadow: 0 4px 16px #0003;
-  font-size: 12px;
-  color: var(--text-2);
-  pointer-events: none;
-}
-.usage-note {
-  color: var(--text-2);
-  font-size: 12px;
-  margin: 8px 0;
-}
-.usage-errors {
-  color: var(--warn-text);
-  margin: 0 0 12px;
-}
-.usage-errors summary {
-  cursor: pointer;
-}
-.usage-empty {
-  padding: 50px;
-  text-align: center;
-  color: var(--text-2);
-}
-.usage-skeleton {
-  height: 300px;
-  background: var(--surface-sunk);
-  border-radius: 10px;
-}
-.usage-page > .settings-section {
-  margin-top: 28px;
-}
-@media (max-width: 900px) {
-  .usage-controls .v3-seg:last-child {
-    margin-left: 0;
-  }
-  .usage-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 20px 0;
-  }
-  .usage-metrics > div:nth-child(4) {
-    border: 0;
-    padding-left: 0;
-  }
-  .usage-chart-head .usage-legend {
-    width: 100%;
-  }
-}
-@media (max-width: 640px) {
-  .usage-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 0;
-  }
-  .usage-metrics > div:nth-child(odd) {
-    border: 0;
-    padding-left: 0;
-    padding-right: 12px;
-  }
-  .usage-metrics > div:nth-child(even) {
-    border-left: 1px solid var(--border);
-    padding-left: 14px;
-    padding-right: 0;
   }
 }

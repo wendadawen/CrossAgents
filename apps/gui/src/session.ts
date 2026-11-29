@@ -12,6 +12,7 @@ import { api, errorText } from "./api";
 import { onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
 import { withoutWithdrawn } from "./lib/conversation";
 import { turnStat } from "./lib/diff";
+import { mergeUsage } from "./lib/mergeUsage";
 import {
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
@@ -312,9 +313,8 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     }
     case "agent.usage": {
       if (event.data.id !== id) return t;
-      const { used, size, cost_usd, tokens } = event.data;
-      // The breakdown arrives after the turn; keep the last one until then.
-      return { ...t, usage: { used, size, cost_usd, tokens, parts: t.usage?.parts }, last_seq: seq };
+      // A 0 window (the driver does not know it yet) keeps the one known: lib/mergeUsage.ts.
+      return { ...t, usage: mergeUsage(t.usage, event.data), last_seq: seq };
     }
     case "agent.context": {
       if (event.data.id !== id || !t.usage) return t;

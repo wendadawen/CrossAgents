@@ -2292,8 +2292,20 @@ pub struct UpdateRunPolicyRequest {
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
-    #[ts(optional)]
+    #[ts(optional, type = "import('./LeadPhaseModels').LeadPhaseModels | null")]
     pub lead_models: Option<Option<crossagents_core::LeadPhaseModels>>,
+    /// Absent: keep it. Whether a plan (the next one, and a re-plan of this run) waits for the
+    /// person; `auto` also lets questions fall back to their default after the ask timeout,
+    /// `required` lets them wait. A plan already waiting stays waiting. The next round of a
+    /// work group starts from this run's policy, so the change carries on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plan_approval: Option<crossagents_core::PlanApproval>,
+    /// Absent: keep it. Who lands the result; a run already landed is not touched, and the
+    /// change holds for the rounds after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub land: Option<crossagents_core::LandPolicy>,
 }
 
 /// `GET /v1/search/sessions`: full-text matches across user inputs, assistant replies and topics.

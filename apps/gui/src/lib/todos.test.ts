@@ -151,3 +151,13 @@ test("failures managed by a running issuer are quiet; paused or failed work need
     assert.equal(items[0].href, "#/runs/run");
   }
 });
+
+test("todos stay until the hub records an answer, however often they are derived", () => {
+  const items = ["1", "2", "3", "4"].map((id) => human(id, { created_at: at(Number(id)) }));
+  const todos = derive(items);
+  assert.equal(todos.length, 4);
+  assert.equal(visibleTodos(todos).remaining, 1);
+  assert.equal(visibleTodos(todos, { expanded: true }).items.length, 4);
+  assert.deepEqual(derive(items), todos);
+  assert.equal(derive(items.map((i) => (i.id === "1" ? { ...i, status: "answered" } : i))).length, 3);
+});

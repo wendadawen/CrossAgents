@@ -114,7 +114,7 @@ async function pageTargetUrl(port) {
 }
 
 /** Launches a headless Chromium browser and returns a lightweight CDP session wrapper. */
-export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox = false, onConsoleError } = {}) {
+export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox = false, mobile = false, onConsoleError } = {}) {
   const executable = findBrowser();
   const userDataDir = mkdtempSync(join(tmpdir(), "crossagents-cdp-"));
   const args = [
@@ -243,8 +243,11 @@ export async function launchCdpBrowser({ width = 1280, height = 800, noSandbox =
       width,
       height,
       deviceScaleFactor: 1,
-      mobile: false,
+      mobile,
     });
+    // A phone: touch events and `pointer: coarse` / `hover: none`, which the GUI's touch
+    // branches (lib/useInputMode.ts, `@media (hover: none)`) key on.
+    if (mobile) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
 
     const navigate = async (url) => {
       const loaded = onceEvent("Page.loadEventFired");

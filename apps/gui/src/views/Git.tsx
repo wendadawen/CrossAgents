@@ -9,7 +9,6 @@ import type { GitBranch } from "@bindings/GitBranch";
 import type { GitStatusEntry } from "@bindings/GitStatusEntry";
 import { api, ApiError, type FileScope } from "../api";
 import { navigate } from "../App";
-import { NarrowBackButton } from "../shell/BackButton";
 import { ErrorBox, ago, time } from "../components";
 import { ChangeStat, DiffView } from "../diffview";
 import { openFile } from "../FileViewer";
@@ -53,7 +52,6 @@ export function GitView({ path }: { path?: string }) {
   return (
     <div className="page git-page">
       <div className="git-top">
-        <NarrowBackButton label="返回节点" />
         <h2 className="git-title">Git</h2>
         {projects.data && projects.data.paths.length > 0 && (
           <select aria-label="项目" className="git-project" value={current ?? ""} onChange={(e) => navigate("git", e.target.value)}>

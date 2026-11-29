@@ -1533,6 +1533,8 @@ try {
 } catch { }
 "#,
     );
+    // The agent's id is looked up inside its object, wherever it comes: `id` is no longer
+    // the agent's first field (`node` is).
     #[cfg(not(windows))]
     let (command, script, text) = (
         r#"["sh", "hook.sh"]"#,
@@ -1540,7 +1542,7 @@ try {
         r#"raw=$(cat)
 dir="$CROSSAGENTS_EXTENSION_DATA"
 echo x >> "$dir/starts"
-id=$(printf '%s' "$raw" | grep -o '"agent":{"id":"[^"]*"' | head -n 1 | cut -d'"' -f6)
+id=$(printf '%s' "$raw" | sed -n 's/.*"agent":{\([^{}]*\).*/\1/p' | grep -o '"id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
 curl -s -o /dev/null -X POST -H "Authorization: Bearer $CROSSAGENTS_TOKEN" -H 'Content-Type: application/json' --data "{\"topic\":\"loop-$$-$(date +%s%N)\"}" "$CROSSAGENTS_URL/v1/agents/$id/topic"
 "#,
     );

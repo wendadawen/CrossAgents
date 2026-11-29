@@ -1,7 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { stepBack, useRoute } from "../router";
 
-/** Compact back button displayed inside `.topbar` only on narrow detail screens (< 760px). */
+/** The back icon of every page pushed on a tab, only on narrow screens (< 760px): 44×44 (phone.css). */
 export function NarrowBackButton({
   onClick,
   label = "返回",
@@ -18,7 +18,7 @@ export function NarrowBackButton({
       aria-label={label}
       title={label}
     >
-      <ArrowLeft size={16} />
+      <ArrowLeft size={20} />
     </button>
   );
 }

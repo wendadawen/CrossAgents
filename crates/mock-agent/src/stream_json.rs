@@ -421,7 +421,11 @@ pub async fn run(args: Vec<String>) {
         .and_then(|config| serde_json::from_str::<Value>(&config).ok())
         .and_then(|config| {
             let servers = config["mcpServers"].as_object()?;
-            let server = servers.values().next()?;
+            // The hub's own server by its name: the driver also passes the servers of the
+            // person's `~/.claude.json`, and one of them may sort first.
+            let server = servers
+                .get("crossagents")
+                .or_else(|| servers.values().next())?;
             Some(McpLaunch {
                 command: server["command"].as_str()?.to_owned(),
                 args: server["args"]

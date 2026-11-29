@@ -219,9 +219,21 @@ fn built_with_sources(bin: &std::path::Path) -> bool {
     true
 }
 
+/// A temporary directory named as the hub names it: resolved, since the hub stores the
+/// directories it is given canonicalized. macOS's temp dir is a link (`/var` →
+/// `/private/var`), so a plain `tempfile::tempdir()` path never equals what the hub reports.
+/// Windows keeps the plain one: canonicalizing there gives a `\\?\` path the hub does not
+/// use either.
+pub fn tempdir() -> tempfile::TempDir {
+    #[cfg(windows)]
+    return tempfile::tempdir().unwrap();
+    #[cfg(not(windows))]
+    tempfile::tempdir_in(std::fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
+}
+
 /// A git repository with one commit.
 pub fn git_repo() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git")
             .args(args)
@@ -266,7 +278,7 @@ impl TestHub {
 
     /// Starts a hub after `adjust` has changed its config.
     pub async fn start_with(adjust: impl FnOnce(&mut HubConfig)) -> Self {
-        Self::start_in(tempfile::tempdir().unwrap(), adjust).await
+        Self::start_in(tempdir(), adjust).await
     }
 
     /// Like [`Self::start_with`], on a home that may hold a previous hub's state.

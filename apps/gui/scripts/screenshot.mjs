@@ -4,7 +4,9 @@
 //
 //   node scripts/screenshot.mjs --scenario review --out shot.png
 //     [--route '#/runs/…'] [--width 1280] [--height 800] [--theme light|dark] [--wait 1500]
-//     [--click '<css selector>']
+//     [--click '<css selector>'] [--mobile 1]
+//
+// `--mobile 1` emulates a phone: a mobile viewport with touch, so `pointer: coarse` holds.
 //
 // Prints the PNG's path as JSON on stdout: {"path": "…", "url": "…"}.
 
@@ -18,7 +20,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parse(argv) {
-  const out = { scenario: "running", width: 1280, height: 800, wait: 1500, theme: "", route: "", click: "", out: "screenshot.png" };
+  const out = { scenario: "running", width: 1280, height: 800, wait: 1500, theme: "", route: "", click: "", mobile: "", out: "screenshot.png" };
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.replace(/^--/, "");
     if (!(key in out) || argv[i + 1] === undefined) throw new Error(`unknown or incomplete option ${argv[i]}`);
@@ -55,6 +57,7 @@ async function main() {
       width: opts.width,
       height: opts.height,
       noSandbox: !!process.env.CA_SHOT_NO_SANDBOX,
+      mobile: !!opts.mobile && opts.mobile !== "0",
     });
     await page.navigate(url);
     if (opts.theme) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deliveryFailure, deliveryHint, errorHint } from "./errors.ts";
+import { deliveryFailure, deliveryHint, errorHint, refusalHint } from "./errors.ts";
 
 test("a known error reads as what to do", () => {
   assert.equal(errorHint("cannot start C:\\bin\\claude.exe: program not found"), "找不到 claude.exe 命令：这台电脑没装它的 CLI");
@@ -59,4 +59,11 @@ test("a thrown error is read structurally, keeping status, code and reason", () 
   const err = Object.assign(new Error("conflict"), { status: 409, code: "conflict", reason: "archived" });
   assert.deepEqual(deliveryFailure(err), { status: 409, code: "conflict", reason: "archived", message: "conflict" });
   assert.deepEqual(deliveryFailure("boom"), { status: 0, code: "unknown", message: "boom" });
+});
+
+test("the desktop client's and the hub's English refusals read in Chinese", () => {
+  assert.match(refusalHint("This operation is not available in the desktop client") ?? "", /桌面端没有放行这个操作/);
+  assert.match(refusalHint("the work title is empty") ?? "", /工作组名称不能为空/);
+  assert.match(refusalHint("invalid work id") ?? "", /工作组编号不对/);
+  assert.equal(refusalHint("boom"), undefined);
 });

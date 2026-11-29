@@ -640,7 +640,12 @@ mod tests {
         let cost = series.total.cost_usd.unwrap();
         assert!((cost - 18.0).abs() < 1e-9, "{cost}");
         assert_eq!(series.unpriced_models, ["hy4-preview"]);
-        assert!(series.notes.iter().any(|n| n.contains("no known price")));
+        assert!(
+            series
+                .notes
+                .iter()
+                .any(|n| n.contains("1 个模型暂无公开单价"))
+        );
 
         // A window with nothing priced has no cost at all.
         let only_unknown = [source(
@@ -767,7 +772,7 @@ mod tests {
                 .iter()
                 .any(|s| s.id == "good" && s.error.is_none())
         );
-        assert!(series.notes.iter().any(|n| n.contains("1 source(s)")));
+        assert!(series.notes.iter().any(|n| n.contains("1 个来源读取失败")));
     }
 
     #[test]

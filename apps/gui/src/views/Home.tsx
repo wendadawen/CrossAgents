@@ -5,10 +5,10 @@ import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, ApiError, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
-import { navigate, replaceNavigate } from "../router";
-import { listTime } from "../lib/listTime";
+import { replaceNavigate } from "../router";
 import { useIsTouch } from "../lib/useInputMode";
-import { Avatar, ErrorBox, Field, Icon, VendorMark, agentLine, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
+import { useIsNarrow } from "../lib/layout";
+import { Avatar, ErrorBox, Field, Icon, VendorMark, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
 import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, normalizeNodeOs, selectNode, useNodePlugins, useNodes, useSelectedNode } from "../nodes";
@@ -20,23 +20,22 @@ import { isImeEvent } from "../lib/ime";
 import { modelDisplay } from "../lib/modelDisplay";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "../lib/modelFavorites";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
-import { ReasoningPicks } from "../reasoningPicks";
-import { reasoningWorkerRequest, type ReasoningChoice } from "../lib/workerModels";
 import { effortLabel, effortLevels, effortOf, prettyModel, shortModelLabel, vendorLabel, workerModelFor, accountOf } from "../lib/models";
 import { chatBody, newChatRequest, runSessionFields, sessionStateKey, usabilityOf } from "../lib/sessionChoice";
 import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
 import * as draft from "../lib/draft";
 import { useQuota } from "../lib/quotaStore";
-import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
+import { presetPolicy } from "../lib/policy";
+import { ReasoningPicks } from "../reasoningPicks";
+import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MAX_ATTEMPTS } from "../lib/continuation";
 import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";
 import { RemoteDirPicker } from "../RemoteDirPicker";
 import "../usage.css";
-import { CHATS, homeOf, isChat, isConversation, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
+import { CHATS, homeOf, isChat, selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey, wsName } from "../workspace";
 
 const DRAFT: draft.Where = { kind: "home" };
-const PRESET_KEY = "crossagents.preset";
 const LEAD_KEY = "crossagents.lead";
 const MODE_KEY = "crossagents.mode";
 const CHAT_MODEL_KEY = "crossagents.chatModel";
@@ -192,25 +191,11 @@ export function HomeView() {
   // half-written request with its screenshots should not go with it (lib/draft.ts).
   const kept = useRef(draft.read(DRAFT));
   const [request, setRequest] = useState(kept.current?.text ?? "");
-  const [title, setTitle] = useState(kept.current?.title ?? "");
   const [draftNote, setDraftNote] = useState<string>();
   const [picked, setPicked] = useState<Lead | undefined>(() => load<Lead | undefined>(LEAD_KEY, undefined, (v) => !!v && typeof v === "object"));
-  const [worker, setWorker] = useState("");
-  // 危险操作怎么处理, for the chat's agent or the run's default worker. Left alone it follows
-  // whoever is chosen (a new chat or an auto-picked worker follows the run / default).
+  // 危险操作怎么处理, for the chat's agent. Left alone it follows whoever is chosen (a new
+  // chat follows the default).
   const [chatPerm, setChatPerm] = useState<PermissionChoice>();
-  const [workPerm, setWorkPerm] = useState<PermissionChoice>();
-  const [workerReasoning, setWorkerReasoning] = useState<{ key: string; choice: ReasoningChoice }>();
-  const [escalate, setEscalate] = useState("");
-  const [reviewer, setReviewer] = useState("");
-  const [continuation, setContinuation] = useState(false);
-  const [continuationAttempts, setContinuationAttempts] = useState(3);
-  const [continuationInterval, setContinuationInterval] = useState(60);
-  const [maxParallel, setMaxParallel] = useState("");
-  const [preset, setPresetState] = useState<Preset>(() => load<Preset>(PRESET_KEY, "manual", (v) => v === "manual" || v === "semi" || v === "full"));
-  const [maxUsd, setMaxUsd] = useState("");
-  const [maxMinutes, setMaxMinutes] = useState("");
-  const [maxTokens, setMaxTokens] = useState("");
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -218,6 +203,7 @@ export function HomeView() {
   // the agent takes is only known once it exists; the hub checks then and says why.
   const files = useHeld(setError);
   const touch = useIsTouch();
+  const narrow = useIsNarrow();
   const ref = useRef<HTMLTextAreaElement>(null);
 
   // The files come back once, after `useHeld` exists; the text was restored above.
@@ -231,11 +217,11 @@ export function HomeView() {
   // silently.
   useEffect(() => {
     const timer = setTimeout(() => {
-      const out = draft.write(DRAFT, { text: request, title, held: files.held });
+      const out = draft.write(DRAFT, { text: request, title: "", held: files.held });
       setDraftNote(!out.kept && files.held.length ? t("draft.notKept") : out.dropped ? t("draft.filesTooBig", { n: out.dropped }) : undefined);
     }, 400);
     return () => clearTimeout(timer);
-  }, [request, title, files.held]);
+  }, [request, files.held]);
 
   /** Sent: the draft is done with. */
   const sent = () => {
@@ -244,11 +230,7 @@ export function HomeView() {
     files.clear();
   };
 
-  // The delegation level carries over, 全托管 included (docs/tasks/W1.md §7).
-  const setPreset = (p: Preset) => {
-    setPresetState(p);
-    save(PRESET_KEY, p);
-  };
+
   const choose = (lead: Lead) => {
     setSessionId(undefined);
     setImportPick(undefined);
@@ -329,12 +311,6 @@ export function HomeView() {
   const leadModel = leadAgent?.model ?? (lead?.kind === "model" ? lead.model : undefined);
   const where = leadAgent?.cwd ?? cwd ?? (chosenImport?.cwd || undefined);
 
-  // A session that leads must not also be the default worker. Any other may work or review:
-  // a role says how a session was made, not what it may do (docs/AGENT-WORKSPACE.md §2.1).
-  const team = here.filter((a) => a.id !== chosenSession?.agent.id && a.id !== leadAgent?.id && (!where || wsKey(a.cwd) === wsKey(where)));
-  const workers = team;
-  // 自动 (none picked) is a worker on the lead's login and the cheaper sibling of its model, not whoever worked last.
-  const chosenWorker = worker ? workers.find((a) => a.name === worker) : undefined;
   // A chat needs only a model: the remembered one if the hub still offers it, else the first.
   const chatModel =
     chatPick && offered.some((p) => p.name === chatPick.plugin && p.models.includes(chatPick.model))
@@ -360,19 +336,8 @@ export function HomeView() {
   const effort = effortOn || undefined;
   const activeChoice: Choice | undefined = mode === "chat" ? chatModel : lead?.kind === "model" ? lead : leadAgent?.model ? { plugin: leadAgent.plugin, model: leadAgent.model, account: accountOf(leadAgent) } : undefined;
   const activePlugin = plugins.data?.find((p) => p.name === activeChoice?.plugin);
-  const workerPlugin = plugins.data?.find((p) => p.name === (chosenWorker?.plugin ?? leadPlugin));
-  const workerModel = chosenWorker?.model ?? workerModelFor(workerPlugin?.models ?? [], leadModel ?? "");
-  const workerKey = JSON.stringify([chosenWorker?.id, workerPlugin?.name, workerModel]);
-  const workerOverride = workerReasoning?.key === workerKey ? workerReasoning.choice : undefined;
-  const workerSetting = workerOverride ?? { model: workerModel, effort: chosenWorker ? effortOf(chosenWorker.config) ?? "" : "" };
   // The choice in force: the person's pick, else the chosen agent's own (a new agent follows).
   const chatPermission: PermissionChoice = chatPerm !== undefined ? chatPerm : chosenSession ? permissionOf(chosenSession.agent) : null;
-  const workerPermission: PermissionChoice = workPerm !== undefined ? workPerm : chosenWorker ? permissionOf(chosenWorker) : null;
-  /** Another worker means its own permission, not the one picked for the last one. */
-  const chooseWorker = (name: string) => {
-    setWorker(name);
-    setWorkPerm(undefined);
-  };
 
   /** `agent` on `effort`: switched to it first when it asks for another (none means as it is). */
   async function withEffort(agent: Agent, effort: string | undefined): Promise<Agent> {
@@ -547,39 +512,28 @@ export function HomeView() {
       // A picked session leads as it is, with its conversation; otherwise the lead's effort applies.
       const planner = importedLead ?? (chosenSession ? chosenSession.agent : leadAgent ? await withEffort(leadAgent, effort) : await agentFor("planner", leadChoice, where, effort, false));
       const models = plugins.data?.find((p) => p.name === planner.plugin)?.models ?? [];
-      // Workers run on the lead's login, on the cheaper sibling of its model.
+      // The default worker runs on the Leader's login, on the cheaper sibling of its model;
+      // who does each task is picked on the plan card.
       const workerChoice: Choice = { plugin: planner.plugin, model: workerModelFor(models, planner.model ?? leadModel ?? models[0] ?? ""), account: accountOf(planner) };
-      const workerTemplate = chosenWorker ?? (await agentFor("worker", workerChoice, where, undefined, true, workerPermission));
-      const reasoningWorker = workerOverride
-        ? reasoningWorkerRequest(workerTemplate, where, workerOverride)
-        : undefined;
-      const workerAgent = reasoningWorker
-        ? await api.createAgent({ ...reasoningWorker, config: configWithPermission(reasoningWorker.config, workerPermission) })
-        : workerTemplate;
-      // A worker that already existed keeps its own permission until changed here: set it
-      // before the run starts, so the first task already follows the choice.
-      if (workerPermission !== permissionOf(workerAgent)) await applyPermission(workerAgent, workerPermission);
+      const workerAgent = await agentFor("worker", workerChoice, where, undefined, true);
+      // Everything else is the hub's default (docs/design/v4 §2.4): 计划 and 合并 手动 (changed
+      // later in the work group's 设置), the Leader woken when the round stands still, no caps.
       const run = await api.createRun({
         request: request.trim(),
-        title: title.trim() || null,
+        title: null,
         planner: planner.id,
         ...runSessionFields(chosenSession),
         worker: workerAgent.id,
-        escalate: escalate || null,
-        reviewer: reviewer || null,
+        escalate: null,
+        reviewer: null,
         auto_approve: false,
-        max_parallel: maxParallel ? Number(maxParallel) : null,
+        max_parallel: null,
         max_attempts: null,
         team: null,
         attachments: uploads(),
         policy: {
-          ...presetPolicy(preset),
-          continuation: continuation ? { max_attempts: continuationAttempts, interval_seconds: continuationInterval, stuck_minutes: null } : null,
-          budget: {
-            max_usd: maxUsd ? Number(maxUsd) : null,
-            max_minutes: maxMinutes ? Number(maxMinutes) : null,
-            max_tokens: maxTokens ? Math.round(Number(maxTokens) * 1000) : null,
-          },
+          ...presetPolicy("manual"),
+          continuation: { max_attempts: DEFAULT_MAX_ATTEMPTS, interval_seconds: DEFAULT_INTERVAL_SECONDS, stuck_minutes: null },
         },
       });
       sent();
@@ -949,7 +903,8 @@ export function HomeView() {
   const chipLabel = (c: Choice) => {
     const login = accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined;
     const label = usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, quota.data?.accounts ?? [], c.account).label;
-    return `${shortModelLabel(label)}${login ? `（${login}）` : ""}`;
+    // A phone has room for the model's name only (docs/design/v4 §6.7); the login is in the menu.
+    return `${shortModelLabel(label)}${login && !narrow ? `（${login}）` : ""}`;
   };
 
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
@@ -966,9 +921,71 @@ export function HomeView() {
             ? isRemoteNode
               ? `节点「${activeRemote.name}」上没有检测到可用的 CLI 模型`
               : t("home.noModels")
-            : mode === "run" && !where
-              ? t("home.needWorkspace")
-              : undefined;
+            : undefined;
+
+  // The model and its reasoning: inside the box on a desktop; on a phone in the row of choices
+  // under it, which scrolls, so the box keeps only attach and send (docs/design/v4 §6.7).
+  const setup = (
+    <>
+      {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
+        <ChipMenu
+          className="chip-model"
+          icon={<VendorMark plugin={chatModel.plugin} size={14} />}
+          label={chipLabel(chatModel)}
+          title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
+          items={chatItems}
+          searchable
+          footer={effortFooter}
+          openSignal={modelOpenSignal}
+          up
+        />
+      )}
+      {mode === "run" && !chosenSession && !chosenImport && lead && (
+        <ChipMenu
+          className="chip-model"
+          icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
+          label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
+          title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
+          items={leadItems}
+          searchable
+          footer={effortFooter}
+          openSignal={modelOpenSignal}
+          up
+        />
+      )}
+      {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
+      {!chosenSession && !chosenImport && activeChoice && (
+        <ReasoningPicks
+          plugin={activePlugin}
+          model={activeChoice.model}
+          effort={effortOn}
+          onChange={(nextModel, nextEffort) => {
+            if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
+              const next = { ...activeChoice, model: nextModel };
+              if (mode === "chat") {
+                setChatPick(next);
+                save(CHAT_MODEL_KEY, next);
+              } else choose({ kind: "model", ...next });
+            } else {
+              setEffort(nextEffort);
+            }
+          }}
+        />
+      )}
+    </>
+  );
+  const optionsButton = mode === "chat" && (
+    <button
+      type="button"
+      className={`icon-btn options-btn ${options ? "on" : ""}`}
+      onClick={() => setOptions(!options)}
+      aria-expanded={options}
+      title={t("home.options")}
+      aria-label={t("home.options")}
+    >
+      <Icon name="sliders" size={15} />
+    </button>
+  );
 
   return (
     <div className="page ca-home-page">
@@ -1042,66 +1059,12 @@ export function HomeView() {
           <div className="bar">
             <div className="bar-chips">
               {files.picker}
-              {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
-                <ChipMenu
-                  className="chip-model"
-                  icon={<VendorMark plugin={chatModel.plugin} size={14} />}
-                  label={chipLabel(chatModel)}
-                  title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
-                  items={chatItems}
-                  searchable
-                  footer={effortFooter}
-                  openSignal={modelOpenSignal}
-                  up
-                />
-              )}
-              {mode === "run" && !chosenSession && !chosenImport && lead && (
-                <ChipMenu
-                  className="chip-model"
-                  icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
-                  label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
-                  title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
-                  items={leadItems}
-                  searchable
-                  footer={effortFooter}
-                  openSignal={modelOpenSignal}
-                  up
-                />
-              )}
-              {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
-              {!chosenSession && !chosenImport && activeChoice && (
-                <ReasoningPicks
-                  plugin={activePlugin}
-                  model={activeChoice.model}
-                  effort={effortOn}
-                  onChange={(nextModel, nextEffort) => {
-                    if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
-                      const next = { ...activeChoice, model: nextModel };
-                      if (mode === "chat") {
-                        setChatPick(next);
-                        save(CHAT_MODEL_KEY, next);
-                      } else choose({ kind: "model", ...next });
-                    } else {
-                      setEffort(nextEffort);
-                    }
-                  }}
-                />
-              )}
+              {!narrow && setup}
             </div>
             <div className="bar-actions">
-              {/* Both modes set their options behind this button: a chat's permission, a run's
-                  worker, budget and continuation. With the chat's permission on the bar itself,
-                  Chat carried one chip more than Work and wrapped a row earlier. */}
-              <button
-                type="button"
-                className={`icon-btn options-btn ${options ? "on" : ""}`}
-                onClick={() => setOptions(!options)}
-                aria-expanded={options}
-                title={t("home.options")}
-                aria-label={t("home.options")}
-              >
-                <Icon name="sliders" size={15} />
-              </button>
+              {/* A chat's options (its permission, a worktree) wait behind this button; a work
+                  group has none to set before it starts (docs/design/v4 §2.4). */}
+              {!narrow && optionsButton}
               <button
                 className="primary send"
                 disabled={!ready}
@@ -1134,11 +1097,13 @@ export function HomeView() {
               aria-checked={mode === "run"}
               disabled={isRemoteNode}
               onClick={() => setMode("run")}
-              title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "主导拆任务，多个成员并行"}
+              title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
             >
               工作组
             </button>
           </div>
+          {narrow && setup}
+          {narrow && optionsButton}
           {nodeItems.length > 0 && (
             <ChipMenu
               icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}
@@ -1181,23 +1146,10 @@ export function HomeView() {
             <span>{missing}</span>
           ) : chosenImport && mode === "chat" && !request.trim() ? (
             <span>{t("session.importHint")}</span>
-          ) : (
-            mode === "run" && (
-              <span>
-                {t(preset === "full" ? "home.whereFull" : "home.where")}
-                {preset !== "manual" && (
-                  <button type="button" className="link" onClick={() => setOptions(true)}>
-                    {" · "}
-                    {PRESETS.find((p) => p.key === preset)?.label}
-                  </button>
-                )}
-                {preset === "full" && !maxUsd && !maxMinutes && !maxTokens && <span className="warn-text"> · {t("home.noCaps")}</span>}
-              </span>
-            )
-          )}
+          ) : null}
         </div>
 
-        {options && (mode === "chat" ? (
+        {options && mode === "chat" && (
           // A chat's options: how its agent may act. The pick is the chat's own when one is
           // chosen, else the agent a new chat would create.
           <div className="card form home-options">
@@ -1219,117 +1171,14 @@ export function HomeView() {
               </div>
             )}
           </div>
-        ) : (
-          <div className="card form home-options">
-            <div className="row" style={{ alignItems: "flex-start" }}>
-              <Field label={t("home.preset")}>
-                <select value={preset} onChange={(e) => setPreset(e.target.value as Preset)} title={PRESETS.find((p) => p.key === preset)?.hint}>
-                  {PRESETS.map((p) => (
-                    <option key={p.key} value={p.key} title={p.hint}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label={t("home.titleField")}>
-                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("home.titlePlaceholder")} />
-              </Field>
-            </div>
-            <div className="row" style={{ alignItems: "flex-start" }}>
-              <Field label={t("home.worker")}>
-                <AgentSelect agents={workers} value={chosenWorker?.name ?? ""} onChange={chooseWorker} empty={t("home.auto")} />
-                {/* What the default worker may do without asking; the lead keeps its own setting. */}
-                <div className="permission-line">
-                  <span className="small muted">{t("home.permission")}</span>
-                  <PermissionPicks
-                    variant="compact"
-                    label={t("home.permission")}
-                    value={workerPermission}
-                    onChange={setWorkPerm}
-                    plugin={chosenWorker?.plugin ?? leadPlugin}
-                  />
-                </div>
-                <div className="reasoning-picks"><ReasoningPicks plugin={workerPlugin} model={workerSetting.model} effort={workerSetting.effort} onChange={(model, effort) => setWorkerReasoning({ key: workerKey, choice: { model, effort } })} /></div>
-              </Field>
-              <Field label={t("home.escalate")}>
-                <AgentSelect agents={workers} value={escalate} onChange={setEscalate} empty={t("home.notUsed")} />
-              </Field>
-              <Field label={t("home.reviewer")}>
-                <AgentSelect agents={team} value={reviewer} onChange={setReviewer} empty={t("home.notUsed")} />
-              </Field>
-            </div>
-            <div className="row row-top">
-              <div className="field">
-                <span>{t("home.continuation")}</span>
-                <label className="field-check"><input type="checkbox" checked={continuation} onChange={(e) => setContinuation(e.target.checked)} /> {t("home.continuationWake")}</label>
-                <span className="muted">{t("home.continuationHint")}</span>
-              </div>
-              <Field label={t("home.continuationMaxAttempts")}>
-                <input type="number" min={1} max={100} disabled={!continuation} value={continuationAttempts} onChange={(e) => setContinuationAttempts(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} />
-              </Field>
-              <Field label={t("home.continuationInterval")}>
-                <input type="number" min={1} max={86400} disabled={!continuation} value={continuationInterval} onChange={(e) => setContinuationInterval(Math.max(1, Math.min(86400, Number(e.target.value) || 1)))} />
-              </Field>
-            </div>
-            <div className="row" style={{ alignItems: "flex-start" }}>
-              <Field label={t("home.parallel")}>
-                <input type="number" min={1} value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} placeholder="3" />
-              </Field>
-              <Field label={t("home.maxUsd")}>
-                <input type="number" min={0} step="0.5" value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} placeholder={t("home.unlimited")} />
-              </Field>
-              <Field label={t("home.maxMinutes")}>
-                <input type="number" min={1} value={maxMinutes} onChange={(e) => setMaxMinutes(e.target.value)} placeholder={t("home.unlimited")} />
-              </Field>
-              <Field label={t("home.maxTokens")}>
-                <input type="number" min={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} placeholder={t("home.unlimited")} />
-              </Field>
-            </div>
-          </div>
-        ))}
+        )}
         {(error || sessions.error) && (
           <div style={{ marginTop: 12 }}>
             <ErrorBox error={error ?? t("session.loadFailed", { error: sessions.error ?? "" })} />
           </div>
         )}
 
-        <RecentConversations agents={agents.data ?? []} />
       </div>
     </div>
-  );
-}
-
-/** 最近: the newest conversations, one click back into each (v3-d-home.png). */
-function RecentConversations({ agents }: { agents: Agent[] }) {
-  const byId = new Map(agents.map((a) => [a.id, a]));
-  const recent = agents
-    .filter((a) => !a.archived_at && isConversation(a, byId))
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-    .slice(0, 5);
-  if (!recent.length) return null;
-  return (
-    <section className="ca-home-recent" aria-label="最近">
-      <h2 className="v3-gh">最近</h2>
-      {recent.map((a) => (
-        <button key={a.id} type="button" className="ca-home-recent-row" onClick={() => navigate("s", a.id)}>
-          <Avatar agent={a} size={22} />
-          <span className="ca-home-recent-name">{sessionLabel(a) || displayName(a)}</span>
-          <span className="ca-home-recent-time">{listTime(a.created_at)}</span>
-        </button>
-      ))}
-    </section>
-  );
-}
-
-function AgentSelect({ agents, value, onChange, empty }: { agents: Agent[]; value: string; onChange: (v: string) => void; empty: string }) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{empty}</option>
-      {agents.map((a) => (
-        <option key={a.id} value={a.name}>
-          {agentLine(a)}
-        </option>
-      ))}
-    </select>
   );
 }

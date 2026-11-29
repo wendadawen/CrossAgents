@@ -26,8 +26,16 @@ async fn agent(t: &TestHub, id: &str) -> Value {
 
 async fn idle(t: &TestHub, id: &str) {
     let id = id.parse().unwrap();
+    // Idle and staying so: a notice the hub sends as a turn ends can land just after one idle
+    // reading, and the delete then met a lead in a new turn and (rightly) kept its checkout.
     tokio::time::timeout(common::wait_limit(), async {
-        while t.hub.runtime.is_busy(id).await {
+        let mut quiet = 0;
+        while quiet < 15 {
+            if t.hub.runtime.is_busy(id).await {
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })

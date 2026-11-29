@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { ChevronLeft, Cpu, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
+import { Cpu, Gauge, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
 import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
@@ -25,11 +25,12 @@ import { useQuestions } from "./questions";
 import { todoItems } from "./lib/todos";
 import { useIsNarrow } from "./lib/layout";
 import { hasActiveBackOverlay } from "./lib/backStack";
-import { activeRootTab, buildHash, isDetailRoute } from "./lib/routes";
+import { activeRootTab, buildHash, isDetailRoute, isToolRoot, type RootTab } from "./lib/routes";
 import { useBackHandler } from "./lib/useBackHandler";
 import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
 import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPane } from "./shell/ConversationListPane";
+import { NarrowBackButton } from "./shell/BackButton";
 import { GlobalConnectionBanner, GlobalUpdateBanner } from "./shell/GlobalBanners";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn, useToolsFloat } from "./ToolColumn";
@@ -41,6 +42,7 @@ import { SettingsView } from "./views/Settings";
 import { TodosView } from "./views/TodosView";
 import { NodesView } from "./views/NodesView";
 import { UsageView } from "./views/Usage";
+import { ToolTabs, useToolsHome } from "./views/ToolTabs";
 import { ExpertiseView } from "./views/Expertise";
 import { LessonsView } from "./views/Lessons/Lessons";
 import { WorkspaceView } from "./views/Workspace";
@@ -50,6 +52,8 @@ import { ExtensionDetail } from "./extensions/page/Detail";
 import { ExtensionsView } from "./extensions/page/Extensions";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { FEATURE_LABELS, useFeatureSupport, type FeatureSupport } from "./lib/features";
+import { TitleTipLayer } from "./TitleTip";
+import { listCovered, requestConvSearch } from "./lib/convSearch";
 
 export { navigate };
 
@@ -148,6 +152,13 @@ function Sessions({ primary, question, messageId, mobileShell }: { primary: stri
   );
 }
 
+/** Every scrolled list or page on screen back to its top, the way a phone's tab bar does it. */
+function scrollStageToTop() {
+  for (const el of document.querySelectorAll<HTMLElement>(".ca-stage *")) {
+    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) el.scrollTo({ top: 0, behavior: "smooth" });
+  }
+}
+
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
 function VersionMismatchView({ hub, gui }: VersionMismatch) {
   return (
@@ -198,6 +209,7 @@ export function App() {
   const floatTools = useToolsFloat();
   const widths = useWidths(sidebar.docked);
   const rootTab = activeRootTab(route);
+  const toolsHome = useToolsHome();
   const detail = isDetailRoute(route);
 
   // Remember the 对话 detail page being viewed, so 「对话」 can come back to it (lib/chatReturn.ts).
@@ -258,12 +270,8 @@ export function App() {
       } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!sidebarRef.current.docked) toggleSidebar();
-        if (!document.querySelector(".ca-conv-search-box input")) navigate();
-        requestAnimationFrame(() => {
-          const search = document.querySelector<HTMLInputElement>(".ca-conv-search-box input");
-          search?.focus();
-          search?.select();
-        });
+        if (!document.querySelector(".ca-conv-search-box input") || listCovered()) navigate();
+        requestConvSearch();
       } else if (e.key === "F11") {
         e.preventDefault();
         getBridge()?.command?.("fullscreen");
@@ -368,38 +376,39 @@ export function App() {
   const below = !isNarrow && !!tools && !floatTools && bottom.open && bottom.tabs.some(shows);
   useBackHandler(Boolean(drawer && floatTools), closeTools);
 
-  // From another tab, 「对话」 returns to the conversation last open here (a conversation that no
-  // longer exists falls back to the home); on the 对话 tab itself it stays `#/`.
+  // On a desktop, 「对话」 from another tab returns to the conversation last open here (a
+  // conversation that no longer exists falls back to the home): the list stays beside it, so
+  // coming back to the open conversation is coming back to the page as it was. On a phone the
+  // list is the 对话 tab's own page and a conversation is a page pushed on top of it, so a tab
+  // always opens its root, as every phone's tab bar does (docs/design/v4 §6.0.1 rule 5).
   const chatsHref =
-    rootTab === "chats"
+    rootTab === "chats" || isNarrow
       ? "#/"
       : "#" + buildHash(...chatsReturnTarget(recalledChatRoute(browserSession()), (seg) => !agents.data || agents.data.some((ag) => ag.id === seg || sessionLabel(ag) === seg)));
 
-  const navItems: Array<{ id: "chats" | "todos" | "nodes" | "settings"; label: string; href: string; icon: ReactNode; badge?: number }> = [
+  const navItems: Array<{ id: RootTab; label: string; href: string; icon: ReactNode; badge?: number }> = [
     { id: "chats", label: "对话", href: chatsHref, icon: <MessageCircle size={18} strokeWidth={1.8} /> },
     { id: "todos", label: "待办", href: "#/todos", icon: <Inbox size={18} strokeWidth={1.8} />, badge: todoCount },
-    // 「工具」 (v3-d-tool): 用量 first; 节点 is one of its tabs. The root-tab id stays "nodes".
-    { id: "nodes", label: "工具", href: "#/usage", icon: <Wrench size={18} strokeWidth={1.8} /> },
+    { id: "usage", label: "用量", href: "#/usage", icon: <Gauge size={18} strokeWidth={1.8} /> },
+    // 「工具」 opens Git (偏好 when Git is off); 节点 is one of its tabs. The root-tab id stays "nodes".
+    { id: "nodes", label: "工具", href: toolsHome, icon: <Wrench size={18} strokeWidth={1.8} /> },
     { id: "settings", label: "设置", href: "#/settings", icon: <SettingsIcon size={18} strokeWidth={1.8} /> },
   ];
 
   const mainCol = (
     <div className="ca-main-col">
+      {/* The same header as every page pushed on a tab: the back icon, then the page's name
+          (docs/design/v4 §6.1). */}
       {isNarrow && (section === "new" || (section === "ext" && Boolean(a && b))) && (
-        <div className="ca-sub-header">
-          <button
-            type="button"
-            className="ca-sub-back"
-            onClick={() => stepBack(route)}
-          >
-            <ChevronLeft size={18} />
-            返回
-          </button>
-          <span className="ca-sub-title">{section === "new" ? "新建会话" : "扩展页面"}</span>
-          <span className="ca-sub-actions" />
+        <div className="topbar ca-pg-phhead">
+          <NarrowBackButton onClick={() => stepBack(route)} />
+          <h1 className="title">{section === "new" ? "新对话" : "扩展页面"}</h1>
         </div>
       )}
-      <main className="main">{mismatch ? <VersionMismatchView {...mismatch} /> : main}</main>
+      <main className="main">
+        {!mismatch && isToolRoot(route) && <ToolTabs section={section} />}
+        {mismatch ? <VersionMismatchView {...mismatch} /> : main}
+      </main>
       {below && tools && (
         <>
           <div
@@ -658,6 +667,12 @@ export function App() {
               className={`ca-tab-btn ${rootTab === item.id ? "active" : ""}`}
               aria-current={rootTab === item.id ? "page" : undefined}
               aria-label={item.badge ? `${item.label}，${item.badge} 项` : undefined}
+              onClick={(e) => {
+                // The tab already showing its root: a second tap goes back to the top.
+                if (rootTab !== item.id || window.location.hash !== item.href) return;
+                e.preventDefault();
+                scrollStageToTop();
+              }}
             >
               {item.icon}
               <span>{item.label}</span>
@@ -680,6 +695,7 @@ export function App() {
     <div className="window">
       <Titlebar />
       {app}
+      <TitleTipLayer />
     </div>
   );
 }

@@ -3,11 +3,9 @@
 
 import { emptyHub } from "../views/Home.mock";
 import { extensionScene } from "./extensions.mock";
-import { approvalRun, deleteRun, graphRun, handoffRun, inPlaceRun, landingRun, longResultsRun, oauthRun, pausedRun, rerouteRun, reuseRun, reviewRun, syncRun, traceRun } from "../views/Run.mock";
+import { approvalRun, deleteRun, graphRun, handoffRun, inPlaceRun, landingRun, longResultsRun, oauthRun, pausedRun, rerouteRun, reuseRun, reviewRun, syncRun } from "../views/Run.mock";
 import { relayScene } from "../views/RunRelay.mock";
-import { workRounds } from "../views/Work.mock";
-import { swimlaneScene } from "../views/RunSwimlane.mock";
-import { runCostScene } from "../views/RunCost.mock";
+import { workPhone, workRounds } from "../views/Work.mock";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
@@ -246,13 +244,7 @@ export const SCENARIOS: Scenario[] = [
     const scene = workRounds();
     return { ...scene, script: [{ at: 200, act: () => setSidebarWidth(SIDEBAR.min) }, ...scene.script] as Step[] };
   } },
-  { key: "swimlane", label: "Run 泳道图", hint: "一个 Worker 一根线：交接、提交、测试 ✓/✗、重试、改派（分叉）、合入、上下文压缩、模型切换、等你；点名字只看一根线", build: () => swimlaneScene() },
-  { key: "swimlane-landed", label: "Run 泳道图 · 已落地", hint: "三条线都合入后落地，泳道以「落地」收尾", build: () => swimlaneScene(true) },
-  { key: "swimlane-focus", label: "Run 泳道图 · 聚焦", hint: "只看 Rex 一根线，节点带时间", build: () => {
-    const scene = swimlaneScene();
-    const focus: Step = { at: 900, act: () => document.querySelector<HTMLButtonElement>('[data-card="run-swimlane"] .swim-head')?.click() };
-    return { ...scene, script: [...scene.script, focus] };
-  } },
+  { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接（docs/design/v4/phone-real）", build: () => workPhone() },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {
     const scene = relayScene();
@@ -389,51 +381,31 @@ export const SCENARIOS: Scenario[] = [
       status: { ...template.status, logged_in: false, rate_limits: [], plan: null, note: "请完成对应站点的本人登录" },
       agents: [],
     }));
-    return { state, route: "#/usage", script: [
+    return { state, route: "#/settings/services", script: [
       { at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "添加账号")?.click() },
       { at: 800, act: () => document.querySelector(".card.form")?.scrollIntoView({ block: "start" }) },
     ] };
   } },
-  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态、邮箱和模型；额度留空，显示暂无额度数据", build: () => {
-    const state = usageScene();
-    return { state, route: "#/usage", script: [
-      { at: 700, act: () => [...document.querySelectorAll(".account-row")].find((row) =>
-        row.querySelector(".account-name")?.textContent?.includes("Cursor"),
-      )?.querySelector<HTMLButtonElement>(".account-who")?.click() },
-    ] };
-  } },
-  { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，展开详情查看原因、出口信息及登录限制。", build: () => {
+  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/usage", script: [] }) },
+  { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，各有一句话提示，悬停看原因。", build: () => {
     const state = accountsRiskScene();
     return { state, route: "#/usage", script: [
       { at: 600, act: () => {
-        if (document.querySelector(".account-egress")) throw new Error("exit line should only show in account details");
         if (!document.querySelector(".account-row.is-blocked .health")) throw new Error("exit held badge missing");
-        document.querySelector<HTMLButtonElement>(".account-row.is-blocked .account-who")?.click();
-      } },
-      { at: 850, act: () => {
-        if (!document.querySelector(".account-alert.warn")) throw new Error("exit held block missing");
-        document.querySelector<HTMLButtonElement>(".account-row.is-risk .account-who")?.click();
-      } },
-      { at: 1100, act: () => {
-        if (!document.querySelector(".account-alert.danger")) throw new Error("at-risk block missing");
-        if (!document.querySelector(".account-row.is-risk .account-egress")) throw new Error("exit line missing from account details");
-        if (!document.querySelector<HTMLButtonElement>(".account-alert.danger")?.closest(".account-row")?.querySelector("button[disabled]")) throw new Error("re-login should be disabled for the at-risk account");
-        document.querySelector(".account-alert.danger")?.scrollIntoView({ block: "center" });
+        if (!document.querySelector(".account-row.is-blocked .account-alert-line.warn")) throw new Error("exit held line missing");
+        if (!document.querySelector(".account-row.is-risk .account-alert-line.danger")) throw new Error("at-risk line missing");
+        if (document.querySelector(".account-row button")) throw new Error("用量 cards carry no buttons");
       } },
     ] };
   } },
   { key: "tool-image-paths", label: "工具参数图片路径", hint: "加载、拒绝与去重", build: () => toolImagePathsSession() },
   { key: "diagram", label: "回复里的图与嵌套代码块", hint: "```mermaid 画成图，悬停出现「源码」；```` 里套 ```text 仍是一个代码块", build: () => diagramSession() },
   { key: "tool-images", label: "工具结果图片", hint: "图片结果与混合文字", build: () => toolImagesSession() },
-  { key: "continuation-options", label: "持续推进设置", hint: "新建 Work 的持续推进开关及次数、间隔", build: () => {
-    localStorage.setItem("crossagents.mode", JSON.stringify("run"));
-    return { state: emptyHub(), route: "#/", script: [{ at: 300, act: () => document.querySelector<HTMLButtonElement>('button[aria-label="选项"]')?.click() }] };
-  } },
-  { key: "continuation", label: "持续推进已达上限", hint: "恢复次数已耗尽，显示下一步和负责人", build: () => {
+  { key: "leader-stopped", label: "Leader 停下了", hint: "自动唤醒次数用完：右侧「等你」里出现「Leader 停下了」和「继续」，没有别的设置", build: () => {
     const scene = oauthRun("running");
     const run = scene.state.runs[0].run;
     run.config.policy.continuation = { max_attempts: 3, interval_seconds: 60, stuck_minutes: null };
-    run.continuation = { owner: run.planner, phase: "exhausted", next_step: "已达到自动唤醒次数上限。请检查任务状态，或向主管发送进一步指示。", attempts: 3, next_at: null, last_attempt_at: new Date().toISOString(), delivery_error: null };
+    run.continuation = { owner: run.planner, phase: "exhausted", next_step: "已达到自动唤醒次数上限。请检查任务状态，或给 Leader 发进一步指示。", attempts: 3, next_at: null, last_attempt_at: new Date().toISOString(), delivery_error: null };
     return { ...scene, script: [], route: `#/runs/${run.id}` };
   } },
   { key: "task-runs", label: "任务的多轮运行", hint: "任务详情：共 3 次运行，平台故障与会话失效各自动重试一次，agent_error 停下并写明原因", build: () => {
@@ -523,7 +495,7 @@ export const SCENARIOS: Scenario[] = [
       script: [{ at: 900, act: () => document.querySelector<HTMLButtonElement>('.who-pick[data-task="a"] .chip-pick')?.click() }],
     };
   } },
-  { key: "plan", label: "计划待审批", hint: "run 页：中间只有主导的对话和待审批的 Plan；右侧栏是计划、run 信息、策略与预算", build: () => oauthRun("plan") },
+  { key: "plan", label: "计划待审批", hint: "run 页：中间只有Leader的对话和待审批的 Plan；右侧栏是计划、run 信息、策略与预算", build: () => oauthRun("plan") },
   { key: "unusable-cursor", label: "Cursor 在守卫 run 里用不了", hint: "Windows 上的 Cursor 不能跑守卫会话：Plan 的候选里它置灰、点不了，副行写着 hub 的原因；指派给它的任务在审批被拒绝后，原因就写在那一行", build: () => {
     const scene = oauthRun("plan");
     const state = scene.state;
@@ -885,7 +857,6 @@ export const SCENARIOS: Scenario[] = [
     scene.state.transcripts.clear();
     return { state: scene.state, script: [], route: `#/s/${codex.name}` };
   } },
-  { key: "run-cost", label: "run 的费用条", hint: "右侧栏「费用」：一根横条按 agent 与模型分段，同一 agent 的模型深浅分开；悬停一段看金额和 token，下面一行一段", build: () => runCostScene() },
   { key: "paused", label: "run 已暂停", hint: "中间只有一行「已暂停」提示，展开看全文；计划、run 信息、策略都在右侧栏", build: () => pausedRun() },
   { key: "review", label: "审查任务", hint: "#c 已报告完成：整个任务的 diff 带行号，点行号写意见，可发给 worker 或打回重做", build: () => reviewRun() },
   { key: "landing", label: "落地前总 diff", hint: "所有任务都已合并、等落地：展开「查看全部改动」看 run 分支对 main 的总 diff", build: () => landingRun() },
@@ -896,7 +867,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "reuse-done", label: "参与过的 run", hint: "一期 run 页「参与者」：#a 是 Rex 本人（被打回、交付），#b 的执行会话 Rex-b 已归档，可以点开或恢复", build: () => reuseRun("a") },
   { key: "reuse-busy", label: "会话正在执行", hint: "Rex 的会话页：顶部写明正在执行二期 · 任务 #c（本人），带中断按钮", build: () => reuseRun("rex") },
   { key: "approval", label: "危险操作待批准", hint: "Rex 想 git push：需要你里出现「等你批准」，允许 / 拒绝，30 分钟没回答就拒绝", build: () => approvalRun() },
-  { key: "trace", label: "失败追溯", hint: "run 页右侧栏的「追溯」：#d 失败、首个失败标红展开；#c 途中出错后通过，灰色折叠；每一轮、每条命令和花费", build: () => traceRun() },
   { key: "graph", label: "提交图", hint: "run 页的工具列「提交图」：main、run 分支和 #a #b #c 三个任务分支，合并提交是空心点；选中了 #b 的合并，下面是它的 diff，点文件名打开文件", build: () => graphRun() },
   { key: "graph-session", label: "会话的提交图", hint: "Rex 在 #c 的会话页：顶栏「提交图」在右侧工具列打开，HEAD 和本地分支，选中了最新的提交", build: () => graphRun("session") },
   { key: "background", label: "后台看板", hint: "run 页工具列的「后台」：这个 run 的提醒（倒计时、备注、关联任务，可取消）、关注和验收中的 #c 排在前面；Nova 在别处的提醒和关注折叠在下面；约 8 秒后 Rex 的一条提醒到期，从看板上消失", build: () => backgroundScene() },
@@ -905,7 +875,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "workcard", label: "会话提议 Work", hint: "Nova 在单聊里用 work_start 提议到独立分支上做：卡片可展开交给 Work 的说明，开始 / 不用", build: () => workProposal() },
   { key: "long-results", label: "长结果折叠", hint: "Ada 第一次落地被拒、理由里是整段 cargo test 日志：卡片只留一行（✕ · 落地 run · 对象和理由第一句），点图标或整行看完整理由和调用参数；run 页的总结同样只留一行", build: () => longResultsRun() },
   { key: "long-results-run", label: "长总结折叠（run 页）", hint: "完成卡片里的总结只留第一行，点图标或整行展开看完整总结", build: () => { const s = longResultsRun(); return { ...s, route: `#/runs/${s.state.runs[0].run.id}` }; } },
-  { key: "delete-landed", label: "删除已落地的 run", hint: "删除确认框：主导和它的对话一起删，工作区和分支，已落地所以分支默认勾选", build: () => deleteRun("landed") },
+  { key: "delete-landed", label: "删除已落地的 run", hint: "删除确认框：Leader和它的对话一起删，工作区和分支，已落地所以分支默认勾选", build: () => deleteRun("landed") },
   { key: "delete-unlanded", label: "删除未落地的 run", hint: "未落地：分支默认不勾，写明「未落地的改动会丢失」", build: () => deleteRun("unlanded") },
   { key: "delete-dirty", label: "删除时工作区有改动", hint: "点「删除」后 hub 返回 409 并列出没提交的文件，可以「仍然删除」", build: () => deleteRun("dirty") },
   { key: "files", label: "文件链接与查看器", hint: "回复里的路径（确认存在的才成链接）可点开只读查看器：左侧懒加载目录树，右侧行号、高亮、跳到第 12 行", build: () => filesScene() },
@@ -1018,19 +988,14 @@ export const SCENARIOS: Scenario[] = [
   { key: "context-lost-restored", label: "恢复后：上下文带不回来", hint: "自动恢复 Pia：顶部提示「对话记录恢复了，但……下一条消息会开新会话」", build: () => contextLost([]) },
   { key: "context-lost-new", label: "发消息：这是新会话", hint: "恢复后发一条消息：再提示「这是新会话，没有带上之前的上下文」，标记随之清掉", build: () => contextLost(["接着把回调页的错误处理补上"]) },
   { key: "context-lost-cleared", label: "标记清掉后不再提示", hint: "第二条消息不再提示；点「终端恢复」可以复制命令了", build: () => contextLost(["接着把回调页的错误处理补上", "再加一个重试按钮"]) },
-  { key: "code-lost", label: "代码没恢复（手动）", hint: "复制的主导已归档、run 分支已删：自己点「恢复对话」；「终端恢复」写明目录不在了", build: () => codeLost({ mode: "pr", reference: "https://github.com/acme/shop/pull/42" }, false) },
-  { key: "code-lost-pr", label: "代码没恢复：开过 PR", hint: "恢复复制的主导：检出按 main 重建，提示 PR 不一定已合入", build: () => codeLost({ mode: "pr", reference: "https://github.com/acme/shop/pull/42" }) },
-  { key: "code-lost-merge", label: "代码没恢复：squash 落地过", hint: "恢复复制的主导：提示没有核对落地的改动现在是否还在", build: () => codeLost({ mode: "squash", reference: "a1b2c3d" }) },
+  { key: "code-lost", label: "代码没恢复（手动）", hint: "复制的Leader已归档、run 分支已删：自己点「恢复对话」；「终端恢复」写明目录不在了", build: () => codeLost({ mode: "pr", reference: "https://github.com/acme/shop/pull/42" }, false) },
+  { key: "code-lost-pr", label: "代码没恢复：开过 PR", hint: "恢复复制的Leader：检出按 main 重建，提示 PR 不一定已合入", build: () => codeLost({ mode: "pr", reference: "https://github.com/acme/shop/pull/42" }) },
+  { key: "code-lost-merge", label: "代码没恢复：squash 落地过", hint: "恢复复制的Leader：提示没有核对落地的改动现在是否还在", build: () => codeLost({ mode: "squash", reference: "a1b2c3d" }) },
   { key: "resume-cmd", label: "复制原生恢复命令", hint: "Nova 的会话页点「终端恢复」：PowerShell 命令带目录、账号配置目录、代理和 --resume", build: () => resumeScene("ran") },
   { key: "resume-cmd-none", label: "恢复命令：没开过会话", hint: "Iris 从没开过会话：复制按钮置灰，写明原因", build: () => resumeScene("never") },
   { key: "resume-cmd-acp", label: "恢复命令：驱动不能恢复", hint: "ACP 队友：驱动不能恢复会话，复制按钮置灰", build: () => resumeScene("acp") },
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
-  { key: "usage-30", label: "用量：30 天", hint: "切换至 30 天", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "30 天")?.click() }] }) },
-  { key: "usage-all", label: "用量：全部", hint: "切换至全部", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "全部")?.click() }] }) },
-  { key: "usage-hover", label: "用量：每日明细", hint: "聚焦日期", build: () => ({ state: usageScene(), route: "#/usage", script: [{ at: 1200, act: () => document.querySelector<SVGElement>(".usage-svg rect[tabindex]")?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })) }] }) },
-  { key: "usage-empty", label: "用量：无数据", hint: "没有本地日志", build: () => ({ state: usageScene("empty"), script: [], route: "#/usage" }) },
-  { key: "usage-issues", label: "用量：来源错误", hint: "未计价模型及来源读取失败", build: () => ({ state: usageScene("issues"), script: [], route: "#/usage" }) },
-  { key: "usage-session", label: "用量：会话口径", hint: "无法确定单次请求", build: () => ({ state: usageScene("session"), script: [], route: "#/usage" }) },
+  { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/usage" }; } },
   { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/usage" }) },
   { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/expertise" }) },
   { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/lessons" }; } },

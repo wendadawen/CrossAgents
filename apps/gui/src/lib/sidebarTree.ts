@@ -1,207 +1,132 @@
-import type { Agent } from "@bindings/Agent";
-import type { RunDetail } from "@bindings/RunDetail";
-import { homeOf, isChat, lastWork, projectMembers, standaloneSessions, wsKey, wsName, type ProjectMember } from "./projectView.ts";
+// The conversation list's pure parts (shell/ConversationListPane.tsx, docs/design/v4 §5.3):
+// which rows a search keeps, how rows fall into 置顶 and project groups, the 「内容里有」 rows
+// from the hub's full-text hits, and where a row may be moved. Tested in sidebarTree.test.ts.
 
-/** A sidebar row: the member, and when the work its summary names last moved. */
-export type SidebarMember = ProjectMember & { lastAt: string | null };
+import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 
-export type SidebarGroup = {
-  key: string;
-  name: string;
-  members: SidebarMember[];
-};
-
-/** Reorders `ids` by moving `fromId` before (or `after`) `toId`. Pure. */
-export function reorderIds(ids: readonly string[], fromId: string, toId: string, after = false): string[] {
-  if (fromId === toId || !ids.includes(fromId) || !ids.includes(toId)) return [...ids];
-  const rest = ids.filter((id) => id !== fromId);
-  const idx = rest.indexOf(toId);
-  rest.splice(after ? idx + 1 : idx, 0, fromId);
-  return rest;
-}
-
-/** Domain views own membership and stable ordering; this adds presentation preferences. */
-export function sidebarGroups(
-  agents: Agent[],
-  runs: RunDetail[],
-  projects: readonly { key: string; name: string }[],
-  pins: ReadonlySet<string>,
-  order: readonly string[] = [],
-  sessionOrder: Readonly<Record<string, readonly string[]>> = {},
-): SidebarGroup[] {
-  const pinned = new Set([...pins].filter((k) => k.startsWith("s:")).map((k) => k.slice(2)));
-  const members = projectMembers(agents, runs, pinned);
-  const assigned = new Set([...members.values()].flat().map((m) => m.agent.id));
-  const rank = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-  // Newest first, with pins at top and per-group drag-and-drop order preserved; unranked new
-  // sessions appear above ranked ones so they are never buried behind 更多.
-  const sortAgents = (groupKey: string) => {
-    const custom = sessionOrder[groupKey] ?? [];
-    const customRank = (id: string) => (custom.length ? custom.indexOf(id) : -1);
-    return (a: Agent, b: Agent) => {
-      const pinDiff = Number(pinned.has(b.id)) - Number(pinned.has(a.id));
-      if (pinDiff) return pinDiff;
-      const ra = customRank(a.id);
-      const rb = customRank(b.id);
-      if (ra !== rb) {
-        if (ra === -1) return -1;
-        if (rb === -1) return 1;
-        return ra - rb;
-      }
-      return b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id);
-    };
-  };
-  const withWork = (m: ProjectMember, project: readonly RunDetail[]): SidebarMember => {
-    const work = lastWork(m.agent.id, project);
-    return { ...m, summary: work?.text ?? null, lastAt: work?.at || null };
-  };
-  const groups = projects
-    .map((p) => {
-      const project = runs.filter((d) => wsKey(d.run.repo) === p.key);
-      const cmp = sortAgents(p.key);
-      return {
-        ...p,
-        members: (members.get(p.key) ?? [])
-          .filter((m) => !m.agent.archived_at)
-          .sort((a, b) => cmp(a.agent, b.agent))
-          .map((m) => withWork(m, project)),
-      };
-    })
-    .sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
-  const standalone = standaloneSessions(agents)
-    .filter((a) => !assigned.has(a.id) && !a.archived_at)
-    .sort(sortAgents("__chats"));
-  if (standalone.length)
-    groups.push({
-      key: "__chats",
-      name: "",
-      members: standalone.map((agent) => ({
-        agent,
-        project: "",
-        status: agent.status,
-        summary: null,
-        lastAt: null,
-      })),
-    });
-  return groups;
-}
-
-export function searchGroups(groups: readonly SidebarGroup[], query: string): SidebarGroup[] {
-  const q = query.trim().toLocaleLowerCase();
-  if (!q) return [...groups];
-  return groups
-    .map((g) => ({
-      ...g,
-      members: g.members.filter((m) => [m.agent.name, m.agent.topic, m.summary].some((s) => s?.toLocaleLowerCase().includes(q))),
-    }))
-    .filter((g) => g.members.length);
-}
-
-/** Search reveals matches temporarily without modifying persisted folds. */
-export const groupClosed = (collapsed: ReadonlySet<string>, key: string, searching: boolean) => !searching && collapsed.has(key);
-
-export function capped<T>(items: T[], keep: (item: T) => boolean, cap: number, all: boolean): T[] {
-  return all ? items : items.filter((item, i) => i < Math.max(0, cap) || keep(item));
-}
-
-/** How long since `iso`, in the few characters a row's end has: 刚刚, 40 分, 3 时, 2 天. */
-export function shortSince(iso: string, now: number): string {
-  const minutes = (now - Date.parse(iso)) / 60_000;
-  if (!Number.isFinite(minutes)) return "";
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${Math.floor(minutes)} 分`;
-  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} 时`;
-  return `${Math.floor(minutes / (60 * 24))} 天`;
-}
-
-/** Filesystem paths and old role-only labels do not describe useful work. */
-export function summaryText(value: string | null | undefined): string {
-  const text = value?.trim() ?? "";
-  return /^(?:[A-Za-z]:[\\/]|\/|\\\\|(?:主导|worker|reviewer|planner)$)/i.test(text) ? "" : text;
-}
-
-/** The one machine there is today: the centre, where every workspace lives. */
+/** The hub's own machine, as the machine filter and the node helpers name it. */
 export const CENTRE_MACHINE = "centre";
 
-/** A machine and the workspace groups on it. Nodes (B1) will add machines here. */
-export type SidebarMachine = {
-  key: string;
-  groups: SidebarGroup[];
+/** What a row of the list needs for searching, grouping and moving. */
+export type ListRow = {
+  kind: "work" | "agent";
+  id: string;
+  title: string;
+  /** The project's name; "" for a conversation outside any project. */
+  project: string;
+  /** The project's normalized path (`wsKey`): what rows are grouped by; "" outside any project. */
+  projectKey: string;
+  /** Extra words the search matches: model, vendor, machine. */
+  searchText: string;
+  machineKey: string;
+  pin: string;
 };
 
-/** Groups workspace groups by machine (`machineKey` says which; the centre for now). Machines
- * with no group are kept for the centre, so its row is there before the first workspace. */
-export function machineGroups(groups: readonly SidebarGroup[], machineKey: (g: SidebarGroup) => string = () => CENTRE_MACHINE): SidebarMachine[] {
-  const by = new Map<string, SidebarGroup[]>([[CENTRE_MACHINE, []]]);
-  for (const g of groups) {
-    const key = machineKey(g);
-    by.set(key, [...(by.get(key) ?? []), g]);
-  }
-  return [...by].map(([key, list]) => ({ key, groups: list }));
+/** The words of a query, each matched on its own. */
+export function searchTerms(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-/** The fold key of a machine row; shares the groups' remembered set, so it cannot clash with a path. */
-export const machineFoldKey = (machine: string) => `machine:${machine}`;
+/** Whether a row stays in the list for `query` on `machine` ("all" for every machine). */
+export function rowMatches(row: ListRow, query: string, machine = "all"): boolean {
+  if (machine !== "all" && row.machineKey !== machine) return false;
+  const terms = searchTerms(query);
+  if (!terms.length) return true;
+  const text = [row.title, row.project, row.searchText].join(" ").toLowerCase();
+  return terms.every((term) => text.includes(term));
+}
 
-/** Which sidebar machine an agent belongs to: centre when unset or `"local"`, else its node id. */
-export function agentMachine(agent: { node?: string | null }): string {
-  const n = agent.node?.trim();
-  return !n || n.toLowerCase() === "local" || n === CENTRE_MACHINE ? CENTRE_MACHINE : n;
+export type RowGroups<T> = {
+  pinned: T[];
+  /** Project groups in order of their newest row (`rows` come newest first); "" is 不在项目里. */
+  projects: { key: string; name: string; rows: T[] }[];
+};
+
+/** Pinned rows on their own, the rest by project. Pure; keeps the order rows come in. */
+export function groupRows<T extends Pick<ListRow, "project" | "projectKey" | "pin">>(rows: readonly T[], pinned: ReadonlySet<string>): RowGroups<T> {
+  const out: RowGroups<T> = { pinned: [], projects: [] };
+  const byKey = new Map<string, RowGroups<T>["projects"][number]>();
+  for (const row of rows) {
+    if (pinned.has(row.pin)) {
+      out.pinned.push(row);
+      continue;
+    }
+    let group = byKey.get(row.projectKey);
+    if (!group) {
+      group = { key: row.projectKey, name: row.project, rows: [] };
+      byKey.set(row.projectKey, group);
+      out.projects.push(group);
+    }
+    group.rows.push(row);
+  }
+  return out;
+}
+
+/** One row of 「内容里有」: a conversation and the first passage that mentions the query. */
+export type ContentRow = {
+  agentId: string;
+  title: string;
+  snippet: string;
+  archived: boolean;
+  /** The message to open at, when the hit is a message. */
+  messageId: string | null;
+};
+
+/**
+ * The hub's hits as rows: one per conversation (its first hit, the hub ranks them), none for a
+ * conversation the title matches already show (`shown`), and no topic hits (those are titles).
+ */
+export function contentRows(hits: readonly SessionSearchHit[], shown: ReadonlySet<string> = new Set()): ContentRow[] {
+  const seen = new Set<string>();
+  const rows: ContentRow[] = [];
+  for (const hit of hits) {
+    if (hit.role === "topic" || shown.has(hit.agent_id) || seen.has(hit.agent_id)) continue;
+    seen.add(hit.agent_id);
+    rows.push({
+      agentId: hit.agent_id,
+      title: hit.topic?.trim() || hit.agent_name,
+      snippet: hit.snippet,
+      archived: hit.archived,
+      messageId: hit.message_id ?? null,
+    });
+  }
+  return rows;
+}
+
+/** `text` cut into the stretches that match one of `terms` (ignoring case) and those that do not. */
+export function markParts(text: string, terms: readonly string[]): { text: string; hit: boolean }[] {
+  const needles = terms.map((t) => t.toLowerCase()).filter(Boolean);
+  if (!needles.length || !text) return text ? [{ text, hit: false }] : [];
+  const lower = text.toLowerCase();
+  const parts: { text: string; hit: boolean }[] = [];
+  let plain = 0;
+  let i = 0;
+  while (i < text.length) {
+    // The longest term that starts here, so "oauth token" marks "oauth" whole.
+    const len = Math.max(0, ...needles.filter((n) => lower.startsWith(n, i)).map((n) => n.length));
+    if (!len) {
+      i++;
+      continue;
+    }
+    if (plain < i) parts.push({ text: text.slice(plain, i), hit: false });
+    parts.push({ text: text.slice(i, i + len), hit: true });
+    i += len;
+    plain = i;
+  }
+  if (plain < text.length) parts.push({ text: text.slice(plain), hit: false });
+  return parts;
+}
+
+/** Where a conversation outside any project lives: its own directory under the hub home. */
+export function ownChatDir(hubHome: string, agentId: string): string {
+  const sep = hubHome.includes("\\") && !hubHome.includes("/") ? "\\" : "/";
+  return `${hubHome.replace(/[\\/]+$/, "")}${sep}chats${sep}${agentId}`;
 }
 
 /**
- * Builds the sidebar tree partitioned by machine: centre first, then remote nodes (in order),
- * then any historical node ids still referenced by agents. Each machine owns its own project
- * groups and its own standalone chats group so identical paths on different OSes never collide.
+ * Whether dropping a dragged row on the group of `targetKey` ("" = 不在项目里) moves it: only a
+ * conversation moves (a work group's lead stays with its rounds), and never into its own group.
  */
-export function buildMachineGroups(
-  agents: Agent[],
-  runs: RunDetail[],
-  remoteNodeIds: readonly string[],
-  pins: ReadonlySet<string>,
-  order: readonly string[] = [],
-  sessionOrder: Readonly<Record<string, readonly string[]>> = {},
-): SidebarMachine[] {
-  const keys: string[] = [CENTRE_MACHINE];
-  const seen = new Set<string>(keys);
-  for (const id of remoteNodeIds) {
-    const trimmed = id.trim();
-    if (!trimmed || trimmed.toLowerCase() === "local" || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    keys.push(trimmed);
-  }
-  for (const a of agents) {
-    const k = agentMachine(a);
-    if (!seen.has(k)) {
-      seen.add(k);
-      keys.push(k);
-    }
-  }
-
-  return keys.map((key) => {
-    const machineAgents = agents.filter((a) => agentMachine(a) === key);
-    const machineRuns = key === CENTRE_MACHINE ? runs : [];
-    const projMap = new Map<string, { key: string; name: string }>();
-    for (const d of machineRuns) {
-      const k = wsKey(d.run.repo);
-      if (k && !projMap.has(k)) projMap.set(k, { key: k, name: wsName(d.run.repo) });
-    }
-    for (const a of machineAgents) {
-      if (isChat(a)) continue;
-      const h = homeOf(a);
-      if (!h) continue;
-      const k = wsKey(h);
-      if (!projMap.has(k)) projMap.set(k, { key: k, name: wsName(h) });
-    }
-    const groups = sidebarGroups(machineAgents, machineRuns, [...projMap.values()], pins, order, sessionOrder);
-    return { key, groups };
-  });
-}
-
-/** Filters machine groups by search query, hiding machines with no matches while searching. */
-export function searchMachineGroups(machines: readonly SidebarMachine[], query: string): SidebarMachine[] {
-  if (!query.trim()) return [...machines];
-  return machines
-    .map((m) => ({ ...m, groups: searchGroups(m.groups, query) }))
-    .filter((m) => m.groups.length > 0);
+export function dropMoves(row: Pick<ListRow, "kind" | "projectKey">, targetKey: string): boolean {
+  return row.kind === "agent" && row.projectKey !== targetKey;
 }

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { AlertTriangle, Download, RefreshCw, X } from "lucide-react";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
-import { useUpdateState } from "../lib/updates";
+import { useActivityReport, useUpdateState } from "../lib/updates";
+import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
 
 export function GlobalConnectionBanner() {
@@ -49,6 +50,7 @@ export function GlobalUpdateBanner() {
   const [installError, setInstallError] = useState<string>();
   const updates = window.crossagents?.updates;
   const isAndroid = window.crossagents?.remoteClient?.platform === "android";
+  useActivityReport(state);
 
   if (!state) return null;
 
@@ -120,6 +122,25 @@ export function GlobalUpdateBanner() {
     );
   }
 
+  if (state.state === "ready" && !isAndroid && typeof state.restart_in === "number") {
+    return (
+      <div className="ca-update-banner" role="status">
+        <div className="ca-update-row">
+          <RefreshCw size={14} className="ca-update-icon" />
+          <span className="ca-update-text">{installError ? `安装失败：${installError}` : readyText(state)}</span>
+          <div className="ca-update-actions">
+            <button type="button" className="ghost small" onClick={() => updates?.snooze?.()}>
+              稍后
+            </button>
+            <button type="button" className="primary small" onClick={() => void triggerInstall()}>
+              立即重启
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (state.state === "ready") {
     const key = `ready:${state.version}`;
     if (!state.permission_needed && !installError && dismissedKey === key) return null;
@@ -132,7 +153,9 @@ export function GlobalUpdateBanner() {
               ? `安装失败：${installError}`
               : state.permission_needed
                 ? "请允许安装未知来源应用，返回后自动安装"
-                : `新版本 v${state.version} 已就绪`}
+                : isAndroid
+                  ? `新版本 v${state.version} 已就绪`
+                  : readyText(state)}
           </span>
           <div className="ca-update-actions">
             {!state.permission_needed && (

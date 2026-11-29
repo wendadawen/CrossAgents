@@ -103,15 +103,31 @@ export function write(where: Where, draft: Draft, store?: Store, budget = MAX_DR
     return { kept: true, dropped: 0 };
   }
   const { stored, dropped } = trim(draft, budget);
+  let out: { kept: boolean; dropped: number };
   try {
     (store ?? localStorage).setItem(keyOf(where), JSON.stringify(stored));
-    return { kept: true, dropped };
+    out = { kept: true, dropped };
   } catch {
-    return { kept: false, dropped: draft.held.length };
+    out = { kept: false, dropped: draft.held.length };
   }
+  if (out.kept && out.dropped === 0) unkept.delete(keyOf(where));
+  else unkept.add(keyOf(where));
+  return out;
+}
+
+/**
+ * Drafts storage did not take whole (refused, or files over the budget): a restart of the app
+ * would lose them, so the automatic update waits while any is open (lib/autoUpdate.ts).
+ */
+const unkept = new Set<string>();
+
+/** Whether some composer holds a draft that is not fully kept in storage. */
+export function hasUnkept(): boolean {
+  return unkept.size > 0;
 }
 
 export function forget(where: Where, store?: Store): void {
+  unkept.delete(keyOf(where));
   try {
     (store ?? localStorage).removeItem(keyOf(where));
   } catch {

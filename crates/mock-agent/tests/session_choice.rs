@@ -232,7 +232,8 @@ async fn candidates_report_why_and_filter_workspace() {
 
 #[tokio::test]
 async fn in_place_pinned_session_can_lead_itself() {
-    let repo = tempfile::tempdir().unwrap();
+    // Resolved, as the hub stores a session's directory and as the GUI asks by it.
+    let repo = common::tempdir();
     let sessions = tempfile::tempdir().unwrap();
     let t = TestHub::start_with(pinned_plugin(sessions.path())).await;
     let pia = t.add_on("pinned", "Pia", "planner", repo.path()).await;

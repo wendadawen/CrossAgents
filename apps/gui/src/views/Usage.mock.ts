@@ -1,9 +1,8 @@
 // Mock data for the usage page (preview:mock): two subscriptions, one close to its 5-hour
-// limit and one that hit its weekly limit, and a CodeBuddy login billed in credits; spend
-// grouped four ways.
+// limit and one that hit its weekly limit, and a CodeBuddy login billed in credits. `usage()`
+// stays for the other scenes that serve `/v1/usage`.
 
 import type { AccountQuota } from "@bindings/AccountQuota";
-import type { AccountUsageResponse } from "@bindings/AccountUsageResponse";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
@@ -167,24 +166,10 @@ export function usage(): Partial<Record<UsageGroup, UsageResponse>> {
   };
 }
 
-export function accountUsage(): AccountUsageResponse {
-  const day = (key: string, input: number, output: number, credits: number) => ({
-    key,
-    totals: { sessions: 3, input_tokens: input, cached_input_tokens: Math.round(input * 0.7), output_tokens: output, reasoning_output_tokens: Math.round(output / 3), credits },
-    cache_hit_rate: 0.7,
-  });
-  return {
-    by: "day",
-    rows: [day("2026-10-22", 1_840_000, 92_000, 11.6), day("2026-10-21", 2_310_000, 120_400, 15.4), day("2026-10-20", 960_000, 51_000, 7)],
-    total: { sessions: 9, input_tokens: 5_110_000, cached_input_tokens: 3_577_000, output_tokens: 263_400, reasoning_output_tokens: 87_800, credits: 34 },
-    total_cache_hit_rate: 0.7,
-  };
-}
-
-/** The usage page: the standing team, two accounts, a week of spend. */
-export function usageScene(usageSeriesVariant: "normal" | "empty" | "issues" | "session" = "normal"): MockState {
+/** The usage page: the standing team and its accounts. */
+export function usageScene(): MockState {
   const { ada, rex, mia, sam } = team();
-  return { ...emptyState(), agents: [ada, rex, mia, sam], plugins: plugins(), quota: quota(), usage: usage(), accountUsage: accountUsage(), usageSeriesVariant };
+  return { ...emptyState(), agents: [ada, rex, mia, sam], plugins: plugins(), quota: quota(), usage: usage() };
 }
 
 /**
@@ -200,20 +185,4 @@ export function accountsRiskScene(): MockState {
   const cursor = state.quota.accounts.find((a) => a.account.id === "cursor-work")!;
   cursor.at_risk = "2 risk signals within 7 days (latest: an identity check (KYC / captcha / human verification)); the account is paused until a person re-arms it";
   return state;
-}
-
-/** Fixture for the series endpoint, with range and source filtering. */
-export function usageSeriesMock(range: string, group: string, source: string, variant = "normal") {
-  const length = range === "all" ? 120 : range === "90d" ? 90 : range === "30d" ? 30 : 7;
-  const days = Array.from({length}, (_,i) => {
-    const date = new Date(); date.setDate(date.getDate() - length + i + 1);
-    const scale = variant === "empty" ? 0 : source === "codex-plus" ? .4 : 1;
-    const cached_input = Math.round((400000 + ((i * 7919 + i * i * 28411) % 1300000)) * scale);
-    const new_input = Math.round((100000 + ((i * 4219 + i * i * 13711) % 500000)) * scale);
-    const output = Math.round((50000 + ((i * 3127 + i * i * 7817) % 250000)) * scale);
-    return {date: date.toISOString().slice(0,10), cached_input,new_input,output,reasoning:Math.round(output/3),cost_usd:scale ? (cached_input+new_input+output)/1000000*.8 : null};
-  });
-  const sum = (key: "cached_input" | "new_input" | "output") => days.reduce((a,d)=>a+d[key],0);
-  const cached_input=sum("cached_input"), new_input=sum("new_input"), output=sum("output");
-  return {range,group,source,granularity:variant === "session" ? "session" : "request",first_day:variant === "empty" ? null : days[0].date,days,groups:group === "total" ? [] : [{key:"a",label:group === "model" ? "claude-opus-4-1" : "CrossAgents",cached_input,new_input,output,cost_usd:days.reduce((a,d)=>a+(d.cost_usd??0),0)}],total:{cached_input,new_input,output,reasoning:Math.round(output/3),sessions:variant === "empty" ? 0 : length*3,turns:variant === "session" ? null : variant === "empty" ? 0 : length*8,max_request:variant === "session" || variant === "empty" ? null : 128000,cost_usd:variant === "empty" ? null : days.reduce((a,d)=>a+(d.cost_usd??0),0)},previous_total:range === "all" ? null : (cached_input+new_input+output)/1.44,unpriced_models:variant === "issues" ? ["unknown-model"] : [],sources:[{id:"claude-max",label:"工作 · Max",provider:"claude"},{id:"codex-plus",label:"个人 · Plus",provider:"codex",...(variant === "issues" ? {error:"无法读取本地日志"} : {})},{id:"cursor-work",label:"Cursor 工作号",provider:"cursor"}],notes:[variant === "session" ? "按会话开始日统计；无法确定单次请求和轮数。" : "按请求日期统计；费用为公开 API 价格估算。"]};
 }

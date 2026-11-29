@@ -9,6 +9,7 @@ import { api, errorText } from "../api";
 import { useRunTree } from "../App";
 import { ErrorBox, ago, displayName, useAgents } from "../components";
 import { remaining } from "../lib/policy";
+import { useIsNarrow } from "../lib/layout";
 import { todoItems, type TodoItem } from "../lib/todos";
 import { useQuestions } from "../questions";
 import { navigate } from "../router";
@@ -29,6 +30,7 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
   const [replying, setReplying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const narrow = useIsNarrow();
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -77,6 +79,46 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
         </b>
         <span>{meta}</span>
       </div>
+      {narrow ? (
+        // A phone (docs/design/v4 §6.5): the answers in one row that scrolls rather than wraps,
+        // the default one filled; under it, two plain links. At most one filled button a card.
+        <>
+          {(options.length > 0 || human?.kind === "notice") && (
+            <div className="ca-pg-item-opts">
+              {human?.kind === "notice" && (
+                <button type="button" className="v3-btn" disabled={busy} onClick={() => void run(() => api.dismiss(human.id))}>
+                  知道了
+                </button>
+              )}
+              {options.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  disabled={busy}
+                  className={`v3-btn${opt === human?.default ? " primary" : ""}`}
+                  onClick={() => void run(() => api.answer(human!.id, opt))}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+          )}
+          {((freeAnswer && !replying) || item.href || human) && (
+            <div className="ca-pg-item-links">
+              {freeAnswer && !replying && (
+                <button type="button" className={answerPrimary ? "v3-btn primary" : "ca-pg-link"} onClick={() => setReplying(true)}>
+                  {answerPrimary ? "回答" : "写回答"}
+                </button>
+              )}
+              {(item.href || human) && (
+                <button type="button" className="ca-pg-link" onClick={open}>
+                  {human && !human.action ? "打开对话" : "查看"}
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
       <div className="ca-pg-item-acts">
         {human?.kind === "notice" && (
           <button type="button" className="v3-btn" disabled={busy} onClick={() => void run(() => api.dismiss(human.id))}>
@@ -109,6 +151,7 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
           </button>
         )}
       </div>
+      )}
       {replying && (
         <form className="ca-pg-reply" onSubmit={submit}>
           <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus />

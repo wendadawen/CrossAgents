@@ -1,35 +1,42 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Plus, Search, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
+import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import type { Work } from "@bindings/Work";
 import { useDelivery, useUnread } from "../activity";
+import { api, errorText } from "../api";
 import { Avatar, displayName, sessionLabel, useAgents, vendorName } from "../components";
 import { useConnectionStatus, useHubInfo, useWorks } from "../hub";
+import { onConvSearch } from "../lib/convSearch";
 import { useFeatureSupport } from "../lib/features";
 import { listTime } from "../lib/listTime";
 import { prettyModel } from "../lib/models";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
-import { CENTRE_MACHINE } from "../lib/sidebarTree";
+import { CENTRE_MACHINE, contentRows, dropMoves, groupRows, markParts, ownChatDir, rowMatches, searchTerms, type ContentRow, type ListRow } from "../lib/sidebarTree";
+import { isTouchPrimary } from "../lib/useInputMode";
+import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { agentMachineKey, isRemoteNodeId, useNodes } from "../nodes";
 import { useQuestions } from "../questions";
 import { navigate, useRoute } from "../router";
-import { isConversation, projectOf, selectWorkspace, wsName } from "../workspace";
+import { homeOf, isConversation, projectOf, selectWorkspace, wsKey, wsName } from "../workspace";
+import { ConvRowMenu, type MenuActions, type MenuAnchor } from "./ConvRowMenu";
 
 /** One row of the list: a conversation, or a work group (shown by its lead). */
-type ConvEntry = {
-  kind: "work" | "agent";
-  id: string;
-  title: string;
-  /** The project it belongs to; "" for a conversation outside any project. */
-  project: string;
-  /** Extra words the search matches: model, vendor, machine. */
-  searchText: string;
-  machineKey: string;
+type ConvEntry = ListRow & {
+  /** The project's path as recorded; "" outside any project. */
+  projectPath: string;
   updatedAt: string;
   /** Whose face the row shows and whose state it reports. */
   agent?: Agent;
-  pin: string;
+  archived: boolean;
 };
+
+/** How long a finger rests on a row before its menu opens (docs/design/v4 §6.2). */
+const LONG_PRESS_MS = 500;
+/** How long the list waits after the last key before asking the hub to search the content. */
+const CONTENT_SEARCH_DELAY_MS = 300;
+/** A row being dragged carries its id under this type. */
+const DRAG_TYPE = "application/x-crossagents-conversation";
 
 /** The 15px pin used on rows and in the 置顶 head; `filled` once pinned. */
 export function PinIcon({ filled = false, size = 15 }: { filled?: boolean; size?: number }) {
@@ -41,7 +48,32 @@ export function PinIcon({ filled = false, size = 15 }: { filled?: boolean; size?
   );
 }
 
-function ConvRow({ entry, selected, waiting, pinned }: { entry: ConvEntry; selected: boolean; waiting: boolean; pinned: boolean }) {
+const rowKey = (entry: Pick<ConvEntry, "kind" | "id">) => `${entry.kind}:${entry.id}`;
+
+function ConvRow({
+  entry,
+  selected,
+  waiting,
+  pinned,
+  editing,
+  onMenu,
+  onRename,
+  onEndRename,
+  onDragStart,
+  onDragEnd,
+}: {
+  entry: ConvEntry;
+  selected: boolean;
+  waiting: boolean;
+  pinned: boolean;
+  editing: boolean;
+  /** `anchor` null: open as a bottom sheet (touch). */
+  onMenu: (entry: ConvEntry, anchor: MenuAnchor | null) => void;
+  onRename: (entry: ConvEntry, title: string) => void;
+  onEndRename: () => void;
+  onDragStart: (entry: ConvEntry) => void;
+  onDragEnd: () => void;
+}) {
   const agent = entry.agent;
   const delivery = useDelivery(agent?.id ?? "");
   const unread = useUnread()[agent?.id ?? ""];
@@ -53,43 +85,167 @@ function ConvRow({ entry, selected, waiting, pinned }: { entry: ConvEntry; selec
     waiting && !selected ? { tone: "you", word: "待你确认" } : failed ? { tone: "back", word: "出错" } : busy ? { tone: "act", word: "在做" } : null;
   const time = listTime(entry.updatedAt);
   const pinWord = pinned ? "取消置顶" : "置顶";
+
+  // A long press opens the menu; the click that ends it opens nothing.
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const pressed = useRef(false);
+  const cancelPress = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => cancelPress, []);
+  const canDrag = entry.kind === "agent" && !entry.archived && !editing;
+
   return (
-    <div className={`ca-conv-row ${selected ? "selected" : ""}`}>
-      <button
-        type="button"
-        className="ca-conv-open"
-        onClick={() => navigate(entry.kind === "work" ? "work" : "s", entry.id)}
-        aria-current={selected ? "page" : undefined}
-        title={entry.title}
-      >
-        <span className={`ca-conv-av ${entry.kind === "work" ? "grp" : ""}`}>
-          {agent ? <Avatar agent={agent} size={22} /> : <span className="avatar ca-conv-av-blank" aria-hidden="true" />}
-        </span>
-        <span className="ca-conv-name">{entry.title}</span>
-        {mark && <span className={`v3-dot ${mark.tone}`} title={mark.word} aria-label={mark.word} role="img" />}
-        {pinned ? (
-          <span className="ca-conv-pinned" title="已置顶">
-            <PinIcon filled />
+    <div
+      className={`ca-conv-row ${selected ? "selected" : ""}`}
+      draggable={canDrag && !isTouchPrimary()}
+      onDragStart={(e) => {
+        if (!canDrag) return;
+        e.dataTransfer.setData(DRAG_TYPE, entry.id);
+        e.dataTransfer.effectAllowed = "move";
+        onDragStart(entry);
+      }}
+      onDragEnd={onDragEnd}
+      onContextMenu={(e) => {
+        if (editing) return;
+        e.preventDefault();
+        // A long press on Android fires contextmenu too: the same sheet either way.
+        onMenu(entry, isTouchPrimary() ? null : { top: e.clientY, bottom: e.clientY, left: e.clientX, right: e.clientX });
+      }}
+      onPointerDown={(e) => {
+        if (e.pointerType !== "touch" || editing) return;
+        pressed.current = false;
+        cancelPress();
+        press.current = {
+          x: e.clientX,
+          y: e.clientY,
+          timer: window.setTimeout(() => {
+            press.current = null;
+            pressed.current = true;
+            navigator.vibrate?.(10);
+            onMenu(entry, null);
+          }, LONG_PRESS_MS),
+        };
+      }}
+      onPointerMove={(e) => {
+        if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) cancelPress();
+      }}
+      onPointerUp={cancelPress}
+      onPointerCancel={cancelPress}
+      onClickCapture={(e) => {
+        if (!pressed.current) return;
+        pressed.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {editing ? (
+        <div className="ca-conv-open">
+          <span className={`ca-conv-av ${entry.kind === "work" ? "grp" : ""}`}>
+            {agent ? <Avatar agent={agent} size={22} /> : <span className="avatar ca-conv-av-blank" aria-hidden="true" />}
           </span>
-        ) : (
-          time && <span className="ca-conv-time">{time}</span>
-        )}
-      </button>
-      <button type="button" className="v3-ib sm ca-conv-pin" onClick={() => togglePinned(entry.pin)} title={pinWord} aria-label={`${pinWord}：${entry.title}`}>
-        <PinIcon filled={pinned} />
-      </button>
+          <WorkTitleEditor
+            className="ca-conv-rename"
+            label={entry.kind === "work" ? "工作组名称" : "对话名称"}
+            value={entry.title}
+            onSave={(title) => onRename(entry, title)}
+            onCancel={onEndRename}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="ca-conv-open"
+          onClick={() => navigate(entry.kind === "work" ? "work" : "s", entry.id)}
+          aria-current={selected ? "page" : undefined}
+          title={entry.title}
+        >
+          <span className={`ca-conv-av ${entry.kind === "work" ? "grp" : ""}`}>
+            {agent ? <Avatar agent={agent} size={22} /> : <span className="avatar ca-conv-av-blank" aria-hidden="true" />}
+          </span>
+          <span className="ca-conv-name">{entry.title}</span>
+          {mark && <span className={`v3-dot ${mark.tone}`} title={mark.word} aria-label={mark.word} role="img" />}
+          {pinned ? (
+            <span className="ca-conv-pinned" title="已置顶">
+              <PinIcon filled />
+            </span>
+          ) : (
+            time && <span className="ca-conv-time">{time}</span>
+          )}
+        </button>
+      )}
+      {!editing && (
+        <span className="ca-conv-acts">
+          {!entry.archived && (
+            <button type="button" className="v3-ib sm" onClick={() => togglePinned(entry.pin)} title={pinWord} aria-label={`${pinWord}：${entry.title}`}>
+              <PinIcon filled={pinned} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="v3-ib sm"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onMenu(entry, { top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+            }}
+            title="更多"
+            aria-label={`更多：${entry.title}`}
+            aria-haspopup="menu"
+          >
+            <MoreHorizontal size={15} />
+          </button>
+        </span>
+      )}
     </div>
   );
 }
 
-function Group({ head, children }: { head: ReactNode; children: ReactNode }) {
+/** A group of rows; with `drop`, a conversation dragged onto it moves into its project. */
+function Group({ head, children, drop }: { head: ReactNode; children: ReactNode; drop?: { active: boolean; over: (e: DragEvent) => void; leave: (e: DragEvent) => void; drop: (e: DragEvent) => void } }) {
   return (
-    <section className="ca-conv-group">
+    <section
+      className={`ca-conv-group ${drop?.active ? "drop" : ""}`}
+      onDragOver={drop?.over}
+      onDragEnter={drop?.over}
+      onDragLeave={drop?.leave}
+      onDrop={drop?.drop}
+    >
       <h3 className="v3-gh">{head}</h3>
       {children}
     </section>
   );
 }
+
+function Snippet({ text, terms }: { text: string; terms: string[] }) {
+  return (
+    <span className="ca-hit-snippet">
+      {markParts(text, terms).map((part, i) => (part.hit ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
+    </span>
+  );
+}
+
+function ContentHit({ row, terms, agent }: { row: ContentRow; terms: string[]; agent?: Agent }) {
+  return (
+    <button
+      type="button"
+      className="ca-hit"
+      onClick={() => (row.messageId ? navigate("s", row.agentId, "m", row.messageId) : navigate("s", row.agentId))}
+      title={row.title}
+    >
+      <span className="ca-conv-av">{agent ? <Avatar agent={agent} size={22} /> : <span className="avatar ca-conv-av-blank" aria-hidden="true" />}</span>
+      <span className="ca-hit-text">
+        <span className="ca-hit-title">
+          <span className="ca-conv-name">{row.title}</span>
+          {row.archived && <span className="ca-hit-tag">已归档</span>}
+        </span>
+        <Snippet text={row.snippet} terms={terms} />
+      </span>
+    </button>
+  );
+}
+
+type Toast = { text: string; undo?: () => void };
 
 export function ConversationListPane() {
   const route = useRoute();
@@ -107,9 +263,29 @@ export function ConversationListPane() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [machineFilter, setMachineFilter] = useState<string>("all");
   const [showArchived, setShowArchived] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
 
   const hubLabel = hubInfo.data?.machine?.hostname || "中心电脑";
   const remoteNodes = (nodes.data ?? []).filter((n) => !n.local);
+
+  // ⌘K / Ctrl+K and the menu bar: open the field (it hides behind an icon on a narrow window) and focus it.
+  const [focusAsk, setFocusAsk] = useState(0);
+  useEffect(
+    () =>
+      onConvSearch(() => {
+        setSearchOpen(true);
+        setFocusAsk((n) => n + 1);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!focusAsk) return;
+    const frame = requestAnimationFrame(() => {
+      searchInput.current?.focus();
+      searchInput.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusAsk]);
 
   const waitingAgents = useMemo(() => {
     const set = new Set<string>();
@@ -137,11 +313,14 @@ export function ConversationListPane() {
         id: w.id,
         title: w.title || wsName(w.repo) || "工作组",
         project: wsName(w.repo) || "",
+        projectKey: w.repo ? wsKey(w.repo) : "",
+        projectPath: w.repo || "",
         searchText: ["工作组", machineName(mKey), lead ? vendorName(lead.plugin) : ""].join(" "),
         machineKey: mKey,
         updatedAt: w.updated_at || w.created_at,
         agent: lead,
         pin: pinKey.work(w.id),
+        archived: false,
       });
     }
 
@@ -149,16 +328,21 @@ export function ConversationListPane() {
       if (workLeadIds.has(a.id)) continue;
       if (!isConversation(a, byId) && !waitingAgents.has(a.id)) continue;
       const mKey = agentMachineKey(a);
+      const project = projectOf(a) ?? "";
       const entry: ConvEntry = {
         kind: "agent",
         id: a.id,
-        title: sessionLabel(a) || displayName(a),
-        project: projectOf(a) ?? "",
-        searchText: [a.topic ?? "", displayName(a), a.model ? prettyModel(a.model) : "", vendorName(a.plugin), machineName(mKey)].join(" "),
+        // The conversation's title; the face already says who it is with (docs/design/v4 §6.2).
+        title: a.topic?.trim() || sessionLabel(a),
+        project,
+        projectKey: project ? wsKey(homeOf(a)) : "",
+        projectPath: project ? homeOf(a) : "",
+        searchText: [displayName(a), a.model ? prettyModel(a.model) : "", vendorName(a.plugin), machineName(mKey)].join(" "),
         machineKey: mKey,
         updatedAt: a.created_at,
         agent: a,
         pin: pinKey.session(a.id),
+        archived: !!a.archived_at,
       };
       if (a.archived_at) archived.push(entry);
       else active.push(entry);
@@ -170,39 +354,155 @@ export function ConversationListPane() {
     return { activeEntries: active, archivedEntries: archived };
   }, [agents.data, works.data, remoteNodes, hubLabel, waitingAgents]);
 
-  const q = query.trim().toLowerCase();
-  const filterFn = (entry: ConvEntry) => {
-    if (machineFilter !== "all" && entry.machineKey !== machineFilter) return false;
-    if (!q) return true;
-    return [entry.title, entry.project, entry.searchText].some((s) => s.toLowerCase().includes(q));
-  };
+  const q = query.trim();
+  const terms = searchTerms(q);
+  const visibleActive = activeEntries.filter((e) => rowMatches(e, q, machineFilter));
+  const visibleArchived = archivedEntries.filter((e) => rowMatches(e, q, machineFilter));
+  const groups = groupRows(visibleActive, pinned);
 
-  const visibleActive = activeEntries.filter(filterFn);
-  const visibleArchived = archivedEntries.filter(filterFn);
-  const pinnedRows = visibleActive.filter((e) => pinned.has(e.pin));
-  // The rest by project, a project placed by its newest conversation (rows come sorted newest first).
-  const projects = new Map<string, ConvEntry[]>();
-  for (const e of visibleActive) {
-    if (pinned.has(e.pin)) continue;
-    const list = projects.get(e.project) ?? [];
-    list.push(e);
-    projects.set(e.project, list);
-  }
+  // 「内容里有」: what the hub finds in the conversations' words, archived ones included.
+  const [content, setContent] = useState<{ query: string; hits: SessionSearchHit[] } | null>(null);
+  useEffect(() => {
+    if ([...q].length < 2) {
+      setContent(null);
+      return;
+    }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      api.searchSessions(q, { archived: true, limit: 20 }).then(
+        (res) => live && setContent({ query: q, hits: res.hits }),
+        () => live && setContent({ query: q, hits: [] }),
+      );
+    }, CONTENT_SEARCH_DELAY_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [q]);
+  const agentById = useMemo(() => new Map((agents.data ?? []).map((a) => [a.id, a])), [agents.data]);
+  const hitRows = useMemo(() => {
+    if (!content || content.query !== q) return [];
+    const shown = new Set<string>();
+    for (const e of [...visibleActive, ...visibleArchived]) if (e.agent) shown.add(e.agent.id);
+    // Conversations only: a worker's task prompt is not something the person said.
+    const listed = new Set<string>();
+    for (const e of [...activeEntries, ...archivedEntries]) if (e.agent) listed.add(e.agent.id);
+    return contentRows(content.hits, shown).filter((row) => {
+      const agent = agentById.get(row.agentId);
+      return listed.has(row.agentId) && (machineFilter === "all" || (agent ? agentMachineKey(agent) : CENTRE_MACHINE) === machineFilter);
+    });
+  }, [content, q, visibleActive, visibleArchived, activeEntries, archivedEntries, agentById, machineFilter]);
+  const contentPending = [...q].length >= 2 && content?.query !== q;
+
+  // ---- What a row's menu and dragging do. ----
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const say = useCallback((next: Toast) => {
+    window.clearTimeout(toastTimer.current);
+    setToast(next);
+    toastTimer.current = window.setTimeout(() => setToast(null), next.undo ? 6000 : 3200);
+  }, []);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const [editing, setEditing] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ entry: ConvEntry; anchor: MenuAnchor | null } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const rename = (entry: ConvEntry, title: string) => {
+    setEditing(null);
+    const done = entry.kind === "work" ? api.renameWork(entry.id, title) : api.setTopic(entry.id, title);
+    done.then(
+      () => (entry.kind === "work" ? works.reload() : agents.reload()),
+      (err) => say({ text: `没能重命名：${errorText(err)}` }),
+    );
+  };
+  const move = (entry: ConvEntry, path: string | null, name: string) => {
+    const hubHome = hubInfo.data?.home;
+    if (path === null && !hubHome) {
+      say({ text: "没能移出项目：还不知道 hub 的目录" });
+      return;
+    }
+    api.setAgentCwd(entry.id, path ?? ownChatDir(hubHome!, entry.id)).then(
+      () => {
+        agents.reload();
+        say({ text: path === null ? `「${entry.title}」已移出项目` : `「${entry.title}」已移到 ${name}` });
+      },
+      (err) => say({ text: `没能移动「${entry.title}」：${errorText(err)}` }),
+    );
+  };
+  const archive = (entry: ConvEntry, archived: boolean) => {
+    const set = (on: boolean) => api.archiveAgent(entry.id, on).then(() => agents.reload());
+    set(archived).then(
+      () =>
+        say(
+          archived
+            ? {
+                text: `「${entry.title}」已归档`,
+                undo: () => {
+                  setToast(null);
+                  set(false).catch((err) => say({ text: `没能恢复：${errorText(err)}` }));
+                },
+              }
+            : { text: `「${entry.title}」已恢复` },
+        ),
+      (err) => say({ text: `没能${archived ? "归档" : "恢复"}：${errorText(err)}` }),
+    );
+  };
+  const actionsFor = (entry: ConvEntry): MenuActions => ({
+    rename: () => setEditing(rowKey(entry)),
+    togglePin: () => togglePinned(entry.pin),
+    move: (path, name) => move(entry, path, name),
+    archive: (on) => archive(entry, on),
+  });
+
+  const [dragging, setDragging] = useState<ConvEntry | null>(null);
+  const [dropKey, setDropKey] = useState<string | null>(null);
+  const endDrag = () => {
+    setDragging(null);
+    setDropKey(null);
+  };
+  /** Drop handlers for the group of project `key` at `path` ("" = 不在项目里). */
+  const dropOn = (key: string, path: string, name: string) => ({
+    active: dropKey === key,
+    over: (e: DragEvent) => {
+      if (!dragging || !dropMoves(dragging, key) || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dropKey !== key) setDropKey(key);
+    },
+    leave: (e: DragEvent) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      setDropKey((k) => (k === key ? null : k));
+    },
+    drop: (e: DragEvent) => {
+      e.preventDefault();
+      const entry = dragging;
+      endDrag();
+      if (entry && dropMoves(entry, key)) move(entry, key ? path : null, name);
+    },
+  });
 
   const isSelected = (entry: ConvEntry) =>
     (entry.kind === "agent" && section === "s" && activeId === entry.id) || (entry.kind === "work" && section === "work" && activeId === entry.id);
   const renderRow = (entry: ConvEntry) => (
     <ConvRow
-      key={`${entry.kind}:${entry.id}`}
+      key={rowKey(entry)}
       entry={entry}
       selected={isSelected(entry)}
-      waiting={Boolean(entry.agent && waitingAgents.has(entry.agent.id))}
+      waiting={!entry.archived && Boolean(entry.agent && waitingAgents.has(entry.agent.id))}
       pinned={pinned.has(entry.pin)}
+      editing={editing === rowKey(entry)}
+      onMenu={(e, anchor) => setMenu({ entry: e, anchor })}
+      onRename={rename}
+      onEndRename={() => setEditing(null)}
+      onDragStart={setDragging}
+      onDragEnd={endDrag}
     />
   );
 
   const showSearch = searchOpen || !!query;
   const offline = connStatus !== "connected";
+  const nothing = visibleActive.length === 0 && hitRows.length === 0 && !contentPending;
 
   return (
     <>
@@ -213,10 +513,11 @@ export function ConversationListPane() {
           className={`v3-ib ca-conv-search-toggle ${showSearch ? "on" : ""}`}
           onClick={() => {
             if (showSearch) setQuery("");
+            else setFocusAsk((n) => n + 1);
             setSearchOpen(!showSearch);
           }}
-          title="搜索"
-          aria-label="搜索对话"
+          title={showSearch ? "取消" : "搜索"}
+          aria-label={showSearch ? "取消搜索" : "搜索对话"}
           aria-expanded={showSearch}
         >
           {showSearch ? <X size={18} /> : <Search size={18} />}
@@ -239,6 +540,7 @@ export function ConversationListPane() {
         <label className="ca-conv-search-box">
           <Search size={15} aria-hidden="true" />
           <input
+            ref={searchInput}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -248,9 +550,8 @@ export function ConversationListPane() {
                 setSearchOpen(false);
               }
             }}
-            placeholder="搜索"
-            aria-label="搜索对话"
-            autoFocus={searchOpen}
+            placeholder="搜索标题和内容"
+            aria-label="搜索对话的标题和内容"
           />
         </label>
         {remoteNodes.length > 0 && (
@@ -284,11 +585,11 @@ export function ConversationListPane() {
       <div className="ca-conv-scroll">
         {!agents.data ? (
           <p className="ca-conv-empty">读取中</p>
-        ) : visibleActive.length === 0 ? (
+        ) : nothing ? (
           <p className="ca-conv-empty">{q || machineFilter !== "all" ? "没有匹配的对话" : "还没有对话"}</p>
         ) : (
           <>
-            {pinnedRows.length > 0 && (
+            {groups.pinned.length > 0 && (
               <Group
                 head={
                   <>
@@ -297,15 +598,30 @@ export function ConversationListPane() {
                   </>
                 }
               >
-                {pinnedRows.map(renderRow)}
+                {groups.pinned.map(renderRow)}
               </Group>
             )}
-            {[...projects].map(([project, rows]) => (
-              <Group key={project || "__chats"} head={project || "独立会话"}>
-                {rows.map(renderRow)}
+            {groups.projects.map((g) => (
+              <Group key={g.key || "__chats"} head={g.name || "不在项目里"} drop={dragging ? dropOn(g.key, g.rows[0]?.projectPath ?? "", g.name) : undefined}>
+                {g.rows.map(renderRow)}
               </Group>
             ))}
+            {/* While dragging, a conversation in a project can always be dropped out of it. */}
+            {dragging && dragging.projectKey && !groups.projects.some((g) => g.key === "") && (
+              <Group head="不在项目里" drop={dropOn("", "", "")}>
+                <p className="ca-conv-drop-hint">拖到这里移出项目</p>
+              </Group>
+            )}
           </>
+        )}
+
+        {q && (hitRows.length > 0 || (contentPending && !nothing)) && (
+          <section className="ca-conv-group ca-hits" aria-busy={contentPending}>
+            <h3 className="v3-gh">内容里有{contentPending ? <span className="ca-hits-wait">搜索中</span> : null}</h3>
+            {hitRows.map((row) => (
+              <ContentHit key={row.agentId} row={row} terms={terms} agent={agentById.get(row.agentId)} />
+            ))}
+          </section>
         )}
 
         {visibleArchived.length > 0 && (
@@ -314,13 +630,30 @@ export function ConversationListPane() {
               {showArchived ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               已归档 {visibleArchived.length}
             </button>
-            {showArchived &&
-              visibleArchived.map((entry) => (
-                <ConvRow key={`archived:${entry.id}`} entry={entry} selected={isSelected(entry)} waiting={false} pinned={pinned.has(entry.pin)} />
-              ))}
+            {showArchived && visibleArchived.map(renderRow)}
           </section>
         )}
       </div>
+
+      {toast && (
+        <div className="ca-conv-toast" role="status">
+          <span className="ca-conv-toast-text">{toast.text}</span>
+          {toast.undo && (
+            <button type="button" className="ca-conv-toast-undo" onClick={toast.undo}>
+              撤销
+            </button>
+          )}
+        </div>
+      )}
+
+      {menu && (
+        <ConvRowMenu
+          anchor={menu.anchor}
+          row={{ ...menu.entry, pinned: pinned.has(menu.entry.pin) }}
+          actions={actionsFor(menu.entry)}
+          close={closeMenu}
+        />
+      )}
     </>
   );
 }

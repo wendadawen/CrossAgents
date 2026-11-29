@@ -5,9 +5,6 @@ import { LeadStateContext, readFolded, shouldFold, writeFolded } from "../lib/en
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
-import type { RunPolicy } from "@bindings/RunPolicy";
-import type { PlanApproval } from "@bindings/PlanApproval";
-import type { LandPolicy } from "@bindings/LandPolicy";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
@@ -38,7 +35,6 @@ import {
 import { ChipMenu, type MenuItem } from "../menu";
 import { sessionStateKey } from "../lib/sessionChoice";
 import { onHubEvent, useHubData, type HubEvent, usePlugins } from "../hub";
-import { budgetText } from "../lib/policy";
 import { accountOf, effortOf, prettyModel, vendorLabel } from "../lib/models";
 import { modelPickValue, parseModelPick, reasoningWorkerRequest, workerAgentRequest, workerModelGroups, workerModelLabel, workerTarget, type ReasoningChoice } from "../lib/workerModels";
 import { ReasoningPicks } from "../reasoningPicks";
@@ -55,8 +51,9 @@ import { wsKey } from "../workspace";
 import { openTool } from "../panes";
 import { RelatedLessons } from "../lessons/RunIssues";
 import { useQuota } from "../lib/quotaStore";
-import { SessionView } from "./Session";
-import { MoreMenu, ProgressStrip, RunNeeds, RunPanels, RunSide, Seg, SettingsButton, StateWordV3, runWord, type MoreItem, type PanelKey } from "./RunSide";
+import { SessionView, type HeaderMenuItem } from "./Session";
+import { ProgressStrip, RunNeeds, RunSide, WorkSettingsPanel, headWord } from "./RunSide";
+import { WorkView } from "./Work";
 
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
@@ -83,11 +80,10 @@ export function useRun(runId: string) {
 const ACTIVE = ["planning", "awaiting_approval", "running", "paused"];
 
 /**
- * A run is its lead's conversation (docs/tasks/W1.md §8), drawn like a work group's round
- * (docs/design/v3): a header with the title, one state word, 设置 and ⋯; beside the
- * conversation the round's side (RunSide.tsx) — progress, what needs the person, the tasks, the
- * facts. The rest — 成员, 花费明细, 详情 (branch, notes, issues, trace), 本轮设置 — slides in from
- * the right when asked for.
+ * A run is its Leader's conversation (docs/design/v4 §2.1). A round of a work group is shown as
+ * that work group's page, on this round, so the two never differ; the route stays, so a task
+ * opened from it still opens beside it. A run on its own gets the same page without the round
+ * picker: the Leader's header with the run's title, the round's side, 设置 / 看改动 / 删除 in ⋯.
  */
 export function RunView({
   runId,
@@ -101,7 +97,7 @@ export function RunView({
   const detail = useRun(runId);
   const agents = useAgents();
   const [deleting, setDeleting] = useState(false);
-  const [panel, setPanel] = useState<PanelKey | null>(null);
+  const [settings, setSettings] = useState(false);
   // What waits on the person here, like the strip above the composer: it also stands where it
   // happened, in the timeline (docs/research/magpie-lancer.md §2.6).
   const questions = useQuestions();
@@ -123,9 +119,9 @@ export function RunView({
   if (!detail.data) {
     return (
       <>
-        <div className="topbar ca-work-hdr">
+        <div className="topbar">
           <NarrowBackButton />
-          <h1 className="ca-work-title">{detail.error ? "加载失败" : "加载中…"}</h1>
+          <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
         </div>
         <div className="page">
           <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
@@ -134,45 +130,26 @@ export function RunView({
     );
   }
   const { run, tasks } = detail.data;
+  if (run.work_id && !deleting) return <WorkView workId={run.work_id} roundId={run.id} selectedTask={selectedTask} />;
   // This run's open questions and 「告诉你」 notices, and no other run's (docs/tasks/SELF.md B3).
   const asks = openInRun(questions.data?.items ?? [], run);
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-  const word = runWord(run, tasks);
 
-  const more: MoreItem[] = [
-    { key: "settings", label: "本轮设置", phone: true, onPick: () => setPanel("settings") },
-    ...(run.work_id
-      ? [{ key: "work", label: "所属工作组", title: "这个工作组的全部轮次", onPick: () => (location.hash = `#/work/${encodeURIComponent(run.work_id!)}/${encodeURIComponent(run.id)}`) }]
-      : []),
-    { key: "details", label: "详情", title: "分支、目录、笔记、问题和追溯", onPick: () => setPanel("details") },
-    { key: "members", label: "成员", title: "谁做了哪个任务、交接和时间线", onPick: () => setPanel("members") },
-    { key: "cost", label: "花费明细", onPick: () => setPanel("cost") },
-    ...(!run.in_place ? [{ key: "graph", label: "提交图", title: "在右侧工具列看这个 run 的分支和提交", onPick: () => openTool("graph") }] : []),
-    { key: "sep", sep: true as const },
+  const menu: HeaderMenuItem[] = [
+    { key: "settings", label: "设置", sub: "计划和合并：手动还是自动", icon: "sliders", onPick: () => setSettings(true) },
+    ...(!run.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
     {
       key: "delete",
       label: ACTIVE.includes(run.status) ? "取消并删除" : "删除",
-      title: ACTIVE.includes(run.status) ? "先取消，再删除它的一切" : "删除这个 run、它的任务、agent 和工作区",
+      sub: ACTIVE.includes(run.status) ? "先取消，再删除它的一切" : "删除这一轮、它的任务和工作区",
       danger: true,
       onPick: () => setDeleting(true),
     },
   ];
-
-  const header = (
-    <>
-      <div className="topbar ca-work-hdr">
-        <NarrowBackButton />
-        <div className="ca-work-hdr-main">
-          <h1 className="ca-work-title" title={run.request}>
-            {run.title}
-          </h1>
-          <StateWordV3 word={word} className="ca-work-hdr-st" />
-        </div>
-        <SettingsButton onClick={() => setPanel("settings")} />
-        <MoreMenu items={more} />
-      </div>
-      <ProgressStrip run={run} tasks={tasks} agents={agents.data} />
-    </>
+  const title = (
+    <span className="title ca-chat-title" title={run.request}>
+      {run.title}
+    </span>
   );
 
   // Without the side beside the conversation, what needs the person stands above it.
@@ -186,12 +163,20 @@ export function RunView({
   const bottom =
     run.status === "completed" || (run.status === "running" && allEnded) ? <Ending run={run} closing={run.status === "running"} onDone={detail.reload} /> : undefined;
 
-  const side = <RunSide run={run} tasks={tasks} agents={agents.data} asks={asks} selectedTask={selectedTask} onPanel={setPanel} />;
+  const side = <RunSide run={run} tasks={tasks} agents={agents.data} asks={asks} selectedTask={selectedTask} />;
 
   return (
     <FileScopeProvider value={{ kind: "run", run: run.id }}>
-      <SessionView key={run.planner} name={run.planner} header={header} top={top} bottom={bottom} side={side} sideLabel="进度" />
-      <RunPanels panel={panel} onClose={() => setPanel(null)} run={run} tasks={tasks} agents={agents.data} onDone={detail.reload} plan={<PlanList run={run} />} />
+      <SessionView
+        key={run.planner}
+        name={run.planner}
+        head={{ title, loadingTitle: run.title, state: headWord(run, tasks), menu, below: <ProgressStrip run={run} tasks={tasks} agents={agents.data} /> }}
+        top={top}
+        bottom={bottom}
+        side={side}
+        sideLabel="这一轮"
+      />
+      {settings && <WorkSettingsPanel run={run} onClose={() => setSettings(false)} onDone={detail.reload} />}
       {deleting && (
         <DeleteRunDialog
           detail={detail.data}
@@ -265,25 +250,20 @@ export function Ending({
   const gist = run.summary
     ? firstSentence(run.summary)
     : closing
-      ? "任务都结束了，等主导合并和写总结"
+      ? "任务都结束了，等 Leader 合并和写总结"
       : landed
-        ? `已合并到 ${run.base_branch}`
+        ? `已经在 ${run.base_branch} 上`
         : run.in_place
           ? "改动已直接写在文件夹里"
           : empty
             ? "没有改动，不用合并"
-            : `结果在 ${run.branch}`;
-  const heading = landable && !closing ? `可以合并到 ${run.base_branch}` : (title ?? (closing ? "收尾中" : "完成"));
+            : `改动还没合并到 ${run.base_branch}`;
+  const heading = title ?? (closing ? "在收尾" : "做完了");
   const waits = landable || closing;
   const land = landable && (
-    <>
-      <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.landRun(run.id, "squash"))} title="所有改动压成一个提交再合并">
-        压缩合并
-      </button>
-      <button type="button" className="v3-btn primary" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`在 ${run.base_branch} 上生成一个合并提交`}>
-        合并
-      </button>
-    </>
+    <button type="button" className="v3-btn primary" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`把 ${run.branch} 合并到 ${run.base_branch}`}>
+      合并到 {run.base_branch}
+    </button>
   );
   if (collapsed) {
     // The folded row keeps the way to land it: the merge buttons stay on the line.
@@ -293,7 +273,7 @@ export function Ending({
           <span className="ca-end-glyph" aria-hidden="true">
             ✓
           </span>
-          {title ?? "完成"}
+          {title ?? "做完了"}
         </button>
         <span className="spacer" />
         {land}
@@ -306,14 +286,14 @@ export function Ending({
       <div className={`ca-end ${waits ? "v3-ask" : "quiet"}`} role="status">
         <div className="q">
           <b>{heading}</b>
-          <span title={run.summary ?? undefined}>{landable && !closing && title ? `${title}，${gist}` : gist}</span>
+          <span title={run.summary ?? undefined}>{gist}</span>
         </div>
         <button type="button" className="v3-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {landable ? "查看改动" : "查看"}
+          {landable ? "看改动" : "查看"}
         </button>
         {land}
         {closing && (
-          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="不等主导，直接结束这一轮">
+          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="不等 Leader，直接结束这一轮">
             结束
           </button>
         )}
@@ -333,7 +313,7 @@ export function Ending({
             <p>没有改动，不用合并</p>
           ) : landed ? (
             <p>
-              已合并到 <code>{run.base_branch}</code>：
+              已经在 <code>{run.base_branch}</code> 上：
               {landed.mode === "pr" ? (
                 <a href={landed.reference} target="_blank" rel="noreferrer">
                   {landed.reference}
@@ -413,22 +393,10 @@ function Who({ agent, label }: { agent: Agent; label?: string }) {
   );
 }
 
-/** The plan as a list of tasks, specs folded away. */
-function PlanList({ run }: { run: Run }) {
-  return (
-    <div className="plan-card">
-      <PlanTasks run={run} />
-    </div>
-  );
-}
-
-/** A number typed into a cap field; empty means no cap. */
-const capOf = (text: string) => (text.trim() ? Number(text) : null);
-
 /**
- * What the person settles when approving a plan: how much the run does without them, who
- * does each task, and its caps (docs/tasks/W1.md §5.2). Shared by the run page's card and the
- * dock in the lead's conversation. Nothing chosen here is remembered for the next run.
+ * What the person settles when approving a plan: who does each task, on which model
+ * (docs/design/v4 §2.1). Shared by the dock in the Leader's conversation. The run's policy is
+ * kept as it is: 计划 and 合并 are changed in the work group's 设置, nothing else is asked.
  */
 export function usePlanApproval(run: Run, busy: boolean) {
   const agents = useAgents();
@@ -443,11 +411,6 @@ export function usePlanApproval(run: Run, busy: boolean) {
     (e) => e.type.startsWith("agent.") || e.type === "run.status_changed" || e.type === "task.handed_off",
   );
   const policy = run.config.policy;
-  // 计划 and 合并, each 手动 / 自动; a question waits for the person unless the plan starts by
-  // itself (as 半托管 / 全托管 did).
-  const [planMode, setPlanMode] = useState<PlanApproval>(policy.plan_approval);
-  const [landMode, setLandMode] = useState<LandPolicy>(policy.land);
-  const settledPolicy = (): RunPolicy => ({ ...policy, plan_approval: planMode, land: landMode, human_ask: planMode === "auto" ? "timeout" : "allow" });
   // Per task: "" is the run's default worker, `agent:<id>` a teammate, `model:<plugin>/<model>`
   // a new worker on the model's own plugin and a login of it.
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -457,10 +420,6 @@ export function usePlanApproval(run: Run, busy: boolean) {
   /** Per task: 危险操作怎么处理, as chosen here. Absent: the assignee's own setting (a new
    * worker on a model follows the run / the default). */
   const [perms, setPerms] = useState<Record<string, PermissionChoice>>({});
-  const [maxUsd, setMaxUsd] = useState(policy.budget.max_usd?.toString() ?? "");
-  const [maxMinutes, setMaxMinutes] = useState(policy.budget.max_minutes?.toString() ?? "");
-  const [maxTokens, setMaxTokens] = useState(policy.budget.max_tokens != null ? String(policy.budget.max_tokens / 1000) : "");
-  const [maxParallel, setMaxParallel] = useState(String(run.config.max_parallel));
 
   const everyone = agents.data ?? [];
   const lead = everyone.find((a) => a.id === run.planner);
@@ -552,19 +511,8 @@ export function usePlanApproval(run: Run, busy: boolean) {
         const agent = id ? everyone.find((a) => a.id === id) ?? created.get(id) : undefined;
         if (agent && permissionOf(agent) !== permOf(task)) await applyPermission(agent, permOf(task));
       }
-      const settled: RunPolicy = {
-        ...settledPolicy(),
-        budget: {
-          max_usd: capOf(maxUsd),
-          max_minutes: capOf(maxMinutes),
-          max_tokens: maxTokens.trim() ? Math.round(Number(maxTokens) * 1000) : null,
-        },
-      };
-      return await api.approveRun(run.id, {
-        policy: settled,
-        max_parallel: run.in_place ? null : capOf(maxParallel),
-        assignees,
-      });
+      // null keeps what the run has: its policy and the hub's parallelism.
+      return await api.approveRun(run.id, { policy: null, max_parallel: null, assignees });
     } catch (err) {
       // A task the hub will not assign (`task "a": Cursor: ...`): its reason goes on that row.
       setRefused(refusedTasks(errorText(err), run.plan.map((t) => t.key)));
@@ -724,64 +672,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
       </span>
     );
   };
-  const capsText = budgetText({ max_usd: capOf(maxUsd), max_minutes: capOf(maxMinutes), max_tokens: maxTokens.trim() ? Number(maxTokens) * 1000 : null });
-
-  const manual: { key: string; label: string }[] = [
-    { key: "manual", label: "手动" },
-    { key: "auto", label: "自动" },
-  ];
-  // 本轮设置 on the plan card: one line each, the explanations in the titles (docs/design/v3).
-  const settings = (
-    <div className="plan-settings ca-plan-set">
-      <div className="ca-work-row">
-        <span className="ca-work-row-l">
-          <span className="v3-tip" title="手动：计划等你批准后才开始；以后重拆的计划也一样。自动：直接开工，问题 30 分钟没回就按默认。">
-            计划
-          </span>
-        </span>
-        <Seg<string> label="计划" value={planMode === "auto" ? "auto" : "manual"} options={manual} disabled={busy} onChange={(v) => { setPlanMode(v === "auto" ? "auto" : "required"); setRefused({}); }} />
-      </div>
-      <div className="ca-work-row">
-        <span className="ca-work-row-l">
-          <span className="v3-tip" title={`手动：完成后由你合并到 ${run.base_branch}。自动：主导自己合并。`}>合并</span>
-        </span>
-        <Seg<string>
-          label="合并"
-          value={landMode}
-          options={landMode === "pr" ? [...manual, { key: "pr", label: "PR" }] : manual}
-          disabled={busy}
-          onChange={(v) => { setLandMode(v as LandPolicy); setRefused({}); }}
-        />
-      </div>
-      {!run.in_place && (
-        <div className="ca-work-row">
-          <label className="ca-work-row-l" htmlFor={`par-${run.id}`}>
-            <span className="v3-tip" title="同时进行的任务数">并发</span>
-          </label>
-          <input id={`par-${run.id}`} type="number" min={1} value={maxParallel} disabled={busy} onChange={(e) => setMaxParallel(e.target.value)} />
-        </div>
-      )}
-      <div className="ca-work-row">
-        <label className="ca-work-row-l" htmlFor={`usd-${run.id}`}>
-          <span className="v3-tip" title={`花到这个数就暂停，等你决定；空着是不限。${capsText ? `现在：${capsText}` : ""}`}>预算</span>
-        </label>
-        <input id={`usd-${run.id}`} type="number" min={0} step="0.5" value={maxUsd} disabled={busy} onChange={(e) => setMaxUsd(e.target.value)} placeholder="不限" aria-label="预算（美元）" />
-      </div>
-      <details className="ca-plan-more">
-        <summary>上限</summary>
-        <div className="ca-work-row">
-          <label className="ca-work-row-l" htmlFor={`min-${run.id}`}>时长</label>
-          <input id={`min-${run.id}`} type="number" min={1} value={maxMinutes} disabled={busy} onChange={(e) => setMaxMinutes(e.target.value)} placeholder="不限" title="分钟" />
-        </div>
-        <div className="ca-work-row">
-          <label className="ca-work-row-l" htmlFor={`tok-${run.id}`}>Token</label>
-          <input id={`tok-${run.id}`} type="number" min={1} value={maxTokens} disabled={busy} onChange={(e) => setMaxTokens(e.target.value)} placeholder="不限" title="千" />
-        </div>
-      </details>
-    </div>
-  );
-
-  return { pick, settings, approve, ready: !!agents.data };
+  return { pick, approve, ready: !!agents.data };
 }
 
 export function SpecView({ spec }: { spec: TaskSpec }) {

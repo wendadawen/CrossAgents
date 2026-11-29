@@ -229,11 +229,16 @@ mod tests {
         assert!(abs.ends_with("a.png"));
         // An absolute path works too, as does one under the temp directory.
         assert!(locate(&root, &root.join("a.png").display().to_string()).is_ok());
-        let in_temp = std::env::temp_dir().join("crossagents-image-test.png");
-        std::fs::write(&in_temp, b"x").unwrap();
-        let found = locate(&root, &in_temp.display().to_string()).unwrap();
-        assert_eq!(found, dunce::canonicalize(&in_temp).unwrap());
-        std::fs::remove_file(&in_temp).ok();
+        // A unique name: test processes running at the same time share the temp directory,
+        // and a fixed name let one of them delete the file another was looking up.
+        let in_temp = tempfile::Builder::new()
+            .prefix("crossagents-image-test-")
+            .suffix(".png")
+            .tempfile_in(std::env::temp_dir())
+            .unwrap();
+        std::fs::write(in_temp.path(), b"x").unwrap();
+        let found = locate(&root, &in_temp.path().display().to_string()).unwrap();
+        assert_eq!(found, dunce::canonicalize(in_temp.path()).unwrap());
     }
 
     /// On unix agents leave screenshots in `/tmp` (really `/private/tmp` on macOS), which is

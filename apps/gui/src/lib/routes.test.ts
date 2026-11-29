@@ -5,6 +5,7 @@ import {
   backTargetForTab,
   buildHash,
   isDetailRoute,
+  isToolRoot,
   parentRouteOf,
   parseHash,
   routeTransitionDirection,
@@ -20,7 +21,7 @@ test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
   assert.deepEqual(parentRouteOf(["new"]), []);
   assert.deepEqual(parentRouteOf(["s", "agent-1"]), []);
   assert.deepEqual(parentRouteOf(["todos"]), []);
-  assert.deepEqual(parentRouteOf(["nodes"]), ["usage"]);
+  assert.deepEqual(parentRouteOf(["nodes"]), []);
   assert.deepEqual(parentRouteOf(["settings"]), []);
   assert.deepEqual(parentRouteOf(["settings", "connection"]), ["settings"]);
   assert.deepEqual(parentRouteOf(["agents"]), ["settings"]);
@@ -30,21 +31,29 @@ test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
   assert.deepEqual(parentRouteOf(["runs", "run-1", "graph"]), ["runs", "run-1"]);
   assert.deepEqual(parentRouteOf(["work", "work-1"]), []);
   assert.deepEqual(parentRouteOf(["work", "work-1", "round-2"]), ["work", "work-1"]);
-  assert.deepEqual(parentRouteOf(["extensions"]), ["usage"]);
+  assert.deepEqual(parentRouteOf(["extensions"]), []);
   assert.deepEqual(parentRouteOf(["extensions", "ext-a"]), ["extensions"]);
   assert.deepEqual(parentRouteOf(["ext", "ext-a", "page-1"]), ["extensions"]);
   assert.deepEqual(parentRouteOf(["usage"]), []);
-  for (const tool of ["git", "expertise", "lessons"]) assert.deepEqual(parentRouteOf([tool]), ["usage"]);
+  for (const tool of ["git", "expertise", "lessons"]) assert.deepEqual(parentRouteOf([tool]), []);
 });
 
-test("工具's root is 用量: 节点 and the other tools step back to it", () => {
+test("用量 is its own tab; 工具's pages keep the tab bar and switch by their tabs", () => {
+  assert.equal(activeRootTab(["usage"]), "usage");
   assert.equal(isDetailRoute(["usage"]), false);
-  assert.equal(isDetailRoute(["nodes"]), false);
-  assert.equal(isDetailRoute(["git"]), true);
-  assert.equal(activeRootTab(["usage"]), "nodes");
-  assert.deepEqual(backTargetForTab("nodes"), ["usage"]);
-  assert.equal(routeTransitionDirection(["usage"], ["nodes"]), "tab");
-  assert.equal(routeTransitionDirection(["git"], ["usage"]), "pop");
+  assert.deepEqual(backTargetForTab("usage"), ["usage"]);
+  for (const tool of ["git", "expertise", "lessons", "extensions", "nodes"]) {
+    assert.equal(activeRootTab([tool]), "nodes");
+    assert.equal(isDetailRoute([tool]), false);
+    assert.equal(isToolRoot([tool]), true);
+  }
+  assert.equal(isToolRoot(["usage"]), false);
+  assert.equal(isToolRoot(["extensions", "ext-a"]), false);
+  assert.equal(isDetailRoute(["extensions", "ext-a"]), true);
+  assert.deepEqual(backTargetForTab("nodes"), ["expertise"]);
+  assert.equal(routeTransitionDirection(["git"], ["nodes"]), "tab");
+  assert.equal(routeTransitionDirection(["git"], ["usage"]), "tab");
+  assert.equal(routeTransitionDirection(["extensions"], ["extensions", "ext-a"]), "push");
 });
 
 test("routeTransitionDirection classifies push, pop, and tab changes accurately", () => {

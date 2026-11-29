@@ -5,13 +5,11 @@
 // look (sending, withdrawing, approving) are acted out; the rest answer 204.
 
 import { API_VERSION } from "../hub";
-import { usageSeriesMock } from "../views/Usage.mock";
 import { importCandidates } from "../views/AccountImport.mock";
 import type { Account } from "@bindings/Account";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { AgentRelations } from "../lib/relations";
-import type { AccountUsageResponse } from "@bindings/AccountUsageResponse";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import type { CommitGraph } from "@bindings/CommitGraph";
 import type { Agent } from "@bindings/Agent";
@@ -115,8 +113,6 @@ export type MockState = {
   /** Why revoking answers 403: a credential below admin (docs/API-AUTH.md §4), in access.rs's words. */
   revokeForbidden?: string;
   usage: Partial<Record<UsageGroup, UsageResponse>>;
-  usageSeriesVariant?: "normal" | "empty" | "issues" | "session";
-  accountUsage?: AccountUsageResponse;
   plugins: PluginInfo[];
   /** Connected or known remote execution nodes (`GET /v1/nodes`); absent: local machine only. */
   nodes?: RemoteNodeInfo[];
@@ -933,8 +929,23 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, { path, name, mime: "text/plain", kind: "text", size: 0, offset: 0, data: "", eof: true });
       }
       if (p === "/v1/search/sessions") {
+        // What a person typed and what agents said (text items), matched as plain words.
         const q = (url.searchParams.get("q") ?? "").trim();
-        return json(200, { query: q, hits: [] });
+        const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+        const archived = url.searchParams.get("archived") === "true";
+        const hits = [];
+        for (const a of s.agents) {
+          if (a.archived_at && !archived) continue;
+          for (const turn of s.transcripts.get(a.id)?.turns ?? []) {
+            const texts: [string, string][] = [["user", turn.input]];
+            for (const item of turn.items) if (item.type === "output") texts.push(["assistant", item.text]);
+            for (const [role, text] of texts) {
+              if (!terms.length || !terms.every((t) => text.toLowerCase().includes(t))) continue;
+              hits.push({ agent_id: a.id, agent_name: a.name, topic: a.topic, cwd: a.cwd, archived: !!a.archived_at, message_id: turn.message_id, role, snippet: text.replace(/\s+/g, " ").slice(0, 180), ts: turn.sent_at, seq: 0 });
+            }
+          }
+        }
+        return json(200, { query: q, hits: hits.slice(0, Number(url.searchParams.get("limit") ?? 20)) });
       }
       if (p === "/v1/council") {
         if ((method as string) === "POST") {
@@ -1063,7 +1074,6 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/devices") return json(200, { devices: s.devices ?? [] });
       if (p === "/v1/link") return json(200, this.linkStatus());
       if (p === "/v1/accounts/import") return json(200, { candidates: importCandidates() });
-      if (p === "/v1/usage/series") return json(200, usageSeriesMock(url.searchParams.get("range") ?? "7d", url.searchParams.get("group") ?? "total", url.searchParams.get("source") ?? "all", s.usageSeriesVariant ?? "normal"));
       if (p === "/v1/expertise" || p === "/v1/expertise/card" || p === "/v1/expertise/maintenance" || p === "/v1/expertise/export") {
         const x = s.expertise ?? { entries: [], candidates: [], usages: [] };
         const kind = url.searchParams.get("owner_kind") ?? "person";
@@ -1091,8 +1101,6 @@ export class MockBridge implements CrossAgentsBridge {
         const by = (url.searchParams.get("by") ?? "role") as UsageGroup;
         return json(200, s.usage[by] ?? { by, rows: [], total_cost_usd: 0 });
       }
-      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/usage$/)))
-        return json(200, s.accountUsage ?? { by: url.searchParams.get("by") ?? "day", rows: [], total: { sessions: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 }, total_cache_hit_rate: 0 });
       if (p === "/v1/egress/candidates")
         return json(200, {
           candidates: [

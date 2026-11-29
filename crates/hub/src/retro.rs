@@ -261,9 +261,11 @@ mod tests {
             issues: 0,
         };
         let path = write(dir.path(), run.id, &doc, false).unwrap();
+        // `write` resolves the checkout (macOS's temp dir is a link into /private).
         assert_eq!(
             path,
-            dir.path()
+            dunce::canonicalize(dir.path())
+                .unwrap()
                 .join("docs")
                 .join("tasks")
                 .join(file_name(run.id))
