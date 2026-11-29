@@ -471,7 +471,9 @@ async fn events_replay_history_then_follow_live() {
 
     let resp = t.get("/v1/events?since=0").send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let reader = tokio::spawn(read_events(resp, 3));
+    // Deleting stops the session first, which says what it now does with messages
+    // (docs/tasks/DELIVERY-AUDIT.md §8 P1-4), then removes it.
+    let reader = tokio::spawn(read_events(resp, 4));
 
     // Give the stream time to replay history before producing a live event.
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -479,7 +481,15 @@ async fn events_replay_history_then_follow_live() {
 
     let events = reader.await.unwrap();
     let types: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
-    assert_eq!(types, ["hub.started", "agent.created", "agent.removed"]);
+    assert_eq!(
+        types,
+        [
+            "hub.started",
+            "agent.created",
+            "agent.delivery_changed",
+            "agent.removed"
+        ]
+    );
     let seqs: Vec<_> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert!(seqs.windows(2).all(|w| w[0] < w[1]));
 
@@ -686,7 +696,8 @@ async fn drivers_say_which_files_they_take() {
     assert_eq!(codex["driver"], "codex-native");
     assert_eq!(
         codex["capabilities"]["attachments"],
-        json!({ "image": true, "pdf": false, "text": true })
+        // A PDF goes to Codex as a path its tools open (codex_native's capabilities).
+        json!({ "image": true, "pdf": true, "text": true })
     );
     let claude: Value = t
         .get("/v1/agents/clauder/transcript")
@@ -726,9 +737,19 @@ async fn drivers_say_which_files_they_take() {
         json!({ "image": true, "pdf": true, "text": true })
     );
 
-    // No `codex` process is needed: the driver's answer is known without one.
+    // A kind the driver does not take is refused, not dropped. Codex now takes PDFs as
+    // paths (above); Antigravity's CLI still does not. No `agy` process is needed: the
+    // driver's answer is known without one.
+    assert_eq!(
+        create("agy", "antigravity", "antigravity-native")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
     let resp = t
-        .post("/v1/agents/codexer/messages")
+        .post("/v1/agents/agy/messages")
         .json(&json!({
             "text": "read this",
             "attachments": [{ "name": "spec.pdf", "mime": "application/pdf", "data": "JVBERg==" }],
@@ -740,7 +761,7 @@ async fn drivers_say_which_files_they_take() {
     let offered = resp.text().await.unwrap();
     assert!(offered.contains("spec.pdf"), "{offered}");
     assert!(offered.contains("PDFs"), "{offered}");
-    assert!(offered.contains("codex-native"), "{offered}");
+    assert!(offered.contains("antigravity-native"), "{offered}");
     assert!(offered.contains("images, text"), "{offered}");
 }
 
@@ -1482,13 +1503,28 @@ async fn model_visibility_changes_are_persisted_and_announced_to_other_pickers()
 #[tokio::test]
 async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
     // A description whose install command only waits: nothing is installed, and the state
-    // can be read while it runs. `ping` and `sleep` are there wherever the tests run.
+    // can be read while it runs. It waits until the test lets it go (with a cap so it can
+    // never hang): a fixed `sleep 2` ended before the second request on a loaded machine,
+    // which then got 202 instead of the 409 this checks.
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
     let slow: Vec<String> = if cfg!(windows) {
-        ["cmd", "/c", "ping", "-n", "3", "127.0.0.1"]
-            .map(str::to_owned)
-            .to_vec()
+        vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            format!(
+                "$i=0; while (!(Test-Path -LiteralPath '{}') -and $i -lt 600) {{ Start-Sleep -Milliseconds 100; $i++ }}",
+                release.display()
+            ),
+        ]
     } else {
-        ["sleep", "2"].map(str::to_owned).to_vec()
+        vec![
+            "sh".into(),
+            "-c".into(),
+            "i=0; while [ ! -e \"$0\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done".into(),
+            release.display().to_string(),
+        ]
     };
     let t = TestHub::start_with(|config| {
         config.plugins.insert(
@@ -1525,6 +1561,7 @@ async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
     assert_eq!(again.status(), StatusCode::CONFLICT);
 
     // When it ends the field is empty again: nothing is running any more.
+    std::fs::write(&release, b"").unwrap();
     for _ in 0..100 {
         if installing(&t).await.is_none() {
             break;

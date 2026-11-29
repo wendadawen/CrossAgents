@@ -212,11 +212,16 @@ fn printed(program: &str, text: &str) -> Option<String> {
 /// Whether `path` leads into Windows' App Execution Aliases (`…\Microsoft\WindowsApps`),
 /// where every name is a stub for an app the Store would install.
 fn store_alias(path: &Path) -> bool {
-    let Some(dir) = path.parent() else {
+    // Either separator, whatever the host: `Path::parent` splits on `\\` only on Windows,
+    // and a Windows path is still judged the same when read elsewhere (a remote node).
+    let path = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let Some((dir, _)) = path.rsplit_once('/') else {
         return false;
     };
-    let dir = dir.to_string_lossy().to_ascii_lowercase();
-    dir.ends_with("microsoft\\windowsapps") || dir.ends_with("microsoft/windowsapps")
+    dir.ends_with("microsoft/windowsapps")
 }
 
 #[cfg(test)]

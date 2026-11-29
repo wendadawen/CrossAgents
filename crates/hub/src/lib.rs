@@ -61,10 +61,12 @@ pub mod webrtc;
 
 use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use crossagents_core::{EventBus, EventKind, EventSink, Store};
 use crossagents_orchestrator::{GitWorkspaces, Orchestrator, OrchestratorConfig, ShellVerifier};
@@ -130,7 +132,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     std::fs::create_dir_all(&paths.home)
         .with_context(|| format!("cannot create {}", paths.home.display()))?;
 
-    let lock = acquire_lock(&paths)?;
+    let lock = acquire_lock_waiting(&paths).await?;
     // `cargo` in a run worktree is this executable (docs/tasks/LOCKS.md §4.6). Failing to
     // place the shims is not fatal: the worktrees then run the real programs directly, which
     // is what happened before them.
@@ -604,6 +606,44 @@ pub async fn run(config: HubConfig, stop: impl Future<Output = ()>) -> Result<()
     hub.wait().await
 }
 
+/// How long a lock that is held is tried again before another hub is said to run.
+const LOCK_GRACE: Duration = Duration::from_secs(3);
+
+/// [`acquire_lock`], tried again for [`LOCK_GRACE`] while it is held. A hub that just
+/// stopped can leave its lock held for a moment: a process forked while it ran (to start an
+/// agent, git, a check) shares the locked file until it execs, and a hub started right after
+/// (a restart, an update) would otherwise take that for another hub.
+async fn acquire_lock_waiting(paths: &Paths) -> Result<File> {
+    let deadline = tokio::time::Instant::now() + LOCK_GRACE;
+    loop {
+        match acquire_lock(paths) {
+            Err(err)
+                if err.downcast_ref::<LockHeld>().is_some()
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// `hub.lock` is held by another process.
+#[derive(Debug)]
+struct LockHeld(PathBuf);
+
+impl std::fmt::Display for LockHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a hub is already running for {} (hub.lock is held)",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for LockHeld {}
+
 fn acquire_lock(paths: &Paths) -> Result<File> {
     let file = File::options()
         .create(true)
@@ -613,10 +653,7 @@ fn acquire_lock(paths: &Paths) -> Result<File> {
         .context("cannot open hub.lock")?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => bail!(
-            "a hub is already running for {} (hub.lock is held)",
-            paths.home.display()
-        ),
+        Err(TryLockError::WouldBlock) => Err(LockHeld(paths.home.clone()).into()),
         Err(TryLockError::Error(e)) => Err(e).context("cannot lock hub.lock"),
     }
 }

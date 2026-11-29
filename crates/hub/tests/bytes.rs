@@ -112,7 +112,24 @@ async fn assets_and_raw_files() {
     std::fs::write(outside.path().join("secret.js"), "secret").unwrap();
     let snapshot = home.path().join("extension-versions/demo").join(&second);
     let link = snapshot.join("escape");
+    // A snapshot is sealed read-only once enabled; open it just long enough to plant what
+    // a tampering process would (a link out, an oversized file), then seal it again as the
+    // hub left it.
+    #[cfg(unix)]
+    let sealed = {
+        use std::os::unix::fs::PermissionsExt;
+        let sealed = std::fs::metadata(&snapshot).unwrap().permissions();
+        std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(0o700)).unwrap();
+        sealed
+    };
     link_dir(outside.path(), &link);
+    let large_asset = std::fs::File::create(snapshot.join("large.bin")).unwrap();
+    large_asset
+        .set_len(crossagents_hub::extensions::snapshot::MAX_BYTES + 1)
+        .unwrap();
+    drop(large_asset);
+    #[cfg(unix)]
+    std::fs::set_permissions(&snapshot, sealed).unwrap();
     assert_eq!(
         get(format!(
             "/v1/extensions/demo/assets/{second}/escape/secret.js"
@@ -123,10 +140,6 @@ async fn assets_and_raw_files() {
         .status(),
         StatusCode::NOT_FOUND
     );
-    let large_asset = std::fs::File::create(snapshot.join("large.bin")).unwrap();
-    large_asset
-        .set_len(crossagents_hub::extensions::snapshot::MAX_BYTES + 1)
-        .unwrap();
     assert_eq!(
         get(format!("/v1/extensions/demo/assets/{second}/large.bin"))
             .send()

@@ -148,7 +148,9 @@ fn with_project_env(
     };
     let account_sets_proxy = account.iter().any(|(n, _)| is_proxy_override(n));
     for (name, value) in project {
-        if same(&name, EGRESS_ENV) {
+        // In any case on every platform: a child on Windows reads it case-insensitively, and
+        // a differently cased name must not slip past the hub's own value anywhere.
+        if name.eq_ignore_ascii_case(EGRESS_ENV) {
             tracing::warn!(%name, "the hub sets it; the project's value is not used");
         } else if is_proxy_override(&name) && account_sets_proxy {
             tracing::warn!(%name, "the account/hub sets proxy; the project's value is not used");

@@ -3049,6 +3049,10 @@ async fn update_run_policy(
         ));
     }
     let id = resolve_run(&state, &key).await?;
+    // Under the run's lock, as the continuation clock reads and writes the same record: a
+    // pass that read the run before this write wrote its copy back after it, and the person's
+    // change (a new cap, the stuck report) was silently gone.
+    let guard = state.orchestrator.lock_run(id).await;
     let mut run = state.store().get_run(id).await?;
     if let Some(plan_approval) = req.plan_approval {
         // As approving a plan settles it (the GUI's plan card did the same): a run that starts
@@ -3128,6 +3132,7 @@ async fn update_run_policy(
     {
         tracing::error!(%error, run = %id, "cannot publish a policy change");
     }
+    drop(guard);
     run_detail(&state, id).await
 }
 

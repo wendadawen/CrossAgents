@@ -90,22 +90,49 @@ pub trait SystemHostObserver: Send + Sync {
     fn exited(&self, id: &str, code: Option<i32>);
 }
 
-static SYSTEM_HOST_OBSERVER: std::sync::Mutex<Option<Arc<dyn SystemHostObserver>>> =
-    std::sync::Mutex::new(None);
+/// The observers of the hubs in this process, oldest first. A process normally runs one hub;
+/// tests run several at once, and a launch cannot tell which of them it is for.
+static SYSTEM_HOST_OBSERVERS: std::sync::Mutex<Vec<std::sync::Weak<dyn SystemHostObserver>>> =
+    std::sync::Mutex::new(Vec::new());
 
-/// Registers the observer notified whenever a direct/ConPTY driver CLI starts or exits.
-pub fn set_system_host_observer(observer: Arc<dyn SystemHostObserver>) {
-    *SYSTEM_HOST_OBSERVER
+fn live_observers() -> Vec<Arc<dyn SystemHostObserver>> {
+    let mut observers = SYSTEM_HOST_OBSERVERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(observer);
+        .unwrap_or_else(|e| e.into_inner());
+    observers.retain(|o| o.strong_count() > 0);
+    observers
+        .iter()
+        .filter_map(std::sync::Weak::upgrade)
+        .collect()
+}
+
+/// Registers the observer notified whenever a direct/ConPTY driver CLI starts or exits: the
+/// newest one still registered is told. It is held weakly, and leaves with
+/// [`remove_system_host_observer`] or when dropped.
+pub fn set_system_host_observer(observer: Arc<dyn SystemHostObserver>) {
+    SYSTEM_HOST_OBSERVERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(Arc::downgrade(&observer));
+}
+
+/// Takes `observer` (by address) off the list: its hub is stopping.
+pub fn remove_system_host_observer(observer: *const ()) {
+    SYSTEM_HOST_OBSERVERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|o| o.strong_count() > 0 && o.as_ptr().cast::<()>() != observer);
+}
+
+/// Whether `observer` (by address) is the only hub observing launches in this process, so
+/// every CLI it was told about is its own hub's.
+pub fn sole_system_host_observer(observer: *const ()) -> bool {
+    let live = live_observers();
+    live.len() == 1 && Arc::as_ptr(&live[0]).cast::<()>() == observer
 }
 
 fn notify_system_host(spec: &LaunchSpec, launched: &Launched) {
-    let observer = SYSTEM_HOST_OBSERVER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let Some(observer) = observer else {
+    let Some(observer) = live_observers().pop() else {
         return;
     };
     let id = format!("sys-{}", uuid::Uuid::now_v7().simple());
