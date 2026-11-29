@@ -117,8 +117,10 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 /// temp directory: the canonical path, so `..` and symlinks are resolved before the prefix
 /// is judged. A relative path is taken from `root` first, then from the temp directory.
 pub fn locate(root: &Path, input: &str) -> Result<PathBuf, FileError> {
-    let temp = std::env::temp_dir();
-    match crate::paths::confine_any(&[root, &temp], input) {
+    let temps = crate::paths::temp_roots();
+    let mut roots: Vec<&Path> = vec![root];
+    roots.extend(temps.iter().map(PathBuf::as_path));
+    match crate::paths::confine_any(&roots, input) {
         Ok(found) => Ok(found.abs),
         Err(FileError::Outside(what)) => Err(FileError::Outside(format!(
             "{what} (an image must be in the agent's working directory or the system temp directory)"
@@ -232,5 +234,30 @@ mod tests {
         let found = locate(&root, &in_temp.display().to_string()).unwrap();
         assert_eq!(found, dunce::canonicalize(&in_temp).unwrap());
         std::fs::remove_file(&in_temp).ok();
+    }
+
+    /// On unix agents leave screenshots in `/tmp` (really `/private/tmp` on macOS), which is
+    /// not `temp_dir()` there: an image under it is found, and nothing else outside is.
+    #[cfg(unix)]
+    #[test]
+    fn an_image_under_tmp_is_found_and_outside_paths_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        let name = format!("crossagents-image-tmp-test-{}.png", std::process::id());
+        let in_tmp = std::path::Path::new("/tmp").join(&name);
+        std::fs::write(&in_tmp, b"x").unwrap();
+        let expected = dunce::canonicalize(&in_tmp).unwrap();
+        let found = locate(&root, &in_tmp.display().to_string());
+        let relative = locate(&root, &format!("/tmp/{name}"));
+        std::fs::remove_file(&in_tmp).ok();
+        assert_eq!(found.unwrap(), expected);
+        assert_eq!(relative.unwrap(), expected);
+
+        // Outside the working directory and every temp root: refused.
+        for input in ["/etc/hosts", "/tmp/../etc/hosts"] {
+            let err = locate(&root, input).unwrap_err();
+            assert!(matches!(err, FileError::Outside(_)), "{input}: {err}");
+        }
     }
 }
