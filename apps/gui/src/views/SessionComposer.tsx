@@ -16,8 +16,7 @@ import { supportNote } from "../lib/attachments";
 import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
 import { queueSourceLabel } from "../lib/queueSource";
-import { inQueue, waitingNotice } from "../lib/conversation";
-import { NoticeStrip } from "./NoticeStrip";
+import { inQueue } from "../lib/conversation";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
 import { useIsTouch } from "../lib/useInputMode";
@@ -42,15 +41,9 @@ const QUEUE_OPEN = "crossagents.queueOpen";
  * as they are; the hub owns when they go out.
  */
 export function QueuePanel({ agent, agents, queued: waiting, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
-  // System notices never wait in 排队: they have their own line, gone once delivered.
-  const notices = waiting.filter(waitingNotice);
+  // System notices never wait in 排队 and are not shown at all.
   const queued = waiting.filter(inQueue);
-  return (
-    <>
-      <NoticeStrip waiting={notices} />
-      <Queue agent={agent} agents={agents} queued={queued} delivery={delivery} compact={compact} />
-    </>
-  );
+  return <Queue agent={agent} agents={agents} queued={queued} delivery={delivery} compact={compact} />;
 }
 
 function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact: boolean }) {

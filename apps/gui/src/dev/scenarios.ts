@@ -421,7 +421,7 @@ export const SCENARIOS: Scenario[] = [
       { at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "CodeBuddy")?.click() },
     ] };
   } },
-  { key: "notices-phone", label: "系统通知：输入框上方一行 + 对话里的卡片", hint: "Nova 的对话：已读的通知折成一行卡片，还没送达的通知在输入框上方一行；手机宽度下都不换行", build: () => {
+  { key: "notices-hidden", label: "系统通知不显示", hint: "Nova 的对话里有已读和未送达的系统通知：输入框上方没有提示行，对话里没有通知卡片", build: () => {
     const scene = soloSession();
     const nova = scene.state.agents[0];
     const t = scene.state.transcripts.get(nova.id)!;
@@ -1350,6 +1350,40 @@ SCENARIOS.push(
     label: "v5 对话列表",
     hint: "顶部三张「等你」卡片（问题、确认、合并）；置顶、两个项目、不在项目里、折叠的已归档；在做、等你、失败、空闲各一行，还有一个很长的标题",
     build: listScene,
+  },
+  {
+    key: "v5-list-long-branch",
+    label: "v5 对话列表：合并到很长的分支名",
+    hint: "「等你」里 Mira 那张合并卡的按钮写「合并到 feature/dev-v0.31.0-hy-decision」：按钮不超出卡片，过长时省略号截断",
+    build: () => {
+      const scene = listScene();
+      for (const d of scene.state.runs) if (d.run.status === "completed") d.run.base_branch = "feature/dev-v0.31.0-hy-decision";
+      return scene;
+    },
+  },
+  {
+    key: "work-open-notice",
+    label: "团队对话：有未处理的通知",
+    hint: "最后一轮有一条没处理的「告诉你」（run_finish 的总结）：顶栏和进度条不写「等你」",
+    build: () => {
+      const scene = workRounds();
+      const d = scene.state.runs.find((x) => x.run.status === "running")!;
+      scene.state.questions.push({
+        id: uid(), kind: "notice", from: d.run.planner, run_id: d.run.id, task_id: null, text: "第 3 轮做完了：深色模式的按钮对比度调好了，OAuth 按钮间距也收紧了。", detail: null, options: [], default: null,
+        timeout_at: null, status: "open", answer: null, answered_at: null, action: null, created_at: ago(2),
+      });
+      return scene;
+    },
+  },
+  {
+    key: "work-round-ended",
+    label: "团队对话：结束了的一轮",
+    hint: "第 1 轮（已落地）：对话末尾没有「第 1 轮做完了」那一行",
+    build: () => {
+      const scene = workRounds();
+      const first = scene.state.runs.find((x) => x.run.landed)!;
+      return { ...scene, route: `#/work/${first.run.work_id}/${first.run.id}` };
+    },
   },
   {
     key: "v5-list-calm",

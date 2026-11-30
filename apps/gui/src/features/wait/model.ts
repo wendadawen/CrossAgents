@@ -148,6 +148,9 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
     });
   }
 
+  /** 「看看」去的地方：团队对话里带上轮的 id，已在该工作组页时也真的切到那一轮，而不是地址没变、停在最新一轮。 */
+  const roundRoute = (run: Run, conversation: { route: string }) => (run.work_id && workById.has(run.work_id) ? `${conversation.route}/${encodeURIComponent(run.id)}` : conversation.route);
+
   for (const { run } of runs) {
     const round = roundNumber(run, runs);
     // 真有一个待处理的 approval 条目时，计划卡不再重复（和旧待办页一致）。
@@ -161,7 +164,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
         kind: "plan",
         text: `第 ${round} 轮的计划，等你批准`,
         conversation,
-        route: conversation.route,
+        route: roundRoute(run, conversation),
         who,
         options: [],
         defaultOption: null,
@@ -178,7 +181,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
         kind: "merge",
         text: `第 ${round} 轮做完了，等你合并`,
         conversation,
-        route: conversation.route,
+        route: roundRoute(run, conversation),
         who,
         options: [],
         defaultOption: null,

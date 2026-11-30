@@ -19,7 +19,6 @@ import { navigate } from "../App";
 import { NarrowBackButton } from "../shell/BackButton";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { WORK_RENAMED_TOAST } from "../lib/workTitle";
-import { roundEndTitle } from "../lib/endingBanner";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
 import { ProgressStrip, RunNeeds, RunSide, headWord, runWord, stClass } from "./RunSide";
@@ -141,7 +140,8 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
     .sort((a, b) => b.at.localeCompare(a.at));
   const currentRun = runDetail.data?.run ?? selected;
   const tasks = runDetail.data?.tasks ?? [];
-  const asks = currentRun ? openInRun(questions.data?.items ?? [], currentRun) : [];
+  // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
+  const asks = currentRun ? openInRun(questions.data?.items ?? [], currentRun).filter((item) => item.kind !== "notice") : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
   const reloadAll = () => {
     detail.reload();
@@ -196,9 +196,11 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
 
   // The round's number is its place in the group (marksOf): the line names it.
   const roundNo = currentRun ? rounds.findIndex((r) => r.id === currentRun.id) + 1 : 0;
+  // Only the closing line (the Leader wrapping up) stands under the conversation; a finished round
+  // shows nothing there (one that awaits a merge is in 「等你」 on the list).
   const bottom =
-    currentRun && (currentRun.status === "completed" || (currentRun.status === "running" && allEnded)) ? (
-      <Ending key={currentRun.id} run={currentRun} closing={currentRun.status === "running"} onDone={reloadAll} title={roundEndTitle(roundNo, currentRun.status === "running")} foldable />
+    currentRun && currentRun.status === "running" && allEnded ? (
+      <Ending key={currentRun.id} run={currentRun} closing onDone={reloadAll} title={`第 ${roundNo} 轮在收尾`} />
     ) : undefined;
 
   const picker = <RoundPicker workId={workId} rounds={rounds} selected={selected} deleted={deleted} />;

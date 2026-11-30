@@ -18,6 +18,10 @@ button.from:hover { color: var(--color-text); }
   padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--color-sunken);
 }
 .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* A long branch name must not push the button out of the card: the label truncates, the row wraps. */
+.shrink { display: flex; min-width: 0; max-width: 100%; }
+.shrink > button { min-width: 0; max-width: 100%; }
+.label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply { display: flex; gap: var(--space-2); }
 .input {
   flex: 1; min-width: 0; min-height: var(--hit); padding: 0 var(--space-2);

@@ -1,17 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { lastPersonSentAt, readFolded, roundEndTitle, shouldFold, writeFolded, type FoldStore } from "./endingBanner.ts";
+import { lastPersonSentAt, readFolded, shouldFold, writeFolded, type FoldStore } from "./endingBanner.ts";
 
 const idle = { working: false };
 const at = (iso: string) => ({ working: false, personSentAt: iso });
-
-test("the round's title says which round and whether it is still closing", () => {
-  assert.equal(roundEndTitle(3, false), "第 3 轮做完了");
-  assert.equal(roundEndTitle(3, true), "第 3 轮在收尾");
-  assert.equal(roundEndTitle(0, false), "做完了");
-  assert.equal(roundEndTitle(0, true), "在收尾");
-});
 
 test("a completed round folds once the person has written after it last changed", () => {
   const updatedAt = "2026-11-29T10:00:00Z";
