@@ -393,6 +393,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         tracing::warn!(error = %err, "cannot drop stale claims");
     }
     orchestrator.resume().await?;
+    let marked = orchestrator.mark_nothing_to_land().await;
+    if marked > 0 {
+        tracing::info!(marked, "marked finished rounds with nothing to merge");
+    }
 
     let started_at = Utc::now();
     let hub_file = HubFile {
@@ -479,7 +483,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         cli_runs,
         self_check: Arc::new(self_check::SelfCheck::new()),
         terminals: terminals.clone(),
-        link: Arc::new(link::LinkService::with_network(&paths.home, network.clone())),
+        link: Arc::new(link::LinkService::with_network(
+            &paths.home,
+            network.clone(),
+        )),
         network,
         remote_nodes,
         web_push,

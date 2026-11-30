@@ -29,13 +29,14 @@ pub enum AttachmentKind {
 impl AttachmentKind {
     /// The kind of an allowed `mime` (`api_types::attachment_mime_ok`); `None` for others.
     pub fn of_mime(mime: &str) -> Option<Self> {
-        let bare = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+        let bare = mime
+            .split(';')
+            .next()
+            .unwrap_or(mime)
+            .trim()
+            .to_ascii_lowercase();
         match bare.as_str() {
-            "image/png"
-            | "image/jpeg"
-            | "image/gif"
-            | "image/webp"
-            | "image/bmp"
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp"
             | "image/svg+xml" => Some(Self::Image),
             "application/pdf" => Some(Self::Pdf),
             "application/json"
@@ -50,25 +51,10 @@ impl AttachmentKind {
             | "application/sql"
             | "application/x-sh"
             | "application/rtf" => Some(Self::Text),
-            "audio/mpeg"
-            | "audio/mp3"
-            | "audio/wav"
-            | "audio/x-wav"
-            | "audio/wave"
-            | "audio/mp4"
-            | "audio/x-m4a"
-            | "audio/m4a"
-            | "audio/ogg"
-            | "audio/opus"
-            | "audio/webm"
-            | "audio/flac"
-            | "audio/x-flac"
-            | "audio/aac" => Some(Self::Audio),
-            "video/mp4"
-            | "video/webm"
-            | "video/quicktime"
-            | "video/x-m4v"
-            | "video/ogg"
+            "audio/mpeg" | "audio/mp3" | "audio/wav" | "audio/x-wav" | "audio/wave"
+            | "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/ogg" | "audio/opus"
+            | "audio/webm" | "audio/flac" | "audio/x-flac" | "audio/aac" => Some(Self::Audio),
+            "video/mp4" | "video/webm" | "video/quicktime" | "video/x-m4v" | "video/ogg"
             | "video/x-matroska" => Some(Self::Video),
             "application/zip"
             | "application/x-zip-compressed"
@@ -109,11 +95,9 @@ impl AttachmentKind {
 /// extension and drop one that has none: `unsupported image format: , only PNG/JPG/...`.
 pub fn ext_for<'a>(mime: &str, name: &'a str) -> &'a str {
     let safe_name_ext = || {
-        name.rsplit_once('.')
-            .map(|(_, ext)| ext)
-            .filter(|ext| {
-                !ext.is_empty() && ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-            })
+        name.rsplit_once('.').map(|(_, ext)| ext).filter(|ext| {
+            !ext.is_empty() && ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
     };
     let bare = mime.split(';').next().unwrap_or(mime).trim();
     match bare {

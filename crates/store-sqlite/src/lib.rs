@@ -2365,7 +2365,11 @@ impl Store for SqliteStore {
     }
 
     async fn rename_account(&self, old_id: &str, account: &Account) -> Result<(), CoreError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let result = sqlx::query("UPDATE accounts SET id = ?, data = ? WHERE id = ?")
             .bind(account.id.clone())
             .bind(serde_json::to_string(account).map_err(storage)?)
@@ -2757,7 +2761,9 @@ impl SqliteStore {
                 let raw: String = row.try_get("data").map_err(storage)?;
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
                     && let (Some(aid), Some(mid)) = (
-                        v.get("id").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
+                        v.get("id")
+                            .and_then(|x| x.as_str())
+                            .and_then(|s| s.parse().ok()),
                         v.get("message_id")
                             .and_then(|x| x.as_str())
                             .and_then(|s| s.parse().ok()),
@@ -3007,7 +3013,10 @@ fn extract_snippet(text: &str, terms: &[&str], max_chars: usize) -> String {
         if needle.is_empty() || needle.len() > lower_chars.len() {
             continue;
         }
-        if let Some(pos) = lower_chars.windows(needle.len()).position(|w| w == needle.as_slice()) {
+        if let Some(pos) = lower_chars
+            .windows(needle.len())
+            .position(|w| w == needle.as_slice())
+        {
             hit_pos = Some(match hit_pos {
                 Some(prev) => prev.min(pos),
                 None => pos,
@@ -3237,7 +3246,13 @@ mod tests {
         assert!(store.get_account("old-id").await.is_err());
         assert_eq!(store.get_account("new-id").await.unwrap().label, "New");
         assert_eq!(store.list_egress_records("new-id").await.unwrap().len(), 1);
-        assert!(store.list_egress_records("old-id").await.unwrap().is_empty());
+        assert!(
+            store
+                .list_egress_records("old-id")
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             store
                 .unavailable_model("claude", "new-id", "claude-3-5")
@@ -3370,6 +3385,7 @@ mod tests {
             plan: vec![],
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };
@@ -3503,6 +3519,7 @@ mod tests {
             plan: vec![],
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };
@@ -4018,6 +4035,7 @@ mod tests {
             plan: vec![],
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         }
@@ -4513,6 +4531,7 @@ mod tests {
             plan: vec![],
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         }

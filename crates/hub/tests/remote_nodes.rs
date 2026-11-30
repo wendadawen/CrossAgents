@@ -20,8 +20,8 @@ use crossagents_api_types::{
     SendMessageRequest, Transcript,
 };
 use crossagents_core::{
-    Capabilities, CoreError, Driver, DriverKind, DriverSession, OutputStream, Prompt,
-    SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
+    Capabilities, CoreError, Driver, DriverKind, DriverSession, OutputStream, Prompt, SessionEvent,
+    SessionEventKind, SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_hub::{HubConfig, Paths};
 use crossagents_node::{
@@ -391,8 +391,7 @@ fn handle_mock_node_op(root: &std::path::Path, op: NodeRpcOp) -> NodeRpcReply {
             match crossagents_hub::media::locate(std::path::Path::new(&req.cwd), None, &req.path)
                 .and_then(|abs| {
                     crossagents_hub::media::load_chunk(&abs, &req.path, req.offset, req.limit)
-                })
-            {
+                }) {
                 Ok(media) => NodeRpcReply {
                     ok: true,
                     payload: serde_json::to_value(media).ok(),
@@ -434,9 +433,11 @@ impl Driver for EchoDriver {
         vec!["gpt-5.3-codex".into()]
     }
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn DriverSession>, CoreError> {
-        let _ = spec.events.send(SessionEvent::from(SessionEventKind::Started {
-            session_id: "remote-sess-1".into(),
-        }));
+        let _ = spec
+            .events
+            .send(SessionEvent::from(SessionEventKind::Started {
+                session_id: "remote-sess-1".into(),
+            }));
         Ok(Box::new(EchoSession {
             events: spec.events,
             cwd: spec.agent.cwd.to_string_lossy().into_owned(),
@@ -460,10 +461,12 @@ impl DriverSession for EchoSession {
         self.prompt_with(&Prompt::text(text)).await
     }
     async fn prompt_with(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
-        let _ = self.events.send(SessionEvent::from(SessionEventKind::Output {
-            stream: OutputStream::Text,
-            text: format!("mac-echo[{}]: {}", self.cwd, prompt.text),
-        }));
+        let _ = self
+            .events
+            .send(SessionEvent::from(SessionEventKind::Output {
+                stream: OutputStream::Text,
+                text: format!("mac-echo[{}]: {}", self.cwd, prompt.text),
+            }));
         Ok(TurnOutcome {
             stop_reason: StopReason::EndTurn,
             turn_id: Some("t1".into()),
@@ -565,7 +568,8 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
 
     let (accept_tx, accept_rx) = mpsc::unbounded_channel();
     let service = NodeService::new(Arc::new(TestDriverSource)).with_register(reg);
-    let service_task = tokio::spawn(service.run(Arc::new(TestTransportServer(Mutex::new(accept_rx)))));
+    let service_task =
+        tokio::spawn(service.run(Arc::new(TestTransportServer(Mutex::new(accept_rx)))));
 
     let resp = http
         .get(format!(
@@ -716,7 +720,10 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(replied, "remote node reply never appeared in hub transcript");
+    assert!(
+        replied,
+        "remote node reply never appeared in hub transcript"
+    );
 
     // 6. Disconnect the node and confirm it still shows in GET /v1/nodes as offline (`online: false`).
     let _ = close_tx.send(true);
@@ -745,7 +752,10 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(offline_seen, "disconnected node should still be listed as offline");
+    assert!(
+        offline_seen,
+        "disconnected node should still be listed as offline"
+    );
 
     hub.shutdown();
     let _ = hub.wait().await;
@@ -837,7 +847,10 @@ async fn write_client_device_can_connect_as_node_and_read_client_is_forbidden() 
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(seen_online, "write client device should appear online in GET /v1/nodes");
+    assert!(
+        seen_online,
+        "write client device should appear online in GET /v1/nodes"
+    );
 
     // Dropping the stream marks the client node offline while keeping it listed.
     drop(resp);
@@ -862,7 +875,10 @@ async fn write_client_device_can_connect_as_node_and_read_client_is_forbidden() 
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(seen_offline, "disconnected client node should remain listed as offline");
+    assert!(
+        seen_offline,
+        "disconnected client node should remain listed as offline"
+    );
 
     hub.shutdown();
     let _ = hub.wait().await;
@@ -879,8 +895,7 @@ async fn user_profile_accepts_raw_base64_and_data_url_avatars() {
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
 
     // Minimal valid 1x1 PNG header + bytes.
-    const PNG_B64: &str =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
     // Legacy GUI clients send raw base64 without the `data:image/...;base64,` prefix.
     let saved: UserProfile = http
@@ -1115,8 +1130,16 @@ async fn remote_agent_files_and_node_dirs_end_to_end() {
         .json()
         .await
         .unwrap();
-    assert!(tree.entries.iter().any(|e| e.path == "src" && e.kind == FileKind::Dir));
-    assert!(tree.entries.iter().any(|e| e.path == "README.md" && e.kind == FileKind::File));
+    assert!(
+        tree.entries
+            .iter()
+            .any(|e| e.path == "src" && e.kind == FileKind::Dir)
+    );
+    assert!(
+        tree.entries
+            .iter()
+            .any(|e| e.path == "README.md" && e.kind == FileKind::File)
+    );
 
     let content: FileContentResponse = http
         .get(format!(
@@ -1168,7 +1191,10 @@ async fn remote_agent_files_and_node_dirs_end_to_end() {
 
     // Path traversal must be refused.
     let bad_tree = http
-        .get(format!("{base}/v1/agents/{}/files/tree?path=../escape", agent.id))
+        .get(format!(
+            "{base}/v1/agents/{}/files/tree?path=../escape",
+            agent.id
+        ))
         .bearer_auth(&hub.token)
         .send()
         .await
@@ -1287,8 +1313,8 @@ async fn device_level_promotion_takes_effect_immediately_without_reconnect() {
 #[tokio::test]
 async fn hub_and_device_names_can_be_renamed_and_persist() {
     use crossagents_api_types::{
-        Device, DeviceLevel, HubInfo, ListDevicesResponse, ListNodesResponse,
-        RenameDeviceRequest, SetHubNameRequest,
+        Device, DeviceLevel, HubInfo, ListDevicesResponse, ListNodesResponse, RenameDeviceRequest,
+        SetHubNameRequest,
     };
 
     let home = tempfile::tempdir().unwrap();
@@ -1417,9 +1443,7 @@ async fn hub_and_device_names_can_be_renamed_and_persist() {
     let reset: HubInfo = http
         .post(format!("{base}/v1/hub/name"))
         .bearer_auth(&hub.token)
-        .json(&SetHubNameRequest {
-            name: "   ".into(),
-        })
+        .json(&SetHubNameRequest { name: "   ".into() })
         .send()
         .await
         .unwrap()

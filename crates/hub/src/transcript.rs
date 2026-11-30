@@ -934,10 +934,7 @@ mod tests {
                     },
                 ));
                 seq += 1;
-                fold.push(&ev(
-                    seq,
-                    EventKind::AgentTurnStarted { id, message_id: m },
-                ));
+                fold.push(&ev(seq, EventKind::AgentTurnStarted { id, message_id: m }));
                 seq += 1;
                 fold.push(&ev(
                     seq,

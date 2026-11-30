@@ -214,7 +214,10 @@ impl Orchestrator {
         if !ws.uncommitted(dir).await.ok()?.is_empty() {
             return None;
         }
-        ws.head(dir).await.ok().filter(|head| !head.trim().is_empty())
+        ws.head(dir)
+            .await
+            .ok()
+            .filter(|head| !head.trim().is_empty())
     }
 
     /// Keeps on the run how its checks went, and what content they were about (`snapshot`,
@@ -873,6 +876,60 @@ impl Orchestrator {
         Ok(run)
     }
 
+    /// Marks the finished runs that were recorded before `nothing_to_land` existed: completed,
+    /// not landed, with nothing their branch brings into its base. A run whose branch cannot
+    /// be compared (gone, git error) is left as it is. Returns how many it marked.
+    pub async fn mark_nothing_to_land(&self) -> usize {
+        let runs = match self.store.list_runs().await {
+            Ok(runs) => runs,
+            Err(err) => {
+                tracing::warn!(error = %err, "cannot list runs to mark empty rounds");
+                return 0;
+            }
+        };
+        let mut marked = 0;
+        for run in runs {
+            if run.status != RunStatus::Completed
+                || run.landed.is_some()
+                || run.in_place
+                || run.nothing_to_land
+            {
+                continue;
+            }
+            let tasks = match self.store.list_tasks(run.id).await {
+                Ok(tasks) => tasks,
+                Err(err) => {
+                    tracing::warn!(run = %run.id, error = %err, "cannot read tasks; round not marked");
+                    continue;
+                }
+            };
+            match self.has_changes(&run, &tasks).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(err) => {
+                    tracing::warn!(run = %run.id, error = %err, "cannot compare branch; round not marked");
+                    continue;
+                }
+            }
+            let _guard = self.lock(run.id).await;
+            let Ok(mut fresh) = self.store.get_run(run.id).await else {
+                continue;
+            };
+            if fresh.status != RunStatus::Completed
+                || fresh.landed.is_some()
+                || fresh.nothing_to_land
+            {
+                continue;
+            }
+            fresh.nothing_to_land = true;
+            match self.store.update_run(&fresh).await {
+                Ok(()) => marked += 1,
+                Err(err) => tracing::warn!(run = %run.id, error = %err, "cannot mark empty round"),
+            }
+        }
+        marked
+    }
+
     async fn finish_locked(
         &self,
         id: RunId,
@@ -921,6 +978,9 @@ impl Orchestrator {
             .await?;
         let tasks = self.store.list_tasks(id).await?;
         let changed = self.has_changes(&run, &tasks).await?;
+        if !changed && !run.in_place {
+            run.nothing_to_land = true;
+        }
         // Closing is the person's usual way out, and it does not run the checks itself: a
         // result about other content cannot close the run (docs/tasks/LEAD.md §7).
         self.require_checks_current(&run).await?;

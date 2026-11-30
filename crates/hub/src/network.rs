@@ -272,9 +272,7 @@ impl NetworkService {
                  为防止账号风险已阻止启动 {provider}。请前往「设置 → 网络」配置海外代理，或关闭 {provider} 的防国内 IP 保护。"
             )));
         }
-        if probe.ip.is_none()
-            && crossagents_drivers::process::is_explicit_proxy_url(choice)
-        {
+        if probe.ip.is_none() && crossagents_drivers::process::is_explicit_proxy_url(choice) {
             let redacted = choice.map(redact_proxy_url).unwrap_or_default();
             return Err(CoreError::Conflict(format!(
                 "代理出口验证失败：{account_label} 配置的代理（{redacted}）无法探测到公网出口 IP，\

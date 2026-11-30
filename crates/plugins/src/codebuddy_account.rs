@@ -148,8 +148,16 @@ impl CodebuddyAccounts {
         )]
     }
 
-    async fn probe_init(&self, account: &Account, command: &[String]) -> Result<InitCache, CoreError> {
-        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
+    async fn probe_init(
+        &self,
+        account: &Account,
+        command: &[String],
+    ) -> Result<InitCache, CoreError> {
+        let env = crate::proxy_env_with_base(
+            self.env_for(account),
+            account.proxy.as_deref(),
+            account.egress,
+        );
         let init = codebuddy_native::probe(command, &env).await?;
         let mut models = models_of(&init);
         let login = init.get("account").filter(|a| a.is_object());
@@ -170,11 +178,7 @@ impl CodebuddyAccounts {
             }
         }
         let entry = InitCache { init, models };
-        if entry
-            .init
-            .get("account")
-            .is_some_and(|a| a.is_object())
-        {
+        if entry.init.get("account").is_some_and(|a| a.is_object()) {
             self.init_cache
                 .lock()
                 .unwrap()
@@ -259,13 +263,12 @@ impl CodebuddyAccounts {
                                     .get("account")
                                     .filter(|a| a.is_object())
                                     .and_then(|a| {
-                                        Some((
-                                            a.get("token")?.as_str()?,
-                                            a.get("uid")?.as_str()?,
-                                        ))
+                                        Some((a.get("token")?.as_str()?, a.get("uid")?.as_str()?))
                                     })
                                 {
-                                    match billing_summary(token, uid, account.proxy.as_deref()).await {
+                                    match billing_summary(token, uid, account.proxy.as_deref())
+                                        .await
+                                    {
                                         Ok(summary) => {
                                             read_summary(&mut status, &summary);
                                             apply_enterprise_quota_note(
@@ -1004,7 +1007,10 @@ mod tests {
             ent_status.plan.as_deref(),
             Some("企业版（Tencent）· ultimate")
         );
-        read_summary(&mut ent_status, &json!({ "Packages": [], "CreditGroups": [] }));
+        read_summary(
+            &mut ent_status,
+            &json!({ "Packages": [], "CreditGroups": [] }),
+        );
         apply_enterprise_quota_note(&mut ent_status, ent.as_deref());
         assert_eq!(
             ent_status.plan.as_deref(),

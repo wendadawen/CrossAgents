@@ -495,7 +495,8 @@ pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result
     child.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
     crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
-    child.current_dir(std::env::temp_dir())
+    child
+        .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -836,7 +837,10 @@ rl.on('line', (line) => {
         let session = driver.open(spec).await.unwrap();
         let outcome = session.prompt("hi").await.unwrap();
         assert_eq!(outcome.stop_reason, crossagents_core::StopReason::EndTurn);
-        session.set_model(Some("ultimate"), Some("xhigh")).await.unwrap();
+        session
+            .set_model(Some("ultimate"), Some("xhigh"))
+            .await
+            .unwrap();
         session.set_model(None, Some("low")).await.unwrap();
         session.shutdown().await;
 
@@ -858,10 +862,13 @@ rl.on('line', (line) => {
             crossagents_core::SessionEventKind::ContextBreakdown { parts }
                 if parts.len() == 3 && parts[0].id == "system_prompt" && parts[0].tokens == 4_000
         )), "{events:?}");
-        assert!(events.iter().any(|k| matches!(
-            k,
-            crossagents_core::SessionEventKind::RateLimits { limits }
-                if limits.plan.as_deref() == Some("pro") && limits.windows.len() == 1
-        )), "{events:?}");
+        assert!(
+            events.iter().any(|k| matches!(
+                k,
+                crossagents_core::SessionEventKind::RateLimits { limits }
+                    if limits.plan.as_deref() == Some("pro") && limits.windows.len() == 1
+            )),
+            "{events:?}"
+        );
     }
 }

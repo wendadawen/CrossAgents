@@ -122,11 +122,8 @@ impl Orchestrator {
                 tracing::warn!(task = %task.key, error = %err, "cannot read the project's task checks")
             }
         }
-        let env = crate::project::check_env(
-            crate::project::CheckLevel::Task,
-            base,
-            listed.as_deref(),
-        );
+        let env =
+            crate::project::check_env(crate::project::CheckLevel::Task, base, listed.as_deref());
         TaskChecks {
             declared,
             timeout,
@@ -921,7 +918,13 @@ impl Orchestrator {
             (None, Some(sha), Some(passed)) if !unchecked && !committed && &passed.sha == sha => {
                 commands
                     .iter()
-                    .map(|c| passed.checks.iter().find(|r| &r.command == c && r.passed).cloned())
+                    .map(|c| {
+                        passed
+                            .checks
+                            .iter()
+                            .find(|r| &r.command == c && r.passed)
+                            .cloned()
+                    })
                     .collect::<Option<Vec<_>>>()
             }
             _ => None,

@@ -4,8 +4,8 @@ use axum::Json;
 use axum::extract::State;
 use chrono::Utc;
 use crossagents_api_types::{
-    AccountNetworkEntry, EgressCandidate, EgressCandidatesResponse, ExitProbeInfo,
-    NetworkOverview, ProbeNetworkRequest, SaveEgressProxyRequest, UpdateNetworkRequest,
+    AccountNetworkEntry, EgressCandidate, EgressCandidatesResponse, ExitProbeInfo, NetworkOverview,
+    ProbeNetworkRequest, SaveEgressProxyRequest, UpdateNetworkRequest,
 };
 use crossagents_core::EventKind;
 
@@ -92,14 +92,20 @@ async fn build_network_overview(
     let candidates =
         crate::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
             .await;
-    let default_exit = if let Some(cached) =
-        state.network.cached_exit_probe(cfg.default_proxy.as_deref()).await
+    let default_exit = if let Some(cached) = state
+        .network
+        .cached_exit_probe(cfg.default_proxy.as_deref())
+        .await
     {
         Some(cached)
     } else if probe_default_if_missing {
         let probed = state
             .network
-            .probe_exit_cached(state.accounts.echo_url(), cfg.default_proxy.as_deref(), false)
+            .probe_exit_cached(
+                state.accounts.echo_url(),
+                cfg.default_proxy.as_deref(),
+                false,
+            )
             .await;
         Some(probed)
     } else {
@@ -194,10 +200,11 @@ pub(super) async fn probe_network(
         state.accounts.probe_account_exit(account_id, true).await?;
     } else {
         let default_proxy = state.network.default_proxy();
-        let default_fut =
-            state
-                .network
-                .probe_exit_cached(state.accounts.echo_url(), default_proxy.as_deref(), true);
+        let default_fut = state.network.probe_exit_cached(
+            state.accounts.echo_url(),
+            default_proxy.as_deref(),
+            true,
+        );
         let stored = state.store().list_accounts().await?;
         let active_ids: Vec<String> = stored
             .into_iter()

@@ -297,7 +297,9 @@ async fn gather_sockets_and_candidates(enable_stun: bool) -> Gathered {
                     && let Ok(cand) = Candidate::host(local_addr, Protocol::Udp)
                 {
                     let sock = Arc::new(sock);
-                    if primary_v4.is_none() && local_addr.is_ipv4() && !local_addr.ip().is_loopback()
+                    if primary_v4.is_none()
+                        && local_addr.is_ipv4()
+                        && !local_addr.ip().is_loopback()
                     {
                         primary_v4 = Some((local_addr, sock.clone()));
                     }
@@ -328,9 +330,7 @@ async fn gather_sockets_and_candidates(enable_stun: bool) -> Gathered {
 
     let mut srflx_v4 = None;
     let mut stun_servers = HashSet::new();
-    if enable_stun
-        && let Some((base_addr, v4_sock)) = primary_v4
-    {
+    if enable_stun && let Some((base_addr, v4_sock)) = primary_v4 {
         let (mapped, probed) = stun_discover_v4(&v4_sock).await;
         stun_servers = probed;
         if let Some(ext_addr) = mapped
@@ -377,29 +377,27 @@ async fn resolve_mdns_candidates_in_sdp(sdp: &str) -> (String, Vec<String>, Hash
     let mut resolved_map: HashMap<String, Vec<IpAddr>> = HashMap::new();
     if !mdns_hosts.is_empty() {
         let futs = mdns_hosts.into_iter().map(|host| async move {
-            let ips = tokio::time::timeout(
-                MDNS_TIMEOUT,
-                tokio::net::lookup_host((host.as_str(), 0u16)),
-            )
-            .await
-            .ok()
-            .and_then(|res| res.ok())
-            .map(|iter| {
-                let mut out = Vec::new();
-                let mut seen = HashSet::new();
-                for sa in iter {
-                    let ip = sa.ip();
-                    let ok = match ip {
-                        IpAddr::V4(v4) => is_usable_ipv4(v4),
-                        IpAddr::V6(v6) => is_global_unicast_ipv6(v6),
-                    };
-                    if ok && seen.insert(ip) {
-                        out.push(ip);
-                    }
-                }
-                out
-            })
-            .unwrap_or_default();
+            let ips =
+                tokio::time::timeout(MDNS_TIMEOUT, tokio::net::lookup_host((host.as_str(), 0u16)))
+                    .await
+                    .ok()
+                    .and_then(|res| res.ok())
+                    .map(|iter| {
+                        let mut out = Vec::new();
+                        let mut seen = HashSet::new();
+                        for sa in iter {
+                            let ip = sa.ip();
+                            let ok = match ip {
+                                IpAddr::V4(v4) => is_usable_ipv4(v4),
+                                IpAddr::V6(v6) => is_global_unicast_ipv6(v6),
+                            };
+                            if ok && seen.insert(ip) {
+                                out.push(ip);
+                            }
+                        }
+                        out
+                    })
+                    .unwrap_or_default();
             (host, ips)
         });
         for (host, ips) in futures::future::join_all(futs).await {
@@ -505,8 +503,16 @@ fn select_local_ips() -> Vec<IpAddr> {
         }
     }
 
-    let mut v4 = if !phys_v4.is_empty() { phys_v4 } else { virt_v4 };
-    let mut v6 = if !phys_v6.is_empty() { phys_v6 } else { virt_v6 };
+    let mut v4 = if !phys_v4.is_empty() {
+        phys_v4
+    } else {
+        virt_v4
+    };
+    let mut v6 = if !phys_v6.is_empty() {
+        phys_v6
+    } else {
+        virt_v6
+    };
     v4.sort_by_key(|(rank, ip)| (*rank, !ip.is_private()));
     v6.sort_by_key(|(rank, _)| *rank);
 
@@ -592,19 +598,16 @@ async fn stun_discover_v4(sock: &UdpSocket) -> (Option<SocketAddr>, HashSet<Sock
 
     let mut targets = Vec::new();
     let resolve_futs = STUN_SERVERS.iter().map(|host| async move {
-        tokio::time::timeout(
-            Duration::from_millis(800),
-            tokio::net::lookup_host(*host),
-        )
-        .await
-        .ok()
-        .and_then(|res| res.ok())
-        .map(|iter| {
-            iter.filter(|addr| matches!(addr.ip(), IpAddr::V4(v4) if is_usable_ipv4(v4)))
-                .take(1)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+        tokio::time::timeout(Duration::from_millis(800), tokio::net::lookup_host(*host))
+            .await
+            .ok()
+            .and_then(|res| res.ok())
+            .map(|iter| {
+                iter.filter(|addr| matches!(addr.ip(), IpAddr::V4(v4) if is_usable_ipv4(v4)))
+                    .take(1)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
     });
     for addrs in futures::future::join_all(resolve_futs).await {
         targets.extend(addrs);
@@ -741,11 +744,7 @@ enum ServerFrame<'a> {
     #[serde(rename = "res_e")]
     ResEnd { id: u64 },
     #[serde(rename = "err")]
-    Err {
-        id: u64,
-        c: &'a str,
-        m: &'a str,
-    },
+    Err { id: u64, c: &'a str, m: &'a str },
     #[serde(rename = "sse_data")]
     SseData { id: u64, d: &'a str },
     #[serde(rename = "sse_ds")]
@@ -791,9 +790,7 @@ struct IncomingPacket {
 }
 
 /// Drains `rtc.poll_output()` until `Output::Timeout` strictly after every mutation.
-fn drain_rtc(
-    rtc: &mut Rtc,
-) -> Result<(Vec<str0m::net::Transmit>, Vec<Event>, Instant), RtcError> {
+fn drain_rtc(rtc: &mut Rtc) -> Result<(Vec<str0m::net::Transmit>, Vec<Event>, Instant), RtcError> {
     let mut transmits = Vec::new();
     let mut events = Vec::new();
     loop {
@@ -1569,11 +1566,25 @@ fn spawn_sse_proxy(
 
         let status = resp.status().as_u16();
         if status == 401 {
-            send_sse_err(&out_tx, id, "unauthorized", 401, "设备授权已失效或被中心吊销").await;
+            send_sse_err(
+                &out_tx,
+                id,
+                "unauthorized",
+                401,
+                "设备授权已失效或被中心吊销",
+            )
+            .await;
             return;
         }
         if !resp.status().is_success() {
-            send_sse_err(&out_tx, id, "http", status, &format!("事件流 HTTP {status}")).await;
+            send_sse_err(
+                &out_tx,
+                id,
+                "http",
+                status,
+                &format!("事件流 HTTP {status}"),
+            )
+            .await;
             return;
         }
 
@@ -1620,18 +1631,16 @@ fn spawn_sse_proxy(
 }
 
 fn send_err_frame(out_tx: &mpsc::Sender<String>, id: u64, code: &str, msg: &str) {
-    if let Ok(json) = serde_json::to_string(&ServerFrame::Err { id, c: code, m: msg }) {
+    if let Ok(json) = serde_json::to_string(&ServerFrame::Err {
+        id,
+        c: code,
+        m: msg,
+    }) {
         let _ = out_tx.try_send(json);
     }
 }
 
-async fn send_sse_err(
-    out_tx: &mpsc::Sender<String>,
-    id: u64,
-    code: &str,
-    status: u16,
-    msg: &str,
-) {
+async fn send_sse_err(out_tx: &mpsc::Sender<String>, id: u64, code: &str, status: u16, msg: &str) {
     if let Ok(json) = serde_json::to_string(&ServerFrame::SseErr {
         id,
         c: code,
@@ -1813,7 +1822,9 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
         let now = Instant::now();
         let mut client = Rtc::builder().build(now);
         client
-            .add_local_candidate(Candidate::host("198.51.100.10:50000".parse().unwrap(), Protocol::Udp).unwrap())
+            .add_local_candidate(
+                Candidate::host("198.51.100.10:50000".parse().unwrap(), Protocol::Udp).unwrap(),
+            )
             .unwrap();
         let mut change = client.sdp_api();
         change.add_channel(CHANNEL_LABEL.to_owned());
@@ -1821,7 +1832,9 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
 
         let mut server = Rtc::builder().build(now);
         server
-            .add_local_candidate(Candidate::host("192.0.2.20:51000".parse().unwrap(), Protocol::Udp).unwrap())
+            .add_local_candidate(
+                Candidate::host("192.0.2.20:51000".parse().unwrap(), Protocol::Udp).unwrap(),
+            )
             .unwrap();
         let _answer = server.sdp_api().accept_offer(offer).unwrap();
         let _ = drain_rtc(&mut server).unwrap();
@@ -1834,12 +1847,16 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
             "Full-ICE server must actively send outbound STUN checks after initial tick"
         );
         assert!(
-            txs.iter().any(|t| t.destination == "198.51.100.10:50000".parse::<SocketAddr>().unwrap()),
+            txs.iter()
+                .any(|t| t.destination == "198.51.100.10:50000".parse::<SocketAddr>().unwrap()),
             "expected outbound STUN probe to remote candidate, got: {:?}",
             txs.iter().map(|t| t.destination).collect::<Vec<_>>()
         );
         assert!(
-            evs.iter().any(|e| matches!(e, Event::IceConnectionStateChange(IceConnectionState::Checking))),
+            evs.iter().any(|e| matches!(
+                e,
+                Event::IceConnectionStateChange(IceConnectionState::Checking)
+            )),
             "expected ICE state transition to Checking"
         );
         assert!(

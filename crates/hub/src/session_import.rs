@@ -82,9 +82,10 @@ pub async fn import_candidates(
         .map(ToOwned::to_owned);
 
     let existing = existing_codex_sessions(state.store().as_ref()).await?;
-    let scanned = tokio::task::spawn_blocking(move || scan_codex_homes(&homes, filter_cwd.as_deref()))
-        .await
-        .map_err(|err| CoreError::Storage(format!("session scan task failed: {err}")))?;
+    let scanned =
+        tokio::task::spawn_blocking(move || scan_codex_homes(&homes, filter_cwd.as_deref()))
+            .await
+            .map_err(|err| CoreError::Storage(format!("session scan task failed: {err}")))?;
 
     let mut candidates: Vec<ImportableSession> = scanned
         .into_iter()
@@ -205,9 +206,8 @@ pub async fn import_session(
         }
         _ => {
             let fallback = state.home.join("chats").join(id.to_string());
-            std::fs::create_dir_all(&fallback).map_err(|e| {
-                CoreError::Storage(format!("creating {}: {e}", fallback.display()))
-            })?;
+            std::fs::create_dir_all(&fallback)
+                .map_err(|e| CoreError::Storage(format!("creating {}: {e}", fallback.display())))?;
             fallback
         }
     };
@@ -718,10 +718,7 @@ fn is_codex_injected_context(text: &str) -> bool {
 }
 
 fn summarize_title(text: &str) -> String {
-    let single_line: String = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let single_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     single_line.chars().take(MAX_TITLE_CHARS).collect()
 }
 
@@ -862,7 +859,9 @@ mod tests {
 
     #[tokio::test]
     async fn backfill_history_populates_last_session_id_and_transcript() {
-        let store = crossagents_store_sqlite::SqliteStore::open_in_memory().await.unwrap();
+        let store = crossagents_store_sqlite::SqliteStore::open_in_memory()
+            .await
+            .unwrap();
         let id = AgentId::new();
         let turns = vec![ParsedTurn {
             user: "Hello Codex".into(),

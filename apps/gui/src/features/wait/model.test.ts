@@ -94,6 +94,7 @@ test("待合并的轮：做完、没合并；已合并、原目录里做的、�
   assert.equal(merge.since, at(10));
   assert.deepEqual(derive([], [{ run: { ...done, landed: { mode: "merge", by: "person", reference: "abc", at: at(11) } }, tasks: [] }]), []);
   assert.deepEqual(derive([], [{ run: { ...done, in_place: true }, tasks: [] }]), []);
+  assert.deepEqual(derive([], [{ run: { ...done, nothing_to_land: true }, tasks: [] }]), []);
   for (const status of ["running", "failed", "paused", "cancelled", "planning"] as const) {
     assert.deepEqual(derive([], [{ run: run({ status }), tasks: [] }]), []);
   }

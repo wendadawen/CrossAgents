@@ -708,9 +708,16 @@ checks = [
         assert_eq!(checks.task_commands_for(&crates), ["unit"]);
         assert_eq!(checks.task_commands_for(&[]), ["unit", "lint"]);
         // Landing runs them all: the task checks hold on the merged result too.
-        assert_eq!(checks.commands_for(&crates), ["unit", "e2e", "smoke", "all"]);
+        assert_eq!(
+            checks.commands_for(&crates),
+            ["unit", "e2e", "smoke", "all"]
+        );
         // A level nobody knows is an error, not a quiet default.
-        std::fs::write(&file, "[run]\nchecks = [{ command = \"x\", level = \"ci\" }]\n").unwrap();
+        std::fs::write(
+            &file,
+            "[run]\nchecks = [{ command = \"x\", level = \"ci\" }]\n",
+        )
+        .unwrap();
         assert!(run_checks(dir.path()).is_err());
     }
 
@@ -725,7 +732,9 @@ checks = [
         // Not known, or too long for the environment: unset, so the check tests everything.
         let env = check_env(CheckLevel::Task, "", None);
         assert_eq!(env, [(CHECK_LEVEL_ENV.to_owned(), "task".to_owned())]);
-        let many: Vec<String> = (0..10_000).map(|i| format!("crates/x/src/file{i}.rs")).collect();
+        let many: Vec<String> = (0..10_000)
+            .map(|i| format!("crates/x/src/file{i}.rs"))
+            .collect();
         let env = check_env(CheckLevel::Land, "main", Some(&many));
         assert!(env.iter().all(|(n, _)| n != CHANGED_FILES_ENV));
     }

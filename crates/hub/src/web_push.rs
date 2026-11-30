@@ -363,8 +363,8 @@ fn generate_vapid_pair() -> (ES256KeyPair, String) {
 }
 
 fn derive_uncompressed_public_key(secret_bytes: &[u8]) -> Result<String, String> {
-    let sk = SecretKey::from_slice(secret_bytes)
-        .map_err(|e| format!("无效的 P-256 私钥字节：{e}"))?;
+    let sk =
+        SecretKey::from_slice(secret_bytes).map_err(|e| format!("无效的 P-256 私钥字节：{e}"))?;
     let point = sk.public_key().to_encoded_point(false);
     Ok(URL_SAFE_NO_PAD.encode(point.as_bytes()))
 }
@@ -410,8 +410,8 @@ fn parse_subscription_keys(
         .parse()
         .map_err(|e| format!("无效的 endpoint URL：{e}"))?;
     let p256dh_bytes = decode_b64_flex(p256dh).map_err(|e| format!("无效的 p256dh：{e}"))?;
-    let pub_key = PublicKey::from_sec1_bytes(&p256dh_bytes)
-        .map_err(|e| format!("无效的 P-256 公钥：{e}"))?;
+    let pub_key =
+        PublicKey::from_sec1_bytes(&p256dh_bytes).map_err(|e| format!("无效的 P-256 公钥：{e}"))?;
     let auth_bytes = decode_b64_flex(auth).map_err(|e| format!("无效的 auth：{e}"))?;
     let auth_arr: [u8; 16] = auth_bytes
         .try_into()
@@ -487,7 +487,11 @@ mod tests {
         let svc1 = WebPushService::new(dir.path());
         let pub1 = svc1.public_key().to_owned();
         let pub_bytes = URL_SAFE_NO_PAD.decode(&pub1).unwrap();
-        assert_eq!(pub_bytes.len(), 65, "uncompressed SEC1 P-256 key is 65 bytes");
+        assert_eq!(
+            pub_bytes.len(),
+            65,
+            "uncompressed SEC1 P-256 key is 65 bytes"
+        );
         assert_eq!(pub_bytes[0], 0x04);
 
         // Reloading from the same home reuses the persisted VAPID key.
@@ -529,10 +533,7 @@ mod tests {
             .unwrap();
         assert!(auth_header.starts_with("vapid "));
         assert!(auth_header.contains(&pub1));
-        assert_eq!(
-            req.headers().get("content-encoding").unwrap(),
-            "aes128gcm"
-        );
+        assert_eq!(req.headers().get("content-encoding").unwrap(), "aes128gcm");
         assert!(!req.body().is_empty());
 
         svc2.remove_device("dev-iphone").await;

@@ -32,9 +32,8 @@ use crossagents_api_types::{
     GraphRefKind, HealthResponse, HubInfo, ImageContent, InitRepoRequest, LandRequest,
     ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse, ListCouncilsResponse,
     ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
-    ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent,
-    PluginInfo, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
-    RenameWorkRequest,
+    ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent, PluginInfo,
+    QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest, RenameWorkRequest,
     ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
     SearchSessionsResponse, SendMessageRequest, SendMessageResponse, SetAccountEgressRequest,
     SetModelRequest, SetPluginModelsRequest, SetTopicRequest, StartCouncilRequest,
@@ -176,7 +175,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(send_now_message),
         )
         .route("/v1/agents/{key}/transcript", get(transcript))
-        .route("/v1/agents/{key}/tools/{tool_call_id}", get(tool_call_detail))
+        .route(
+            "/v1/agents/{key}/tools/{tool_call_id}",
+            get(tool_call_detail),
+        )
         .route("/v1/agents/{key}/turns/{message_id}/diff", get(turn_diff))
         .route("/v1/agents/{key}/profile", post(update_profile))
         .route("/v1/agents/{key}/settings", post(agent_settings))
@@ -390,7 +392,11 @@ impl AppError {
     }
 
     pub(crate) fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, message)
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            message,
+        )
     }
 
     /// The same error, saying why a message was refused (docs/tasks/DELIVERY-AUDIT.md §3).
@@ -2315,7 +2321,10 @@ fn normalize_user_avatar(raw: &str) -> Result<Option<String>, AppError> {
     if !matches!(mime, "image/png" | "image/jpeg" | "image/webp") {
         return Err(AppError::bad_request("avatars must be PNG, JPEG or WebP"));
     }
-    Ok(Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes))))
+    Ok(Some(format!(
+        "data:{mime};base64,{}",
+        STANDARD.encode(&bytes)
+    )))
 }
 
 async fn get_user_profile(
@@ -2495,8 +2504,7 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         self_check_at: standing
             .as_ref()
             .and_then(|s| s.self_check.as_ref().map(|c| c.checked_at)),
-        self_check_latency_ms: standing
-            .and_then(|s| s.self_check.and_then(|c| c.latency_ms)),
+        self_check_latency_ms: standing.and_then(|s| s.self_check.and_then(|c| c.latency_ms)),
     });
     PluginInfo {
         name: name.to_owned(),
@@ -2522,7 +2530,9 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
             _ => {
                 let mut by_model: std::collections::BTreeMap<String, Vec<String>> = all
                     .iter()
-                    .filter_map(|model| d.model_efforts(model).map(|levels| (model.clone(), levels)))
+                    .filter_map(|model| {
+                        d.model_efforts(model).map(|levels| (model.clone(), levels))
+                    })
                     .collect();
                 for (model, levels) in state.accounts.offered_model_efforts(name).await {
                     by_model.insert(model, levels);
@@ -3090,7 +3100,10 @@ async fn update_run_policy(
     }
     if let Some(lead_models_update) = req.lead_models {
         run.config.policy.lead_models = lead_models_update.and_then(|mut m| {
-            m.plan = m.plan.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            m.plan = m
+                .plan
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
             m.coordinate = m
                 .coordinate
                 .map(|s| s.trim().to_owned())
@@ -3719,11 +3732,7 @@ async fn agent_files_media(
     }
     if crate::runtime::is_remote_agent(&agent) {
         return crate::api_nodes::remote_agent_files_media(
-            &state,
-            &agent,
-            &input,
-            q.offset,
-            q.limit,
+            &state, &agent, &input, q.offset, q.limit,
         )
         .await;
     }
@@ -3737,11 +3746,10 @@ async fn agent_files_media(
     let abs = crate::media::locate(&root, Some(&attachments_dir), &input)?;
     let offset = q.offset;
     let limit = q.limit;
-    let content = tokio::task::spawn_blocking(move || {
-        crate::media::load_chunk(&abs, &input, offset, limit)
-    })
-    .await
-    .map_err(|e| AppError::from(CoreError::Agent(format!("media read failed: {e}"))))??;
+    let content =
+        tokio::task::spawn_blocking(move || crate::media::load_chunk(&abs, &input, offset, limit))
+            .await
+            .map_err(|e| AppError::from(CoreError::Agent(format!("media read failed: {e}"))))??;
     Ok(Json(content))
 }
 
@@ -4070,12 +4078,13 @@ async fn call_tool(
     let bus = state.bus.clone();
     let (id, tool) = (agent.id, name.clone());
     let call = tokio::spawn(async move {
-        let result =
-            if let Some(res) = crate::api_nodes::call_mcp_tool(&state_for_task, &name, input.clone()).await {
-                res
-            } else {
-                orchestrator.call_tool(&agent, &name, input).await
-            };
+        let result = if let Some(res) =
+            crate::api_nodes::call_mcp_tool(&state_for_task, &name, input.clone()).await
+        {
+            res
+        } else {
+            orchestrator.call_tool(&agent, &name, input).await
+        };
         // What the agent did is in its round (`agent.round`, rounds.rs). Recorded in the same
         // detached task, so a request that was dropped still counts. An external agent's calls
         // land in its next round, since the hub starts and ends its turns at the reads (rounds.rs).
@@ -4283,8 +4292,7 @@ async fn update_account_route(
         state.self_check.rename_account(&id, &updated.id);
         if let Ok(agents) = state.store().list_agents().await {
             for mut agent in agents {
-                if agent.config.get("account").and_then(|v| v.as_str())
-                    == Some(updated.id.as_str())
+                if agent.config.get("account").and_then(|v| v.as_str()) == Some(updated.id.as_str())
                 {
                     if agent.status == AgentStatus::Idle {
                         let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
@@ -5048,6 +5056,7 @@ mod candidate_policy_tests {
             checks_state: None,
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };

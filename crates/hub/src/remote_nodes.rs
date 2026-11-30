@@ -351,18 +351,13 @@ impl RemoteNodes {
             .await
             .get(&info.id)
             .cloned()
-            .ok_or_else(|| {
-                CoreError::Agent(format!("节点 {:?} 尚未建立会话通道", info.name))
-            })?;
+            .ok_or_else(|| CoreError::Agent(format!("节点 {:?} 尚未建立会话通道", info.name)))?;
 
         // Give the initial `Register` frame a brief moment if the node just connected.
         if !slot.remote.is_online() {
             let mut rx = slot.remote.watch_register();
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
-                rx.wait_for(|reg| reg.is_some()),
-            )
-            .await;
+            let _ = tokio::time::timeout(Duration::from_secs(3), rx.wait_for(|reg| reg.is_some()))
+                .await;
         }
 
         let reg = slot.remote.register();
@@ -381,7 +376,12 @@ impl RemoteNodes {
             });
         let kind = driver_override
             .and_then(|d| DriverKind::from_str(d).ok())
-            .or_else(|| snapshot.driver.as_deref().and_then(|d| DriverKind::from_str(d).ok()));
+            .or_else(|| {
+                snapshot
+                    .driver
+                    .as_deref()
+                    .and_then(|d| DriverKind::from_str(d).ok())
+            });
         let driver_info = Arc::new(SnapshotDriverInfo::new(snapshot));
         Ok(Arc::new(slot.remote.driver(plugin, kind, driver_info)))
     }
@@ -553,8 +553,7 @@ impl RemoteNodes {
             match found {
                 Some(n) => (n.info.name.clone(), n.out_tx.clone()),
                 None => {
-                    let online: Vec<&str> =
-                        nodes.values().map(|n| n.info.name.as_str()).collect();
+                    let online: Vec<&str> = nodes.values().map(|n| n.info.name.as_str()).collect();
                     let hint = if online.is_empty() {
                         "no remote nodes are currently connected (join via GUI Connection page or `crossagents node join`)".into()
                     } else {
@@ -601,11 +600,9 @@ impl RemoteNodes {
         };
 
         if !reply.ok {
-            return Err(CoreError::Agent(
-                reply
-                    .error
-                    .unwrap_or_else(|| format!("remote node {node_name:?} returned an error")),
-            ));
+            return Err(CoreError::Agent(reply.error.unwrap_or_else(|| {
+                format!("remote node {node_name:?} returned an error")
+            })));
         }
 
         let payload = reply.payload.unwrap_or(serde_json::Value::Null);

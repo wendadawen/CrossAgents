@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use crossagents_api_types::{
-    AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountRequest,
-    LoginStarted, UpdateAccountRequest, UsageSeriesGroup, UsageSeriesResponse,
+    AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountRequest, LoginStarted,
+    UpdateAccountRequest, UsageSeriesGroup, UsageSeriesResponse,
 };
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
@@ -219,7 +219,8 @@ impl Accounts {
     }
 
     pub fn effective_proxy_for(&self, account: &Account) -> Option<String> {
-        self.network.effective_proxy_choice(account.proxy.as_deref())
+        self.network
+            .effective_proxy_choice(account.proxy.as_deref())
     }
 
     /// Fails for an account set to `proxy_only` when it has no usable proxy: an explicit
@@ -280,7 +281,13 @@ impl Accounts {
                 created_at: Utc::now(),
             };
             let probe_effective = self.with_effective_proxy(&probe);
-            probes.push(async move { (name, provider.status(&probe_effective).await.logged_in, probe) });
+            probes.push(async move {
+                (
+                    name,
+                    provider.status(&probe_effective).await.logged_in,
+                    probe,
+                )
+            });
         }
         // Register each login as soon as it answers. An unrelated slow quota/status
         // provider must not delay discovering another provider's accounts or models.
@@ -565,14 +572,12 @@ impl Accounts {
                 )));
             }
             if current.home.exists() {
-                std::fs::rename(&current.home, &new_home).map_err(|e| {
-                    CoreError::Storage(format!("无法重命名账号目录：{}", e))
-                })?;
+                std::fs::rename(&current.home, &new_home)
+                    .map_err(|e| CoreError::Storage(format!("无法重命名账号目录：{}", e)))?;
                 renamed_dir = Some((current.home.clone(), new_home.clone()));
             } else {
-                std::fs::create_dir_all(&new_home).map_err(|e| {
-                    CoreError::Storage(format!("无法创建目标账号目录：{}", e))
-                })?;
+                std::fs::create_dir_all(&new_home)
+                    .map_err(|e| CoreError::Storage(format!("无法创建目标账号目录：{}", e)))?;
             }
             updated.home = new_home;
         }
@@ -947,7 +952,12 @@ impl Accounts {
     /// the person sees after re-arming is the account as it is now. Returns whether it was
     /// paused.
     pub async fn clear_risk(&self, id: &str) -> bool {
-        let was = self.risk.lock().unwrap().remove(id).is_some_and(|h| h.is_paused());
+        let was = self
+            .risk
+            .lock()
+            .unwrap()
+            .remove(id)
+            .is_some_and(|h| h.is_paused());
         self.statuses.lock().unwrap().remove(id);
         self.refresh_attempts.lock().unwrap().remove(id);
         let _ = self
@@ -1221,24 +1231,25 @@ impl Accounts {
                 return Err(err);
             }
         }
-        let policy = if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref()) {
-            match account_obj.as_ref().and_then(|a| a.egress) {
-                Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
-                _ => EgressPolicy::ProxyOnly,
-            }
-        } else if explicit_proxy
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case("direct"))
-        {
-            EgressPolicy::AllowDirect
-        } else if crossagents_drivers::process::effective_proxy_url(&[]).is_some() {
-            account_obj
-                .as_ref()
-                .map(|a| self.egress_for(a))
-                .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
-        } else {
-            EgressPolicy::AllowDirect
-        };
+        let policy =
+            if crossagents_drivers::process::is_explicit_proxy_url(explicit_proxy.as_deref()) {
+                match account_obj.as_ref().and_then(|a| a.egress) {
+                    Some(EgressPolicy::AllowDirect) => EgressPolicy::AllowDirect,
+                    _ => EgressPolicy::ProxyOnly,
+                }
+            } else if explicit_proxy
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case("direct"))
+            {
+                EgressPolicy::AllowDirect
+            } else if crossagents_drivers::process::effective_proxy_url(&[]).is_some() {
+                account_obj
+                    .as_ref()
+                    .map(|a| self.egress_for(a))
+                    .unwrap_or_else(|| EgressPolicy::default_for_provider(&agent.plugin))
+            } else {
+                EgressPolicy::AllowDirect
+            };
         env.push((EGRESS_ENV.to_owned(), policy.as_str().to_owned()));
         Ok(env)
     }
@@ -1413,7 +1424,9 @@ impl Accounts {
         let resolved_proxy = match account.proxy.as_deref() {
             Some(p) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(p).await?),
             None => match crossagents_drivers::process::effective_proxy_url(&[]) {
-                Some(sys) => Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?),
+                Some(sys) => {
+                    Some(crossagents_drivers::socks5_bridge::resolve_cli_proxy(&sys).await?)
+                }
                 None => None,
             },
         };
@@ -4030,8 +4043,7 @@ mod egress_tests {
                 .is_empty()
         );
         assert_eq!(
-            super::egress::lookup_fingerprint("http://example.invalid", "http://127.0.0.1:1")
-                .await,
+            super::egress::lookup_fingerprint("http://example.invalid", "http://127.0.0.1:1").await,
             None
         );
     }
@@ -4129,8 +4141,14 @@ mod egress_tests {
         assert!(proxy_usable(Some("http://127.0.0.1:1"), false));
         assert!(proxy_usable(Some("socks5://127.0.0.1:1"), false));
         assert!(!proxy_usable(Some("direct"), true), "direct is not a proxy");
-        assert!(!proxy_usable(Some("not a proxy"), true), "invalid is not a proxy");
-        assert!(proxy_usable(None, true), "no explicit choice follows the system proxy");
+        assert!(
+            !proxy_usable(Some("not a proxy"), true),
+            "invalid is not a proxy"
+        );
+        assert!(
+            proxy_usable(None, true),
+            "no explicit choice follows the system proxy"
+        );
         assert!(!proxy_usable(None, false), "nothing to follow");
     }
 
@@ -4147,9 +4165,11 @@ mod egress_tests {
             .expect_err("direct is refused for proxy_only");
         assert!(err.to_string().contains("claude-work"), "{err}");
         // An agent's own proxy override names a usable proxy, so the account passes.
-        assert!(accounts
-            .ensure_usable_proxy(&direct, Some("http://127.0.0.1:1"))
-            .is_ok());
+        assert!(
+            accounts
+                .ensure_usable_proxy(&direct, Some("http://127.0.0.1:1"))
+                .is_ok()
+        );
     }
 
     async fn accounts(

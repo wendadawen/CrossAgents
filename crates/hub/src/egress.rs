@@ -98,11 +98,8 @@ pub async fn discover_candidates(
     echo_url: Option<&str>,
     configured_urls: &[String],
 ) -> Vec<EgressCandidate> {
-    let mut seeds: Vec<(String, String, String)> = vec![(
-        "direct".to_owned(),
-        "直连".to_owned(),
-        "direct".to_owned(),
-    )];
+    let mut seeds: Vec<(String, String, String)> =
+        vec![("direct".to_owned(), "直连".to_owned(), "direct".to_owned())];
     let mut push_unique = |url: String, label: String, source: &str| {
         if let Some(existing) = seeds
             .iter_mut()
@@ -164,16 +161,15 @@ pub async fn discover_candidates(
     }
 
     // Scan common local proxy ports in parallel.
-    let open_ports = futures::future::join_all(LOCAL_PORTS.iter().copied().map(|port| async move {
-        let ok = tokio::time::timeout(
-            PORT_SCAN_TIMEOUT,
-            TcpStream::connect(("127.0.0.1", port)),
-        )
-        .await
-        .is_ok_and(|res| res.is_ok());
-        ok.then_some(port)
-    }))
-    .await;
+    let open_ports =
+        futures::future::join_all(LOCAL_PORTS.iter().copied().map(|port| async move {
+            let ok =
+                tokio::time::timeout(PORT_SCAN_TIMEOUT, TcpStream::connect(("127.0.0.1", port)))
+                    .await
+                    .is_ok_and(|res| res.is_ok());
+            ok.then_some(port)
+        }))
+        .await;
 
     for port in open_ports.into_iter().flatten() {
         let http_url = format!("http://127.0.0.1:{port}");
@@ -193,7 +189,9 @@ pub async fn discover_candidates(
             // as socks5:// when an auto-scanned local port did not answer over HTTP.
             if source == "local"
                 && ip.is_none()
-                && let Some(port) = final_value.strip_prefix("http://127.0.0.1:").map(str::to_owned)
+                && let Some(port) = final_value
+                    .strip_prefix("http://127.0.0.1:")
+                    .map(str::to_owned)
             {
                 let socks_url = format!("socks5://127.0.0.1:{port}");
                 let (sip, sasn, scountry) = probe_exit(echo.as_deref(), Some(&socks_url)).await;
@@ -307,8 +305,10 @@ fn extract_asn(raw: &str) -> Option<String> {
         .strip_prefix("AS")
         .or_else(|| token.strip_prefix("as"))
         .unwrap_or(token);
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse::<u32>().is_ok())
-        .then(|| format!("AS{digits}"))
+    (!digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && digits.parse::<u32>().is_ok())
+    .then(|| format!("AS{digits}"))
 }
 
 fn normalize_country(raw: &str) -> Option<String> {

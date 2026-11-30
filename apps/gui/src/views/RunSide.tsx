@@ -69,7 +69,7 @@ export function taskWord(task: Task, tasks: Task[]): Word {
 }
 
 /** Whether a round's result still has to be merged by the person. */
-export const awaitsLanding = (run: Run) => run.status === "completed" && !run.landed && !run.in_place;
+export const awaitsLanding = (run: Run) => run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
 
 /**
  * A round in one word, for the round picker: 在做 while the Leader plans, works or wraps up;
@@ -88,7 +88,7 @@ export function runWord(run: Run, tasks: Task[] = []): Word {
       return { word: "等你", tone: "you", detail: run.note ?? "已暂停，等你决定" };
     case "completed":
       if (awaitsLanding(run)) return { word: "等你", tone: "you", detail: `做完了，等你合并到 ${run.base_branch}` };
-      return { word: "完成", tone: "ok", detail: run.landed ? `已经在 ${run.base_branch} 上` : run.in_place ? "改动已直接写在文件夹里" : "完成" };
+      return { word: "完成", tone: "ok", detail: run.landed ? `已经在 ${run.base_branch} 上` : run.nothing_to_land ? "没有改动" : run.in_place ? "改动已直接写在文件夹里" : "完成" };
     case "failed":
       return { word: "失败", tone: "back", detail: run.note ?? "失败" };
     case "cancelled":

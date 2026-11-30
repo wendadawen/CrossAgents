@@ -162,9 +162,7 @@ impl DriverInfo for SnapshotDriverInfo {
             .efforts_by_model
             .get(model)
             .cloned()
-            .or_else(|| {
-                (!self.snapshot.efforts.is_empty()).then(|| self.snapshot.efforts.clone())
-            })
+            .or_else(|| (!self.snapshot.efforts.is_empty()).then(|| self.snapshot.efforts.clone()))
     }
 
     fn installed(&self) -> bool {

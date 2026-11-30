@@ -241,13 +241,11 @@ fn redact_proxy_in_err(proxy: &str) -> String {
 
 /// An endpoint with n0's relays (or `network.relay`) and address lookup, through the proxy.
 pub async fn bind(secret: Option<SecretKey>, accept: bool, network: &Network) -> Result<Endpoint> {
-    let mut transport_builder = QuicTransportConfig::builder()
-        .keep_alive_interval(QUIC_KEEP_ALIVE);
+    let mut transport_builder = QuicTransportConfig::builder().keep_alive_interval(QUIC_KEEP_ALIVE);
     if let Ok(timeout) = QUIC_MAX_IDLE_TIMEOUT.try_into() {
         transport_builder = transport_builder.max_idle_timeout(Some(timeout));
     }
-    let mut builder = Endpoint::builder(presets::N0)
-        .transport_config(transport_builder.build());
+    let mut builder = Endpoint::builder(presets::N0).transport_config(transport_builder.build());
     builder = match network
         .proxy
         .as_deref()
@@ -307,11 +305,7 @@ fn is_usable_direct_ip(ip: IpAddr) -> bool {
             let first = v6.segments()[0];
             let link_local = (first & 0xffc0) == 0xfe80;
             let ula = (first & 0xfe00) == 0xfc00;
-            !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-                && !link_local
-                && !ula
+            !v6.is_loopback() && !v6.is_unspecified() && !v6.is_multicast() && !link_local && !ula
         }
     }
 }
@@ -573,7 +567,15 @@ pub async fn forward(
     proxy: Option<String>,
     events: impl Fn(Event) + Send + Sync + 'static,
 ) -> Result<()> {
-    forward_until(target, token, listen, proxy, CancellationToken::new(), events).await
+    forward_until(
+        target,
+        token,
+        listen,
+        proxy,
+        CancellationToken::new(),
+        events,
+    )
+    .await
 }
 
 /// Like [`forward`], but also stops cleanly and closes the iroh endpoint when `cancel` fires
@@ -688,15 +690,15 @@ impl Link {
                 *slot = None;
             }
         };
-        let (mut send, recv) =
-            match tokio::time::timeout(HELLO_TIMEOUT, connection.open_bi()).await {
-                Ok(Ok(streams)) => streams,
-                _ => {
-                    // The connection broke or stalled under us: forget it so the next request re-dials.
-                    forget_if_same().await;
-                    return;
-                }
-            };
+        let (mut send, recv) = match tokio::time::timeout(HELLO_TIMEOUT, connection.open_bi()).await
+        {
+            Ok(Ok(streams)) => streams,
+            _ => {
+                // The connection broke or stalled under us: forget it so the next request re-dials.
+                forget_if_same().await;
+                return;
+            }
+        };
         let hello = Hello::Tunnel {
             token: self.token.clone(),
         };

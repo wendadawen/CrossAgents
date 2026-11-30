@@ -2619,23 +2619,30 @@ mod tests {
         );
         t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
         assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
-        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
-            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        t.translate(
+            &json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }),
+        );
         assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
 
         // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
         let mut t = Translator::with_known_windows(
             Flavor::Claude,
             Some("opus".into()),
-            HashMap::from([("opus".to_owned(), 1_000_000), ("sonnet".to_owned(), 400_000)]),
+            HashMap::from([
+                ("opus".to_owned(), 1_000_000),
+                ("sonnet".to_owned(), 400_000),
+            ]),
         );
         t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
         t.model_switched("sonnet");
         assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
         t.model_switched("haiku");
         assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
-        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
-            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        t.translate(
+            &json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }),
+        );
         assert_eq!(window_size(&t.translate(&window_delta(30))), 200_000);
     }
 

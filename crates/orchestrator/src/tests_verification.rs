@@ -365,6 +365,7 @@ impl Fixture {
             checks_state: None,
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
@@ -994,12 +995,20 @@ async fn a_report_on_a_commit_that_passed_already_does_not_run_the_checks_again(
     task.report.verified_sha = None;
     f.store.update_task(&task).await.unwrap();
     f.orchestrator
-        .complete(&f.worker, f.task.id, "nothing to change: it was right".into())
+        .complete(
+            &f.worker,
+            f.task.id,
+            "nothing to change: it was right".into(),
+        )
         .await
         .unwrap();
     let second = f.settled().await;
     assert_eq!(second.status, TaskStatus::Passed, "{second:?}");
-    assert_eq!(*f.checks.rounds.lock().await, 1, "the same commit is not checked twice");
+    assert_eq!(
+        *f.checks.rounds.lock().await,
+        1,
+        "the same commit is not checked twice"
+    );
     assert_eq!(second.report.verified_sha.as_deref(), Some("1111111"));
     assert!(second.report.checks.iter().all(|c| c.passed) && second.report.checks.len() == 1);
 

@@ -421,7 +421,11 @@ pub struct AgentSettingsRequest {
     pub permission: Option<Option<crossagents_core::PermissionPolicy>>,
     /// Absent keeps the current proxy override; null follows the account or system default;
     /// `"direct"` forces a direct connection; `"http://..."` uses that proxy for this agent.
-    #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional, type = "string | null")]
     pub proxy: Option<Option<String>>,
 }
@@ -2991,10 +2995,18 @@ pub struct SaveEgressProxyRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetAccountEgressRequest {
-    #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional, type = "string | null")]
     pub proxy: Option<Option<String>>,
-    #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional, type = "import('./EgressPolicy').EgressPolicy | null")]
     pub egress: Option<Option<crossagents_core::EgressPolicy>>,
 }
@@ -3084,7 +3096,11 @@ pub struct NetworkOverview {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateNetworkRequest {
-    #[serde(default, deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional, type = "string | null")]
     pub default_proxy: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

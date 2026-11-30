@@ -192,7 +192,10 @@ async fn smoke_set_model_and_effort() {
     let dir = tempfile::tempdir().unwrap();
     let (spec, mut rx) = spec(dir.path(), PermissionPolicy::Bypass);
     let session = driver().open(spec).await.unwrap();
-    session.set_model(Some("efficient"), Some("low")).await.unwrap();
+    session
+        .set_model(Some("efficient"), Some("low"))
+        .await
+        .unwrap();
     let (outcome, text, _) = turn(&*session, &mut rx, "Do not use tools. Reply OK.").await;
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
     assert!(text.contains("OK"), "{text}");

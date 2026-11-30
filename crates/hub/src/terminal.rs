@@ -337,7 +337,11 @@ impl Terminals {
         self.list_filtered(None, false)
     }
 
-    pub fn list_filtered(&self, tier: Option<TerminalTier>, include_system: bool) -> Vec<TerminalInfo> {
+    pub fn list_filtered(
+        &self,
+        tier: Option<TerminalTier>,
+        include_system: bool,
+    ) -> Vec<TerminalInfo> {
         let mut all: Vec<_> = lock(&self.map)
             .values()
             .filter(|t| match tier {
