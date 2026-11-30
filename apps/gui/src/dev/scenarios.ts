@@ -248,10 +248,10 @@ export const SCENARIOS: Scenario[] = [
       return { state, script: [], route: "#/" };
     },
   },
-  { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
+  { key: "work-rounds", label: "团队：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里团队落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
   { key: "member-segments", label: "队员对话按任务分段", hint: "Rex 就是一个对话：先是他自己的聊天，再是他做过的两个任务，每段前一条「#a 标题 · 状态」；左栏里单人对话用主题（没主题是「新对话」），老的 w- 执行会话不出现", build: () => memberSegments() },
   { key: "member-segment-focus", label: "定位到队员的一段", hint: "从「这一轮」点任务进来：打开 Rex 的对话，滚到第二轮那一段", build: () => memberSegments(true) },
-  { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
+  { key: "work-phone", label: "团队：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
   { key: "task-pane", label: "任务面板：真实任务列表", hint: "右侧「任务」：这一轮的八个任务各取自己的状态；后加的、改过名的任务也在，依赖写在行里", build: () => {
     const scene = workPhone();
     const current = scene.state.runs[2];
@@ -692,7 +692,7 @@ export const SCENARIOS: Scenario[] = [
     withCodexSpeeds(scene.state.plugins);
     return scene;
   } },
-  { key: "codex-speed-team", label: "队员 · Codex 速度档", hint: "首页工作组的选项：队员的推理芯片里 Effort / Speed 分两组；点队员的推理芯片展开", build: () => {
+  { key: "codex-speed-team", label: "队员 · Codex 速度档", hint: "首页团队的选项：队员的推理芯片里 Effort / Speed 分两组；点队员的推理芯片展开", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     withCodexSpeeds(state.plugins);
@@ -705,7 +705,7 @@ export const SCENARIOS: Scenario[] = [
     ]));
     return { state, route: "#/", script: [{ at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() }] };
   } },
-  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/工作组、模型 · 推理、工作区都在输入框底栏一行；推理选「High」，芯片写「模型 · High」", build: () => {
+  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/团队、模型 · 推理、工作区都在输入框底栏一行；推理选「High」，芯片写「模型 · High」", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
@@ -713,7 +713,7 @@ export const SCENARIOS: Scenario[] = [
     localStorage.setItem("crossagents.chatEffort", JSON.stringify("high"));
     return { state, route: "#/", script: [] };
   } },
-  { key: "home-work", label: "新对话 · 工作组", hint: "首页工作组：Leader 的模型 · 推理、工作区在输入框底栏同一行，下面没有另一行选项", build: () => {
+  { key: "home-work", label: "新对话 · 团队", hint: "首页团队：Leader 的模型 · 推理、工作区在输入框底栏同一行，下面没有另一行选项", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
@@ -721,7 +721,7 @@ export const SCENARIOS: Scenario[] = [
     localStorage.removeItem("crossagents.lead");
     return { state, route: "#/", script: [] };
   } },
-  { key: "home-work-options", label: "新工作组的选项", hint: "首页工作组的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）；说明都在悬停提示里", build: () => {
+  { key: "home-work-options", label: "新团队的选项", hint: "首页团队的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）；说明都在悬停提示里", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
@@ -1034,7 +1034,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "attach", label: "消息带附件", hint: "人发的消息带了截图和日志（点缩略图看大图）；输入框可粘贴截图、拖文件或点回形针，发送前能删", build: () => attachmentSession() },
   { key: "settings-src", label: "Claude 设置源", hint: "设置 → 智能体：点 Nova 编辑，「读取 Claude 设置」三档预设（缺省 / 全部 / 都不读）；点 Vega（CodeBuddy）编辑，标签说明它不读 CLAUDE.md", build: settingSources },
   { key: "hooks", label: "hooks 默认关闭", hint: "设置 → 智能体：点 Nova 编辑，设置源下面的「允许 hooks（默认关闭）」没勾；勾上才会跑设置文件里的 hooks（仓库 .claude/settings.json 也算）", build: settingSources },
-  { key: "recruit", label: "对话招队友", hint: "对话里招人：一次因为用模型名当名字被拒绝（一行写明对象和理由第一句，点 ✕ 看完整理由），一次招到 Iris，挂在对话下面", build: () => chatWithRecruit() },
+  { key: "recruit", label: "对话加人进团队", hint: "对话里加人进团队：一次因为用模型名当名字被拒绝（一行写明对象和理由第一句，点 ✕ 看完整理由），一次加到 Iris，进了对话的团队，侧栏显示团队", build: () => chatWithRecruit() },
   { key: "crash", label: "进程崩溃", hint: "单聊里 Claude CLI 崩溃退出：错误条和「需要你」写明怎么退出的", build: () => crashedSession() },
   { key: "moderation", label: "上下文被内容审查拦下", hint: "网关拒绝整段上下文：错误行写「上下文已被污染」，输入框上方给「新开会话」「压缩上下文」「仍要发送」", build: () => moderationSession() },
   { key: "context-lost", label: "上下文没延续（手动）", hint: "Pia 已归档、带 context_lost：自己点「恢复对话」，再发一条消息；顶部提示条要手动关", build: () => contextLost() },

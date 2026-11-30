@@ -71,8 +71,8 @@ export function deliveryFailure(err: unknown): DeliveryFailure {
  */
 export function refusalHint(message: string): string | undefined {
   if (/not available in the desktop client|没有放行这个操作/i.test(message)) return "桌面端没有放行这个操作：请更新桌面客户端后再试";
-  if (/work title is empty/i.test(message)) return "工作组名称不能为空";
-  if (/invalid work id/i.test(message)) return "工作组编号不对：刷新页面后再试";
+  if (/work title is empty/i.test(message)) return "团队名称不能为空";
+  if (/invalid work id/i.test(message)) return "团队编号不对：刷新页面后再试";
   return undefined;
 }
 

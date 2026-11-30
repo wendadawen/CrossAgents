@@ -18,7 +18,7 @@ test("a system notice gets no queue label: it never waits in 排队", () => {
   assert.equal(queueSourceLabel({ kind: "notice" }, agents), undefined);
 });
 
-test("another agent reads with its name, or 队友 when unknown", () => {
+test("another agent reads with its name, or 成员 when unknown", () => {
   assert.equal(queueSourceLabel({ kind: "agent", agent_id: "a1" }, agents), "Rex");
-  assert.equal(queueSourceLabel({ kind: "agent", agent_id: "gone" }, agents), "队友");
+  assert.equal(queueSourceLabel({ kind: "agent", agent_id: "gone" }, agents), "成员");
 });

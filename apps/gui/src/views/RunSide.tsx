@@ -19,7 +19,7 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../api";
 import { ApplyButton } from "../apply";
-import { Avatar, Icon, displayName, firstSentence, isAgent } from "../components";
+import { Avatar, Icon, displayName, firstSentence, isAgent, sessionHref } from "../components";
 import { memberOf, createAgentOn, createTeammate } from "../teamAgents";
 import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
@@ -320,7 +320,7 @@ function NarrowSide({ run, tasks, agents, lines, picker, selected }: { run: Run;
         <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
       )}
       <RoundSettings run={run} />
-      <TeamSettings run={run} agents={agents} />
+      <TeamPanel workId={run.work_id} team={run.config.team} worker={run.config.worker} repo={run.repo} lead={run.planner} agents={agents} resetKey={run.id} />
     </div>
   );
 }
@@ -354,7 +354,7 @@ export function RunSide({
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} />
-      <TeamSettings run={run} agents={agents} />
+      <TeamPanel workId={run.work_id} team={run.config.team} worker={run.config.worker} repo={run.repo} lead={run.planner} agents={agents} resetKey={run.id} />
     </div>
   );
 }
@@ -458,20 +458,45 @@ function RoundSettings({ run }: { run: Run }) {
  * (`setModel`); another vendor or login is a new agent that takes the old one's place; adding and
  * removing change the team (`PUT /v1/works/{id}/team`). At least one teammate stays.
  */
-function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
+export function TeamPanel({
+  workId,
+  team,
+  worker,
+  repo,
+  lead,
+  agents,
+  resetKey,
+  onChanged,
+  spend,
+}: {
+  workId?: string | null;
+  /** The team's agent ids, in order. */
+  team: string[];
+  /** The worker tasks start from, when the team has a round. */
+  worker?: string;
+  /** Where a new teammate works. */
+  repo: string;
+  /** The conversation's own agent: a new teammate starts out like it while the team is empty. */
+  lead?: string;
+  agents?: Agent[];
+  resetKey: string;
+  /** Called once a change reached the hub, for a page that does not follow it by itself. */
+  onChanged?: () => void;
+  /** What the conversation spent, its teammates included. */
+  spend?: number | null;
+}) {
   const plugins = useNodePlugins();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The 队员权限 last picked here: shown until every teammate has it, and what a teammate added
   // or swapped in afterwards starts with.
   const [picked, setPicked] = useState<PermissionChoice>();
-  useEffect(() => setPicked(undefined), [run.id]);
-  const workId = run.work_id;
+  useEffect(() => setPicked(undefined), [resetKey]);
   if (!workId || !agents) return null;
-  const members = run.config.team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
+  const members = team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
   // No teammate yet (a group started without one): its tasks go to copies of the Leader, one at
   // a time, and the first one added starts out like the Leader.
-  const like = members[members.length - 1] ?? agents.find((a) => a.id === run.planner);
+  const like = members[members.length - 1] ?? agents.find((a) => a.id === lead);
   if (!like) return null;
 
   async function apply(change: () => Promise<unknown>) {
@@ -483,15 +508,16 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
       setError(errorText(err));
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
   /** A new teammate like `member`: the permission picked here, else the one `like` has. */
   const makeMate = (member: Member, like: Agent) =>
-    picked === undefined ? createTeammate(member, run.repo, like) : createAgentOn("worker", member, run.repo, member.effort || undefined, picked, member.speed || undefined);
+    picked === undefined ? createTeammate(member, repo, like) : createAgentOn("worker", member, repo, member.effort || undefined, picked, member.speed || undefined);
   /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
   const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
-    const worker = run.config.worker === swap?.from ? swap.to : ids.includes(run.config.worker) ? run.config.worker : ids[0];
-    return api.setWorkTeam(workId, { members: ids, worker });
+    const next = swap && worker === swap.from ? swap.to : worker && ids.includes(worker) ? worker : ids[0];
+    return api.setWorkTeam(workId!, { members: ids, worker: next });
   };
   const change = (agent: Agent, next: Member) =>
     apply(async () => {
@@ -552,8 +578,10 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
           value={memberOf(a)}
           who={
             <>
-              <Avatar agent={a} size={18} />
-              <span className="truncate">{displayName(a)}</span>
+              <a className="ca-work-member" href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+                <Avatar agent={a} size={18} />
+                <span className="truncate">{displayName(a)}</span>
+              </a>
             </>
           }
           disabled={busy}
@@ -562,6 +590,12 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
         />
       ))}
       <TeamFoot size={members.length} adding={busy} onAdd={() => void add()} />
+      {spend != null && (
+        <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
+          <span>对话花费</span>
+          <span>${spend.toFixed(2)}</span>
+        </div>
+      )}
       {error && (
         <p className="ca-work-foot-err" role="alert" title={error}>
           {error}

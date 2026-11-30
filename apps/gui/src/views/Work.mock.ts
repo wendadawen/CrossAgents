@@ -76,6 +76,7 @@ function sideWork(init: {
     title: init.title,
     repo: init.repo,
     lead: init.lead.id,
+    team: init.members.map((m) => m.id),
     created_at: ago(init.minutesAgo + 120),
     updated_at: ago(init.minutesAgo),
   };
@@ -110,6 +111,7 @@ export function workRounds(): { state: MockState; script: Step[]; route: string 
     title: "登录与会话",
     repo: REPO,
     lead: ada.id,
+    team: [],
     created_at: ago(DAY * 2 + 10),
     updated_at: ago(20),
   };
@@ -183,6 +185,7 @@ export function workRounds(): { state: MockState; script: Step[]; route: string 
     title: "旧账本迁移",
     repo: LEDGER_REPO,
     lead: ada.id,
+    team: [],
     created_at: ago(300),
     updated_at: ago(60),
   };

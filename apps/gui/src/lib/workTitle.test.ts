@@ -17,5 +17,5 @@ test("an unchanged title is not saved again", () => {
 });
 
 test("the success toast names the group", () => {
-  assert.equal(WORK_RENAMED_TOAST, "已更新工作组名称");
+  assert.equal(WORK_RENAMED_TOAST, "已更新团队名称");
 });

@@ -54,7 +54,7 @@ const zhCN = {
 
   "home.placeholder": "描述要做的事，比如：把登录页改成 OAuth，旧的密码登录保留",
   "home.chatHint": "单会话直接处理，可随时用 @ 协作；无需先选项目",
-  "home.run": "工作组",
+  "home.run": "团队",
   "home.chatPlaceholder": "有什么可以帮你？输入 @ 点名协作者或模型",
   "home.model": "模型",
   "home.effort": "Effort",

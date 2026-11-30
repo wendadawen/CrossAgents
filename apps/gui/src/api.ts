@@ -445,9 +445,9 @@ export const api = {
   renameWork: (id: string, title: string) =>
     request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
   /** Sets a work group's team (its latest round and the rounds after it): the members, and the
-   * worker tasks start from (omitted: the first member). Answers with the updated round. */
+   * worker tasks start from (omitted: the first member). Answers with the group. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
-    request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
+    request<Work>("PUT", `/v1/works/${enc(id)}/team`, req),
   /** The projects the hub knows, with the checkouts that identify them: a project's
    * expertise profile is keyed by its id, and the page works from a directory. */
   projects: async (): Promise<ProjectInfo[]> => (await request<ListProjectsResponse>("GET", "/v1/projects")).projects,
