@@ -14,6 +14,7 @@ import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
 import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
 import { expertiseScene } from "../views/Expertise.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
+import { notesScene } from "./notes.mock";
 import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
@@ -1043,6 +1044,9 @@ export const SCENARIOS: Scenario[] = [
   { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
   { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
   { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
+  { key: "notes", label: "团队笔记", hint: "设置 → 团队笔记：三条笔记，新的在上", build: () => ({ state: notesScene(), script: [], route: "#/settings/notes" }) },
+  { key: "notes-open", label: "团队笔记：展开", hint: "展开 ui-v5：按 Markdown 显示全文", build: () => ({ state: notesScene(), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/notes" }) },
+  { key: "notes-empty", label: "团队笔记：空", hint: "还没有团队笔记", build: () => ({ state: notesScene(true), script: [], route: "#/settings/notes" }) },
   { key: "cli-install-ok", label: "安装 CLI 成功", hint: "设置 → 智能体：CodeBuddy 没装，点「安装」先看确认框里的命令和来源；执行后输出滚动，装完提示去登录账号", build: () => cliScene("ok") },
   { key: "cli-install-fail", label: "安装 CLI 失败", hint: "安装命令以非 0 退出：滚动的输出和写明退出码的原因", build: () => cliScene("fail") },
   { key: "cli-install-missing", label: "装完但找不到", hint: "命令成功，但这台机器上找不到装好的程序：原因里列出找过的位置", build: () => cliScene("missing") },
