@@ -269,43 +269,10 @@
   padding: 3px 8px;
 }
 
-/* ---- 关联工作 above a conversation (views/Session.tsx's work context) -------------------- */
-/* The same chevron as the other folds, not the browser's text triangle, and room around it. */
+/* ---- A note above a conversation (views/Session.tsx's work context) ---------------------- */
 
 .app .session-work-context {
   padding: 8px 20px 6px;
-}
-.app .session-work-context summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  list-style: none;
-  padding: 2px 6px 2px 2px;
-  border-radius: 6px;
-  color: var(--text-2);
-}
-.app .session-work-context summary:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.app .session-work-context summary::-webkit-details-marker {
-  display: none;
-}
-.app .session-work-context summary::before {
-  content: "";
-  flex: none;
-  width: 14px;
-  height: 14px;
-  background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-  transition: transform 0.12s;
-}
-.app .session-work-context details[open] > summary::before {
-  transform: rotate(90deg);
-}
-.app .session-work-context .session-work-list {
-  margin-top: 4px;
 }
 
 /* ---- Rail help: the info mark beside a card's title, and the closable 工作组怎么用 card. ---- */
@@ -363,7 +330,7 @@
   top: var(--hdr-h);
   right: 0;
   bottom: 0;
-  width: 300px;
+  width: var(--run-side-w, 300px);
   max-height: none;
   padding: 0;
   gap: 0;
@@ -372,10 +339,11 @@
   border-left: 1px solid var(--line);
 }
 .pane.with-rail.run-side.ca-work-pane .convo,
-.pane.with-rail.run-side.ca-work-pane .dock { padding-right: 300px; }
-.pane.with-rail.run-side.ca-work-pane .turn-map { right: 312px; }
+.pane.with-rail.run-side.ca-work-pane .dock { padding-right: var(--run-side-w, 300px); }
+.pane.with-rail.run-side.ca-work-pane .turn-map { right: calc(var(--run-side-w, 300px) + 12px); }
 .pane.with-rail.run-side.ca-work-pane > .live-bar,
-.pane.with-rail.run-side.ca-work-pane > .notice-bar { margin-right: 316px; }
+.pane.with-rail.run-side.ca-work-pane > .notice-bar { margin-right: calc(var(--run-side-w, 300px) + 16px); }
+
 
 .ca-work-side {
   display: flex;
