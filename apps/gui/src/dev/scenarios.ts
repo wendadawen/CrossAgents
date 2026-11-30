@@ -1324,6 +1324,15 @@ export const SCENARIOS: Scenario[] = [
   }) },
 ];
 
+/** The v5 ui/ components on one page (dev/V5UiGallery.tsx); mock.tsx renders it instead of the app. */
+export const V5_UI_SCENARIO = "v5-ui";
+SCENARIOS.push({
+  key: V5_UI_SCENARIO,
+  label: "v5 基础组件",
+  hint: "ui/ 里的 Button、IconButton、Menu、Tooltip、StatusWord / Dot、Avatar 各状态摆在一页上（#menu 打开菜单）",
+  build: () => SCENARIOS[0].build(),
+});
+
 export const DEFAULT_SCENARIO = "running";
 
 /** A Kimi login that has never signed in: its plugin's models stay listed, disabled. */

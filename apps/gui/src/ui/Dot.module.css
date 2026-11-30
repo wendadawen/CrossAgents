@@ -1,0 +1,7 @@
+.dot { display: inline-block; width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); flex: none; background: var(--color-line-strong); }
+.wait { background: var(--color-wait); }
+.doing { background: var(--color-accent); animation: breathe 1.6s var(--ease-standard) infinite; }
+.ok { background: var(--color-ok); }
+.bad { background: var(--color-danger); }
+@keyframes breathe { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .doing { animation: none; } }

@@ -1,0 +1,5 @@
+.word { font-size: var(--text-sm); color: var(--color-text-tertiary); white-space: nowrap; }
+.doing { color: var(--color-accent); }
+.wait { color: var(--color-wait); font-weight: var(--weight-medium); }
+.ok { color: var(--color-ok); }
+.bad { color: var(--color-danger); }

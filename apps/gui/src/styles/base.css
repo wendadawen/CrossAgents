@@ -1,0 +1,39 @@
+/* 元素级排版和重置（docs/design/v5/ARCHITECTURE.md §2.5）。只用 tokens.css 的变量，
+   不选类名，不写外壳排法。旧的 styles.css 在它之后加载，旧页面自己的元素规则仍然生效。 */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  font-weight: var(--weight-regular);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 { margin: 0; font-weight: var(--weight-strong); line-height: var(--leading-tight); }
+h1 { font-size: var(--text-xl); }
+h2 { font-size: var(--text-lg); }
+h3, h4 { font-size: var(--text-md); }
+p { margin: 0; }
+
+a { color: var(--color-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code, pre, kbd, samp { font-family: var(--font-mono); font-size: var(--text-sm); }
+pre { margin: 0; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+
+::selection { background: var(--color-accent-soft); }
+
+hr { border: 0; border-top: 1px solid var(--color-line); margin: 0; }

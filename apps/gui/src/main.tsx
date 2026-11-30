@@ -11,6 +11,8 @@ import { startTheme } from "./lib/theme";
 import { startPhoneViewport } from "./platform/viewport";
 import { installTauriBridge } from "./tauriBridge";
 import "./fonts.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
 import "./styles.css";
 import "./shell/shell.css";
 import "./mobile.css";

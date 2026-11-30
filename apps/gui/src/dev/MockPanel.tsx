@@ -1,21 +1,13 @@
 // The scenario switcher, bottom right, only in `preview:mock`.
 
 import { useState } from "react";
-import { PAPERS, setTheme, useTheme, type Mode, type Paper } from "../lib/theme";
+import { MODES, setTheme, useTheme } from "../lib/theme";
 import { SCENARIOS } from "./scenarios";
 
 export function MockPanel({ current, narrow, go }: { current: string; narrow: boolean; go: (scenario: string, narrow: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const theme = useTheme();
   const scenario = SCENARIOS.find((s) => s.key === current);
-  const looks: { label: string; mode: Mode; paper?: Paper }[] = [
-    ...PAPERS.map((p) => ({ label: p.label, mode: "light" as Mode, paper: p.key })),
-    { label: "深色", mode: "dark", paper: theme.paper === "ink" ? "plain" : undefined },
-    { label: "深色·墨", mode: "dark", paper: "ink" },
-  ];
-  const on = (l: (typeof looks)[number]) =>
-    theme.mode === l.mode && (l.mode === "dark" ? (theme.paper === "ink") === (l.paper === "ink") : theme.paper === l.paper);
-
   if (!open) {
     return (
       <button className="mock-pill" onClick={() => setOpen(true)} title="mock 预览：切换场景">
@@ -46,8 +38,8 @@ export function MockPanel({ current, narrow, go }: { current: string; narrow: bo
         窄窗口（900px）
       </label>
       <div className="mock-looks">
-        {looks.map((l) => (
-          <button key={l.label} className={on(l) ? "on" : ""} onClick={() => setTheme(l.paper ? { mode: l.mode, paper: l.paper } : { mode: l.mode })}>
+        {MODES.map((l) => (
+          <button key={l.key} className={theme.mode === l.key ? "on" : ""} onClick={() => setTheme({ mode: l.key })}>
             {l.label}
           </button>
         ))}

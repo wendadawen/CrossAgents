@@ -10,7 +10,8 @@ import { createRoot } from "react-dom/client";
 import { startTheme } from "../lib/theme";
 import { MockBridge } from "./MockBridge";
 import { MockPanel } from "./MockPanel";
-import { DEFAULT_SCENARIO, SCENARIOS } from "./scenarios";
+import { DEFAULT_SCENARIO, SCENARIOS, V5_UI_SCENARIO } from "./scenarios";
+import { V5UiGallery } from "./V5UiGallery";
 import "./mock.css";
 
 const LAST = "crossagents.mock.scenario";
@@ -63,6 +64,13 @@ export function install(): boolean {
     frame.title = `CrossAgents（${width}px）`;
     root.appendChild(frame);
     panel(scenario.key, true);
+    return false;
+  }
+
+  if (scenario.key === V5_UI_SCENARIO) {
+    startTheme();
+    createRoot(document.getElementById("root")!).render(<V5UiGallery />);
+    if (!embedded) panel(scenario.key, false);
     return false;
   }
 

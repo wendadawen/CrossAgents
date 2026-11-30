@@ -1,0 +1,9 @@
+.ib {
+  display: inline-grid; place-items: center; flex: none;
+  width: var(--hit); height: var(--hit); padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-secondary);
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.ib:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
+.ib[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
+.ib:disabled { opacity: 0.45; }
