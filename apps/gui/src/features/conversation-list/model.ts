@@ -15,7 +15,6 @@ import type { Work } from "@bindings/Work";
 import { listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
-import { sessionOfOf } from "../../lib/relations.ts";
 import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
 import { CENTRE_MACHINE, contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
 import type { WaitItem } from "../wait/model.ts";
@@ -162,7 +161,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   const workLeads = new Set<string>(works.map((w) => w.lead));
   const leadIds = new Set<string>(workLeads);
   for (const { run } of runs) if (run.planner) leadIds.add(run.planner);
-  // 执行者：做过任务或评审任务、又不是哪个 Leader 的人，或本身标着是某个对话的执行会话。
+  // 执行者：做过任务或评审任务、又不是哪个 Leader 的人。
   const executorIds = new Set<string>();
   for (const { tasks } of runs) {
     for (const t of tasks) {
@@ -172,7 +171,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   }
   // 名字只在工作组里出现：单人对话用主题，还没主题时是「新对话」。
   const members = workGroupMembers(works, runs);
-  const isExecutor = (a: Agent) => !leadIds.has(a.id) && (executorIds.has(a.id) || !!sessionOfOf(a));
+  const isExecutor = (a: Agent) => !leadIds.has(a.id) && executorIds.has(a.id);
 
   const waitingAgents = new Set<string>();
   const waitingRoutes = new Set<string>();

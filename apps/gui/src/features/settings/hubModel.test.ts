@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HubStatus } from "../../bridge.d.ts";
-import { busyAgents, formatUptime, isRemoteRefusal, isUnknownRoute, staleHubText, toHubView } from "./hubModel.ts";
+import { busyAgents, formatUptime, isRemoteRefusal, staleHubText, toHubView } from "./hubModel.ts";
 
 const status = (extra: Partial<HubStatus> = {}): HubStatus => ({
   running: true, pid: 1, running_version: "0.3.70", shipped_version: "0.3.70", ui_version: "0.3.71",
@@ -41,13 +41,6 @@ test("the stale banner needs a running hub older than the window", () => {
   assert.equal(staleHubText(status()), null);
   assert.equal(staleHubText(status({ running: false, older_than_ui: true })), null);
   assert.equal(staleHubText(undefined), null);
-});
-
-test("only a bare 404 is an unknown route", () => {
-  assert.equal(isUnknownRoute(404, ""), true);
-  assert.equal(isUnknownRoute(404, " \n"), true);
-  assert.equal(isUnknownRoute(404, '{"error":{"code":"not_found","message":"x"}}'), false);
-  assert.equal(isUnknownRoute(500, ""), false);
 });
 
 test("a remote-mode refusal is told apart from a failure", () => {

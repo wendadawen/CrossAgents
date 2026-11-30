@@ -18,8 +18,7 @@ import type { BackgroundWatch } from "@bindings/BackgroundWatch";
 import type { VerifyingTask } from "@bindings/VerifyingTask";
 import { api, errorText } from "./api";
 import { BrowserBody } from "./browser";
-import { Avatar, ErrorBox, Icon, displayName, isAgent, sessionHref, shownAgentId, useAgents } from "./components";
-import { sessionOfOf } from "./lib/relations";
+import { Avatar, ErrorBox, Icon, displayName, isAgent, sessionHref, useAgents } from "./components";
 import { board, countdown, elapsed, watchOn, withoutReminder, type Split } from "./lib/background";
 import { CommitGraphView } from "./commitgraph";
 import { ChangeStat, DiffView } from "./diffview";
@@ -38,7 +37,7 @@ import { usePlatform } from "./platform";
 import { TaskDetail } from "./views/Run";
 import { paneRows } from "./lib/taskPane";
 import { stClass } from "./lib/taskWord";
-import { executionOf, onHubEvent, useHubData } from "./hub";
+import { onHubEvent, useHubData } from "./hub";
 
 /** The panel covers the conversation (medium) or is a page of its own (narrow) instead of sitting beside it. */
 export function useToolsFloat() {
@@ -433,7 +432,7 @@ function BgSections({ board, pick, now, onCancel }: { board: Picked; pick: "near
               <div className="bg-meta small muted">
                 {v.run_title}
                 {v.assignee_name && " · "}
-                {v.assignee_name && (v.assignee ? <a href={sessionHref(shownAgentId(v.assignee))}>{sessionOfOf(executionOf(v.assignee))?.name ?? v.assignee_name}</a> : v.assignee_name)}
+                {v.assignee_name && (v.assignee ? <a href={sessionHref(v.assignee)}>{v.assignee_name}</a> : v.assignee_name)}
                 {` · ${v.checks} 项检查`}
               </div>
             </div>

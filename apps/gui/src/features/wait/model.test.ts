@@ -179,12 +179,3 @@ test("doneWordFor 只认完整的「拒绝 / 不允许」", () => {
   assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "now"), "已允许");
   assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "不允许"), "已拒绝");
 });
-
-test("F4：执行者（克隆会话）提的普通问题，「X 问」里的 X 是队友名", () => {
-  const clone = { id: "w-1a2b-a", name: "w-1a2b-a", topic: null, session_of: { id: "lin", name: "Lin", task_key: "t1" } };
-  const out = toWaitItems({ items: [human("q", { from: "w-1a2b-a", text: "用哪个库？" })], runs: [], agents: [...agents, clone], works, now });
-  assert.equal(out[0].text, "Lin 问：用哪个库？");
-  assert.deepEqual(out[0].who, { id: "w-1a2b-a", name: "Lin" });
-  // 没有 session_of 的普通对话不受影响。
-  assert.equal(derive([human("q2")])[0].text, "Theo 问：二维码多久过期？");
-});

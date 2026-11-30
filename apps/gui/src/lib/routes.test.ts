@@ -37,7 +37,6 @@ test("parentRouteOf steps cleanly up nested and detail hierarchies", () => {
 
 test("every page but the list is pushed on it", () => {
   assert.equal(isDetailRoute([]), false);
-  assert.equal(isDetailRoute(["todos"]), false);
   assert.equal(isDetailRoute(["settings", "usage"]), true);
   assert.equal(isSettingsRoot(["settings"]), true);
   assert.equal(isSettingsRoot(["settings", "about"]), false);
