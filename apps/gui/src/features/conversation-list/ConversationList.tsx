@@ -1,0 +1,152 @@
+// The list itself (docs/design/v5 README §2.2): 置顶, one group per project, 不在项目里, and 已归档
+// folded at the bottom; with a search, what the hub found inside conversations. It takes the
+// view-model and callbacks and fetches nothing. Rows are dragged to reorder them or to move them
+// into another project (useRowGestures).
+import { useState } from "react";
+import { markParts } from "../../lib/sidebarTree";
+import { ConversationRow } from "./ConversationRow";
+import { GroupHeader } from "./GroupHeader";
+import type { ConversationGroup, ConversationListView, ConversationRow as RowModel } from "./model";
+import { useRowGestures, type DropTarget } from "./useRowGestures";
+import styles from "./ConversationList.module.css";
+
+export type ConversationListProps = {
+  view: ConversationListView;
+  /** The route on screen; its row is marked. */
+  currentRoute: string;
+  editingKey: string | null;
+  /** Hub is still answering the content search. */
+  contentPending: boolean;
+  loading: boolean;
+  onMenu: (row: RowModel, anchor: HTMLElement) => void;
+  /** The menu is in the way of a drag. */
+  onCloseMenu: () => void;
+  onRename: (row: RowModel, title: string) => void;
+  onEndRename: () => void;
+  /** Row `key` of group `groupKey` was dropped at place `to` of that group. */
+  onReorder: (groupKey: string, key: string, to: number) => void;
+  /** Row `key` was dropped on another project (`group.kind` project or none). */
+  onMoveToProject: (key: string, group: ConversationGroup) => void;
+};
+
+function Snippet({ text, terms }: { text: string; terms: string[] }) {
+  return (
+    <span className={styles.snippet}>
+      {markParts(text, terms).map((part, i) => (part.hit ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
+    </span>
+  );
+}
+
+export function ConversationList(p: ConversationListProps) {
+  const { view } = p;
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const find = (key: string) => view.groups.flatMap((g) => g.rows).find((r) => r.key === key);
+
+  const { gesture, drag, ghost } = useRowGestures({
+    canDrag: (key) => !!find(key) && p.editingKey !== key,
+    titleOf: (key) => find(key)?.title ?? "",
+    onLongPress: (key, el) => {
+      const row = find(key);
+      if (row) p.onMenu(row, el);
+    },
+    onDragStart: p.onCloseMenu,
+    onDrop: (key, from, target: DropTarget) => {
+      const row = find(key);
+      if (!row) return;
+      if (target.groupKey === from) {
+        if (target.kind !== "row" || target.key === key) return;
+        const shown = view.groups.find((g) => g.key === from)?.rows.map((r) => r.key) ?? [];
+        const without = shown.filter((k) => k !== key);
+        const at = without.indexOf(target.key);
+        if (at < 0) return;
+        p.onReorder(from, key, target.after ? at + 1 : at);
+        return;
+      }
+      const group = view.groups.find((g) => g.key === target.groupKey);
+      if (group && group.kind !== "pinned" && row.movable && group.projectKey !== row.projectKey) p.onMoveToProject(key, group);
+    },
+  });
+
+  const dragged = drag ? find(drag.key) : undefined;
+  // While a row of a project is dragged it can always be dropped out of the project.
+  const showNone = !!dragged && dragged.movable && !!dragged.projectKey && !view.groups.some((g) => g.kind === "none");
+  const mark = (groupKey: string, key: string): "before" | "after" | null => {
+    const o = drag?.over;
+    if (!o || o.kind !== "row" || o.groupKey !== groupKey || o.key !== key || o.key === drag?.key) return null;
+    return o.after ? "after" : "before";
+  };
+  const droppable = (g: ConversationGroup) => g.kind !== "pinned" && !!dragged && dragged.movable && g.projectKey !== dragged.projectKey;
+
+  const rowOf = (row: RowModel, groupKey: string) => (
+    <ConversationRow
+      key={row.key}
+      row={row}
+      selected={row.route === p.currentRoute}
+      editing={p.editingKey === row.key}
+      dragging={drag?.key === row.key}
+      dropMark={drag && drag.groupKey === groupKey ? mark(groupKey, row.key) : null}
+      gesture={row.archived ? undefined : gesture(row.key, groupKey)}
+      onMenu={p.onMenu}
+      onRename={p.onRename}
+      onEndRename={p.onEndRename}
+    />
+  );
+
+  if (p.loading) return <p className={styles.empty}>读取中</p>;
+  const { archived } = view;
+  return (
+    <div className={styles.list}>
+      {view.empty ? (
+        <p className={styles.empty}>{view.empty === "no-match" ? "没有匹配的对话" : "还没有对话"}</p>
+      ) : (
+        <>
+          {view.groups.map((g) => {
+            const over = drag?.over;
+            const dropHere = !!over && over.groupKey === g.key && droppable(g);
+            return (
+              <section key={g.key} className={`${styles.group} ${dropHere ? styles.drop : ""}`} data-group-key={g.key} aria-label={g.name}>
+                <GroupHeader name={g.name} icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"} />
+                <div className={styles.rows}>{g.rows.map((row) => rowOf(row, g.key))}</div>
+              </section>
+            );
+          })}
+          {showNone && (
+            <section className={`${styles.group} ${drag?.over?.groupKey === "none" ? styles.drop : ""}`} data-group-key="none">
+              <GroupHeader name="不在项目里" />
+              <p className={styles.hint}>拖到这里移出项目</p>
+            </section>
+          )}
+        </>
+      )}
+
+      {view.terms.length > 0 && (view.contentRows.length > 0 || p.contentPending) && (
+        <section className={styles.group} aria-busy={p.contentPending}>
+          <GroupHeader name="内容里有" />
+          {p.contentPending && <span className={styles.hint}>搜索中</span>}
+          {view.contentRows.map((hit) => (
+            <a key={hit.agentId} className={styles.hit} href={hit.messageId ? `#/s/${encodeURIComponent(hit.agentId)}/m/${encodeURIComponent(hit.messageId)}` : `#/s/${encodeURIComponent(hit.agentId)}`} title={hit.title}>
+              <span className={styles.hitTitle}>
+                <span>{hit.title}</span>
+                {hit.archived && <span className={styles.tag}>已归档</span>}
+              </span>
+              <Snippet text={hit.snippet} terms={view.terms} />
+            </a>
+          ))}
+        </section>
+      )}
+
+      {archived.count > 0 && (
+        <section className={styles.group} data-group-key="archived">
+          <GroupHeader name="已归档" fold={{ open: archivedOpen, count: archived.count, onToggle: () => setArchivedOpen((v) => !v) }} />
+          {archivedOpen && <div className={styles.rows}>{archived.rows.map((row) => rowOf(row, "archived"))}</div>}
+        </section>
+      )}
+
+      {drag && (
+        <div ref={ghost} className={styles.ghost} aria-hidden="true">
+          {drag.title}
+        </div>
+      )}
+    </div>
+  );
+}

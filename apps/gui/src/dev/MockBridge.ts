@@ -1345,6 +1345,8 @@ export class MockBridge implements CrossAgentsBridge {
         if (!a) return json(404, { error: { code: "not_found", message: "agent not found" } });
         const { cwd } = body as { cwd: string };
         a.cwd = cwd;
+        // Moving a conversation moves its home too: the list groups by it.
+        a.home = cwd;
         this.emit({ type: "agent.updated", data: { agent: a } });
         return json(200, a);
       }
@@ -1451,6 +1453,14 @@ export class MockBridge implements CrossAgentsBridge {
         }
         const to = m[2] === "approve" ? "running" : m[2] === "reject" ? "planning" : "cancelled";
         this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to, note: m[2] === "reject" ? ((body as { reason?: string })?.reason ?? null) : null } });
+        return json(200, d);
+      }
+      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/land$/))) {
+        // Merging a finished round into its base branch (crates/orchestrator/src/landing.rs).
+        const d = s.runs.find((x) => x.run.id === m![1]);
+        if (!d) return notFound("run");
+        d.run.landed = { mode: (body as { mode: LandMode }).mode, by: "person", reference: "7c1e9d2", at: new Date().toISOString() };
+        this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to: d.run.status, note: null } });
         return json(200, d);
       }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/policy$/))) {

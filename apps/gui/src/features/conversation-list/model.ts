@@ -1,7 +1,7 @@
 /**
  * 对话列表的 view-model（docs/design/v5 README §2.2、§3.4；ARCHITECTURE §2.1）。
  *
- * 输入是 shell/ConversationListPane.tsx 现在用的 hub 数据，输出是分组和行：置顶、各项目、
+ * 输入是 旧的 shell/ConversationListPane.tsx（已删） 现在用的 hub 数据，输出是分组和行：置顶、各项目、
  * 不在项目里、已归档（最底下，默认收起）。一行最多一个点：等你 / 失败 / 在做，空闲没有点。
  * 团队对话就是一行普通对话（路由暂时仍指向工作组页，第 3 轮再改）；执行者的对话不出现。
  * 纯函数：不 import React 和数据层运行时，now 作参数。

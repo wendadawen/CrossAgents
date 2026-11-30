@@ -3,7 +3,7 @@
  *
  * 把 question、permission、待批准的计划、待合并的轮汇成一组条目；列表顶部和对话输入框上方共用
  * 这一份输出。纯函数：不 import React 和数据层运行时，now 作参数。出错、通知不进「等你」
- * （失败只是列表行的红点）。逻辑读自 lib/todos.ts 和 views/TodosView.tsx。
+ * （失败只是列表行的红点）。逻辑读自旧的 lib/todos.ts 和待办页（已删）。
  */
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
@@ -11,6 +11,7 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { planWaitsForPerson } from "../../lib/policy.ts";
+import { sessionOfOf, type AgentRelations } from "../../lib/relations.ts";
 import { runState } from "../../lib/taskState.ts";
 
 /** question 回答；confirm 允许 / 不允许等确认；plan 批准计划；merge 合并一轮。 */
@@ -54,7 +55,7 @@ export type WaitInput = {
   items: readonly HumanItem[];
   runs: readonly WaitRun[];
   /** 提问的人和对话标题要用到的 agent（含已归档的也无妨）。 */
-  agents: readonly Pick<Agent, "id" | "name" | "topic">[];
+  agents: readonly (Pick<Agent, "id" | "name" | "topic"> & Pick<AgentRelations, "session_of">)[];
   works: readonly Pick<Work, "id" | "title" | "lead">[];
   now: number;
 };
@@ -123,7 +124,8 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
     // 出错、通知不进「等你」；已处理的也不在。
     if (item.status !== "open" || item.kind === "notice") continue;
     const agent = byAgent.get(item.from);
-    const who = agentName(agent, item.from);
+    // 执行者是队友的克隆会话：问题里的「X 问」写队友名，不写克隆会话名（和权限请求一样）。
+    const who = sessionOfOf(agent)?.name || agentName(agent, item.from);
     const { kind, text, doneWord, who: shownWho } = humanText(item, who);
     const detail = item.run_id ? byRun.get(item.run_id) : undefined;
     // 带 run_id 的（执行者的问题和权限请求也是）属于那一轮所在的对话：团队对话或 Leader 的对话；
@@ -148,7 +150,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
 
   for (const { run } of runs) {
     const round = roundNumber(run, runs);
-    // 真有一个待处理的 approval 条目时，计划卡不再重复（和 lib/todos.ts 一致）。
+    // 真有一个待处理的 approval 条目时，计划卡不再重复（和旧待办页一致）。
     const hasApproval = items.some((i) => i.status === "open" && i.action === "approval" && i.run_id === run.id && !i.task_id);
     const planner = byAgent.get(run.planner);
     const who = { id: run.planner, name: agentName(planner, run.planner) };

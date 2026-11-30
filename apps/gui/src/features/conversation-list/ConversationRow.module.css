@@ -1,0 +1,37 @@
+.row {
+  position: relative; display: flex; align-items: center; gap: var(--space-1);
+  border-radius: var(--radius-sm); touch-action: pan-y; user-select: none; -webkit-touch-callout: none;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.row:hover { background: var(--color-hover); }
+.selected, .selected:hover { background: var(--color-selected); }
+.open {
+  display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0;
+  min-height: var(--hit); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
+  color: var(--color-text); font-size: var(--text-md); text-decoration: none; -webkit-user-drag: none;
+}
+.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark { display: inline-flex; align-items: center; flex: none; min-width: var(--space-2); justify-content: flex-end; }
+.time { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.more {
+  display: none; place-items: center; flex: none; width: var(--hit); height: var(--hit); margin-left: calc(-1 * var(--hit));
+  padding: 0; border: 0; border-radius: var(--radius-sm); background: var(--color-hover); color: var(--color-text-secondary);
+}
+.more:hover { background: var(--color-selected); color: var(--color-text); }
+@media (hover: hover) {
+  .row:hover .more, .row:focus-within .more { display: inline-grid; }
+  .row:hover .mark, .row:focus-within .mark { visibility: hidden; }
+}
+.rename {
+  flex: 1; min-width: 0; min-height: calc(var(--hit) - var(--space-2)); margin: var(--space-1) var(--space-2);
+  padding: 0 var(--space-2); border: 1px solid var(--color-line-strong); border-radius: var(--radius-sm);
+  background: var(--color-canvas); color: var(--color-text); font: inherit; font-size: var(--text-md);
+}
+.rename:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+.dragging { opacity: 0.4; }
+.before::before, .after::after {
+  content: ""; position: absolute; left: var(--space-2); right: var(--space-2); height: 2px; border-radius: var(--radius-full);
+  background: var(--color-accent); pointer-events: none;
+}
+.before::before { top: -1px; }
+.after::after { bottom: -1px; }

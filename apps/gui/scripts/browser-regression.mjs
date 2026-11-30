@@ -203,7 +203,7 @@ async function runUiRegression(page, url) {
 
 // Scenarios that must fit a 390px phone without sideways scrolling (docs/design/v5 ARCHITECTURE §4.3):
 // each new v5 scene is added here; the check runs on a touch viewport, where the shell is one screen.
-const NARROW_SCENARIOS = ["v5-offline"];
+const NARROW_SCENARIOS = ["v5-offline", "v5-list", "v5-list-calm"];
 
 async function runNarrowRegression(url) {
   const phone = await launchCdpBrowser({ width: 390, height: 844, mobile: true, noSandbox: !!process.env.CA_SHOT_NO_SANDBOX, onConsoleError: (msg) => console.error(msg) });

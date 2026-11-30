@@ -1,0 +1,63 @@
+// One conversation in the list (docs/design/v5 README §2.2): its title, and at the right either
+// a dot (等你 / 在做 / 失败; at most one) or, when nothing is going on, only the time. A team
+// conversation is a row like any other. On a pointer a ⋯ shows on hover; on a touch screen a long
+// press opens the menu (the gesture lives in useRowGestures, the menu in the page).
+import { MoreHorizontal } from "lucide-react";
+import type { HTMLAttributes, MouseEvent } from "react";
+import { WorkTitleEditor } from "../../lib/WorkTitleEditor";
+import { Dot } from "../../ui/Dot";
+import type { Status } from "../../ui/Status";
+import type { ConversationDot, ConversationRow as RowModel } from "./model";
+import styles from "./ConversationRow.module.css";
+
+const DOT_STATUS: Record<Exclude<ConversationDot, "none">, Status> = { wait: "wait", failed: "bad", busy: "doing" };
+
+export type ConversationRowProps = {
+  row: RowModel;
+  selected: boolean;
+  editing: boolean;
+  dragging?: boolean;
+  /** Where the dragged row would land relative to this one. */
+  dropMark?: "before" | "after" | null;
+  /** Pointer handlers of the gesture (long press, drag), spread on the row. */
+  gesture?: HTMLAttributes<HTMLElement>;
+  onMenu: (row: RowModel, anchor: HTMLElement) => void;
+  onRename: (row: RowModel, title: string) => void;
+  onEndRename: () => void;
+};
+
+export function ConversationRow({ row, selected, editing, dragging, dropMark, gesture, onMenu, onRename, onEndRename }: ConversationRowProps) {
+  const cls = [styles.row, selected ? styles.selected : "", dragging ? styles.dragging : "", dropMark ? styles[dropMark] : ""].filter(Boolean).join(" ");
+  const more = (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    onMenu(row, e.currentTarget);
+  };
+  return (
+    <div
+      className={cls}
+      data-row-key={row.key}
+      onContextMenu={(e) => {
+        if (editing) return;
+        e.preventDefault();
+        onMenu(row, e.currentTarget);
+      }}
+      {...(editing ? {} : gesture)}
+    >
+      {editing ? (
+        <WorkTitleEditor className={styles.rename} label="对话名称" value={row.title} onSave={(title) => onRename(row, title)} onCancel={onEndRename} />
+      ) : (
+        <>
+          <a className={styles.open} href={row.route} draggable={false} aria-current={selected ? "page" : undefined} title={row.title}>
+            <span className={styles.title}>{row.title}</span>
+            <span className={styles.mark}>
+              {row.dot !== "none" ? <Dot status={DOT_STATUS[row.dot]} label={row.dotWord} /> : <time className={styles.time} dateTime={row.updatedAt} title={row.updatedAt}>{row.timeText}</time>}
+            </span>
+          </a>
+          <button type="button" className={styles.more} onClick={more} aria-label={`更多：${row.title}`} aria-haspopup="menu">
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

@@ -27,6 +27,7 @@ import { workspaceState } from "../views/Workspace.mock";
 import type { MockState, Step } from "./MockBridge";
 import { mockInviteCode } from "./MockBridge";
 import { FEATURES } from "../lib/features";
+import { calmScene, listScene } from "./v5List.mock";
 
 export type Scenario = {
   key: string;
@@ -442,8 +443,8 @@ export const SCENARIOS: Scenario[] = [
     state: workspaceState(),
     route: "#/",
     script: [{ at: 900, act: () => {
-      const row = document.querySelectorAll<HTMLElement>(".ca-conv-row")[1];
-      row?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 40, clientY: 40 }));
+      const row = document.querySelectorAll<HTMLElement>("[data-row-key]")[1];
+      row?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 1, button: 0, clientX: 40, clientY: 40 }));
     } }],
   }) },
   { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/usage", script: [] }) },
@@ -1341,6 +1342,22 @@ SCENARIOS.push({
     };
   },
 });
+
+/** The conversation list with 「等你」 on top (docs/design/v5 ARCHITECTURE §4.4). */
+SCENARIOS.push(
+  {
+    key: "v5-list",
+    label: "v5 对话列表",
+    hint: "顶部三张「等你」卡片（问题、确认、合并）；置顶、两个项目、不在项目里、折叠的已归档；在做、等你、失败、空闲各一行，还有一个很长的标题",
+    build: listScene,
+  },
+  {
+    key: "v5-list-calm",
+    label: "v5 对话列表（没有等你）",
+    hint: "没有要处理的事：「等你」一块不显示，直接是对话",
+    build: calmScene,
+  },
+);
 
 export const DEFAULT_SCENARIO = "running";
 

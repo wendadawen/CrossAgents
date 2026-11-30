@@ -20,7 +20,10 @@ export function onConvSearch(take: () => void): () => void {
   return () => listeners.delete(take);
 }
 
-/** Whether the list is off screen behind a page: a narrow window showing a detail page. */
+/** Whether the list is off screen behind a page: a narrow container showing a page pushed on the list. */
 export function listCovered(): boolean {
-  return typeof matchMedia !== "undefined" && matchMedia("(max-width: 759px)").matches && !!document.querySelector(".ca-shell.ca-is-detail");
+  const list = document.querySelector(".frame-list");
+  // Folded away by the person (Ctrl+B) is another matter: the caller unfolds it.
+  if (!list || document.querySelector('.frame[data-list="hidden"]')) return false;
+  return getComputedStyle(list).display === "none";
 }
