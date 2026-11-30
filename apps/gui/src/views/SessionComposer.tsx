@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useAutoHeight } from "./composer/autoHeight";
 import { shortcutPlatform } from "../lib/shortcuts";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
@@ -113,8 +114,7 @@ export function Composer({
   capabilities,
   driver,
   delivery,
-  draft,
-  setDraft,
+  cite,
   plans,
   onPlanDone,
   mates,
@@ -124,8 +124,8 @@ export function Composer({
   driver: string | null;
   /** The hub's delivery state: the one word on whether a message would wait (P1-4). */
   delivery: DeliveryStatus;
-  draft: string;
-  setDraft: (text: string) => void;
+  /** Text to quote into the draft; each new `n` is appended once. */
+  cite?: { n: number; text: string };
   plans: RunDetail[];
   onPlanDone: () => void;
   /** Agents @ offers, besides the models. */
@@ -135,6 +135,15 @@ export function Composer({
   const [error, setError] = useState<string>();
   const [deferred, setDeferred] = useState<string[]>([]);
   const [keepNote, setKeepNote] = useState<string>();
+  // The draft lives here, not in the conversation: a keystroke re-renders only the composer.
+  const [draft, setDraft] = useState("");
+  const citedN = useRef(0);
+  useEffect(() => {
+    if (!cite || cite.n === citedN.current) return;
+    citedN.current = cite.n;
+    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${cite.text}\n\n` : `${cite.text}\n\n`));
+    ref.current?.focus();
+  }, [cite]);
   const ref = useRef<HTMLTextAreaElement>(null);
   // A one-person conversation shows no name: the box speaks to the model it runs on.
   const named = goesByName(agent, useWorkGroupMembers());
@@ -185,12 +194,7 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const pressedInside = useRef(0);
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  }, [draft, plan]);
+  useAutoHeight(ref, 240, [draft, plan]);
 
   useEffect(() => {
     if (!touch && !plan) ref.current?.focus();
