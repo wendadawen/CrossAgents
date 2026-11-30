@@ -27,7 +27,7 @@ export function HomeWorkOptions({
   onTeam: (team: Member[]) => void;
 }) {
   return (
-    <div className={`card home-options ${styles.options}`} aria-label="工作组选项">
+    <div className={`card home-options ${styles.options}`} aria-label="团队选项">
       <div className={styles.section}>
         <span className={styles.label} title="队员做事时，危险操作怎么处理">
           队员权限

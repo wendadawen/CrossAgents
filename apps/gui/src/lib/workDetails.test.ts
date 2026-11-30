@@ -4,7 +4,7 @@ import type { WorkDetail } from "@bindings/WorkDetail";
 import { WorkDetails } from "./workDetails.ts";
 
 const detail = (id: string): WorkDetail => ({
-  work: { id, title: id, repo: "/repo", lead: "lead", created_at: "1", updated_at: "1" },
+  work: { id, title: id, repo: "/repo", lead: "lead", team: [], created_at: "1", updated_at: "1" },
   runs: [],
   history: [],
 });

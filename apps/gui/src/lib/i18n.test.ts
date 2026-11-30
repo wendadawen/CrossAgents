@@ -31,7 +31,7 @@ test("every locale has every key", () => {
 test("placeholders are filled, unknown ones are left alone", () => {
   assert.equal(t("common.more", { n: 3 }), "更多 (3)");
   assert.equal(t("hub.offline", {}), "未连接：{reason}");
-  assert.equal(t("home.run"), "工作组");
+  assert.equal(t("home.run"), "团队");
 });
 
 test("an unknown locale falls back to zh-CN", () => {

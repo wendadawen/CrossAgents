@@ -758,7 +758,7 @@ export function HomeView() {
             />
           )}
           {/* Two parts that keep their place in both modes: the chips a start is set up with
-              (as in Cursor's box: 单人 / 工作组, the model and its reasoning, where, which
+              (as in Cursor's box: 单人 / 团队, the model and its reasoning, where, which
               machine) on the left, scrolling sideways when there is no room; the actions stay
               pinned to the bottom right. */}
           <div className={`bar ${styles.bar}`}>
@@ -775,9 +775,9 @@ export function HomeView() {
                   aria-checked={mode === "run"}
                   disabled={isRemoteNode}
                   onClick={() => setMode("run")}
-                  title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
+                  title={isRemoteNode ? "远程节点只能单人对话，团队请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
                 >
-                  工作组
+                  团队
                 </button>
               </div>
               {setup}
@@ -785,7 +785,7 @@ export function HomeView() {
                 className={styles.shrink}
                 icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
                 label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
-                title={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "工作组在这个项目里做")}
+                title={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
                 items={wsItems}
                 up
               />
