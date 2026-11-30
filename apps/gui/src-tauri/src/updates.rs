@@ -1039,8 +1039,8 @@ pub fn take_hidden_restart() -> bool {
 }
 
 /// Quitting the app installs a downloaded update (when the switch is on), so the next launch
-/// is the new version without a restart in between. The hub keeps running and is replaced by
-/// the new one when the app next starts (startup.rs `ensure_running`).
+/// is the new version without a restart in between. The hub keeps running; the new bundled hub
+/// replaces it only when the person restarts it (`hub_restart`).
 pub fn install_on_exit(app: &AppHandle) {
     if !configured(app) || !load_mirror_config().auto_install {
         return;
