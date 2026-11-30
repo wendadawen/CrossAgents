@@ -579,11 +579,12 @@ fn apply_period_usage(status: &mut AccountStatus, value: &Value) {
             reached: used >= 100.0,
         });
     }
+    // One full pool (say API) only limits the models drawn from it: the account is at its
+    // limit when the total (or team-wide) pool is full, or when every pool is.
+    status.limit_reached = primary.is_some_and(|used| used >= 100.0)
+        || overall.is_some_and(|used| used >= 100.0)
+        || (!groups.is_empty() && groups.iter().all(|group| group.reached));
     status.limits = groups;
-    status.limit_reached = [primary, auto, api, overall, individual, pooled]
-        .into_iter()
-        .flatten()
-        .any(|used| used >= 100.0);
 }
 
 /// A percentage as a number or a numeric string; anything else (absent, blank, not a
@@ -930,6 +931,39 @@ mod tests {
         assert!(status.limits.iter().all(|g| !g.reached));
     }
 
+    /// One full pool (API) is not the account at its limit; only the total pool is.
+    #[test]
+    fn one_full_pool_does_not_limit_the_account() {
+        let mut status = blank_status();
+        apply_period_usage(
+            &mut status,
+            &json!({
+                "planUsage": {
+                    "totalPercentUsed": 71, "autoPercentUsed": 65, "apiPercentUsed": 100
+                },
+                "spendLimitUsage": {
+                    "individualUsed": 32, "individualLimit": 100,
+                    "pooledUsed": 94, "pooledLimit": 100
+                }
+            }),
+        );
+        assert!(!status.limit_reached);
+        let reached: Vec<&str> = status
+            .limits
+            .iter()
+            .filter(|g| g.reached)
+            .map(|g| g.id.as_str())
+            .collect();
+        assert_eq!(reached, ["api"]);
+
+        let mut full = blank_status();
+        apply_period_usage(
+            &mut full,
+            &json!({ "planUsage": { "totalPercentUsed": 100, "apiPercentUsed": 20 } }),
+        );
+        assert!(full.limit_reached);
+    }
+
     /// A field that is missing, renamed, or not a number is skipped; nothing is invented and
     /// no percentage is hard-coded.
     #[test]
@@ -979,13 +1013,13 @@ mod tests {
     }
 
     #[test]
-    fn any_percentage_at_a_hundred_reaches_the_limit() {
+    fn a_full_pool_marks_only_its_group_and_all_full_marks_the_account() {
         let mut status = blank_status();
         apply_period_usage(
             &mut status,
             &json!({ "planUsage": { "totalPercentUsed": 99, "autoPercentUsed": "100" } }),
         );
-        assert!(status.limit_reached);
+        assert!(!status.limit_reached);
         assert!(!status.limits[0].reached);
         assert!(status.limits[1].reached);
 
