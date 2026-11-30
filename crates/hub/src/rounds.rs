@@ -53,9 +53,8 @@ pub fn decides(tool: &str) -> bool {
             | "human_notify"
             | "task_ask"
             | "task_answer"
-            // Shared notes and lessons, and branch sync.
+            // Shared notes and branch sync.
             | "note_write"
-            | "lesson_report"
             | "branch_sync"
             // Reminders and watches the agent sets for itself.
             | "remind_set"
@@ -565,8 +564,6 @@ mod tests {
             "usage_get",
             "note_read",
             "note_list",
-            "lesson_search",
-            "lesson_get",
             "agent_list",
             "whoami",
             "watch_list",
@@ -584,7 +581,6 @@ mod tests {
             "run_land",
             "task_complete",
             "note_write",
-            "lesson_report",
             "branch_sync",
         ] {
             assert!(decides(change), "{change} decides");

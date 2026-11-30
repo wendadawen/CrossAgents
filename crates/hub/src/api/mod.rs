@@ -314,8 +314,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/git/graph", get(git_graph))
         .route("/v1/events", get(events))
         .route("/v1/shutdown", post(shutdown))
-        .merge(crate::api_projects::router())
-        .merge(crate::lessons::router())
         .merge(crate::api_terminal::router())
         .merge(crate::api_nodes::control_router())
         .merge(crate::browser::router())

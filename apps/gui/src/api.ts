@@ -70,8 +70,6 @@ import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
 import type { RenameWorkRequest } from "@bindings/RenameWorkRequest";
 import type { WorkDetail } from "@bindings/WorkDetail";
-import type { ListProjectsResponse } from "@bindings/ListProjectsResponse";
-import type { ProjectInfo } from "@bindings/ProjectInfo";
 import type { ListSessionCandidatesResponse } from "@bindings/ListSessionCandidatesResponse";
 import type { ApproveRunRequest } from "@bindings/ApproveRunRequest";
 import type { RejectRunRequest } from "@bindings/RejectRunRequest";
@@ -83,10 +81,6 @@ import type { QueuedReason } from "@bindings/QueuedReason";
 import type { Transcript } from "@bindings/Transcript";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
-import type { LessonStatus } from "@bindings/LessonStatus";
-import type { ListLessonsResponse } from "@bindings/ListLessonsResponse";
-import type { BindProjectRequest } from "@bindings/BindProjectRequest";
-import type { MergeProjectsRequest } from "@bindings/MergeProjectsRequest";
 import type { FileTreeResponse } from "@bindings/FileTreeResponse";
 import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileStatusResponse } from "@bindings/FileStatusResponse";
@@ -211,7 +205,7 @@ export function refuseRequests(reason: string | undefined) {
   refusal = reason;
 }
 
-async function request<T>(method: Method, path: string, body?: unknown, opts: { text?: boolean } = {}): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   if (refusal && path !== "/v1/info") throw new ApiError(0, "version_mismatch", refusal);
   const response = await send(method, path, body);
   if (response.status >= 400) {
@@ -221,7 +215,6 @@ async function request<T>(method: Method, path: string, body?: unknown, opts: { 
     if (response.status === 403) noteForbidden(method, path, error.message);
     throw error;
   }
-  if (opts.text) return response.body as T;
   return (response.body ? JSON.parse(response.body) : undefined) as T;
 }
 
@@ -448,9 +441,6 @@ export const api = {
    * worker tasks start from (omitted: the first member). Answers with the updated round. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
     request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
-  /** The projects the hub knows, with the checkouts that identify them: a project's
-   * expertise profile is keyed by its id, and the page works from a directory. */
-  projects: async (): Promise<ProjectInfo[]> => (await request<ListProjectsResponse>("GET", "/v1/projects")).projects,
   getIntegration: (key: string) => request<IntegrationStatus>("GET", `/v1/runs/${enc(key)}/integration`),
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),
@@ -491,25 +481,6 @@ export const api = {
   gitCommit: (path: string, sha: string) => request<GitCommitResponse>("GET", `/v1/git/commits/${enc(sha)}?path=${enc(path)}`),
   gitCommitDiff: (path: string, sha: string) =>
     request<ChangesResponse>("GET", `/v1/git/commits/${enc(sha)}/diff?path=${enc(path)}`),
-
-
-  /** A project's troubleshooting records, newest first; `q` searches them, `status` narrows.
-   * `changed` holds the review clues: by record id, the files that moved on after its last
-   * check (docs/tasks/LESSONS.md §4.4). */
-  lessons: async (project: string, q = "", status?: LessonStatus): Promise<ListLessonsResponse> =>
-    await request<ListLessonsResponse>(
-      "GET",
-      `/v1/projects/${enc(project)}/lessons?q=${enc(q)}${status ? `&status=${status}` : ""}`,
-    ),
-  /** The person settles what a project is: a remote it has, or the checkout bound to it. */
-  bindProject: (id: string, req: BindProjectRequest) =>
-    request<ProjectInfo>("POST", `/v1/projects/${enc(id)}/bind`, req),
-  /** Two projects are one: `from`'s records, checkouts and remotes join `into`. */
-  mergeProjects: (req: MergeProjectsRequest) =>
-    request<ProjectInfo>("POST", "/v1/projects/merge", req),
-  /** The project's records as Markdown. */
-  lessonsExport: (project: string) =>
-    request<string>("GET", `/v1/projects/${enc(project)}/lessons/export`, undefined, { text: true }),
 
   questions: (all = false) => request<ListQuestionsResponse>("GET", `/v1/questions${all ? "?all=true" : ""}`),
   answer: (id: string, answer: string) => request<HumanItem>("POST", `/v1/questions/${enc(id)}/answer`, { answer }),

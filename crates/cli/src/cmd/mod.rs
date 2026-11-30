@@ -4,7 +4,6 @@ pub mod device;
 pub mod events;
 pub mod exec;
 pub mod hub;
-pub mod lesson;
 pub mod link;
 pub mod mcp;
 pub mod node;
@@ -53,7 +52,6 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Run(args) => run::run(&ctx, args).await,
         Command::Work(cmd) => work::run(&ctx, cmd).await,
         Command::Usage(args) => usage::run(&ctx, args).await,
-        Command::Lessons(cmd) => lesson::run(&ctx, cmd).await,
         Command::Account(cmd) => account::run(&ctx, cmd).await,
         Command::Device(cmd) => device::run(&ctx, cmd).await,
         Command::Node(cmd) => node::run(&ctx, cmd).await,

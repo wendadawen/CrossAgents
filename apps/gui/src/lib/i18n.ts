@@ -14,7 +14,6 @@ const zhCN = {
   "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
 
   "nav.usage": "用量",
-  "nav.lessons": "排障记录",
   "nav.settings": "设置",
 
   "state.awaitingApproval": "待审批",

@@ -289,47 +289,6 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
-        name: "lesson_search",
-        description: "Search this project's troubleshooting records: problems earlier agents hit here and what they did. Paste the error or a few keywords. A match is a lead, not proof it applies: check its conditions and evidence.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "query": { "type": "string" },
-                    "limit": { "type": "integer", "description": "1-10, default 5." },
-                    "include_superseded": { "type": "boolean" }
-                }),
-                &["query"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_get",
-        description: "A troubleshooting record in full: conditions, resolution, how often it was tried and with what outcome, the latest tries, the latest failure, and the runs it came from.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "id": { "type": "string" },
-                    "evidence_offset": { "type": "integer", "description": "Skip this many of the newest tries, to page back. Default 0." },
-                    "evidence_limit": { "type": "integer", "description": "1-50, default 5." }
-                }),
-                &["id"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_report",
-        description: "Say how a troubleshooting record went when you used it. One that did not work is put up for review; its history stays.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({ "id": { "type": "string" }, "worked": { "type": "boolean" }, "note": { "type": "string" } }),
-                &["id", "worked"],
-            )
-        },
-    },
-    ToolDef {
         name: "usage_get",
         description: "What your run has spent (cost, sessions, by agent), time used, and each account's quota windows.",
         groups: ALL,
@@ -1101,9 +1060,6 @@ impl Orchestrator {
             "note_write" => self.note_write(caller, input).await,
             "note_read" => self.note_read(caller, input).await,
             "note_list" => self.note_list(caller, input).await,
-            "lesson_search" => self.lesson_search(caller, input).await,
-            "lesson_get" => self.lesson_get(caller, input).await,
-            "lesson_report" => self.lesson_report(caller, input).await,
             "usage_get" => self.usage_get(caller).await,
             "human_ask" => self.human_ask(caller, input).await,
             "human_notify" => self.human_notify(caller, input).await,
@@ -1205,13 +1161,8 @@ impl Orchestrator {
                 }
                 let task = self.task_ref(caller, &input).await?;
                 let a: A = args(input)?;
-                let related = self.give_up(caller, task, a.reason).await?;
-                let mut out = json!({ "status": "stalled", "next": "End your turn." });
-                if !related.is_empty() {
-                    out["related_lessons"] = json!(related);
-                    out["related_note"] = json!(crate::lessons::RELATED_NOTE);
-                }
-                Ok(out)
+                self.give_up(caller, task, a.reason).await?;
+                Ok(json!({ "status": "stalled", "next": "End your turn." }))
             }
             "task_ask" => {
                 #[derive(Deserialize)]

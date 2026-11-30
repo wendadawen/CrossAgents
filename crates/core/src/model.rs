@@ -889,10 +889,6 @@ pub struct TaskReport {
     /// Why the issuer accepted it without a verification; also that it did.
     #[serde(default)]
     pub forced: Option<String>,
-    /// Troubleshooting records whose words the failed checks' output contains: possibly
-    /// related, not confirmed to apply.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub related_lessons: Vec<crate::lesson::RelatedLesson>,
     /// The commit the open review reads: the verified commit it was opened on. A verdict for
     /// another commit, or a second one for the same round, is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]

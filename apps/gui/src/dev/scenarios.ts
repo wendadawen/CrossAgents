@@ -12,7 +12,6 @@ import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
 import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
-import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { notesScene } from "./notes.mock";
 import { hubScene } from "./hub.mock";
 import { task, agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
@@ -1050,10 +1049,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
   { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/settings/usage" }; } },
   { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/settings/usage" }) },
-  { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/settings/lessons" }; } },
-  { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
-  { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
-  { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
   { key: "hub", label: "Hub：在运行", hint: "设置 → Hub：在运行、两个 agent 在干活；点「最近日志」展开", build: () => ({ state: hubScene("running"), script: [], route: "#/settings/hub" }) },
   { key: "hub-logs", label: "Hub：日志展开", hint: "最近日志：等宽字体，凭据已遮掉", build: () => ({ state: hubScene("running"), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/hub" }) },
   { key: "hub-update", label: "Hub：有新版本", hint: "设置 → Hub：在跑的比安装包里的旧，出现「重启换新」", build: () => ({ state: hubScene("update"), script: [], route: "#/settings/hub" }) },
@@ -1195,19 +1190,19 @@ export const SCENARIOS: Scenario[] = [
     script: [],
     route: "#/settings/extensions",
   }) },
-  { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、排障记录、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
+  { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.5" } };
   } },
-  { key: "hub-old-0.2.6", label: "旧 hub 0.2.6：只藏较晚的功能", hint: "0.2.6 的 /v1/info 不带 features，但 0.2.6 已有 Git 页和排障记录：只隐藏工作组、应用到原目录，提示写明是按版本推断的", build: () => {
+  { key: "hub-old-0.2.6", label: "旧 hub 0.2.6：只藏较晚的功能", hint: "0.2.6 的 /v1/info 不带 features，但 0.2.6 已有 Git 页：只隐藏工作组、应用到原目录，提示写明是按版本推断的", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.6" } };
   } },
-  { key: "hub-new", label: "新 hub：功能清单", hint: "新 hub 列出 features：Git、排障记录、工作组入口都在，工作组照常列出", build: () => {
+  { key: "hub-new", label: "新 hub：功能清单", hint: "新 hub 列出 features：Git、工作组入口都在，工作组照常列出", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: [...FEATURES] } };
   } },
-  { key: "hub-old-apply", label: "旧 hub：没有「应用到原目录」", hint: "0.2.6 的 hub 不带功能清单，应用到原目录在 0.2.6 之后才有、从不按版本推断，所以仍隐藏；Git 和排障记录照常", build: () => {
+  { key: "hub-old-apply", label: "旧 hub：没有「应用到原目录」", hint: "0.2.6 的 hub 不带功能清单，应用到原目录在 0.2.6 之后才有、从不按版本推断，所以仍隐藏；Git 照常", build: () => {
     const scene = inPlaceRun();
     // The apply control also needs a git working copy in place (LEAD.md §11): the mock's
     // in-place run is a plain folder, so say it is a repository to put the button on screen.

@@ -997,7 +997,6 @@ impl Orchestrator {
         task.report.diff_stat = None;
         task.report.verified_sha = None;
         task.report.unchecked = false;
-        task.report.related_lessons.clear();
         task.report.interrupted = false;
         task.report.forced = None;
         task.report.failure = None;

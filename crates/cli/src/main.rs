@@ -53,9 +53,6 @@ pub enum Command {
     Work(cmd::work::WorkCommand),
     /// Reported cost and context use, grouped by role, model, run or agent.
     Usage(cmd::usage::UsageArgs),
-    /// Troubleshooting records: problems earlier agents hit in a project and what they did.
-    #[command(subcommand)]
-    Lessons(cmd::lesson::LessonsCommand),
     /// Vendor accounts: login, plan, quota, token use.
     #[command(subcommand)]
     Account(cmd::account::AccountCommand),

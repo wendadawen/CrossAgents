@@ -2,15 +2,13 @@
 import { isDetailRoute, isSettingsRoot } from "../lib/routes.ts";
 
 /** The features whose pages an older (or refusing) hub does not have. */
-export type PageFeature = "git" | "lessons" | "work";
+export type PageFeature = "git" | "work";
 
 export function featureOf(route: readonly string[]): PageFeature | null {
   const section = route[0] === "settings" ? route[1] : route[0];
   switch (section) {
     case "git":
       return "git";
-    case "lessons":
-      return "lessons";
     case "work":
       return "work";
     default:
@@ -36,7 +34,7 @@ export function redirectOf(route: readonly string[], available: Record<PageFeatu
 }
 
 /** Pages that were their own routes before they moved into 设置 (`#/git` is now `#/settings/git`). */
-const MOVED_TO_SETTINGS = ["usage", "git", "lessons", "extensions", "nodes"];
+const MOVED_TO_SETTINGS = ["usage", "git", "extensions", "nodes"];
 
 /** On a narrow container: the list is the root page, every other route is pushed on it. */
 export function screenOf(route: readonly string[]): "list" | "main" {

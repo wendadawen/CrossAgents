@@ -190,8 +190,6 @@ pub struct Orchestrator {
     pub(crate) approvals: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     /// Context tokens each agent last reported in use, for handoff cards.
     pub(crate) contexts: std::sync::Mutex<HashMap<AgentId, u64>>,
-    /// Held while a directory is looked up among projects ([`Self::project_for`]).
-    pub(crate) projects_lock: Mutex<()>,
     /// Leads copied for a run, to be archived once the turn that closed it ends; their
     /// checkout goes when they are (`lead_left`).
     pub(crate) leaving: std::sync::Mutex<std::collections::HashSet<AgentId>>,
@@ -298,7 +296,6 @@ impl Orchestrator {
             messaging: Mutex::default(),
             approvals: std::sync::Mutex::default(),
             contexts: std::sync::Mutex::default(),
-            projects_lock: Mutex::default(),
             leaving: std::sync::Mutex::default(),
             land_cleanup: std::sync::Mutex::default(),
             running: std::sync::Mutex::default(),

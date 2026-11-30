@@ -47,8 +47,6 @@ import type { Work } from "@bindings/Work";
 import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
-import type { ProjectInfo } from "../lib/projects";
-import { exportLessons, lessonMatches, type Lesson } from "../lessons/lessons";
 import { effortOf } from "../lib/models";
 import { applyEvent } from "../session";
 import { FEATURES, operationOf } from "../lib/features";
@@ -116,7 +114,7 @@ export type MockState = {
    * which sends none. Unset: this hub has all `FEATURES`, as the real one does. */
   features?: string[] | null;
   /** The version `/v1/info` reports; `__BUILD__` ours when unset. With `features: null` this is
-   * what the GUI infers the hub's entries from (0.2.6 has git and lessons). */
+   * what the GUI infers the hub's entries from (0.2.6 has git). */
   version?: string;
   /** Features whose requests answer 403, by feature, with the hub's message: 凭据的级别不够
    * (docs/API-AUTH.md §3), so the entry greys instead of the page erroring. */
@@ -138,14 +136,6 @@ export type MockState = {
    * one rebuilds its checkout from the base and says the code did not come back.
    */
   codeLost?: Record<string, { branch: string; base: string; landed?: { mode: LandMode; reference: string } }>;
-  /** Troubleshooting records (docs/tasks/LESSONS.md). */
-  lessons?: {
-    lessons: Lesson[];
-    /** Records whose files changed after their last check, by id (LESSONS §4.4). */
-    changed?: Record<string, string[]>;
-    /** Projects the records do not imply: a checkout whose identity waits for a person. */
-    projects?: ProjectInfo[];
-  };
   /** Extensions (`GET /v1/extensions`); absent: none. */
   extensions?: ExtensionInfo[];
   /** What each waiting version changes, by extension name (`GET …/pending/diff`). */
@@ -740,27 +730,6 @@ export class MockBridge implements CrossAgentsBridge {
     return out;
   }
 
-  /** The projects the preview knows: one per project its records belong to (the
-   * workspace path is the id, where the hub has a Project.id), the ones a scene names, and
-   * whatever a bind or merge changed here. */
-  private projectCache?: ProjectInfo[];
-  private projects(): ProjectInfo[] {
-    if (this.projectCache) return this.projectCache;
-    const s = this.state;
-    const byId = new Map<string, ProjectInfo>();
-    for (const p of s.lessons?.projects ?? []) {
-      byId.set(p.id, { ...p, remotes: [...p.remotes], paths: p.paths.map((at) => ({ ...at })) });
-    }
-    const ids = new Set<string>();
-    for (const l of s.lessons?.lessons ?? []) ids.add(l.project_id);
-    for (const id of ids) {
-      if (byId.has(id)) continue;
-      byId.set(id, { id, name: id.split("/").pop() || id, remotes: [], paths: [{ node: "local", path: id }] });
-    }
-    this.projectCache = [...byId.values()];
-    return this.projectCache;
-  }
-
   private route(method: string, path: string, body: unknown): HubResponse {
     const s = this.state;
     const url = new URL(path, "http://mock");
@@ -988,77 +957,6 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/history") {
         const repo = url.searchParams.get("repo");
         return json(200, { history: historyOf(s).filter((h) => !repo || h.repo === repo) });
-      }
-      // The mock's projects are the owners its project entries and records already have, plus
-      // the ones a scene names (a checkout whose remote nobody confirmed yet). A bind or a
-      // merge changes the preview's copy.
-      const writes = (method as string) === "POST";
-      if ((m = p.match(/^\/v1\/projects\/([^/]+)\/bind$/)) && writes) {
-        const project = this.projects().find((x) => x.id === decodeURIComponent(m![1]));
-        if (!project) return notFound("project");
-        const req = (body ?? {}) as { remote?: string; path?: string; split?: boolean };
-        const remote = req.remote?.trim();
-        const path = req.path?.trim();
-        if (!remote && !path) return json(400, { error: "name a remote or a path" });
-        if (path && req.split) {
-          // The directory is another repository: it leaves with the remote that was waiting.
-          const peeled: ProjectInfo = {
-            id: `p-${path}`,
-            name: path.split(/[\\/]/).pop() || path,
-            remotes: project.unconfirmed_remote ? [project.unconfirmed_remote] : [],
-            paths: [{ node: "local", path }],
-          };
-          project.paths = project.paths.filter((at) => at.path !== path);
-          project.unconfirmed_remote = undefined;
-          this.projects().push(peeled);
-          return json(200, peeled);
-        }
-        if (remote) {
-          if (!project.remotes.includes(remote)) project.remotes.push(remote);
-          if (project.unconfirmed_remote === remote) project.unconfirmed_remote = undefined;
-        }
-        if (path) {
-          // A checkout is bound to one project: take it from wherever else it was.
-          for (const other of this.projects()) {
-            if (other.id !== project.id) other.paths = other.paths.filter((at) => at.path !== path);
-          }
-          if (!project.paths.some((at) => at.path === path)) project.paths.push({ node: "local", path });
-          project.unconfirmed_remote = undefined;
-        }
-        return json(200, project);
-      }
-      if (p === "/v1/projects/merge" && writes) {
-        const req = (body ?? {}) as { from: string; into: string };
-        const list = this.projects();
-        const source = list.find((x) => x.id === req.from);
-        const target = list.find((x) => x.id === req.into);
-        if (!source) return notFound("project");
-        if (!target) return notFound("project");
-        if (source.id === target.id) return json(400, { error: "a project cannot be merged into itself" });
-        for (const l of s.lessons?.lessons ?? []) if (l.project_id === source.id) l.project_id = target.id;
-        for (const at of source.paths) if (!target.paths.some((t) => t.path === at.path)) target.paths.push(at);
-        for (const r of source.remotes) if (!target.remotes.includes(r)) target.remotes.push(r);
-        source.paths = [];
-        source.remotes = [];
-        return json(200, target);
-      }
-      if (p === "/v1/projects" && method === "GET") {
-        return json(200, { projects: this.projects() });
-      }
-      if ((m = p.match(/^\/v1\/projects\/([^/]+)\/lessons(\/export)?$/))) {
-        const project = decodeURIComponent(m[1]);
-        const status = url.searchParams.get("status");
-        const list = (s.lessons?.lessons ?? []).filter(
-          (l) => l.project_id === project && (!status || l.status === status) && lessonMatches(l, url.searchParams.get("q") ?? ""),
-        );
-        if (m[2]) return { status: 200, body: exportLessons(list) };
-        const changed = Object.fromEntries(Object.entries(s.lessons?.changed ?? {}).filter(([id]) => list.some((l) => l.id === id)));
-        return json(200, { lessons: list, changed });
-      }
-      if ((m = p.match(/^\/v1\/lessons\/([^/]+)$/))) {
-        const id = decodeURIComponent(m[1]);
-        const l = (s.lessons?.lessons ?? []).find((x) => x.id === id || x.id.startsWith(id));
-        return l ? json(200, l) : notFound("lesson");
       }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
         const d = s.runs.find((x) => x.run.id === m![1]);
