@@ -531,7 +531,7 @@ impl FoldCache {
     }
 }
 
-/// A usage report folded into the last one (docs/design/v4 第 16 点). A driver that does not
+/// A usage report folded into the last one. A driver that does not
 /// know the context window yet says `size` 0 (Claude learns it only from the turn's result):
 /// that keeps the window already known instead of emptying the ring until the turn ends. A
 /// report with neither figure only carries tokens and cost. The breakdown (`parts`) arrives

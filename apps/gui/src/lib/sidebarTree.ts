@@ -1,4 +1,4 @@
-// The conversation list's pure parts (shell/ConversationListPane.tsx, docs/design/v4 §5.3):
+// The conversation list's pure parts (shell/ConversationListPane.tsx):
 // which rows a search keeps, how rows fall into 置顶 and project groups, the 「内容里有」 rows
 // from the hub's full-text hits, and where a row may be moved. Tested in sidebarTree.test.ts.
 

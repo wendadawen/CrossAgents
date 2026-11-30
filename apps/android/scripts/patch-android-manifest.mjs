@@ -58,7 +58,7 @@ const MAIN_ACTIVITY_BRIDGES = `    ${BRIDGE_MARKER}
     // The template's enableEdgeToEdge() draws the page under the status bar, the navigation bar
     // and the keyboard, and on Android 15 the window no longer shrinks for the keyboard either:
     // the WebView kept its full height and Chromium panned the whole page up to show the input,
-    // so the header slid under the status bar (docs/design/v4/phone-real/work-chat-keyboard.jpg).
+    // so the header slid under the status bar.
     // Pad the content view by the bars and by the keyboard instead, so the page is laid out in
     // exactly the area the person can see: the header stays, the conversation gets shorter and
     // the composer sits on the keyboard. Consumed here, so nothing below pads a second time.

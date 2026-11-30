@@ -1,4 +1,4 @@
-// What the GUI still does with a run's automatic continuation (docs/design/v4 第 8 点): nothing
+// What the GUI still does with a run's automatic continuation: nothing
 // to set — a new work group has it on with the hub's defaults — only 「Leader 停下了 / 继续」 once
 // the wakeups ran out. Pure, so the shapes the hub expects are tested without a page
 // (continuation.test.ts).

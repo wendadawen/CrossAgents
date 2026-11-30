@@ -191,16 +191,6 @@
     max-width: 148px;
   }
 
-  .council-sheet {
-    width: 100vw;
-    max-width: 100vw;
-    height: 100dvh;
-    max-height: 100dvh;
-    border-radius: 0;
-    padding-top: var(--safe-top);
-    padding-bottom: var(--safe-bottom);
-  }
-
   .git-body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(240px, 1fr) auto;

@@ -4,7 +4,6 @@ use async_trait::async_trait;
 
 use crate::account::{Account, EgressRecord};
 use crate::claim::AgentClaim;
-use crate::council::CouncilRecord;
 use crate::error::CoreError;
 use crate::event::{Event, EventKind};
 use crate::expertise::{
@@ -681,26 +680,6 @@ pub trait Store: Send + Sync {
         query: &SessionSearchQuery,
     ) -> Result<Vec<SessionSearchHit>, CoreError> {
         let _ = query;
-        Ok(Vec::new())
-    }
-
-    /// Inserts or updates a persisted multi-model council record.
-    async fn upsert_council(&self, council: &CouncilRecord) -> Result<(), CoreError> {
-        let _ = council;
-        Err(CoreError::Unsupported("councils".into()))
-    }
-
-    /// Loads one persisted multi-model council record by id.
-    async fn get_council(&self, id: &str) -> Result<CouncilRecord, CoreError> {
-        Err(CoreError::NotFound {
-            kind: "council",
-            id: id.to_owned(),
-        })
-    }
-
-    /// Lists persisted council records, newest first.
-    async fn list_councils(&self, limit: usize) -> Result<Vec<CouncilRecord>, CoreError> {
-        let _ = limit;
         Ok(Vec::new())
     }
 }

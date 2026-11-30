@@ -104,7 +104,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           aria-label={level ? `上下文 ${level.pct}%，${level.tokens}` : "上下文"}
         >
           <Ring pct={level?.pct ?? 0} />
-          {/* A phone shows the ring alone; the words are in the panel it opens (docs/design/v4 第 16 点). */}
+          {/* A phone shows the ring alone; the words are in the panel it opens. */}
           <span className="ca-ctx-text">{level ? `上下文 ${level.pct}%` : "上下文"}</span>
         </button>
       ) : (
@@ -186,7 +186,7 @@ function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: Tra
   );
 }
 
-/** How full the context is, as the header's 18px ring (docs/design/v3 v3-d-chat). */
+/** How full the context is, as the header's 18px ring. */
 function Ring({ pct }: { pct: number }) {
   const r = 7;
   const c = 2 * Math.PI * r;

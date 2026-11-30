@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
     Account, Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, Candidate,
-    CandidateStatus, CoreError, CouncilRecord, EVENT_SCHEMA_VERSION, Event, EventKind,
+    CandidateStatus, CoreError, EVENT_SCHEMA_VERSION, Event, EventKind,
     ExpertiseEntry, HumanItem, IssueRef, Lesson, LessonStatus, MessageId, NameSource, Note,
     NoteScope, NoticeClass, OutputStream, OwnerKind, PendingNotice, Project, Reminder, Run, RunId,
     SessionSearchHit, SessionSearchQuery, Store, Task, TaskId, Triage, TriageRecord, TriageStep,
@@ -2668,50 +2668,6 @@ impl Store for SqliteStore {
         }
         Ok(hits)
     }
-
-    async fn upsert_council(&self, council: &CouncilRecord) -> Result<(), CoreError> {
-        let data = serde_json::to_string(council).map_err(storage)?;
-        sqlx::query(
-            "INSERT INTO councils (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data",
-        )
-        .bind(&council.id)
-        .bind(council.created_at.to_rfc3339())
-        .bind(council.updated_at.to_rfc3339())
-        .bind(data)
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn get_council(&self, id: &str) -> Result<CouncilRecord, CoreError> {
-        let row: Option<String> = sqlx::query_scalar("SELECT data FROM councils WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        let Some(data) = row else {
-            return Err(CoreError::NotFound {
-                kind: "council",
-                id: id.to_owned(),
-            });
-        };
-        serde_json::from_str(&data).map_err(storage)
-    }
-
-    async fn list_councils(&self, limit: usize) -> Result<Vec<CouncilRecord>, CoreError> {
-        let limit = limit.clamp(1, 100) as i64;
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT data FROM councils ORDER BY created_at DESC LIMIT ?")
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
 }
 
 const MAX_INDEXED_DOC_BYTES: usize = 128 * 1024;
@@ -4635,10 +4591,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
-        use crossagents_core::{
-            CouncilMemberResponse, CouncilMode, CouncilRecord, CouncilStatus, MessageId,
-            MessageSource, OutputStream, Role,
-        };
+        use crossagents_core::{MessageId, MessageSource, OutputStream, Role};
         let store = SqliteStore::open_in_memory().await.unwrap();
         let now = Utc::now();
         let make_agent = |name: &str, cwd: &str, archived: bool| Agent {
@@ -4802,34 +4755,5 @@ mod tests {
             .await
             .unwrap();
         assert!(hits.is_empty());
-
-        // Councils round-trip in SQLite
-        let council = CouncilRecord {
-            id: "cnc-1".into(),
-            question: "Should we use SQLite FTS5 trigram?".into(),
-            context: None,
-            mode: CouncilMode::Independent,
-            status: CouncilStatus::Completed,
-            requested_by: None,
-            cwd: Some("/repo".into()),
-            members: vec![CouncilMemberResponse {
-                seat: "A".into(),
-                label: "Claude".into(),
-                plugin: "claude-native".into(),
-                model: Some("claude-opus-4-6".into()),
-                agent_id: None,
-                status: "ok".into(),
-                round1: Some("Yes, trigram handles CJK cleanly.".into()),
-                round2: None,
-                error: None,
-                duration_ms: Some(1200),
-            }],
-            summary: None,
-            created_at: now,
-            updated_at: now,
-        };
-        store.upsert_council(&council).await.unwrap();
-        assert_eq!(store.get_council("cnc-1").await.unwrap(), council);
-        assert_eq!(store.list_councils(10).await.unwrap().len(), 1);
     }
 }

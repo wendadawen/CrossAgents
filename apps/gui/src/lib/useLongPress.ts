@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
-/** How long a finger rests on something before its menu opens (docs/design/v4 §6.0.1). */
+/** How long a finger rests on something before its menu opens. */
 export const LONG_PRESS_MS = 500;
 /** A finger that moved this far is scrolling, not pressing. */
 const SLOP = 10;

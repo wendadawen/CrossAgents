@@ -17,7 +17,7 @@ import type { MenuItem } from "./menu";
 
 export const sameChoice = (a: Choice | undefined, b: Choice) => !!a && a.plugin === b.plugin && a.model === b.model && (a.account ?? "") === (b.account ?? "");
 
-/** `short`: a phone has room for the model's name only on a chip (docs/design/v4 §6.7). */
+/** `short`: a phone has room for the model's name only on a chip. */
 export function useModelChoices(plugins: PluginInfo[] | undefined, short = false) {
   const quota = useQuota();
   const favorites = useModelFavorites();

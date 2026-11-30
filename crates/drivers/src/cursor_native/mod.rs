@@ -324,7 +324,7 @@ impl CursorSession {
             totals.clone()
         };
         // The CLI never says the window: the model's best-known one, so the context ring
-        // shows (docs/design/v4 第 16 点); 0 for `auto` and a family nobody knows.
+        // shows; 0 for `auto` and a family nobody knows.
         let size =
             crate::context_window::context_window_for(self.model.lock().expect("model").as_deref())
                 .unwrap_or(0);

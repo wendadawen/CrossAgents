@@ -409,7 +409,7 @@ async fn only_the_person_may_change_the_policy() {
     assert_eq!(wake_count(&t, &run).await, 0);
 }
 
-/// 计划 and 合并 are the two settings a work group shows (docs/design/v4 §2.1): either can be
+/// 计划 and 合并 are the two settings a work group shows: either can be
 /// changed while the round goes, alone, and nothing else in the policy moves with it.
 #[tokio::test]
 async fn plan_approval_and_land_can_be_changed() {

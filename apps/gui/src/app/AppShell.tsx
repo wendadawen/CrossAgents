@@ -1,4 +1,4 @@
-// The app's frame: a list column, the main area and a panel (docs/design/v5 README §3.2).
+// The app's frame: a list column, the main area and a panel.
 // How the three sit together at each width is written once, in styles/frame.css, by container
 // queries on this element; this file only knows what needs JS — the back stack of the narrow
 // layout (list → page → panel), Esc and the scrim of the covering panel, the swipe back.

@@ -39,7 +39,7 @@ export function PersonMessage({ children }: { children: ReactNode }) {
 }
 
 /**
- * What a long press on a message opens on a touch screen (docs/design/v4 §6.3): the copy and
+ * What a long press on a message opens on a touch screen: the copy and
  * quote a mouse finds by hovering, which a finger cannot.
  */
 function MessageSheet({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {

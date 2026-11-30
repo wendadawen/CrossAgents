@@ -95,9 +95,9 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
   const plugins = usePlugins();
-  // The phone list's right-hand values (v3-p-set.png): only facts that are cheap and certain.
+  // The phone list's right-hand values: only facts that are cheap and certain.
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
-  // Every row says where it stands now (docs/design/v4 §6.6); nothing when it is not known yet.
+  // Every row says where it stands now; nothing when it is not known yet.
   const network = useSharedNetwork();
   const remote = useRemoteSnapshot();
   const deviceList = useSharedHubResource(

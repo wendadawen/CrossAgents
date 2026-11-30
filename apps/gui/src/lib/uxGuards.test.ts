@@ -132,12 +132,10 @@ test("network UI uses zero proxy jargon and unified Settings -> network tab", ()
   assert.equal(agentsTsx.includes("EgressPicker"), false);
 });
 
-test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote, Council layout ", () => {
+test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote", () => {
   const ctxTsx = readGui("contextusage.tsx");
   const sessionTsx = readGui("views/Session.tsx");
   const msgTsx = readGui("views/SessionMessage.tsx");
-  const councilTsx = readGui("CouncilModal.tsx");
-  const stylesCss = readGui("styles.css");
 
   assert.equal(ctxTsx.includes("ctx-pop-topbar"), true);
   assert.equal(/variant === "rail" \? "ctx-pop-rail" : "topbar"/.test(ctxTsx), false);
@@ -145,9 +143,6 @@ test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/qu
   assert.equal(msgTsx.includes("<CopyButton className=\"msg-copy\" text={turn.input} iconOnly"), true);
   assert.equal(msgTsx.includes("<Quote"), true);
   assert.equal(msgTsx.includes(">引用</button>"), false);
-  assert.equal(councilTsx.includes("（1 轮）"), false);
-  assert.equal(councilTsx.includes("（2 轮 Debate）"), false);
-  assert.equal(/\.council-form\s+\.field\s*\{[^}]*flex:\s*0\s+0\s+auto;/.test(stylesCss), true);
 });
 
 test("P2P fallback hint avoids hardcoded Windows copy and wraps cleanly on mobile", () => {

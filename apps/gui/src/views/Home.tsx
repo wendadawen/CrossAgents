@@ -406,8 +406,8 @@ export function HomeView() {
     try {
       const planner = await agentFor("planner", lead, where, effort, false, undefined, speed);
       // Every teammate is a new agent of its own, never one another work group already uses;
-      // the first is the template tasks start from. Everything else is the hub's default
-      // (docs/design/v4 §2.4): the Leader woken when the round stands still.
+      // the first is the template tasks start from. Everything else is the hub's default:
+      // the Leader woken when the round stands still.
       const mates: Agent[] = [];
       for (const m of team) mates.push(await agentFor("worker", m, where, m.effort || undefined, false, workPerm ?? null, m.speed || undefined));
       const run = await api.createRun({

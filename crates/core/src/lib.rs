@@ -7,7 +7,6 @@ pub mod attachment;
 pub mod bus;
 pub mod claim;
 pub mod cli;
-pub mod council;
 pub mod device;
 pub mod driver;
 pub use device::{Device, DeviceKind, DeviceLevel, DeviceOs};
@@ -43,9 +42,6 @@ pub use bus::EventBus;
 pub use bus::{ViewerGuard, Viewers};
 pub use claim::{AgentClaim, AgentNow, ClaimRole, NowKind, SessionOf};
 pub use cli::{CliSource, CliStatus, Located};
-pub use council::{
-    CouncilMemberResponse, CouncilMemberSpec, CouncilMode, CouncilRecord, CouncilStatus,
-};
 pub use driver::{
     AgentCommand, AgentCommandKind, Capabilities, ContextPart, Driver, DriverKind, DriverSession,
     ExitCause, FileChange, McpServerSpec, OutputStream, PermissionDecision, PermissionHandler,

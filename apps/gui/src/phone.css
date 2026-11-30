@@ -1,4 +1,4 @@
-/* The phone layer (docs/design/v4 §6.0.1). Loaded last (main.tsx), so what is here wins over
+/* The phone layer. Loaded last (main.tsx), so what is here wins over
    the desktop rules and the older narrow rules it corrects.
 
    A phone is not a narrow desktop. Everything in this file follows from that:
@@ -276,7 +276,7 @@ body,
     font-size: var(--fs-title);
   }
 
-  /* My own words: a bubble on the right, no 「我」 and no avatar (docs/design/v4 §6.3). */
+  /* My own words: a bubble on the right, no 「我」 and no avatar. */
   .turn .person-message-name,
   .turn .person-message > .chat-avatar,
   .turn .person-message > .avatar {

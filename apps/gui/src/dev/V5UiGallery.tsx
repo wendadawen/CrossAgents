@@ -1,5 +1,5 @@
-// `?scenario=v5-ui` in the mock preview: every state of the v5 ui/ components on one page
-// (docs/design/v5/README.md §5). `#menu` in the address opens the menu on load.
+// `?scenario=v5-ui` in the mock preview: every state of the v5 ui/ components on one page.
+// `#menu` in the address opens the menu on load.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../ui/Avatar";

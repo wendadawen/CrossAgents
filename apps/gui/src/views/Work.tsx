@@ -1,8 +1,8 @@
-// A work group (docs/design/v4 §2.1): the conversation with its Leader, plus one column for
+// A work group: the conversation with its Leader, plus one column for
 // 「这一轮做到哪了」. The header is the Leader's own (SessionView's Header: the Leader's name and
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
 // round's state word only while it is 在做 / 等你 / 失败, and in ⋯ only 看改动 beside the Leader's
-// 中断 / 停止 (no 名片 / 终端恢复 / Council / 提交图: those are the Leader's own, on its session page;
+// 中断 / 停止 (no 名片 / 终端恢复 / 提交图: those are the Leader's own, on its session page;
 // the Leader's name under the title opens that page). 设置 lives in the side; no delete here. Beside the conversation sits the selected round's side
 // (RunSide.tsx); a phone gets the progress under the title, in the header, and it opens the same side.
 
