@@ -325,6 +325,10 @@ fn cases() -> Vec<Case> {
             turn_id: Some("turn-3".into()),
             diff: "--- a/src/login.rs\n+++ b/src/login.rs\n@@ -1 +1 @@\n-let x = 1;\n+let x = 2;\n".into(),
         }),
+        event("event_context_window", 41, core::SessionEventKind::ContextWindow {
+            model: "claude-opus-5-5".into(),
+            size: 1_000_000,
+        }),
         event("event_usage", 29, core::SessionEventKind::Usage {
             used: 48_000,
             size: 200_000,
@@ -1184,6 +1188,12 @@ fn events_decode_to_their_recorded_kind_and_content() {
     };
     assert_eq!(turn_id.as_deref(), Some("turn-3"));
     assert!(diff.contains("-let x = 1;"));
+
+    let WireSessionEventKind::ContextWindow { model, size } = event_of("event_context_window").kind
+    else {
+        panic!("event_context_window is not a ContextWindow")
+    };
+    assert_eq!((model.as_str(), size), ("claude-opus-5-5", 1_000_000));
 
     let WireSessionEventKind::Usage {
         used,

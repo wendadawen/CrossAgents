@@ -237,6 +237,20 @@ impl SessionSetup for CollabSetup {
         })
     }
 
+    async fn context_windows(
+        &self,
+        agent: &Agent,
+    ) -> (Option<String>, std::collections::HashMap<String, u64>) {
+        let account = self.accounts.account_for(agent).await;
+        let windows = self
+            .accounts
+            .store()
+            .context_windows(&agent.plugin, account.as_deref().unwrap_or(""))
+            .await
+            .unwrap_or_default();
+        (account, windows)
+    }
+
     async fn permissions(
         &self,
         agent: &Agent,

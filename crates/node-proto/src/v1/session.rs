@@ -538,6 +538,10 @@ pub enum WireSessionEventKind {
         turn_id: Option<String>,
         diff: String,
     },
+    ContextWindow {
+        model: String,
+        size: u64,
+    },
     Usage {
         used: u64,
         size: u64,
@@ -624,6 +628,10 @@ impl From<&core::SessionEventKind> for WireSessionEventKind {
             core::SessionEventKind::TurnDiff { turn_id, diff } => Self::TurnDiff {
                 turn_id: turn_id.clone(),
                 diff: diff.clone(),
+            },
+            core::SessionEventKind::ContextWindow { model, size } => Self::ContextWindow {
+                model: model.clone(),
+                size: *size,
             },
             core::SessionEventKind::Usage {
                 used,
@@ -728,6 +736,9 @@ impl From<WireSessionEventKind> for Option<core::SessionEventKind> {
                 turn_id: turn_id,
                 diff: diff,
             },
+            WireSessionEventKind::ContextWindow { model, size } => {
+                core::SessionEventKind::ContextWindow { model, size }
+            }
             WireSessionEventKind::Usage {
                 used,
                 size,

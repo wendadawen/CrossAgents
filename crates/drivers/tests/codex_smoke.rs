@@ -76,6 +76,7 @@ fn spec(
         instructions: Some("You are a test fixture. Answer as briefly as possible.".into()),
         env: vec![("CODEX_HOME".into(), codex_home())],
         events: tx,
+        context_windows: Default::default(),
     };
     (spec, rx)
 }

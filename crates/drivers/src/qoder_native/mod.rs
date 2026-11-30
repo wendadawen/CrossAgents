@@ -831,6 +831,7 @@ rl.on('line', (line) => {
                 ("ALL_PROXY".into(), String::new()),
             ],
             events: tx,
+            context_windows: Default::default(),
         };
         let session = driver.open(spec).await.unwrap();
         let outcome = session.prompt("hi").await.unwrap();
