@@ -3027,16 +3027,15 @@ impl Runtime {
         // Archived or restored now: nothing is left to do once its turn ends.
         self.archiving.lock().await.remove(&root.id);
         let mut ids = vec![root.id];
-        let all = self.store().list_agents().await?;
-        let mut i = 0;
-        while i < ids.len() {
-            let parent = ids[i];
-            ids.extend(
-                all.iter()
-                    .filter(|a| a.recruiter() == Some(parent))
-                    .map(|a| a.id),
-            );
-            i += 1;
+        // Its team goes with it: the teammates of the work group it leads.
+        for work in self.store().list_works().await? {
+            if work.lead == root.id {
+                for member in work.team {
+                    if !ids.contains(&member) {
+                        ids.push(member);
+                    }
+                }
+            }
         }
         let at = archived.then(chrono::Utc::now);
         let mut result = root;

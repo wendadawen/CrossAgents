@@ -94,10 +94,6 @@ pub enum NameSource {
     Generated,
 }
 
-/// `config` key naming the conversation that recruited an agent (chat mode); a run's
-/// recruits carry `spawned_by_run` instead.
-pub const SPAWNED_BY_AGENT: &str = "spawned_by_agent";
-
 /// `config` key of an execution session: the teammate (template) it was cloned from. A clone
 /// of a clone names the root template, not the session in between.
 pub const CLONED_FROM: &str = "cloned_from";
@@ -124,14 +120,6 @@ impl Agent {
     /// Why its next session cannot carry on its conversation ([`CONTEXT_LOST`]).
     pub fn context_lost(&self) -> Option<&str> {
         self.config.get(CONTEXT_LOST).and_then(|v| v.as_str())
-    }
-
-    /// The agent whose conversation recruited this one, if any.
-    pub fn recruiter(&self) -> Option<AgentId> {
-        self.config
-            .get(SPAWNED_BY_AGENT)
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse().ok())
     }
 
     /// The teammate this execution session was cloned from ([`CLONED_FROM`]).
@@ -530,6 +518,9 @@ pub struct Work {
     pub title: String,
     pub repo: PathBuf,
     pub lead: AgentId,
+    /// The group's team, in order: what every round starts with and what a conversation's
+    /// recruits join. The default worker and rounds' own settings stay in `run.config`.
+    pub team: Vec<AgentId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

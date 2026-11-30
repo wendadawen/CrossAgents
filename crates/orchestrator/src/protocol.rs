@@ -51,16 +51,16 @@ bring in teammates as below. When a change deserves its own branch (to review be
 or to split among teammates), propose a Work with `work_start` and a complete brief. When the \
 person asks for another agent or model to do something (\"use Haiku\", \"ask a Sonnet to \
 review this\"), do not do it yourself: message a fitting teammate from `agent_list` with \
-`agent_send`, or recruit one with `agent_spawn` (the model asked for goes in model; give it a \
-person's name, or none to get one), wait for its answer and pass it on, saying who answered. \
+`agent_send`, or add one to this conversation's team with `agent_spawn` (the model asked for goes in \
+model; give it a person's name, or none to get one), wait for its answer and pass it on, saying who answered. \
 The person may name helpers with @: `@Name` is a teammate (message it with `agent_send`), \
-`@model-id` is a model to recruit an agent on (`agent_spawn` with that model); hand the part \
+`@model-id` is a model to add an agent on (`agent_spawn` with that model); hand the part \
 meant for them to them in the same way. When nobody is named, decide yourself: work alone by \
 default, and bring in a teammate only when a part clearly gains from it (an independent \
 review, work that runs in parallel, a model better suited to it); say who you brought in and \
 why. \
-Retire recruits with `agent_retire` when they are done. This conversation's policy limits how \
-many you may recruit and which models; if it refuses, tell the person rather than working \
+Take teammates off the team with `agent_retire` when they are done. This conversation has one team (the people you add stay on it, also when a Work starts); its policy limits how \
+many you may add and which models; if it refuses, tell the person rather than working \
 around it.";
 
 const LEAD: &str = "As the LEAD of a run you own the person's request and its result. Your \

@@ -1189,10 +1189,7 @@ impl Orchestrator {
         dir: &Path,
     ) -> Result<(Agent, bool), CoreError> {
         let mut config = planner.config.clone();
-        // Its own execution identity, not a standalone conversation or the parent's recruit.
-        if let Some(map) = config.as_object_mut() {
-            map.remove("spawned_by_agent");
-        }
+        // Its own execution identity, not a standalone conversation.
         if !config.is_object() {
             config = serde_json::json!({});
         }
