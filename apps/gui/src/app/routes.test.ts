@@ -16,10 +16,16 @@ test("#/todos goes to the list; pages the hub lacks go to the list too", () => {
 
 test("the pages that moved into 设置 redirect there, keeping what follows", () => {
   const none = { git: false, lessons: false, work: false };
-  for (const page of ["usage", "expertise", "extensions", "nodes"]) assert.deepEqual(redirectOf([page], none), ["settings", page]);
+  for (const page of ["usage", "extensions", "nodes"]) assert.deepEqual(redirectOf([page], none), ["settings", page]);
   assert.deepEqual(redirectOf(["git", "/repo"], all), ["settings", "git", "/repo"]);
   assert.deepEqual(redirectOf(["extensions", "standup"], all), ["settings", "extensions", "standup"]);
   assert.equal(redirectOf(["settings", "usage"], all), null);
+});
+
+test("the removed 工作区 overview and 偏好 pages land on the list / 设置", () => {
+  assert.deepEqual(redirectOf(["w", "%2Frepo"], all), []);
+  assert.deepEqual(redirectOf(["expertise"], all), ["settings"]);
+  assert.deepEqual(redirectOf(["settings", "expertise"], all), ["settings"]);
 });
 
 test("narrow: the list is the root, everything else is a pushed screen", () => {

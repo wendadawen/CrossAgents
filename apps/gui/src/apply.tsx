@@ -27,7 +27,7 @@ export function ApplyButton({ run }: { run: Run }) {
   if (status && !pending && !report && !error && !gate.disabled) return null;
   const reason = gate.disabled ? gate.reason : error || (!status ? "正在读取集成状态" : !pending ? "没有待应用的结果" : "");
   async function apply() {
-    if (!window.confirm(`将 Worker 的结果应用到 ${run.repo}？`)) return;
+    if (!window.confirm(`将队员的结果应用到 ${run.repo}？`)) return;
     setBusy(true); setError("");
     try {
       const result = await api.applyRun(run.id);

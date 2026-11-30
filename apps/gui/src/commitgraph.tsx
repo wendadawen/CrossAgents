@@ -109,7 +109,7 @@ function Legend({ refs, colors, rows, base }: { refs: GraphRef[]; colors: Map<st
   </div>;
 }
 
-const KIND_WORD: Record<GraphRef["kind"], string> = { base: "基线", run: "run 分支", task: "任务", head: "当前", other: "分支" };
+const KIND_WORD: Record<GraphRef["kind"], string> = { base: "基线", run: "本轮分支", task: "任务", head: "当前", other: "分支" };
 
 function refLabel(ref: GraphRef): string {
   if (ref.kind === "task" && ref.task_key) return `#${ref.task_key}`;

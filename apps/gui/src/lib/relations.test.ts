@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relationKind, relationText, sessionLabel, strengthsOf } from "./relations.ts";
+import { relationKind, relationText, sessionLabel } from "./relations.ts";
 
 const base = { name: "w-12ccab-misc" };
 
@@ -23,9 +23,4 @@ test("sessionLabel names an execution session by its source agent and task", () 
   assert.equal(sessionLabel({ ...base, session_of: { id: "a1", name: "Mira 2", task_key: null } } as typeof base), "Mira 2");
   assert.equal(sessionLabel(base), "w-12ccab-misc");
   assert.equal(sessionLabel({ ...base, session_of: null } as typeof base), "w-12ccab-misc");
-});
-
-test("strengthsOf keeps non-empty strings only", () => {
-  assert.deepEqual(strengthsOf({ strengths: ["Rust", " ", 3, " 前端 "] }), ["Rust", "前端"]);
-  assert.deepEqual(strengthsOf(base), []);
 });

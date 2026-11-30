@@ -7,7 +7,6 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
-import { DeleteRunDialog } from "../deleteRun";
 import { HandoffChain, isEscalated } from "../handoff";
 import { TaskRuns } from "../attempts";
 import {
@@ -35,7 +34,7 @@ import {
 } from "../components";
 import { ChipMenu, type MenuItem } from "../menu";
 import { sessionStateKey } from "../lib/sessionChoice";
-import { onHubEvent, useHubData, type HubEvent, usePlugins } from "../hub";
+import { useHubData, type HubEvent, usePlugins } from "../hub";
 import { effortOf, prettyModel, vendorLabel } from "../lib/models";
 /** A model and reasoning effort picked for one task. */
 type ReasoningChoice = { model: string | null; effort: string };
@@ -48,14 +47,8 @@ import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { refusedTasks, unusableOf } from "../lib/unusable";
 import { TaskChanges } from "../parts";
 import { RunChanges } from "../review";
-import { useQuestions } from "../questions";
-import { waitingInRun } from "../notices";
 import { t } from "../lib/i18n";
-import { openTool } from "../panes";
-import { RelatedLessons } from "../lessons/RunIssues";
-import { SessionView, type HeaderMenuItem } from "./Session";
-import { ProgressStrip, RunNeeds, RunSide, headWord } from "./RunSide";
-import { WorkView } from "./Work";
+import { RelatedLessons } from "../lessons/RelatedLessons";
 
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
@@ -81,103 +74,29 @@ export function useRun(runId: string) {
 
 
 /**
- * A run is its Leader's conversation. A round of a work group is shown as
- * that work group's page, on this round, so the two never differ; the route stays, so a task
- * opened from it still opens beside it. A run on its own gets the same page without the round
- * picker: the Leader's header with the run's title, the round's side, 设置 / 看改动 / 删除 in ⋯.
+ * An old `#/runs/<id>[/tasks/<task>|/graph|/delete]` link goes to the conversation the run
+ * belongs to: its work group's page on this round. A run with no group (one from before work
+ * groups) has no page of its own any more; it opens its Leader's conversation.
  */
-export function RunView({
-  runId,
-  selectedTask,
-  confirmDelete,
-}: {
-  runId: string;
-  selectedTask?: string;
-  confirmDelete?: boolean;
-}) {
+export function RunRedirect({ runId, tail }: { runId: string; tail: string[] }) {
   const detail = useRun(runId);
-  const agents = useAgents();
-  const [deleting, setDeleting] = useState(false);
-  // What waits on the person here, like the strip above the composer: it also stands where it
-  // happened, in the timeline (docs/research/magpie-lancer.md §2.6).
-  const questions = useQuestions();
-
-  // `#/runs/<id>/delete` opens the confirmation (a link the person can be sent; also how the
-  // mock previews show the dialog).
+  const run = detail.data?.run;
+  const rest = tail[0] === "tasks" ? tail.slice(1, 2) : tail.slice(0, 1);
   useEffect(() => {
-    if (confirmDelete) setDeleting(true);
-  }, [confirmDelete]);
-  // The run this page shows was deleted (here or from another window): there is nothing left
-  // to look at.
-  useEffect(() => {
-    const off = onHubEvent((e) => {
-      if (e.type === "run.deleted" && e.data.run_id === runId) replaceNavigate();
-    });
-    return off;
-  }, [runId]);
-
-  if (!detail.data) {
-    return (
-      <>
-        <div className="topbar">
-          <NarrowBackButton />
-          <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
-        </div>
-        <div className="page">
-          <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
-        </div>
-      </>
-    );
-  }
-  const { run, tasks } = detail.data;
-  if (run.work_id && !deleting) return <WorkView workId={run.work_id} roundId={run.id} selectedTask={selectedTask} />;
-  // What this run waits on the person for, and no other run's (docs/tasks/SELF.md B3).
-  const asks = waitingInRun(questions.data?.items ?? [], run);
-  const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-
-  const menu: HeaderMenuItem[] = [
-    ...(!run.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
-  ];
-  const title = (
-    <span className="title ca-chat-title" title={run.request}>
-      {run.title}
-    </span>
-  );
-
-  // Without the side beside the conversation, what needs the person stands above it.
-  const top = (
-    <div className="run-head">
-      <RunNeeds run={run} asks={asks} agents={agents.data} place="top" />
-      <ErrorBox error={detail.error} />
-    </div>
-  );
-
-  const bottom =
-    run.status === "completed" || (run.status === "running" && allEnded) ? <Ending run={run} closing={run.status === "running"} onDone={detail.reload} /> : undefined;
-
-  const side = <RunSide run={run} tasks={tasks} agents={agents.data} asks={asks} selectedTask={selectedTask} />;
-
+    if (!run) return;
+    if (run.work_id) replaceNavigate("work", run.work_id, run.id, ...rest);
+    else replaceNavigate("s", run.planner);
+  }, [run?.id, run?.work_id, run?.planner, rest.join("/")]);
   return (
-    <FileScopeProvider value={{ kind: "run", run: run.id }}>
-      <SessionView
-        key={run.planner}
-        name={run.planner}
-        head={{ title, loadingTitle: run.title, state: headWord(run, tasks), menu, below: <ProgressStrip run={run} tasks={tasks} agents={agents.data} /> }}
-        top={top}
-        bottom={bottom}
-        side={side}
-        sideLabel="这一轮"
-      />
-      {deleting && (
-        <DeleteRunDialog
-          detail={detail.data}
-          onClose={() => {
-            setDeleting(false);
-            if (confirmDelete) replaceNavigate("runs", runId);
-          }}
-        />
-      )}
-    </FileScopeProvider>
+    <>
+      <div className="topbar">
+        <NarrowBackButton />
+        <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
+      </div>
+      <div className="page">
+        <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
+      </div>
+    </>
   );
 }
 
@@ -616,7 +535,7 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
   return (
     <div className="task-detail">
       {!detail.data && (detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>)}
-      {detail.data && !task && <ErrorBox error={`这个 run 里没有任务 ${taskId}`} />}
+      {detail.data && !task && <ErrorBox error={`这一轮里没有任务 ${taskId}`} />}
       {task && (
         // Paths in the task's words are its worktree's; once that is gone, the run's branch has them.
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>

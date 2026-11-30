@@ -21,8 +21,6 @@ export type Workspace = {
   agents: Agent[];
 };
 
-export const wsHref = (key: string) => `#/w/${encodeURIComponent(key)}`;
-
 export function useWorkspaces() {
   const tree = useRunTree();
   const agents = useAgents();

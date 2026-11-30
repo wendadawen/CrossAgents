@@ -47,21 +47,8 @@ import type { Work } from "@bindings/Work";
 import type { CrossAgentsBridge, HubResponse, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
-import {
-  acceptCandidate,
-  budgetReport,
-  conflictList,
-  expertiseCard,
-  exportMarkdown,
-  missingVerdicts,
-  staleScan,
-  type Candidate,
-  type ConflictDecision,
-  type ExpertiseEntry,
-  type ProjectInfo,
-  type UsageRecord,
-} from "../lib/expertise";
-import { exportLessons, lessonMatches, type Lesson, type RunIssue } from "../lessons/lessons";
+import type { ProjectInfo } from "../lib/projects";
+import { exportLessons, lessonMatches, type Lesson } from "../lessons/lessons";
 import { effortOf } from "../lib/models";
 import { applyEvent } from "../session";
 import { FEATURES, operationOf } from "../lib/features";
@@ -151,12 +138,9 @@ export type MockState = {
    * one rebuilds its checkout from the base and says the code did not come back.
    */
   codeLost?: Record<string, { branch: string; base: string; landed?: { mode: LandMode; reference: string } }>;
-  /** Expertise profiles (docs EXPERTISE.md): entries of every owner, candidates, usages. */
-  expertise?: ExpertiseMock;
-  /** Troubleshooting records (docs/tasks/LESSONS.md) and the problems each run recorded. */
+  /** Troubleshooting records (docs/tasks/LESSONS.md). */
   lessons?: {
     lessons: Lesson[];
-    issues: Record<string, RunIssue[]>;
     /** Records whose files changed after their last check, by id (LESSONS §4.4). */
     changed?: Record<string, string[]>;
     /** Projects the records do not imply: a checkout whose identity waits for a person. */
@@ -185,7 +169,6 @@ export type MockState = {
   browserDelay?: number;
 };
 
-export type ExpertiseMock = { entries: ExpertiseEntry[]; candidates: Candidate[]; usages: UsageRecord[] };
 
 /**
  * The hub's own words, filled in the same way, for what the mock acts out. Keep them equal to
@@ -739,7 +722,7 @@ export class MockBridge implements CrossAgentsBridge {
     return out;
   }
 
-  /** The projects the preview knows: one per project its records or expertise belong to (the
+  /** The projects the preview knows: one per project its records belong to (the
    * workspace path is the id, where the hub has a Project.id), the ones a scene names, and
    * whatever a bind or merge changed here. */
   private projectCache?: ProjectInfo[];
@@ -750,7 +733,7 @@ export class MockBridge implements CrossAgentsBridge {
     for (const p of s.lessons?.projects ?? []) {
       byId.set(p.id, { ...p, remotes: [...p.remotes], paths: p.paths.map((at) => ({ ...at })) });
     }
-    const ids = new Set((s.expertise?.entries ?? []).filter((e) => e.owner_kind === "project").map((e) => e.owner_id));
+    const ids = new Set<string>();
     for (const l of s.lessons?.lessons ?? []) ids.add(l.project_id);
     for (const id of ids) {
       if (byId.has(id)) continue;
@@ -1059,10 +1042,6 @@ export class MockBridge implements CrossAgentsBridge {
         const l = (s.lessons?.lessons ?? []).find((x) => x.id === id || x.id.startsWith(id));
         return l ? json(200, l) : notFound("lesson");
       }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/issues$/))) {
-        const issues = s.lessons?.issues[m[1]] ?? [];
-        return json(200, { run_id: m[1], issues, unsorted: issues.filter((i) => !i.triage).length });
-      }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
         const d = s.runs.find((x) => x.run.id === m![1]);
         return d ? json(200, d) : notFound("run");
@@ -1073,29 +1052,6 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/quota") return json(200, s.quota);
       if (p === "/v1/devices") return json(200, { devices: s.devices ?? [] });
       if (p === "/v1/link") return json(200, this.linkStatus());
-      if (p === "/v1/expertise" || p === "/v1/expertise/card" || p === "/v1/expertise/maintenance" || p === "/v1/expertise/export") {
-        const x = s.expertise ?? { entries: [], candidates: [], usages: [] };
-        const kind = url.searchParams.get("owner_kind") ?? "person";
-        const owner = url.searchParams.get("owner_id") ?? "";
-        const entries = x.entries.filter((e) => e.owner_kind === kind && e.owner_id === owner);
-        const ids = new Set(entries.map((e) => e.id));
-        const usages = x.usages.filter((u) => ids.has(u.entry_id));
-        if (p === "/v1/expertise") return json(200, { entries });
-        // Like the hub: plain Markdown, an empty body when nothing is left to export.
-        if (p === "/v1/expertise/export") return { status: 200, body: exportMarkdown(entries) };
-        if (p === "/v1/expertise/card") return json(200, expertiseCard(entries, usages, new Date()));
-        const candidates = x.candidates.filter((c) => c.owner_kind === kind && c.owner_id === owner);
-        return json(200, { budgets: budgetReport(entries), stale: staleScan(entries, usages, new Date()), conflicts: conflictList(candidates) });
-      }
-      if (p === "/v1/expertise/candidates") {
-        const status = url.searchParams.get("status") ?? "pending";
-        const kind = url.searchParams.get("owner_kind");
-        const owner = url.searchParams.get("owner_id");
-        const candidates = (s.expertise?.candidates ?? []).filter(
-          (c) => c.status === status && (kind === null || c.owner_kind === kind) && (owner === null || c.owner_id === owner),
-        );
-        return json(200, { candidates });
-      }
       if (p === "/v1/usage") {
         const by = (url.searchParams.get("by") ?? "role") as UsageGroup;
         return json(200, s.usage[by] ?? { by, rows: [], total_cost_usd: 0 });
@@ -1230,26 +1186,6 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, { code: mockInviteCode(this.linkRelay), expires_at: new Date(Date.now() + 30 * 60_000).toISOString() });
       }
       if ((m = p.match(FILES_ROUTE)) && m[1] === "resolve") return json(200, { entries: mockResolve((body as { paths: string[] }).paths ?? []) });
-      if ((m = p.match(/^\/v1\/expertise\/candidates\/([^/]+)\/(accept|reject)$/))) {
-        const x = s.expertise;
-        const c = x?.candidates.find((k) => k.id === decodeURIComponent(m![1]));
-        if (!x || !c) return notFound("candidate");
-        if (c.status !== "pending") return json(409, { error: { code: "conflict", message: `候选已经${c.status === "accepted" ? "接受" : "拒绝"}` } });
-        const now = new Date().toISOString();
-        if (m[2] === "reject") {
-          c.status = "rejected";
-          c.decided_at = now;
-          return json(200, c);
-        }
-        const decisions = (body as { decisions?: ConflictDecision[] } | null)?.decisions ?? [];
-        const missing = missingVerdicts(c, decisions);
-        if (missing.length) return json(400, { error: { code: "bad_request", message: `冲突没有裁决：${missing.join(", ")}` } });
-        const newId = uid();
-        x.entries = acceptCandidate(x.entries, c, decisions, newId, now);
-        c.status = "accepted";
-        c.decided_at = now;
-        return json(200, { candidate: c, entry: x.entries.find((e) => e.id === newId) });
-      }
       if (p === "/v1/agents") {
         const req = body as CreateAgentRequest;
         const taken = (n: string) => s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase());

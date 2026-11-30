@@ -1,7 +1,7 @@
 // What an agent is doing right now, in words. `GET /v1/agents` carries, on each agent, `now`
 // (the run it leads, or the task it works on or reviews; null when idle), `session_of` (for an
-// execution session: the agent it runs for) and `strengths`. Older hubs send none of them, so
-// every field is read structurally and is optional: no relation, no strengths, the raw name.
+// execution session: the agent it runs for). Older hubs send none of them, so
+// every field is read structurally and is optional: no relation, the raw name.
 
 export type RelationKind = "lead" | "working" | "reviewing";
 
@@ -12,7 +12,6 @@ export type SessionOf = { id: string; name: string; task_key: string | null };
 export type AgentRelations = {
   now?: AgentNow | null;
   session_of?: SessionOf | null;
-  strengths?: string[];
 };
 
 type Named = { name: string };
@@ -71,12 +70,5 @@ export function sessionLabel(agent: Named): string {
   const of = sessionOfOf(agent);
   if (!of) return agent.name;
   return of.task_key ? `${of.name} · ${of.task_key}` : of.name;
-}
-
-/** What the agent is good at, as the hub lists it; empty when absent. */
-export function strengthsOf(agent: unknown): string[] {
-  const raw = (agent as { strengths?: unknown } | null | undefined)?.strengths;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim());
 }
 

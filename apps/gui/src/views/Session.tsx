@@ -1406,9 +1406,9 @@ function WorkNote({ work }: { work: WorkDecision }) {
     <div className="switch-note" title={`${time(work.at)} · 下一条消息会告诉 agent`}>
       <Icon name="branch" size={13} />
       {work.run_id ? (
-        <a href={`#/runs/${work.run_id}`}>开始了 Work「{title}」</a>
+        <a href={`#/runs/${work.run_id}`}>开始了一轮「{title}」</a>
       ) : (
-        <span>没有开始 Work「{title}」</span>
+        <span>没有开始一轮「{title}」</span>
       )}
       <span className="switch-at">{clock(work.at)}</span>
     </div>
@@ -1541,8 +1541,8 @@ const ACTION_LABEL: Record<ActionTool, string> = {
   agent_set_model: "换模型",
   task_accept: "合并任务",
   task_drop: "丢弃任务",
-  run_land: "落地 run",
-  run_finish: "结束 run",
+  run_land: "落地这一轮",
+  run_finish: "结束这一轮",
   plan_submit: "提交计划",
 };
 

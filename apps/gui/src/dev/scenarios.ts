@@ -12,7 +12,6 @@ import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
 import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
-import { expertiseScene } from "../views/Expertise.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { notesScene } from "./notes.mock";
 import { task, agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
@@ -1050,9 +1049,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
   { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/settings/usage" }; } },
   { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/settings/usage" }) },
-  { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/settings/expertise" }) },
   { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/settings/lessons" }; } },
-  { key: "lessons-run", label: "运行里的问题", hint: "run 页：记下的问题及其整理结果、未整理的「交给…整理」，失败任务附「可能相关」的排障记录；脚本：又记下一条问题", build: () => { const { state, script, runId } = lessonsScene(); return { state, script, route: `#/runs/${runId}` }; } },
   { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
   { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
   { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
@@ -1066,12 +1063,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "cli-bundled", label: "桌面版自带不可升级", hint: "Claude 来自桌面版：显示「随桌面版更新」，没有升级按钮", build: () => cliScene("ok", "install", false) },
   { key: "cli-versions", label: "CLI 版本过低与未验证", hint: "设置 → 智能体：Codex 低于描述文件的最低版本（不注册、不提供模型），With 的版本不在验证过的范围内（仍可运行），Claude 在范围内", build: () => ({ state: emptyHub(), script: [], route: "#/agents" }) },
   { key: "agent-workspace-sidebar", label: "项目侧栏：成员与待办", hint: "项目 → 成员（Lin 已归档），独立会话，「需要你」两条（都是 Mia 的）；Rex 既是 #a 的执行者又是 #b 的评审，只出现一行", build: () => ({ state: workspaceState(), script: [], route: "#/" }) },
-  { key: "agent-workspace-overview", label: "项目总览", hint: "点项目名进入总览：待审批、进行中、旧的已落地 run 各一个；Nova-c 是用 Nova 的配置新建的执行会话，#a 是 Rex 本人", build: () => ({ state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(REPO))}` }) },
-  { key: "agent-workspace-edges", label: "边界 run", hint: "NOTES_REPO：失败的 run 和完成但未落地的 run（不能显示成完成）；REPO 里还有没提交 plan 的登录限流和来源已归档的多租户隔离", build: () => ({ state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(NOTES_REPO))}` }) },
-  { key: "agent-workspace-history", label: "项目历史：删掉的 run", hint: "工作区「历史」：删掉的两轮标「已删除」、只读，摘要和任务仍在；没删的已结束 run 从这里也能打开", build: () => {
-    localStorage.setItem("crossagents.workspace.tab", "history");
-    return { state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(REPO))}` };
-  } },
   { key: "split-close", label: "分屏：两栏都能关", hint: "Atlas 与 Lin 并排，右侧工具列打开：两栏标题栏都有「关闭这一栏」且没被挤掉；把中间的分隔线拖到边上松手，被挤的那一栏关掉（工具列、底部、侧栏同理）", build: () => ({ state: workspaceState(), script: [{ at: 0, act: () => { openBeside("lin"); openTool("changes"); } }], route: "#/s/Atlas" }) },
   { key: "agent-workspace-narrow", label: "窄窗口与长标题", hint: "Atlas 的长话题和 #b 的长中文标题：226px 侧栏下名字、状态和摘要仍可辨认，截断不挤坏布局；窄窗口请用截图调整宽度", build: () => ({ state: workspaceState(), script: [], route: "#/s/Atlas" }) },
   { key: "agent-workspace-auto", label: "自动审批：不出现待批卡片", hint: "三个 run 都在 awaiting_approval：登录页改版是我审批（进「需要你」），另两个是半托管与 auto_approve 的旧记录，都不该开审批卡片；Atlas 的会话里还该有一个完成未读（与待办分开计数）", build: () => {

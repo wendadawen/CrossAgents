@@ -100,7 +100,7 @@ function InlineAsk({ item, agent }: { item: HumanItem; agent?: Agent }) {
       <div className="ia-text">{item.action === "approval" ? <ApprovalText text={item.text} /> : item.text}</div>
       {item.detail && (
         <details className="ia-detail">
-          <summary>交给 Work 的说明</summary>
+          <summary>交给这一轮的说明</summary>
           <div className="pre small">{item.detail}</div>
         </details>
       )}

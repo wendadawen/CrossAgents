@@ -102,8 +102,6 @@ type AgentInit = {
   topic?: string;
   /** The conversation that recruited it (chat mode). */
   recruitedBy?: string;
-  /** What it is good at (`GET /v1/agents` `strengths`). */
-  strengths?: string[];
   /** For an execution session: the agent it runs for and the task (`session_of`). */
   sessionOf?: SessionOf;
   /** What it is doing now; left out, the mock hub works it out from runs and executions. */
@@ -112,7 +110,6 @@ type AgentInit = {
 
 export function agent(init: AgentInit): Agent & AgentRelations {
   return {
-    ...(init.strengths ? { strengths: init.strengths } : {}),
     ...(init.sessionOf ? { session_of: init.sessionOf } : {}),
     ...(init.now !== undefined ? { now: init.now } : {}),
     id: uid(),
@@ -138,9 +135,9 @@ export function agent(init: AgentInit): Agent & AgentRelations {
 /** The standing team in REPO: a planner, two workers, a reviewer. */
 export function team() {
   return {
-    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", strengths: ["拆任务", "Rust"], profile: { display_name: "Ada", color: "indigo" } }),
-    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", strengths: ["后端", "测试"], profile: { display_name: "Rex", color: "sky" } }),
-    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", strengths: ["前端", "视觉"], profile: { display_name: "Mia", color: "rose" } }),
+    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", profile: { display_name: "Ada", color: "indigo" } }),
+    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", profile: { display_name: "Rex", color: "sky" } }),
+    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", profile: { display_name: "Mia", color: "rose" } }),
     sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", color: "amber" } }),
   };
 }

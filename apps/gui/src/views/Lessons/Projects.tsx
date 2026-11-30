@@ -8,7 +8,7 @@ import { api, errorText } from "../../api";
 import { ErrorBox, Icon } from "../../components";
 import type { HubEvent } from "../../hub";
 import { useSharedHubResource } from "../../hub";
-import type { ProjectInfo } from "../../lib/expertise";
+import type { ProjectInfo } from "../../lib/projects";
 import { projectDirPlaceholder } from "../../lib/perspective";
 import { useHubPerspective } from "../../lib/usePerspective";
 import { shortId } from "../../lessons/lessons";
@@ -154,7 +154,7 @@ export function ProjectsPanel() {
             onBind={(req) =>
               void act(
                 () => api.bindProject(p.id, req),
-                `已绑定到「${p.name}」。${req.path ? "这个目录之后的 run 都算这个项目。" : ""}`,
+                `已绑定到「${p.name}」。${req.path ? "这个目录之后的对话都算这个项目。" : ""}`,
               )
             }
           />

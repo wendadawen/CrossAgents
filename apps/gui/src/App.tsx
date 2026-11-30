@@ -19,10 +19,9 @@ import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn } from "./ToolColumn";
 import { BOTTOM, COLLAPSE, dragBottom, setBottomHeight, useBottomHeight } from "./lib/widths";
 import { HomeView } from "./views/Home";
-import { RunView } from "./views/Run";
+import { RunRedirect } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
-import { WorkspaceView } from "./views/Workspace";
 import { WorkView } from "./views/Work";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { useFeatureSupport } from "./lib/features";
@@ -152,22 +151,13 @@ export function App() {
   const workHere = workRoute && workInfo.data?.work.id === workRoute ? workInfo.data : undefined;
   const workRun = b ?? workHere?.runs.slice().sort((x, y) => x.created_at.localeCompare(y.created_at)).pop()?.id;
 
-  // A run's page follows its Leader too (the planner).
-  const runRoute = section === "runs" ? a : undefined;
-  const runInfo = useHubData(
-    () => (runRoute ? api.getRun(runRoute) : Promise.resolve(null)),
-    [runRoute],
-    (e) => e.type.startsWith("run."),
-  );
-  const runLead = runRoute && runInfo.data?.run.id === runRoute ? runInfo.data.run.planner : undefined;
-
-  // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
-  const graphRoute = section === "runs" && b === "graph" ? a : undefined;
+  // `#/work/<id>/<round>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
+  const graphRoute = section === "work" && c === "graph" ? a : undefined;
   useEffect(() => {
     if (graphRoute) openTool("graph");
   }, [graphRoute]);
-  // `#/runs/<id>/tasks/<task>` shows the 任务 tab; leaving the route puts the right dock back.
-  const routeTask = section === "runs" && a && b === "tasks" ? c : undefined;
+  // `#/work/<id>/<round>/<task>` shows the 任务 tab; leaving the route puts the right dock back.
+  const routeTask = section === "work" && a && c && c !== "graph" && c !== "delete" ? c : undefined;
   useEffect(() => {
     if (routeTask) routeTool("task");
   }, [routeTask]);
@@ -237,20 +227,9 @@ export function App() {
     case "new":
       main = <HomeView />;
       break;
+    // An old `#/runs/<id>` link: it goes to the conversation the run belongs to.
     case "runs":
-      main = a ? <RunView runId={a} selectedTask={b === "tasks" ? c : undefined} confirmDelete={b === "delete"} /> : <HomeView />;
-      if (a && routeTask)
-        tools = {
-          task: { run: a, task: routeTask },
-          follow: runLead,
-          run: a,
-          onClose: () => {
-            closeTools();
-            replaceNavigate("runs", a);
-          },
-          onCloseTask: () => replaceNavigate("runs", a),
-        };
-      else if (a) tools = { follow: runLead, run: a, onClose: closeTools };
+      main = a ? <RunRedirect runId={a} tail={route.slice(2)} /> : <HomeView />;
       break;
     case "s":
       main = a ? (
@@ -260,13 +239,21 @@ export function App() {
       );
       if (a) tools = { follow: focusedOf(a, state.beside, focus), onClose: closeTools };
       break;
-    case "w":
-      main = a ? <WorkspaceView key={a} wsKey={a} /> : <HomeView />;
-      break;
     // 一个工作组：主导的对话连续不断，各轮是其中的分隔（docs/tasks/G1.md §3.5）。
     case "work":
-      main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={c} /> : <HomeView />;
-      if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
+      main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={routeTask} confirmDelete={c === "delete"} /> : <HomeView />;
+      if (a && routeTask && workRun)
+        tools = {
+          task: { run: workRun, task: routeTask },
+          follow: workHere?.work.lead,
+          run: workRun,
+          onClose: () => {
+            closeTools();
+            replaceNavigate("work", a, ...(b ? [b] : []));
+          },
+          onCloseTask: () => replaceNavigate("work", a, ...(b ? [b] : [])),
+        };
+      else if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
     case "agents":
       // Legacy #/agents links now route to 设置 → AI 服务.

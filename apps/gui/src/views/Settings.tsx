@@ -30,7 +30,6 @@ import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
 import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
-import { ExpertiseView } from "./Expertise";
 import { LessonsView } from "./Lessons/Lessons";
 import { NodesView } from "./NodesView";
 import { NotesPage } from "../features/settings";
@@ -68,7 +67,6 @@ const PAGES: { key: string; label: string; icon?: IconName; hint?: string; tool?
   { key: "about", label: "关于", icon: "info" },
   { key: "usage", label: "用量", hint: "各账号还剩多少额度、什么时候重置。", tool: true },
   { key: "git", label: "Git", hint: "项目仓库的分支、提交图和提交详情（只读）。", tool: true },
-  { key: "expertise", label: "偏好", hint: "个人与项目的专长档案。", tool: true },
   { key: "lessons", label: "经验", hint: "项目的排障记录。", tool: true },
   { key: "notes", label: "团队笔记", hint: "agent 们共享的备忘，只读。", tool: true },
   { key: "extensions", label: "扩展", hint: "管理扩展：批准新版本、启用或停用。", tool: true },
@@ -191,8 +189,6 @@ function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
       return <QuotaSection />;
     case "git":
       return <GitView path={rest[0]} />;
-    case "expertise":
-      return <ExpertiseView />;
     case "lessons":
       return <LessonsView />;
     case "notes":

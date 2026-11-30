@@ -4,6 +4,7 @@
 // Ctrl+I); a card folds by its title. Both are remembered on this device.
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
@@ -17,7 +18,7 @@ import { taskState } from "./lib/taskState";
 import { openTool } from "./panes";
 import { StateWord } from "./parts";
 import type { TranscriptTurn } from "./session";
-import { isChat, wsHref, wsKey, wsName } from "./workspace";
+import { isChat, wsKey, wsName } from "./workspace";
 
 // ---- Shown / hidden, and which cards are folded. ---------------------------------------------
 
@@ -163,11 +164,11 @@ export function InfoRail({
         {isChat(agent) ? (
           <Line icon={<Icon name="chat" size={14} />}>对话（其他）</Line>
         ) : (
-          <a className="rail-line link" href={wsHref(wsKey(agent.cwd))} title={agent.cwd}>
+          <div className="rail-line" title={agent.cwd}>
             <Icon name="folder" size={14} />
             <span className="rail-main">{wsName(agent.cwd)}</span>
             <span className="rail-dim">{parentOf(agent.cwd)}</span>
-          </a>
+          </div>
         )}
         {!isChat(agent) && (
           <button className="rail-line link" onClick={() => openTool("files", { agent: agent.name })} title="在工具列里浏览工作目录的文件">
@@ -214,7 +215,7 @@ export function InfoRail({
       {tasks.length > 0 && (
         <Card id="tasks" title="任务">
           {tasks.map(({ run, task }) => (
-            <a key={task.id} className="rail-line link" href={`#/runs/${run.id}/tasks/${task.id}`} title={`${task.title} · ${run.title}`}>
+            <a key={task.id} className="rail-line link" href={runHash(run, task.id)} title={`${task.title} · ${run.title}`}>
               <code className="bare">#{task.key}</code>
               <span className="rail-main">{task.title}</span>
               <StateWord state={taskState(task)} />

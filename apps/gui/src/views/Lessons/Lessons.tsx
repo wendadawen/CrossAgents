@@ -4,7 +4,7 @@ import { api } from "../../api";
 import { ErrorBox, Icon, InfoTip, ago, time } from "../../components";
 import type { HubEvent } from "../../hub";
 import { useHubData } from "../../hub";
-import { projectForWorkspace } from "../../lib/expertise";
+import { projectForWorkspace } from "../../lib/projects";
 import {
   OUTCOME_LABEL,
   STATUS_LABEL,
@@ -102,7 +102,7 @@ function LessonRow({ l, changed }: { l: Lesson; changed?: string[] }) {
                 <span className="muted">
                   {e.agent} @ {e.node}
                   {e.commit && ` · ${e.commit.slice(0, 7)}${e.dirty ? "（有未提交改动）" : ""}`}
-                  {e.run_id && ` · run ${shortId(e.run_id)}`}
+                  {e.run_id && ` · 这一轮 ${shortId(e.run_id)}`}
                 </span>
                 {e.note && <span className="lesson-note">{e.note}</span>}
               </li>
@@ -114,7 +114,7 @@ function LessonRow({ l, changed }: { l: Lesson; changed?: string[] }) {
               <ul className="lesson-sources">
                 {l.sources.map((s) => (
                   <li key={`${s.run_id}:${s.key}`}>
-                    <a href={`#/runs/${encodeURIComponent(s.run_id)}`}>run {shortId(s.run_id)}</a> <code>{s.key}</code>
+                    <a href={`#/runs/${encodeURIComponent(s.run_id)}`}>这一轮 {shortId(s.run_id)}</a> <code>{s.key}</code>
                   </li>
                 ))}
               </ul>
@@ -185,7 +185,7 @@ export function LessonsView() {
           {!workspace ? (
             <div className="empty">先在侧边栏选一个项目，再看它的排障记录。</div>
           ) : projects.data && !project ? (
-            <div className="empty">这个目录还没有 run 过，没有排障记录。</div>
+            <div className="empty">这个目录还没有对话过，没有排障记录。</div>
           ) : (
             <>
               <ErrorBox error={projects.error ?? lessons.error} />
