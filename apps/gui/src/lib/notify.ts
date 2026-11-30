@@ -1,6 +1,11 @@
 // What a desktop notice says when a turn ends: who finished (the Leader of a round, a teammate on
 // a task, or a one-person chat) and how. Pure, tested in notify.test.ts; notify.ts sends it.
 
+import { sessionOfOf } from "./relations.ts";
+
+/** The bits of an agent this needs: its name, role, and `session_of` when it is an execution session. */
+export type NoticeAgent = { name: string; role?: string; session_of?: unknown };
+
 /** The bits of a run and its tasks this needs (RunDetail has them). */
 export type NoticeRun = {
   run: { planner: string; status: string; created_at: string };
@@ -19,22 +24,34 @@ const LIVE_TASK = ["running", "waiting_answer", "verifying", "retrying", "review
 const TROUBLE = ["error", "interrupted", "refusal"];
 
 /**
- * Who `id` is: the Leader (the planner of a round, or an agent made to plan), a teammate (a
- * session a task was given to, or one made to work for a round), else a one-person chat. A
- * Leader's latest round says whether it has ended; a teammate's task is the live one, else the
- * one it touched last.
+ * Who `id` is: the Leader (the planner of a round, or an agent made to plan), a teammate (an
+ * execution session for a task, a session a task was given to, or one made to review), else a
+ * one-person chat. A Leader's latest round says whether it has ended; a teammate's task is the
+ * execution session's own, else the live one, else the one it touched last.
  */
-export function noticeWho(id: string, role: string | undefined, runs: NoticeRun[]): NoticeWho {
+export function noticeWho(id: string, agent: NoticeAgent | undefined, runs: NoticeRun[]): NoticeWho {
+  const role = agent?.role;
   const led = runs.filter((r) => r.run.planner === id).sort((a, b) => b.run.created_at.localeCompare(a.run.created_at));
   if (led.length > 0) return { kind: "leader", roundDone: led[0].run.status === "completed" };
   if (role === "planner") return { kind: "leader", roundDone: false };
+  const of = sessionOfOf(agent);
+  if (of?.task_key) return { kind: "teammate", task: of.task_key };
   const tasks = runs
     .flatMap((r) => r.tasks)
     .filter((t) => t.assignee === id || t.reviewer === id)
     .sort((a, b) => Number(LIVE_TASK.includes(b.status)) - Number(LIVE_TASK.includes(a.status)) || b.updated_at.localeCompare(a.updated_at));
   if (tasks.length > 0) return { kind: "teammate", task: tasks[0].key };
-  if (role === "reviewer") return { kind: "teammate" };
+  if (role === "reviewer" || of) return { kind: "teammate" };
   return { kind: "solo" };
+}
+
+/**
+ * The name a notice uses: an execution session goes by the agent it runs for (its list label
+ * 「Lyra · gui-notify」 already has the task key, which the notice's body says), else its own.
+ */
+export function noticeName(agent: NoticeAgent | undefined, id: string): string {
+  if (!agent) return id.slice(0, 8);
+  return sessionOfOf(agent)?.name ?? agent.name;
 }
 
 /**

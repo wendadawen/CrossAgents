@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noticeText, noticeWho, type NoticeRun } from "./notify.ts";
+import { noticeName, noticeText, noticeWho, type NoticeRun } from "./notify.ts";
 
 const task = (key: string, assignee: string | null, status = "passed", updated_at = "2026-11-30T01:00:00Z") => ({
   key,
@@ -16,10 +16,10 @@ const run = (planner: string, status: string, created_at: string, tasks: NoticeR
 
 test("the planner of a round is its Leader; its latest round says whether the round is done", () => {
   const runs = [run("lead", "completed", "2026-11-29T00:00:00Z"), run("lead", "running", "2026-11-30T00:00:00Z")];
-  assert.deepEqual(noticeWho("lead", "worker", runs), { kind: "leader", roundDone: false });
-  assert.deepEqual(noticeWho("lead", "worker", [runs[0]]), { kind: "leader", roundDone: true });
+  assert.deepEqual(noticeWho("lead", { name: "Ada", role: "worker" }, runs), { kind: "leader", roundDone: false });
+  assert.deepEqual(noticeWho("lead", { name: "Ada", role: "worker" }, [runs[0]]), { kind: "leader", roundDone: true });
   // An agent made to plan, with no round in sight yet, is still a Leader.
-  assert.deepEqual(noticeWho("p", "planner", []), { kind: "leader", roundDone: false });
+  assert.deepEqual(noticeWho("p", { name: "P", role: "planner" }, []), { kind: "leader", roundDone: false });
 });
 
 test("a session a task went to is a teammate on that task, the live one first", () => {
@@ -30,17 +30,31 @@ test("a session a task went to is a teammate on that task, the live one first", 
       task("other", "w2"),
     ]),
   ];
-  assert.deepEqual(noticeWho("w1", "worker", runs), { kind: "teammate", task: "now" });
-  assert.deepEqual(noticeWho("w2", "worker", runs), { kind: "teammate", task: "other" });
+  assert.deepEqual(noticeWho("w1", { name: "W1", role: "worker" }, runs), { kind: "teammate", task: "now" });
+  assert.deepEqual(noticeWho("w2", { name: "W2", role: "worker" }, runs), { kind: "teammate", task: "other" });
   // Without a live one, the task it touched last.
   const ended = [run("lead", "completed", "2026-11-30T00:00:00Z", [task("a", "w1", "passed", "2026-11-30T01:00:00Z"), task("b", "w1", "failed", "2026-11-30T02:00:00Z")])];
-  assert.deepEqual(noticeWho("w1", "worker", ended), { kind: "teammate", task: "b" });
+  assert.deepEqual(noticeWho("w1", { name: "W1", role: "worker" }, ended), { kind: "teammate", task: "b" });
   // A reviewer is a teammate even when its task is out of sight.
-  assert.deepEqual(noticeWho("r", "reviewer", []), { kind: "teammate" });
+  assert.deepEqual(noticeWho("r", { name: "R", role: "reviewer" }, []), { kind: "teammate" });
+});
+
+test("an execution session is a teammate under its template's name, its task key said once", () => {
+  const exec = { name: "lyra-gui-notify-3", role: "worker", session_of: { id: "t1", name: "Lyra", task_key: "gui-notify" } };
+  const who = noticeWho("e1", exec, []);
+  assert.deepEqual(who, { kind: "teammate", task: "gui-notify" });
+  assert.equal(noticeName(exec, "e1"), "Lyra");
+  assert.deepEqual(noticeText(noticeName(exec, "e1"), who, "end_turn"), { title: "队员 · Lyra", body: "#gui-notify 跑完了" });
+  // Without a task key it is still a teammate, by the template's name.
+  const loose = { name: "x", session_of: { id: "t1", name: "Lyra", task_key: null } };
+  assert.deepEqual(noticeWho("e2", loose, []), { kind: "teammate" });
+  // Anyone else goes by their own name; an agent not loaded yet by its id's start.
+  assert.equal(noticeName({ name: "Ada" }, "a1"), "Ada");
+  assert.equal(noticeName(undefined, "0123456789"), "01234567");
 });
 
 test("anyone else is a one-person chat", () => {
-  assert.deepEqual(noticeWho("chat", "worker", [run("lead", "running", "2026-11-30T00:00:00Z", [task("x", "w1")])]), { kind: "solo" });
+  assert.deepEqual(noticeWho("chat", { name: "聊天", role: "worker" }, [run("lead", "running", "2026-11-30T00:00:00Z", [task("x", "w1")])]), { kind: "solo" });
   assert.deepEqual(noticeWho("chat", undefined, []), { kind: "solo" });
 });
 
