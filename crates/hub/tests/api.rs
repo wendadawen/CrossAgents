@@ -2055,3 +2055,142 @@ async fn a_work_group_can_be_renamed() {
         .unwrap();
     assert_eq!(res.status(), reqwest::StatusCode::NOT_FOUND);
 }
+
+/// A long session (400 turns, ~16k events, plus another agent's events in between): how long
+/// `/transcript` takes cold, warm, and as the GUI's first page. Run with
+/// `cargo test -p crossagents-hub --test api long_transcript_timing -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn long_transcript_timing() {
+    use crossagents_api_types::Transcript;
+    use crossagents_core::{
+        EventKind, MessageId, OutputStream, StopReason, ToolDetail, ToolStatus,
+    };
+    use std::time::Instant;
+
+    let t = TestHub::start().await;
+    let agent: Agent = t.create("Long").await.json().await.unwrap();
+    let other: Agent = t.create("Other").await.json().await.unwrap();
+    let store = t.hub.bus.store();
+    let built = Instant::now();
+    for i in 0..400 {
+        let m = MessageId::new();
+        let input = |id, m| EventKind::AgentInput {
+            id,
+            message_id: m,
+            text: format!("prompt {i}"),
+            from: None,
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+            queued: false,
+            queued_reason: None,
+        };
+        store.append_event(input(agent.id, m)).await.unwrap();
+        store
+            .append_event(EventKind::AgentTurnStarted {
+                id: agent.id,
+                message_id: m,
+            })
+            .await
+            .unwrap();
+        for k in 0..12 {
+            let call = format!("tool-{i}-{k}");
+            store
+                .append_event(EventKind::AgentToolCall {
+                    id: agent.id,
+                    tool_call_id: call.clone(),
+                    title: format!("exec {i} {k}"),
+                    kind: Some("bash".into()),
+                    status: ToolStatus::Completed,
+                })
+                .await
+                .unwrap();
+            store
+                .append_event(EventKind::AgentToolDetail {
+                    id: agent.id,
+                    tool_call_id: call,
+                    detail: ToolDetail {
+                        command: Some(format!("cat file{k}")),
+                        output: Some("line of tool output\n".repeat(60)),
+                        ..ToolDetail::default()
+                    },
+                })
+                .await
+                .unwrap();
+            store
+                .append_event(EventKind::AgentOutput {
+                    id: agent.id,
+                    stream: OutputStream::Text,
+                    text: "some words ".repeat(20),
+                })
+                .await
+                .unwrap();
+            store
+                .append_event(EventKind::AgentOutput {
+                    id: other.id,
+                    stream: OutputStream::Text,
+                    text: "noise".into(),
+                })
+                .await
+                .unwrap();
+        }
+        store
+            .append_event(EventKind::AgentTurnCompleted {
+                id: agent.id,
+                message_id: m,
+                stop_reason: StopReason::EndTurn,
+            })
+            .await
+            .unwrap();
+    }
+    eprintln!("built in {:?}", built.elapsed());
+    let get = |path: String| {
+        let t = &t;
+        async move {
+            let at = Instant::now();
+            let res = t.get(&path).send().await.unwrap();
+            let body = res.bytes().await.unwrap();
+            let took = at.elapsed();
+            let tr: Transcript = serde_json::from_slice(&body).unwrap();
+            (took, body.len(), tr.turns.len())
+        }
+    };
+    let full = format!("/v1/agents/{}/transcript", agent.id);
+    let page = format!("/v1/agents/{}/transcript?limit=50", agent.id);
+    for (label, path) in [
+        ("page50 cold", &page),
+        ("page50 warm", &page),
+        ("full warm", &full),
+    ] {
+        let (took, bytes, turns) = get(path.clone()).await;
+        eprintln!("{label}: {turns} turns, {} KB, {took:?}", bytes / 1024);
+    }
+    // One new turn after the cache is warm: only it is folded.
+    let m = MessageId::new();
+    store
+        .append_event(EventKind::AgentInput {
+            id: agent.id,
+            message_id: m,
+            text: "one more".into(),
+            from: None,
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+            queued: false,
+            queued_reason: None,
+        })
+        .await
+        .unwrap();
+    let (took, bytes, turns) = get(page.clone()).await;
+    eprintln!(
+        "page50 after a new turn: {turns} turns, {} KB, {took:?}",
+        bytes / 1024
+    );
+    let tr: Transcript = t.get(&page).send().await.unwrap().json().await.unwrap();
+    assert_eq!(tr.turns.last().unwrap().message_id, m);
+}

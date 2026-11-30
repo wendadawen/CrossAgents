@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, waitingNotice, withoutWithdrawn } from "./conversation.ts";
+import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, waitingNotice, keepEarlier, withEarlier, withoutWithdrawn } from "./conversation.ts";
 
 const turn = (id: string, from: { kind: string } | null, started = false) => ({
   message_id: id,
@@ -125,4 +125,34 @@ test("isPerson: the person's words and their answers, and old messages without a
   assert.equal(isPerson({ kind: "agent" }), false);
   assert.equal(isPerson({ kind: "orchestrator" }), false);
   assert.equal(isPerson({ kind: "notice" }), false);
+});
+
+const ids = (turns: { message_id: string }[]) => turns.map((t) => t.message_id).join(",");
+const t = (message_id: string) => ({ message_id });
+
+test("an earlier page goes in front of the turns, without repeating one already there", () => {
+  assert.equal(ids(withEarlier([t("c"), t("d")], [t("a"), t("b"), t("c")])), "a,b,c,d");
+  const turns = [t("c")];
+  assert.equal(withEarlier(turns, []), turns, "nothing earlier: the same array");
+  assert.equal(withEarlier(turns, [t("c")]), turns);
+});
+
+test("a reloaded last page keeps the earlier turns the person scrolled up to", () => {
+  const current = { turns: [t("a"), t("b"), t("c"), t("d")], has_more: false };
+  const incoming = { turns: [t("c"), t("d"), t("e")], has_more: true, total_turns: 5 };
+  const kept = keepEarlier(current, incoming);
+  assert.equal(ids(kept.turns), "a,b,c,d,e");
+  assert.equal(kept.has_more, false, "what is still earlier is what the kept turns say");
+  assert.equal(kept.total_turns, 5);
+});
+
+test("a reloaded page that does not meet the turns, or holds them all, is taken as it is", () => {
+  const current = { turns: [t("a"), t("b")], has_more: true };
+  const gap = { turns: [t("x"), t("y")], has_more: true };
+  assert.equal(keepEarlier(current, gap), gap);
+  const all = { turns: [t("a"), t("b"), t("c")], has_more: false };
+  assert.equal(keepEarlier(current, all), all);
+  assert.equal(keepEarlier(undefined, gap), gap);
+  const same = { turns: [t("a"), t("b"), t("c")], has_more: true };
+  assert.equal(keepEarlier(current, same), same, "it starts where the turns start: nothing to keep");
 });

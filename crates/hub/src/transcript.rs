@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crossagents_api_types::{
     AgentExit, ModelSwitch, TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
 };
-use crossagents_core::{Event, EventKind, MessageId};
+use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 /// Folds an agent's events, oldest first, into turns.
 #[derive(Debug, Default)]
@@ -31,16 +31,17 @@ pub struct Fold {
 }
 
 impl Fold {
-    /// Slices `self.turns` for progressive loading (`limit` turns ending before `before`, or the
-    /// latest `limit` turns when `before` is `None`). When `slim` is true, strips heavy tool
-    /// `output`/`detail` payloads and marks `has_detail: Some(true)` so clients can expand any
-    /// tool step lazily. Returns `(total_turns, has_more)`.
-    pub fn slice_turns(
-        &mut self,
+    /// A page of `self.turns` for progressive loading: `limit` turns ending before `before`, or
+    /// the latest `limit` turns when `before` is `None` (an unknown `before` is an empty page).
+    /// Only the page is cloned, so a cached fold serves it without being changed. When `slim`
+    /// is true, heavy tool `output`/`detail` payloads are left out and `has_detail: Some(true)`
+    /// says a client can fetch them lazily. Returns `(turns, total_turns, has_more)`.
+    pub fn page(
+        &self,
         limit: Option<usize>,
         before: Option<MessageId>,
         slim: bool,
-    ) -> (usize, bool) {
+    ) -> (Vec<TranscriptTurn>, usize, bool) {
         let total = self.turns.len();
         let end = match before {
             Some(cursor) => self
@@ -54,14 +55,9 @@ impl Fold {
             Some(n) => end.saturating_sub(n),
             None => 0,
         };
-        if end < self.turns.len() {
-            self.turns.truncate(end);
-        }
-        if start > 0 {
-            self.turns.drain(..start);
-        }
+        let mut turns = self.turns[start..end].to_vec();
         if slim {
-            for turn in &mut self.turns {
+            for turn in &mut turns {
                 for item in &mut turn.items {
                     if let TranscriptItem::ToolCall {
                         output,
@@ -85,29 +81,63 @@ impl Fold {
                 }
             }
         }
-        (total, start > 0)
+        (turns, total, start > 0)
     }
 
-    /// Finds and extracts the full `(output, detail)` of a single tool call by id.
-    pub fn take_tool_call(
-        &mut self,
+    /// The full `(output, detail)` of a single tool call by id.
+    pub fn tool_call(
+        &self,
         target_id: &str,
     ) -> Option<(Option<String>, Option<Box<crossagents_core::ToolDetail>>)> {
-        for turn in self.turns.iter_mut().rev() {
-            for item in turn.items.iter_mut().rev() {
-                if let TranscriptItem::ToolCall {
+        self.turns
+            .iter()
+            .rev()
+            .flat_map(|turn| turn.items.iter().rev())
+            .find_map(|item| match item {
+                TranscriptItem::ToolCall {
                     tool_call_id,
                     output,
                     detail,
                     ..
-                } = item
-                    && tool_call_id == target_id
-                {
-                    return Some((output.take(), detail.take()));
+                } if tool_call_id == target_id => Some((output.clone(), detail.clone())),
+                _ => None,
+            })
+    }
+
+    /// Roughly how many bytes the fold holds: what the cache counts against its budget.
+    pub fn approx_bytes(&self) -> usize {
+        let item = |item: &TranscriptItem| -> usize {
+            64 + match item {
+                TranscriptItem::Output { text, .. } => text.len(),
+                TranscriptItem::ToolCall {
+                    title,
+                    output,
+                    detail,
+                    ..
+                } => {
+                    title.len()
+                        + output.as_ref().map_or(0, String::len)
+                        + detail.as_ref().map_or(0, |d| {
+                            d.command.as_ref().map_or(0, String::len)
+                                + d.output.as_ref().map_or(0, String::len)
+                                + d.result.as_ref().map_or(0, String::len)
+                                + d.error.as_ref().map_or(0, String::len)
+                                + d.arguments.as_ref().map_or(0, String::len)
+                                + d.changes.len() * 256
+                        })
                 }
+                TranscriptItem::Steer { text, .. } => text.len(),
+                TranscriptItem::Warning { message } | TranscriptItem::Error { message } => {
+                    message.len()
+                }
+                TranscriptItem::Permission { title, .. } => title.len(),
             }
-        }
-        None
+        };
+        self.turns
+            .iter()
+            .map(|t| 256 + t.input.len() + t.items.iter().map(item).sum::<usize>())
+            .sum::<usize>()
+            + self.diffs.values().map(String::len).sum::<usize>()
     }
 
     pub fn push(&mut self, event: &Event) {
@@ -408,6 +438,96 @@ impl Fold {
             None => self.turns.iter().rposition(|t| t.started_at.is_some()),
         }?;
         Some(&mut self.turns[index].items)
+    }
+}
+
+/// Each agent's fold, kept between requests so a long conversation is not rebuilt from its
+/// first event every time it is opened: a request folds only the events after `scanned`. The
+/// event log only grows, so a fold plus the events after it is the same as folding them all.
+/// Least recently used folds go once there are more than [`FoldCache::MAX_ENTRIES`] or they
+/// hold more than [`FoldCache::MAX_BYTES`] between them.
+#[derive(Default)]
+pub struct FoldCache {
+    inner: std::sync::Mutex<CacheInner>,
+}
+
+#[derive(Default)]
+struct CacheInner {
+    slots: HashMap<AgentId, CacheEntry>,
+    tick: u64,
+}
+
+struct CacheEntry {
+    slot: std::sync::Arc<tokio::sync::Mutex<FoldSlot>>,
+    bytes: usize,
+    used: u64,
+}
+
+/// One agent's fold and the event seq it has read up to (every event of the agent with a seq
+/// up to `scanned` is in `fold`).
+#[derive(Default)]
+pub struct FoldSlot {
+    pub fold: Fold,
+    pub scanned: u64,
+}
+
+impl FoldCache {
+    pub const MAX_ENTRIES: usize = 64;
+    pub const MAX_BYTES: usize = 512 * 1024 * 1024;
+
+    /// The agent's slot, locked: a second request for the same agent waits for the first and
+    /// then reads the fold it left.
+    pub async fn lock(&self, agent: AgentId) -> tokio::sync::OwnedMutexGuard<FoldSlot> {
+        let slot = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.tick += 1;
+            let tick = inner.tick;
+            let entry = inner.slots.entry(agent).or_insert_with(|| CacheEntry {
+                slot: Default::default(),
+                bytes: 0,
+                used: tick,
+            });
+            entry.used = tick;
+            entry.slot.clone()
+        };
+        slot.lock_owned().await
+    }
+
+    /// Records how big the agent's fold is now and lets the oldest folds go if over budget.
+    pub fn sized(&self, agent: AgentId, bytes: usize) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = inner.slots.get_mut(&agent) {
+            entry.bytes = bytes;
+        }
+        loop {
+            let total: usize = inner.slots.values().map(|e| e.bytes).sum();
+            if inner.slots.len() <= Self::MAX_ENTRIES && total <= Self::MAX_BYTES {
+                break;
+            }
+            let oldest = inner
+                .slots
+                .iter()
+                .filter(|(id, _)| **id != agent)
+                .min_by_key(|(_, e)| e.used)
+                .map(|(id, _)| *id);
+            match oldest {
+                Some(id) => {
+                    inner.slots.remove(&id);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Forgets the agent's fold (its events are no longer what the fold was built from).
+    pub fn forget(&self, agent: AgentId) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.slots.remove(&agent);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.inner.lock().unwrap().slots.len()
     }
 }
 
@@ -852,14 +972,14 @@ mod tests {
             fold
         };
 
-        let mut latest = build_fold();
-        let (total, has_more) = latest.slice_turns(Some(2), None, true);
+        let fold = build_fold();
+        let (latest, total, has_more) = fold.page(Some(2), None, true);
         assert_eq!(total, 5);
         assert!(has_more);
-        assert_eq!(latest.turns.len(), 2);
-        assert_eq!(latest.turns[0].message_id, msgs[3]);
-        assert_eq!(latest.turns[1].message_id, msgs[4]);
-        match &latest.turns[0].items[0] {
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest[0].message_id, msgs[3]);
+        assert_eq!(latest[1].message_id, msgs[4]);
+        match &latest[0].items[0] {
             TranscriptItem::ToolCall {
                 output,
                 detail,
@@ -872,24 +992,75 @@ mod tests {
             }
             other => panic!("expected ToolCall, got {other:?}"),
         }
+        // The fold itself is untouched: a cached fold serves every page.
+        assert_eq!(fold.turns.len(), 5);
+        assert!(matches!(
+            &fold.turns[3].items[0],
+            TranscriptItem::ToolCall {
+                output: Some(_),
+                ..
+            }
+        ));
 
-        let mut older = build_fold();
-        let (total2, has_more2) = older.slice_turns(Some(2), Some(msgs[3]), true);
+        let (older, total2, has_more2) = fold.page(Some(2), Some(msgs[3]), true);
         assert_eq!(total2, 5);
         assert!(has_more2);
-        assert_eq!(older.turns[0].message_id, msgs[1]);
-        assert_eq!(older.turns[1].message_id, msgs[2]);
+        assert_eq!(older[0].message_id, msgs[1]);
+        assert_eq!(older[1].message_id, msgs[2]);
 
-        let mut oldest = build_fold();
-        let (_, has_more3) = oldest.slice_turns(Some(5), Some(msgs[1]), false);
+        let (oldest, _, has_more3) = fold.page(Some(5), Some(msgs[1]), false);
         assert!(!has_more3);
-        assert_eq!(oldest.turns.len(), 1);
-        assert_eq!(oldest.turns[0].message_id, msgs[0]);
+        assert_eq!(oldest.len(), 1);
+        assert_eq!(oldest[0].message_id, msgs[0]);
 
-        let mut full = build_fold();
-        let (out, det) = full.take_tool_call("tc-3").expect("tool call found");
+        // Everything before a cursor (no limit), and an unknown cursor is an empty page.
+        let (before, _, more) = fold.page(None, Some(msgs[3]), false);
+        assert_eq!(before.len(), 3);
+        assert!(!more);
+        let (none, _, _) = fold.page(Some(2), Some(MessageId::new()), false);
+        assert!(none.is_empty());
+
+        let (out, det) = fold.tool_call("tc-3").expect("tool call found");
         assert_eq!(out.as_deref(), Some("huge output 3"));
         assert!(det.is_none());
+        assert!(
+            fold.tool_call("tc-3").is_some(),
+            "reading a call leaves it in the fold"
+        );
+        assert!(fold.approx_bytes() > 0);
+    }
+
+    #[tokio::test]
+    async fn the_fold_cache_keeps_a_slot_per_agent_and_lets_the_oldest_go() {
+        let cache = FoldCache::default();
+        let a = AgentId::new();
+        {
+            let mut slot = cache.lock(a).await;
+            slot.scanned = 7;
+        }
+        assert_eq!(
+            cache.lock(a).await.scanned,
+            7,
+            "the slot is kept between requests"
+        );
+        for _ in 0..FoldCache::MAX_ENTRIES + 3 {
+            let id = AgentId::new();
+            drop(cache.lock(id).await);
+            cache.sized(id, 1);
+        }
+        assert_eq!(cache.len(), FoldCache::MAX_ENTRIES);
+        assert_eq!(
+            cache.lock(a).await.scanned,
+            0,
+            "the least recently used went first"
+        );
+        // Over the byte budget: everything but the one just sized goes.
+        let big = AgentId::new();
+        drop(cache.lock(big).await);
+        cache.sized(big, FoldCache::MAX_BYTES + 1);
+        assert_eq!(cache.len(), 1);
+        cache.forget(big);
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]

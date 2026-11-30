@@ -415,7 +415,18 @@ export const api = {
   updateProfile: (key: string, profile: AgentProfile) => request<Agent>("POST", `/v1/agents/${enc(key)}/profile`, profile),
   /** Which Claude settings the agent loads, from its next session. */
   agentSettings: (key: string, req: AgentSettingsRequest) => request<Agent>("POST", `/v1/agents/${enc(key)}/settings`, req),
-  transcript: (key: string) => request<Transcript>("GET", `/v1/agents/${enc(key)}/transcript`),
+  /**
+   * The agent's conversation. With `limit`, only the latest `limit` turns (or the ones just
+   * before `before`), and the reply says `total_turns` and `has_more`: a long conversation opens
+   * on its last page and fetches the earlier ones as the person scrolls up.
+   */
+  transcript: (key: string, opts?: { limit?: number; before?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+    if (opts?.before) q.set("before", opts.before);
+    const qs = q.toString();
+    return request<Transcript>("GET", `/v1/agents/${enc(key)}/transcript${qs ? `?${qs}` : ""}`);
+  },
   /** One file sent to the agent, base64 (supports optional chunked offset/limit). */
   attachment: (key: string, id: string, opts?: { offset?: number; limit?: number }) => {
     const q = new URLSearchParams();
