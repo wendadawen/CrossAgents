@@ -705,7 +705,15 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 /* The avatar in a conversation header opens its card for editing. */
 .avatar-btn { border: none; background: none; padding: 0; border-radius: 999px; display: inline-grid; place-items: center; cursor: pointer; }
 .avatar-btn:hover, .avatar-btn.on { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
-.profile-pop { padding: 10px 20px 0; max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+/* 名片: a centered dialog; a bottom sheet on a phone. */
+.profile-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.profile-pop { width: 100%; max-width: 480px; max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: 16px; background: var(--bg, #fff); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+@media (max-width: 640px) {
+  .profile-scrim { align-items: flex-end; padding: 0; }
+  .profile-pop { max-width: none; border-radius: 14px 14px 0 0; border-bottom: 0; }
+}
+.ca-chat-who-link { cursor: pointer; }
+.ca-chat-who-link:hover { text-decoration: underline; }
 
 /* Context meter */
 .meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }

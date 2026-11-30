@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Cpu, Gauge, Inbox, MessageCircle, Settings as SettingsIcon, Wrench } from "lucide-react";
 import { api, getBridge } from "./api";
-import { useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
+import { useHubData, useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
 import { FileViewerHost } from "./FileViewer";
@@ -227,6 +227,16 @@ export function App() {
     now: Date.now(),
   }).length;
 
+  // A work group's tool column follows its Leader and the routed (or latest) round.
+  const workRoute = section === "work" ? a : undefined;
+  const workInfo = useHubData(
+    () => (workRoute ? api.getWork(workRoute) : Promise.resolve(null)),
+    [workRoute],
+    (e) => e.type.startsWith("run.") || e.type.startsWith("work."),
+  );
+  const workHere = workRoute && workInfo.data?.work.id === workRoute ? workInfo.data : undefined;
+  const workRun = b ?? workHere?.runs.slice().sort((x, y) => x.created_at.localeCompare(y.created_at)).pop()?.id;
+
   // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
   const graphRoute = section === "runs" && b === "graph" ? a : undefined;
   useEffect(() => {
@@ -337,7 +347,7 @@ export function App() {
     // 一个工作组：主导的对话连续不断，各轮是其中的分隔（docs/tasks/G1.md §3.5）。
     case "work":
       main = orOff(work, FEATURE_LABELS.work, a ? <WorkView key={a} workId={a} roundId={b} /> : <HomeView />);
-      if (a) tools = { run: b, onClose: closeTools };
+      if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
     case "agents":
       // Legacy #/agents links now route to 设置 → AI 服务.
