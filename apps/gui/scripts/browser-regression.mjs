@@ -201,6 +201,36 @@ async function runUiRegression(page, url) {
   };
 }
 
+// Scenarios that must fit a 390px phone without sideways scrolling (docs/design/v5 ARCHITECTURE §4.3):
+// each new v5 scene is added here; the check runs on a touch viewport, where the shell is one screen.
+const NARROW_SCENARIOS = ["v5-offline", "v5-list", "v5-list-calm"];
+
+async function runNarrowRegression(url) {
+  const phone = await launchCdpBrowser({ width: 390, height: 844, mobile: true, noSandbox: !!process.env.CA_SHOT_NO_SANDBOX, onConsoleError: (msg) => console.error(msg) });
+  const failures = [];
+  try {
+    for (const scenario of NARROW_SCENARIOS) {
+      await phone.navigate(`${url}/?scenario=${scenario}`);
+      await phone.evaluate(`document.getElementById('mock-panel')?.remove()`);
+      await sleep(1200);
+      // The scene's own page, then the list (the root page of the one-screen layout).
+      for (const route of ["", "#/"]) {
+        if (route) {
+          await phone.evaluate(`location.hash = ${JSON.stringify(route)}`);
+          await sleep(500);
+        }
+        const m = await phone.evaluate(
+          `({ inner: innerWidth, doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, host: document.querySelector('.frame-host')?.scrollWidth ?? null })`,
+        );
+        if (m.doc > m.inner || m.body > m.inner || (m.host !== null && m.host > m.inner)) failures.push({ scenario, route, ...m });
+      }
+    }
+  } finally {
+    await phone.close();
+  }
+  return { narrow390: NARROW_SCENARIOS, ok: failures.length === 0, failures };
+}
+
 const server = await createServer({
   root,
   configFile: join(root, "vite.config.ts"),
@@ -271,7 +301,9 @@ try {
     for (let i = 0; i < 100 && !(await page.evaluate("!!window.regression")); i++) await sleep(50);
     const result = await page.evaluate("window.regression");
     console.log(JSON.stringify(result, null, 2));
-    process.exitCode = result?.ok ? 0 : 1;
+    const narrow = await runNarrowRegression(baseUrl);
+    console.log(JSON.stringify(narrow, null, 2));
+    process.exitCode = result?.ok && narrow.ok ? 0 : 1;
   }
 } catch (error) {
   console.error(error);

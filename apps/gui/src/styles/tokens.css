@@ -1,0 +1,185 @@
+/* CrossAgents v5 视觉规则（docs/design/v5/README.md §4）。
+   产品直接引用这些变量，不在组件里写死颜色、字号、间距。
+   档位刻意少：字号 5 档、间距 7 档、圆角 3 档加全圆、阴影 2 档、时长 3 档。
+   颜色按角色命名，亮暗两套；暗色跟随系统，也可用 :root[data-theme] 强制。
+   prototype.html 内联了这份文件的同一份内容，改一边要同步另一边。 */
+
+:root {
+  /* 字体：界面用无衬线；agent 的回复（「声音」）英文用衬线，中文回落到无衬线；代码用等宽 */
+  --font-ui: "Inter Variable", "Inter", "CA CJK", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-voice: "Source Serif 4 Variable", "Source Serif 4", "CA CJK", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", Georgia, serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* 字号 5 档 */
+  --text-xs: 12px;   /* 时间、计数、代码行号 */
+  --text-sm: 13px;   /* 次要说明、菜单、列表副行、代码 */
+  --text-md: 14px;   /* 界面正文：列表标题、按钮、设置项 */
+  --text-lg: 16px;   /* 对话正文、输入框（手机上 16px 才不会被系统放大） */
+  --text-xl: 20px;   /* 页面标题，只在新对话和设置页出现 */
+
+  --leading-tight: 1.3;
+  --leading-normal: 1.5;
+  --leading-prose: 1.7;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+
+  /* 间距 7 档（4 的倍数） */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* 圆角 3 档：控件 / 卡片 / 浮层与输入框 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* 动效 3 档：悬停与按下 / 展开与切换 / 抽屉与整页 */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+
+  /* 尺寸 */
+  --hit: 32px;               /* 一行可点的高度；触屏换成 44px */
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 20px;
+  --icon-stroke: 1.75;
+  --avatar-sm: 20px;
+  --avatar-md: 28px;
+  --header-height: 52px;
+  --sidebar-width: 280px;
+  --content-width: 720px;    /* 对话正文的最大宽度 */
+  --panel-width: 480px;
+  --gutter-wide: 24px;
+  --gutter-narrow: 16px;     /* 手机两侧边距 */
+  --bp-narrow: 720px;        /* 容器宽度小于它：手机布局（只在容器查询里用，写在这里备查） */
+  --bp-overlay-panel: 1180px;/* 容器宽度小于它：面板盖在对话上，不再并排 */
+
+  --z-sticky: 5;
+  --z-panel: 10;
+  --z-sheet: 20;
+  --z-menu: 30;
+  --z-toast: 40;
+
+  /* 颜色：亮 */
+  --color-canvas: #ffffff;          /* 对话主区 */
+  --color-sidebar: #f4f5f7;         /* 对话列表、设置导航 */
+  --color-raised: #ffffff;          /* 卡片、输入框、浮层 */
+  --color-sunken: #f1f3f5;          /* 你的消息、代码、输入控件底 */
+  --color-hover: rgba(23, 26, 31, 0.05);
+  --color-selected: rgba(23, 26, 31, 0.08);
+  --color-line: #e4e7eb;
+  --color-line-strong: #cfd4da;
+  --color-text: #1a1d21;
+  --color-text-secondary: #4d545c;
+  --color-text-tertiary: #80878f;
+  --color-accent: #2f5bd3;          /* 主按钮、链接、在做 */
+  --color-accent-hover: #2549b0;
+  --color-accent-soft: #e9effc;
+  --color-on-accent: #ffffff;
+  --color-wait: #b25d06;            /* 只给「等你」用：等你回答、确认、批准、合并 */
+  --color-wait-soft: #fdf2e3;
+  --color-wait-line: #f1d2a6;
+  --color-ok: #1d7a4c;
+  --color-ok-soft: #e5f3eb;
+  --color-danger: #c2352b;
+  --color-danger-soft: #fbe9e7;
+  --color-focus: rgba(47, 91, 211, 0.45);
+  --color-scrim: rgba(18, 21, 26, 0.32);
+  --color-diff-add: #e3f4e9;
+  --color-diff-del: #fce8e6;
+
+  --shadow-raised: 0 1px 2px rgba(18, 21, 26, 0.06), 0 2px 8px rgba(18, 21, 26, 0.04);
+  --shadow-overlay: 0 8px 28px rgba(18, 21, 26, 0.14), 0 1px 3px rgba(18, 21, 26, 0.08);
+
+  color-scheme: light;
+}
+
+@media (pointer: coarse) {
+  :root { --hit: 44px; }
+}
+
+/* 颜色：暗（跟随系统） */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-canvas: #17181b;
+    --color-sidebar: #121315;
+    --color-raised: #1e2024;
+    --color-sunken: #23262b;
+    --color-hover: rgba(232, 236, 241, 0.05);
+    --color-selected: rgba(232, 236, 241, 0.09);
+    --color-line: #2b2e34;
+    --color-line-strong: #3b3f47;
+    --color-text: #e8eaed;
+    --color-text-secondary: #b3b8c0;
+    --color-text-tertiary: #82888f;
+    --color-accent: #84a2f7;
+    --color-accent-hover: #a2b9fa;
+    --color-accent-soft: #1f2842;
+    --color-on-accent: #0e1424;
+    --color-wait: #f0a54b;
+    --color-wait-soft: #2d2213;
+    --color-wait-line: #5a4220;
+    --color-ok: #5cc08a;
+    --color-ok-soft: #15291e;
+    --color-danger: #f07a6e;
+    --color-danger-soft: #331a18;
+    --color-focus: rgba(132, 162, 247, 0.5);
+    --color-scrim: rgba(0, 0, 0, 0.5);
+    --color-diff-add: #15291e;
+    --color-diff-del: #331a18;
+    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-overlay: 0 10px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    color-scheme: dark;
+  }
+}
+
+/* 颜色：暗（手动选择，与上面同值） */
+:root[data-theme="dark"] {
+  --color-canvas: #17181b;
+  --color-sidebar: #121315;
+  --color-raised: #1e2024;
+  --color-sunken: #23262b;
+  --color-hover: rgba(232, 236, 241, 0.05);
+  --color-selected: rgba(232, 236, 241, 0.09);
+  --color-line: #2b2e34;
+  --color-line-strong: #3b3f47;
+  --color-text: #e8eaed;
+  --color-text-secondary: #b3b8c0;
+  --color-text-tertiary: #82888f;
+  --color-accent: #84a2f7;
+  --color-accent-hover: #a2b9fa;
+  --color-accent-soft: #1f2842;
+  --color-on-accent: #0e1424;
+  --color-wait: #f0a54b;
+  --color-wait-soft: #2d2213;
+  --color-wait-line: #5a4220;
+  --color-ok: #5cc08a;
+  --color-ok-soft: #15291e;
+  --color-danger: #f07a6e;
+  --color-danger-soft: #331a18;
+  --color-focus: rgba(132, 162, 247, 0.5);
+  --color-scrim: rgba(0, 0, 0, 0.5);
+  --color-diff-add: #15291e;
+  --color-diff-del: #331a18;
+  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-overlay: 0 10px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}

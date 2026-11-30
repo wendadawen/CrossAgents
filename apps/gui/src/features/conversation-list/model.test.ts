@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Agent } from "@bindings/Agent";
+import type { SessionSearchHit } from "@bindings/SessionSearchHit";
+import { applyOrder, moveTo, toConversationListView, type ConversationListInput } from "./model.ts";
+
+const now = Date.parse("2026-11-30T12:00:00");
+const iso = (d: string) => new Date(d).toISOString();
+const agent = (id: string, extra: Partial<Agent> & Record<string, unknown> = {}): Agent =>
+  ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", topic: id, archived_at: null,
+    node: null, created_at: iso("2026-11-30T09:00:00"), ...extra }) as Agent;
+const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
+  agents: [], works: [], runs: [], nodes: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
+  pinned: new Set(), order: { rows: [], groups: [] }, query: "", machine: "all", now, ...extra,
+});
+const titles = (v: ReturnType<typeof toConversationListView>) => v.groups.map((g) => [g.key, g.rows.map((r) => r.title)]);
+
+test("分组：置顶、各项目、不在项目里；已归档单独在最底下默认收起；最新的在前", () => {
+  const agents = [
+    agent("a", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-30T08:00:00") }),
+    agent("b", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-30T10:00:00") }),
+    agent("c", { home: "/code/beta", cwd: "/code/beta", created_at: iso("2026-11-29T10:00:00") }),
+    agent("chat", { home: "/h/.crossagents/chats/chat", cwd: "/h/.crossagents/chats/chat", created_at: iso("2026-11-30T11:00:00") }),
+    agent("old", { archived_at: iso("2026-11-01T00:00:00"), home: "/code/alpha", cwd: "/code/alpha" }),
+    agent("pin", { home: "/code/beta", cwd: "/code/beta" }),
+  ];
+  const v = toConversationListView(base({ agents, pinned: new Set(["s:pin"]) }));
+  assert.deepEqual(titles(v), [["pinned", ["pin"]], ["project:/code/alpha", ["b", "a"]], ["project:/code/beta", ["c"]], ["none", ["chat"]]]);
+  assert.deepEqual(v.archived.rows.map((r) => r.title), ["old"]);
+  assert.equal(v.archived.collapsedByDefault, true);
+  assert.equal(v.archived.count, 1);
+  assert.equal(v.empty, null);
+  assert.equal(v.groups[0].rows[0].pinned, true);
+  assert.equal(v.groups[1].name, "alpha");
+  assert.equal(v.groups[1].projectPath, "/code/alpha");
+});
+
+test("行：标题、时间文字、路由；没有标题的用 sessionLabel", () => {
+  const v = toConversationListView(base({ agents: [agent("x", { topic: " 二维码 ", created_at: iso("2026-11-30T09:05:00") }), agent("y", { topic: null, name: "Mira" }), agent("z", { topic: "z", created_at: iso("2026-11-29T09:00:00") })] }));
+  const rows = v.groups.flatMap((g) => g.rows);
+  const x = rows.find((r) => r.agentId === "x")!;
+  assert.equal(x.title, "二维码");
+  assert.equal(x.timeText, "09:05");
+  assert.equal(x.route, "#/s/x");
+  assert.equal(x.pinKey, "s:x");
+  assert.equal(rows.find((r) => r.agentId === "z")!.timeText, "昨天");
+  assert.equal(rows.some((r) => r.agentId === "y"), false); // 没有标题也不在聊天目录：不是对话
+});
+
+test("点：等你 > 失败 > 在做 > 无；正看着的行不再提醒等你；归档的没有点", () => {
+  const agents = [agent("w"), agent("f"), agent("b"), agent("n"), agent("e", { status: "error" }), agent("r", { status: "running" }), agent("arch", { archived_at: iso("2026-11-01T00:00:00") })];
+  const waits = [{ kind: "question" as const, who: { id: "w", name: "w" }, conversation: { title: "w", route: "#/s/w" } }];
+  const input = base({ agents, waits, failedAgentIds: new Set(["f", "w"]), busyAgentIds: new Set(["b", "f", "w", "arch"]) });
+  const dots = (v: ReturnType<typeof toConversationListView>) => Object.fromEntries([...v.groups.flatMap((g) => g.rows), ...v.archived.rows].map((r) => [r.agentId, r.dot]));
+  assert.deepEqual(dots(toConversationListView(input)), { w: "wait", f: "failed", b: "busy", n: "none", e: "failed", r: "busy", arch: "none" });
+  assert.equal(dots(toConversationListView({ ...input, currentRoute: "#/s/w" })).w, "failed");
+  const word = toConversationListView(input).groups.flatMap((g) => g.rows).find((r) => r.agentId === "w")!;
+  assert.equal(word.dotWord, "等你");
+});
+
+test("没有对话标记也要出现：有等你的事的 agent", () => {
+  const waits = [{ kind: "confirm" as const, who: { id: "q", name: "q" }, conversation: { title: "q", route: "#/s/q" } }];
+  const v = toConversationListView(base({ agents: [agent("q", { topic: null })], waits }));
+  assert.equal(v.groups.flatMap((g) => g.rows).length, 1);
+});
+
+test("团队对话是一行普通对话，路由仍指向工作组页；Leader 本身不重复出现", () => {
+  const lead = agent("lead", { topic: "Leader 的话" });
+  const works = [{ id: "w1", title: "做登录页", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
+  const run = (id: string, status: string, at: string, landed: unknown = null) => ({ run: { id, work_id: "w1", planner: "lead", status, landed, created_at: iso(at) } as never, tasks: [] });
+  let v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "running", "2026-11-30T08:00:00")] }));
+  const rows = v.groups.flatMap((g) => g.rows);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].kind, rows[0].title, rows[0].route, rows[0].projectName, rows[0].movable, rows[0].timeText, rows[0].dot], ["team", "做登录页", "#/work/w1", "alpha", false, "10:30", "busy"]);
+  assert.equal(rows[0].pinKey, "work:w1");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-29T08:00:00"), run("r2", "failed", "2026-11-30T08:00:00")] }));
+  assert.equal(v.groups[0].rows[0].dot, "failed");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "failed", "2026-11-30T08:00:00", { mode: "merge" })] }));
+  assert.equal(v.groups[0].rows[0].dot, "none");
+  v = toConversationListView(base({ agents: [lead], works, runs: [run("r1", "completed", "2026-11-30T08:00:00")], waits: [{ kind: "merge", who: { id: "lead", name: "lead" }, conversation: { title: "做登录页", route: "#/work/w1" } }] }));
+  assert.equal(v.groups[0].rows[0].dot, "wait");
+  v = toConversationListView(base({ agents: [lead], works: [{ ...works[0], title: " ", repo: "" }] }));
+  assert.equal(v.groups[0].rows[0].title, "对话");
+});
+
+test("执行者的对话不出现：做任务的、评审的、标了 session_of 的；Leader 即使也做过任务仍在", () => {
+  const agents = [agent("lead"), agent("worker"), agent("rev"), agent("tagged", { session_of: { name: "Mira" } } as never), agent("both")];
+  const runs = [{ run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") } as never, tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }] }];
+  const v = toConversationListView(base({ agents, runs }));
+  assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["both", "lead"]);
+});
+
+test("搜索：标题、项目、模型、机器都能搜；多个词都要命中；机器筛选", () => {
+  const agents = [
+    agent("a", { topic: "二维码登录", home: "/code/alpha", cwd: "/code/alpha", model: "claude-opus-4-1" }),
+    agent("b", { topic: "报表", node: "n1", home: "/code/beta", cwd: "/code/beta" }),
+  ];
+  const nodes = [{ id: "n1", name: "办公室", local: false }, { id: "local", name: "本机", local: true }];
+  const find = (extra: Partial<ConversationListInput>) => toConversationListView(base({ agents, nodes, ...extra })).groups.flatMap((g) => g.rows).map((r) => r.agentId);
+  assert.deepEqual(find({ query: "二维码" }), ["a"]);
+  assert.deepEqual(find({ query: "ALPHA" }), ["a"]);
+  assert.deepEqual(find({ query: "opus" }), ["a"]);
+  assert.deepEqual(find({ query: "办公室" }), ["b"]);
+  assert.deepEqual(find({ query: "二维码 beta" }), []);
+  assert.deepEqual(find({ machine: "n1" }), ["b"]);
+  assert.deepEqual(find({ machine: "centre" }), ["a"]);
+  const none = toConversationListView(base({ agents, nodes, query: "没有这个" }));
+  assert.equal(none.empty, "no-match");
+  assert.equal(toConversationListView(base({ agents, nodes, machine: "nope" })).empty, "no-match");
+  assert.equal(toConversationListView(base()).empty, "empty");
+});
+
+test("机器筛选：只在有远程节点时给出选项", () => {
+  assert.equal(toConversationListView(base({ nodes: [{ id: "local", name: "本机", local: true }] })).machines, null);
+  const v = toConversationListView(base({ nodes: [{ id: "n1", name: "办公室", local: false }], hubName: "我的 Mac" }));
+  assert.deepEqual(v.machines, [{ key: "all", label: "全部" }, { key: "centre", label: "我的 Mac" }, { key: "n1", label: "办公室" }]);
+  assert.equal(toConversationListView(base({ nodes: [{ id: "n1", name: "x", local: false }] })).machines![1].label, "中心电脑");
+});
+
+test("内容搜索：排除标题已命中的、只含列表里的对话、不够两个字不搜、按机器筛", () => {
+  const hit = (agent_id: string, extra: Partial<SessionSearchHit> = {}): SessionSearchHit => ({ agent_id, agent_name: agent_id, cwd: "", archived: false, role: "user", snippet: `说了 ${agent_id}`, ts: "", seq: 1, message_id: "m1", ...extra });
+  const agents = [agent("a", { topic: "二维码" }), agent("b", { topic: "报表", node: "n1" }), agent("hidden", { topic: null })];
+  const nodes = [{ id: "n1", name: "办公室", local: false }];
+  const hits = [hit("a"), hit("b"), hit("hidden"), hit("gone")];
+  const v = toConversationListView(base({ agents, nodes, query: "二维码", contentHits: hits }));
+  assert.deepEqual(v.contentRows.map((r) => r.agentId), ["b"]); // a 的标题已命中，不重复；hidden 不是对话；gone 不在列表里
+  const w = toConversationListView(base({ agents, nodes, query: "说了", contentHits: hits }));
+  assert.deepEqual(w.contentRows.map((r) => r.agentId), ["a", "b"]);
+  assert.equal(w.empty, null);
+  assert.deepEqual(toConversationListView(base({ agents, nodes, query: "说了", machine: "n1", contentHits: hits })).contentRows.map((r) => r.agentId), ["b"]);
+  assert.deepEqual(toConversationListView(base({ agents, query: "说", contentHits: hits })).contentRows, []);
+  assert.deepEqual(toConversationListView(base({ agents, contentHits: hits })).contentRows, []);
+  assert.deepEqual(w.terms, ["说了"]);
+});
+
+test("本机排序：新对话在最前，保存过的按位置；项目分组也按保存的顺序", () => {
+  const agents = [
+    agent("a", { created_at: iso("2026-11-30T08:00:00"), home: "/c/x", cwd: "/c/x" }),
+    agent("b", { created_at: iso("2026-11-30T09:00:00"), home: "/c/x", cwd: "/c/x" }),
+    agent("c", { created_at: iso("2026-11-30T10:00:00"), home: "/c/y", cwd: "/c/y" }),
+    agent("d", { created_at: iso("2026-11-30T11:00:00"), home: "/c/x", cwd: "/c/x" }),
+  ];
+  const v = toConversationListView(base({ agents, order: { rows: ["agent:a", "agent:b"], groups: [] } }));
+  assert.deepEqual(titles(v), [["project:/c/x", ["d", "a", "b"]], ["project:/c/y", ["c"]]]); // d 是新的，在最前
+  const g = toConversationListView(base({ agents, order: { rows: [], groups: ["/c/y", "/c/x"] } }));
+  assert.deepEqual(g.groups.map((x) => x.projectKey), ["/c/y", "/c/x"]);
+  const newGroup = toConversationListView(base({ agents, order: { rows: [], groups: ["/c/x"] } }));
+  assert.deepEqual(newGroup.groups.map((x) => x.projectKey), ["/c/y", "/c/x"]); // 新项目在前
+});
+
+test("applyOrder 和 moveTo：按拖动的目标位置重排", () => {
+  assert.deepEqual(applyOrder(["a", "b", "c"], (x) => x, ["c", "a"]), ["b", "c", "a"]);
+  const order = ["z", "a"];
+  assert.deepEqual(moveTo(["a", "b", "c"], order, "c", 0), ["c", "a", "b", "z"]);
+  assert.deepEqual(moveTo(["a", "b", "c"], [], "a", 2), ["b", "c", "a"]);
+  assert.deepEqual(moveTo(["a", "b", "c"], [], "b", 1), null); // 没动
+  assert.deepEqual(moveTo(["a", "b", "c"], [], "a", 99), ["b", "c", "a"]); // 超出按末尾
+  assert.deepEqual(moveTo(["a", "b", "c"], [], "c", -5), ["c", "a", "b"]);
+  assert.deepEqual(moveTo(["a", "b"], [], "nope", 0), null);
+  assert.deepEqual(moveTo(["a", "b"], [], "a", Number.NaN), null);
+});

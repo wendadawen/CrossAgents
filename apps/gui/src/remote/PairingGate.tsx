@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck } from "lucide-react";
 import { BrandMark, InfoTip } from "../components";
-import { GlobalUpdateBanner } from "../shell/GlobalBanners";
+import { UpdateBanner } from "../app/BannersPage";
 import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
 import { decodeInviteLocal, detectClientOs, redeemInviteWasm, runRelayDiagnostics } from "./transport";
@@ -107,7 +107,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
           <p className="pairing-hero-sub">远程控制你的多机 Agent 团队</p>
         </div>
 
-        <GlobalUpdateBanner />
+        <UpdateBanner />
 
         {needsHomeScreen && (
           <div className="pairing-ios-tip">

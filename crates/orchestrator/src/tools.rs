@@ -639,7 +639,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "gui_screenshot",
-        description: "See the CrossAgents GUI as it looks in your working directory: renders a scenario of the GUI's mock preview (apps/gui/src/dev/scenarios.ts, e.g. \"running\", \"review\", \"solo\") in a hidden window and returns a PNG. For checking GUI changes; add a scenario for a new screen first. Needs `npm --prefix apps/gui ci` once.",
+        description: "See the CrossAgents GUI as it looks in your working directory: renders a scenario of the GUI's mock preview (apps/gui/src/dev/scenarios.ts, e.g. \"running\", \"review\", \"solo\") in a hidden window and returns a PNG. For checking GUI changes; add a scenario for a new screen first. For a phone screenshot pass width 390, height 844 and mobile true (width alone gives a narrow desktop, not a phone). Needs `npm --prefix apps/gui ci` once.",
         groups: ALL,
         schema: || {
             object(
@@ -647,7 +647,8 @@ const TOOLS: &[ToolDef] = &[
                     "scenario": { "type": "string", "description": "Scenario key; default \"running\"." },
                     "route": { "type": "string", "description": "Page to open instead of the scenario's own, e.g. \"#/usage\"." },
                     "width": { "type": "integer", "description": "Default 1280." },
-                    "height": { "type": "integer", "description": "Default 800." },
+                    "height": { "type": "integer", "description": "Default 800, 320–1600." },
+                    "mobile": { "type": "boolean", "description": "Phone emulation: mobile viewport with touch, so `pointer: coarse` holds. Default false." },
                     "theme": { "type": "string", "enum": ["light", "dark"] },
                     "wait_ms": { "type": "integer", "description": "How long the page runs before the picture (its script plays meanwhile). Default 1500." }
                 }),

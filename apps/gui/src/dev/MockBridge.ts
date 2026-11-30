@@ -45,7 +45,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
 import type { Work } from "@bindings/Work";
-import type { CrossAgentsBridge, HubResponse, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, HubResponse, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
 import {
@@ -173,6 +173,10 @@ export type MockState = {
   extensionLogs?: Record<string, ExtensionLogsResponse>;
   /** What the shell would answer about safe mode; absent: not in safe mode. */
   safeMode?: { enabled: boolean; reason: string | null };
+  /** Pretends to be a paired phone whose link is in this phase (`bridge.remoteClient`); absent: not remote. */
+  remote?: { phase: RemoteClientSnapshot["phase"]; detail: string };
+  /** Where the GUI's own update stands when the page opens; absent: up to date. */
+  update?: UpdateState;
   /** The remote connection (`bridge.connection`): absent is 本机, as a desktop never paired. */
   connection?: MockConnectionOptions;
   /**
@@ -263,7 +267,20 @@ export class MockBridge implements CrossAgentsBridge {
   ) {
     this.connection = createMockConnection(state.connection ?? {});
     this.browser = createMockBrowser({ delay: state.browserDelay });
+    if (state.update) this.update = state.update;
+    if (state.remote) {
+      const snapshot: RemoteClientSnapshot = { platform: "android", pairing: null, ...state.remote };
+      this.remoteClient = {
+        platform: "android",
+        getSnapshot: () => snapshot,
+        onSnapshot: () => () => {},
+        reconnectNow: async () => {},
+      } as unknown as RemoteClientBridge;
+    }
   }
+
+  /** Set only by a scenario that is a remote phone (`state.remote`). */
+  remoteClient?: RemoteClientBridge;
 
   /** The preview's `window.crossagents.browser` (src/dev/browser.mock.ts). */
   readonly browser: MockBrowser;
@@ -1328,6 +1345,8 @@ export class MockBridge implements CrossAgentsBridge {
         if (!a) return json(404, { error: { code: "not_found", message: "agent not found" } });
         const { cwd } = body as { cwd: string };
         a.cwd = cwd;
+        // Moving a conversation moves its home too: the list groups by it.
+        a.home = cwd;
         this.emit({ type: "agent.updated", data: { agent: a } });
         return json(200, a);
       }
@@ -1434,6 +1453,14 @@ export class MockBridge implements CrossAgentsBridge {
         }
         const to = m[2] === "approve" ? "running" : m[2] === "reject" ? "planning" : "cancelled";
         this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to, note: m[2] === "reject" ? ((body as { reason?: string })?.reason ?? null) : null } });
+        return json(200, d);
+      }
+      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/land$/))) {
+        // Merging a finished round into its base branch (crates/orchestrator/src/landing.rs).
+        const d = s.runs.find((x) => x.run.id === m![1]);
+        if (!d) return notFound("run");
+        d.run.landed = { mode: (body as { mode: LandMode }).mode, by: "person", reference: "7c1e9d2", at: new Date().toISOString() };
+        this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to: d.run.status, note: null } });
         return json(200, d);
       }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/policy$/))) {

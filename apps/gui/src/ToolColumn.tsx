@@ -30,19 +30,14 @@ import { ExtensionTabBody } from "./extensions/ui";
 import { shownTab, type Dock, type DockId } from "./lib/docks";
 import { TabRow } from "./tabs";
 import { TerminalBody, useTabShows } from "./terminal";
-import { useWidths } from "./lib/widths";
 import { useSession, type TranscriptTurn } from "./session";
-import { useSidebar } from "./titlebar";
+import { usePlatform } from "./platform";
 import { TaskDetail, PlanTasks } from "./views/Run";
 import { onHubEvent, useHubData } from "./hub";
 
-/**
- * Whether the tool column floats over the page as a drawer: when docking it would leave the
- * conversation narrower than FLOAT_MAIN, which depends on the sidebar and the dragged widths.
- */
+/** The panel covers the conversation (medium) or is a page of its own (narrow) instead of sitting beside it. */
 export function useToolsFloat() {
-  const { docked } = useSidebar();
-  return useWidths(docked).float;
+  return usePlatform().layout !== "wide";
 }
 
 /**

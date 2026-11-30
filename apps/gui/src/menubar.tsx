@@ -196,7 +196,7 @@ export function MenuBar() {
 }
 
 function focusSearch() {
-  if (!document.querySelector(".ca-conv-search-box input") || listCovered()) {
+  if (!document.querySelector("[data-conv-search] input") || listCovered()) {
     window.location.hash = "/";
   }
   if (document.querySelector(".ca-chats-collapsed")) {

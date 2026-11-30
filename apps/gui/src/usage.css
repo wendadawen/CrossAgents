@@ -58,68 +58,6 @@
 }
 
 /* -- 待办: status word, what and who, actions. -- */
-.ca-pg-items {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ca-pg-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-3) 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-}
-.ca-pg-item > .v3-st {
-  flex: none;
-  width: 64px;
-}
-.ca-pg-item-what {
-  flex: 1;
-  min-width: 0;
-}
-.ca-pg-item-what b {
-  display: block;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: var(--fs-row);
-  font-weight: var(--fw-medium);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ca-pg-item-what > span {
-  color: var(--ink-3);
-  font-size: var(--fs-meta);
-}
-.ca-pg-item-acts {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.ca-pg-reply {
-  display: flex;
-  flex-basis: 100%;
-  gap: 6px;
-  margin-left: 78px;
-}
-.ca-pg-reply input {
-  flex: 1;
-  min-width: 0;
-  height: var(--ctl-h);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  font-size: var(--fs-ui);
-}
-.ca-pg-reply input:focus {
-  border-color: var(--line-strong);
-}
-.ca-pg-item-error {
-  flex-basis: 100%;
-}
 
 /* -- 首页 / 新对话: a 24px title, the box, the choices under it, 最近. -- */
 .page.ca-home-page {
@@ -413,32 +351,13 @@
   }
 
   /* 待办 on a phone (v3-p-todo.png): word, title, who, then the buttons on their own line. */
-  .ca-pg-in > .ca-pg-items {
-    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--sp-4)) 0;
-  }
-  .ca-pg-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-    padding: 14px var(--sp-4);
-  }
-  .ca-pg-item > .v3-st {
-    width: auto;
-  }
-  .ca-pg-item-what b {
-    font-size: var(--fs-title);
-    white-space: normal;
-  }
-  .ca-pg-item-acts {
-    justify-content: flex-start;
-    margin-top: var(--sp-3);
-  }
-  .ca-pg-item-acts .v3-btn {
-    height: 34px;
-  }
-  .ca-pg-reply {
-    margin: var(--sp-2) 0 0;
-  }
+  
+  
+  
+  
+  
+  
+  
 
   /* 首页 */
   .page-inner.home.ca-home {

@@ -6,7 +6,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "./components";
-import { useMedia } from "./lib/media";
+import { getLayout, useLayout } from "./platform/layout.ts";
 import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MenuBar } from "./menubar";
 
@@ -51,7 +51,7 @@ function setSidebar(next: typeof sidebar) {
 }
 
 export function toggleSidebar() {
-  if (matchMedia(COMPACT).matches) setSidebar({ ...sidebar, peek: sidebar.peek === "pinned" ? false : "pinned" });
+  if (getLayout() === "narrow") setSidebar({ ...sidebar, peek: sidebar.peek === "pinned" ? false : "pinned" });
   else setSidebar({ ...sidebar, hidden: !sidebar.hidden });
 }
 
@@ -60,7 +60,7 @@ let leaving: ReturnType<typeof setTimeout> | undefined;
 /** The pointer reached the sidebar button or the floating sidebar. */
 export function hoverSidebar() {
   clearTimeout(leaving);
-  if (!sidebar.peek && matchMedia(COMPACT).matches) setSidebar({ ...sidebar, peek: "hover" });
+  if (!sidebar.peek && getLayout() === "narrow") setSidebar({ ...sidebar, peek: "hover" });
 }
 
 /** The pointer left them: a hovered sidebar goes away, after a moment to cross the gap. */
@@ -82,7 +82,7 @@ export function useSidebar() {
     },
     () => sidebar,
   );
-  const compact = useMedia(COMPACT);
+  const compact = useLayout() === "narrow";
   return { docked: !compact && !state.hidden, floating: compact && !!state.peek, pinned: compact && state.peek === "pinned" };
 }
 
