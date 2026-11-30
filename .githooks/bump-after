@@ -1,0 +1,85 @@
+#!/usr/bin/env sh
+# 合入 main 之后补一个「chore: 发布 x.y.z」提交，让每次进 main 都升补丁版本。
+#
+# pre-commit 只管手动提交（在同一个提交里升）。这里补上它管不到的：CrossAgents hub 的提交和落地
+# 都带 --no-verify（跳过 pre-commit），落地本身是 merge（pre-commit 在 merge 时不升）；但
+# post-commit / post-merge 不受 --no-verify 影响，所以从这里升。
+#
+# 用法：bump-after <对比的提交>，由 post-commit（对比 HEAD^）和 post-merge（对比 ORIG_HEAD）调用。
+# 只在 main 上生效；这次进来的改动已经改过版本号（比如 pre-commit 升过）就不再升。
+# 临时跳过：SKIP_BUMP=1。
+set -u
+
+[ "${SKIP_BUMP:-0}" = "1" ] && exit 0
+before="${1:-}"
+[ -n "$before" ] || exit 0
+
+# 只管 main；任务分支、run 分支上的提交和合并不升（并行任务都升会互相冲突）。
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" || exit 0
+[ "$branch" = "${BUMP_BRANCH:-main}" ] || exit 0
+
+# rebase、cherry-pick 期间不动。（post-merge 运行时 MERGE_HEAD 还在，属正常，不拦。）
+git_dir="$(git rev-parse --absolute-git-dir)"
+if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ] || [ -f "$git_dir/CHERRY_PICK_HEAD" ]; then
+  exit 0
+fi
+
+git rev-parse --verify --quiet "$before^{commit}" >/dev/null || exit 0
+# 什么也没进来（空 merge）就不升。
+git diff --quiet "$before" HEAD && exit 0
+
+version_at() {
+  git show "$1:Cargo.toml" 2>/dev/null | awk '
+    /^\[workspace\.package\]/ { inpkg = 1; next }
+    /^\[/ { inpkg = 0 }
+    inpkg && /^version[ \t]*=/ { sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit }'
+}
+old="$(version_at "$before")"
+new="$(version_at HEAD)"
+[ -n "$old" ] && [ -n "$new" ] || exit 0
+[ "$old" = "$new" ] || exit 0
+
+# hub 从桌面应用启动时 PATH 里往往没有 node（nvm 只在终端里），自己找一个。
+find_node() {
+  if command -v node >/dev/null 2>&1; then command -v node; return; fi
+  for candidate in "$HOME"/.nvm/versions/node/*/bin/node /opt/homebrew/bin/node /usr/local/bin/node "$HOME"/.volta/bin/node; do
+    [ -x "$candidate" ] && found="$candidate"
+  done
+  [ -n "${found:-}" ] && echo "$found"
+}
+node_bin="$(find_node)"
+if [ -z "$node_bin" ]; then
+  echo "bump-after: 找不到 node，没有升版本号（main 上的 $new 需要手动 node scripts/bump-version.mjs --stage 后提交）。" >&2
+  exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+files="Cargo.toml Cargo.lock apps/gui/package.json apps/gui/package-lock.json"
+# 版本文件有没提交的修改时不覆盖。
+# shellcheck disable=SC2086
+if ! git diff --quiet -- $files || ! git diff --cached --quiet -- $files; then
+  echo "bump-after: 版本文件有未提交的修改，这次没有升版本号。" >&2
+  exit 0
+fi
+
+unset GIT_INDEX_FILE
+"$node_bin" scripts/bump-version.mjs --stage >&2 || exit 0
+bumped="$(version_at :0)"
+
+# 用底层命令提交：post-merge 时 MERGE_HEAD 还在，git commit 会把它当成合并的收尾；commit-tree
+# 也不会再触发钩子。树 = HEAD + 升过的版本文件，不带走别的已暂存内容。
+tmp_index="$git_dir/bump-after.index"
+# shellcheck disable=SC2086
+if GIT_INDEX_FILE="$tmp_index" git read-tree HEAD &&
+  GIT_INDEX_FILE="$tmp_index" git add -- $files &&
+  tree="$(GIT_INDEX_FILE="$tmp_index" git write-tree)"; then
+  rm -f "$tmp_index"
+else
+  rm -f "$tmp_index"
+  echo "bump-after: 写不出升版本的提交，版本文件已改好并暂存，请手动提交。" >&2
+  exit 0
+fi
+head="$(git rev-parse HEAD)"
+commit="$(git commit-tree "$tree" -p "$head" -m "chore: 发布 $bumped")" || exit 0
+git update-ref -m "bump-after: chore: 发布 $bumped" HEAD "$commit" "$head" || exit 0
+echo "bump-after: 版本号 $new -> $bumped（chore: 发布 $bumped）" >&2

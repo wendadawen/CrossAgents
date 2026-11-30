@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# 提交进 main 后升补丁版本（hub 的 --no-verify 提交也算），见 bump-after。
+exec "$(dirname "$0")/bump-after" HEAD^
