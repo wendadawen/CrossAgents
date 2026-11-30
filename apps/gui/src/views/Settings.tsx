@@ -59,11 +59,22 @@ const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
   { key: "about", label: "关于", icon: "info" },
 ];
 
+const TOOL_LINKS = [
+  { id: "usage", label: "用量" },
+  { id: "git", label: "Git" },
+  { id: "expertise", label: "偏好" },
+  { id: "lessons", label: "经验" },
+  { id: "extensions", label: "扩展" },
+  { id: "nodes", label: "节点" },
+];
+
 export function SettingsView({ page }: { page?: string }) {
   // 设备 came after 0.2.6 (docs/API-AUTH.md §4), so it is never inferred from a version: a hub
   // that does not list it hides the entry, and one that answered its request 403 keeps the
   // entry greyed with the hub's message.
   const devices = useFeatureSupport("devices");
+  const git = useFeatureSupport("git");
+  const lessons = useFeatureSupport("lessons");
   // Kept while the hub has not answered, so opening 设置 → 设备 directly does not flash another
   // page; hidden as soon as the hub says it has no such entry.
   const pages = PAGES.filter((p) => p.key !== "devices" || !devices.known || devices.show);
@@ -106,7 +117,7 @@ export function SettingsView({ page }: { page?: string }) {
     <>
       {isNarrow && (
         <div className="topbar ca-pg-phhead">
-          {isSubpage && <NarrowBackButton onClick={() => stepBack(route)} label="返回设置" />}
+          <NarrowBackButton onClick={() => stepBack(route)} label={isSubpage ? "返回设置" : "返回对话列表"} />
           <h1 className="title" title={isSubpage ? current.hint : undefined}>
             {isSubpage ? current.label : "设置"}
           </h1>
@@ -135,6 +146,17 @@ export function SettingsView({ page }: { page?: string }) {
                 </button>
               );
             })}
+            {/* Until 面板 (round 4) and 设置 (round 5) take these pages over: the icon bar that led
+                to them is gone, so they are entered from here (docs/design/v5 ARCHITECTURE §4.1). */}
+            <div className="ca-set-nav-sep" role="separator" />
+            {TOOL_LINKS.filter((l) => l.id !== "git" || (git.show && !git.disabled))
+              .filter((l) => l.id !== "lessons" || (lessons.show && !lessons.disabled))
+              .map((l) => (
+                <button key={l.id} onClick={() => navigate(l.id)}>
+                  <span className="ca-set-nav-label">{l.label}</span>
+                  <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
+                </button>
+              ))}
           </nav>
           <div className="settings">
             {!isNarrow && (

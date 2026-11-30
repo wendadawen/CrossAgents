@@ -1,26 +1,22 @@
 import { useEffect, useState } from "react";
 import { dispatchHardwareBack } from "./lib/backStack";
 import {
-  activeRootTab,
-  backTargetForTab,
   buildHash,
   isDetailRoute,
+  isSettingsRoot,
   parentRouteOf,
   parseHash,
   routeTransitionDirection,
-  type RootTab,
   type RouteDirection,
 } from "./lib/routes";
 
 export {
-  activeRootTab,
-  backTargetForTab,
   buildHash,
   isDetailRoute,
+  isSettingsRoot,
   parentRouteOf,
   parseHash,
   routeTransitionDirection,
-  type RootTab,
   type RouteDirection,
 };
 
@@ -84,11 +80,6 @@ export function replaceNavigate(...parts: string[]) {
 export function stepBack(route: readonly string[]) {
   const parent = parentRouteOf(route);
   if (parent !== null) replaceNavigate(...parent);
-}
-
-export function backToRoot(route: readonly string[]) {
-  const tab = activeRootTab(route);
-  replaceNavigate(...backTargetForTab(tab));
 }
 
 if (typeof window !== "undefined") {

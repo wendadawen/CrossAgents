@@ -1,5 +1,3 @@
-export type RootTab = "chats" | "todos" | "usage" | "nodes" | "settings";
-
 export function parseHash(hash: string): string[] {
   return hash
     .replace(/^#\/?/, "")
@@ -18,43 +16,19 @@ export function buildHash(...parts: string[]): string {
   return "/" + parts.map(encodeURIComponent).join("/");
 }
 
-/** Which of the 5 top-level destinations owns `route`. */
-export function activeRootTab(route: readonly string[]): RootTab {
-  const section = route[0] ?? "";
-  switch (section) {
-    case "todos":
-      return "todos";
-    case "usage":
-      return "usage";
-    case "nodes":
-    case "git":
-    case "expertise":
-    case "lessons":
-    case "extensions":
-    case "ext":
-      return "nodes";
-    case "settings":
-    case "agents":
-      return "settings";
-    default:
-      return "chats";
-  }
-}
-
 /**
- * Whether `route` represents a pushed detail / sub-page inside the active tab
- * (on narrow viewports this hides the root list & bottom tab bar and shows a single back header).
+ * Whether `route` is a screen pushed on the conversation list (`#/` is the list itself). On a
+ * narrow container the list is the root page and everything else is pushed on it; the old
+ * `#/todos` is gone (it redirects to the list, app/routes.ts).
  */
 export function isDetailRoute(route: readonly string[]): boolean {
-  const [section = "", second] = route;
-  if (!section) return false;
-  if (section === "todos" || section === "usage" || isToolRoot(route)) return false;
-  if (section === "settings") return Boolean(second);
-  if (section === "agents") return true;
-  if (section === "new" || section === "s" || section === "w" || section === "work" || section === "runs") {
-    return true;
-  }
-  return section === "extensions" || section === "ext";
+  const [section = ""] = route;
+  return Boolean(section) && section !== "todos";
+}
+
+/** The settings page with no sub-page open: on a narrow container it shows the settings list. */
+export function isSettingsRoot(route: readonly string[]): boolean {
+  return route[0] === "settings" && !route[1];
 }
 
 /** The 工具 pages that carry its tabs and keep the tab bar: Git, 偏好, 经验, 扩展 (the list), 节点. */
@@ -64,22 +38,6 @@ export function isToolRoot(route: readonly string[]): boolean {
   return section === "git" || section === "expertise" || section === "lessons" || section === "nodes";
 }
 
-export function backTargetForTab(tab: RootTab): string[] {
-  switch (tab) {
-    case "todos":
-      return ["todos"];
-    case "usage":
-      return ["usage"];
-    // 偏好 is always on; 工具's own link prefers Git when it is (views/ToolTabs.tsx).
-    case "nodes":
-      return ["expertise"];
-    case "settings":
-      return ["settings"];
-    default:
-      return [];
-  }
-}
-
 /**
  * Semantic parent route for back navigation (`null` at the app root `#/`).
  * Keeps transient detail pages from ping-ponging and steps hierarchically out of nested views.
@@ -87,7 +45,7 @@ export function backTargetForTab(tab: RootTab): string[] {
 export function parentRouteOf(route: readonly string[]): string[] | null {
   const [section = "", second, third] = route;
   if (!section) return null;
-  if (section === "todos" || section === "usage" || isToolRoot(route)) return [];
+  if (section === "usage" || isToolRoot(route)) return [];
   if (section === "settings") return second ? ["settings"] : [];
   if (section === "agents") return ["settings"];
   if (section === "ext") return ["extensions"];
@@ -96,13 +54,12 @@ export function parentRouteOf(route: readonly string[]): string[] | null {
     if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
       return ["runs", second];
     }
-    return backTargetForTab("chats");
+    return [];
   }
   if (section === "work") {
     if (second && third) return ["work", second];
-    return backTargetForTab("chats");
+    return [];
   }
-  if (isDetailRoute(route)) return backTargetForTab(activeRootTab(route));
   return [];
 }
 
@@ -122,7 +79,7 @@ export function routeTransitionDirection(
   const nextDetail = isDetailRoute(next);
   if (!prevDetail && nextDetail) return "push";
   if (prevDetail && !nextDetail) return "pop";
-  if (prevDetail && nextDetail && activeRootTab(prev) === activeRootTab(next)) {
+  if (prevDetail && nextDetail) {
     if (next.length > prev.length) return "push";
     if (next.length < prev.length) return "pop";
   }

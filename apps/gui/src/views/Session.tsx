@@ -43,7 +43,7 @@ import { cardFor } from "../extensions/toolcards";
 import { ToolCardView } from "../extensions/ui";
 import { shownTab } from "../lib/docks";
 import { terminalsAvailable, toggleTerminal, useTabShows, useTerminalScope } from "../terminal";
-import { useWidths } from "../lib/widths";
+import { usePlatform } from "../platform";
 import { useSidebar } from "../titlebar";
 import { useIsNarrow } from "../lib/layout";
 import { planWaitsForPerson } from "../lib/policy";
@@ -230,7 +230,7 @@ export function SessionView({
   const sidebar = useSidebar();
   const narrow = useIsNarrow();
   const { state: panesState } = useLayout();
-  const floatTools = useWidths(sidebar.docked).float;
+  const floatTools = usePlatform().layout !== "wide";
   const toolsOpen = panesState.docks.right.open && !floatTools;
   // Wide enough for a rail again, and the outer tool column is not already docked beside us:
   // never show two right columns at the same time.
@@ -1717,8 +1717,7 @@ const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 function ToolsToggle() {
   const { state, peek } = useLayout();
   const { right, bottom } = state.docks;
-  const { docked } = useSidebar();
-  const float = useWidths(docked).float;
+  const float = usePlatform().layout !== "wide";
   const shows = useTabShows();
   const termScope = useTerminalScope();
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);

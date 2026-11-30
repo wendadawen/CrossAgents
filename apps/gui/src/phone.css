@@ -22,11 +22,6 @@ body,
 }
 
 @media (max-width: 759px) {
-  /* While the keyboard is up the tab bar would ride on it; it steps aside. */
-  .ca-keyboard .ca-tabbar {
-    display: none;
-  }
-
   /* The home indicator is under the keyboard then: no padding for it. */
   .ca-keyboard .composer-wrap {
     padding-bottom: var(--sp-2);
@@ -36,9 +31,6 @@ body,
     padding: 0 var(--sp-3) calc(var(--sp-2) + var(--safe-bottom));
   }
 
-  .ca-tab-btn {
-    font-size: var(--fs-sm);
-  }
 }
 
 /* ---- 2. Nothing over the text, nothing for a mouse only -------------------------------- */
@@ -453,56 +445,6 @@ body,
 }
 
 /* ---- 待办 ---------------------------------------------------------------------------------- */
-
-@media (max-width: 759px) {
-  .ca-pg-item {
-    padding: var(--sp-4);
-  }
-
-  .ca-pg-item-opts {
-    flex-basis: 100%;
-    display: flex;
-    flex-wrap: nowrap;
-    gap: var(--sp-2);
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .ca-pg-item-opts::-webkit-scrollbar {
-    display: none;
-  }
-
-  .ca-pg-item-opts > .v3-btn {
-    flex: none;
-    min-height: 40px;
-  }
-
-  .ca-pg-item-links {
-    flex-basis: 100%;
-    display: flex;
-    align-items: center;
-    gap: var(--sp-5);
-  }
-
-  .ca-pg-item-links > .v3-btn {
-    min-height: 40px;
-  }
-
-  .ca-pg-link {
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--act);
-    font-size: var(--fs-ui);
-  }
-
-  .ca-pg-link:hover:not(:disabled) {
-    background: transparent;
-    color: var(--act);
-    text-decoration: underline;
-  }
-}
 
 /* ---- 设置 → AI 服务: one row a service ---------------------------------------------------- */
 
