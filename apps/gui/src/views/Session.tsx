@@ -69,6 +69,8 @@ import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
 import { ContextUsageButton } from "../contextusage";
 import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
+import { sessionOfOf } from "../lib/relations";
+import { IconButton } from "../ui/IconButton";
 import { PinIcon } from "../ui/PinIcon";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
@@ -308,6 +310,19 @@ export function SessionView({
   // absent; fetching every run's detail for every session and event would be too expensive.
   const associated = [...new Map([...runs, ...(ledRuns.data ?? [])].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) => d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })));
+  // An execution session's way back to the team conversation: the task it holds now, else (its
+  // claim is released once the task is delivered, reviewed or interrupted) the latest task of the
+  // runs we know that names it. Not an execution session: none, so its header stays a plain one.
+  const heldTask = execution.data?.execution;
+  const sessionKey = sessionOfOf(agent)?.task_key;
+  const backTask = !sessionOfOf(agent)
+    ? undefined
+    : heldTask?.task_id
+      ? { id: heldTask.task_id, run: heldTask.run_id }
+      : tasks
+          .slice()
+          .sort((a, b) => Number(b.task.key === sessionKey) - Number(a.task.key === sessionKey) || b.task.updated_at.localeCompare(a.task.updated_at))
+          .map(({ run, task }) => ({ id: task.id, run: run.id }))[0];
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, transcript.error);
   const led = ledRuns.data ?? [];
@@ -355,6 +370,7 @@ export function SessionView({
           execution={execution.data?.execution}
           reloadExecution={execution.reload}
           extras={head}
+          backTask={backTask}
           onOpenCouncil={() => setCouncilOpen(true)}
           onClose={onClose ?? onClosePane}
         />
@@ -572,6 +588,26 @@ export type HeaderExtras = {
 };
 
 /**
+ * An execution session's way home: the team conversation of the round its task belongs to
+ * (`#/work/<work>/<run>/<task>`), or the lead's own conversation when that round has no work.
+ */
+function BackToTeam({ task }: { task: { id: string; run: string } }) {
+  const agents = useAgents();
+  const run = useHubData(() => api.getRun(task.run), [task.run], (e) => e.type === "run.status_changed");
+  const r = run.data?.run;
+  function back() {
+    if (!r) return;
+    if (r.work_id) navigate("work", r.work_id, r.id, task.id);
+    else navigate("s", agents.data?.find((a) => a.id === r.planner)?.name ?? r.planner);
+  }
+  return (
+    <IconButton label="回到团队对话" disabled={!r} onClick={back}>
+      <Icon name="back" size={18} />
+    </IconButton>
+  );
+}
+
+/**
  * The conversation's header (docs/design/v3 v3-d-chat / v3-p-chat): its title, who and which
  * model, one state word while it works or failed (nothing while idle), and on the right the
  * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail. A session working a task
@@ -586,6 +622,7 @@ function Header({
   execution: x,
   reloadExecution,
   extras,
+  backTask,
   onOpenCouncil,
   onClose,
 }: {
@@ -596,6 +633,8 @@ function Header({
   execution?: Execution;
   reloadExecution: () => void;
   extras?: HeaderExtras;
+  /** An execution session's task, for the way back to its team conversation. */
+  backTask?: { id: string; run: string };
   onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
@@ -643,7 +682,7 @@ function Header({
   return (
     <>
       <div className="topbar ca-chat-head">
-        <NarrowBackButton label="返回对话列表" />
+        {backTask ? <BackToTeam task={backTask} /> : <NarrowBackButton label="返回对话列表" />}
         <span className="who-block ca-chat-titles">
           {titled ? (
             extras!.title
