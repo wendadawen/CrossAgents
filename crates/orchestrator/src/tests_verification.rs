@@ -365,6 +365,7 @@ impl Fixture {
             checks_state: None,
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
