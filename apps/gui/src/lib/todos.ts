@@ -32,17 +32,66 @@ export type TodoItem = {
  */
 type Waiting = { pending_since?: string | null };
 export type TodoRun = { run: Run & Waiting; tasks: readonly (Task & Waiting)[] };
-export type TodoInput = { items: readonly HumanItem[]; runs: readonly TodoRun[]; now: number };
+/**
+ * `dismissed` is the set of dismissed failure keys (see dismissedTodoKeys). Omitted, the
+ * stored ones are read, so every caller (the page, the rail and the tabbar) agrees.
+ */
+export type TodoInput = { items: readonly HumanItem[]; runs: readonly TodoRun[]; now: number; dismissed?: ReadonlySet<string> };
 
 const path = (...parts: string[]) => "#/" + parts.map(encodeURIComponent).join("/");
+
+/**
+ * Dismissal of a failure line by 「知道了」. It is this device's memory only: the hub has no
+ * run-level dismiss, so it is kept in localStorage under the run ID and its pending_since
+ * (or created_at). A new wait for the same run is a new fact and shows again.
+ */
+const DISMISS_KEY = "crossagents.todos.dismissed.v1";
+const dismissedThisSession = new Set<string>();
+const failureKey = (id: string, since: string) => `failure:${id}\u0000${since}`;
+
+function storedDismissals(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(DISMISS_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
+  } catch {
+    return []; // unavailable (private window, blocked site data): this session's dismissals only
+  }
+}
+
+/** The failure keys the person dismissed on this device, stored or made this session. */
+export function dismissedTodoKeys(): ReadonlySet<string> {
+  return new Set([...storedDismissals(), ...dismissedThisSession]);
+}
+
+/** 「知道了」 on a failure line: it leaves the list until that run waits again. Other kinds are not dismissable here. */
+export function dismissTodo(item: TodoItem): void {
+  if (item.kind !== "failure") return;
+  const key = failureKey(item.id, item.since);
+  dismissedThisSession.add(key);
+  try {
+    globalThis.localStorage?.setItem(DISMISS_KEY, JSON.stringify([...new Set([...storedDismissals(), key])]));
+  } catch {
+    // Storage refused the write: the dismissal still holds for this session.
+  }
+}
+
+/** A later round of the same work exists (Run has no round field: work_id and created_at order it). */
+function supersededByLaterRound(run: Run, runs: readonly TodoRun[]): boolean {
+  if (!run.work_id) return false;
+  const own = Date.parse(run.created_at);
+  if (!Number.isFinite(own)) return false;
+  return runs.some(({ run: other }) => other.id !== run.id && other.work_id === run.work_id && Date.parse(other.created_at) > own);
+}
 
 /**
  * A pure snapshot of server-confirmed human work. Viewing, unread marks, archived
  * agents and sidebar filters are deliberately not inputs. Pass the complete run list.
  * Question routes carry the HumanItem ID for the consumer to focus its question card.
  */
-export function todoItems({ items, runs, now }: TodoInput): TodoItem[] {
+export function todoItems({ items, runs, now, dismissed }: TodoInput): TodoItem[] {
   const out = new Map<string, TodoItem>();
+  const gone = dismissed ?? dismissedTodoKeys();
   const byRun = new Map(runs.map((detail) => [detail.run.id, detail]));
   const add = (source: string, item: TodoItem) => {
     if (!out.has(source)) out.set(source, item);
@@ -76,9 +125,15 @@ export function todoItems({ items, runs, now }: TodoInput): TodoItem[] {
     }
     // A failed task in a running run can still be recovered by its issuer. A
     // paused/failed run is the durable signal that the person must intervene.
+    // A failed run that landed already reached the base branch, and one superseded by a
+    // later round of its work is no longer what the person must act on.
     if (run.status === "failed" || run.status === "paused") {
-      add(`run:${run.id}`, { id: run.id, agent: run.planner, kind: "failure", summary: run.note ?? run.title,
-        action: "view", href: path("runs", run.id), since: run.pending_since ?? run.created_at });
+      const since = run.pending_since ?? run.created_at;
+      const landed = run.status === "failed" && run.landed != null;
+      if (!landed && !supersededByLaterRound(run, runs) && !gone.has(failureKey(run.id, since))) {
+        add(`run:${run.id}`, { id: run.id, agent: run.planner, kind: "failure", summary: run.note ?? run.title,
+          action: "view", href: path("runs", run.id), since });
+      }
     }
     if (run.status === "completed" || run.status === "cancelled" || run.status === "failed") continue;
     for (const task of tasks) {
