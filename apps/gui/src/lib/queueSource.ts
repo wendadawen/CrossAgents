@@ -1,7 +1,7 @@
 // Who a queued message came from, as the "接下来" panel labels it. A person's own message gets no
 // label; the orchestrator's messages (a round's kickoff) read 系统; another agent's message reads
 // with that agent's name. A system notice is never queued (lib/conversation.ts `inQueue`): it has
-// a line of its own over the input (views/NoticeStrip.tsx), so it gets no label here.
+// not shown on the page, so it gets no label here.
 // Pure, tested in queueSource.test.ts.
 import type { MessageSource } from "@bindings/MessageSource";
 

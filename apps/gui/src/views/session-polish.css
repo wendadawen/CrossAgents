@@ -72,7 +72,6 @@
 }
 .pane.ca-chat > .ca-chat-head .ca-chat-who .ca-chat-name:hover:not(:disabled) { background: transparent; color: var(--ink); }
 .pane.ca-chat > .ca-chat-head .v3-st { flex-shrink: 0; }
-.pane.ca-chat > .ca-chat-head .ca-chat-pin { color: var(--ink-2); }
 
 /* The context ring: 「上下文 38%」, orange from 80%, the tokens in the hover text. */
 .pane.ca-chat .ca-ctx {
@@ -161,7 +160,7 @@
   .pane.ca-chat > .ca-chat-head > .ca-chat-titles { flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 0; margin-left: 4px; }
   .pane.ca-chat > .ca-chat-head .ca-chat-titles .title { font-size: var(--fs-ph-title); line-height: 1.25; max-width: 100%; }
   .pane.ca-chat > .ca-chat-head .ca-chat-who { font-size: var(--fs-sm); line-height: 1.3; max-width: 100%; }
-  .pane.ca-chat > .ca-chat-head .ca-chat-model, .pane.ca-chat > .ca-chat-head .ca-chat-pin, .pane.ca-chat > .ca-chat-head .ca-chat-tool { display: none; }
+  .pane.ca-chat > .ca-chat-head .ca-chat-model { display: none; }
   .pane.ca-chat .ca-ctx { padding: 0 6px; }
   .pane.ca-chat .convo-inner { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
   .pane.ca-chat .dock > .dock-asks, .pane.ca-chat .dock > .queue, .pane.ca-chat .dock > .run-strip, .pane.ca-chat .dock > .needs-you { width: calc(100% - 24px); }

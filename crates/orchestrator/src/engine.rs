@@ -788,6 +788,7 @@ impl Orchestrator {
             lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };
@@ -2586,6 +2587,12 @@ The person changed: {}",
                             let cancelled = stop_reason == StopReason::Cancelled;
                             this.on_idle(id, Some(message_id), error, cancelled).await
                         }
+                        // A session that starts a turn on a task stalled while it held it
+                        // (hub restart, a turn that ended unreported) is working again.
+                        EventKind::AgentTurnStarted { id, .. } => {
+                            let this = this.clone();
+                            tokio::spawn(async move { this.resume_stalled(id).await });
+                        }
                         EventKind::AgentUpdated { agent } => {
                             let this = this.clone();
                             tokio::spawn(async move {
@@ -2655,6 +2662,26 @@ The person changed: {}",
             }
         }
         None
+    }
+
+    /// An assignee began a turn: its task, if stalled, is running again (like `task_progress`).
+    pub(crate) async fn resume_stalled(&self, agent: AgentId) {
+        let Some((run, task)) = self.task_for_agent(agent).await else {
+            return;
+        };
+        if task.assignee != Some(agent) || task.status != TaskStatus::Stalled {
+            return;
+        }
+        let _guard = self.lock(run.id).await;
+        let Ok(mut task) = self.store.get_task(task.id).await else {
+            return;
+        };
+        if task.assignee != Some(agent) || task.status != TaskStatus::Stalled {
+            return;
+        }
+        if let Err(err) = self.transition(&mut task, TaskStatus::Running).await {
+            tracing::warn!(task = %task.key, error = %err, "cannot resume a stalled task");
+        }
     }
 
     /// An agent's turn ended (or it crashed) while its task still waits for its report. The
@@ -2783,7 +2810,7 @@ The person changed: {}",
                     task.issuer_or(run.planner),
                     &format!("task:{}", task.id),
                     &format!(
-                        "The hub restarted; task {} is stalled until you decide.",
+                        "The hub restarted; task {} is stalled until you decide. You can task_assign it to the same session with fresh: false to make it carry on, or wait: it goes back to running by itself when that session is woken.",
                         brief::task_ref(&task)
                     ),
                     NoticeClass::Decide,

@@ -1,7 +1,6 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
-import { LeadStateContext, readFolded, shouldFold, writeFolded } from "../lib/endingBanner";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TaskSpec } from "@bindings/TaskSpec";
 import type { PlannedTask } from "@bindings/PlannedTask";
@@ -43,9 +42,9 @@ import { configWithPermission, permissionOf, type PermissionChoice } from "../li
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
 import { refusedTasks, unusableOf } from "../lib/unusable";
 import { TaskChanges } from "../parts";
-import { RunChanges, TaskReview } from "../review";
+import { RunChanges } from "../review";
 import { useQuestions } from "../questions";
-import { openInRun } from "../notices";
+import { waitingInRun } from "../notices";
 import { t } from "../lib/i18n";
 import { wsKey } from "../workspace";
 import { openTool } from "../panes";
@@ -129,8 +128,8 @@ export function RunView({
   }
   const { run, tasks } = detail.data;
   if (run.work_id && !deleting) return <WorkView workId={run.work_id} roundId={run.id} selectedTask={selectedTask} />;
-  // This run's open questions and 「告诉你」 notices, and no other run's (docs/tasks/SELF.md B3).
-  const asks = openInRun(questions.data?.items ?? [], run);
+  // What this run waits on the person for, and no other run's (docs/tasks/SELF.md B3).
+  const asks = waitingInRun(questions.data?.items ?? [], run);
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
 
   const menu: HeaderMenuItem[] = [
@@ -190,18 +189,12 @@ export function Ending({
   closing,
   onDone,
   title,
-  foldable = false,
 }: {
   run: Run;
   closing: boolean;
   onDone: () => void;
   /** Replaces 完成 / 收尾中 as the line's title (Work names the round). */
   title?: string;
-  /**
-   * Work's round: a completed round folds to a small row once the lead is working again or the
-   * person has written since, and stays folded if the person folded it. Run's line never folds.
-   */
-  foldable?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -223,18 +216,6 @@ export function Ending({
   const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
   const empty = !!diff.data && !diff.data.diff.trim();
   const landable = !landed && !run.in_place && !empty;
-  const lead = useContext(LeadStateContext);
-  const canFold = foldable && run.status === "completed";
-  // The person's own fold is remembered per run; 展开 for a moment is not kept.
-  const [folded, setFolded] = useState(() => readFolded(run.id));
-  const [peek, setPeek] = useState(false);
-  const collapsed = canFold && !peek && (folded || shouldFold({ status: run.status, updatedAt: run.updated_at, activity: lead }));
-  function fold() {
-    writeFolded(run.id, true);
-    setFolded(true);
-    setPeek(false);
-    setOpen(false);
-  }
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -254,22 +235,6 @@ export function Ending({
       合并到 {run.base_branch}
     </button>
   );
-  if (collapsed) {
-    // The folded row keeps the way to land it: the merge buttons stay on the line.
-    return (
-      <div className={`ca-end folded ${landable ? "v3-ask" : ""}`}>
-        <button type="button" className="ca-end-open" aria-expanded={false} onClick={() => setPeek(true)} title="展开这一轮的结果">
-          <span className="ca-end-glyph" aria-hidden="true">
-            ✓
-          </span>
-          {title ?? "做完了"}
-        </button>
-        <span className="spacer" />
-        {land}
-        <ErrorBox error={error} />
-      </div>
-    );
-  }
   return (
     <div className="ca-end-wrap">
       <div className={`ca-end ${waits ? "v3-ask" : "quiet"}`} role="status">
@@ -284,11 +249,6 @@ export function Ending({
         {closing && (
           <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="不等 Leader，直接结束这一轮">
             结束
-          </button>
-        )}
-        {canFold && (
-          <button type="button" className="v3-ib sm" onClick={fold} title="收成一行；需要合并时这一行仍会提示" aria-label="收起">
-            <span aria-hidden="true">–</span>
           </button>
         )}
       </div>
@@ -722,10 +682,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <code>#{task.key}</code>
             <StatusChip status={task.status} tone={taskTone(task.status)} />
             {task.status === "passed" && task.report.checks.some((c) => !c.passed) && <span className="chip danger">验收未过</span>}
-            <span className="spacer" />
-            <a className="small" href={`#/runs/${detail.data!.run.id}/tasks/${task.id}`}>
-              {detail.data!.run.title}
-            </a>
           </div>
           <h3 style={{ marginTop: 10 }}>{task.title}</h3>
           <dl className="kv small">
@@ -794,11 +750,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <details><summary>?????</summary><pre>{JSON.stringify(task.report.result, null, 2)}</pre></details>
           )}
           <TaskChanges task={task} agents={agents.data ?? []} title={(children) => <Section title="改动">{children}</Section>} />
-          {task.worktree && !detail.data!.run.in_place && (
-            <Section title="审查">
-              <TaskReview run={detail.data!.run} task={task} />
-            </Section>
-          )}
           <Section title="验收">
             {task.report.checks.length ? (
               task.report.checks.map((check, i) => (

@@ -470,6 +470,33 @@ a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2
 .ca-work-mini i { display: block; height: 14px; border-radius: 1px; background: var(--wait); }
 .ca-work-strip-x { flex: 1; font-size: var(--fs-ui); font-variant-numeric: tabular-nums; }
 
+/* A work group's progress, in the header under its name (RunSide ProgressStrip inline). */
+.ca-work-strip.inline {
+  width: auto;
+  max-width: 100%;
+  padding: 0;
+  gap: var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: var(--fs-ui);
+  line-height: 1.3;
+}
+
+.ca-work-strip.inline .ca-work-mini {
+  grid-auto-columns: 5px;
+  max-width: 96px;
+}
+
+.ca-work-strip.inline .ca-work-mini i {
+  height: 10px;
+}
+
+.ca-work-strip.inline .ca-work-strip-x {
+  flex: none;
+  font-size: var(--fs-ui);
+}
+
 /* The side as a drawer over the conversation (a window too narrow for it beside). */
 .pane.run-side.ca-work-pane > .rail-scrim { background: var(--scrim); }
 .pane.run-side.ca-work-pane > .rail.rail-drawer {
@@ -504,11 +531,6 @@ a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2
 .ca-end .q span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); color: var(--ink-2); }
 .ca-end.quiet { padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .ca-end.quiet .q b { color: var(--ok); }
-.ca-end.folded { padding: 6px 8px 6px 12px; }
-.ca-end.folded:not(.v3-ask) { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
-.ca-end-open { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--ink-2); font-size: var(--fs-ui); }
-.ca-end-open:hover:not(:disabled) { background: transparent; color: var(--ink); }
-.ca-end-glyph { color: var(--ok); }
 .ca-end-detail { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
 .ca-end-detail > p { margin: 0 0 6px; }
 .ca-end-by { margin-left: 6px; color: var(--ink-3); }

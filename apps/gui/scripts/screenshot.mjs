@@ -4,7 +4,7 @@
 //
 //   node scripts/screenshot.mjs --scenario review --out shot.png
 //     [--route '#/runs/…'] [--width 1280] [--height 800] [--theme light|dark] [--wait 1500]
-//     [--click '<css selector>'] [--mobile 1]
+//     [--click '<css selector>[ >> <css selector>…]'] [--mobile 1]
 //
 // `--mobile 1` emulates a phone: a mobile viewport with touch, so `pointer: coarse` holds.
 //
@@ -58,6 +58,8 @@ async function main() {
       height: opts.height,
       noSandbox: !!process.env.CA_SHOT_NO_SANDBOX,
       mobile: !!opts.mobile && opts.mobile !== "0",
+      // CA_SHOT_LOG=1 prints the page's console errors (a blank shot usually has one).
+      onConsoleError: process.env.CA_SHOT_LOG ? (text) => process.stderr.write(`console.error: ${text}\n`) : undefined,
     });
     await page.navigate(url);
     if (opts.theme) {
@@ -73,11 +75,14 @@ async function main() {
     await sleep(opts.wait);
     if (opts.click) {
       // A state only a click reaches (a confirmation's answer from the hub): click, settle.
-      const clicked = await page.evaluate(
-        `(() => { const el = document.querySelector(${JSON.stringify(opts.click)}); if (!el) return false; el.click(); return true; })()`,
-      );
-      if (!clicked) throw new Error(`nothing to click: ${opts.click}`);
-      await sleep(600);
+      // Several selectors joined by " >> " are clicked in turn (open a drawer, then a row in it).
+      for (const selector of opts.click.split(" >> ")) {
+        const clicked = await page.evaluate(
+          `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`,
+        );
+        if (!clicked) throw new Error(`nothing to click: ${selector}`);
+        await sleep(600);
+      }
     }
     if (process.env.CA_SHOT_FOCUS) {
       await page.evaluate(

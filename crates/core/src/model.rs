@@ -425,6 +425,10 @@ pub struct Run {
     /// or the content had no commit to stand for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_commit: Option<String>,
+    /// The round ended with nothing to merge: no task merged and the run branch does not
+    /// differ from its base. Not a round waiting for the person to merge.
+    #[serde(default)]
+    pub nothing_to_land: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

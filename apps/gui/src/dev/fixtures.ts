@@ -229,6 +229,7 @@ export function run(init: { title: string; request: string; planner: Agent; work
     note: null,
     plan: init.plan,
     landed: null,
+    nothing_to_land: false,
     summary: null,
     checks: [],
     checks_state: null,

@@ -35,14 +35,28 @@ test("a saved extension tab survives load before the extension list is known", (
   // removes one, once the hub has said the extension is disabled.
   const docks = restoreDocks(
     {
-      right: { tabs: ["changes", "ext:standup/report"], active: "ext:standup/report", open: true },
+      right: { tabs: ["files", "ext:standup/report"], active: "ext:standup/report", open: true },
       bottom: { tabs: [], active: null, open: false },
     },
     panes.isTab,
-    ["changes"],
+    ["files"],
   );
-  assert.deepEqual(docks.right.tabs, ["changes", "ext:standup/report"]);
+  assert.deepEqual(docks.right.tabs, ["files", "ext:standup/report"]);
   assert.equal(docks.right.active, "ext:standup/report");
+});
+
+test("a saved 改动 or 活动 tab is dropped on load: 改动 opens only from 「查看改动」, 活动 is gone", () => {
+  const docks = restoreDocks(
+    {
+      right: { tabs: ["changes", "files", "activity", "task"], active: "changes", open: true },
+      bottom: { tabs: ["activity"], active: "activity", open: true },
+    },
+    panes.isTab,
+    ["files"],
+  );
+  assert.deepEqual(docks.right.tabs, ["files", "task"]);
+  assert.deepEqual(docks.bottom, { tabs: [], active: null, open: false });
+  assert.equal(panes.PANE_KINDS.some((p) => p.kind === "changes"), false, "not in a dock's + menu");
 });
 
 test("only a disabled extension's tabs are removed, and a removed active tab hands over", () => {

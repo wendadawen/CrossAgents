@@ -2,13 +2,13 @@
 //
 // - Two conversations side by side: the routed session on the left, one more beside it.
 //   Ctrl/⌘-click or middle-click an agent in the sidebar to open it beside.
-// - Tabs in two docks (lib/docks.ts), one on the right and one under the conversations: 改动
-//   (per-turn diffs), 文件 (browsing the workspace), 任务 (the task's details), 活动 (every agent's
-//   replies, tools and messages on one timeline), 提交图 (the run's branches on a run page, else
-//   the conversation's checkout) and 后台 (the agents' reminders, watches and the tasks being
-//   verified). Which dock holds what is
+// - Tabs in two docks (lib/docks.ts), one on the right and one under the conversations: 文件
+//   (browsing the workspace), 任务 (the task's details), 提交图 (the run's branches on a run page,
+//   else the conversation's checkout) and 后台 (the agents' reminders, watches and the tasks being
+//   verified). 改动 (per-turn diffs) is not a standing tab: only a turn's 「查看改动」 or a task
+//   card's turn opens it, and a reload does not bring it back. Which dock holds what is
 //   the same everywhere; what a tab shows follows the focused conversation: the routed one, or
-//   the one beside it once it was clicked last. Something opened on purpose (a turn's "查看变更",
+//   the one beside it once it was clicked last. Something opened on purpose (a turn's "查看改动",
 //   a task card's turn) is `target` until the focus moves to another conversation. Terminals
 //   (terminal.tsx) are tabs too, with their own project instead; so are the built-in browser's
 //   pages (browser.tsx), each `web:<id>` remembering its url in this same saved layout.
@@ -20,7 +20,7 @@ import { useSyncExternalStore } from "react";
 import { closeTab, dockOf, moveTab, restoreDocks, showTab, type DockId, type Docks } from "./lib/docks.ts";
 import { extensionOfTab, filterDockTabs, isExtTab, type ExtTab } from "./extensions/tabs.ts";
 
-export type PaneKind = "changes" | "files" | "task" | "activity" | "events" | "graph" | "background";
+export type PaneKind = "changes" | "files" | "task" | "events" | "graph" | "background";
 /** A terminal's tab, by its id in the hub. */
 export type TermTab = `term:${string}`;
 /** A built-in browser tab (browser.tsx): its page is the `<id>`, the tab is `web:<id>`. */
@@ -34,12 +34,14 @@ export const termTab = (id: string): TermTab => `term:${id}`;
 export const isWebTab = (tab: TabId): tab is WebTab => tab.startsWith("web:");
 export const webTab = (id: string): WebTab => `web:${id}`;
 export type DockTarget = DockId;
-const LABELS: Record<PaneKind, string> = { changes: "改动", files: "文件", task: "任务", activity: "活动", events: "事件流", graph: "提交图", background: "后台" };
+const LABELS: Record<PaneKind, string> = { changes: "改动", files: "文件", task: "任务", events: "事件流", graph: "提交图", background: "后台" };
 /** Raw hub events: shown by the dev server and `preview:mock`, not by a packaged build. */
 export const DEBUG_PANES = __BUILD__.dev || __MOCK__;
+/** Opened only from a link that asks for it (「查看改动」): never offered, never kept across reloads. */
+const ON_DEMAND: ReadonlySet<PaneKind> = new Set(["changes"]);
 /** What the tool column's menu offers, in order. */
 export const PANE_KINDS: { kind: PaneKind; label: string }[] = (Object.keys(LABELS) as PaneKind[])
-  .filter((k) => k !== "events" || DEBUG_PANES)
+  .filter((k) => (k !== "events" || DEBUG_PANES) && !ON_DEMAND.has(k))
   .map((kind) => ({ kind, label: LABELS[kind] }));
 
 /** What a pane was opened for: an agent's turn (and file), or a task. */
@@ -51,9 +53,12 @@ const KEY = "crossagents.panes";
 const clamp = (r: number) => Math.min(0.75, Math.max(0.25, r));
 /** Any kind a saved layout may name — including a pane the menu no longer offers, so `load` can recognise it. */
 const isKind = (k: unknown): k is PaneKind => typeof k === "string" && k in LABELS;
-/** Whether this build offers `kind` (事件流 only where debugging is on). */
+/** Whether this build offers `kind` in a dock's + menu (事件流 only where debugging is on; 改动 never). */
 export const offered = (k: PaneKind) => PANE_KINDS.some((p) => p.kind === k);
-/** Whether a saved layout may name `k`: a built-in pane, a terminal, a browser page, or an extension tab. */
+/**
+ * Whether a saved layout may name `k`: an offered pane, a terminal, a browser page, or an
+ * extension tab. A saved 改动 or 活动 (no longer a pane) is dropped on load.
+ */
 export const isTab = (k: unknown): k is TabId =>
   (typeof k === "string" && (k.startsWith("term:") || k.startsWith("web:"))) || isExtTab(k) || (isKind(k) && offered(k));
 /** Whether this build offers `kind` in its menu. */

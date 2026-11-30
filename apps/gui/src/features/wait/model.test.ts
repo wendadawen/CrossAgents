@@ -94,6 +94,7 @@ test("待合并的轮：做完、没合并；已合并、原目录里做的、�
   assert.equal(merge.since, at(10));
   assert.deepEqual(derive([], [{ run: { ...done, landed: { mode: "merge", by: "person", reference: "abc", at: at(11) } }, tasks: [] }]), []);
   assert.deepEqual(derive([], [{ run: { ...done, in_place: true }, tasks: [] }]), []);
+  assert.deepEqual(derive([], [{ run: { ...done, nothing_to_land: true }, tasks: [] }]), []);
   for (const status of ["running", "failed", "paused", "cancelled", "planning"] as const) {
     assert.deepEqual(derive([], [{ run: run({ status }), tasks: [] }]), []);
   }
@@ -109,7 +110,9 @@ test("团队对话：轮号按同一个 work 的创建时间排；对话标题�
   const out = derive([], runs);
   assert.deepEqual(out.map((i) => i.text), ["第 1 轮做完了，等你合并", "第 2 轮做完了，等你合并"]);
   assert.deepEqual(out[0].conversation, { title: "做登录页", route: "#/work/w1" });
-  assert.equal(out[0].route, "#/work/w1");
+  // 「看看」带上轮的 id，已在该工作组页时也真的切到那一轮。
+  assert.equal(out[0].route, "#/work/w1/a");
+  assert.equal(out[1].route, "#/work/w1/b");
 });
 
 test("work 标题为空时用 Leader 的对话标题；没有 planner 退到 run 页", () => {

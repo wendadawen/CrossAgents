@@ -840,6 +840,7 @@ mod tests {
             checks_state: None,
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };
@@ -952,6 +953,7 @@ mod tests {
             checks_state: None,
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };
