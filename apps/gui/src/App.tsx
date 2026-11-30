@@ -29,7 +29,7 @@ import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
+import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
 import { HubDown } from "./features/settings";
 import { startHub, useHubControl } from "./lib/hubControl";
 import { ListFoot } from "./app/ListFoot";
@@ -340,6 +340,7 @@ export function App() {
         <>
           <ConnectionBanner />
           <HubStaleBanner />
+          <FreshStartBanner />
           <UpdateBanner />
         </>
       }

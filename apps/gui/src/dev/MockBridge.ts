@@ -116,6 +116,8 @@ export type MockState = {
   /** The version `/v1/info` reports; `__BUILD__` ours when unset. With `features: null` this is
    * what the GUI infers the hub's entries from (0.2.6 has git). */
   version?: string;
+  /** `/v1/info`'s `fresh_start`: the hub moved old data away and starts clean. */
+  freshStart?: string;
   /** Features whose requests answer 403, by feature, with the hub's message: 凭据的级别不够
    * (docs/API-AUTH.md §3), so the entry greys instead of the page erroring. */
   forbidden?: Partial<Record<string, string>>;
@@ -829,7 +831,7 @@ export class MockBridge implements CrossAgentsBridge {
         const machine = localNode
           ? { os: localNode.os === "windows" || localNode.os === "macos" || localNode.os === "linux" ? localNode.os : HUB_MACHINE.os, hostname }
           : { os: HUB_MACHINE.os, hostname };
-        return json(200, { version: s.version ?? __BUILD__.version, commit, machine, debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(), ...(features ? { features } : {}) });
+        return json(200, { version: s.version ?? __BUILD__.version, commit, machine, debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(), ...(s.freshStart ? { fresh_start: s.freshStart } : {}), ...(features ? { features } : {}) });
       }
       if (p === "/v1/agents") {
         // `?run=`: what the plan being settled changes (list_agents).
