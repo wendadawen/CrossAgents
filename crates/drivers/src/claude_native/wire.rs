@@ -743,6 +743,9 @@ pub struct Translator {
     /// The name the session was launched with (`opus`), which `system/init` replaces in
     /// `model` by the CLI's own id.
     launch_model: Option<String>,
+    /// The CLI has said a model id (`system/init`, `message_start`): the launch name only
+    /// stands in until then, and for that id.
+    cli_named: bool,
     /// Windows this account's CLI reported before, by model name (Claude Code only).
     known_windows: HashMap<String, u64>,
 }
@@ -871,16 +874,36 @@ impl Translator {
         {
             // Another model has another window: what this process's CLI reported for the
             // previous one no longer applies.
-            if self.flavor == Flavor::Claude
-                && self
+            if self.flavor == Flavor::Claude {
+                let changed = self
                     .model
                     .as_deref()
-                    .is_some_and(|old| model_key(old) != model_key(model))
-            {
-                self.context_size = 0;
+                    .is_some_and(|old| model_key(old) != model_key(model));
+                if changed {
+                    self.context_size = 0;
+                    // The CLI named one model and now another: the launch name is not
+                    // this one's.
+                    if self.cli_named {
+                        self.launch_model = None;
+                    }
+                }
+                self.cli_named = true;
             }
             self.model = Some(model.to_owned());
         }
+    }
+
+    /// The session switched model (`set_model` succeeded): the new name is both the model
+    /// and the name its window is looked up by until the CLI says its id.
+    pub fn model_switched(&mut self, model: &str) {
+        let model = model.trim();
+        if model.is_empty() {
+            return;
+        }
+        self.model = Some(model.to_owned());
+        self.launch_model = Some(model.to_owned());
+        self.cli_named = false;
+        self.context_size = 0;
     }
 
     /// Claude Code's `modelUsage` entry for the session's own model: the exact key, else the
@@ -2585,6 +2608,35 @@ mod tests {
             "message": { "id": "m", "model": "claude-sonnet-5-5" } } }),
         );
         assert_eq!(window_size(&t.translate(&window_delta(40))), 200_000);
+    }
+
+    #[test]
+    fn a_model_change_does_not_keep_the_launch_name_s_window() {
+        let mut t = Translator::with_known_windows(
+            Flavor::Claude,
+            Some("opus".into()),
+            HashMap::from([("opus".to_owned(), 1_000_000)]),
+        );
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
+        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+
+        // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
+        let mut t = Translator::with_known_windows(
+            Flavor::Claude,
+            Some("opus".into()),
+            HashMap::from([("opus".to_owned(), 1_000_000), ("sonnet".to_owned(), 400_000)]),
+        );
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        t.model_switched("sonnet");
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
+        t.model_switched("haiku");
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        assert_eq!(window_size(&t.translate(&window_delta(30))), 200_000);
     }
 
     /// The GUI reads the turn's output rate from usage events: the deltas of a streaming turn

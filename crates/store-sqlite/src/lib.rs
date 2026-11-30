@@ -3119,6 +3119,26 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let account = Account {
+            id: "a".into(),
+            provider: "claude".into(),
+            label: "A".into(),
+            home: PathBuf::from("/tmp/a"),
+            codebuddy_site: None,
+            egress: None,
+            proxy: None,
+            created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
+        };
+        store.insert_account(&account).await.unwrap();
+        store.delete_account("a").await.unwrap();
+        assert!(
+            store
+                .context_windows("claude", "a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.context_windows("claude", "b").await.unwrap().len(), 1);
     }
 
     #[tokio::test]
