@@ -2,25 +2,17 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
-import type { ImportableAccount } from "@bindings/ImportableAccount";
 import type { LoginStarted } from "@bindings/LoginStarted";
 import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
 import { api, errorText } from "../api";
 import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { ErrorBox, Field, VendorMark, vendorName } from "../components";
+import { usePlugins } from "../hub";
+import { parseModelList, RELAY_VENDORS, relayHint } from "../lib/accounts";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
-import {
-  copyLoginOptionLabel,
-  formatAccountLabel,
-  hubSubject,
-  localLoginOptionLabel,
-  missingLoginHint,
-  scanLoginHint,
-  sharedKeychainHint,
-  type HubPerspective,
-} from "../lib/perspective";
+import { formatAccountLabel, hubSubject, type HubPerspective } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { useArmed } from "../parts";
 import { withoutAddresses } from "./services/redact";
@@ -67,7 +59,10 @@ export function QuotaSection() {
  */
 export function VendorAccountsSection({ provider }: { provider: string }) {
   const quota = useQuota();
+  const plugins = usePlugins();
   const perspective = useHubPerspective();
+  // Antigravity, Cursor and CodeBuddy have one account, this machine's login: the hub says so.
+  const multi = Boolean(plugins.data?.find((p) => p.name === provider)?.multi_account);
   const [adding, setAdding] = useState(false);
   const [dismissedError, setDismissedError] = useState<string>();
   useEffect(() => {
@@ -85,7 +80,7 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         <h2>账号</h2>
         {accounts.length > 0 && <span className="chip">{accounts.length}</span>}
         <div className="spacer" />
-        {!adding && (
+        {multi && !adding && (
           <button type="button" className="primary small" onClick={() => setAdding(true)}>
             添加账号
           </button>
@@ -104,10 +99,9 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
           </div>
         </div>
       )}
-      {adding && (
+      {multi && adding && (
         <AddAccount
-          fixedProvider={provider}
-          providers={quota.data?.providers ?? [provider]}
+          provider={provider}
           existingIds={allAccounts.map((a) => a.account.id)}
           perspective={perspective}
           onDone={() => (setAdding(false), quota.reload())}
@@ -120,13 +114,19 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
               key={a.account.id}
               quota={a}
               perspective={perspective}
+              multi={multi}
               onChange={quota.reload}
             />
           ))}
         </div>
       )}
       {quota.data && !accounts.length && !adding && (
-        <p className="setting-hint" title="点右上角「添加账号」登录">暂无 {vendorName(provider)} 账号</p>
+        <p
+          className="setting-hint"
+          title={multi ? "点右上角「添加账号」" : `先在${hubSubject(perspective)}登录 ${vendorName(provider)} 的 CLI`}
+        >
+          {multi ? `暂无 ${vendorName(provider)} 账号` : "未找到本机登录"}
+        </p>
       )}
     </section>
   );
@@ -156,18 +156,26 @@ function selfCheckBadge(status?: string | null) {
 function ServiceAccountCard({
   quota,
   perspective,
+  multi,
   onChange,
 }: {
   quota: AccountQuota;
   perspective: HubPerspective;
+  /** The vendor takes several accounts; otherwise this is its one machine login. */
+  multi: boolean;
   onChange: () => void;
 }) {
   const { account, status, at_risk: atRisk, egress_block: blocked, self_check: selfCheck } = quota;
+  const relay = account.api;
+  const host = relayHint(relay?.base_url);
   const [login, setLogin] = useState<LoginStarted>();
   const [checking, setChecking] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editLabel, setEditLabel] = useState(account.label);
   const [editId, setEditId] = useState(account.id);
+  const [editBase, setEditBase] = useState(relay?.base_url ?? "");
+  const [editKey, setEditKey] = useState("");
+  const [editModels, setEditModels] = useState(relay?.models.join("\n") ?? "");
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string>();
   const [error, setError] = useState<string>();
@@ -186,9 +194,11 @@ function ServiceAccountCard({
       ? "出口待确认"
       : status.logged_in
         ? "已登录"
-        : unknown
-          ? "状态未知"
-          : "未登录";
+        : relay
+          ? "未设置 Key"
+          : unknown
+            ? "状态未知"
+            : "未登录";
 
   const wasLoggedIn = useRef(status.logged_in);
   useEffect(() => {
@@ -209,6 +219,9 @@ function ServiceAccountCard({
   function openEdit() {
     setEditLabel(account.label);
     setEditId(account.id);
+    setEditBase(relay?.base_url ?? "");
+    setEditKey("");
+    setEditModels(relay?.models.join("\n") ?? "");
     setEditError(undefined);
     setEditing(true);
   }
@@ -218,15 +231,30 @@ function ServiceAccountCard({
     const nextLabel = editLabel.trim();
     const nextId = editId.trim();
     if (!nextLabel || !nextId) {
-      setEditError("显示名和账号 ID 都不能为空。");
+      setEditError("名称和 ID 都不能为空");
       return;
     }
+    const nextBase = editBase.trim();
+    const nextModels = parseModelList(editModels);
+    if (relay && !nextBase) {
+      setEditError("地址不能为空");
+      return;
+    }
+    const apiChange = relay
+      ? {
+          base_url: nextBase !== relay.base_url ? nextBase : undefined,
+          key: editKey.trim() || undefined,
+          models: nextModels.join("\n") !== relay.models.join("\n") ? nextModels : undefined,
+        }
+      : undefined;
+    const apiChanged = apiChange && Object.values(apiChange).some((v) => v !== undefined);
     setSavingEdit(true);
     setEditError(undefined);
     try {
       await api.updateAccount(account.id, {
         id: nextId !== account.id ? nextId : undefined,
         label: nextLabel !== account.label ? nextLabel : undefined,
+        api: apiChanged ? apiChange : undefined,
       });
       setEditing(false);
       onChange();
@@ -279,28 +307,36 @@ function ServiceAccountCard({
   // A result older than RECENT_CHECK_MS is no news: it moves to the dot's hover tip.
   const checkLine = isChecking ? "正在自检…" : checkDetail && checkIsRecent(selfCheck?.checked_at) ? checkDetail : undefined;
   const checkTip = checkDetail ? lastCheckTip(selfCheck?.checked_at, checkDetail) : undefined;
-  const site = account.codebuddy_site ? (account.codebuddy_site === "china" ? "国内站" : "国际站") : undefined;
-  // 已登录 is the dot's colour; any other state is said in words first.
-  const meta = [statusTone === "ok" ? undefined : statusText, status.email, plan, site].filter(Boolean).join(" · ");
+  // 已登录 is the dot's colour; any other state is said in words first. A relay shows its host.
+  const meta = [statusTone === "ok" ? undefined : statusText, ...(relay ? [host] : [status.email, plan])]
+    .filter(Boolean)
+    .join(" · ");
   const details = [
-    quota.models.length > 0 ? `${quota.models.length} 个模型` : undefined,
+    !relay && quota.models.length > 0 ? `${quota.models.length} 个模型` : undefined,
     quota.agents.length > 0 ? `${quota.agents.length} 个关联会话` : undefined,
     status.note ? withoutAddresses(status.note) : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
-  const canLogin = !status.logged_in && !atRisk && !login;
+  // A relay has no login: its key is set in 编辑. The machine login of a one-account vendor
+  // is neither renamed nor removed here.
+  const canLogin = !relay && !status.logged_in && !atRisk && !login;
+  const loginTip = multi ? "账号已改由 CrossAgents 管理，重新登录一次" : `在${hubSubject(perspective)}登录 ${vendorName(account.provider)}`;
   const menu: MoreItem[] = [
     { key: "check", label: isChecking ? "自检中…" : "自检", disabled: !!atRisk || isChecking, onPick: () => void runSelfCheck() },
-    { key: "edit", label: "编辑", disabled: editing, onPick: openEdit },
-    { key: "login", label: status.logged_in ? "重新登录" : "登录", disabled: !!atRisk, onPick: () => void startLogin() },
-    {
-      key: "remove",
-      label: "移除",
-      confirm: "再点一次移除",
-      danger: true,
-      onPick: () => void api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
-    },
+    ...(multi ? [{ key: "edit", label: "编辑", disabled: editing, onPick: openEdit }] : []),
+    ...(relay ? [] : [{ key: "login", label: status.logged_in ? "重新登录" : "登录", disabled: !!atRisk, onPick: () => void startLogin() }]),
+    ...(multi
+      ? [
+          {
+            key: "remove",
+            label: "移除",
+            confirm: "再点一次移除",
+            danger: true,
+            onPick: () => void api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -310,14 +346,18 @@ function ServiceAccountCard({
         <strong className="service-account-name">{displayName}</strong>
         <span className="service-account-acts">
           {canLogin && (
-            <button type="button" className="ghost small" onClick={() => void startLogin()}>
+            <button type="button" className="ghost small" title={loginTip} onClick={() => void startLogin()}>
               登录
             </button>
           )}
           <MoreMenu title={displayName} label={`${displayName} 的更多操作`} items={menu} />
         </span>
       </div>
-      {meta && <div className="service-account-meta">{meta}</div>}
+      {meta && (
+        <div className="service-account-meta" title={relay ? "中转：没有套餐和额度" : undefined}>
+          {meta}
+        </div>
+      )}
 
       {atRisk && (
         <div className="account-alert danger">
@@ -346,7 +386,7 @@ function ServiceAccountCard({
       {editing && (
         <form className="service-account-edit" onSubmit={(e) => void saveEdit(e)}>
           <div className="service-account-edit-fields">
-            <Field label="显示名">
+            <Field label="名称">
               <input
                 value={editLabel}
                 onChange={(e) => setEditLabel(e.target.value)}
@@ -354,7 +394,7 @@ function ServiceAccountCard({
                 placeholder="工作账号"
               />
             </Field>
-            <Field label="账号 ID（小写字母/数字/连字符）" hint="修改 ID 会同步更新关联会话；运行中的会话需先停止。">
+            <Field label="ID" hint="小写字母、数字和连字符。改了会同步到关联会话，运行中的会话要先停">
               <input
                 value={editId}
                 onChange={(e) => setEditId(e.target.value)}
@@ -362,6 +402,18 @@ function ServiceAccountCard({
                 placeholder="provider-name"
               />
             </Field>
+            {relay && (
+              <RelayFields
+                base={editBase}
+                onBase={setEditBase}
+                keyValue={editKey}
+                onKey={setEditKey}
+                keyPlaceholder={relay.key_hint ? `••••${relay.key_hint}` : "未设置"}
+                keyHint="留空不改"
+                models={editModels}
+                onModels={setEditModels}
+              />
+            )}
           </div>
           {/* The details a card no longer carries: models, sessions, the vendor's note. */}
           {details && <p className="setting-hint service-account-details">{details}</p>}
@@ -456,6 +508,9 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
   const name = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
+  // A relay has no plan and no quota: its host instead of bars.
+  const relay = Boolean(account.api);
+  const host = relayHint(account.api?.base_url);
   const credits = status.credits;
   const balance = credits && (credits.has_credits || credits.unlimited)
     ? credits.unlimited ? "不限" : creditText(credits.balance) ?? "—"
@@ -465,7 +520,8 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
   const hasWindows = windows.length > 0 || extraGroups.length > 0;
   const health = accountHealth(quota);
   const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认"
-    : !status.logged_in ? (status.login_unknown ? "状态未知" : "未登录")
+    : !status.logged_in ? (relay ? "未设置 Key" : status.login_unknown ? "状态未知" : "未登录")
+    : relay ? undefined
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
 
   return (
@@ -479,8 +535,7 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
             <h3 className="account-name" title={name}>{name}</h3>
             <p className="account-meta">
               {vendorName(account.provider)}
-              {account.codebuddy_site && ` · ${account.codebuddy_site === "china" ? "国内站" : "国际站"}`}
-              {plan && ` · ${plan}`}
+              {relay ? host && ` · ${host}` : plan && ` · ${plan}`}
             </p>
           </div>
           {stateLabel && <span className={`health ${blocked && !atRisk ? "warn" : health}`}>{stateLabel}</span>}
@@ -497,7 +552,7 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
           </p>
         )}
 
-        {status.logged_in && hasWindows && (
+        {!relay && status.logged_in && hasWindows && (
           <div className="account-meters">
             {windows.map((w) => <QuotaMeter key={w.name} window={w} reached={status.limit_reached} />)}
             {extraGroups.map((g) => g.windows.map((w) => (
@@ -505,17 +560,17 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
             )))}
           </div>
         )}
-        {status.logged_in && !hasWindows && (
+        {!relay && status.logged_in && !hasWindows && (
           <div className="account-missing">
             <span>{status.note ? "额度暂不可用" : "暂无额度数据"}</span>
           </div>
         )}
-        {status.logged_in && balance != null && (
+        {!relay && status.logged_in && balance != null && (
           <div className="account-balance" title="限额用完后从额外额度扣费">
             <span>额外额度</span><strong>{balance}</strong>
           </div>
         )}
-        {status.logged_in && <ResetCredits credits={status.reset_credits} />}
+        {!relay && status.logged_in && <ResetCredits credits={status.reset_credits} />}
       </div>
     </article>
   );
@@ -572,82 +627,95 @@ function suggestAccountId(provider: string, label: string, existingIds: readonly
   return `${base}-${Date.now()}`;
 }
 
+type AccountKind = "login" | "relay";
+
+/** 地址 · Key · 可用模型: a relay's fields, the same when adding and when editing. */
+function RelayFields({
+  base,
+  onBase,
+  keyValue,
+  onKey,
+  keyPlaceholder,
+  keyHint,
+  models,
+  onModels,
+}: {
+  base: string;
+  onBase: (v: string) => void;
+  keyValue: string;
+  onKey: (v: string) => void;
+  keyPlaceholder: string;
+  keyHint?: string;
+  models: string;
+  onModels: (v: string) => void;
+}) {
+  return (
+    <>
+      <Field label="地址" hint="中转的 API 地址，含版本路径">
+        <input
+          value={base}
+          onChange={(e) => onBase(e.target.value)}
+          required
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://relay.example.com/v1"
+        />
+      </Field>
+      <Field label="Key" hint={keyHint ? `${keyHint}；只存在中心，不会再显示` : "只存在中心，不会再显示"}>
+        <input
+          type="password"
+          value={keyValue}
+          onChange={(e) => onKey(e.target.value)}
+          autoComplete="new-password"
+          spellCheck={false}
+          placeholder={keyPlaceholder}
+        />
+      </Field>
+      <div className="account-form-wide">
+        <Field label="可用模型" hint="选填，一行一个；留空用该服务自带的模型列表">
+          <textarea value={models} onChange={(e) => onModels(e.target.value)} rows={3} spellCheck={false} placeholder="claude-sonnet-4-5" />
+        </Field>
+      </div>
+    </>
+  );
+}
+
 function AddAccount({
-  fixedProvider,
-  providers,
+  provider,
   existingIds = [],
   perspective,
   onDone,
 }: {
-  fixedProvider?: string;
-  providers: string[];
+  provider: string;
   existingIds?: string[];
   perspective: HubPerspective;
   onDone: () => void;
 }) {
-  const isRemote = perspective.remote;
-  const [provider, setProvider] = useState("");
-  const chosenInitial = fixedProvider || providers[0] || "";
+  const relayable = RELAY_VENDORS.includes(provider);
+  const [kind, setKind] = useState<AccountKind>("login");
   const [label, setLabel] = useState("");
-  const [id, setId] = useState(() => suggestAccountId(chosenInitial, "", existingIds));
-  const [idTouched, setIdTouched] = useState(false);
-  const [selectedSource, setSource] = useState<"local" | "new" | "copy">("new");
-  const [site, setSite] = useState<"china" | "international">("china");
-  const [candidates, setCandidates] = useState<ImportableAccount[]>();
-  const [confirmed, setConfirmed] = useState(false);
+  const [base, setBase] = useState("");
+  const [key, setKey] = useState("");
+  const [models, setModels] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const chosen = fixedProvider || provider || providers[0] || "";
-  const sharedLogin = chosen === "antigravity";
-  const source = sharedLogin ? "local" : selectedSource;
-  const candidate = candidates?.find((c) => c.provider === chosen);
-
-  // Keep auto-suggested slug in sync with provider & display label until edited by hand.
-  const existingKey = existingIds.join(",");
-  useEffect(() => {
-    if (!idTouched && chosen) {
-      setId(suggestAccountId(chosen, label, existingKey ? existingKey.split(",") : []));
-    }
-  }, [chosen, label, idTouched, existingKey]);
-
-  // The logins this machine has are only needed once copying is picked.
-  useEffect(() => {
-    if (source !== "copy" || candidates) return;
-    let live = true;
-    api.importCandidates().then(
-      (found) => live && setCandidates(found.candidates),
-      (err) => live && setError(errorText(err)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [source, candidates]);
+  const relay = relayable && kind === "relay";
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(undefined);
     try {
-      // A copy gets its own home; the original login file is left as it is.
-      if (source === "copy") {
-        await api.importAccount({ provider: chosen, id: id.trim(), label: label.trim() || null, confirm: confirmed });
-        onDone();
-        return;
-      }
       const account = await api.createAccount({
-        codebuddy_site: chosen === "codebuddy" && source === "new" ? site : null,
-        id: id.trim(),
-        provider: chosen,
+        id: suggestAccountId(relay ? `${provider}-relay` : provider, label, existingIds),
+        provider,
         label: label.trim() || null,
         home: null,
-        import_default: source === "local",
+        ...(relay ? { api: { base_url: base.trim(), key: key.trim(), models: parseModelList(models) } } : {}),
       });
-      if (chosen === "codebuddy" && source === "new" && account.codebuddy_site !== site) {
-        await api.deleteAccount(account.id);
-        throw new Error("当前 hub 不支持独立站点登录；请同时更新 hub 和 GUI。此次未启动登录，刚登记的账号已撤回。");
-      }
       // A fresh login home starts logged out: open the login right away.
-      if (source === "new") {
+      if (!relay) {
         const started = await api.login(account.id);
         if (started.url) window.open(started.url, "_blank");
       }
@@ -659,88 +727,60 @@ function AddAccount({
     }
   }
 
+  const ready = relay ? Boolean(label.trim() && base.trim() && key.trim()) : true;
+
   return (
-    <form className="card form" onSubmit={submit}>
-      {isRemote && (
-        <div className="notice">
-          当前处于远程模式，这里管理的是 {hubSubject(perspective)} 上的账号（需管理权限）。
+    <form className="card form account-form" onSubmit={submit}>
+      {relayable && (
+        <div className="segmented small" role="radiogroup" aria-label="账号类型">
+          {(
+            [
+              ["login", "登录账号", `打开 ${vendorName(provider)} 的登录页`],
+              ["relay", "中转 / API", "填中转地址和 Key，不用登录"],
+            ] as const
+          ).map(([value, text, tip]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={kind === value}
+              className={kind === value ? "active" : undefined}
+              title={tip}
+              onClick={() => setKind(value)}
+            >
+              {text}
+            </button>
+          ))}
         </div>
       )}
-      <div className="row" style={{ alignItems: "flex-start" }}>
-        {!fixedProvider && (
-          <Field label="服务">
-            <select
-              value={chosen}
-              onChange={(e) => {
-                setProvider(e.target.value);
-                setConfirmed(false);
-              }}
-            >
-              {providers.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
-          </Field>
-        )}
-        <Field label="显示名">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="工作账号 / 公司企业号" />
-        </Field>
-        <Field label="账号 ID（自动生成，可修改）" hint="仅支持小写字母、数字和连字符（添加后仍可编辑修改）。">
+      <div className="account-form-fields">
+        <Field
+          label="名称"
+          hint={perspective.remote ? `账号存在 ${hubSubject(perspective)} 上` : undefined}
+        >
           <input
-            value={id}
-            onChange={(e) => {
-              setIdTouched(true);
-              setId(e.target.value);
-            }}
-            required
-            placeholder={`${chosen}-${source === "copy" ? "import" : "work"}`}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            required={relay}
+            placeholder={relay ? "公司中转" : "工作账号"}
           />
         </Field>
+        {relay && (
+          <RelayFields
+            base={base}
+            onBase={setBase}
+            keyValue={key}
+            onKey={setKey}
+            keyPlaceholder="sk-…"
+            models={models}
+            onModels={setModels}
+          />
+        )}
       </div>
-      <div className="choice">
-        {!sharedLogin && <label>
-          <input type="radio" checked={source === "new"} onChange={() => setSource("new")} /> 新的独立登录（会打开浏览器登录）
-        </label>}
-        <label title={sharedLogin ? sharedKeychainHint(perspective) : undefined}>
-          <input type="radio" checked={source === "local"} onChange={() => setSource("local")} /> {localLoginOptionLabel(perspective)}
-        </label>
-        {!sharedLogin && <label>
-          <input type="radio" checked={source === "copy"} onChange={() => setSource("copy")} /> {copyLoginOptionLabel(perspective)}
-        </label>}
-      </div>
-      {source === "copy" && (
-        <div className="choice">
-          {!candidates ? (
-            <p className="muted small">{scanLoginHint(perspective)}</p>
-          ) : !candidate ? (
-            <p className="muted small">
-              {missingLoginHint(chosen, perspective)}
-            </p>
-          ) : (
-            <>
-              <p className="small">
-                找到 <code>{candidate.source}</code>，将复制到 CrossAgents 的账号目录。
-              </p>
-              <div className="notice">{candidate.warning}</div>
-              <label className="check">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> 我知道了，仍然导入
-              </label>
-            </>
-          )}
-        </div>
-      )}
-      {chosen === "codebuddy" && source === "new" && (
-        <Field label="CodeBuddy 站点" hint="国内站与国际站请分别添加账号。">
-          <select value={site} onChange={(e) => setSite(e.target.value as "china" | "international")}>
-            <option value="china">国内站</option>
-            <option value="international">国际站</option>
-          </select>
-        </Field>
-      )}
       <ErrorBox error={error} />
       <div className="row">
-        <button type="submit" className="primary" disabled={busy || !id.trim() || !chosen || (source === "copy" && (!candidate || !confirmed))}>
-          添加
+        <button type="submit" className="primary" disabled={busy || !ready} title={relay ? undefined : "添加后打开登录页"}>
+          {busy ? "添加中…" : relay ? "添加" : "添加并登录"}
         </button>
         <button type="button" className="ghost" onClick={onDone}>
           取消

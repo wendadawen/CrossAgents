@@ -5,7 +5,6 @@
 // look (sending, withdrawing, approving) are acted out; the rest answer 204.
 
 import { API_VERSION } from "../hub";
-import { importCandidates } from "../views/AccountImport.mock";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import type { Account } from "@bindings/Account";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
@@ -23,7 +22,8 @@ import type { ExtensionInfo } from "@bindings/ExtensionInfo";
 import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import type { ExtensionVersion } from "@bindings/ExtensionVersion";
 import type { HumanItem } from "@bindings/HumanItem";
-import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
+import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
+import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { LandMode } from "@bindings/LandMode";
 import type { Note } from "@bindings/Note";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
@@ -1100,7 +1100,6 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/quota") return json(200, s.quota);
       if (p === "/v1/devices") return json(200, { devices: s.devices ?? [] });
       if (p === "/v1/link") return json(200, this.linkStatus());
-      if (p === "/v1/accounts/import") return json(200, { candidates: importCandidates() });
       if (p === "/v1/expertise" || p === "/v1/expertise/card" || p === "/v1/expertise/maintenance" || p === "/v1/expertise/export") {
         const x = s.expertise ?? { entries: [], candidates: [], usages: [] };
         const kind = url.searchParams.get("owner_kind") ?? "person";
@@ -1562,30 +1561,28 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, this.mockNetworkOverview());
       }
       if (p === "/v1/plugins/refresh") return this.refreshClis();
-      if (p === "/v1/accounts/import") {
-        const req = body as ImportAccountRequest;
-        if (!req.confirm)
-          return json(400, { error: { code: "bad_request", message: "导入前需要确认：刷新令牌会让原来的工具登出" } });
-        const candidate = importCandidates().find((c) => c.provider === req.provider);
-        if (!candidate) return notFound(`${req.provider} 的本机登录`);
+      // As the hub does: a relay is logged in once its key is set; only the key's last 4 come back.
+      if (p === "/v1/accounts") {
+        const req = body as CreateAccountRequest;
         const id = req.id.trim();
         if (s.quota.accounts.some((a) => a.account.id === id))
           return json(409, { error: { code: "conflict", message: `account ${id} already exists` } });
+        const key = req.api?.key ?? "";
         const account: Account = {
-          codebuddy_site: null,
           id,
           provider: req.provider,
           label: req.label || id,
           home: `C:/Users/me/.crossagents/accounts/${id}`,
           created_at: new Date().toISOString(),
+          ...(req.api ? { api: { base_url: req.api.base_url, key_hint: key.length > 8 ? key.slice(-4) : undefined, models: req.api.models } } : {}),
         };
         s.quota.accounts = [
           ...s.quota.accounts,
           {
             account,
             status: {
-              logged_in: true,
-              auth_mode: req.provider === "codex" ? "chatgpt" : "oauth",
+              logged_in: Boolean(req.api && key),
+              auth_mode: req.api ? "api_key" : null,
               email: null,
               plan: null,
               subscription_until: null,
@@ -1594,17 +1591,39 @@ export class MockBridge implements CrossAgentsBridge {
               credits: null,
               limits: [],
               reset_credits: [],
-              source: "live",
+              source: "snapshot",
               as_of: new Date().toISOString(),
-              note: `从 ${candidate.source} 复制`,
+              note: null,
               login_unknown: false,
             },
-            models: [],
+            models: (req.api?.models ?? []).map((m) => ({ id: m, name: m, description: null, context_window: null })),
             agents: [],
           },
         ];
         this.emit({ type: "account.created", data: { account } });
         return json(201, account);
+      }
+      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/update$/))) {
+        const row = s.quota.accounts.find((a) => a.account.id === decodeURIComponent(m![1]));
+        if (!row) return notFound("account");
+        const req = body as UpdateAccountRequest;
+        if (req.api && !row.account.api) return json(409, { error: { code: "conflict", message: "该账号不是中转账号" } });
+        if (req.label) row.account.label = req.label;
+        if (req.id) row.account.id = req.id;
+        if (req.api && row.account.api) {
+          const { base_url, key, models } = req.api;
+          if (base_url) row.account.api.base_url = base_url;
+          if (key) {
+            row.account.api.key_hint = key.length > 8 ? key.slice(-4) : undefined;
+            row.status.logged_in = true;
+          }
+          if (models) row.account.api.models = models;
+        }
+        this.emit({ type: "account.quota_updated", data: { id: row.account.id } });
+        return json(200, row.account);
+      }
+      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/login$/))) {
+        return json(200, { url: null, command: "login" });
       }
       if ((m = p.match(/^\/v1\/plugins\/([^/]+)\/(install|upgrade)$/)))
         return this.installCli(decodeURIComponent(m[1]), m[2] as "install" | "upgrade");

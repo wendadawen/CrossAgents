@@ -14,42 +14,6 @@ export function cliSectionTitle(p: HubPerspective): string {
   return p.remote ? `${hubSubject(p)} 的 CLI` : "本机的 CLI";
 }
 
-export function autoDiscoverHint(p: HubPerspective): string {
-  return p.remote
-    ? `暂无账号，可手动添加；${hubSubject(p)}已登录的 CLI 会自动识别。`
-    : "暂无账号，可手动添加；本机已登录 CLI 会自动识别。";
-}
-
-export function scanLoginHint(p: HubPerspective): string {
-  return p.remote
-    ? `正在查找 ${hubSubject(p)} 上的 Codex 与 Claude 登录…`
-    : "正在查找本机的 Codex 与 Claude 登录…";
-}
-
-export function missingLoginHint(provider: string, p: HubPerspective): string {
-  return p.remote
-    ? `${hubSubject(p)} 上没有找到 ${provider} 的登录。可以导入 ${hubSubject(p)} 上的 Codex（~/.codex/auth.json）与 Claude（~/.claude/.credentials.json）登录。`
-    : `本机没有找到 ${provider} 的登录。可以导入 Codex（~/.codex/auth.json）与 Claude（~/.claude/.credentials.json）的登录。`;
-}
-
-export function localLoginOptionLabel(p: HubPerspective): string {
-  return p.remote
-    ? `使用 ${hubSubject(p)} 已有的登录（与中心共用）`
-    : "使用本机已有的登录（与本机共用）";
-}
-
-export function copyLoginOptionLabel(p: HubPerspective): string {
-  return p.remote
-    ? `从 ${hubSubject(p)} 登录复制一份到独立目录`
-    : "从本机登录复制一份到独立目录";
-}
-
-export function sharedKeychainHint(p: HubPerspective): string {
-  return p.remote
-    ? `与 ${hubSubject(p)} CLI 共用系统钥匙串，重新登录会同步切换该账号。`
-    : "与本机 CLI 共用系统钥匙串，重新登录会同步切换本机账号。";
-}
-
 export function egressScanTitle(p: HubPerspective): string {
   return p.remote
     ? `重新扫描 ${hubSubject(p)} 代理端口并探测各出口的真实 IP 与国家/地区`
@@ -73,6 +37,8 @@ export function formatAccountLabel(
 ): string {
   const label = rawLabel?.trim();
   if (!label) return id;
+  // The one account of Antigravity, Cursor and CodeBuddy: on a phone, the hub's login.
+  if (label === "本机登录") return p.remote ? `${hubSubject(p)} 的登录` : label;
   if (label === "本机" || label === "本机的") {
     return p.remote ? hubSubject(p) : "本机";
   }

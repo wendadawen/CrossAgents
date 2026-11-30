@@ -11,7 +11,7 @@ import { workPhone, workRounds } from "../views/Work.mock";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
-import { accountsRiskScene, usageScene } from "../views/Usage.mock";
+import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
 import { expertiseScene } from "../views/Expertise.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
@@ -131,6 +131,7 @@ export const SCENARIOS: Scenario[] = [
           all_models: ["gpt-5.3-codex", "gpt-5.3-codex-mini"],
           shown: null,
           models_pinned: false,
+          multi_account: true,
           driver: "codex-native",
           capabilities: capabilitiesOf("codex-native"),
           efforts: ["low", "medium", "high"],
@@ -143,6 +144,7 @@ export const SCENARIOS: Scenario[] = [
           all_models: ["claude-sonnet-4-6", "claude-opus-4-6"],
           shown: null,
           models_pinned: false,
+          multi_account: true,
           driver: "claude-native",
           capabilities: capabilitiesOf("claude-native"),
           efforts: ["low", "medium", "high"],
@@ -358,21 +360,6 @@ export const SCENARIOS: Scenario[] = [
       } },
     ] };
   } },
-  { key: "codebuddy-sites", label: "CodeBuddy 双站点账号", hint: "独立账号和国内/国际站选择", build: () => {
-    const state = usageScene();
-    const template = state.quota.accounts.find((a) => a.account.provider === "codebuddy")!;
-    state.quota.providers = ["codebuddy"];
-    state.quota.accounts = (["china", "international"] as const).map((site) => ({
-      ...template,
-      account: { ...template.account, id: `codebuddy-${site}`, codebuddy_site: site, label: site === "china" ? "CodeBuddy 国内站" : "CodeBuddy 国际站" },
-      status: { ...template.status, logged_in: false, rate_limits: [], plan: null, note: "请完成对应站点的本人登录" },
-      agents: [],
-    }));
-    return { state, route: "#/settings/services", script: [
-      { at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "添加账号")?.click() },
-      { at: 800, act: () => document.querySelector(".card.form")?.scrollIntoView({ block: "start" }) },
-    ] };
-  } },
   { key: "network-long", label: "网络：长名字的代理", hint: "设置 → 网络：三个自建代理，名字很长、地址带用户名；选项、按钮和账号出口都只占一行，只写地区、名称和延迟，地址、IP、用户名一律不出现", build: () => {
     const state = usageScene();
     const secret = "http://user-vendor-zone-hk-session-a1b2c3:secret@proxy.gateway.example.test:18080";
@@ -397,6 +384,33 @@ export const SCENARIOS: Scenario[] = [
     const scene = SCENARIOS.find((x) => x.key === "network-long")!.build();
     return { ...scene, script: [...scene.script, { at: 1000, act: () => document.querySelector<HTMLButtonElement>(".net-pick")?.click() }] };
   } },
+  { key: "accounts", label: "账号：登录、要重登、中转", hint: "设置 → AI 服务，点开 Claude：一个已登录的账号，一个从 ~/.claude 搬走后要重新登录的（登录按钮悬停说明），一个本机中转（只显示「本机中转」，没有套餐）", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [{ at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Claude")?.click() }],
+  }) },
+  { key: "accounts-machine", label: "账号：本机登录", hint: "设置 → AI 服务，点开 Cursor：只有「本机登录」一张卡，没有「添加账号」，⋯ 里没有编辑和移除", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [{ at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Cursor")?.click() }],
+  }) },
+  { key: "accounts-add-relay", label: "账号：添加中转", hint: "设置 → AI 服务 → Claude →「添加账号」，选「中转 / API」：名称、地址、Key（密码框）、可用模型", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [
+      { at: 400, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Claude")?.click() },
+      { at: 700, act: () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "添加账号")?.click() },
+      { at: 900, act: () => [...document.querySelectorAll<HTMLButtonElement>(".account-form [role=radio]")].find((b) => b.textContent === "中转 / API")?.click() },
+      { at: 1100, act: () => {
+        typeInto(".account-form input[placeholder='公司中转']", "备用中转");
+        typeInto(".account-form input[inputmode='url']", "https://relay.example.com/v1");
+        typeInto(".account-form input[type='password']", "sk-demo-not-a-real-key");
+        typeInto(".account-form textarea", "claude-sonnet-4-5\nclaude-opus-4-1");
+        document.querySelector(".account-form")?.scrollIntoView({ block: "start" });
+      } },
+    ],
+  }) },
+  { key: "accounts-usage", label: "用量：中转账号", hint: "用量页：中转账号只写厂商和主机，没有额度条；要重登的账号写「未登录」", build: () => ({ state: accountsScene(), route: "#/settings/usage", script: [] }) },
   { key: "services-cards", label: "AI 服务：精简的账号与 CLI 卡片", hint: "设置 → AI 服务，点开 CodeBuddy：CLI 一行名称 + 版本 + 状态点，自检结果一行；账号一行名称 + 状态点，一行账号 · 套餐，其余操作在 ⋯ 里", build: () => {
     const state = usageScene();
     const plugin = state.plugins.find((p) => p.name === "codebuddy");
@@ -411,13 +425,6 @@ export const SCENARIOS: Scenario[] = [
     if (template) {
       template.status = { ...template.status, logged_in: true, email: "dev-team-lead-with-a-long-name@corp.example.test", plan: "enterprise", note: "企业版统一配额，无个人积分包" };
       template.self_check = { status: "ok", message: "模型响应正常", latency_ms: 2100, checking: false, checked_at: new Date().toISOString() } as typeof template.self_check;
-      state.quota.accounts.push({
-        ...template,
-        account: { ...template.account, id: "codebuddy-intl", label: "国际站备用账号（个人）", codebuddy_site: "international" },
-        status: { ...template.status, logged_in: false, email: "backup@example.test", plan: null, note: null },
-        self_check: undefined as typeof template.self_check,
-        agents: [],
-      });
     }
     return { state, route: "#/settings/services", script: [
       { at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "CodeBuddy")?.click() },
@@ -523,6 +530,7 @@ export const SCENARIOS: Scenario[] = [
       all_models: ["kimi-k3", "kimi-k2.7-code"],
       shown: null,
       models_pinned: false,
+      multi_account: false,
       driver: "acp-generic",
       capabilities: capabilitiesOf("kimi"),
       efforts: [],
@@ -1378,7 +1386,7 @@ export const DEFAULT_SCENARIO = "running";
 /** A Kimi login that has never signed in: its plugin's models stay listed, disabled. */
 function signedOutKimi(): AccountQuota {
   return {
-    account: { id: "kimi-work", provider: "kimi", label: "Kimi 工作号", codebuddy_site: null, home: "C:/Users/me/.crossagents/accounts/kimi-work", created_at: ago(60 * 24 * 9) },
+    account: { id: "kimi-work", provider: "kimi", label: "Kimi 工作号", home: "C:/Users/me/.crossagents/accounts/kimi-work", created_at: ago(60 * 24 * 9) },
     status: {
       logged_in: false,
       auth_mode: null,

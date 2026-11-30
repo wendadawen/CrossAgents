@@ -13,6 +13,7 @@ const plugin = (name: string, models: string[]): PluginInfo => ({
   all_models: models,
   shown: null,
   models_pinned: false,
+  multi_account: ["claude", "codex", "qoder"].includes(name),
   driver: "acp-generic",
   capabilities: {} as Capabilities,
   efforts: [],
@@ -20,7 +21,7 @@ const plugin = (name: string, models: string[]): PluginInfo => ({
 });
 
 const account = (id: string, provider: string, logged_in: boolean): AccountQuota => ({
-  account: { id, provider, label: id, codebuddy_site: null, home: `/home/${id}`, created_at: "2026-01-01T00:00:00Z" },
+  account: { id, provider, label: id, home: `/home/${id}`, created_at: "2026-01-01T00:00:00Z" },
   status: { logged_in } as AccountStatus,
   models: [],
   agents: [],

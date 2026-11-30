@@ -11,8 +11,8 @@ import { formatAccountLabel } from "./lib/perspective";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import type { Choice } from "./lib/team";
 import { useQuota } from "./lib/quotaStore";
+import { preferredAccount } from "./lib/accounts";
 import { useHubPerspective } from "./lib/usePerspective";
-import { t } from "./lib/i18n";
 import type { MenuItem } from "./menu";
 
 export const sameChoice = (a: Choice | undefined, b: Choice) => !!a && a.plugin === b.plugin && a.model === b.model && (a.account ?? "") === (b.account ?? "");
@@ -41,7 +41,12 @@ export function useModelChoices(plugins: PluginInfo[] | undefined, short = false
     return a ? formatAccountLabel(a.account.label, a.account.id, perspective) : undefined;
   };
   const nameOf = (c: Choice) => (usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, accounts, c.account).label);
-  const loginOf = (c: Choice) => (accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined);
+  // No login picked: the one the hub will run it on.
+  const loginOf = (c: Choice) => {
+    const logins = accountsOf(c.plugin);
+    if (logins.length <= 1) return undefined;
+    return accountLabel(c.account) ?? accountLabel(preferredAccount(logins)?.account.id);
+  };
 
   /** Models by vendor; a vendor with several logins gets a group per login. */
   const modelMenu = (isOn: (c: Choice) => boolean, onPick: (c: Choice) => void): MenuItem[] => {

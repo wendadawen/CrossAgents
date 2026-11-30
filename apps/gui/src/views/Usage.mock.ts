@@ -22,7 +22,7 @@ function account(
   risk: Pick<AccountQuota, "egress" | "at_risk" | "egress_block"> = {},
 ): AccountQuota {
   return {
-    account: { id, provider, label, codebuddy_site: null, home: `C:/Users/me/.crossagents/accounts/${id}`, created_at: ago(60 * 24 * 20) },
+    account: { id, provider, label, home: `C:/Users/me/.crossagents/accounts/${id}`, created_at: ago(60 * 24 * 20) },
     status: {
       logged_in: true,
       // Each vendor reports its own login kind: Codex "chatgpt", Claude "claude.ai".
@@ -72,7 +72,7 @@ export function quota(): QuotaResponse {
         { egress: { ip: "203.0.113.9", asn: "AS13335", country: "US", via_proxy: true, changed_at: ago(3 * 60) } },
       ),
       // A second Claude login with no quota figures yet: model menus then group by login.
-      account("claude-pro", "claude", "本机 Claude 登录", { plan: "pro", note: "no plan limits (API key or another provider)" }, []),
+      account("claude-pro", "claude", "个人 · Pro", { plan: "pro" }, []),
       account(
         "codex-plus",
         "codex",
@@ -96,7 +96,7 @@ export function quota(): QuotaResponse {
         ...account(
           "codebuddy",
           "codebuddy",
-          "本机 CodeBuddy 登录",
+          "本机登录",
           {
             auth_mode: "personal",
             plan: "体验版",
@@ -119,9 +119,9 @@ export function quota(): QuotaResponse {
       // vendor's web pages, so the row has none to show.
       {
         ...account(
-          "cursor-work",
           "cursor",
-          "Cursor 工作号",
+          "cursor",
+          "本机登录",
           { auth_mode: "cursor", email: "z***@cursor.com" },
           ["nova"],
         ),
@@ -184,7 +184,56 @@ export function accountsRiskScene(): MockState {
   const codex = state.quota.accounts.find((a) => a.account.id === "codex-plus")!;
   codex.egress = { ip: "203.0.113.77", asn: "AS64500", country: "GB", via_proxy: true, changed_at: ago(8) };
   codex.egress_block = "账号 codex-plus 的出口国家从 US 变为 GB（IP 203.0.113.77）。确认后重试启动。";
-  const cursor = state.quota.accounts.find((a) => a.account.id === "cursor-work")!;
+  const cursor = state.quota.accounts.find((a) => a.account.id === "cursor")!;
   cursor.at_risk = "2 risk signals within 7 days (latest: an identity check (KYC / captcha / human verification)); the account is paused until a person re-arms it";
+  return state;
+}
+
+/**
+ * 设置 → AI 服务 after CrossAgents took the accounts over (docs/design/v5/accounts.md): a login
+ * that works, a Claude account moved out of ~/.claude that has to log in again, a relay on
+ * this machine (no plan, no quota) and Cursor's one machine login. Addresses are made up.
+ */
+export function accountsScene(): MockState {
+  const state = usageScene();
+  const moved = state.quota.accounts.find((a) => a.account.id === "claude-pro")!;
+  moved.account.label = "旧工作号";
+  moved.status = { ...moved.status, logged_in: false, plan: null, email: null, source: "snapshot" };
+  state.quota.accounts.splice(state.quota.accounts.indexOf(moved) + 1, 0, {
+    ...account(
+      "claude-relay",
+      "claude",
+      "公司中转",
+      {
+        auth_mode: "api_key",
+        source: "snapshot",
+        note: "中转账号（本机中转）：没有套餐和额度信息，「已登录」只表示已设置密钥",
+      },
+      ["sam"],
+    ),
+    account: {
+      id: "claude-relay",
+      provider: "claude",
+      label: "公司中转",
+      home: "C:/Users/me/.crossagents/accounts/claude-relay",
+      created_at: ago(60 * 3),
+      api: { base_url: "http://127.0.0.1:3000/v1", key_hint: "x7Qe", models: ["claude-sonnet-4-5", "claude-opus-4-1"] },
+    },
+    models: [
+      { id: "claude-sonnet-4-5", name: "Sonnet 4.5", description: null, context_window: null },
+      { id: "claude-opus-4-1", name: "Opus 4.1", description: null, context_window: null },
+    ],
+  });
+  state.quota.accounts.push({
+    ...account("codex-relay", "codex", "团队网关", { auth_mode: "api_key", source: "snapshot" }, []),
+    account: {
+      id: "codex-relay",
+      provider: "codex",
+      label: "团队网关",
+      home: "C:/Users/me/.crossagents/accounts/codex-relay",
+      created_at: ago(60 * 30),
+      api: { base_url: "https://relay.example.com/v1", key_hint: "9fK2", models: [] },
+    },
+  });
   return state;
 }

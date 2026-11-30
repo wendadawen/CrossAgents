@@ -3152,7 +3152,11 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
   display: flex; flex-direction: column; gap: 10px;
   padding: 12px; border-radius: var(--radius); background: var(--surface-sunk); border: 1px solid var(--border);
 }
-.service-account-edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.service-account-edit-fields, .account-form-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+/* 可用模型 takes the whole row, whatever the width. */
+.account-form-wide { grid-column: 1 / -1; display: flex; }
+.account-form-wide textarea { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.account-form .segmented { align-self: flex-start; }
 .service-account-edit-actions { display: flex; align-items: center; gap: 8px; }
 .service-account-details { margin: 0; }
 
