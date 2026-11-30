@@ -103,7 +103,7 @@ type Target = { path: string; line?: number; nonce: number };
 
 /** The tree, the file shown and how they load, shared by the viewer and the pane. */
 function useFileBrowser(scope: FileScope, target: Target | null, initial?: { open: Set<string>; showAll: boolean }) {
-  const [showAll, setShowAll] = useState(initial?.showAll ?? false);
+  const [showAll, setShowAll] = useState(initial?.showAll ?? true);
   const [dirs, setDirs] = useState<Map<string, Dir>>(new Map());
   const [open, setOpen] = useState<Set<string>>(initial?.open ?? new Set([""]));
   const [root, setRoot] = useState("");
@@ -327,7 +327,7 @@ const WIDE_PANE = 660;
 /** The pane's own browser: tabs of files, one tree, a workspace-wide name filter and git marks. */
 function usePaneBrowser(scope: FileScope, saved?: PaneSaved) {
   const key = scopeKey(scope);
-  const [showAll, setShowAll] = useState(saved?.showAll ?? false);
+  const [showAll, setShowAll] = useState(saved?.showAll ?? true);
   const [dirs, setDirs] = useState<Map<string, Dir>>(new Map());
   const [open, setOpen] = useState<Set<string>>(saved?.open ?? new Set([""]));
   const [root, setRoot] = useState("");

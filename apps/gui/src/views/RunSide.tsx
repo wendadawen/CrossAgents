@@ -27,7 +27,6 @@ import { useNodePlugins } from "../nodes";
 import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
 import { taskState } from "../lib/taskState";
-import { toggleRail } from "../rail";
 import { useSideSlot } from "./Session";
 import "../work.css";
 
@@ -184,20 +183,15 @@ function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
 }
 
 /**
- * The top of the side, two small lines: the round picker with (wide) the button that folds the
- * side away, then 「3 / 5 完成」 and one thin tick per row in its state's colour.
+ * The top of the side, two small lines: the round picker (the header's 侧栏 button folds the
+ * side away), then 「3 / 5 完成」 and one thin tick per row in its state's colour.
  */
-function Progress({ lines, picker, collapse }: { lines: Line[]; picker?: ReactNode; collapse?: boolean }) {
+function Progress({ lines, picker }: { lines: Line[]; picker?: ReactNode }) {
   const done = lines.filter((l) => l.word.tone === "ok").length;
   return (
     <div className="ca-work-prog">
       <div className="ca-work-prog-top">
         <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
-        {collapse && (
-          <button type="button" className="ghost icon" onClick={toggleRail} title="收起这一轮" aria-label="收起这一轮">
-            <Icon name="panel" size={15} />
-          </button>
-        )}
       </div>
       {lines.length > 0 && (
         <>
@@ -387,7 +381,7 @@ export function RunSide({
   if (narrow) return <NarrowSide run={run} tasks={tasks} agents={agents} lines={lines} picker={picker} selected={selected} />;
   return (
     <div className="ca-work-side">
-      <Progress lines={lines} picker={picker} collapse />
+      <Progress lines={lines} picker={picker} />
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} />
@@ -406,7 +400,7 @@ export function ProgressStrip({ run, tasks, agents, inline = false, waiting = fa
   const lines = linesOf(run, tasks, agents);
   const done = lines.filter((l) => l.word.tone === "ok").length;
   const you = waiting || lines.some((l) => l.word.tone === "you");
-  const label = `${lines.length > 0 ? `完成 ${done} 个，共 ${lines.length} 个` : "进度"}${you ? "，有事等你" : ""}，${open ? "收起" : "打开"}这一轮`;
+  const label = `${lines.length > 0 ? `进度 ${done}/${lines.length}` : "进度"}${you ? " · 等你" : ""}`;
   return (
     // `inline`: in the header, under the title, in place of the Leader's name (docs/design/v4
     // §6.4): the progress costs no row of its own on a phone.

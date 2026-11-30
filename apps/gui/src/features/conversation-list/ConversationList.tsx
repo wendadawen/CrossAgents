@@ -1,14 +1,18 @@
-// The list itself (docs/design/v5 README §2.2): 置顶, one group per project, 不在项目里, and 已归档
+// The list itself (docs/design/v5 README §2.2): 置顶, one group per project, 其他, and 已归档
 // folded at the bottom; with a search, what the hub found inside conversations. It takes the
 // view-model and callbacks and fetches nothing. Rows are dragged to reorder them or to move them
 // into another project (useRowGestures).
 import { useState } from "react";
+import { storedSet } from "../../lib/pins";
 import { markParts } from "../../lib/sidebarTree";
 import { ConversationRow } from "./ConversationRow";
 import { GroupHeader } from "./GroupHeader";
 import type { ConversationGroup, ConversationListView, ConversationRow as RowModel } from "./model";
 import { useRowGestures, type DropTarget } from "./useRowGestures";
 import styles from "./ConversationList.module.css";
+
+/** Projects folded in the list, per browser (by projectKey). */
+const folded = storedSet("crossagents.listFolded");
 
 export type ConversationListProps = {
   view: ConversationListView;
@@ -25,6 +29,8 @@ export type ConversationListProps = {
   onEndRename: () => void;
   /** Row `key` of group `groupKey` was dropped at place `to` of that group. */
   onReorder: (groupKey: string, key: string, to: number) => void;
+  /** Project `projectKey` was dragged to place `to` among the shown projects. */
+  onReorderGroup: (projectKey: string, to: number) => void;
   /** Row `key` was dropped on another project (`group.kind` project or none). */
   onMoveToProject: (key: string, group: ConversationGroup) => void;
 };
@@ -40,6 +46,38 @@ function Snippet({ text, terms }: { text: string; terms: string[] }) {
 export function ConversationList(p: ConversationListProps) {
   const { view } = p;
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const closed = folded.use();
+  const [headDrag, setHeadDrag] = useState<{ key: string; to: number } | null>(null);
+  const projects = view.groups.filter((g) => g.kind === "project");
+  // Drag a project head: the group under the pointer is where it lands.
+  const startHeadDrag = (e: React.PointerEvent, g: ConversationGroup) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("[data-no-drag]")) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    let on = false;
+    let to = -1;
+    const move = (ev: PointerEvent) => {
+      if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      on = true;
+      document.body.style.userSelect = "none";
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-group-key^='project:']");
+      const at = projects.findIndex((q) => q.key === el?.dataset.groupKey);
+      to = at;
+      setHeadDrag({ key: g.projectKey, to: at });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.userSelect = "";
+      setHeadDrag(null);
+      if (on) {
+        // A click that ends a drag must not toggle the fold.
+        window.addEventListener("click", (c) => c.stopPropagation(), { capture: true, once: true });
+        if (to >= 0) p.onReorderGroup(g.projectKey, to);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const find = (key: string) => view.groups.flatMap((g) => g.rows).find((r) => r.key === key);
 
   const { gesture, drag, ghost } = useRowGestures({
@@ -114,16 +152,19 @@ export function ConversationList(p: ConversationListProps) {
             const over = drag?.over;
             const dropHere = !!over && over.groupKey === g.key && droppable(g);
             return (
-              <section key={g.key} className={`${styles.group} ${dropHere ? styles.drop : ""}`} data-group-key={g.key} aria-label={g.name}>
-                <GroupHeader name={g.name} icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"} />
-                <div className={styles.rows}>{g.rows.map((row) => rowOf(row, g.key))}</div>
+              <section key={g.key} className={`${styles.group} ${dropHere || (headDrag && headDrag.key !== g.projectKey && projects[headDrag.to]?.key === g.key) ? styles.drop : ""}`} data-group-key={g.key} aria-label={g.name}>
+                <GroupHeader
+                  name={g.name}
+                  icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"}
+                  fold={g.kind === "project" ? { open: !closed.has(g.projectKey), onToggle: () => folded.toggle(g.projectKey), onPointerDown: (e) => startHeadDrag(e, g) } : undefined}
+                />
+                {!(g.kind === "project" && closed.has(g.projectKey)) && <div className={styles.rows}>{g.rows.map((row) => rowOf(row, g.key))}</div>}
               </section>
             );
           })}
           {showNone && (
             <section className={`${styles.group} ${drag?.over?.groupKey === "none" ? styles.drop : ""}`} data-group-key="none">
-              <GroupHeader name="不在项目里" />
-              <p className={styles.hint}>拖到这里移出项目</p>
+              <GroupHeader name="其他" />
             </section>
           )}
         </>

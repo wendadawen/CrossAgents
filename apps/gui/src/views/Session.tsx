@@ -34,6 +34,9 @@ import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat } 
 import { effortLabel, prettyModel } from "../lib/models";
 import { useChatProfile } from "../lib/chatProfile";
 import { clock, range } from "../lib/time";
+import { useRunSideResize } from "./useRailResize";
+import { ResizeBar } from "../ui/ResizeBar";
+import { ProfileCard } from "../ui/ProfileCard";
 import { InfoRail, RAIL_ROOM, SIDE_ROOM, toggleRail, useRail } from "../rail";
 import { ScrollThumb } from "../scrollthumb";
 import { TurnMap, type MapEntry } from "../turnmap";
@@ -134,7 +137,7 @@ export function SessionView({
   top,
   bottom,
   side,
-  sideLabel = "run 的面板",
+  sideLabel = "侧栏",
   rounds,
 }: {
   name: string;
@@ -236,6 +239,7 @@ export function SessionView({
   // Wide enough for a rail again, and the outer tool column is not already docked beside us:
   // never show two right columns at the same time.
   const rail = !railOff && !toolsOpen && width >= (side ? SIDE_ROOM : RAIL_ROOM);
+  const sideResize = useRunSideResize(paneRef, rail && Boolean(side));
   useEffect(() => {
     if (rail) setDrawer(false);
   }, [rail]);
@@ -375,7 +379,7 @@ export function SessionView({
         />
         {head?.below}
         {/* A phone: one screen, one question (docs/design/v4 §6.4); the folded list goes. */}
-        {!narrow && <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
+        {!narrow && <WorkContext agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
         <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} hasMore={!!transcript.has_more} olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)} fetchEarlier={fetchEarlier} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} focusMessageId={focusMessageId}>
@@ -387,6 +391,7 @@ export function SessionView({
         </LiveInfo.Provider>
         {rail && side && (
           <aside className="rail rail-run" aria-label={sideLabel}>
+            <ResizeBar onPointerDown={sideResize.onPointerDown} onDoubleClick={sideResize.onDoubleClick} />
             {side}
           </aside>
         )}
@@ -455,21 +460,15 @@ export function SessionView({
 
 type Execution = Awaited<ReturnType<typeof api.agentExecution>>["execution"];
 
-function WorkContext({ name, agent, tasks, led, agents, execution: x }: { name: string; agent: Agent; tasks: { run: Run; task: RunDetail["tasks"][number] }[]; led: RunDetail[]; agents: Agent[]; execution?: Execution }) {
-  // While an execution runs, the header's state word already names the task, so the folded
-  // related-work list only shows when idle or when there is a lead_note.
+function WorkContext({ agent, tasks, led, agents, execution: x }: { agent: Agent; tasks: { run: Run; task: RunDetail["tasks"][number] }[]; led: RunDetail[]; agents: Agent[]; execution?: Execution }) {
+  // Only a note: whose configuration a fresh execution session came from, and the lead's note.
   const current = tasks.find(({ task }) => task.id === x?.task_id);
   const lead = led.find(({ run }) => run.id === x?.run_id);
   const source = !x && current ? executorOf(current.task, agents, current.task.reviewer === agent.id ? "reviewer" : "worker") : undefined;
-  const showRelated = !x && (tasks.length > 0 || led.length > 0);
-  if (!source?.fresh && !lead?.run.lead_note && !showRelated) return null;
+  if (!source?.fresh && !lead?.run.lead_note) return null;
   return <div className="session-work-context">
     {source?.fresh && <span>{source.template ? `使用 ${displayName(source.template)} 的配置创建` : "新建的执行会话"}</span>}
     {lead?.run.lead_note && <span>{lead.run.lead_note}</span>}
-    {showRelated && <details><summary>关联工作</summary><div className="session-work-list">
-      {led.map(({ run }) => <button key={run.id} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id }); }}>{run.title}（计划）</button>)}
-      {tasks.map(({ run, task }) => <button key={task.id} title={run.title} onClick={() => { focusSession(name); openTool("task", { agent: name, run: run.id, task: task.id }); }}>#{task.key} {task.title}</button>)}
-    </div></details>}
   </div>;
 }
 
@@ -642,7 +641,7 @@ function Header({
   const stop = useArmed();
   const nodes = useNodes();
   const pin = extras?.pin ?? pinKey.session(agent.id);
-  const view = useViewItems(pin);
+  const { toggles, items: view } = useViewItems(pin);
   const own = agentStateWord(agent.status);
   const state = extras?.state ?? own;
   // What the hub says the agent is doing now wins; the execution's own role is the fallback.
@@ -733,6 +732,11 @@ function Header({
         )}
         <div className="spacer" />
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
+        {toggles.map((t) => (
+          <button key={t.key} type="button" className={`v3-ib view-toggle ${t.on ? "on" : ""}`} onClick={t.onPick} title={t.tip} aria-pressed={t.on}>
+            <Icon name={t.icon} size={16} />
+          </button>
+        ))}
         <MoreMenu
           view={view}
           busy={busy}
@@ -767,6 +771,7 @@ function Header({
 
 /** 名片: a small dialog over the page (a bottom sheet on a phone); Esc or a click outside closes it. */
 function ProfileDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -780,8 +785,8 @@ function ProfileDialog({ agent, onClose }: { agent: Agent; onClose: () => void }
   useBackHandler(true, onClose);
   return (
     <div className="profile-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="profile-pop" role="dialog" aria-modal="true" aria-label="名片">
-        <ProfileEditor agent={agent} onDone={onClose} />
+      <div className={`profile-pop ${editing ? "editing" : "card-view"}`} role="dialog" aria-modal="true" aria-label="名片">
+        {editing ? <ProfileEditor agent={agent} onDone={onClose} /> : <ProfileCard agent={agent} dir={homeOf(agent)} onEdit={() => setEditing(true)} onClose={onClose} />}
       </div>
     </div>
   );
@@ -879,92 +884,48 @@ function MoreMenu({
       {open && (
         <div className="more-menu" role="menu" aria-label="更多操作">
           {view.map((item) => (
-            <button key={item.key} role="menuitem" onClick={pick(item.onPick)}>
-              {item.icon ? <Icon name={item.icon} size={13} /> : <span className="icon more-icon-gap" aria-hidden="true" />}
-              <span className="more-text">
-                <span>{item.label}</span>
-                {item.sub && <small>{item.sub}</small>}
-              </span>
-            </button>
+            <MoreItem key={item.key} icon={item.icon ? <Icon name={item.icon} size={13} /> : undefined} label={item.label} tip={item.sub} onClick={pick(item.onPick)} />
           ))}
           {view.length > 0 && <div className="more-sep" role="separator" />}
-          {interrupt && (
-            <button role="menuitem" disabled={busy} onClick={pick(interrupt)} title="同输入框的停止键、Esc">
-              <Icon name="stop" size={13} />
-              <span className="more-text">
-                <span>中断本轮 <kbd>Esc</kbd></span>
-                <small>停下正在跑的这一轮；进程、上下文和排队的消息都留着</small>
-              </span>
-            </button>
-          )}
+          {interrupt && <MoreItem icon={<Icon name="stop" size={13} />} label={<>中断本轮 <kbd>Esc</kbd></>} tip="停下正在跑的这一轮；进程、上下文和排队的消息都留着" disabled={busy} onClick={pick(interrupt)} />}
           {stop && (
-            <button role="menuitem" className={stopArmed ? "danger armed" : undefined} disabled={busy} onClick={() => stop(() => close())}>
-              <Icon name="close" size={13} />
-              <span className="more-text">
-                <span>{stopArmed ? "再点一次，停止进程" : "停止进程…"}</span>
-                <small>结束 agent 进程，撤回还在排队的消息；下次发消息会重新启动</small>
-              </span>
-            </button>
+            <MoreItem
+              icon={<Icon name="close" size={13} />}
+              className={stopArmed ? "danger armed" : undefined}
+              label={stopArmed ? "再点一次，停止进程" : "停止进程…"}
+              tip="结束 agent 进程，撤回还在排队的消息；下次发消息会重新启动"
+              disabled={busy}
+              onClick={() => stop(() => close())}
+            />
           )}
-          {interruptTask && (
-            <button role="menuitem" disabled={busy} onClick={pick(interruptTask.onPick)}>
-              <Icon name="stop" size={13} />
-              <span className="more-text">
-                <span>中断任务 #{interruptTask.key}</span>
-                <small>这次执行记为被你打断，会话回到项目里，Leader 收到通知后改派</small>
-              </span>
-            </button>
-          )}
+          {interruptTask && <MoreItem icon={<Icon name="stop" size={13} />} label={`中断任务 #${interruptTask.key}`} tip="这次执行记为被你打断，会话回到项目里，Leader 收到通知后改派" disabled={busy} onClick={pick(interruptTask.onPick)} />}
           {(interrupt || interruptTask || stop) && <div className="more-sep" role="separator" />}
           {extra?.map((item) => (
-            <button key={item.key} role="menuitem" className={item.danger ? "danger" : undefined} onClick={pick(item.onPick)}>
-              {item.icon ? <Icon name={item.icon} size={13} /> : <span className="icon more-icon-gap" aria-hidden="true" />}
-              <span className="more-text">
-                <span>{item.label}</span>
-                {item.sub && <small>{item.sub}</small>}
-              </span>
-            </button>
+            <MoreItem key={item.key} icon={item.icon ? <Icon name={item.icon} size={13} /> : undefined} className={item.danger ? "danger" : undefined} label={item.label} tip={item.sub} onClick={pick(item.onPick)} />
           ))}
           {!!extra?.length && <div className="more-sep" role="separator" />}
-          {!noResume && (
-            <button role="menuitem" onClick={pick(toggleResume)}>
-              <Icon name="terminal" size={13} />
-              <span className="more-text">
-                <span>{resume ? "收起终端恢复" : "终端恢复"}</span>
-                <small>复制原生恢复命令，在终端里用同一个 session id 接着聊</small>
-              </span>
-            </button>
-          )}
-          {profile && (
-            <button role="menuitem" onClick={pick(profile)}>
-              <Icon name="account" size={13} />
-              <span className="more-text">
-                <span>名片</span>
-                <small>名字、头像、人设和模型</small>
-              </span>
-            </button>
-          )}
-          {council && (
-            <button role="menuitem" onClick={pick(council)}>
-              <Scale size={13} className="icon" aria-hidden="true" />
-              <span className="more-text">
-                <span>Council</span>
-                <small>几个模型并行回答，再交叉互评</small>
-              </span>
-            </button>
-          )}
-          {graph && (
-            <button role="menuitem" onClick={pick(graph)}>
-              <Icon name="branch" size={13} />
-              <span className="more-text">
-                <span>提交图</span>
-                <small>在右侧工具列看这个会话检出的提交：HEAD 和本地分支</small>
-              </span>
-            </button>
-          )}
+          {!noResume && <MoreItem icon={<Icon name="terminal" size={13} />} label={resume ? "收起终端恢复" : "终端恢复"} tip="复制原生恢复命令，在终端里用同一个 session id 接着聊" onClick={pick(toggleResume)} />}
+          {profile && <MoreItem item="profile" icon={<Icon name="account" size={13} />} label="名片" tip="名字、头像、人设和模型" onClick={pick(profile)} />}
+          {council && <MoreItem icon={<Scale size={13} className="icon" aria-hidden="true" />} label="Council" tip="几个模型并行回答，再交叉互评" onClick={pick(council)} />}
+          {graph && <MoreItem icon={<Icon name="branch" size={13} />} label="提交图" tip="在右侧工具列看这个会话检出的提交：HEAD 和本地分支" onClick={pick(graph)} />}
         </div>
       )}
     </span>
+  );
+}
+
+/**
+ * One row of the header's ⋯: an icon and a short label; what it does in more words is its
+ * hover tip (the page's TitleTipLayer), not a second line.
+ */
+function MoreItem({ item, icon, label, tip, className, disabled, onClick }: { item?: string; icon?: ReactNode; label: ReactNode; tip?: string; className?: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button role="menuitem" data-item={item} className={className} disabled={disabled} title={tip} onClick={onClick}>
+      {icon ?? <span className="icon more-icon-gap" aria-hidden="true" />}
+      <span className="more-text">
+        <span>{label}</span>
+      </span>
+    </button>
   );
 }
 
@@ -1758,12 +1719,15 @@ function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[]
 /** "70ms" under a second, else like `duration`. */
 const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 
+/** The two view switches beside ⋯ (an icon each, the word in its tip): the side and the tool column. */
+type ViewToggle = { key: string; tip: string; icon: IconName; on: boolean; onPick: () => void };
+
 /**
- * The view switches at the top of the header's ⋯: the side (信息栏, or the round beside a team
- * conversation), the tool column, the terminal, and 置顶. One menu instead of loose icons that
- * looked alike. The side is offered only where it fits (or to fold it away when it shows).
+ * The view switches: the side (信息栏, or the round beside a team conversation) and the tool
+ * column stand beside ⋯ as two icon buttons, lit while open; the terminal and 置顶 stay in ⋯.
+ * The side is offered only where it fits (or to fold it away when it shows).
  */
-function useViewItems(pin: string): HeaderMenuItem[] {
+function useViewItems(pin: string): { toggles: ViewToggle[]; items: HeaderMenuItem[] } {
   const { state, peek } = useLayout();
   const { right, bottom } = state.docks;
   const float = usePlatform().layout !== "wide";
@@ -1772,12 +1736,13 @@ function useViewItems(pin: string): HeaderMenuItem[] {
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);
   const below = shownTab({ ...bottom, tabs: bottom.tabs.filter(shows) });
   // `narrow`: the side is not showing beside the conversation (folded, or no room for it).
-  const { narrow, canShowRail, railLabel } = useSideSlot();
+  const { narrow, canShowRail } = useSideSlot();
   const pinned = usePinned().has(pin);
   const toolsOpen = right.open || (float && peek);
+  const toggles: ViewToggle[] = [];
+  if (!narrow || canShowRail) toggles.push({ key: "rail", tip: "侧栏", icon: "sidebar", on: !narrow, onPick: toggleRail });
+  toggles.push({ key: "tools", tip: "工具", icon: "panel", on: toolsOpen, onPick: toolsOpen ? closeTools : toggleTools });
   const items: HeaderMenuItem[] = [];
-  if (!narrow || canShowRail) items.push({ key: "rail", label: narrow ? `显示${railLabel}` : `收起${railLabel}`, icon: "sidebar", onPick: toggleRail });
-  items.push({ key: "tools", label: toolsOpen ? "收起工具列" : "打开工具列", sub: "文件、任务、提交图、后台", icon: "panel", onPick: toolsOpen ? closeTools : toggleTools });
   if (terminalsAvailable() && termScope)
     items.push({
       key: "terminal",
@@ -1787,7 +1752,7 @@ function useViewItems(pin: string): HeaderMenuItem[] {
       onPick: () => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows),
     });
   items.push({ key: "pin", label: pinned ? "取消置顶" : "置顶", sub: "放到列表最上面", icon: "pin", onPick: () => togglePinned(pin) });
-  return items;
+  return { toggles, items };
 }
 
 /**

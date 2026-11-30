@@ -32,6 +32,8 @@ const RESULT_MS = 2800;
 
 /** The order the person gave rows by dragging, per browser. */
 const rowOrder = storedSet("crossagents.listOrder.rows");
+/** The order the person gave projects by dragging their heads. */
+const groupOrder = storedSet("crossagents.listOrder.groups");
 
 type Toast = { text: string; undo?: () => void };
 type Finished = { item: WaitItem; word: string; index: number };
@@ -64,6 +66,7 @@ export function ConversationListPage() {
   const workspaces = useWorkspaces();
   const pinned = usePinned();
   const order = rowOrder.use();
+  const gOrder = groupOrder.use();
   const unread = useUnread();
 
   const [query, setQuery] = useState("");
@@ -205,14 +208,14 @@ export function ConversationListPage() {
         busyAgentIds,
         failedAgentIds,
         pinned,
-        order: { rows: [...order], groups: [] },
+        order: { rows: [...order], groups: [...gOrder] },
         query,
         machine,
         currentRoute,
         contentHits: content?.query === q ? content.hits : undefined,
         now,
       }),
-    [agents.data, works.data, runTree.data, nodes.data, hubInfo.data, waits, busyAgentIds, failedAgentIds, pinned, order, query, machine, currentRoute, content, q, now],
+    [agents.data, works.data, runTree.data, nodes.data, hubInfo.data, waits, busyAgentIds, failedAgentIds, pinned, order, gOrder, query, machine, currentRoute, content, q, now],
   );
 
   // ---- What a row's menu and dragging do ----
@@ -265,6 +268,11 @@ export function ConversationListPage() {
     const next = moveTo(shown, [...order], key, to);
     if (next) rowOrder.replace(next);
   };
+  const reorderGroup = (key: string, to: number) => {
+    const shown = view.groups.filter((g) => g.kind === "project").map((g) => g.projectKey);
+    const next = moveTo(shown, [...gOrder], key, to);
+    if (next) groupOrder.replace(next);
+  };
   const dropOnProject = (key: string, group: ConversationGroup) => {
     const row = view.groups.flatMap((g) => g.rows).find((r) => r.key === key);
     if (row) moveRow(row, group.projectKey ? group.projectPath : null, group.name);
@@ -281,7 +289,7 @@ export function ConversationListPage() {
     if (state.step === "move") {
       const here = row.machineKey;
       const items: MenuItem[] = [];
-      if (row.projectKey) items.push({ label: "不在项目里", disabled: here !== CENTRE_MACHINE, onSelect: () => moveRow(row, null, "") });
+      if (row.projectKey) items.push({ label: "移出项目", disabled: here !== CENTRE_MACHINE, onSelect: () => moveRow(row, null, "") });
       for (const ws of workspaces.list) {
         if (ws.key === row.projectKey) continue;
         const onMachine = ws.agents.length ? ws.agents.some((a) => agentMachineKey(a) === here) : here === CENTRE_MACHINE;
@@ -333,6 +341,7 @@ export function ConversationListPage() {
           onRename={rename}
           onEndRename={() => setEditingKey(null)}
           onReorder={reorder}
+          onReorderGroup={reorderGroup}
           onMoveToProject={dropOnProject}
           />
       </div>

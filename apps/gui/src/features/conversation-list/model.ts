@@ -268,7 +268,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   // 分组：置顶；项目（按各自最新一行的顺序，再按本机保存的顺序）；不在项目里最后。
   const pinnedRows = live.filter((r) => r.pinned);
   const byProject = new Map<string, ConversationGroup>();
-  const none: ConversationGroup = { key: "none", kind: "none", name: "不在项目里", projectKey: "", projectPath: "", rows: [] };
+  const none: ConversationGroup = { key: "none", kind: "none", name: "其他", projectKey: "", projectPath: "", rows: [] };
   const projects: ConversationGroup[] = [];
   for (const row of live) {
     if (row.pinned) continue;

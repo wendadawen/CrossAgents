@@ -38,7 +38,7 @@ export function VendorModelsSection({
         </div>
         <div className="setting-card">
           <div className="setting-line">
-            <span className="setting-hint">暂无可用模型，请先确保上方 CLI 已安装并登录账号。</span>
+            <span className="setting-hint" title="先确认上方 CLI 已安装并登录账号">暂无可用模型</span>
           </div>
         </div>
       </section>
@@ -194,9 +194,9 @@ export function VendorModelsSection({
       {!shown.length ? (
         <div className="setting-card">
           <div className="setting-line">
-            <span className="setting-hint">
+            <span className="setting-hint" title={selectedAccount && selectedAccount.models.length === 0 ? "先确认这个账号已登录" : undefined}>
               {selectedAccount && selectedAccount.models.length === 0
-                ? "该账号尚未返回模型列表，请先确认已登录。"
+                ? "这个账号还没有返回模型"
                 : "没有匹配的模型。"}
             </span>
           </div>

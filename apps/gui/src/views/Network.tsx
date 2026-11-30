@@ -350,7 +350,7 @@ export function NetworkPage() {
         <div className="setting-card">
           {overview && accounts.length === 0 && (
             <div className="setting-line">
-              <span className="setting-hint net-one">还没有账号，先在「AI 服务」里添加。</span>
+              <span className="setting-hint net-one" title="先在「AI 服务」里添加账号">还没有账号</span>
             </div>
           )}
 

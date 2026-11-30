@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { Agent } from "@bindings/Agent";
 import type { AgentProfile } from "@bindings/AgentProfile";
 import { api, errorText } from "../api";
+import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { AVATAR_COLORS, Avatar, CopyCommand, ErrorBox, Field, InfoTip, VendorMark } from "../components";
 import { recordInstallJobError, useInstallJobs, usePlugins, type InstallJobProgress } from "../hub";
 import { useArmed } from "../parts";
@@ -178,7 +179,7 @@ export function VendorCliSection({
                     {cli.installed && (
                       <span className="cli-version">{cli.probing ? "检测中…" : (cli.version ?? "版本未知")}</span>
                     )}
-                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} />
+                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} title={selfCheckTip(cli) ?? health.word} />
                   </div>
                 </div>
                 <div className="cli-actions">
@@ -268,6 +269,13 @@ function checkWord(status: string): string {
   }
 }
 
+/** 「上次自检 · 3 小时前 · 自检通过 · 9.5s」, for the dot's hover tip. */
+function selfCheckTip(cli: CliInfo): string | undefined {
+  if (!cli.self_check_status) return undefined;
+  const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
+  return lastCheckTip(cli.self_check_at, [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · "));
+}
+
 /** The one line under the name: the newest thing worth knowing, cut to fit. */
 function SelfCheckStatus({ cli, health }: { cli: CliInfo; health: { tone: Tone; word: string } }) {
   let text: string | undefined;
@@ -278,7 +286,10 @@ function SelfCheckStatus({ cli, health }: { cli: CliInfo; health: { tone: Tone; 
     text = cli.last_good_version ? `可能不兼容 · 上一个可用版本 ${cli.last_good_version}` : "可能不兼容";
   else if (cli.self_check_status) {
     const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
-    text = [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · ");
+    const detail = [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · ");
+    // An old result is no news: it is the dot's hover tip (selfCheckTip), not a line.
+    if (!checkIsRecent(cli.self_check_at)) return null;
+    text = detail;
   } else if (cli.version_status === "untried" || cli.unverified) text = "这个版本还没在这里跑过";
   else if (cli.installed_via === "npm") text = "npm 版已弃用，可运行 claude install 迁到原生安装";
   else text = CLI_SOURCE[cli.source ?? ""] ?? undefined;
@@ -401,16 +412,16 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
   return (
     <form className="card form editor" onSubmit={submit}>
       <div className="editor-who">
-        <Avatar agent={preview} size={56} />
+        <Avatar agent={preview} size={44} />
         <div className="editor-face">
           <div className="row" style={{ gap: 8, alignItems: "flex-start" }}>
-            <Field label={agent.name_source === "generated" ? "名字（自动起的，可以改）" : "名字"}>
+            <Field label="名字" hint={agent.name_source === "generated" ? "自动起的，可以改" : undefined}>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder="Luna" />
             </Field>
-            <Field label="备注（可选）">
-              <input value={profile.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="比如：管前端" />
+            <Field label="备注">
+              <input value={profile.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="可选，比如：管前端" />
             </Field>
-            <Field label="头像（emoji 或两个字母）">
+            <Field label="头像" hint="emoji 或两个字母">
               <input value={profile.avatar ?? ""} onChange={(e) => set(e.target.value.trim() ? { avatar: e.target.value, avatar_image: null } : { avatar: e.target.value })} placeholder="🎨" maxLength={8} />
             </Field>
           </div>
@@ -436,8 +447,8 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         </div>
       </div>
 
-      <Field label="角色设定" hint="专长、语气或长期规则，不填也可。">
-        <textarea rows={4} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="可选" />
+      <Field label="角色设定" hint="专长、语气或长期规则，不填也可；下次开会话时生效。">
+        <textarea rows={3} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="可选" />
       </Field>
 
       <ModelField value={modelValue} models={reasoningModels(agent.plugin, models, modelValue)} plugin={agent.plugin} onChange={setModel} />
@@ -464,7 +475,10 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
       )}
       {/* The agent's own answer for dangerous actions, over the run's approvals (perm-hub). */}
       <div className="field">
-        <span>权限（危险操作怎么处理）</span>
+        <span className="field-label">
+          权限
+          <InfoTip text="危险操作怎么处理" />
+        </span>
         <PermissionPicks
           value={permission}
           onChange={setPermission}
@@ -473,10 +487,6 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
           radioName={`permission-${agent.id}`}
         />
       </div>
-      <p className="muted small" style={{ margin: 0 }}>
-        @{agent.name} · {agent.plugin}
-        {agent.driver ? ` · ${agent.driver}` : ""} · 新的角色设定在下次开会话时生效；模型从下一轮起生效。
-      </p>
 
       <ErrorBox error={error ?? plugins.error} />
       <div className="row">
@@ -547,7 +557,7 @@ function allowHooksOf(agent: Agent): boolean {
 function ModelField({ value, models, plugin, onChange }: { value: string; models: string[]; plugin: string; onChange: (m: string) => void }) {
   const listed = !value || models.includes(value);
   return (
-    <Field label="模型（背后的大脑）">
+    <Field label="模型" hint="从下一轮起生效">
       {models.length && listed ? (
         <select value={value} onChange={(e) => onChange(e.target.value)}>
           {models.map((m) => (
