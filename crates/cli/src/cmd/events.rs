@@ -92,7 +92,6 @@ pub fn summary(kind: &EventKind) -> String {
         | EventKind::DeviceRevoked { device } => {
             device.name.clone()
         }
-        EventKind::ProfileUpdated => "profile updated".into(),
         EventKind::NodeChanged { id } => format!("node {id}"),
         EventKind::HubStarted { version } => format!("version {version}"),
         EventKind::HubStopping => String::new(),

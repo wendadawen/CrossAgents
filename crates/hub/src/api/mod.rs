@@ -193,12 +193,6 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT)),
         )
         .route("/v1/avatars/{id}", get(get_avatar).delete(delete_avatar))
-        .route(
-            "/v1/profile",
-            get(get_user_profile)
-                .post(set_user_profile)
-                .layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT)),
-        )
         .route("/v1/notes", get(list_notes))
         .route("/v1/search/sessions", get(search_sessions))
         .route("/v1/background", get(background))
@@ -2196,85 +2190,6 @@ async fn get_avatar(
     crate::avatars::read(&state.home, &id)
         .map(Json)
         .ok_or_else(|| CoreError::NotFound { kind: "avatar", id }.into())
-}
-
-const USER_PROFILE_MAX_AVATAR_BYTES: usize = 512 * 1024;
-
-fn normalize_user_avatar(raw: &str) -> Result<Option<String>, AppError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let b64 = match trimmed.strip_prefix("data:") {
-        Some(rest) => {
-            let Some((meta, payload)) = rest.split_once(',') else {
-                return Err(AppError::bad_request("invalid user avatar"));
-            };
-            if !meta.starts_with("image/") || !meta.ends_with(";base64") {
-                return Err(AppError::bad_request("invalid user avatar"));
-            }
-            payload.trim()
-        }
-        None => trimmed,
-    };
-    let bytes = STANDARD
-        .decode(b64.as_bytes())
-        .map_err(|_| AppError::bad_request("invalid user avatar"))?;
-    if bytes.is_empty() || bytes.len() > USER_PROFILE_MAX_AVATAR_BYTES {
-        return Err(AppError::bad_request("invalid user avatar"));
-    }
-    let mime = crate::attachments::sniff(&bytes);
-    if !matches!(mime, "image/png" | "image/jpeg" | "image/webp") {
-        return Err(AppError::bad_request("avatars must be PNG, JPEG or WebP"));
-    }
-    Ok(Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes))))
-}
-
-async fn get_user_profile(
-    State(state): State<Arc<AppState>>,
-) -> Json<crossagents_api_types::UserProfile> {
-    let path = state.home.join("profile.json");
-    let mut profile = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<crossagents_api_types::UserProfile>(&bytes).ok())
-        .unwrap_or_default();
-    if let Some(raw) = profile.avatar.as_deref()
-        && !raw.starts_with("data:")
-        && let Ok(normalized) = normalize_user_avatar(raw)
-    {
-        profile.avatar = normalized;
-    }
-    Json(profile)
-}
-
-async fn set_user_profile(
-    State(state): State<Arc<AppState>>,
-    Json(mut req): Json<crossagents_api_types::UserProfile>,
-) -> ApiResult<Json<crossagents_api_types::UserProfile>> {
-    req.name = req.name.trim().chars().take(32).collect();
-    if let Some(avatar) = req.avatar.as_deref() {
-        req.avatar = normalize_user_avatar(avatar)?;
-    }
-    let path = state.home.join("profile.json");
-    let bytes = serde_json::to_vec_pretty(&req).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            e.to_string(),
-        )
-    })?;
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&path, bytes).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            e.to_string(),
-        )
-    })?;
-    let _ = state.bus.publish(EventKind::ProfileUpdated).await;
-    Ok(Json(req))
 }
 
 async fn delete_avatar(

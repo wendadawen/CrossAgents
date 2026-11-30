@@ -268,7 +268,7 @@ function preview(text: string): string {
  * `↙ 编排 · #a 已合并  first line ›`, or `↙ 来自 [avatar] Rex  first line ›`. Only a person's own
  * messages are bubbles on the right.
  */
-export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[]; showAvatars: boolean }) {
+export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[] }) {
   const [open, setOpen] = useState(false);
   const from = turn.from!;
   // A system notice goes to the agent, not onto the page.
@@ -291,7 +291,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
         {asked ? (
           <>
             <span className="peer-from">
-              {showAvatars && sender && <Avatar agent={sender} size={16} />}
+              {sender && <Avatar agent={sender} size={16} />}
               {sender ? displayName(sender) : "另一个 agent"} 问 Leader
             </span>
             <span className="peer-task">
@@ -304,7 +304,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           </>
         ) : from.kind === "agent" ? (
           <span className="peer-from">
-            来自 {showAvatars && sender && <Avatar agent={sender} size={16} />}
+            来自 {sender && <Avatar agent={sender} size={16} />}
             {sender ? displayName(sender) : "另一个 agent"}
           </span>
         ) : (

@@ -10,15 +10,12 @@ import { api, errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
 import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
-import { avatarDataUrlFromFile } from "../avatarImages";
-import { ChatAvatar } from "../ChatAvatar";
 import { ErrorBox, SettingLabel, type IconName } from "../components";
 import { useConnectionStatus, useHubInfo, usePlugins, useSharedHubResource, useSharedNetwork } from "../hub";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
-import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatProfile";
 import { useUpdateState } from "../lib/updates";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
 import { formatApkSize } from "../remote/androidUpdater";
@@ -204,7 +201,6 @@ function AppearancePage() {
   const theme = useTheme();
   return (
     <section className="settings-section">
-      <ChatProfileSettings />
       <div className="setting-card">
         <div className="setting-line">
           <SettingLabel label="主题" hint="跟随系统时自动切换深浅色。" />
@@ -261,64 +257,6 @@ function PreferencesTransfer() {
           <button type="button" onClick={download}>导出设置</button>
           <button type="button" onClick={() => picker.current?.click()}>导入设置</button>
           <input ref={picker} type="file" accept=".json,application/json" hidden onChange={upload} />
-        </div>
-      </div>
-      <ErrorBox error={error} />
-    </div>
-  );
-}
-
-function ChatProfileSettings() {
-  const profile = useChatProfile();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  function save(patch: Partial<ChatProfile>) {
-    setError(undefined);
-    void setChatProfile(patch).catch((err) => {
-      setError(`头像/昵称已保存在本机，但同步到中心失败：${errorText(err)}`);
-    });
-  }
-
-  async function chooseImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const dataUrl = await avatarDataUrlFromFile(file);
-      await setChatProfile({ avatar: dataUrl });
-    } catch (err) {
-      setError(`无法保存头像：${errorText(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="setting-card chat-profile-card">
-      <div className="setting-line">
-        <div className="chat-profile-identity">
-          <ChatAvatar image={profile.avatar} size={44} />
-          <SettingLabel label="我的聊天资料" hint="自动同步到中心与其他设备。" />
-        </div>
-        <div className="row chat-profile-actions">
-          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "正在读取…" : "选择头像"}</button>
-          {profile.avatar && <button type="button" className="ghost" disabled={busy} onClick={() => save({ avatar: null })}>恢复默认</button>}
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={chooseImage} />
-        </div>
-      </div>
-      <div className="setting-line">
-        <label htmlFor="chat-profile-name" className="setting-label">聊天昵称</label>
-        <input id="chat-profile-name" value={profile.name} onChange={(event) => save({ name: event.target.value })} maxLength={32} placeholder="我" />
-      </div>
-      <div className="setting-line">
-        <div className="setting-label">聊天显示</div>
-        <div className="segmented" role="group" aria-label="聊天显示">
-          <button type="button" aria-pressed={profile.showAvatars} className={profile.showAvatars ? "active" : ""} onClick={() => save({ showAvatars: true })}>显示头像</button>
-          <button type="button" aria-pressed={!profile.showAvatars} className={!profile.showAvatars ? "active" : ""} onClick={() => save({ showAvatars: false })}>只看消息</button>
         </div>
       </div>
       <ErrorBox error={error} />

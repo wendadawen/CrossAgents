@@ -28,7 +28,7 @@ test("a malformed entry leaves existing preferences in place", () => {
   const file = JSON.stringify({
     format: "crossagents-preferences",
     version: 1,
-    settings: { "crossagents.theme": '"new"', "crossagents.chatProfile": "invalid" },
+    settings: { "crossagents.theme": '"new"', "crossagents.panes": "invalid" },
   });
   assert.throws(() => importPreferences(file, to));
   assert.equal(to.getItem("crossagents.theme"), '"old"');
