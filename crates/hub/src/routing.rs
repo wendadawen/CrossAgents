@@ -6,7 +6,7 @@
 //! first), then accounts already full enough for the worker to hand over, and finally
 //! accounts that failed (kept at the tail, never dropped).
 //!
-//! A new execution session hands over at [`NEW_WORKER_PERCENT`]; a worker that is keeping
+//! A new segment (a new CLI session) hands over at [`NEW_WORKER_PERCENT`]; a worker that is keeping
 //! its conversation (a rework) only at [`REWORK_PERCENT`], because moving it throws away the
 //! prompt cache it is building on.
 
@@ -17,7 +17,7 @@ use crossagents_orchestrator::{ExpiringQuota, Route, RouteDecision, RouteMode};
 use crate::accounts::{Fit, Health};
 use crate::collab::HubHost;
 
-/// A new execution session hands the task to another account at this window fullness: what
+/// A new segment hands the task to another account at this window fullness: what
 /// is left would not finish a turn, so starting there only wastes the switch.
 pub const NEW_WORKER_PERCENT: f64 = 90.0;
 

@@ -462,6 +462,40 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         threshold: u64,
     },
+    /// A teammate began a segment: a stretch of its own life spent on one task (docs/tasks:
+    /// 队员就是一个人、一个对话). It moved into the task's worktree, in a new CLI session
+    /// (or its current conversation), and works there until the task ends. In the teammate's
+    /// own event stream, so its page can show the stretches as chapters.
+    #[serde(rename = "agent.segment_started")]
+    AgentSegmentStarted {
+        id: AgentId,
+        run_id: RunId,
+        task_id: TaskId,
+        /// The task's key (`#key`).
+        key: String,
+        title: String,
+        role: crate::claim::ClaimRole,
+        /// The CLI session id of the segment, when the teammate carried its own conversation
+        /// there or resumed the task's earlier session; `None` for a new session, whose id
+        /// arrives with `agent.session_started`.
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+    /// The teammate's segment on a task ended: it went home, with its own conversation back.
+    /// `status` is how the task stood when it did (merged, failed, cancelled...).
+    #[serde(rename = "agent.segment_ended")]
+    AgentSegmentEnded {
+        id: AgentId,
+        run_id: RunId,
+        task_id: TaskId,
+        key: String,
+        title: String,
+        role: crate::claim::ClaimRole,
+        status: TaskStatus,
+        /// The CLI session the segment ended on, when it is known.
+        #[serde(default)]
+        session_id: Option<String>,
+    },
     /// The worktrees' build output is over its soft budget after reclaiming what nothing uses
     /// (docs/TODO.md §九 ②). A warning, not an action: what is in use is never deleted for it.
     #[serde(rename = "hub.build_cache")]
@@ -924,6 +958,8 @@ impl EventKind {
             Self::AgentExited { .. } => "agent.exited",
             Self::AgentAdopted { .. } => "agent.adopted",
             Self::AgentSessionStarted { .. } => "agent.session_started",
+            Self::AgentSegmentStarted { .. } => "agent.segment_started",
+            Self::AgentSegmentEnded { .. } => "agent.segment_ended",
             Self::AccountCreated { .. } => "account.created",
             Self::AccountUpdated { .. } => "account.updated",
             Self::AccountRemoved { .. } => "account.removed",
@@ -975,6 +1011,8 @@ impl EventKind {
             | Self::TaskRouted { run_id, .. }
             | Self::TaskHandedOff { run_id, .. }
             | Self::TaskReworkSession { run_id, .. }
+            | Self::AgentSegmentStarted { run_id, .. }
+            | Self::AgentSegmentEnded { run_id, .. }
             | Self::TaskCommand { run_id, .. } => Some(*run_id),
             _ => None,
         }
@@ -1028,6 +1066,7 @@ impl EventKind {
             | Self::BrowserRequest { .. }
             | Self::BrowserRequestDone { .. } => None,
             Self::AgentSessionStarted { id, .. } => Some(*id),
+            Self::AgentSegmentStarted { id, .. } | Self::AgentSegmentEnded { id, .. } => Some(*id),
             Self::TaskReviewer { reviewer, .. } => Some(*reviewer),
             Self::TaskReworkSession { agent, .. } => Some(*agent),
             Self::ReminderFired { owner, .. } | Self::WatchTriggered { owner, .. } => Some(*owner),

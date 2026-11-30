@@ -535,7 +535,7 @@ impl Orchestrator {
         {
             tracing::warn!(task = %task.key, error = %err, "cannot let go of the polluted session");
         }
-        // A new execution session, in the worktree that is already there.
+        // A new session of the teammate, in the worktree that is already there.
         task.worker_fresh = true;
         task.worker_restore = false;
         task.progress = Some(format!(
@@ -652,6 +652,10 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
@@ -908,6 +912,17 @@ mod tests {
         async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
             Ok(())
         }
+        async fn place(&self, agent: AgentId, dir: &Path, _: bool) -> Result<(), CoreError> {
+            self.store.update_agent_cwd(agent, dir).await
+        }
+        async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
+            let record = self.store.get_agent(&crossagents_core::AgentKey::Id(agent)).await?;
+            self.store.update_agent_cwd(agent, record.home()).await?;
+            Ok(true)
+        }
+        async fn can_move(&self, _: &Agent) -> bool {
+            true
+        }
     }
 
     /// Every git operation succeeds and does nothing.
@@ -1150,6 +1165,10 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
@@ -1292,7 +1311,10 @@ mod tests {
         assert_eq!(task.runs.len(), 2);
         assert_eq!(task.runs[0].outcome, TaskRunOutcome::SessionLost);
         assert!(task.runs[0].retried);
-        assert_ne!(task.assignee, Some(f.worker.id), "a new session");
+        // The teammate itself goes on, in a new session: nobody is cloned for it.
+        assert_eq!(task.assignee, Some(f.worker.id), "the teammate itself");
+        assert!(task.worker_fresh && task.worker_session.is_none(), "a new session");
+        assert_eq!(f.store.list_agents().await.unwrap().len(), 2, "no new agent");
         assert_eq!(task.worktree, worktree, "in the directory it had");
     }
 

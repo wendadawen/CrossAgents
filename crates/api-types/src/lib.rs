@@ -2671,6 +2671,25 @@ pub struct ApproveRunRequest {
     #[serde(default)]
     #[ts(type = "Record<string, string | null> | null")]
     pub assignees: Option<std::collections::BTreeMap<String, Option<String>>>,
+    /// The model and reasoning effort picked for single tasks, by task key. They are written
+    /// on the task and apply to the teammate's segment on it only: when the task ends the
+    /// teammate is back on its own model and effort. Nobody is created for a pick; a task's
+    /// assignee is a teammate of the work group's team (or its Leader).
+    #[serde(default)]
+    pub overrides: Option<std::collections::BTreeMap<String, TaskModelPick>>,
+}
+
+/// What the person picked for one task at approval ([`ApproveRunRequest::overrides`]); an
+/// empty field leaves the teammate's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TaskModelPick {
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

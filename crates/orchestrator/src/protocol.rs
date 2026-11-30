@@ -84,11 +84,14 @@ spec.acceptance commands, depends_on, assignee from the roster). Keep each spec.
 what to change and why, the decisions the worker cannot guess, and what done looks like; \
 point at code by path:line in references instead of pasting it or retelling the \
 repository, which the worker reads itself. The plan is written token by token while the \
-person waits. A task goes to a new \
-execution session of its assignee, from a clean context, unless you write `fresh: false`: then \
-that session itself does it, with its conversation (one of the workspace's sessions your \
-kickoff and `agent_list` show; `restore: true` for an archived one). It is refused, with the \
-reason, while a person waits on it or another run holds it. Depending on the run's policy \
+person waits. A task is handed to its \
+assignee, a teammate of your team (message it by its own name with `agent_send`; \
+#key 交给 Lyra means Lyra has it): by default it opens a new segment on the task, in a new \
+CLI session in the task's worktree and from a clean context, and goes home when the task \
+ends; write `fresh: false` and it does the task in the conversation it has now (`restore: \
+true` for an archived one). A teammate does one task at a time: another task for it waits \
+until it is free, and `fresh: false` is refused, with the reason, while a person waits on it \
+or another run holds it. Depending on the run's policy \
 the person approves it first, or it starts at once; end your turn after submitting. Tasks \
 start from the run branch as you left it. Later you can add tasks with `task_create`.\n\
 2. Tasks start by themselves once their dependencies are merged; each worker works in its own \

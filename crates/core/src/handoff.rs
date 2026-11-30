@@ -76,13 +76,14 @@ pub struct Handoff {
     pub from_name: Option<String>,
     /// The worker that has the task now.
     pub to: AgentId,
-    /// The name of `to` itself: the execution session that works on the task (the name to
-    /// message it by), or the agent itself when it took the task with its conversation.
-    /// Cards from before kept the teammate it was cloned from here.
+    /// The name of `to`: the teammate that works on the task, the name to message it by.
+    /// Cards from before teammates did the work themselves name an execution session here
+    /// (`w-…`), cloned from the teammate in `template`.
     #[serde(default)]
     pub to_name: String,
-    /// The teammate `to` was cloned from, when it is an execution session started for the
-    /// task; `None` when the agent took the task itself (or on cards from before).
+    /// The teammate the task was for, when quota or an escalation gave it to `to` instead;
+    /// `None` when `to` is who it was for. (Cards from before: the teammate an execution
+    /// session was cloned from.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub template: Option<String>,
@@ -109,8 +110,8 @@ pub struct Handoff {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_tokens: Option<u64>,
-    /// `to` is an execution session started for the task (`true`; every card from before
-    /// S1), or the agent itself with its conversation (docs/tasks/S1.md §3.5).
+    /// `to` took the task in a new CLI session (`true`; every card from before S1 was an
+    /// execution session), or in the conversation it has (docs/tasks/S1.md §3.5).
     #[serde(default = "yes")]
     pub fresh: bool,
     /// How this execution ended; `None` while it goes on.
@@ -135,8 +136,8 @@ impl Handoff {
         }
     }
 
-    /// Who has the task, as the person reads it: `w-abc123-a（来自模板 Rex）` for an execution
-    /// session, the agent's own name otherwise.
+    /// Who has the task, as the person reads it: the teammate's name, with who the task was
+    /// for when it was moved (`Lyra（原定 Rex）`).
     pub fn to_label(&self) -> String {
         let to = if self.to_name.is_empty() {
             "?"
@@ -144,7 +145,7 @@ impl Handoff {
             &self.to_name
         };
         match &self.template {
-            Some(template) if template != to => format!("{to}（来自模板 {template}）"),
+            Some(template) if template != to => format!("{to}（原定 {template}）"),
             _ => to.to_owned(),
         }
     }
@@ -241,7 +242,7 @@ mod tests {
         assert!(value.get("template").is_none(), "no template, no key");
         let mut session = card(HandoffKind::Assign, "w-abc123-a", None);
         session.template = Some("Dara".into());
-        assert_eq!(session.link(), "w-abc123-a（来自模板 Dara） (assign)");
+        assert_eq!(session.link(), "w-abc123-a（原定 Dara） (assign)");
         let value = serde_json::to_value(&session).unwrap();
         assert_eq!(value["template"], "Dara");
     }

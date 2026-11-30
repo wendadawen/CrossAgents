@@ -14,17 +14,17 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EventKind, Handoff, HandoffId, HandoffKind, PlannedTask,
-    Role, Run, Task, TaskId, TaskReport, TaskStatus,
+    Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, Handoff, HandoffId, HandoffKind,
+    NoticeClass, PlannedTask, Run, Task, TaskId, TaskReport, TaskStatus,
 };
 use serde_json::{Value, json};
 
 use crate::brief;
-use crate::engine::{Orchestrator, worker_name};
+use crate::engine::Orchestrator;
 
 /// Where a send-back would go, worked out before it happens.
 enum Route {
-    /// To a fresh execution session of this teammate: the step's worker, or the named one.
+    /// To this teammate, in a new segment of its own: the step's worker, or the named one.
     Elsewhere(Box<Agent>, Target),
     /// To the worker the task already has.
     Own(Target),
@@ -162,7 +162,7 @@ pub const MAX_BOUNCES: u32 = 3;
 
 /// Where a review's change request goes (`Orchestrator::review_return`).
 pub(crate) enum ReviewReturn {
-    /// Back to the task's own worker, in its own execution session.
+    /// Back to the task's own worker, in its own segment of the task.
     Own,
     /// To the teammate or step `spec.on_reject` names, as it always has.
     Elsewhere,
@@ -363,12 +363,17 @@ impl Orchestrator {
             decisions,
             open_questions: left.open_questions,
             context_tokens: left.context_tokens,
-            // What holds it says how it was taken: started for this, or itself.
-            fresh: self
-                .store
-                .claim_of(worker.id)
-                .await?
-                .is_none_or(|c| c.fresh),
+            // How it was taken: in a new CLI session (an execution session cloned for the
+            // task, from before teammates did the work themselves, is one too), or in the
+            // conversation the teammate has.
+            fresh: if worker.cloned_from().is_some() {
+                self.store
+                    .claim_of(worker.id)
+                    .await?
+                    .is_none_or(|c| c.fresh)
+            } else {
+                crate::engine::worker_session(task) == crossagents_core::SegmentSession::New
+            },
             outcome: None,
             at: Utc::now(),
         };
@@ -680,7 +685,7 @@ impl Orchestrator {
     }
 
     /// Sends `task` back where `spec.on_reject` says, after `why` sent it back (its issuer's
-    /// `task_rework`, a review that failed): a fresh execution session of the teammate it
+    /// `task_rework`, a review that failed): the teammate it
     /// names — or of the worker of the step it names — takes it over with `notes`. `None`
     /// when nothing is set, it names something the run does not have, or it names the task's
     /// own worker: then it goes back exactly as before.
@@ -709,12 +714,33 @@ impl Orchestrator {
         let Route::Elsewhere(template, target) = route else {
             return Ok(None);
         };
-        let Some(cwd) = task.worktree.clone() else {
+        if task.worktree.is_none() {
             tracing::warn!(task = %task.key, "spec.on_reject has no worktree to hand back into");
             return Ok(None);
-        };
+        }
         let issuer = task.issuer_or(run.planner);
         let left = self.left_by_worker(run, task, task.assignee).await;
+        // The teammate it goes back to takes it in a new session, in the same worktree. One
+        // that cannot now (busy, out of quota) leaves it with its own worker, as it would
+        // go back without `on_reject`; its issuer is told.
+        let plan = crossagents_core::SegmentPlan::new(crossagents_core::SegmentSession::New);
+        if let Err(err) = self
+            .take_self(run, task, &template, ClaimRole::Worker, false, &plan)
+            .await
+        {
+            self.notice(
+                issuer,
+                &format!("task:{}", task.id),
+                &format!(
+                    "{}: on_reject names {}, who cannot take it now ({err}); it goes back to its own worker.",
+                    brief::task_ref(task),
+                    template.name
+                ),
+                NoticeClass::Silent,
+            )
+            .await;
+            return Ok(None);
+        }
         crossagents_core::Handoff::end(
             &mut task.handoffs,
             task.assignee,
@@ -725,15 +751,8 @@ impl Orchestrator {
         {
             tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
         }
-        let worker = self
-            .fresh_agent(
-                task,
-                template.id,
-                &worker_name(run, task, template.id),
-                Role::Worker,
-                &cwd,
-            )
-            .await?;
+        let worker = self.store.get_agent(&AgentKey::Id(template.id)).await?;
+        task.worker_session = None;
         task.worker_template = Some(template.id);
         task.worker_fresh = true;
         task.worker_restore = false;
@@ -871,7 +890,7 @@ impl Orchestrator {
         match self.reject_route(tasks, target).await {
             Some(agent) => json!({
                 "goes_to": target.name(),
-                "who": format!("a new execution session of {}", agent.name),
+                "who": format!("{}, in a new segment of its own", agent.name),
                 "when": when,
                 // What that session is started with: the notes, then the task's facts.
                 "brief": format!(
@@ -914,6 +933,10 @@ impl Orchestrator {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
@@ -950,7 +973,7 @@ impl Orchestrator {
             Some(template) => self
                 .name_of(template)
                 .await
-                .unwrap_or_else(|| "a new execution session".into()),
+                .unwrap_or_else(|| "a teammate".into()),
             None => "the run's default worker".into(),
         }
     }
@@ -1003,6 +1026,10 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,

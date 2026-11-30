@@ -25,6 +25,7 @@ pub mod note;
 pub mod notify;
 pub mod policy;
 pub mod process;
+pub mod segment;
 pub mod state;
 pub mod store;
 pub mod tool;
@@ -82,6 +83,9 @@ pub use notify::{NoticeClass, PendingNotice, Reminder, Watch, WatchOn, WatchTarg
 pub use policy::{
     ApprovalPolicy, AskPolicy, Budget, ContinuationPolicy, DEFAULT_REWORK_NEW_SESSION_TOKENS,
     LandPolicy, LeadPhase, LeadPhaseModels, PlanApproval, RunPolicy, TaskBudget,
+};
+pub use segment::{
+    NEW_SESSION, RESUME_SESSION, SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession,
 };
 pub use state::TaskStatus;
 pub use store::{AgentKey, SessionSearchHit, SessionSearchQuery, Store};

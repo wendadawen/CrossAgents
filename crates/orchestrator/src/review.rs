@@ -9,12 +9,12 @@ use crossagents_core::model::{
 };
 use crossagents_core::{
     Agent, AgentId, AgentKey, ClaimRole, CoreError, Handoff, HandoffOutcome, MessageSource,
-    NoticeClass, Role, Run, RunId, Task, TaskBudget, TaskId, TaskStatus,
+    NoticeClass, Run, RunId, Task, TaskBudget, TaskId, TaskStatus,
 };
 use serde::Deserialize;
 
 use crate::brief;
-use crate::engine::{Orchestrator, worker_name};
+use crate::engine::Orchestrator;
 use crate::handoff::ReviewReturn;
 use crate::verify::all_passed;
 
@@ -856,6 +856,9 @@ impl Orchestrator {
                     )
                     .await;
                 }
+                // The reviewer is busy with another task (or a person): the review waits for
+                // it, and opens when it is free.
+                Err(CoreError::Busy(why)) => self.review_waits(run, task, &why).await,
                 Err(err) => {
                     let line = format!(
                         "#{} passed its checks, but its review could not be opened: {err}. Decide: review_request it with another reviewer, or task_accept it.",
@@ -1077,7 +1080,7 @@ impl Orchestrator {
     }
 
     /// Sends a reviewed task back to the worker that made the work, the way `task_rework`
-    /// does: the same execution session (a new one when that session is gone, said in the lead's
+    /// does: the same worker, in its own segment (a new session when that one is gone, said in the lead's
     /// line), one more attempt, the old checks cleared, and the findings with their numbers as
     /// its next turn. The lead hears one quiet line.
     async fn send_back_to_worker(
@@ -1104,28 +1107,31 @@ impl Orchestrator {
         let worker = if alive {
             old
         } else {
-            // The session is gone: a new execution session of the same teammate takes it over.
+            // The session is gone (an execution session cloned for it before teammates did
+            // the work themselves, archived since): the teammate it was for takes it over,
+            // in a new session in the same worktree.
             let template = task.worker_template.unwrap_or(old);
-            let cwd = Self::worktree(task)?;
-            let fresh = self
-                .fresh_agent(
-                    task,
-                    template,
-                    &worker_name(run, task, template),
-                    Role::Worker,
-                    &cwd,
-                )
-                .await?;
+            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
+            self.take_self(
+                run,
+                task,
+                &me,
+                ClaimRole::Worker,
+                false,
+                &crossagents_core::SegmentPlan::new(crossagents_core::SegmentSession::New),
+            )
+            .await?;
             let _ = self.let_go(run.id, old).await;
-            task.assignee = Some(fresh.id);
+            task.assignee = Some(template);
             task.worker_template = Some(template);
             task.worker_fresh = true;
             task.worker_restore = false;
+            task.worker_session = None;
             fresh_note = Some(format!(
-                "its worker session was gone, so a new execution session of {} took it over",
-                fresh.name
+                "its worker session was gone, so {} took it over in a new session",
+                me.name
             ));
-            fresh.id
+            template
         };
         let name = if alive {
             old_name
@@ -1169,7 +1175,7 @@ impl Orchestrator {
         crate::attempts::begin(task, Some(worker), Some(envelope.id));
         self.store_task(task).await?;
         if fresh_note.is_some() {
-            // A new execution session already: it starts from the task's brief above.
+            // A new session already: it starts from the task's brief above.
             self.send_in_background(worker, envelope);
         } else {
             self.send_rework(run, task, worker, envelope, true).await;

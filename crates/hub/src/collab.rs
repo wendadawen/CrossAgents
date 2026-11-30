@@ -594,6 +594,18 @@ impl AgentHost for HubHost {
             .map(|_| ())
     }
 
+    async fn begin_segment(
+        &self,
+        agent: AgentId,
+        dir: &Path,
+        plan: &crossagents_core::SegmentPlan,
+    ) -> Result<(), CoreError> {
+        self.runtime
+            .begin_segment(&AgentKey::Id(agent), dir, plan)
+            .await
+            .map(|_| ())
+    }
+
     async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
         self.runtime.send_home(&AgentKey::Id(agent)).await
     }

@@ -215,7 +215,7 @@ async fn changes_asked_for_go_back_to_the_same_worker_and_the_lead_hears_one_lin
             .collect::<Vec<_>>()
     );
     assert!(
-        class_of(&w.seen, &boss, "it went back to w-").is_some(),
+        class_of(&w.seen, &boss, "it went back to coder").is_some(),
         "the line names the worker it went back to"
     );
     assert!(

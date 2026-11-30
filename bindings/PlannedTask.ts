@@ -14,9 +14,9 @@ assignee: string | null,
  */
 reviewer: string | null, 
 /**
- * `true` (the default): a new execution session of `assignee` does the task, starting
- * from a clean context. `false`: `assignee` itself, with its conversation — a session of
- * the run's workspace (docs/tasks/S1.md §3.3).
+ * `assignee` itself does the task, in a segment of its own on it. `true` (the default):
+ * in a new CLI session, starting from a clean context. `false`: in the conversation it
+ * has now (docs/tasks/S1.md §3.3).
  */
 fresh: boolean, 
 /**

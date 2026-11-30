@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, FindingAnswer, HandoffKind,
-    HandoffOutcome, PlannedTask, Role, Run, RunStatus, Task, TaskId, TaskReport, TaskRunOutcome,
-    TaskSpec, TaskStatus, UsageOutcome,
+    HandoffOutcome, PlannedTask, Run, RunStatus, SegmentPlan, SegmentSession, Task, TaskId,
+    TaskReport, TaskRunOutcome, TaskSpec, TaskStatus, UsageOutcome,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::brief;
-use crate::engine::{Orchestrator, agent_name, worker_name};
+use crate::engine::Orchestrator;
 use crate::plan;
 use crate::tools::args;
 use crate::verify::{all_passed, run_command};
@@ -388,6 +388,10 @@ impl Orchestrator {
                 reviewer_template,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
+                worker_session: None,
+                reviewer_session: None,
+                model: None,
+                effort: None,
                 reviewer_fresh: planned.reviewer_fresh,
                 status: TaskStatus::Pending,
                 attempts: 0,
@@ -511,19 +515,24 @@ impl Orchestrator {
             /// Why it changes hands, for the handoff card.
             #[serde(default)]
             reason: Option<String>,
-            /// `false`: `to` itself, with its conversation (docs/tasks/S1.md §3.3).
-            #[serde(default = "yes")]
-            fresh: bool,
+            /// `true` (the default for a teammate that does not have the task yet): `to`
+            /// opens a new segment, in a new CLI session. `false`: in the conversation it has
+            /// now (docs/tasks/S1.md §3.3). Left out for a teammate that already has the
+            /// task, it goes on where it is, in its own session (waking a stalled task);
+            /// `true` starts it over in a new one.
+            #[serde(default)]
+            fresh: Option<bool>,
             #[serde(default)]
             restore: bool,
-        }
-        fn yes() -> bool {
-            true
         }
         let (run, task) = self.task_arg(caller, &input).await?;
         Self::require_issuer(&run, &task, caller)?;
         let a: A = args(input)?;
+        let fresh = a.fresh.unwrap_or(true);
+        // A teammate that has the task already goes on where it is unless told to start over.
+        let carries_on = a.fresh != Some(true);
         let to = self.store.get_agent(&AgentKey::parse(&a.to)).await?;
+        self.require_teammate(&run, &to).await?;
         if let Some(reason) =
             crate::approval::unusable_for(self.store.as_ref(), &to, Some(&run.config.policy))
                 .await?
@@ -532,7 +541,7 @@ impl Orchestrator {
         }
         // The session already on the task is not moving anywhere: waking it needs none of
         // the checks for taking a task over (re-checked under the lock).
-        if !a.fresh && task.assignee != Some(to.id) {
+        if !fresh && task.assignee != Some(to.id) {
             self.may_take_self(&run, &to, a.restore).await?;
         }
         let _guard = self.lock(run.id).await;
@@ -543,8 +552,13 @@ impl Orchestrator {
         }
         if task.status == TaskStatus::Pending {
             // Its first worker gets the card when it starts, if it can start now.
+            if task.worker_template != Some(to.id) {
+                // The pick of the approval was for the teammate it was for.
+                task.model = None;
+                task.effort = None;
+            }
             task.worker_template = Some(to.id);
-            task.worker_fresh = a.fresh;
+            task.worker_fresh = fresh;
             task.worker_restore = a.restore;
             task.progress = None;
             self.store_task(&mut task).await?;
@@ -552,7 +566,7 @@ impl Orchestrator {
             let task = self.store.get_task(task.id).await?;
             return Ok(json!({ "task": task_json(&task), "not_started": not_started }));
         }
-        if !a.fresh && task.assignee == Some(to.id) {
+        if carries_on && task.assignee == Some(to.id) {
             // A stopped task (hub restart, a turn that ended without a report) goes back to
             // the session that still holds it: wake it rather than refuse.
             if task.status != TaskStatus::Stalled {
@@ -592,38 +606,70 @@ impl Orchestrator {
         } else {
             (HandoffKind::Reassign, reason)
         };
-        let cwd = Self::worktree(&task)?;
-        // `to` itself is checked and moved in before the worker before goes: a refusal leaves
-        // the task as it was.
-        if !a.fresh {
-            self.take_self(&run, &task, &to, ClaimRole::Worker, a.restore)
-                .await?;
-        }
-        // The worker before: archived, or home (docs/tasks/S1.md §3.4).
-        crossagents_core::Handoff::end(
-            &mut task.handoffs,
-            task.assignee,
-            HandoffOutcome::Reassigned,
-        );
-        if let Some(old) = task.assignee.take()
-            && let Err(err) = self.let_go(run.id, old).await
-        {
-            tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
-        }
-        let worker = if a.fresh {
-            self.fresh_agent(
-                &task,
-                to.id,
-                &worker_name(&run, &task, to.id),
-                Role::Worker,
-                &cwd,
-            )
-            .await?
+        // Worktree first: a task that never started has none, and nobody can take it there.
+        Self::worktree(&task)?;
+        let session = if fresh {
+            SegmentSession::New
         } else {
-            self.store.get_agent(&AgentKey::Id(to.id)).await?
+            SegmentSession::Keep
         };
+        // What the person picked for the task fits the teammate it was for.
+        let own = task.worker_template == Some(to.id);
+        let plan = SegmentPlan {
+            session,
+            model: task.model.clone().filter(|_| own),
+            effort: task.effort.clone().filter(|_| own),
+            account: None,
+        };
+        let before = task.assignee;
+        // The same teammate again, in a new session (or its own conversation): it leaves its
+        // segment first, once its turn is over.
+        if before == Some(to.id) {
+            let _ = self.host.interrupt(to.id).await;
+            self.wait_idle(to.id).await;
+            crossagents_core::Handoff::end(
+                &mut task.handoffs,
+                before,
+                HandoffOutcome::Reassigned,
+            );
+            task.assignee = None;
+            if let Err(err) = self.let_go(run.id, to.id).await {
+                tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
+            }
+        }
+        // `to` is checked and moved in before the worker before goes: a refusal leaves the
+        // task as it was.
+        if let Err(err) = self
+            .take_self(&run, &task, &to, ClaimRole::Worker, a.restore, &plan)
+            .await
+        {
+            if before == Some(to.id) && task.status == TaskStatus::Running {
+                // It had left already: the task is nobody's until it is given again.
+                self.transition(&mut task, TaskStatus::Stalled).await?;
+            }
+            return Err(err);
+        }
+        // The worker before: home, or archived when it was an execution session cloned for
+        // the task before teammates did the work themselves (docs/tasks/S1.md §3.4).
+        if before != Some(to.id) {
+            crossagents_core::Handoff::end(
+                &mut task.handoffs,
+                task.assignee,
+                HandoffOutcome::Reassigned,
+            );
+            if let Some(old) = task.assignee.take()
+                && let Err(err) = self.let_go(run.id, old).await
+            {
+                tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
+            }
+            // The pick of the approval was for the teammate it was for.
+            task.model = None;
+            task.effort = None;
+        }
+        let worker = self.store.get_agent(&AgentKey::Id(to.id)).await?;
+        task.worker_session = None;
         task.worker_template = Some(to.id);
-        task.worker_fresh = a.fresh;
+        task.worker_fresh = fresh;
         task.worker_restore = a.restore;
         task.assignee = Some(worker.id);
         task.report.question = None;
@@ -639,7 +685,7 @@ impl Orchestrator {
                 kind,
                 left,
                 &worker,
-                a.fresh.then(|| to.name.clone()),
+                None,
                 reason,
             )
             .await?;
@@ -689,7 +735,9 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Cancelled,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
+            .await;
         self.cleanup_worktree(&run, &task, !a.keep_branch, released.is_empty())
             .await;
         task.report.failure = Some(format!("cancelled by {}", caller.name));
@@ -1505,7 +1553,7 @@ impl Orchestrator {
             #[serde(default)]
             focus: Option<String>,
             /// `false`: the reviewer itself, with its conversation; unset, the task's plan
-            /// decides for its own reviewer and a named one is a new execution session.
+            /// decides for its own reviewer and a named one is a new segment too.
             #[serde(default)]
             fresh: Option<bool>,
             #[serde(default)]
@@ -1573,21 +1621,28 @@ impl Orchestrator {
         self.ws_for(run)
             .commit_all(&cwd, &format!("{}: {}", task.key, task.title))
             .await?;
-        let reviewer = if fresh {
-            self.fresh_agent(
-                task,
-                template,
-                &agent_name("r", run, task),
-                Role::Reviewer,
-                &cwd,
-            )
-            .await?
+        // The reviewer is a teammate too: it moves into the worktree for a segment of its
+        // own (a new CLI session by default, or its own conversation), and goes home when
+        // the task ends. Nobody is cloned for it.
+        let me = self.store.get_agent(&AgentKey::Id(template)).await?;
+        let session = if fresh {
+            SegmentSession::New
         } else {
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            self.take_self(run, task, &me, ClaimRole::Reviewer, restore)
-                .await?;
-            self.store.get_agent(&AgentKey::Id(template)).await?
+            SegmentSession::Keep
         };
+        self.take_self(
+            run,
+            task,
+            &me,
+            ClaimRole::Reviewer,
+            restore,
+            &SegmentPlan::new(session),
+        )
+        .await?;
+        let reviewer = self.store.get_agent(&AgentKey::Id(template)).await?;
+        task.reviewer_session = None;
+        // A review that waited for its reviewer is open: what it said while waiting is stale.
+        task.progress = None;
         task.reviewer = Some(reviewer.id);
         self.publish(EventKind::TaskReviewer {
             run_id: run.id,
@@ -1821,7 +1876,9 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Delivered,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(&mut task, Some(TaskStatus::Merged))
+            .await;
         self.cleanup_worktree(&run, &task, true, released.is_empty())
             .await;
         task.report.failure = None;
@@ -2037,7 +2094,16 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Cancelled,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(
+                &mut task,
+                Some(if a.requeue {
+                    TaskStatus::Pending
+                } else {
+                    TaskStatus::Cancelled
+                }),
+            )
+            .await;
         self.cleanup_worktree(&run, &task, true, released.is_empty())
             .await;
         task.worktree = None;
