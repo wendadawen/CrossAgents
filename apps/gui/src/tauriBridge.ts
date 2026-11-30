@@ -103,8 +103,13 @@ export function installTauriBridge() {
         return () => updateListeners.delete(listener);
       },
     },
-    devHub: () => invoke("dev_hub", {}),
-    useShippedHub: () => invoke("use_shipped_hub", {}),
+    hub: {
+      status: () => invoke("hub_status", {}),
+      start: () => invoke("hub_start", {}),
+      stop: (agents) => invoke("hub_stop", { agents }),
+      restart: () => invoke("hub_restart", {}),
+      logs: (lines) => invoke("hub_logs", { lines }),
+    },
     nativeBrowser: {
       create: (id, url, onEvent) => invoke("browser_create", {
         id, url, events: new Channel<NativeBrowserEvent>((event) => {

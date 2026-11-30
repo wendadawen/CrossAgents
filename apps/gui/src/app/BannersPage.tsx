@@ -5,6 +5,8 @@ import { forgetPairing, reconnectNow } from "../lib/connectionActions";
 import { useActivityReport, useUpdateState } from "../lib/updates";
 import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
+import { restartHub, useHubControl } from "../lib/hubControl";
+import { staleHubText } from "../features/settings";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 
@@ -141,4 +143,19 @@ export function UpdateBanner() {
   }
 
   return null;
+}
+
+/** The hub that is running is older than this window: some calls will not be understood. */
+export function HubStaleBanner() {
+  const { status, local, busy } = useHubControl();
+  const text = local ? staleHubText(status) : null;
+  if (!text) return null;
+  return (
+    <Banner
+      tone="error"
+      actions={<Button size="sm" variant="ghost" disabled={busy !== undefined} onClick={() => void restartHub()}>{busy === "restart" ? "重启中…" : "重启换新"}</Button>}
+    >
+      {text}
+    </Banner>
+  );
 }

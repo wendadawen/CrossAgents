@@ -14,6 +14,7 @@ import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
 import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { notesScene } from "./notes.mock";
+import { hubScene } from "./hub.mock";
 import { task, agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
@@ -1053,6 +1054,12 @@ export const SCENARIOS: Scenario[] = [
   { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
   { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
   { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
+  { key: "hub", label: "Hub：在运行", hint: "设置 → Hub：在运行、两个 agent 在干活；点「最近日志」展开", build: () => ({ state: hubScene("running"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-logs", label: "Hub：日志展开", hint: "最近日志：等宽字体，凭据已遮掉", build: () => ({ state: hubScene("running"), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/hub" }) },
+  { key: "hub-update", label: "Hub：有新版本", hint: "设置 → Hub：在跑的比安装包里的旧，出现「重启换新」", build: () => ({ state: hubScene("update"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-stopped", label: "Hub：已停止", hint: "设置 → Hub：用户手动停了，只有「启动」", build: () => ({ state: hubScene("stopped"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-down", label: "Hub 没在运行（主区域）", hint: "hub 停了：主区域一句「Hub 没在运行」和「启动」，不转圈也不自己拉起", build: () => ({ state: hubScene("stopped"), script: [], route: "#/" }) },
+  { key: "hub-stale", label: "Hub 比界面旧（横幅）", hint: "界面上方「后台 Hub 是旧版本 0.3.70，部分功能用不了」和「重启换新」", build: () => ({ state: hubScene("stale"), script: [], route: "#/settings/hub" }) },
   { key: "notes", label: "团队笔记", hint: "设置 → 团队笔记：三条笔记，新的在上", build: () => ({ state: notesScene(), script: [], route: "#/settings/notes" }) },
   { key: "notes-open", label: "团队笔记：展开", hint: "展开 ui-v5：按 Markdown 显示全文", build: () => ({ state: notesScene(), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/notes" }) },
   { key: "notes-empty", label: "团队笔记：空", hint: "还没有团队笔记", build: () => ({ state: notesScene(true), script: [], route: "#/settings/notes" }) },

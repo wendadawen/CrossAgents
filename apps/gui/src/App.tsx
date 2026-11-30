@@ -29,7 +29,9 @@ import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, UpdateBanner } from "./app/BannersPage";
+import { ConnectionBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
+import { HubDown } from "./features/settings";
+import { startHub, useHubControl } from "./lib/hubControl";
 import { ListFoot } from "./app/ListFoot";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 
@@ -162,6 +164,10 @@ export function App() {
     if (routeTask) routeTool("task");
   }, [routeTask]);
   const mismatch = useVersionMismatch();
+  // The person stopped the local hub, or it died: say so and offer the way back, instead of
+  // spinning or starting it behind their back. Settings → Hub stays reachable (its logs).
+  const hub = useHubControl();
+  const hubDown = hub.local && hub.status?.running === false && !(route[0] === "settings" && route[1] === "hub");
 
   // Pages an older hub does not have, and pages whose request it refused, have no entry points;
   // an old link to one (or to #/todos) lands on the list (app/routes.ts).
@@ -294,7 +300,13 @@ export function App() {
         </div>
       )}
       <main className="main">
-        {mismatch ? <VersionMismatchView {...mismatch} /> : main}
+        {hubDown ? (
+          <HubDown stopped={hub.status?.manually_stopped === true} busy={hub.busy === "start"} error={hub.error} onStart={() => void startHub()} />
+        ) : mismatch ? (
+          <VersionMismatchView {...mismatch} />
+        ) : (
+          main
+        )}
       </main>
       {below && tools && (
         <>
@@ -328,6 +340,7 @@ export function App() {
       banners={
         <>
           <ConnectionBanner />
+          <HubStaleBanner />
           <UpdateBanner />
         </>
       }

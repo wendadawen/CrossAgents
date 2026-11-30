@@ -44,7 +44,7 @@ import type { Transcript } from "@bindings/Transcript";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
 import type { Work } from "@bindings/Work";
-import type { CrossAgentsBridge, HubResponse, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
 import type { ProjectInfo } from "../lib/projects";
@@ -158,6 +158,8 @@ export type MockState = {
   remote?: { phase: RemoteClientSnapshot["phase"]; detail: string };
   /** Where the GUI's own update stands when the page opens; absent: up to date. */
   update?: UpdateState;
+  /** The local hub as `bridge.hub` reports it (设置 → Hub); absent: running, current, up three hours. */
+  hub?: { status?: HubStatus; logs?: string[] };
   /** The remote connection (`bridge.connection`): absent is 本机, as a desktop never paired. */
   connection?: MockConnectionOptions;
   /**
@@ -222,6 +224,7 @@ const CURSOR_WINDOWS = "Cursor cannot use this permission on Windows: set this a
 /** crates/hub/src/api.rs `agent_settings`, when Cursor on Windows is set to guard. */
 const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 const json = (status: number, body?: unknown): HubResponse => ({ status, body: body === undefined ? "" : JSON.stringify(body) });
+const mockWait = () => new Promise((r) => setTimeout(r, 700));
 const notFound = (what: string) => json(404, { error: { code: "not_found", message: `${what} not found` } });
 /** `{scope}/files/{tree|content|status|search|resolve}`; every scope answers from the same mock workspace. */
 const FILES_ROUTE = /^\/v1\/(?:agents\/[^/]+|runs\/[^/]+(?:\/tasks\/[^/]+)?)\/files\/(tree|content|status|search|resolve)$/;
@@ -246,6 +249,7 @@ export class MockBridge implements CrossAgentsBridge {
     private script: Step[] = [],
   ) {
     this.connection = createMockConnection(state.connection ?? {});
+    this.hubState = state.hub?.status ?? MockBridge.HUB_DEFAULT;
     this.browser = createMockBrowser({ delay: state.browserDelay });
     if (state.update) this.update = state.update;
     if (state.remote) {
@@ -353,16 +357,30 @@ export class MockBridge implements CrossAgentsBridge {
     return () => this.statuses.delete(listener);
   }
 
-  /** `?devhub` in the page URL: pretend a development hub runs instead of the shipped one. */
-  private devHubOn = new URLSearchParams(location.search).has("devhub");
-
-  async devHub() {
-    return this.devHubOn ? { exe: "C:/Users/me/.crossagents/shadow/881aadafed8a0740/crossagents.exe", running: "0.1.0", shipped: "0.1.0" } : null;
-  }
-
-  async useShippedHub() {
-    await new Promise((r) => setTimeout(r, 800));
-    this.devHubOn = false;
+  /** The mock desktop's `bridge.hub` (state.hub): start, stop and restart change what `status` says. */
+  readonly hub = {
+    status: async () => this.hubNow(),
+    start: async () => {
+      await mockWait();
+      this.hubState = { ...this.hubState, running: true, manually_stopped: false, pid: 4242, running_version: this.hubState.shipped_version ?? this.hubState.ui_version, started_at: new Date().toISOString(), uptime_secs: 0, update_available: false, older_than_ui: false };
+      return this.hubNow();
+    },
+    stop: async (_agents: boolean) => {
+      await mockWait();
+      this.hubState = { ...this.hubState, running: false, manually_stopped: true, pid: null, running_version: null, started_at: null, uptime_secs: null };
+      return this.hubNow();
+    },
+    restart: async () => {
+      await mockWait();
+      return this.hub.start();
+    },
+    logs: async (lines = 200) => ({ file: "hub.log", lines: (this.state.hub?.logs ?? []).slice(-lines) }),
+  };
+  private hubState!: HubStatus;
+  private static readonly HUB_DEFAULT: HubStatus = { running: true, pid: 4242, running_version: "0.3.72", shipped_version: "0.3.72", ui_version: "0.3.72", update_available: false, older_than_ui: false, started_at: new Date(Date.now() - 3 * 3600_000).toISOString(), uptime_secs: 3 * 3600 + 420, manually_stopped: false };
+  private hubNow(): HubStatus {
+    const h = this.hubState;
+    return h.running && h.started_at ? { ...h, uptime_secs: Math.max(h.uptime_secs ?? 0, Math.round((Date.now() - Date.parse(h.started_at)) / 1000)) } : h;
   }
 
   async pickFolder() {

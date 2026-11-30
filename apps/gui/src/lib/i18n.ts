@@ -36,7 +36,6 @@ const zhCN = {
   "hub.offline": "未连接：{reason}",
   "hub.dev": "正在用开发构建的 hub，不是自带的 v{shipped}",
   "hub.devTitle": "{exe}\n换成自带的会重启 hub，正在跑的 agent 不受影响",
-  "hub.useShipped": "换成自带的",
   "build.page": "界面 {tag}{dev}",
   "build.hub": "hub {tag}{dev}",
   "build.dev": "（开发构建）",
