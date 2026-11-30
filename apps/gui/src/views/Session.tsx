@@ -54,6 +54,7 @@ import { ChevronRight, Ellipsis } from "lucide-react";
 import { PeerMessage, useArmed } from "../parts";
 import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
+import { TeamPanel } from "./RunSide";
 import { dismissNotice, useNotices } from "../notices";
 import { QuestionCards, useQuestions } from "../questions";
 import { lookupQuestion, pending } from "../lib/questionRoute";
@@ -134,8 +135,8 @@ export function SessionView({
   head,
   top,
   bottom,
-  side,
-  sideLabel = "侧栏",
+  side: sideProp,
+  sideLabel: sideLabelProp = "侧栏",
   rounds,
 }: {
   name: string;
@@ -163,6 +164,18 @@ export function SessionView({
   const [draft, setDraft] = useState("");
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
+  // The conversation's one team (its Work's): shown in the side by every conversation that has
+  // one, with or without rounds; a work group's page passes its round's side instead, which
+  // carries the same panel.
+  const teamIds = transcript?.team ?? [];
+  const teamSide =
+    transcript?.work_id && teamIds.length > 0 ? (
+      <div className="ca-work-side">
+        <TeamPanel workId={transcript.work_id} team={teamIds} repo={transcript.agent.cwd} lead={transcript.agent.id} agents={agents.data} resetKey={transcript.work_id} onChanged={reload} spend={transcript.conversation_cost_usd} />
+      </div>
+    ) : undefined;
+  const side = sideProp ?? teamSide;
+  const sideLabel = sideProp ? sideLabelProp : "团队";
   const execution = useHubData(
     () => agentId ? api.agentExecution(agentId) : Promise.resolve(null),
     [agentId],
@@ -328,7 +341,7 @@ export function SessionView({
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, transcript.error);
   const led = ledRuns.data ?? [];
-  const recruits = everyone.filter((a) => (a.config as Record<string, unknown> | null)?.spawned_by_agent === agent.id && !a.archived_at);
+  const recruits = teamIds.flatMap((id) => everyone.filter((a) => a.id === id && !a.archived_at));
   // The turn running now, and (when it works a task for a run) that task's counts: both are on
   // the live line under the turn, the one place it is shown (docs/TODO.md §四 ②).
   const runningTurn = turns.findLast((turn) => !!turn.started_at && !turn.completed_at);
@@ -393,7 +406,7 @@ export function SessionView({
             {side}
           </aside>
         )}
-        {rail && !side && <InfoRail agent={agent} usage={usage} turns={turns} tasks={tasks} led={led} agents={everyone} recruits={recruits} spend={transcript.conversation_cost_usd} />}
+        {rail && !side && <InfoRail agent={agent} usage={usage} turns={turns} tasks={tasks} led={led} agents={everyone} />}
         {/* No room beside the conversation: the same panels, over it, opened from the header. */}
         {!rail && side && drawer && (
           <>
@@ -435,7 +448,7 @@ export function SessionView({
           {agent.archived_at ? (
             <div className="archived-bar">
               <Icon name="archive" size={14} />
-              <span>这个对话已归档，它招来的队友也一起停下了。恢复后可以继续。</span>
+              <span>这个对话已归档，它的团队也一起停下了。恢复后可以继续。</span>
               <button onClick={() => void api.archiveAgent(agent.id, false)}>恢复对话</button>
             </div>
           ) : (
@@ -678,7 +691,7 @@ function Header({
           {sub ?? (
             <span
               className={`ca-chat-who ${group ? "ca-chat-who-link" : ""}`}
-              title={group ? "这是和 Leader 的对话，放在工作组里看；点一下打开它自己的会话页" : driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}
+              title={group ? "这是和 Leader 的对话，放在团队里看；点一下打开它自己的会话页" : driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}
               {...(group ? { role: "link", tabIndex: 0, onClick: () => navigate("s", agent.name), onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === "Enter") navigate("s", agent.name); } } : {})}
             >
               {(topic || titled) && named && <AgentName agent={agent} small />}
@@ -1531,8 +1544,8 @@ function Item({ item }: { item: TranscriptItem }) {
 }
 
 const ACTION_LABEL: Record<ActionTool, string> = {
-  agent_spawn: "招队友",
-  agent_retire: "让队友退出",
+  agent_spawn: "加进团队",
+  agent_retire: "移出团队",
   agent_set_model: "换模型",
   task_accept: "合并任务",
   task_drop: "丢弃任务",
@@ -1557,7 +1570,7 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
   if (action === "agent_spawn") {
     const name = str(result.agent) ?? str(args.name) ?? "（未命名）";
     const model = str(result.model) ?? str(args.model);
-    what = refused ? `想招 ${str(args.name) ?? "一位队友"}${str(args.model) ? `（${str(args.model)}）` : ""}` : `${name}${model ? `（${model}）` : ""}`;
+    what = refused ? `想加 ${str(args.name) ?? "一位成员"}${str(args.model) ? `（${str(args.model)}）` : ""}` : `${name}${model ? `（${model}）` : ""}`;
   } else if (action === "agent_retire") what = str(args.name) ?? "";
   else if (action === "agent_set_model") what = `${str(args.name) ?? ""} → ${str(args.model) ?? "默认"}`;
   else what = str(args.task_id) ?? str(args.task) ?? str(args.summary)?.slice(0, 80) ?? "";

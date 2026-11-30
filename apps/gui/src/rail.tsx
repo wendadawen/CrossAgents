@@ -112,8 +112,6 @@ export function InfoRail({
   tasks,
   led,
   agents,
-  recruits = [],
-  spend,
 }: {
   agent: Agent;
   usage: TranscriptUsage | null;
@@ -122,10 +120,6 @@ export function InfoRail({
   /** Runs this agent plans. */
   led: RunDetail[];
   agents: Agent[];
-  /** Teammates this conversation recruited (chat mode). */
-  recruits?: Agent[];
-  /** What the conversation spent, its recruits included. */
-  spend?: number | null;
 }) {
   const effort = effortOf(agent.config);
   const effortName = effort ? effortLabel(effort) : undefined;
@@ -191,12 +185,6 @@ export function InfoRail({
 
       <Card id="context" title="上下文">
         {usage && usage.size > 0 ? <Context usage={usage} agent={agent} /> : <ContextUsageButton agent={agent} usage={null} variant="rail" />}
-        {recruits.length > 0 && spend != null && (
-          <div className="rail-spend" title="这个对话和它招来的队友一共花了多少（各自报告的费用之和）">
-            <span>对话花费（含 {recruits.length} 位队友）</span>
-            <span className="rail-spend-v">${spend.toFixed(2)}</span>
-          </div>
-        )}
       </Card>
 
       <Card id="changes" title="改动">
@@ -219,20 +207,6 @@ export function InfoRail({
               <code className="bare">#{task.key}</code>
               <span className="rail-main">{task.title}</span>
               <StateWord state={taskState(task)} />
-            </a>
-          ))}
-        </Card>
-      )}
-
-      {recruits.length > 0 && (
-        <Card id="recruits" title="队友">
-          {recruits.map((a) => (
-            <a key={a.id} className="rail-line link" href={sessionHref(a)} title={`${displayName(a)} · ${a.plugin}${a.model ? " · " + a.model : ""} · ${statusLabel(a.status)}`}>
-              <Avatar agent={a} size={16} />
-              <span className="rail-main">
-                {displayName(a)} <span className="rail-dim">{a.model ?? a.plugin}</span>
-              </span>
-              <Dot tone={agentTone(a.status)} title={statusLabel(a.status)} />
             </a>
           ))}
         </Card>

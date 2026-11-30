@@ -10,4 +10,4 @@ export function workTitleChange(draft: string, current: string): string | undefi
 }
 
 /** The toast the page shows once a rename went through. */
-export const WORK_RENAMED_TOAST = "已更新工作组名称";
+export const WORK_RENAMED_TOAST = "已更新团队名称";

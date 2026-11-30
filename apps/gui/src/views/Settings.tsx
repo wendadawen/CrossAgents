@@ -27,7 +27,6 @@ import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
 import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
-import { LessonsView } from "./Lessons/Lessons";
 import { NodesView } from "./NodesView";
 import { HubPage, NotesPage } from "../features/settings";
 import { ExtensionsView } from "../extensions/page/Extensions";
@@ -65,7 +64,6 @@ const PAGES: { key: string; label: string; icon?: IconName; hint?: string; tool?
   { key: "hub", label: "Hub", hint: "本机后台 Hub：状态、启停、重启换新、日志。", tool: true },
   { key: "usage", label: "用量", hint: "各账号还剩多少额度、什么时候重置。", tool: true },
   { key: "git", label: "Git", hint: "项目仓库的分支、提交图和提交详情（只读）。", tool: true },
-  { key: "lessons", label: "经验", hint: "项目的排障记录。", tool: true },
   { key: "notes", label: "团队笔记", hint: "agent 们共享的备忘，只读。", tool: true },
   { key: "extensions", label: "扩展", hint: "管理扩展：批准新版本、启用或停用。", tool: true },
   { key: "nodes", label: "节点", hint: "中心与已接入节点，浏览它们的目录。", tool: true },
@@ -81,11 +79,10 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
   // entry greyed with the hub's message.
   const devices = useFeatureSupport("devices");
   const git = useFeatureSupport("git");
-  const lessons = useFeatureSupport("lessons");
   // Kept while the hub has not answered, so opening 设置 → 设备 directly does not flash another
   // page; hidden as soon as the hub says it has no such entry.
   const hidden = (f: { known: boolean; show: boolean; disabled: boolean }) => f.known && (!f.show || f.disabled);
-  const pages = PAGES.filter((p) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git)) && (p.key !== "lessons" || !hidden(lessons)));
+  const pages = PAGES.filter((p) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git)));
   const normalizedPage = page === "models" || page === "agents" ? "services" : page;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
@@ -187,8 +184,6 @@ function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
       return <QuotaSection />;
     case "git":
       return <GitView path={rest[0]} />;
-    case "lessons":
-      return <LessonsView />;
     case "notes":
       return <NotesPage />;
     case "hub":

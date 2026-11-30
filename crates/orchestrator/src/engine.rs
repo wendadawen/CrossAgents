@@ -15,7 +15,7 @@ use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, Attachment, ClaimRole, CoreError, Envelope, EventBus,
     EventKind, HandoffKind, HumanItemKind, LeadPlace, MessageId,
     MessageSource, NoteScope, NoticeClass, PlannedTask, Role, Run, RunConfig, RunId, RunMode,
-    RunPolicy, RunStatus, SegmentSession, StopReason, Store, Task, TaskId, TaskReport,
+    RunPolicy, RunStatus, SegmentPlan, SegmentSession, StopReason, Store, Task, TaskId, TaskReport,
     TaskRunOutcome, TaskStatus, WorkspaceVcs,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -190,8 +190,6 @@ pub struct Orchestrator {
     pub(crate) approvals: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     /// Context tokens each agent last reported in use, for handoff cards.
     pub(crate) contexts: std::sync::Mutex<HashMap<AgentId, u64>>,
-    /// Held while a directory is looked up among projects ([`Self::project_for`]).
-    pub(crate) projects_lock: Mutex<()>,
     /// Leads copied for a run, to be archived once the turn that closed it ends; their
     /// checkout goes when they are (`lead_left`).
     pub(crate) leaving: std::sync::Mutex<std::collections::HashSet<AgentId>>,
@@ -298,7 +296,6 @@ impl Orchestrator {
             messaging: Mutex::default(),
             approvals: std::sync::Mutex::default(),
             contexts: std::sync::Mutex::default(),
-            projects_lock: Mutex::default(),
             leaving: std::sync::Mutex::default(),
             land_cleanup: std::sync::Mutex::default(),
             running: std::sync::Mutex::default(),
@@ -1098,11 +1095,12 @@ impl Orchestrator {
         Ok(result)
     }
 
-    /// The run's lead, working in `dir`: `planner` itself, held for the run and moved in
-    /// with its conversation, when its driver resumes a session in another directory (or it
-    /// never started one). Else busy: the run waits until `planner` is free. Busy too when
-    /// `planner` works for another run or is answering a person.
-    async fn lead_in(
+    /// The run's lead, working in `dir`: `planner` itself, held for the run. Moved in with
+    /// its conversation when its driver resumes a session in another directory (or it never
+    /// started one); else in a new CLI session of its own (a segment), and `send_home` brings
+    /// it back to its conversation. Busy when `planner` works for another run, is in a turn
+    /// or is answering a person.
+    pub(crate) async fn lead_in(
         &self,
         planner: &Agent,
         run: RunId,
@@ -1120,12 +1118,26 @@ impl Orchestrator {
             let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
             return Ok((lead, false));
         }
-        // Neither free to move nor never started: it is busy with its own conversation, so
-        // the round waits until it is free instead of making a copy of it.
-        Err(CoreError::Busy(format!(
-            "{} is in the middle of its own conversation elsewhere: the run starts once it is free",
-            planner.name
-        )))
+        // Its driver cannot resume a session in another directory: like a teammate on a task,
+        // the lead itself opens a new CLI session in the run's checkout (a segment of its
+        // life) and goes home, to its own conversation, when the run lets go of it. Busy only
+        // while a person waits on it or something holds it.
+        if self.host.serving_person(planner.id).await {
+            return Err(CoreError::Busy(format!(
+                "{} is answering a person, or a person's message waits for it: try again later",
+                planner.name
+            )));
+        }
+        self.claim(planner, run, None, ClaimRole::Lead, false)
+            .await?;
+        let plan = SegmentPlan::new(SegmentSession::New);
+        if let Err(err) = self.host.begin_segment(planner.id, dir, &plan).await {
+            let _ = self.store.release_agent(planner.id, run).await;
+            let _ = self.host.send_home(planner.id).await;
+            return Err(err);
+        }
+        let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
+        Ok((lead, false))
     }
 
     async fn lead_self(

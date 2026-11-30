@@ -1,5 +1,5 @@
 /* The new-conversation box (Home.tsx). Its bottom line holds every choice a start is set up
-   with, as Cursor's box does: 单人 / 工作组, the model and its reasoning, the workspace and the
+   with, as Cursor's box does: 单人 / 团队, the model and its reasoning, the workspace and the
    machine. The selectors repeat the box's own classes so they win over the older
    `.home-composer .bar-chips …` rules in styles.css. */
 
@@ -14,7 +14,7 @@
 /* A phone's row is short: the chips wrap onto a second line rather than hide off the edge. */
 .composer .bar .chips.narrow { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
 
-/* 单人 / 工作组: a compact two-way switch the height of the chips beside it. */
+/* 单人 / 团队: a compact two-way switch the height of the chips beside it. */
 .composer .bar .mode { flex: none; }
 .composer .bar .mode > button {
   height: 26px;

@@ -187,17 +187,11 @@ impl SessionSetup for CollabSetup {
             agent_env
         };
         let (permission, permissions) = self.permissions(agent).await;
-        let (lessons, groups) = match self.orchestrator.get() {
-            Some(orchestrator) => (
-                orchestrator.lessons_hint(agent).await,
-                orchestrator.groups(agent).await,
-            ),
-            None => (
-                None,
-                crossagents_orchestrator::messaging::groups_of(agent, None),
-            ),
+        let groups = match self.orchestrator.get() {
+            Some(orchestrator) => orchestrator.groups(agent).await,
+            None => crossagents_orchestrator::messaging::groups_of(agent, None),
         };
-        let mut instructions = instructions(agent, &groups, lessons.as_deref());
+        let mut instructions = instructions(agent, &groups);
         // Enabled extensions' own instructions come last and only add to the hub's.
         if let Some(orchestrator) = self.orchestrator.get() {
             instructions = crossagents_orchestrator::protocol::with_extension_prompts(
@@ -276,19 +270,17 @@ impl SessionSetup for CollabSetup {
 }
 
 /// Who the agent is (name, model, card), then how it works with the hub (its role's guide),
-/// then the project's rules when its own CLI would not read them,
-/// then the line saying its project has troubleshooting records.
+/// then the project's rules when its own CLI would not read them.
 fn instructions(
     agent: &Agent,
     groups: &[crossagents_orchestrator::messaging::Group],
-    lessons: Option<&str>,
 ) -> String {
     let guide = crossagents_orchestrator::protocol::guide_for(agent, groups);
     let mut text = format!("{}\n\n{guide}", agent.identity());
     let local_rules = (!crate::runtime::is_remote_agent(agent))
         .then(|| crate::rules::for_agent(agent))
         .flatten();
-    for section in [local_rules.as_deref(), lessons].into_iter().flatten() {
+    if let Some(section) = local_rules.as_deref() {
         text.push_str("\n\n");
         text.push_str(section);
     }

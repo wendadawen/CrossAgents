@@ -11,6 +11,6 @@ export function queueSourceLabel(
   agents: readonly { id: string; name: string }[],
 ): string | undefined {
   if (!from || from.kind === "human" || from.kind === "answer" || from.kind === "notice") return undefined;
-  if (from.kind === "agent") return agents.find((a) => a.id === from.agent_id)?.name ?? "队友";
+  if (from.kind === "agent") return agents.find((a) => a.id === from.agent_id)?.name ?? "成员";
   return "系统";
 }

@@ -528,7 +528,7 @@ button {
   }
 }
 
-/* The line between 设置's own sections and the tool pages (用量, Git, 偏好, 经验, 扩展, 节点). */
+/* The line between 设置's own sections and the tool pages (用量, Git, 偏好, 扩展, 节点). */
 .ca-set-nav-sep {
   height: 1px;
   margin: 6px 4px;

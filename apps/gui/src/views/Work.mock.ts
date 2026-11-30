@@ -76,7 +76,7 @@ function sideWork(init: {
     title: init.title,
     repo: init.repo,
     lead: init.lead.id,
-    team: [],
+    team: init.members.map((m) => m.id),
     created_at: ago(init.minutesAgo + 120),
     updated_at: ago(init.minutesAgo),
   };

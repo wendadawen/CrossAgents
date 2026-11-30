@@ -2,20 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { featureOf, needsShellHeader, redirectOf, screenOf, showsDetail } from "./routes.ts";
 
-const all = { git: true, lessons: true, work: true };
+const all = { git: true, work: true };
 
 test("#/todos goes to the list; pages the hub lacks go to the list too", () => {
   assert.deepEqual(redirectOf(["todos"], all), []);
   assert.deepEqual(redirectOf(["git"], { ...all, git: false }), []);
   assert.deepEqual(redirectOf(["work", "w1"], { ...all, work: false }), []);
-  assert.deepEqual(redirectOf(["lessons"], { ...all, lessons: false }), []);
   assert.deepEqual(redirectOf(["settings", "git"], { ...all, git: false }), []);
   assert.equal(redirectOf(["settings", "git"], all), null);
   assert.equal(featureOf(["s", "a"]), null);
 });
 
 test("the pages that moved into 设置 redirect there, keeping what follows", () => {
-  const none = { git: false, lessons: false, work: false };
+  const none = { git: false, work: false };
   for (const page of ["usage", "extensions", "nodes"]) assert.deepEqual(redirectOf([page], none), ["settings", page]);
   assert.deepEqual(redirectOf(["git", "/repo"], all), ["settings", "git", "/repo"]);
   assert.deepEqual(redirectOf(["extensions", "standup"], all), ["settings", "extensions", "standup"]);
