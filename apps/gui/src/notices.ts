@@ -97,7 +97,11 @@ export function inRun(item: Pick<HumanItem, "run_id" | "from">, run: { id: strin
   return item.run_id ? item.run_id === run.id : item.from === run.planner;
 }
 
-/** The run's open items, in the order the hub listed them: what the run's conversation shows. */
-export function openInRun(items: readonly HumanItem[], run: { id: string; planner: string }): HumanItem[] {
-  return items.filter((item) => item.status === "open" && inRun(item, run));
+/**
+ * What the run waits on the person for, in the order the hub listed them: its open questions and
+ * approvals. A notice (kind `notice`, e.g. run_finish's summary) only tells, so it is not here and
+ * never makes the round 「等你」.
+ */
+export function waitingInRun(items: readonly HumanItem[], run: { id: string; planner: string }): HumanItem[] {
+  return items.filter((item) => item.status === "open" && item.kind !== "notice" && inRun(item, run));
 }

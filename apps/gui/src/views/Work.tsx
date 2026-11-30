@@ -11,7 +11,7 @@ import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
 import { ErrorBox, FileScopeProvider, time, useAgents } from "../components";
 import { useHubData } from "../hub";
-import { openInRun } from "../notices";
+import { waitingInRun } from "../notices";
 import { openTool } from "../panes";
 import { useQuestions } from "../questions";
 import { ChipMenu, type MenuItem } from "../menu";
@@ -141,7 +141,7 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   const currentRun = runDetail.data?.run ?? selected;
   const tasks = runDetail.data?.tasks ?? [];
   // Only what needs a hand counts as 等你; a notice (a run_finish summary) does not.
-  const asks = currentRun ? openInRun(questions.data?.items ?? [], currentRun).filter((item) => item.kind !== "notice") : [];
+  const asks = currentRun ? waitingInRun(questions.data?.items ?? [], currentRun) : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
   const reloadAll = () => {
     detail.reload();

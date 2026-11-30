@@ -62,7 +62,6 @@ import { executorOf } from "../lib/projectView";
 import "./sessiontools.css";
 import "./session-polish.css";
 import { workDecisions, type WorkDecision } from "../lib/workNotes";
-import { LeadStateContext, lastPersonSentAt } from "../lib/endingBanner";
 import { NeedsYouStrip, RunStrip } from "../strips";
 import { useHubData } from "../hub";
 import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
@@ -379,14 +378,12 @@ export function SessionView({
         {!narrow && <WorkContext name={name} agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
-        <LeadStateContext.Provider value={{ working: !!runningTurn, personSentAt: lastPersonSentAt(turns) }}>
         <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} hasMore={!!transcript.has_more} olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)} fetchEarlier={fetchEarlier} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} focusMessageId={focusMessageId}>
           {outgoing.map((m) => (
             <Sending key={m.key} message={m} agent={agent} />
           ))}
           {bottom}
         </Conversation>
-        </LeadStateContext.Provider>
         </LiveInfo.Provider>
         {rail && side && (
           <aside className="rail rail-run" aria-label={sideLabel}>
