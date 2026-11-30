@@ -7,8 +7,37 @@ export type { UpdateMirrorConfig, UpdateMirrorMode };
 
 export type HubResponse = { status: number; body: string };
 
-/** A development build of the hub running where the GUI's own would (src-tauri/src/startup.rs). */
-export type DevHub = { exe: string; running: string; shipped: string };
+/** What the desktop knows of the local hub (src-tauri/src/startup.rs `hub_status`). Fields are snake_case. */
+export type HubStatus = {
+  running: boolean;
+  pid: number | null;
+  running_version: string | null;
+  shipped_version: string | null;
+  ui_version: string;
+  /** The shipped hub is newer than the running one. */
+  update_available: boolean;
+  /** The running hub is older than this GUI. */
+  older_than_ui: boolean;
+  /** RFC 3339. */
+  started_at: string | null;
+  uptime_secs: number | null;
+  /** The person stopped it: the desktop will not start it again until asked. */
+  manually_stopped: boolean;
+};
+
+/** The tail of the newest hub log; oldest line first. */
+export type HubLogs = { file: string; lines: string[] };
+
+/** Control of the local hub; every call rejects in remote mode. */
+export type HubControl = {
+  status(): Promise<HubStatus>;
+  start(): Promise<HubStatus>;
+  /** `agents`: stop the agents' processes too. */
+  stop(agents: boolean): Promise<HubStatus>;
+  /** Stops the running hub and starts the shipped one. */
+  restart(): Promise<HubStatus>;
+  logs(lines?: number): Promise<HubLogs>;
+};
 
 /** Where the GUI's own update stands (src-tauri/src/updates.rs). Times are ISO strings. */
 export type UpdateState =
@@ -195,10 +224,8 @@ export interface CrossAgentsBridge {
    * and `{"type":"gone"}`. Returns an unsubscribe function.
    */
   onTerminal?(listener: (id: string, data: string) => void): () => void;
-  /** The development hub running instead of the shipped one; null when it is ours (or remote). Packaged GUI only. */
-  devHub?(): Promise<DevHub | null>;
-  /** Stops the development hub and starts the shipped one. Rejects with the reason it could not (e.g. remote mode). */
-  useShippedHub?(): Promise<void>;
+  /** Status and control of the local hub; absent in a plain browser. */
+  hub?: HubControl;
   /** Asks for a folder in the system dialog; null when cancelled. Rejects in remote mode (the folder is on the hub's machine). */
   pickFolder?(): Promise<string | null>;
   writeClipboard?(text: string): Promise<void>;

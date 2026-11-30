@@ -32,7 +32,7 @@ import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
 import { LessonsView } from "./Lessons/Lessons";
 import { NodesView } from "./NodesView";
-import { NotesPage } from "../features/settings";
+import { HubPage, NotesPage } from "../features/settings";
 import { ExtensionsView } from "../extensions/page/Extensions";
 import { ExtensionDetail } from "../extensions/page/Detail";
 import "../usage.css";
@@ -65,6 +65,7 @@ const PAGES: { key: string; label: string; icon?: IconName; hint?: string; tool?
     hint: "管理中心与已配对设备，可改名、调整权限或吊销。",
   },
   { key: "about", label: "关于", icon: "info" },
+  { key: "hub", label: "Hub", hint: "本机后台 Hub：状态、启停、重启换新、日志。", tool: true },
   { key: "usage", label: "用量", hint: "各账号还剩多少额度、什么时候重置。", tool: true },
   { key: "git", label: "Git", hint: "项目仓库的分支、提交图和提交详情（只读）。", tool: true },
   { key: "lessons", label: "经验", hint: "项目的排障记录。", tool: true },
@@ -193,6 +194,8 @@ function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
       return <LessonsView />;
     case "notes":
       return <NotesPage />;
+    case "hub":
+      return <HubPage />;
     case "extensions":
       return rest[0] ? <ExtensionDetail name={rest[0]} /> : <ExtensionsView />;
     case "nodes":

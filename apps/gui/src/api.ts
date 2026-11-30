@@ -1,3 +1,4 @@
+import { isUnknownRoute, STALE_HUB_404 } from "./features/settings/hubModel.ts";
 import type { ApplyRerun } from "@bindings/ApplyRerun";
 // Typed client for the hub's local API (docs/DESIGN.md §11). Inside the Tauri desktop app requests go
 // through the bridge to the Rust backend, which adds the bearer token; in a plain
@@ -164,6 +165,8 @@ function errorFromBody(status: number, body: string): ApiError {
   } catch {
     // Not an API error body.
   }
+  // An old hub answers a route it does not have with a bare 404; a real "not found" has a body.
+  if (!parsed && isUnknownRoute(status, body)) return new ApiError(status, "route_missing", STALE_HUB_404);
   return new ApiError(
     status,
     parsed?.error.code ?? (status === TRANSPORT_STATUS ? "unreachable" : "http"),
