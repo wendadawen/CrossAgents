@@ -1,4 +1,4 @@
-// A round's side (docs/design/v4 §2.1): what the person looks at beside the Leader's
+// A round's side: what the person looks at beside the Leader's
 // conversation, shared by a work group's page (Work.tsx) and a run's own page (Run.tsx). It
 // answers one question — how far has this round got, and is anything waiting on me:
 //
@@ -8,7 +8,7 @@
 //
 // 设置 (计划 and 合并, each 手动 / 自动) sits at the foot of the side as two small segmented
 // rows (RoundSettings), saved at once. Everything else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
-// and is not on the page (docs/design/v4 §1.3).
+// and is not on the page.
 
 import { useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
@@ -102,7 +102,7 @@ export function runWord(run: Run, tasks: Task[] = []): Word {
 }
 
 /**
- * The round's word for the header (docs/design/v4 第 3 点): only 在做, 等你 and 失败. A round
+ * The round's word for the header: only 在做, 等你 and 失败. A round
  * that ended well, or was cancelled, says nothing there: it is not a state anyone acts on.
  */
 export function headWord(run: Run, tasks: Task[] = []): Word | undefined {
@@ -252,8 +252,8 @@ function TaskLines({ lines, selected }: { lines: Line[]; selected?: string }) {
 }
 
 /**
- * 「Leader 停下了」: the hub woke the Leader as often as it may and the round still stands
- * (docs/design/v4 第 8 点). 继续 hands the allowance out again; nothing else about the
+ * 「Leader 停下了」: the hub woke the Leader as often as it may and the round still stands.
+ * 继续 hands the allowance out again; nothing else about the
  * wakeups is on the page.
  */
 function LeaderStopped({ run }: { run: Run }) {
@@ -404,8 +404,8 @@ export function ProgressStrip({ run, tasks, agents, inline = false, waiting = fa
   const you = waiting || lines.some((l) => l.word.tone === "you");
   const label = `${lines.length > 0 ? `进度 ${done}/${lines.length}` : "进度"}${you ? " · 等你" : ""}`;
   return (
-    // `inline`: in the header, under the title, in place of the Leader's name (docs/design/v4
-    // §6.4): the progress costs no row of its own on a phone.
+    // `inline`: in the header, under the title, in place of the Leader's name: the progress costs
+    // no row of its own on a phone.
     <button type="button" className={`ca-work-strip ${inline ? "inline" : ""}`.trim()} onClick={toggle} aria-expanded={open} aria-label={label}>
       {lines.length > 0 && (
         <span className="ca-work-mini" aria-hidden="true">
@@ -429,7 +429,7 @@ const MANUAL_AUTO = [
 ] as const;
 
 /**
- * 设置 (docs/design/v4 第 9 点), at the foot of the side: whether a plan waits for the person's
+ * 设置, at the foot of the side: whether a plan waits for the person's
  * approval, and whether a finished round waits for them to merge it. A change is saved at once on
  * this round (the rounds after it start from it); a failure says so right there.
  */

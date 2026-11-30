@@ -1,4 +1,4 @@
-// The app's height on a phone is the height the person can see (docs/design/v4 §6.0.1, rule 6).
+// The app's height on a phone is the height the person can see.
 //
 // When the soft keyboard comes up there are three ways a phone deals with the page:
 // - Chrome on Android with `interactive-widget=resizes-content` (index.html) and the Android app,

@@ -1,6 +1,6 @@
 // The height of the bottom dock, dragged by the user and remembered per browser, and the drag that
 // sets it. The list and panel widths are fixed now (280 / 480, styles/tokens.css); the bottom dock
-// itself goes in round 4 (docs/design/v5 ARCHITECTURE §4.1), and this file with it.
+// itself goes in round 4, and this file with it.
 
 import { useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 

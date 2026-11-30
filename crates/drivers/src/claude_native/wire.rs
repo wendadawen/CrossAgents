@@ -2473,7 +2473,7 @@ mod tests {
 
     /// A new process does not know its window until the first turn's `result`: the deltas
     /// before it say the model's best-known one, so the context ring is there from the first
-    /// request (docs/design/v4 第 16 点), and the window the result says wins after it.
+    /// request, and the window the result says wins after it.
     #[test]
     fn a_new_translator_reports_the_model_s_window_before_the_result() {
         let delta = json!({ "type": "stream_event", "event": { "type": "message_delta",

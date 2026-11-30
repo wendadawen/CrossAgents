@@ -201,7 +201,7 @@ async function runUiRegression(page, url) {
   };
 }
 
-// Scenarios that must fit a 390px phone without sideways scrolling (docs/design/v5 ARCHITECTURE §4.3):
+// Scenarios that must fit a 390px phone without sideways scrolling:
 // each new v5 scene is added here; the check runs on a touch viewport, where the shell is one screen.
 const NARROW_SCENARIOS = ["v5-offline", "v5-list", "v5-list-calm"];
 

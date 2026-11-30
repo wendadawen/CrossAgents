@@ -78,7 +78,7 @@ export function useRun(runId: string) {
 
 
 /**
- * A run is its Leader's conversation (docs/design/v4 §2.1). A round of a work group is shown as
+ * A run is its Leader's conversation. A round of a work group is shown as
  * that work group's page, on this round, so the two never differ; the route stays, so a task
  * opened from it still opens beside it. A run on its own gets the same page without the round
  * picker: the Leader's header with the run's title, the round's side, 设置 / 看改动 / 删除 in ⋯.
@@ -343,8 +343,7 @@ function Who({ agent, label }: { agent: Agent; label?: string }) {
 }
 
 /**
- * What the person settles when approving a plan: who does each task, on which model
- * (docs/design/v4 §2.1). Shared by the dock in the Leader's conversation. The run's policy is
+ * What the person settles when approving a plan: who does each task, on which model. Shared by the dock in the Leader's conversation. The run's policy is
  * kept as it is: 计划 and 合并 are changed in the work group's 设置, nothing else is asked.
  */
 export function usePlanApproval(run: Run, busy: boolean) {

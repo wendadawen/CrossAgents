@@ -30,14 +30,14 @@ use crossagents_api_types::{
     FinishRequest, GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph,
     GitGraphRef, GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef,
     GraphRefKind, HealthResponse, HubInfo, ImageContent, InitRepoRequest, LandRequest,
-    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse, ListCouncilsResponse,
+    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse,
     ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
     ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent,
     PluginInfo, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
     RenameWorkRequest,
     ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
     SearchSessionsResponse, SendMessageRequest, SendMessageResponse, SetAccountEgressRequest,
-    SetModelRequest, SetPluginModelsRequest, SetTopicRequest, StartCouncilRequest,
+    SetModelRequest, SetPluginModelsRequest, SetTopicRequest,
     TaskReviewRequest, TaskTrace, ToolCallDetailResponse, Transcript, TurnDiffResponse,
     UpdateAccountRequest, UpdateRunPolicyRequest, UploadAvatarsRequest, UploadAvatarsResponse,
     UsageGroup, UsageResponse, UsageSeriesGroup, UsageSeriesRange, UsageSeriesResponse,
@@ -148,11 +148,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/agents", get(list_agents).post(create_agent))
         .route("/v1/session-candidates", get(session_candidates))
         .route(
-            "/v1/sessions/import",
-            get(crate::session_import::import_candidates)
-                .post(crate::session_import::import_session),
-        )
-        .route(
             "/v1/agents/{key}/chat",
             post(start_chat).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)),
         )
@@ -207,8 +202,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/notes", get(list_notes))
         .route("/v1/search/sessions", get(search_sessions))
-        .route("/v1/council", get(list_councils).post(start_council))
-        .route("/v1/council/{id}", get(get_council))
         .route("/v1/background", get(background))
         .route("/v1/background/reminders/{id}", delete(cancel_reminder))
         .route("/v1/extensions", get(list_extensions))
@@ -1893,74 +1886,6 @@ async fn search_sessions(
         })
         .await?;
     Ok(Json(SearchSessionsResponse { query: q, hits }))
-}
-
-#[derive(Deserialize)]
-struct CouncilListQuery {
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[derive(Deserialize)]
-struct StartCouncilQuery {
-    /// When `false` (default for GUI live polling), returns the initial `Running` record at once
-    /// while seats execute in the background. When `true` (default), waits until completion.
-    #[serde(default = "default_wait_true")]
-    wait: bool,
-}
-
-fn default_wait_true() -> bool {
-    true
-}
-
-/// `GET /v1/council`: list recent multi-model council consultations, newest first.
-async fn list_councils(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<CouncilListQuery>,
-) -> ApiResult<Json<ListCouncilsResponse>> {
-    let councils = state
-        .store()
-        .list_councils(query.limit.unwrap_or(25).clamp(1, 100))
-        .await?;
-    Ok(Json(ListCouncilsResponse { councils }))
-}
-
-/// `GET /v1/council/{id}`: fetch one council consultation record (including live seat progress).
-async fn get_council(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crossagents_core::CouncilRecord>> {
-    let record = state.store().get_council(&id).await?;
-    Ok(Json(record))
-}
-
-/// `POST /v1/council`: start a multi-model council consultation across 2..=5 seats.
-async fn start_council(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<StartCouncilQuery>,
-    Json(req): Json<StartCouncilRequest>,
-) -> ApiResult<Json<crossagents_core::CouncilRecord>> {
-    let (initial, handle) = crate::council::start_council(
-        state.runtime.clone(),
-        state.bus.clone(),
-        crate::council::CouncilParams {
-            question: req.question,
-            context: req.context,
-            mode: req.mode,
-            members: req.members,
-            cwd: req.cwd,
-            requested_by: req.requested_by,
-            home: state.home.clone(),
-        },
-    )
-    .await?;
-    if !query.wait {
-        return Ok(Json(initial));
-    }
-    let finished = handle
-        .await
-        .map_err(|e| AppError::from(CoreError::Agent(format!("council task panicked: {e}"))))?;
-    Ok(Json(finished))
 }
 
 /// The background board: every agent's reminders and watches, and the tasks being verified.

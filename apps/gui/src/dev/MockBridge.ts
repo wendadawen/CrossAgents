@@ -974,33 +974,6 @@ export class MockBridge implements CrossAgentsBridge {
         }
         return json(200, { query: q, hits: hits.slice(0, Number(url.searchParams.get("limit") ?? 20)) });
       }
-      if (p === "/v1/council") {
-        if ((method as string) === "POST") {
-          const req = (body ?? {}) as { question?: string; mode?: "independent" | "debate"; members?: { label?: string; plugin?: string; model?: string }[] };
-          const now = new Date().toISOString();
-          return json(200, {
-            id: "council-mock",
-            question: req.question ?? "",
-            mode: req.mode ?? "independent",
-            status: "completed",
-            members: (req.members ?? []).map((mem, i) => ({
-              seat: String.fromCharCode(65 + i),
-              label: mem.label || mem.model || `Seat ${i + 1}`,
-              plugin: mem.plugin || "claude-native",
-              model: mem.model ?? null,
-              status: "ok",
-              round1: `Mock response from ${mem.label || mem.model || `Seat ${i + 1}`}.`,
-              duration_ms: 420,
-            })),
-            created_at: now,
-            updated_at: now,
-          });
-        }
-        return json(200, { councils: [] });
-      }
-      if ((m = p.match(/^\/v1\/council\/([^/]+)$/))) {
-        return notFound("council");
-      }
       if (p === "/v1/runs") return json(200, { runs: s.runs.map((d) => d.run) });
       if (p === "/v1/works") return json(200, { works: s.works ?? [] });
       if ((m = p.match(/^\/v1\/works\/([^/]+)$/))) {

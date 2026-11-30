@@ -1,4 +1,4 @@
-// What a finger or the mouse does on a conversation row (docs/design/v5 README §2.2):
+// What a finger or the mouse does on a conversation row:
 //  · mouse: press and move a little → the row is dragged;
 //  · touch: press and hold still → the row's menu opens; keep going and move → it is dragged;
 //    move before the hold is up → it is a scroll and nothing happens.

@@ -7,7 +7,7 @@ import { hasActiveBackOverlay } from "../lib/backStack";
 type SwipeState = { tracking: boolean; active: boolean; startX: number; startY: number; dx: number; timer: number | null };
 
 const EDGE = 32;
-const SKIP = "[role='dialog'], .ca-sheet, .ca-sheet-backdrop, .council-backdrop, .rail-drawer, .menu, .more-menu, .table-scroll, .ca-dir-crumbs, pre, input[type='range']";
+const SKIP = "[role='dialog'], .ca-sheet, .ca-sheet-backdrop, .rail-drawer, .menu, .more-menu, .table-scroll, .ca-dir-crumbs, pre, input[type='range']";
 
 export function useSwipeBack({ enabled, resetKey, onBack }: { enabled: boolean; resetKey: string; onBack: () => void }) {
   const ref = useRef<HTMLDivElement | null>(null);

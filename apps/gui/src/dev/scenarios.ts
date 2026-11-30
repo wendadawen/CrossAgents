@@ -248,7 +248,7 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
-  { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接（docs/design/v4/phone-real）", build: () => workPhone() },
+  { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {
     const scene = relayScene();
@@ -1362,7 +1362,7 @@ SCENARIOS.push({
   build: () => SCENARIOS[0].build(),
 });
 
-/** The shell's banners: the link to the hub is down and an update is waiting (docs/design/v5 README §5 Banner). */
+/** The shell's banners: the link to the hub is down and an update is waiting. */
 SCENARIOS.push({
   key: "v5-offline",
   label: "v5 断开和有更新",
@@ -1380,7 +1380,7 @@ SCENARIOS.push({
   },
 });
 
-/** The conversation list with 「等你」 on top (docs/design/v5 ARCHITECTURE §4.4). */
+/** The conversation list with 「等你」 on top. */
 SCENARIOS.push(
   {
     key: "v5-list",
@@ -1642,7 +1642,7 @@ function filesPaneOutline() {
   };
 }
 
-/** The v3 conversation (docs/design/v3 v3-d-chat): what each part of the page looks like now. */
+/** The v3 conversation: what each part of the page looks like now. */
 function chatV3(used = 76_000) {
   const solo = soloSession();
   const jasper = agent({ name: "jasper", plugin: "claude", model: "claude-opus-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: "评测分数排查", profile: { display_name: "Jasper", color: "amber" } });

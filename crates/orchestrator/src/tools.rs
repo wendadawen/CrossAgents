@@ -182,39 +182,6 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
-        name: "council_consult",
-        description: "Consult 2 to 5 models or teammates in parallel on the same question. In `independent` mode each seat answers without seeing the others; in `debate` mode a second round shares anonymized Round 1 answers so each seat critiques blind spots and refines its stance. Fails clearly per seat if a requested model is unavailable—never silently substitutes another model.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "question": { "type": "string", "description": "The core question, decision, or review prompt for every council seat." },
-                    "context": { "type": "string", "description": "Optional shared background context, constraints, or code excerpts." },
-                    "mode": { "type": "string", "enum": ["independent", "debate"], "description": "independent (1 round, default) or debate (2 rounds with anonymized cross-critique)." },
-                    "members": {
-                        "type": "array",
-                        "minItems": 2,
-                        "maxItems": 5,
-                        "description": "2 to 5 council seats (specify model + optional plugin, or an existing teammate name in agent).",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "label": { "type": "string" },
-                                "plugin": { "type": "string", "description": "Plugin name (e.g. claude-native, codex-native, cursor-native, antigravity-native). Optional if model or agent identifies it." },
-                                "model": { "type": "string", "description": "Exact model id to run." },
-                                "agent": { "type": "string", "description": "Existing teammate/session name or id to clone cleanly for this seat." },
-                                "effort": { "type": "string", "description": "Optional reasoning effort override." },
-                                "perspective": { "type": "string", "description": "Optional framing/angle for this seat (e.g. security reviewer, performance focus)." }
-                            }
-                        }
-                    },
-                    "cwd": { "type": "string", "description": "Optional working directory for council sessions (defaults to yours)." }
-                }),
-                &["question", "members"],
-            )
-        },
-    },
-    ToolDef {
         name: "remind_set",
         description: "Wake yourself later with a note: after_minutes, or at (RFC 3339). With task and only_if_open, it fires only if that task has not ended by then. A wait is cut to 7 days; when it was, the wake says the thing you waited for did not happen. The reminder arrives in your notices. At most 20 at a time.",
         groups: ALL,
@@ -1519,7 +1486,6 @@ impl Orchestrator {
             }
             "session_search" => self.session_search_tool(caller, input).await,
             "session_read" => self.session_read_tool(input).await,
-            "council_consult" => self.council_consult_tool(caller, input).await,
             browser if crate::browser::is_browser_tool(browser) => {
                 self.browser_tool(caller, browser, input).await
             }
@@ -1718,38 +1684,6 @@ impl Orchestrator {
             "showing_range": [slice_range.start, slice_range.end],
             "turns": out_turns,
         }))
-    }
-
-    async fn council_consult_tool(&self, caller: &Agent, input: Value) -> Result<Value, CoreError> {
-        #[derive(Deserialize)]
-        struct A {
-            question: String,
-            #[serde(default)]
-            context: Option<String>,
-            #[serde(default)]
-            mode: crossagents_core::CouncilMode,
-            members: Vec<crossagents_core::CouncilMemberSpec>,
-            #[serde(default)]
-            cwd: Option<String>,
-        }
-        let a: A = args(input)?;
-        if a.question.trim().is_empty() {
-            return Err(CoreError::InvalidName("question cannot be empty".into()));
-        }
-        if !(2..=5).contains(&a.members.len()) {
-            return Err(CoreError::InvalidName(
-                "council requires between 2 and 5 members".into(),
-            ));
-        }
-        let cwd = a
-            .cwd
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| Some(caller.cwd.to_string_lossy().into_owned()));
-        let record = self
-            .host
-            .run_council(caller.id, a.question, a.context, a.mode, a.members, cwd)
-            .await?;
-        serde_json::to_value(record).map_err(|e| CoreError::Storage(e.to_string()))
     }
 }
 

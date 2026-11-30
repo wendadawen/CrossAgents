@@ -464,9 +464,9 @@ struct ConfigFile {
 /// One `[mcp.<name>]` entry: a stdio MCP server mounted into every agent session.
 ///
 /// ```toml
-/// [mcp.doubao]
-/// command = ["node", "C:/tools/doubao-mcp/server.mjs"]
-/// env = { DOUBAO_PAINTER_HOME = "C:/tools/dsh-doubao-painter" }
+/// [mcp.imagegen]
+/// command = ["node", "C:/tools/imagegen/server.mjs"]
+/// env = { IMAGEGEN_HOME = "C:/tools/imagegen" }
 /// ```
 #[derive(Debug, Default, Deserialize)]
 struct McpSection {
@@ -771,9 +771,9 @@ claude-work = "allow_direct"
         std::fs::write(
             paths.config(),
             r#"
-[mcp.doubao]
-command = ["node", "C:/tools/doubao-mcp/server.mjs"]
-env = { DOUBAO_PAINTER_HOME = "C:/tools/dsh-doubao-painter" }
+[mcp.imagegen]
+command = ["node", "C:/tools/imagegen/server.mjs"]
+env = { IMAGEGEN_HOME = "C:/tools/imagegen" }
 
 [mcp.broken]
 env = { A = "b" }
@@ -784,15 +784,15 @@ env = { A = "b" }
         // The entry without a command is a mistake in the file, not a failure to start.
         assert_eq!(config.mcp_servers.len(), 1);
         let server = &config.mcp_servers[0];
-        assert_eq!(server.name, "doubao");
+        assert_eq!(server.name, "imagegen");
         assert_eq!(server.command, PathBuf::from("node"));
         assert_eq!(
             server.args,
-            vec!["C:/tools/doubao-mcp/server.mjs".to_owned()]
+            vec!["C:/tools/imagegen/server.mjs".to_owned()]
         );
         assert_eq!(
-            server.env.get("DOUBAO_PAINTER_HOME").map(String::as_str),
-            Some("C:/tools/dsh-doubao-painter")
+            server.env.get("IMAGEGEN_HOME").map(String::as_str),
+            Some("C:/tools/imagegen")
         );
     }
 

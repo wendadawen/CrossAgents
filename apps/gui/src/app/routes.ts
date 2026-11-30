@@ -1,4 +1,4 @@
-// What the shell decides from the route alone (pure; docs/design/v5 ARCHITECTURE §4.1 第 1 轮).
+// What the shell decides from the route alone (pure).
 import { isDetailRoute, isSettingsRoot } from "../lib/routes.ts";
 
 /** The features whose pages an older (or refusing) hub does not have. */

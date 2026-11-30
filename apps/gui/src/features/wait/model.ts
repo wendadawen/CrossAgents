@@ -1,5 +1,5 @@
 /**
- * 「等你」的 view-model（docs/design/v5 README §2.5、§3.3、§6；ARCHITECTURE §2.1）。
+ * 「等你」的 view-model。
  *
  * 把 question、permission、待批准的计划、待合并的轮汇成一组条目；列表顶部和对话输入框上方共用
  * 这一份输出。纯函数：不 import React 和数据层运行时，now 作参数。出错、通知不进「等你」

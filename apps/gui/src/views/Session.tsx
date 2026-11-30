@@ -1,5 +1,3 @@
-import { Scale } from "lucide-react";
-import { CouncilModal } from "../CouncilModal";
 import { NarrowBackButton } from "../shell/BackButton";
 import { writeClipboard } from "../lib/clipboard";
 import { isImeEvent } from "../lib/ime";
@@ -160,7 +158,6 @@ export function SessionView({
   const tree = useRunTree();
   const agents = useAgents();
   const [draft, setDraft] = useState("");
-  const [councilOpen, setCouncilOpen] = useState(false);
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
   const execution = useHubData(
@@ -374,11 +371,10 @@ export function SessionView({
           reloadExecution={execution.reload}
           extras={head}
           backTask={backTask}
-          onOpenCouncil={() => setCouncilOpen(true)}
           onClose={onClose ?? onClosePane}
         />
         {head?.below}
-        {/* A phone: one screen, one question (docs/design/v4 §6.4); the folded list goes. */}
+        {/* A phone: one screen, one question; the folded list goes. */}
         {!narrow && <WorkContext agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
@@ -444,14 +440,6 @@ export function SessionView({
             <Composer agent={agent} capabilities={capabilities} driver={transcript.driver} delivery={transcript.delivery} draft={draft} setDraft={setDraft} plans={pendingPlans} onPlanDone={reload} mates={mates} />
           )}
         </div>
-        {councilOpen && (
-          <CouncilModal
-            agent={agent}
-            initialQuestion={draft}
-            onClose={() => setCouncilOpen(false)}
-            onSendDigest={(md) => setDraft(md)}
-          />
-        )}
       </section>
     </SideSlot.Provider>
     </CiteContext.Provider>
@@ -563,7 +551,7 @@ function ResumePanel({ agent, onClose }: { agent: Agent; onClose: () => void }) 
 export type HeaderMenuItem = { key: string; label: string; sub?: string; icon?: IconName; danger?: boolean; onPick: () => void };
 
 /**
- * What a page built on a conversation (a work group: docs/design/v4 §2.1) adds to the
+ * What a page built on a conversation (a work group) adds to the
  * conversation's own header, instead of replacing it: the lead's name, model and context ring
  * stay.
  */
@@ -604,11 +592,11 @@ function BackToTeam({ task }: { task: { id: string; run: string } }) {
 }
 
 /**
- * The conversation's header (docs/design/v3 v3-d-chat / v3-p-chat): its title, who and which
+ * The conversation's header: its title, who and which
  * model, one state word while it works or failed (nothing while idle), and on the right the
  * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail. A session working a task
- * says 在做 #key / 检查 #key as its state word, linked to the task; 中断任务 #key is in ⋯
- * (docs/design/v4 第 15 点). A Leader says nothing extra: its work group's page is the round.
+ * says 在做 #key / 检查 #key as its state word, linked to the task; 中断任务 #key is in ⋯.
+ * A Leader says nothing extra: its work group's page is the round.
  */
 function Header({
   agent,
@@ -619,7 +607,6 @@ function Header({
   reloadExecution,
   extras,
   backTask,
-  onOpenCouncil,
   onClose,
 }: {
   agent: Agent;
@@ -631,7 +618,6 @@ function Header({
   extras?: HeaderExtras;
   /** An execution session's task, for the way back to its team conversation. */
   backTask?: { id: string; run: string };
-  onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -659,7 +645,7 @@ function Header({
   const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
   const sub = useSideSlot().narrow ? extras?.sub : undefined;
   // A work group's page (or a run's) is the group, not the Leader: the Leader's own doors
-  // (名片, 终端恢复, Council, 提交图) stay on its own conversation page.
+  // (名片, 终端恢复, 提交图) stay on its own conversation page.
   const group = titled;
 
   async function run(action: () => Promise<unknown>) {
@@ -748,7 +734,6 @@ function Header({
           stop={agent.status !== "stopped" ? (close) => stop.click(() => { close(); void run(() => api.stopAgent(agent.id)); }) : undefined}
           toggleResume={() => setResume(!resume)}
           graph={!external && !group ? () => openTool("graph", { agent: agent.name }) : undefined}
-          council={group ? undefined : onOpenCouncil}
           profile={!external && !group ? () => setProfile(!profile) : undefined}
           noResume={group}
         />
@@ -809,7 +794,6 @@ function MoreMenu({
   stop,
   toggleResume,
   graph,
-  council,
   profile,
   noResume,
   extra,
@@ -828,7 +812,6 @@ function MoreMenu({
   stop?: (close: () => void) => void;
   toggleResume: () => void;
   graph?: () => void;
-  council?: () => void;
   profile?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -906,7 +889,6 @@ function MoreMenu({
           {!!extra?.length && <div className="more-sep" role="separator" />}
           {!noResume && <MoreItem icon={<Icon name="terminal" size={13} />} label={resume ? "收起终端恢复" : "终端恢复"} tip="复制原生恢复命令，在终端里用同一个 session id 接着聊" onClick={pick(toggleResume)} />}
           {profile && <MoreItem item="profile" icon={<Icon name="account" size={13} />} label="名片" tip="名字、头像、人设和模型" onClick={pick(profile)} />}
-          {council && <MoreItem icon={<Scale size={13} className="icon" aria-hidden="true" />} label="Council" tip="几个模型并行回答，再交叉互评" onClick={pick(council)} />}
           {graph && <MoreItem icon={<Icon name="branch" size={13} />} label="提交图" tip="在右侧工具列看这个会话检出的提交：HEAD 和本地分支" onClick={pick(graph)} />}
         </div>
       )}
@@ -1317,7 +1299,7 @@ function RoundDivider({ round }: { round: RoundMark & { round_id?: string } }) {
         {round.title}
       </span>
       <span className={`round-state ${state.tone}`}>
-        {/* A round that ended well, landed or not, is 「完成」 (docs/design/v4 第 4 节, §6.4). */}
+        {/* A round that ended well, landed or not, is 「完成」. */}
         <span aria-hidden="true">{state.glyph}</span> {state.tone === "ok" ? "完成" : state.word}
       </span>
       <span className="round-at" title={time(round.at)}>
@@ -1535,8 +1517,8 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
 const ShownLive = createContext<{ id: string | null; set: (id: string | null) => void }>({ id: null, set: () => {} });
 
 /**
- * A run of tool calls, commands, file reads and reasoning: folded to one 「过程」 entry
- * (docs/design/v3/README.md), never a count of what it did. Opened, it lists each step, and a
+ * A run of tool calls, commands, file reads and reasoning: folded to one 「过程」 entry,
+ * never a count of what it did. Opened, it lists each step, and a
  * step opens to its output. A step that failed tints the entry; why is in the list.
  *
  * `live` is set on the turn's last block while the turn runs: while the newest step is on screen
@@ -1837,7 +1819,7 @@ function TurnFoot({ turn }: { turn: TranscriptTurn }) {
 
 /**
  * A turn that changed files ends with 「查看改动」: its diff opens in the tool column. No count of
- * files or lines (docs/design/v3/README.md); the paths are in the hover text.
+ * files or lines; the paths are in the hover text.
  */
 function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
   const files = turn.diff!.files;

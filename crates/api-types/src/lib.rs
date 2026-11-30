@@ -2332,32 +2332,6 @@ pub struct SearchSessionsResponse {
     pub hits: Vec<crossagents_core::SessionSearchHit>,
 }
 
-/// `POST /v1/council`: consult 2..=5 models or teammates in parallel on one question.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StartCouncilRequest {
-    pub question: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub context: Option<String>,
-    #[serde(default)]
-    pub mode: crossagents_core::CouncilMode,
-    pub members: Vec<crossagents_core::CouncilMemberSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cwd: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub requested_by: Option<AgentId>,
-}
-
-/// `GET /v1/council`: recent council records, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListCouncilsResponse {
-    pub councils: Vec<crossagents_core::CouncilRecord>,
-}
-
 /// Automatic continuation for a run that is already going: on or off, and its limits. The
 /// cap is for the whole run, not per task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2878,70 +2852,12 @@ pub struct ListAccountsResponse {
     pub accounts: Vec<crossagents_core::Account>,
 }
 
-/// An external CLI session found on this machine that can be imported into CrossAgents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportableSession {
-    pub plugin: String,
-    pub session_id: String,
-    pub cwd: String,
-    pub title: String,
-    pub updated_at: DateTime<Utc>,
-    pub turns: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub account: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub existing_agent_id: Option<AgentId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub existing_agent_name: Option<String>,
-}
-
-/// `GET /v1/sessions/import`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportSessionsResponse {
-    pub candidates: Vec<ImportableSession>,
-}
-
 /// `POST /v1/agents/{key}/cwd`: moves a session to another working directory (rehoming a
 /// standalone chat into a project, or moving between projects).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetCwdRequest {
     pub cwd: String,
-}
-
-/// `POST /v1/sessions/import`: imports an external CLI session as a CrossAgents agent so the
-/// conversation can continue here via the driver's `resume` capability.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportSessionRequest {
-    pub plugin: String,
-    pub session_id: String,
-    #[serde(default)]
-    #[ts(optional)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub account: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub name: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub model: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub permission: Option<String>,
 }
 
 /// Outcome of the most recent explicit self-check run for an account.
@@ -4241,8 +4157,6 @@ mod tests {
         crossagents_core::TaskBudget::export_all(&cfg).unwrap();
         crossagents_core::LeadPhaseModels::export_all(&cfg).unwrap();
         crossagents_core::SessionSearchHit::export_all(&cfg).unwrap();
-        crossagents_core::CouncilRecord::export_all(&cfg).unwrap();
-        crossagents_core::CouncilMemberSpec::export_all(&cfg).unwrap();
     }
 
     /// The list `/v1/info` carries: a hub that predates the field omits it, and the GUI hides

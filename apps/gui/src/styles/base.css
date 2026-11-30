@@ -1,4 +1,4 @@
-/* 元素级排版和重置（docs/design/v5/ARCHITECTURE.md §2.5）。只用 tokens.css 的变量，
+/* 元素级排版和重置。只用 tokens.css 的变量，
    不选类名，不写外壳排法。旧的 styles.css 在它之后加载，旧页面自己的元素规则仍然生效。 */
 
 *, *::before, *::after { box-sizing: border-box; }

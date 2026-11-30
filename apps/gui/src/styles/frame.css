@@ -1,5 +1,5 @@
-/* The frame: where the list, the main area and the panel sit at each width
-   (docs/design/v5 ARCHITECTURE §2.4). The only file that knows 1179 / 1180 — and, with the
+/* The frame: where the list, the main area and the panel sit at each width.
+   The only file that knows 1179 / 1180 — and, with the
    components, 719 / 720 — measured on the app's own width (`container: app`), not the window's.
 
    ≥ 1180        list 280 │ main │ panel 480 (when open)

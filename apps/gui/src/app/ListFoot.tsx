@@ -1,7 +1,7 @@
 import { SlidersHorizontal } from "lucide-react";
 import styles from "./ListFoot.module.css";
 
-/** The foot of the list column: 设置 (the old icon bar's gear moved here, docs/design/v5 README §2.1). */
+/** The foot of the list column: 设置 (the old icon bar's gear moved here). */
 export function ListFoot({ current }: { current: boolean }) {
   return (
     <div className={styles.foot}>

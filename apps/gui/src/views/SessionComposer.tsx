@@ -54,7 +54,7 @@ function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; age
       return true;
     }
   });
-  // A phone (docs/design/v4 §6.3): one line over the composer, opened by a tap and never
+  // A phone: one line over the composer, opened by a tap and never
   // remembered open, so it does not stand on the conversation every time it is opened.
   const [opened, setOpened] = useState(false);
   const open = compact ? opened : remembered;
@@ -175,7 +175,7 @@ export function Composer({
   const note = supportNote(support, driver);
   const touch = useIsTouch();
   const narrow = useIsNarrow();
-  // A phone (docs/design/v4 §6.3): one line, the input and send, until the person starts on a
+  // A phone: one line, the input and send, until the person starts on a
   // message; model, reasoning and attach come with focus or a draft. A tap on those keeps it
   // open: a blur right after a press inside the composer is that press, not leaving it.
   const [focused, setFocused] = useState(false);
@@ -369,7 +369,7 @@ export function Composer({
       </div>
       {(() => {
         // A phone says only what is wrong or under way (a note, 压缩中): how sending queues is
-        // already the placeholder's line (docs/design/v4 §6.3).
+        // already the placeholder's line.
         const hintText = compact.busy
           ? "压缩中…"
           : narrow && touch

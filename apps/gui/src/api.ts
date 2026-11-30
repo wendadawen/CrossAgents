@@ -13,9 +13,7 @@ import type { GitStatusResponse } from "@bindings/GitStatusResponse";
 import type { CliInstallAccepted } from "@bindings/CliInstallAccepted";
 import type { AttachmentContent } from "@bindings/AttachmentContent";
 import type { ListAvatarsResponse } from "@bindings/ListAvatarsResponse";
-import type { ListCouncilsResponse } from "@bindings/ListCouncilsResponse";
 import type { SearchSessionsResponse } from "@bindings/SearchSessionsResponse";
-import type { StartCouncilRequest } from "@bindings/StartCouncilRequest";
 import type { UploadAvatarsRequest } from "@bindings/UploadAvatarsRequest";
 import type { UploadAvatarsResponse } from "@bindings/UploadAvatarsResponse";
 import type { ImageContent } from "@bindings/ImageContent";
@@ -25,7 +23,6 @@ import type { TaskReviewRequest } from "@bindings/TaskReviewRequest";
 import type { Agent } from "@bindings/Agent";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
 import type { ConnectInfo } from "@bindings/ConnectInfo";
-import type { CouncilRecord } from "@bindings/CouncilRecord";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { HumanItem } from "@bindings/HumanItem";
@@ -392,13 +389,6 @@ export const api = {
     if (opts?.limit !== undefined) p.set("limit", String(opts.limit));
     return request<SearchSessionsResponse>("GET", `/v1/search/sessions?${p}`);
   },
-  /** Lists recent multi-model council consultations, newest first. */
-  listCouncils: (limit = 25) => request<ListCouncilsResponse>("GET", `/v1/council?limit=${limit}`),
-  /** Fetches one multi-model council record (including live per-seat progress). */
-  getCouncil: (id: string) => request<CouncilRecord>("GET", `/v1/council/${enc(id)}`),
-  /** Starts a multi-model council consultation (wait=false returns immediately for live polling). */
-  startCouncil: (body: StartCouncilRequest, wait = false) =>
-    request<CouncilRecord>("POST", `/v1/council?wait=${wait ? "true" : "false"}`, body),
   /** The agents' reminders and watches, and the tasks being verified now (the 后台 tab). */
   background: () => request<BackgroundResponse>("GET", "/v1/background"),
   /** Cancels an agent's reminder, as `remind_cancel` does. */

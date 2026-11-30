@@ -1,5 +1,5 @@
 //! The best-known context window for a model, by its name, for drivers whose CLI does not say
-//! it up front (docs/design/v4 第 16 点): Antigravity never does, Claude Code only in a turn's
+//! it up front: Antigravity never does, Claude Code only in a turn's
 //! `result`, Cursor not at all. Without a window the GUI cannot draw the context ring, so a
 //! session's first turn (and every turn after a restart or a resume) showed none until it
 //! ended. `None` when the model family is unknown, so the UI does not make a percentage up.

@@ -1,5 +1,4 @@
-// The shell's banners (页面组合：取数据在这里，Banner 本身只吃 props)。只在断开、有更新时出现
-// （docs/design/v5 README §2.1）。
+// The shell's banners (页面组合：取数据在这里，Banner 本身只吃 props)。只在断开、有更新时出现。
 import { useState } from "react";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { forgetPairing, reconnectNow } from "../lib/connectionActions";

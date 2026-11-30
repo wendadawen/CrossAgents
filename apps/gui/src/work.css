@@ -288,8 +288,8 @@
 }
 
 /* ==== v3: a work group's page and a run's page (views/Work.tsx, Run.tsx, RunSide.tsx) ======
-   docs/design/v3/v3-d-work*.png, v3-p-work.png. Tokens and the v3-* pieces come from
-   styles.css (docs/design/v3/IMPLEMENTATION.md); everything here is prefixed ca-work-. */
+   Tokens and the v3-* pieces come from
+   styles.css; everything here is prefixed ca-work-. */
 
 /* ---- Header: the Leader's own (Session.tsx Header), its title the group's name ------------- */
 

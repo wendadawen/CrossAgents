@@ -1,6 +1,6 @@
 // Drag bars between the list column, the main area and the panel (wide layout only): the width goes
 // to --sidebar-width / --panel-width on the frame and is remembered per browser; a double click
-// puts it back (docs/design/v5 README §3.2).
+// puts it back.
 import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 export type Column = "sidebar" | "panel";

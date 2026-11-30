@@ -1,5 +1,5 @@
 // The top of the list: the new-conversation button, the search, and (only when there are remote
-// machines) a filter by machine (docs/design/v5 README §2.2).
+// machines) a filter by machine.
 import { Search, SquarePen, X } from "lucide-react";
 import type { RefObject } from "react";
 import { IconButton } from "../../ui/IconButton";

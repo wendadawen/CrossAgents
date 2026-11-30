@@ -299,8 +299,7 @@ export function App() {
 
   const mainCol = (
     <div className="ca-main-col">
-      {/* The same header as every page pushed on the list: the back icon, then the page's name
-          (docs/design/v4 §6.1). */}
+      {/* The same header as every page pushed on the list: the back icon, then the page's name. */}
       {shellHeader && (
         <div className="topbar ca-pg-phhead">
           <NarrowBackButton onClick={() => stepBack(route)} />

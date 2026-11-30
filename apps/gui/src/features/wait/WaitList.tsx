@@ -1,4 +1,4 @@
-// 「等你 N」: the block at the top of the conversation list (docs/design/v5 README §3.3). It shows
+// 「等你 N」: the block at the top of the conversation list. It shows
 // nothing when nothing waits. A handled card stays one line with its result until the page drops it.
 import { useState } from "react";
 import { Dot } from "../../ui/Dot";

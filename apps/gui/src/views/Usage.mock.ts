@@ -190,7 +190,7 @@ export function accountsRiskScene(): MockState {
 }
 
 /**
- * 设置 → AI 服务 after CrossAgents took the accounts over (docs/design/v5/accounts.md): a login
+ * 设置 → AI 服务 after CrossAgents took the accounts over (docs/accounts.md): a login
  * that works, a Claude account moved out of ~/.claude that has to log in again, a relay on
  * this machine (no plan, no quota) and Cursor's one machine login. Addresses are made up.
  */

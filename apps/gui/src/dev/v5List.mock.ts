@@ -1,5 +1,4 @@
-// The v5 conversation list scenes (docs/design/v5 ARCHITECTURE §4.4): `v5-list` is prototype.html
-// screen=list — three 「等你」 cards, 置顶, two projects, 不在项目里, a folded 已归档, one row each of
+// The v5 conversation list scenes: `v5-list` — three 「等你」 cards, 置顶, two projects, 不在项目里, a folded 已归档, one row each of
 // 在做 / 等你 / 失败 / 空闲 and a very long title; `v5-list-calm` has nothing waiting.
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";

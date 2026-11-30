@@ -47,7 +47,7 @@ test("the words a work group shows follow the v4 glossary", () => {
   assert.ok(hasKey("continuation.forbidden"));
 });
 
-/** Words docs/design/v4 §4 took off the interface: none of them may come back in the dictionary. */
+/** Words the v4 redesign took off the interface: none of them may come back in the dictionary. */
 const RETIRED = ["主导", "成员", "并发", "分阶段", "停滞提醒", "持续推进", "已合并", "阶段换档"];
 
 test("the retired words are not in the dictionary's work-group keys", () => {
