@@ -60,7 +60,9 @@ jobs:
 
   build-mac:
     needs: prepare
-    runs-on: macos-26
+    # An Intel Mac (fewer jobs wait for them than for Apple silicon) builds the Apple silicon
+    # bundle across.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     outputs:
       signed: ${{ steps.pack.outputs.signed }}
@@ -76,6 +78,7 @@ jobs:
       - name: 配置 Rust
         run: |
           rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin
           rustc --version
 
       - uses: Swatinem/rust-cache@v2
@@ -95,6 +98,7 @@ jobs:
       - name: 打包（Tauri arm64）
         working-directory: apps/gui
         env:
+          CROSSAGENTS_BUNDLE_TARGET: aarch64-apple-darwin
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CROSSAGENTS_TAURI_UPDATE_PUBKEY_RAW: ${{ vars.CROSSAGENTS_TAURI_UPDATE_PUBKEY || secrets.CROSSAGENTS_TAURI_UPDATE_PUBKEY }}
         run: |
@@ -106,22 +110,21 @@ jobs:
             unset CROSSAGENTS_TAURI_UPDATE_ENDPOINT CROSSAGENTS_TAURI_UPDATE_PUBKEY TAURI_SIGNING_PRIVATE_KEY
           fi
           npm run tauri:bundle
-          ls -la src-tauri/target/release/bundle/dmg src-tauri/target/release/bundle/macos
+          ls -la src-tauri/target/aarch64-apple-darwin/release/bundle/dmg src-tauri/target/aarch64-apple-darwin/release/bundle/macos
 
       - name: 检查内置可执行文件（hub 与 crossagents-link）及签名
-        working-directory: apps/gui/src-tauri/target/release/bundle/macos
+        working-directory: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/macos
         run: |
-          test "$(uname -m)" = arm64
           for name in crossagents crossagents-link; do
             bin="CrossAgents.app/Contents/MacOS/$name"
             test -x "$bin" || { echo "缺 $bin"; exit 1; }
-            "$bin" --version
+            test "$(lipo -archs "$bin")" = arm64 || { echo "$bin 不是 arm64"; exit 1; }
           done
           codesign --verify --deep --strict CrossAgents.app
 
       - name: 整理 Mac 产物名
         id: pack
-        working-directory: apps/gui/src-tauri/target/release/bundle
+        working-directory: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle
         run: |
           shopt -s nullglob
           mkdir -p upload
@@ -149,7 +152,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-mac-arm64
-          path: apps/gui/src-tauri/target/release/bundle/upload/*
+          path: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/*
           if-no-files-found: error
 
       - name: 上传 Mac 产物到 GitHub Release
@@ -160,7 +163,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$RELEASES_REPO" --target "$SHA" --title "CrossAgents $VERSION" --generate-notes --latest=false || true
           fi
-          gh release upload "$TAG" apps/gui/src-tauri/target/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
+          gh release upload "$TAG" apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/* --repo "$RELEASES_REPO" --clobber
 
   build-win:
     needs: prepare

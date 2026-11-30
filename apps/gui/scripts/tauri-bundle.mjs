@@ -14,8 +14,14 @@ if (!host) throw new Error("Could not determine the Rust host target");
 const version = JSON.parse(readFileSync(join(gui, "package.json"), "utf8")).version;
 const run = (program, args, cwd = gui) => execFileSync(program, args, { cwd, stdio: "inherit" });
 const npm = (args) => run(process.execPath, [process.env.npm_execpath, ...args]);
+// The machine the bundle is for: this one, or another (CROSSAGENTS_BUNDLE_TARGET, e.g. an
+// Apple silicon bundle built on an Intel Mac). A bundle for another machine cannot run its
+// binaries here, so their version is read from the file instead.
+const target = process.env.CROSSAGENTS_BUNDLE_TARGET || host;
+const cross = target !== host;
+const targetArgs = cross ? ["--target", target] : [];
 
-run("cargo", ["build", "--release", "--locked", "-p", "crossagents-cli", "-p", "crossagents-link"], repo);
+run("cargo", ["build", "--release", "--locked", ...targetArgs, "-p", "crossagents-cli", "-p", "crossagents-link"], repo);
 const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
   cwd: repo, encoding: "utf8",
 }));
@@ -23,10 +29,16 @@ const suffix = windows ? ".exe" : "";
 const binaries = join(gui, "src-tauri", "binaries");
 mkdirSync(binaries, { recursive: true });
 for (const name of ["crossagents", "crossagents-link"]) {
-  const source = join(metadata.target_directory, "release", name + suffix);
-  const output = execFileSync(source, ["--version"], { encoding: "utf8" }).trim();
-  if (output.split(/\s+/).at(-1) !== version) throw new Error(`${name} version does not match GUI ${version}: ${output}`);
-  copyFileSync(source, join(binaries, `${name}-${host}${suffix}`));
+  const source = cross
+    ? join(metadata.target_directory, target, "release", name + suffix)
+    : join(metadata.target_directory, "release", name + suffix);
+  if (cross) {
+    if (!readFileSync(source).includes(Buffer.from(version))) throw new Error(`${name} does not carry GUI version ${version}`);
+  } else {
+    const output = execFileSync(source, ["--version"], { encoding: "utf8" }).trim();
+    if (output.split(/\s+/).at(-1) !== version) throw new Error(`${name} version does not match GUI ${version}: ${output}`);
+  }
+  copyFileSync(source, join(binaries, `${name}-${target}${suffix}`));
 }
 
 npm(["exec", "--", "tsc", "--noEmit"]);
@@ -53,5 +65,5 @@ if (!windows) {
     },
   }));
 }
-npm(["exec", "--", "tauri", "build", ...configs,
+npm(["exec", "--", "tauri", "build", ...configs, ...targetArgs,
   "--features", "bundled-hub", "--bundles", windows ? "nsis" : "app,dmg", "--", "--locked"]);
