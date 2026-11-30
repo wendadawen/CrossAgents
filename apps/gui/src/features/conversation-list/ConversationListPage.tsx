@@ -326,6 +326,8 @@ export function ConversationListPage() {
           selectWorkspace("");
           navigate("new");
         }}
+        onSettings={() => navigate("settings")}
+        settingsOn={route[0] === "settings"}
         searchRef={searchRef}
       />
       <div className={styles.scroll} data-scroll>

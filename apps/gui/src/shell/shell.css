@@ -528,9 +528,7 @@ button {
   }
 }
 
-/* The line between 设置's own sections and the tool pages (用量, Git, 偏好, 扩展, 节点). */
-.ca-set-nav-sep {
-  height: 1px;
-  margin: 6px 4px;
-  background: var(--border);
+/* The gap between 设置's own sections and the tool pages (用量, Git, 偏好, 扩展, 节点). */
+.ca-set-nav-gap {
+  height: var(--space-3);
 }

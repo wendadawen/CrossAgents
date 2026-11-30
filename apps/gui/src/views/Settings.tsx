@@ -137,7 +137,7 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
               const value = isNarrow ? valueOf(p.key) : undefined;
               return (
                 <Fragment key={p.key}>
-                  {p.tool && !pages[i - 1]?.tool && <div className="ca-set-nav-sep" role="separator" />}
+                  {p.tool && !pages[i - 1]?.tool && <div className="ca-set-nav-gap" aria-hidden="true" />}
                   <button
                     className={isActive ? "on" : ""}
                     aria-current={isActive ? "page" : undefined}

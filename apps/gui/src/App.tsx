@@ -32,7 +32,6 @@ import { AppShell } from "./app/AppShell";
 import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
 import { HubDown } from "./features/settings";
 import { startHub, useHubControl } from "./lib/hubControl";
-import { ListFoot } from "./app/ListFoot";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 
 export { navigate };
@@ -341,12 +340,9 @@ export function App() {
         </>
       }
       list={
-        <>
-          <div className="ca-master">
-            <ConversationListPage />
-          </div>
-          <ListFoot current={section === "settings"} />
-        </>
+        <div className="ca-master">
+          <ConversationListPage />
+        </div>
       }
       main={mainCol}
       panel={
