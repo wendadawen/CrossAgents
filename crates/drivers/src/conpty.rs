@@ -25,7 +25,9 @@ use tokio::sync::watch;
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
 };
-use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON};
+use windows_sys::Win32::System::Console::{
+    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
@@ -359,12 +361,9 @@ pub(crate) fn spawn_piped(spec: &LaunchSpec, assign_job: bool) -> io::Result<Pip
     });
 
     // SAFETY: each pipe handle is uniquely owned and converted once into a File.
-    let stdin_file =
-        unsafe { File::from_raw_handle(OwnedHandle::from(stdin_write).into_raw_handle()) };
-    let stdout_file =
-        unsafe { File::from_raw_handle(OwnedHandle::from(stdout_read).into_raw_handle()) };
-    let stderr_file =
-        unsafe { File::from_raw_handle(OwnedHandle::from(stderr_read).into_raw_handle()) };
+    let stdin_file = unsafe { File::from_raw_handle(OwnedHandle::from(stdin_write).into_raw_handle()) };
+    let stdout_file = unsafe { File::from_raw_handle(OwnedHandle::from(stdout_read).into_raw_handle()) };
+    let stderr_file = unsafe { File::from_raw_handle(OwnedHandle::from(stderr_read).into_raw_handle()) };
 
     let stdin = tokio::fs::File::from_std(stdin_file);
     let stdout = tokio::fs::File::from_std(stdout_file);

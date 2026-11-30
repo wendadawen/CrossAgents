@@ -1109,7 +1109,8 @@ impl Runner {
             .any(|(k, _)| crossagents_drivers::process::is_proxy_env_key(k));
         if let Some(default_proxy) = self.network.get().and_then(|n| n.default_proxy()) {
             let bridged =
-                match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&default_proxy).await {
+                match crossagents_drivers::socks5_bridge::resolve_cli_proxy(&default_proxy).await
+                {
                     Ok(url) => url,
                     Err(err) => {
                         return Outcome::NotStarted {

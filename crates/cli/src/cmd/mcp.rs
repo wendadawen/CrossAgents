@@ -122,7 +122,11 @@ pub async fn run() -> Result<()> {
         .no_proxy()
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
-    let proxy = Arc::new(McpProxy { http, url, token });
+    let proxy = Arc::new(McpProxy {
+        http,
+        url,
+        token,
+    });
     let (_peer, reader) = RpcPeer::spawn(tokio::io::stdin(), tokio::io::stdout(), proxy);
     let _ = reader.await;
     Ok(())

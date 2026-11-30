@@ -171,10 +171,7 @@ impl SelfCheck {
             this.running.lock().await.remove(&plugin);
             if let Some(aid) = account_id {
                 this.account_running.lock().unwrap().remove(&aid);
-                this.account_results
-                    .lock()
-                    .unwrap()
-                    .insert(aid.clone(), record);
+                this.account_results.lock().unwrap().insert(aid.clone(), record);
                 let _ = bus
                     .publish(EventKind::AccountQuotaUpdated { id: aid })
                     .await;
@@ -488,7 +485,10 @@ async fn check(
 
 fn classify_self_check_error(message: &str) -> &'static str {
     let lower = message.to_lowercase();
-    if lower.contains("直连保护") || lower.contains("国内 ip") || lower.contains("国内ip") {
+    if lower.contains("直连保护")
+        || lower.contains("国内 ip")
+        || lower.contains("国内ip")
+    {
         return "network_error";
     }
     const AUTH_WORDS: &[&str] = &[
@@ -759,10 +759,7 @@ mod tests {
             .expect("a loopback relay must be warned about");
         assert!(warning.contains("cc switch"), "{warning}");
         for hidden in ["pw-secret", "abc-secret", "15721", "127.0.0.1:"] {
-            assert!(
-                !warning.contains(hidden),
-                "warning leaks {hidden:?}: {warning}"
-            );
+            assert!(!warning.contains(hidden), "warning leaks {hidden:?}: {warning}");
         }
     }
 
@@ -772,8 +769,9 @@ mod tests {
             (key == "ANTHROPIC_BASE_URL").then(|| "http://localhost:8080".to_owned())
         });
         assert!(warning.is_some());
-        let bracketed_v6 =
-            loopback_relay_warning(None, |_| Some("http://[::1]:8080/anthropic".to_owned()));
+        let bracketed_v6 = loopback_relay_warning(None, |_| {
+            Some("http://[::1]:8080/anthropic".to_owned())
+        });
         assert!(bracketed_v6.is_some());
     }
 
@@ -786,9 +784,7 @@ mod tests {
         assert!(loopback_relay_warning(None, |_| None).is_none());
         // A host that merely starts with 127 is not loopback.
         assert!(!is_loopback_url("https://127.example.com/v1"));
-        assert!(!is_loopback_url(
-            "https://relay.example.com/?next=127.0.0.1"
-        ));
+        assert!(!is_loopback_url("https://relay.example.com/?next=127.0.0.1"));
     }
 
     #[test]
@@ -797,8 +793,9 @@ mod tests {
         let remote = serde_json::json!({ "env": {
             "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
         } });
-        let warning =
-            loopback_relay_warning(Some(&remote), |_| Some("http://127.0.0.1:15721".to_owned()));
+        let warning = loopback_relay_warning(Some(&remote), |_| {
+            Some("http://127.0.0.1:15721".to_owned())
+        });
         assert!(warning.is_none(), "{warning:?}");
     }
 
@@ -814,9 +811,6 @@ mod tests {
         );
         // The default login carries no CLAUDE_CONFIG_DIR and reads ~/.claude.
         let default = claude_settings_file(&[]).expect("home directory");
-        assert!(
-            default.ends_with(".claude/settings.json")
-                || std::env::var_os("CLAUDE_CONFIG_DIR").is_some()
-        );
+        assert!(default.ends_with(".claude/settings.json") || std::env::var_os("CLAUDE_CONFIG_DIR").is_some());
     }
 }

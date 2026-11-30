@@ -1606,10 +1606,9 @@ impl Orchestrator {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(raw) => Some(
-                raw.parse()
-                    .map_err(|_| CoreError::InvalidName(format!("invalid message_id: {raw:?}")))?,
-            ),
+            Some(raw) => Some(raw.parse().map_err(|_| {
+                CoreError::InvalidName(format!("invalid message_id: {raw:?}"))
+            })?),
             None => None,
         };
         let limit = a.limit.unwrap_or(8).clamp(1, 20);

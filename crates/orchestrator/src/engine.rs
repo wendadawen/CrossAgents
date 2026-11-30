@@ -1771,11 +1771,7 @@ The person changed: {}",
             LeadPhase::Coordinate => "coordination",
             LeadPhase::Verify => "verification & landing",
         };
-        match self
-            .host
-            .set_model(run.planner, Some(target.to_owned()))
-            .await
-        {
+        match self.host.set_model(run.planner, Some(target.to_owned())).await {
             Ok(_) => {
                 tracing::info!(
                     run = %run.id,

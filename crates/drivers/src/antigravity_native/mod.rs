@@ -121,7 +121,10 @@ pub(crate) fn resolve_model_effort(
         let allowed = listed_efforts_for_base(listed, model);
         if !allowed.is_empty() {
             let supported = allowed.iter().any(|a| a.eq_ignore_ascii_case(effort));
-            return (Some(model.to_owned()), supported.then(|| effort.to_owned()));
+            return (
+                Some(model.to_owned()),
+                supported.then(|| effort.to_owned()),
+            );
         }
         if listed.iter().any(|s| s.eq_ignore_ascii_case(model)) {
             return (Some(model.to_owned()), None);
@@ -219,7 +222,8 @@ impl Driver for AntigravityDriver {
         // `agy models` returns effort-suffixed slugs (`gemini-4-neon-xhigh`) whose effort is
         // already encoded in `--model`, and `auto` / orchestrator models reject `--effort`.
         // Reporting `Some(vec![])` keeps pickers from offering a conflicting `--effort` flag.
-        if effort_unsupported_model(model) || crate::acp::wire::split_effort_suffix(model).is_some()
+        if effort_unsupported_model(model)
+            || crate::acp::wire::split_effort_suffix(model).is_some()
         {
             return Some(Vec::new());
         }
@@ -1072,10 +1076,7 @@ impl AntigravitySession {
 fn tool_kind(name: &str) -> &'static str {
     match name {
         "run_command" => "execute",
-        "write_file"
-        | "edit_file"
-        | "write_to_file"
-        | "replace_file_content"
+        "write_file" | "edit_file" | "write_to_file" | "replace_file_content"
         | "multi_replace_file_content" => "edit",
         "read_file" | "list_directory" | "find_by_name" | "view_file" => "read",
         "search" | "grep_search" | "codebase_search" | "google_web_search" => "search",
@@ -1131,8 +1132,7 @@ fn tool_detail(name: &str, step: &wire::Step) -> ToolDetail {
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map(|s| (s * 1000.0).round() as u64);
     if name == "run_command" {
-        let command =
-            param_str(info, &["CommandLine", "command", "command_line"]).map(str::to_owned);
+        let command = param_str(info, &["CommandLine", "command", "command_line"]).map(str::to_owned);
         let output = info.and_then(|i| i.output.clone());
         let exit_code = output.as_deref().and_then(parse_exit_code);
         return ToolDetail {
@@ -1660,11 +1660,7 @@ cat >/dev/null
             (Some("auto".into()), None)
         );
         assert_eq!(
-            resolve_model_effort(
-                Some("gemini-pro-orchestrator-neon"),
-                Some("medium"),
-                &listed
-            ),
+            resolve_model_effort(Some("gemini-pro-orchestrator-neon"), Some("medium"), &listed),
             (Some("gemini-pro-orchestrator-neon".into()), None)
         );
         // Bare base model + supported effort passes both; unsupported effort (`max`/`xhigh`) drops `--effort`.
@@ -1708,9 +1704,7 @@ cat >/dev/null
         session.prompt("turn 1").await.unwrap();
         let args1 = logged_args(&read_log(&log));
         assert!(
-            args1
-                .windows(2)
-                .any(|w| w == ["--model", "gemini-4-neon-xhigh"]),
+            args1.windows(2).any(|w| w == ["--model", "gemini-4-neon-xhigh"]),
             "{args1:?}"
         );
         assert!(!args1.contains(&"--effort".to_owned()), "{args1:?}");
@@ -1724,9 +1718,7 @@ cat >/dev/null
         session.prompt("turn 2").await.unwrap();
         let args2 = logged_args(&read_log(&log));
         assert!(
-            args2
-                .windows(2)
-                .any(|w| w == ["--model", "gemini-3.8-flash"]),
+            args2.windows(2).any(|w| w == ["--model", "gemini-3.8-flash"]),
             "{args2:?}"
         );
         assert!(
@@ -1743,9 +1735,7 @@ cat >/dev/null
         session.prompt("turn 3").await.unwrap();
         let args3 = logged_args(&read_log(&log));
         assert!(
-            args3
-                .windows(2)
-                .any(|w| w == ["--model", "gemini-3.8-flash"]),
+            args3.windows(2).any(|w| w == ["--model", "gemini-3.8-flash"]),
             "{args3:?}"
         );
         assert!(!args3.contains(&"--effort".to_owned()), "{args3:?}");
@@ -1776,10 +1766,7 @@ cat >/dev/null
             "cargo test -p crossagents-core"
         );
         let detail = tool_detail("run_command", &step);
-        assert_eq!(
-            detail.command.as_deref(),
-            Some("cargo test -p crossagents-core")
-        );
+        assert_eq!(detail.command.as_deref(), Some("cargo test -p crossagents-core"));
         assert_eq!(detail.exit_code, Some(1));
         assert_eq!(detail.duration_ms, Some(1250));
         assert!(detail.output.as_deref().unwrap().contains("failed"));
@@ -1872,18 +1859,9 @@ cat >/dev/null
 
     #[test]
     fn context_window_covers_gpt_oss_and_transcript_fallback_reads_model() {
-        assert_eq!(
-            context_window_for(Some("gpt-oss-120b-medium")),
-            Some(128_000)
-        );
-        assert_eq!(
-            context_window_for(Some("gemini-4-neon-xhigh")),
-            Some(1_000_000)
-        );
-        assert_eq!(
-            context_window_for(Some("claude-opus-5-5-high")),
-            Some(200_000)
-        );
+        assert_eq!(context_window_for(Some("gpt-oss-120b-medium")), Some(128_000));
+        assert_eq!(context_window_for(Some("gemini-4-neon-xhigh")), Some(1_000_000));
+        assert_eq!(context_window_for(Some("claude-opus-5-5-high")), Some(200_000));
 
         let dir = tempfile::tempdir().unwrap();
         let transcript = dir.path().join("transcript.jsonl");

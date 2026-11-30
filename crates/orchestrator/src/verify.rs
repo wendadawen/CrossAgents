@@ -629,10 +629,7 @@ mod tests {
         let out = failure_output(&text, 2_000);
         assert!(out.len() <= 2_200, "{}", out.len());
         let summary = out.split("\n\n").next().unwrap();
-        assert!(
-            summary.contains("panicked at crates/hub/tests/api.rs:12:5"),
-            "{out}"
-        );
+        assert!(summary.contains("panicked at crates/hub/tests/api.rs:12:5"), "{out}");
         assert!(summary.contains("left: 1"), "{out}");
         assert!(summary.contains("api::lands ... FAILED"), "{out}");
         // The end is still there, and what it holds is not repeated in the summary.

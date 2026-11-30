@@ -281,11 +281,7 @@ fn describe_checks(out: &mut String, checks: &Result<RunChecks, String>) {
                     format!("`{}`{when}", c.command)
                 })
                 .collect();
-            let tasks = if c
-                .checks
-                .iter()
-                .any(|c| c.level == project::CheckLevel::Task)
-            {
+            let tasks = if c.checks.iter().any(|c| c.level == project::CheckLevel::Task) {
                 " The ones marked for every task also run on each task the hub verifies, \
                  after its spec.acceptance: do not repeat them there."
             } else {

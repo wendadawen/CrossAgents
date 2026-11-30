@@ -62,7 +62,10 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Node(cmd) => node::run(&ctx, cmd).await,
         Command::Link(cmd) => link::run(&ctx, cmd).await,
         Command::Setup(args) => setup::run(&ctx, args).await,
-        Command::Mcp | Command::RuntimeHost(_) | Command::AgyLogin(_) | Command::Exec(_) => {
+        Command::Mcp
+        | Command::RuntimeHost(_)
+        | Command::AgyLogin(_)
+        | Command::Exec(_) => {
             unreachable!("handled in main")
         }
     }

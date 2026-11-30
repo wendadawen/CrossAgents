@@ -84,10 +84,7 @@ pub(crate) fn proxy_env_with_base(
         // No explicit proxy: the account's own `proxy_only` still has to reach the probe, or a
         // missing system proxy would let it fall back to a direct connection.
         if egress == Some(EgressPolicy::ProxyOnly) && EgressPolicy::from_env(&env).is_none() {
-            env.push((
-                EGRESS_ENV.to_owned(),
-                EgressPolicy::ProxyOnly.as_str().to_owned(),
-            ));
+            env.push((EGRESS_ENV.to_owned(), EgressPolicy::ProxyOnly.as_str().to_owned()));
         }
         return env;
     }
@@ -909,10 +906,7 @@ mod tests {
         // With no proxy named anywhere, the probe must still see `proxy_only` and fail, not
         // fall back to a direct connection; an unset or allow_direct account gets no marker.
         let pinned = proxy_env_with_base(vec![], None, Some(EgressPolicy::ProxyOnly));
-        assert_eq!(
-            EgressPolicy::from_env(&pinned),
-            Some(EgressPolicy::ProxyOnly)
-        );
+        assert_eq!(EgressPolicy::from_env(&pinned), Some(EgressPolicy::ProxyOnly));
         let unset = proxy_env_with_base(vec![], None, None);
         assert_eq!(EgressPolicy::from_env(&unset), None);
         let allowed = proxy_env_with_base(vec![], None, Some(EgressPolicy::AllowDirect));
@@ -927,8 +921,11 @@ mod tests {
             None,
         );
         assert!(socks.is_err(), "SOCKS must fail closed");
-        let invalid =
-            http_client_for_proxy(Some("://bad"), std::time::Duration::from_secs(5), None);
+        let invalid = http_client_for_proxy(
+            Some("://bad"),
+            std::time::Duration::from_secs(5),
+            None,
+        );
         assert!(invalid.is_err(), "invalid proxy URL must fail closed");
         let client = http_client_for_proxy(
             Some("http://127.0.0.1:7890"),
@@ -937,7 +934,12 @@ mod tests {
         );
         assert!(client.is_ok());
         assert!(
-            http_client_for_proxy(Some("direct"), std::time::Duration::from_secs(5), None,).is_ok()
+            http_client_for_proxy(
+                Some("direct"),
+                std::time::Duration::from_secs(5),
+                None,
+            )
+            .is_ok()
         );
     }
 

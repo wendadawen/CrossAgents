@@ -242,11 +242,7 @@ pub fn spec_of_path(path: &Path) -> Option<MediaSpec> {
 
 /// Locates `input` inside the agent's working directory, system temp directory, or the agent's
 /// attachments directory.
-pub fn locate(
-    root: &Path,
-    attachments_dir: Option<&Path>,
-    input: &str,
-) -> Result<PathBuf, FileError> {
+pub fn locate(root: &Path, attachments_dir: Option<&Path>, input: &str) -> Result<PathBuf, FileError> {
     let normalized = normalize_input_path(input);
     let temps = crate::paths::temp_roots();
     let mut roots: Vec<&Path> = vec![root];
@@ -322,8 +318,8 @@ pub fn load_chunk(
             "{input} is not a supported previewable media or document type"
         ))
     })?;
-    let meta =
-        std::fs::metadata(abs).map_err(|_| FileError::NotFound(format!("no file {input}")))?;
+    let meta = std::fs::metadata(abs)
+        .map_err(|_| FileError::NotFound(format!("no file {input}")))?;
     if !meta.is_file() {
         return Err(FileError::BadRequest(format!(
             "{input} is not a regular file"
@@ -393,11 +389,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
 
-        let mp3 = [
-            b"ID3\x03\x00\x00\x00\x00\x00\x00".as_slice(),
-            &[0xFF, 0xFB, 0x90, 0x00, 1, 2, 3, 4],
-        ]
-        .concat();
+        let mp3 = [b"ID3\x03\x00\x00\x00\x00\x00\x00".as_slice(), &[0xFF, 0xFB, 0x90, 0x00, 1, 2, 3, 4]].concat();
         std::fs::write(root.join("tts.mp3"), &mp3).unwrap();
         let loaded = load_chunk(&root.join("tts.mp3"), "tts.mp3", None, None).unwrap();
         assert_eq!(loaded.kind, MediaKind::Audio);

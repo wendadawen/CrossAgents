@@ -214,10 +214,7 @@ impl Orchestrator {
         if !ws.uncommitted(dir).await.ok()?.is_empty() {
             return None;
         }
-        ws.head(dir)
-            .await
-            .ok()
-            .filter(|head| !head.trim().is_empty())
+        ws.head(dir).await.ok().filter(|head| !head.trim().is_empty())
     }
 
     /// Keeps on the run how its checks went, and what content they were about (`snapshot`,

@@ -579,14 +579,13 @@ fn no_proxy_env() -> Vec<(String, String)> {
 
 /// Sets both `no_proxy` and `NO_PROXY` so child processes reading either case see [`LOCAL_BYPASS`].
 fn no_proxy_env_both() -> Vec<(String, String)> {
-    let inherited = ["NO_PROXY", "no_proxy"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()));
+    let inherited = ["NO_PROXY", "no_proxy"].iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
     let merged = no_proxy_value(inherited.as_deref());
-    vec![
-        ("no_proxy".to_owned(), merged.clone()),
-        ("NO_PROXY".to_owned(), merged),
-    ]
+    vec![("no_proxy".to_owned(), merged.clone()), ("NO_PROXY".to_owned(), merged)]
 }
 
 fn no_proxy_value(inherited: Option<&str>) -> String {
@@ -745,9 +744,7 @@ fn goes_direct(host: &str) -> bool {
 fn is_loopback_host(host: &str) -> bool {
     let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
     trimmed.eq_ignore_ascii_case("localhost")
-        || trimmed
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
+        || trimmed.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `NO_PROXY` for a CLI that has to reach `host` directly: what it would have had anyway
@@ -844,11 +841,10 @@ fn effective_proxy(overrides: &[(String, String)]) -> Option<ProxyUrl> {
     {
         return ProxyUrl::parse(raw);
     }
-    if let Some(raw) = PROXY_KEYS.iter().find_map(|key| {
-        std::env::var(key)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    }) {
+    if let Some(raw) = PROXY_KEYS
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.trim().is_empty()))
+    {
         return ProxyUrl::parse(&raw);
     }
     ProxyUrl::parse(system_proxy().as_deref()?)
@@ -1007,10 +1003,7 @@ pub(crate) async fn socks5_connect(
         .await
         .map_err(|e| e.to_string())?;
     if head[1] != 0x00 {
-        return Err(format!(
-            "SOCKS5 CONNECT failed with status 0x{:02x}",
-            head[1]
-        ));
+        return Err(format!("SOCKS5 CONNECT failed with status 0x{:02x}", head[1]));
     }
     let skip = match head[3] {
         0x01 => 4 + 2,
@@ -1214,23 +1207,21 @@ async fn reach_through(proxy: &ProxyUrl, host: &str) -> Result<(), CoreError> {
         }
     };
     if matches!(proxy.scheme.as_str(), "socks5" | "socks5h" | "socks") {
-        if let Err(err) = tokio::time::timeout(
-            REACH_TIMEOUT,
-            socks5_connect(&mut stream, proxy.auth.as_deref(), host, 443),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "SOCKS5 handshake timed out after {}s",
-                REACH_TIMEOUT.as_secs()
-            ))
-        }) {
+        if let Err(err) =
+            tokio::time::timeout(REACH_TIMEOUT, socks5_connect(&mut stream, proxy.auth.as_deref(), host, 443))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(format!(
+                        "SOCKS5 handshake timed out after {}s",
+                        REACH_TIMEOUT.as_secs()
+                    ))
+                })
+        {
             return Err(failed(err));
         }
     } else {
         let auth_header = proxy_auth_header(proxy.auth.as_deref());
-        let connect =
-            format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n{auth_header}\r\n");
+        let connect = format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n{auth_header}\r\n");
         if let Err(err) = stream.write_all(connect.as_bytes()).await {
             return Err(failed(err.to_string()));
         }
@@ -1610,8 +1601,7 @@ mod tests {
             parse_macos_scutil_proxy(https).as_deref(),
             Some("http://127.0.0.1:7890")
         );
-        let socks =
-            "  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : 127.0.0.1\n";
+        let socks = "  HTTPSEnable : 0\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : 127.0.0.1\n";
         assert_eq!(
             parse_macos_scutil_proxy(socks).as_deref(),
             Some("socks5://127.0.0.1:1080")
@@ -2267,9 +2257,7 @@ mod tests {
     #[test]
     fn merge_path_dirs_prepends_program_parent_and_dedups_extra() {
         let joined = merge_path_dirs(
-            Some(Path::new(
-                "/Users/demo/.nvm/versions/node/v22.22.2/bin/codebuddy",
-            )),
+            Some(Path::new("/Users/demo/.nvm/versions/node/v22.22.2/bin/codebuddy")),
             Some(OsStr::new("/usr/bin:/bin")),
             &[
                 PathBuf::from("/opt/homebrew/bin"),

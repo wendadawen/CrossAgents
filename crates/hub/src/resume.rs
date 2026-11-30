@@ -111,7 +111,10 @@ pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
         out.notes
             .push("该会话配置为「直连」，若你当前终端里设了系统或环境代理请先取消后再运行".into());
     }
-    if summary.has_socks_proxy && f.kind.is_some_and(|k| k != DriverKind::AntigravityNative) {
+    if summary.has_socks_proxy
+        && f.kind
+            .is_some_and(|k| k != DriverKind::AntigravityNative)
+    {
         out.notes.push(
             "该 CLI 在独立终端中不能直接使用 socks5:// 代理；在 CrossAgents 内会自动走内置本地网关，终端里请改填 http:// 代理端口".into(),
         );
@@ -287,7 +290,10 @@ fn printable_env(env: &[(String, String)]) -> PrintableEnvSummary {
             has_socks_proxy |= crossagents_drivers::process::is_socks_proxy_url(&value);
             let (clean, had) = without_credentials(&value);
             stripped |= had;
-            out.push(ResumeEnv { name, value: clean });
+            out.push(ResumeEnv {
+                name,
+                value: clean,
+            });
         }
     }
 
@@ -460,10 +466,7 @@ mod tests {
         // Passwords containing `/`, `?`, `#` still get stripped cleanly, and last override wins.
         f.env = vec![
             ("HTTPS_PROXY".into(), "http://old:p1@old.corp:8080".into()),
-            (
-                "HTTPS_PROXY".into(),
-                "socks5://me:p/a?s#s@proxy.corp:1080".into(),
-            ),
+            ("HTTPS_PROXY".into(), "socks5://me:p/a?s#s@proxy.corp:1080".into()),
         ];
         let r = build(&f, Shell::Sh);
         assert!(!r.command.as_deref().unwrap().contains("p/a?s#s"));

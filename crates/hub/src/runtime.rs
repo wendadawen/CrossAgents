@@ -902,7 +902,8 @@ impl Runtime {
         else {
             return Ok(false);
         };
-        let diff_dir = (!is_remote_agent(agent) && !resolved.driver.capabilities().structured_diff)
+        let diff_dir = (!is_remote_agent(agent)
+            && !resolved.driver.capabilities().structured_diff)
             .then(|| agent.cwd.clone());
         self.install(
             agent.id,
@@ -5475,10 +5476,7 @@ mod tests {
             fn session_id(&self) -> &str {
                 "rec-1"
             }
-            async fn prompt(
-                &self,
-                _text: &str,
-            ) -> Result<crossagents_core::TurnOutcome, CoreError> {
+            async fn prompt(&self, _text: &str) -> Result<crossagents_core::TurnOutcome, CoreError> {
                 Ok(crossagents_core::TurnOutcome {
                     stop_reason: StopReason::EndTurn,
                     turn_id: None,

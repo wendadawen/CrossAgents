@@ -123,7 +123,8 @@ impl Driver for CodebuddyNativeDriver {
     }
 
     fn model_efforts(&self, model: &str) -> Option<Vec<String>> {
-        default_codebuddy_home().and_then(|home| cached_model_efforts(&home, None).remove(model))
+        default_codebuddy_home()
+            .and_then(|home| cached_model_efforts(&home, None).remove(model))
     }
 
     fn installed(&self) -> bool {
@@ -436,8 +437,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     child.env("DISABLE_AUTOUPDATER", "1");
     crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
     crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
-    child
-        .current_dir(std::env::temp_dir())
+    child.current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -605,12 +605,7 @@ mod tests {
         assert_eq!(u1.get("hy4std"), Some(&vec!["high".into()]));
         assert_eq!(
             u1.get("gpt-6.1-sol"),
-            Some(&vec![
-                "low".into(),
-                "medium".into(),
-                "high".into(),
-                "xhigh".into()
-            ])
+            Some(&vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()])
         );
         assert_eq!(u1.get("plain-chat"), Some(&Vec::new()));
         assert_eq!(u1.get("legacy"), None);

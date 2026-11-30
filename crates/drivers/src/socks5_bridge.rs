@@ -268,16 +268,14 @@ pub async fn rewrite_proxy_env(env: &mut Vec<(String, String)>) -> Result<(), Co
     }
 
     if !saw_proxy_key {
-        let inherited = effective_proxy_url(&[])
-            .filter(|u| needs_gateway(u))
-            .or_else(|| {
-                ["ALL_PROXY", "all_proxy"].iter().find_map(|key| {
-                    std::env::var(key)
-                        .ok()
-                        .map(|v| v.trim().to_owned())
-                        .filter(|v| !v.is_empty() && needs_gateway(v))
-                })
-            });
+        let inherited = effective_proxy_url(&[]).filter(|u| needs_gateway(u)).or_else(|| {
+            ["ALL_PROXY", "all_proxy"].iter().find_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty() && needs_gateway(v))
+            })
+        });
         if let Some(sys) = inherited {
             let bridged = resolve_cli_proxy(&sys).await?;
             let has_no_proxy = env.iter().any(|(k, _)| k.eq_ignore_ascii_case("NO_PROXY"));
@@ -470,8 +468,7 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
         };
         let (mut up, up_leftover) = match &upstream {
             Upstream::Socks5 { host, port, auth } => {
-                match connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port)
-                    .await
+                match connect_socks_upstream(host, *port, auth.as_deref(), &dst_host, dst_port).await
                 {
                     Ok(stream) => (stream, Vec::new()),
                     Err(_) => {
@@ -524,11 +521,10 @@ async fn handle_client(mut client: TcpStream, upstream: Upstream, expected_b64: 
             port,
             auth_header,
         } => {
-            let Ok(mut up) =
-                tokio::time::timeout(UPSTREAM_TIMEOUT, TcpStream::connect((host.as_str(), *port)))
-                    .await
-                    .map_err(|_| ())
-                    .and_then(|r| r.map_err(|_| ()))
+            let Ok(mut up) = tokio::time::timeout(UPSTREAM_TIMEOUT, TcpStream::connect((host.as_str(), *port)))
+                .await
+                .map_err(|_| ())
+                .and_then(|r| r.map_err(|_| ()))
             else {
                 let _ = client
                     .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
@@ -636,9 +632,7 @@ fn parse_http_forward_target(
 ) -> Option<(String, u16, String)> {
     if let Some(rest) = strip_http_scheme(target) {
         let (authority, path) = match rest.find(['/', '?']) {
-            Some(idx) if rest.as_bytes()[idx] == b'?' => {
-                (&rest[..idx], format!("/{}", &rest[idx..]))
-            }
+            Some(idx) if rest.as_bytes()[idx] == b'?' => (&rest[..idx], format!("/{}", &rest[idx..])),
             Some(idx) => (&rest[..idx], rest[idx..].to_owned()),
             None => (rest, "/".to_owned()),
         };
@@ -703,18 +697,10 @@ mod tests {
             assert!(err.to_string().contains("SOCKS4"), "{err}");
         }
         let mut env = vec![
-            (
-                "HTTPS_PROXY".to_owned(),
-                "socks4://user:pw-secret@127.0.0.1:1080".to_owned(),
-            ),
-            (
-                "HTTP_PROXY".to_owned(),
-                "socks4://user:pw-secret@127.0.0.1:1080".to_owned(),
-            ),
+            ("HTTPS_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
+            ("HTTP_PROXY".to_owned(), "socks4://user:pw-secret@127.0.0.1:1080".to_owned()),
         ];
-        let err = rewrite_proxy_env(&mut env)
-            .await
-            .expect_err("socks4 env must not pass");
+        let err = rewrite_proxy_env(&mut env).await.expect_err("socks4 env must not pass");
         assert!(!err.to_string().contains("pw-secret"), "{err}");
         // The supported schemes keep their behaviour: http passes through, socks5 is bridged.
         assert_eq!(
@@ -799,9 +785,7 @@ mod tests {
             .await
             .unwrap();
         unauth
-            .write_all(
-                b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n",
-            )
+            .write_all(b"CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n")
             .await
             .unwrap();
         let mut reply = [0u8; 256];
@@ -894,10 +878,7 @@ mod tests {
                 "Proxy-Authorization: Basic {}\r\n",
                 STANDARD.encode(b"alice:top-secret")
             );
-            assert!(
-                text.starts_with("CONNECT api.openai.com:443 HTTP/1.1"),
-                "{text}"
-            );
+            assert!(text.starts_with("CONNECT api.openai.com:443 HTTP/1.1"), "{text}");
             assert!(text.contains(&expected), "{text}");
             stream
                 .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -941,12 +922,8 @@ mod tests {
     async fn https_absolute_uri_over_socks5_returns_501_and_schemes_share_listener() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let a = resolve_cli_proxy(&format!("socks5://u:p@{addr}"))
-            .await
-            .unwrap();
-        let b = resolve_cli_proxy(&format!("socks5h://u:p@{addr}"))
-            .await
-            .unwrap();
+        let a = resolve_cli_proxy(&format!("socks5://u:p@{addr}")).await.unwrap();
+        let b = resolve_cli_proxy(&format!("socks5h://u:p@{addr}")).await.unwrap();
         assert_eq!(a, b);
 
         let parsed = ProxyUrl::parse(&a).unwrap();

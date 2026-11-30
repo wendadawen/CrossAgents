@@ -154,57 +154,39 @@ impl Turn {
             "readToolCall" => "read",
             "writeToolCall" => "edit",
             "shellToolCall" | "runTerminalCommand" | "run_terminal_command" => "execute",
-            _ if matches!(
-                name,
-                "run_terminal_cmd" | "run_terminal_command" | "Bash" | "bash" | "shell"
-            ) =>
-            {
-                "execute"
-            }
+            _ if matches!(name, "run_terminal_cmd" | "run_terminal_command" | "Bash" | "bash" | "shell") => "execute",
             _ => "other",
         };
         let args = body.get("args").or_else(|| body.get("arguments"));
         let result = body.get("result").or_else(|| raw.get("result"));
-        let command = (kind == "execute")
-            .then(|| {
-                args.and_then(|a| {
-                    ["command", "commandLine", "CommandLine", "cmd"]
-                        .iter()
-                        .find_map(|k| a.get(*k).and_then(Value::as_str))
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                })
+        let command = (kind == "execute").then(|| {
+            args.and_then(|a| {
+                ["command", "commandLine", "CommandLine", "cmd"]
+                    .iter()
+                    .find_map(|k| a.get(*k).and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
             })
-            .flatten();
-        let exit_code = (kind == "execute")
-            .then(|| {
-                result.and_then(|r| {
-                    r.get("exitCode")
-                        .or_else(|| r.get("exit_code"))
-                        .or_else(|| {
-                            r.get("success")
-                                .and_then(|s| s.get("exitCode").or_else(|| s.get("exit_code")))
-                        })
-                        .and_then(Value::as_i64)
-                        .map(|c| c as i32)
-                })
+        }).flatten();
+        let exit_code = (kind == "execute").then(|| {
+            result.and_then(|r| {
+                r.get("exitCode")
+                    .or_else(|| r.get("exit_code"))
+                    .or_else(|| r.get("success").and_then(|s| s.get("exitCode").or_else(|| s.get("exit_code"))))
+                    .and_then(Value::as_i64)
+                    .map(|c| c as i32)
             })
-            .flatten();
-        let shell_output = (kind == "execute")
-            .then(|| {
-                result.and_then(|r| {
-                    r.get("stdout")
-                        .or_else(|| r.get("output"))
-                        .or_else(|| {
-                            r.get("success")
-                                .and_then(|s| s.get("stdout").or_else(|| s.get("output")))
-                        })
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
+        }).flatten();
+        let shell_output = (kind == "execute").then(|| {
+            result.and_then(|r| {
+                r.get("stdout")
+                    .or_else(|| r.get("output"))
+                    .or_else(|| r.get("success").and_then(|s| s.get("stdout").or_else(|| s.get("output"))))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
             })
-            .flatten();
+        }).flatten();
         let title = if let Some(cmd) = &command {
             cmd.lines().next().unwrap_or(cmd).trim().to_owned()
         } else if let Some(path) = args.and_then(|a| {
@@ -251,11 +233,7 @@ impl Turn {
                 command,
                 exit_code,
                 output: shell_output.clone(),
-                arguments: if kind == "execute" {
-                    None
-                } else {
-                    args.map(json_text)
-                },
+                arguments: if kind == "execute" { None } else { args.map(json_text) },
                 result: if kind == "execute" && shell_output.is_some() {
                     None
                 } else {

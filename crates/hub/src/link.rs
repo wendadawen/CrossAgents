@@ -434,25 +434,18 @@ mod tests {
     async fn codes_are_taken_once_and_expire() {
         let dir = tempfile::tempdir().unwrap();
         let link = LinkService::new(dir.path());
-        assert!(
-            link.invite("x".into(), DeviceLevel::Write).await.is_err(),
-            "not running"
-        );
-        link.invites.lock().await.insert(
-            digest("live"),
-            (Utc::now() + Duration::minutes(1), DeviceLevel::Admin),
-        );
-        link.invites.lock().await.insert(
-            digest("old"),
-            (Utc::now() - Duration::minutes(1), DeviceLevel::Write),
-        );
+        assert!(link.invite("x".into(), DeviceLevel::Write).await.is_err(), "not running");
+        link.invites
+            .lock()
+            .await
+            .insert(digest("live"), (Utc::now() + Duration::minutes(1), DeviceLevel::Admin));
+        link.invites
+            .lock()
+            .await
+            .insert(digest("old"), (Utc::now() - Duration::minutes(1), DeviceLevel::Write));
         assert_eq!(link.take("live").await, Some(DeviceLevel::Admin));
         assert_eq!(link.take("live").await, None, "a code works once");
-        assert_eq!(
-            link.take("old").await,
-            None,
-            "an expired code does not work"
-        );
+        assert_eq!(link.take("old").await, None, "an expired code does not work");
         assert_eq!(link.take("never").await, None);
         assert_eq!(link.status().await.state, LinkState::Off);
     }

@@ -75,7 +75,8 @@ pub async fn start_council(
     let mut seats = Vec::with_capacity(params.members.len());
     for (idx, spec) in params.members.iter().enumerate() {
         let seat_code = SEATS.get(idx).copied().unwrap_or("X").to_owned();
-        let resolved = resolve_seat(&runtime, &bus, idx, seat_code, spec, &default_cwd).await;
+        let resolved =
+            resolve_seat(&runtime, &bus, idx, seat_code, spec, &default_cwd).await;
         seats.push(resolved);
     }
 
@@ -125,7 +126,9 @@ pub async fn start_council(
 
     let initial_clone = record.clone();
     let shared = Arc::new(Mutex::new(record));
-    let handle = tokio::spawn(async move { execute_council(runtime, bus, shared, seats).await });
+    let handle = tokio::spawn(async move {
+        execute_council(runtime, bus, shared, seats).await
+    });
     Ok((initial_clone, handle))
 }
 
@@ -172,12 +175,7 @@ async fn resolve_seat(
     let mut base_config = serde_json::json!({});
 
     // Optional template teammate/session
-    if let Some(agent_ref) = spec
-        .agent
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(agent_ref) = spec.agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         match bus.store().get_agent(&AgentKey::parse(agent_ref)).await {
             Ok(tmpl) => {
                 if plugin.is_none() {
@@ -243,9 +241,7 @@ async fn resolve_seat(
             profile,
             base_config,
             init_error: Some(match model {
-                Some(m) => {
-                    format!("no installed plugin offers model {m:?}; specify `plugin` explicitly")
-                }
+                Some(m) => format!("no installed plugin offers model {m:?}; specify `plugin` explicitly"),
                 None => "member must specify `agent`, `plugin`, or a recognized `model`".into(),
             }),
         };
@@ -471,15 +467,7 @@ async fn run_seat_round1(
     };
 
     if let Err(err) = bus.store().insert_agent(&agent).await {
-        record_seat_error(
-            &bus,
-            &shared,
-            seat.index,
-            None,
-            format!("create seat agent failed: {err}"),
-            started,
-        )
-        .await;
+        record_seat_error(&bus, &shared, seat.index, None, format!("create seat agent failed: {err}"), started).await;
         return None;
     }
 
@@ -579,8 +567,9 @@ async fn run_single_turn(
                         if matches!(stop_reason, StopReason::Error | StopReason::Cancelled)
                             && trimmed.is_empty()
                         {
-                            return Err(last_error
-                                .unwrap_or_else(|| format!("turn ended with {:?}", stop_reason)));
+                            return Err(last_error.unwrap_or_else(|| {
+                                format!("turn ended with {:?}", stop_reason)
+                            }));
                         }
                         if trimmed.is_empty() {
                             return Err(last_error

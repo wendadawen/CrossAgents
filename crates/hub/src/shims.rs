@@ -488,9 +488,6 @@ mod tests {
         assert!(dir.is_dir());
         assert!(!old.exists(), "old shim version dir should be pruned");
         assert!(other.is_dir(), "non-version dir should stay untouched");
-        assert!(
-            shims_root.join("0.0.2").is_file(),
-            "plain files should stay untouched"
-        );
+        assert!(shims_root.join("0.0.2").is_file(), "plain files should stay untouched");
     }
 }

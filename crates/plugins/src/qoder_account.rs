@@ -100,16 +100,13 @@ impl QoderAccounts {
             login_unknown: false,
         };
         let Some(command) = self.command() else {
-            status.note =
-                Some("the Qoder CLI is not installed (npm install -g @qoder-ai/qodercli)".into());
+            status.note = Some(
+                "the Qoder CLI is not installed (npm install -g @qoder-ai/qodercli)".into(),
+            );
             status.login_unknown = true;
             return (status, Vec::new());
         };
-        let env = crate::proxy_env_with_base(
-            self.env_for(account),
-            account.proxy.as_deref(),
-            account.egress,
-        );
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let Some(auth) = qoder_native::auth_status(&command, &env).await else {
             status.note = Some("cannot run qodercli status".into());
             status.login_unknown = true;

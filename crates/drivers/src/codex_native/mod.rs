@@ -1486,10 +1486,7 @@ mod tests {
             { "slug": "legacy", "visibility": "list", "priority": 11 }
         ]});
         std::fs::write(home.path().join("models_cache.json"), cache.to_string()).unwrap();
-        assert_eq!(
-            cached_models(home.path()),
-            ["first", "later", "fixed", "legacy"]
-        );
+        assert_eq!(cached_models(home.path()), ["first", "later", "fixed", "legacy"]);
         assert_eq!(
             cached_model_efforts(home.path(), "first"),
             Some(vec![

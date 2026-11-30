@@ -140,11 +140,7 @@ impl CursorAccounts {
                 child.env(key, value);
             }
         }
-        crossagents_drivers::process::apply_cli_path_with_env(
-            &mut child,
-            &program_path,
-            &clean_env,
-        );
+        crossagents_drivers::process::apply_cli_path_with_env(&mut child, &program_path, &clean_env);
         child
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -501,9 +497,7 @@ fn cents_percent(used: Option<&Value>, limit: Option<&Value>) -> Option<f64> {
 /// and a missing or renamed one only leaves its part empty.
 fn apply_period_usage(status: &mut AccountStatus, value: &Value) {
     let plan = value.get("planUsage").filter(|plan| plan.is_object());
-    let spend = value
-        .get("spendLimitUsage")
-        .filter(|spend| spend.is_object());
+    let spend = value.get("spendLimitUsage").filter(|spend| spend.is_object());
 
     let total = plan.and_then(|p| {
         percent(p.get("totalPercentUsed")).or_else(|| {
@@ -1285,6 +1279,9 @@ mod tests {
             &json!({ "displayMessage": "Team plan managed by admin" }),
         );
         assert!(msg_only.rate_limits.is_empty());
-        assert_eq!(msg_only.note.as_deref(), Some("Team plan managed by admin"));
+        assert_eq!(
+            msg_only.note.as_deref(),
+            Some("Team plan managed by admin")
+        );
     }
 }

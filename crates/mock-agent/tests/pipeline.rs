@@ -1081,18 +1081,13 @@ async fn checks_that_passed_on_a_commit_do_not_run_again_and_see_what_changed() 
         call("run_land", json!({ "mode": "merge" }))
     );
     t.send("boss", &close).await;
-    w.until(
-        "run landed",
-        |e| matches!(&e.kind, EventKind::RunLanded { id: landed, .. } if landed.to_string() == id),
-    )
+    w.until("run landed", |e| {
+        matches!(&e.kind, EventKind::RunLanded { id: landed, .. } if landed.to_string() == id)
+    })
     .await;
     assert_eq!(git_show(repo.path(), "main:z.txt"), "zed");
     let ran = std::fs::read_to_string(&log).unwrap();
-    assert_eq!(
-        ran.lines().collect::<Vec<_>>(),
-        ["land|main|z.txt"],
-        "{ran}"
-    );
+    assert_eq!(ran.lines().collect::<Vec<_>>(), ["land|main|z.txt"], "{ran}");
     let detail = detail(&t, &id).await;
     assert_eq!(detail["run"]["checks"][0]["passed"], true, "{detail}");
     assert!(detail["run"]["checks_commit"].is_string(), "{detail}");

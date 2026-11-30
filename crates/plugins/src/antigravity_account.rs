@@ -134,22 +134,23 @@ impl AntigravityAccounts {
             all_args.extend(args.iter().map(|s| (*s).to_owned()));
             let mut env = proxy_env_for(account.proxy.as_deref());
             env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
-            let mut launched =
-                crossagents_drivers::launch::launch(crossagents_drivers::launch::LaunchSpec {
+            let mut launched = crossagents_drivers::launch::launch(
+                crossagents_drivers::launch::LaunchSpec {
                     program: resolve_program(program),
                     args: all_args,
                     cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                     env,
                     label: format!("agy {}", args.join(" ")),
                     ..crossagents_drivers::launch::LaunchSpec::default()
-                })
-                .await
-                .map_err(|e| format!("cannot run the Antigravity CLI: {e}"))?;
+                },
+            )
+            .await
+            .map_err(|e| format!("cannot run the Antigravity CLI: {e}"))?;
             drop(launched.stdin);
             let mut out_buf = Vec::new();
             let read_res = tokio::time::timeout(CLI_TIMEOUT, async {
-                let _ =
-                    tokio::io::AsyncReadExt::read_to_end(&mut launched.stdout, &mut out_buf).await;
+                let _ = tokio::io::AsyncReadExt::read_to_end(&mut launched.stdout, &mut out_buf)
+                    .await;
                 launched.process.wait().await
             })
             .await;
@@ -214,7 +215,10 @@ impl AntigravityAccounts {
             )
         };
         let text = format!("{stdout}\n{stderr}");
-        if !success && !text.to_ascii_lowercase().contains("sign in") && args == ["models"] {
+        if !success
+            && !text.to_ascii_lowercase().contains("sign in")
+            && args == ["models"]
+        {
             return Err(format!("Antigravity model query failed: {}", text.trim()));
         }
         Ok((stdout, stderr))
@@ -454,8 +458,7 @@ fn login_email(home: &Path) -> Option<String> {
 fn last_login_in_tail(path: &Path) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL)))
-        .ok()?;
+    file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL))).ok()?;
     let mut bytes = Vec::new();
     file.take(LOG_TAIL).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -465,12 +468,9 @@ fn last_login_in_tail(path: &Path) -> Option<String> {
 /// The address on a `OAuth: authenticated successfully as <email>` or
 /// `applyAuthResult: email=<email>` line.
 fn login_email_of_line(line: &str) -> Option<String> {
-    let rest = [
-        "OAuth: authenticated successfully as ",
-        "applyAuthResult: email=",
-    ]
-    .iter()
-    .find_map(|marker| line.find(*marker).map(|at| &line[at + marker.len()..]))?;
+    let rest = ["OAuth: authenticated successfully as ", "applyAuthResult: email="]
+        .iter()
+        .find_map(|marker| line.find(*marker).map(|at| &line[at + marker.len()..]))?;
     let rest = rest.trim_start_matches(['"', '\'']);
     let email: String = rest
         .chars()
@@ -1027,17 +1027,11 @@ console.log('gemini-3.8-flash-high');
         apply_credits(&mut status, &credits).unwrap();
         assert_eq!(status.limits.len(), 2);
         assert_eq!(status.limits[0].name.as_deref(), Some("Gemini Models"));
-        assert_eq!(
-            status.limits[0].windows[0].window_seconds,
-            Some(7 * 24 * 3600)
-        );
+        assert_eq!(status.limits[0].windows[0].window_seconds, Some(7 * 24 * 3600));
         assert_eq!(status.limits[0].windows[1].window_seconds, Some(5 * 3600));
         assert!((status.limits[0].windows[1].used_percent - 30.0).abs() < 1e-6);
         assert_eq!(status.rate_limits.len(), 2);
-        assert_eq!(
-            status.credits.as_ref().unwrap().balance.as_deref(),
-            Some("0")
-        );
+        assert_eq!(status.credits.as_ref().unwrap().balance.as_deref(), Some("0"));
         assert_eq!(status.source, Some(DataSource::Live));
     }
 
@@ -1078,10 +1072,7 @@ console.log('gemini-3.8-flash-high');
                 ("cli-newest-quiet.log", 10, "just a refresh\n"),
             ],
         );
-        assert_eq!(
-            login_email(home.path()).as_deref(),
-            Some("second@example.com")
-        );
+        assert_eq!(login_email(home.path()).as_deref(), Some("second@example.com"));
         assert_eq!(
             account_email(home.path(), true).as_deref(),
             Some("s***@example.com")
@@ -1094,11 +1085,7 @@ console.log('gemini-3.8-flash-high');
         assert_eq!(login_email(home.path()), None);
         write_logs(
             home.path(),
-            &[(
-                "cli-1.log",
-                5,
-                "OAuth: authenticated successfully as ada@example.com\n",
-            )],
+            &[("cli-1.log", 5, "OAuth: authenticated successfully as ada@example.com\n")],
         );
         assert_eq!(account_email(home.path(), false), None);
         assert_eq!(
@@ -1114,25 +1101,15 @@ console.log('gemini-3.8-flash-high');
         let early = "applyAuthResult: email=early@example.com\n";
         let only_early = format!("{early}{padding}");
         write_logs(home.path(), &[("cli-early.log", 5, only_early.as_str())]);
-        assert_eq!(
-            login_email(home.path()),
-            None,
-            "the sign-in is before the read window"
-        );
+        assert_eq!(login_email(home.path()), None, "the sign-in is before the read window");
         let with_late = format!("{early}{padding}applyAuthResult: email=late@example.com\n");
         write_logs(home.path(), &[("cli-late.log", 5, with_late.as_str())]);
-        assert_eq!(
-            login_email(home.path()).as_deref(),
-            Some("late@example.com")
-        );
+        assert_eq!(login_email(home.path()).as_deref(), Some("late@example.com"));
     }
 
     #[test]
     fn a_line_without_a_real_address_is_not_an_email() {
-        assert_eq!(
-            login_email_of_line("OAuth: authenticated successfully as nobody"),
-            None
-        );
+        assert_eq!(login_email_of_line("OAuth: authenticated successfully as nobody"), None);
         assert_eq!(login_email_of_line("applyAuthResult: email=@x.com"), None);
         assert_eq!(
             login_email_of_line("OAuth: authenticated successfully as a@b.com."),
@@ -1145,11 +1122,7 @@ console.log('gemini-3.8-flash-high');
         let home = tempfile::tempdir().unwrap();
         write_logs(
             home.path(),
-            &[(
-                "cli-1.log",
-                5,
-                "OAuth: authenticated successfully as ada@example.com\n",
-            )],
+            &[("cli-1.log", 5, "OAuth: authenticated successfully as ada@example.com\n")],
         );
         let provider = AntigravityAccounts::new(
             Some(vec!["node".into(), "/nonexistent/agy.mjs".into()]),

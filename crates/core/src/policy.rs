@@ -363,10 +363,7 @@ mod tests {
         };
         assert!(m.is_set());
         assert_eq!(m.model_for(LeadPhase::Plan), Some("claude-opus-4-6"));
-        assert_eq!(
-            m.model_for(LeadPhase::Coordinate),
-            Some("claude-sonnet-4-6")
-        );
+        assert_eq!(m.model_for(LeadPhase::Coordinate), Some("claude-sonnet-4-6"));
         assert_eq!(m.model_for(LeadPhase::Verify), Some("claude-opus-4-6"));
 
         let explicit = LeadPhaseModels {

@@ -25,11 +25,12 @@ use chrono::Utc;
 use crossagents_api_types::{
     ApiError, ErrorCode, FileContentResponse, FileEntry, FileGitChange, FileKind,
     FileSearchResponse, FileStatusEntry, FileStatusResponse, FileTreeResponse, ListNodesResponse,
-    MediaContent, NodeDirEntry, NodeDirsResponse, NodeEditFileRequest, NodeEditFileResponse,
-    NodeExecRequest, NodeExecResponse, NodeListFilesRequest, NodeListFilesResponse,
-    NodeReadFileRequest, NodeReadFileResponse, NodeReadMediaRequest, NodeRpcOp, NodeRpcReply,
-    NodeSearchFilesRequest, NodeSearchFilesResponse, NodeWriteFileRequest, NodeWriteFileResponse,
-    RemoteNodeInfo, ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, ToolInfo,
+    NodeDirEntry, NodeDirsResponse, NodeEditFileRequest, NodeEditFileResponse, NodeExecRequest,
+    NodeExecResponse, NodeListFilesRequest, NodeListFilesResponse, NodeReadFileRequest,
+    NodeReadFileResponse, NodeReadMediaRequest, NodeRpcOp, NodeRpcReply, NodeSearchFilesRequest,
+    NodeSearchFilesResponse, NodeWriteFileRequest, NodeWriteFileResponse, RemoteNodeInfo,
+    ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, ToolInfo,
+    MediaContent,
 };
 use crossagents_core::{Agent, CoreError, Device, DeviceKind, DeviceLevel, DeviceOs};
 use futures::Stream;
@@ -254,11 +255,7 @@ async fn node_frames(
     Extension(authed): Extension<AuthedNode>,
     body: String,
 ) -> StatusCode {
-    if state
-        .remote_nodes
-        .feed_frames(&authed.device.id, &body)
-        .await
-    {
+    if state.remote_nodes.feed_frames(&authed.device.id, &body).await {
         StatusCode::NO_CONTENT
     } else {
         StatusCode::CONFLICT
@@ -315,11 +312,9 @@ async fn node_dirs(
         return Ok(Json(resp));
     }
 
-    let info = state
-        .remote_nodes
-        .resolve_online(key)
-        .await
-        .ok_or_else(|| CoreError::Agent(format!("节点 {key:?} 当前离线，无法浏览目录")))?;
+    let info = state.remote_nodes.resolve_online(key).await.ok_or_else(|| {
+        CoreError::Agent(format!("节点 {key:?} 当前离线，无法浏览目录"))
+    })?;
     let is_windows = info.os.eq_ignore_ascii_case("windows");
     let req_path = q.path.trim();
     let target = if req_path.is_empty() {
@@ -417,7 +412,9 @@ fn list_local_dirs(requested: &str) -> Result<NodeDirsResponse, CoreError> {
     dirs.truncate(500);
     let path_str = dir.to_string_lossy().into_owned();
     let parent = match dir.parent() {
-        Some(p) if !p.as_os_str().is_empty() && p != dir => Some(p.to_string_lossy().into_owned()),
+        Some(p) if !p.as_os_str().is_empty() && p != dir => {
+            Some(p.to_string_lossy().into_owned())
+        }
         _ if cfg!(windows) => Some(DRIVES_SENTINEL.into()),
         _ => None,
     };
@@ -489,10 +486,10 @@ fn sanitize_rel_path(raw: &str) -> Result<String, AppError> {
     if stripped.is_empty() {
         return Ok(String::new());
     }
-    if trimmed.starts_with('/') || (trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':') {
-        return Err(AppError::bad_request(
-            "path must be relative to the workspace",
-        ));
+    if trimmed.starts_with('/')
+        || (trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':')
+    {
+        return Err(AppError::bad_request("path must be relative to the workspace"));
     }
     let mut parts = Vec::new();
     for part in stripped.split('/') {
@@ -510,15 +507,7 @@ fn sanitize_rel_path(raw: &str) -> Result<String, AppError> {
 fn is_ignored_name(name: &str) -> bool {
     matches!(
         name,
-        ".git"
-            | "node_modules"
-            | "target"
-            | ".DS_Store"
-            | "__pycache__"
-            | ".next"
-            | "dist"
-            | ".venv"
-            | "venv"
+        ".git" | "node_modules" | "target" | ".DS_Store" | "__pycache__" | ".next" | "dist" | ".venv" | "venv"
     )
 }
 
@@ -860,9 +849,7 @@ pub(crate) async fn remote_agent_files_resolve(
         if let Some(r) = &rel
             && !r.is_empty()
         {
-            let parent = r
-                .rsplit_once('/')
-                .map_or(String::new(), |(p, _)| p.to_owned());
+            let parent = r.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
             if !parents.contains(&parent) && parents.len() < 12 {
                 parents.push(parent);
             }
@@ -870,10 +857,8 @@ pub(crate) async fn remote_agent_files_resolve(
         candidates.push(rel);
     }
 
-    let mut dir_cache: std::collections::HashMap<
-        String,
-        Vec<crossagents_api_types::NodeFileEntry>,
-    > = std::collections::HashMap::new();
+    let mut dir_cache: std::collections::HashMap<String, Vec<crossagents_api_types::NodeFileEntry>> =
+        std::collections::HashMap::new();
     for parent in parents {
         let target = if parent.is_empty() {
             root.clone()

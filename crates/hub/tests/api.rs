@@ -1897,10 +1897,7 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
 
     // 1. Progressive slim page: latest 2 turns, tool details stripped with `has_detail: Some(true)`.
     let page1: Transcript = t
-        .get(&format!(
-            "/v1/agents/{}/transcript?limit=2&slim=true",
-            agent.id
-        ))
+        .get(&format!("/v1/agents/{}/transcript?limit=2&slim=true", agent.id))
         .send()
         .await
         .unwrap()

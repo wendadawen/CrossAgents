@@ -208,8 +208,9 @@ pub async fn run(ctx: &Context, cmd: NodeCommand) -> Result<()> {
                 cwd,
                 timeout_secs: timeout,
             };
-            let resp: NodeExecResponse =
-                client.post(&format!("/v1/nodes/{node}/exec"), &req).await?;
+            let resp: NodeExecResponse = client
+                .post(&format!("/v1/nodes/{node}/exec"), &req)
+                .await?;
             if ctx.json {
                 return print_json(&resp);
             }
@@ -324,11 +325,7 @@ pub async fn run(ctx: &Context, cmd: NodeCommand) -> Result<()> {
                 .iter()
                 .map(|e| {
                     vec![
-                        if e.is_dir {
-                            "dir".into()
-                        } else {
-                            "file".into()
-                        },
+                        if e.is_dir { "dir".into() } else { "file".into() },
                         e.size.to_string(),
                         e.name.clone(),
                     ]
@@ -656,12 +653,7 @@ async fn run_daemon_with_cancel(
     let service = NodeService::new(Arc::new(LocalRegistrySource(plugins)))
         .with_register(register)
         .with_spec_rewriter(Arc::new(move |spec| {
-            rewrite_remote_spec(
-                spec,
-                &rewriter_base,
-                &rewriter_cwd,
-                rewriter_path.as_deref(),
-            );
+            rewrite_remote_spec(spec, &rewriter_base, &rewriter_cwd, rewriter_path.as_deref());
         }));
     let service_task = tokio::spawn(service.run(server));
 
@@ -919,17 +911,15 @@ async fn join_hub(
         .map(|d| d.as_secs() as i64)
         .unwrap_or_default();
     if invite.expires <= now {
-        bail!(
-            "the pairing code has expired; generate a new one on the hub (`crossagents link invite`)"
-        );
+        bail!("the pairing code has expired; generate a new one on the hub (`crossagents link invite`)");
     }
     let device_name = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(node_hostname);
-    let paired =
-        crossagents_link::redeem(&invite, &device_name, Some(std::env::consts::OS), None).await?;
+    let paired = crossagents_link::redeem(&invite, &device_name, Some(std::env::consts::OS), None)
+        .await?;
     let device_id = paired["device"]["id"]
         .as_str()
         .context("hub reply missing device.id")?
@@ -995,9 +985,7 @@ async fn join_hub(
 
 async fn up_hub(cwd: Option<PathBuf>) -> Result<()> {
     let Some((_, cfg)) = load_node_link_config()? else {
-        bail!(
-            "this machine is not paired with any central hub yet; run `crossagents node join <ca1-...>` first"
-        );
+        bail!("this machine is not paired with any central hub yet; run `crossagents node join <ca1-...>` first");
     };
     run_linked_daemon(&cfg, cwd).await
 }
@@ -1022,9 +1010,7 @@ fn link_status(ctx: &Context) -> Result<()> {
         };
     }
     let Some((path, cfg)) = loaded else {
-        println!(
-            "not paired (run `crossagents node join <ca1-...>` to connect this machine to a hub)"
-        );
+        println!("not paired (run `crossagents node join <ca1-...>` to connect this machine to a hub)");
         return Ok(());
     };
     println!("hub:         {}", cfg.host);
@@ -1281,7 +1267,8 @@ async fn exec_local(default_cwd: &Path, req: NodeExecRequest) -> Result<NodeExec
 
 fn read_local(default_cwd: &Path, req: NodeReadFileRequest) -> Result<NodeReadFileResponse> {
     let path = resolve_path(default_cwd, &req.path);
-    let raw = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let raw = std::fs::read(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
     let text = String::from_utf8(raw)
         .with_context(|| format!("{} is not valid UTF-8 text", path.display()))?;
     let all_lines: Vec<&str> = text.lines().collect();
@@ -1360,8 +1347,8 @@ fn list_local(default_cwd: &Path, req: NodeListFilesRequest) -> Result<NodeListF
     let path = resolve_path(default_cwd, &req.path);
     let max_entries = req.max_entries.unwrap_or(200).clamp(1, 2000) as usize;
     let mut entries = Vec::new();
-    for entry in
-        std::fs::read_dir(&path).with_context(|| format!("cannot list {}", path.display()))?
+    for entry in std::fs::read_dir(&path)
+        .with_context(|| format!("cannot list {}", path.display()))?
     {
         let entry = entry?;
         let meta = entry.metadata()?;
@@ -1385,10 +1372,7 @@ fn list_local(default_cwd: &Path, req: NodeListFilesRequest) -> Result<NodeListF
     })
 }
 
-fn search_local(
-    default_cwd: &Path,
-    req: NodeSearchFilesRequest,
-) -> Result<NodeSearchFilesResponse> {
+fn search_local(default_cwd: &Path, req: NodeSearchFilesRequest) -> Result<NodeSearchFilesResponse> {
     if req.pattern.is_empty() {
         bail!("search pattern cannot be empty");
     }
@@ -1396,14 +1380,7 @@ fn search_local(
     let max_matches = req.max_matches.unwrap_or(100).clamp(1, 500) as usize;
     let mut matches = Vec::new();
     let mut truncated = false;
-    search_walk(
-        &root,
-        &root,
-        &req.pattern,
-        max_matches,
-        &mut matches,
-        &mut truncated,
-    );
+    search_walk(&root, &root, &req.pattern, max_matches, &mut matches, &mut truncated);
     Ok(NodeSearchFilesResponse {
         path: root.to_string_lossy().into_owned(),
         matches,
@@ -1437,7 +1414,10 @@ fn search_walk(
             *truncated = true;
             return;
         }
-        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         if p.is_dir() {
             if matches!(name, ".git" | "node_modules" | "target" | ".next" | "dist") {
                 continue;

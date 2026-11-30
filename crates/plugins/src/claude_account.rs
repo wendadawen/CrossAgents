@@ -105,11 +105,7 @@ impl ClaudeAccounts {
             note: None,
             login_unknown: false,
         };
-        let env = crate::proxy_env_with_base(
-            self.env_for(account),
-            account.proxy.as_deref(),
-            account.egress,
-        );
+        let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
             status.note = Some("cannot run claude (install Claude Code or the Claude app)".into());
@@ -231,11 +227,7 @@ fn api_override(
             .and_then(Value::as_str)
             .and_then(nonempty)
             .map(|v| (v, true))
-            .or_else(|| {
-                process(key)
-                    .and_then(|v| nonempty(v.as_str()))
-                    .map(|v| (v, false))
-            })
+            .or_else(|| process(key).and_then(|v| nonempty(v.as_str())).map(|v| (v, false)))
     };
     let base = lookup("ANTHROPIC_BASE_URL");
     let has_credential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]
@@ -515,11 +507,7 @@ impl AccountProvider for ClaudeAccounts {
 
     async fn status(&self, account: &Account) -> AccountStatus {
         if let Some((status, _)) = self.live.get_if(account, |(status, _)| {
-            if has_quota(status) {
-                LIVE_TTL
-            } else {
-                RETRY_TTL
-            }
+            if has_quota(status) { LIVE_TTL } else { RETRY_TTL }
         }) {
             return status;
         }
@@ -782,10 +770,7 @@ mod tests {
         let note = api_override_note(&api);
         assert!(note.contains("https://relay.example.com"), "{note}");
         assert!(!note.contains("本机中转"), "{note}");
-        assert!(
-            !note.contains("xyz-secret") && !note.contains("/anthropic"),
-            "{note}"
-        );
+        assert!(!note.contains("xyz-secret") && !note.contains("/anthropic"), "{note}");
     }
 
     #[test]
@@ -803,21 +788,15 @@ mod tests {
                 from_settings: false,
             }
         );
-        let settings =
-            serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": "https://a.example.com" } });
+        let settings = serde_json::json!({ "env": { "ANTHROPIC_BASE_URL": "https://a.example.com" } });
         let api = api_override(Some(&settings), process).unwrap();
-        assert!(
-            matches!(api, ApiOverride::Endpoint { ref origin, from_settings: true, .. } if origin == "https://a.example.com")
-        );
+        assert!(matches!(api, ApiOverride::Endpoint { ref origin, from_settings: true, .. } if origin == "https://a.example.com"));
     }
 
     #[test]
     fn credentials_without_a_base_url_are_an_override_and_their_values_stay_hidden() {
         let settings = serde_json::json!({ "apiKeyHelper": "/opt/key-helper --secret-arg" });
-        assert_eq!(
-            api_override(Some(&settings), |_| None),
-            Some(ApiOverride::Credentials)
-        );
+        assert_eq!(api_override(Some(&settings), |_| None), Some(ApiOverride::Credentials));
         let settings = serde_json::json!({ "env": { "ANTHROPIC_API_KEY": "sk-key-secret" } });
         let api = api_override(Some(&settings), |_| None).unwrap();
         let mut status = blank_status(true);
@@ -840,14 +819,7 @@ mod tests {
         .unwrap();
         let settings = read_json_capped(&home.path().join("settings.json"));
         let api = api_override(settings.as_ref(), |_| None).unwrap();
-        assert!(matches!(
-            api,
-            ApiOverride::Endpoint {
-                loopback: true,
-                from_settings: true,
-                ..
-            }
-        ));
+        assert!(matches!(api, ApiOverride::Endpoint { loopback: true, from_settings: true, .. }));
         assert!(read_json_capped(&home.path().join("missing.json")).is_none());
     }
 

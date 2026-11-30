@@ -57,9 +57,7 @@ async fn list_terminals(
     Query(query): Query<ListTerminalsQuery>,
 ) -> Json<ListTerminalsResponse> {
     Json(ListTerminalsResponse {
-        terminals: state
-            .terminals
-            .list_filtered(query.tier, query.include_system),
+        terminals: state.terminals.list_filtered(query.tier, query.include_system),
     })
 }
 
