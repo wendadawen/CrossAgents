@@ -301,7 +301,7 @@ export function ConversationListPage() {
     }
     if (!row.archived) items.push({ label: row.pinned ? "取消置顶" : "置顶", onSelect: () => togglePinned(row.pinKey) });
     if (row.kind === "agent") {
-      items.push(row.archived ? { label: "恢复", onSelect: () => archive(row, false) } : { label: "归档", danger: true, onSelect: () => archive(row, true) });
+      items.push(row.archived ? { label: "恢复", onSelect: () => archive(row, false) } : { label: "归档", onSelect: () => archive(row, true) });
     }
     return items;
   };

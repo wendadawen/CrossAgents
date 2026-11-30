@@ -43,6 +43,13 @@ type Press = {
   dragging: boolean;
 };
 
+/** What ending a press means. A cancelled press (the browser took the touch to scroll, say) is
+ *  cleaned up like a lifted one but never drops anything and leaves no click to swallow. */
+export function endOfPress(p: { dragging: boolean; armed: boolean }, kind: "up" | "cancel"): { drop: boolean; swallowClick: boolean } {
+  if (kind === "cancel") return { drop: false, swallowClick: false };
+  return { drop: p.dragging, swallowClick: p.dragging || p.armed };
+}
+
 export function targetAt(x: number, y: number): DropTarget | null {
   const hit = document.elementFromPoint(x, y);
   const rowEl = hit?.closest<HTMLElement>("[data-row-key]");
@@ -112,19 +119,21 @@ export function useRowGestures(opts: RowGestureOptions) {
     const p = press.current;
     if (!p || e.pointerId !== p.id) return;
     const d = dragRef.current;
-    if (p.dragging) {
-      swallow.current = true;
+    const end = endOfPress(p, "up");
+    swallow.current = end.swallowClick;
+    if (end.drop) {
       const over = d?.over ?? targetAt(e.clientX, e.clientY);
       if (over) optsRef.current.onDrop(p.key, p.groupKey, over);
-    } else if (p.armed) {
-      swallow.current = true;
     }
     clear();
   };
 
   useEffect(() => {
     const cancel = (e: PointerEvent) => {
-      if (press.current && e.pointerId === press.current.id && !press.current.dragging) clear();
+      const p = press.current;
+      if (!p || e.pointerId !== p.id) return;
+      swallow.current = endOfPress(p, "cancel").swallowClick;
+      clear();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);

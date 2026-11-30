@@ -77,6 +77,15 @@ export function ConversationList(p: ConversationListProps) {
   };
   const droppable = (g: ConversationGroup) => g.kind !== "pinned" && !!dragged && dragged.movable && g.projectKey !== dragged.projectKey;
 
+  const nudge = (row: RowModel, groupKey: string, dir: -1 | 1) => {
+    const shown = view.groups.find((g) => g.key === groupKey)?.rows.map((r) => r.key) ?? [];
+    const at = shown.indexOf(row.key);
+    const to = at + dir;
+    if (at < 0 || to < 0 || to >= shown.length) return;
+    p.onReorder(groupKey, row.key, to);
+    // The row keeps the focus where it lands.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(row.key)}"] a`)?.focus());
+  };
   const rowOf = (row: RowModel, groupKey: string) => (
     <ConversationRow
       key={row.key}
@@ -86,6 +95,7 @@ export function ConversationList(p: ConversationListProps) {
       dragging={drag?.key === row.key}
       dropMark={drag && drag.groupKey === groupKey ? mark(groupKey, row.key) : null}
       gesture={row.archived ? undefined : gesture(row.key, groupKey)}
+      onNudge={row.archived ? undefined : (r, dir) => nudge(r, groupKey, dir)}
       onMenu={p.onMenu}
       onRename={p.onRename}
       onEndRename={p.onEndRename}

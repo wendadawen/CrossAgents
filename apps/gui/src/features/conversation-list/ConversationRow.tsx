@@ -21,12 +21,14 @@ export type ConversationRowProps = {
   dropMark?: "before" | "after" | null;
   /** Pointer handlers of the gesture (long press, drag), spread on the row. */
   gesture?: HTMLAttributes<HTMLElement>;
+  /** Alt+↑ / Alt+↓ on the focused row: move it one place up (-1) or down (1). */
+  onNudge?: (row: RowModel, dir: -1 | 1) => void;
   onMenu: (row: RowModel, anchor: HTMLElement) => void;
   onRename: (row: RowModel, title: string) => void;
   onEndRename: () => void;
 };
 
-export function ConversationRow({ row, selected, editing, dragging, dropMark, gesture, onMenu, onRename, onEndRename }: ConversationRowProps) {
+export function ConversationRow({ row, selected, editing, dragging, dropMark, gesture, onNudge, onMenu, onRename, onEndRename }: ConversationRowProps) {
   const cls = [styles.row, selected ? styles.selected : "", dragging ? styles.dragging : "", dropMark ? styles[dropMark] : ""].filter(Boolean).join(" ");
   const more = (e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -36,6 +38,11 @@ export function ConversationRow({ row, selected, editing, dragging, dropMark, ge
     <div
       className={cls}
       data-row-key={row.key}
+      onKeyDown={(e) => {
+        if (!onNudge || editing || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+        e.preventDefault();
+        onNudge(row, e.key === "ArrowUp" ? -1 : 1);
+      }}
       onContextMenu={(e) => {
         if (editing) return;
         e.preventDefault();
