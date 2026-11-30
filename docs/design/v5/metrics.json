@@ -9,7 +9,7 @@
     "spacingPx": 1419,
     "widthMediaRules": 37,
     "widthDistinctValues": 15,
-    "width1180OutsideFrame": 1,
+    "width1180OutsideFrame": 0,
     "duplicateSelectors": 64,
     "dataImportComponents": 56,
     "apiCallsOutsidePages": 185,

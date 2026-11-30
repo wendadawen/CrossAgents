@@ -54,7 +54,7 @@ function spacingDecls(css) {
 function widthRules(css) {
   const out = [];
   for (const m of css.matchAll(/@(media|container)\b([^{]*)\{/g)) {
-    if (/width|\bheight\b/.test(m[2]) && /width/.test(m[2])) out.push({ kind: m[1], prelude: m[2] });
+    if (/width/.test(m[2])) out.push({ kind: m[1], prelude: m[2] });
   }
   return out;
 }
@@ -169,9 +169,11 @@ export function measure(src = DEFAULT_SRC) {
   const norm = (n) => (n === 719 ? 720 : n === 1179 ? 1180 : n);
   const distinct = new Set(widthNumbers(allWidthRules).map(norm));
   const mediaWidth = allWidthRules.filter((r) => r.kind === "media").length;
-  const outside1180 = css
-    .filter((f) => f.name !== "frame.css")
-    .reduce((n, f) => n + count(stripCssComments(f.text), /\b(?:1179|1180)(?:px)?\b/g), 0);
+  // 1180 / 1179 inside a width condition outside frame.css (tokens.css's --bp-* are checked by checkBreakpoints).
+  const outside1180 = allWidthRules.filter((r) => r.file.name !== "frame.css" && !isTokens(r.file)).reduce(
+    (n, r) => n + widthNumbers([r]).filter((v) => v === 1179 || v === 1180).length,
+    0,
+  );
 
   const owners = new Map();
   for (const f of legacyCss) for (const sel of selectorsOf(stripCssComments(f.text))) owners.set(sel, (owners.get(sel) || 0) + 1);
