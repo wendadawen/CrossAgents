@@ -61,28 +61,6 @@ export function workerModelFor(models: string[], lead: string): string {
   return models.find((m) => /sonnet/i.test(m)) ?? lead;
 }
 
-const slugOf = (model: string) =>
-  prettyModel(model)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "agent";
-
-/** `base`, else `base-2`, `base-3`…, whichever is free. */
-function free(base: string, taken: Set<string>): string {
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
-}
-
-/** A free agent name for `role` on `model`, e.g. "lead-opus-4-1", then "lead-opus-4-1-2". */
-export function agentNameFor(role: "planner" | "worker", model: string, taken: Set<string>): string {
-  return free(`${role === "planner" ? "lead" : "worker"}-${slugOf(model)}`.slice(0, 28), taken);
-}
-
-/** A free name for a new chat on `model`: "chat-sonnet-4-5", "chat-sonnet-4-5-2"… */
-export function chatNameFor(model: string, taken: Set<string>): string {
-  return free(`chat-${slugOf(model)}`.slice(0, 28), taken);
-}
-
 /** The group models no family claims; the family table itself lives in lib/modelFamily.ts. */
 const OTHER = { key: "other", label: "其他" };
 

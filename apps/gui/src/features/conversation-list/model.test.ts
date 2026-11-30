@@ -35,7 +35,7 @@ test("分组：置顶、各项目、不在项目里；已归档单独在最底�
   assert.equal(v.groups[1].projectPath, "/code/alpha");
 });
 
-test("行：标题、时间文字、路由；没有标题的用 sessionLabel", () => {
+test("行：标题、时间文字、路由；单人对话没有主题时是「新对话」", () => {
   const v = toConversationListView(base({ agents: [agent("x", { topic: " 二维码 ", created_at: iso("2026-11-30T09:05:00") }), agent("y", { topic: null, name: "Mira" }), agent("z", { topic: "z", created_at: iso("2026-11-29T09:00:00") })] }));
   const rows = v.groups.flatMap((g) => g.rows);
   const x = rows.find((r) => r.agentId === "x")!;
@@ -45,6 +45,13 @@ test("行：标题、时间文字、路由；没有标题的用 sessionLabel", (
   assert.equal(x.pinKey, "s:x");
   assert.equal(rows.find((r) => r.agentId === "z")!.timeText, "昨天");
   assert.equal(rows.some((r) => r.agentId === "y"), false); // 没有标题也不在聊天目录：不是对话
+  // 单人对话不显示名字：没主题时是「新对话」；被别的对话招来的队员照旧叫名字。
+  const chats = toConversationListView(base({ agents: [
+    agent("n", { topic: null, name: "chat-sonnet", home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
+    agent("m", { topic: null, name: "Mira", config: { spawned_by_agent: "n" }, home: "/h/.crossagents/chats/n", cwd: "/h/.crossagents/chats/n" }),
+  ] })).groups.flatMap((g) => g.rows);
+  assert.equal(chats.find((r) => r.agentId === "n")!.title, "新对话");
+  assert.equal(chats.find((r) => r.agentId === "m")!.title, "Mira");
 });
 
 test("点：等你 > 失败 > 在做 > 无；正看着的行不再提醒等你；归档的没有点", () => {

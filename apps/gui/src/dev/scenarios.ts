@@ -7,7 +7,7 @@ import { emptyHub } from "../views/Home.mock";
 import { extensionScene } from "./extensions.mock";
 import { approvalRun, deleteRun, graphRun, handoffRun, inPlaceRun, landingRun, longResultsRun, oauthRun, pausedRun, rerouteRun, reuseRun, reviewRun, syncRun } from "../views/Run.mock";
 import { relayScene } from "../views/RunRelay.mock";
-import { workPhone, workRounds } from "../views/Work.mock";
+import { memberSegments, workPhone, workRounds } from "../views/Work.mock";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
@@ -248,6 +248,8 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
+  { key: "member-segments", label: "队员对话按任务分段", hint: "Rex 就是一个对话：先是他自己的聊天，再是他做过的两个任务，每段前一条「#a 标题 · 状态」；左栏里单人对话用主题（没主题是「新对话」），老的 w- 执行会话不出现", build: () => memberSegments() },
+  { key: "member-segment-focus", label: "定位到队员的一段", hint: "从「这一轮」点任务进来：打开 Rex 的对话，滚到第二轮那一段", build: () => memberSegments(true) },
   { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {

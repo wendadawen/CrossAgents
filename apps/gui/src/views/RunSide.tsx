@@ -28,50 +28,13 @@ import { nextMember, type Member } from "../lib/team";
 import { useNodePlugins } from "../nodes";
 import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
-import { taskState } from "../lib/taskState";
 import { useSideSlot } from "./Session";
 import "../work.css";
 
 /* ---- Words ------------------------------------------------------------------------------- */
 
-/** The look a state word and a tick take: v3's state colours, plus 检查's lighter blue. */
-export type Tone = "wait" | "act" | "check" | "back" | "ok" | "you" | "off";
-
-/** A state in one word, its tone, and the longer account for its title. */
-export type Word = { word: string; tone: Tone; detail: string };
-
-/** v3's `.v3-st` modifier for a tone (检查 reads like 在做; 排队 and 取消 are plain). */
-export const stClass = (tone: Tone) => (tone === "act" || tone === "check" ? "act" : tone === "you" || tone === "ok" || tone === "back" ? tone : "");
-
-/** A task in one word: 排队 / 在做 / 检查 / 退回 / 完成, and 失败 / 取消 / 卡住 when it ended or stopped. */
-export function taskWord(task: Task, tasks: Task[]): Word {
-  const detail = taskState(task, tasks).word;
-  const w = (word: string, tone: Tone): Word => ({ word, tone, detail });
-  switch (task.status) {
-    case "pending":
-      return w("排队", "wait");
-    case "running":
-    case "retrying":
-    case "escalated":
-    case "waiting_answer":
-      return w("在做", "act");
-    case "verifying":
-    case "reviewing":
-      return w("检查", "check");
-    case "passed": {
-      const failed = task.report?.interrupted || (task.report?.checks ?? []).some((c) => !c.passed);
-      return failed ? w("退回", "back") : w("检查", "check");
-    }
-    case "stalled":
-      return w("卡住", "back");
-    case "merged":
-      return w("完成", "ok");
-    case "failed":
-      return w("失败", "back");
-    case "cancelled":
-      return w("取消", "off");
-  }
-}
+export { stClass, taskWord, type Tone, type Word } from "../lib/taskWord";
+import { stClass, taskWord, type Word } from "../lib/taskWord";
 
 /** Whether a round's result still has to be merged by the person. */
 export const awaitsLanding = (run: Run) => run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
@@ -158,7 +121,7 @@ export function Seg<T extends string>({
 /** The rows the side lists: the tasks once there are any, else the plan's tasks waiting to start. */
 type Line = { key: string; title: string; word: Word; who?: Agent; href?: string; tip: string };
 
-/** Who does a task, as the person knows them: the teammate an execution session was started from. */
+/** Who does a task: the teammate it was given to (an old execution session's task: the teammate it ran for). */
 function doerOf(task: Task, agents?: Agent[]): Agent | undefined {
   const find = (id: string | null) => (id ? agents?.find((a) => a.id === id) : undefined);
   return find(task.worker_template) ?? find(task.assignee);
@@ -170,7 +133,11 @@ function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
       const word = taskWord(task, tasks);
       const going = !["merged", "failed", "cancelled"].includes(task.status);
       const tip = [task.title, going && task.progress ? task.progress : word.detail].filter(Boolean).join("\n");
-      return { key: task.id, title: task.title, word, who: doerOf(task, agents), href: `#/runs/${run.id}/tasks/${task.id}`, tip };
+      const who = doerOf(task, agents);
+      // The task is a segment of its teammate's own conversation: open that, at the segment.
+      // One an old execution session did has none; its details open instead.
+      const href = who && task.runs?.some((r) => r.agent === who.id) ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}` : `#/runs/${run.id}/tasks/${task.id}`;
+      return { key: task.id, title: task.title, word, who, href, tip };
     });
   }
   const waiting = run.status === "awaiting_approval";

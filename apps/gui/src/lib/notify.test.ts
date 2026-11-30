@@ -58,6 +58,18 @@ test("anyone else is a one-person chat", () => {
   assert.deepEqual(noticeWho("chat", undefined, []), { kind: "solo" });
 });
 
+test("a teammate is its own name; a one-person chat is its topic, else 新对话", () => {
+  const lyra = { name: "Lyra", role: "worker" };
+  const runs = [run("lead", "running", "2026-11-30T00:00:00Z", [task("gui", "lyra", "running")])];
+  const who = noticeWho("lyra", lyra, runs);
+  assert.equal(noticeName(lyra, "lyra", who), "Lyra");
+  assert.deepEqual(noticeText(noticeName(lyra, "lyra", who), who, "end_turn"), { title: "队员 · Lyra", body: "#gui 跑完了" });
+  const solo = { kind: "solo" } as const;
+  assert.equal(noticeName({ name: "chat-sonnet-4-5", topic: " 写周报 " }, "c", solo), "写周报");
+  assert.equal(noticeName({ name: "chat-sonnet-4-5", topic: null }, "c", solo), "新对话");
+  assert.equal(noticeName(undefined, "c", solo), "新对话");
+});
+
 test("the notice names who finished and how", () => {
   assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: true }, "end_turn"), { title: "Leader · Yara", body: "这一轮做完了" });
   assert.deepEqual(noticeText("Yara", { kind: "leader", roundDone: false }, "end_turn"), { title: "Leader · Yara", body: "回复完了" });

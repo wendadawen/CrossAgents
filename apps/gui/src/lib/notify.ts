@@ -3,8 +3,8 @@
 
 import { sessionOfOf } from "./relations.ts";
 
-/** The bits of an agent this needs: its name, role, and `session_of` when it is an execution session. */
-export type NoticeAgent = { name: string; role?: string; session_of?: unknown };
+/** The bits of an agent this needs: its name, topic, role, and `session_of` for an old execution session. */
+export type NoticeAgent = { name: string; topic?: string | null; role?: string; session_of?: unknown };
 
 /** The bits of a run and its tasks this needs (RunDetail has them). */
 export type NoticeRun = {
@@ -46,11 +46,13 @@ export function noticeWho(id: string, agent: NoticeAgent | undefined, runs: Noti
 }
 
 /**
- * The name a notice uses: an execution session goes by the agent it runs for (its list label
- * 「Lyra · gui-notify」 already has the task key, which the notice's body says), else its own.
+ * The name a notice uses: a teammate or a Leader is itself; an old execution session (from before
+ * teammates did the work themselves) goes by the teammate it ran for. A one-person chat has no
+ * name to show: it is its topic, else 「新对话」.
  */
-export function noticeName(agent: NoticeAgent | undefined, id: string): string {
-  if (!agent) return id.slice(0, 8);
+export function noticeName(agent: NoticeAgent | undefined, id: string, who?: NoticeWho): string {
+  if (!agent) return who?.kind === "solo" ? "新对话" : id.slice(0, 8);
+  if (who?.kind === "solo") return agent.topic?.trim() || "新对话";
   return sessionOfOf(agent)?.name ?? agent.name;
 }
 

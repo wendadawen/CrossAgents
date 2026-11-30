@@ -332,7 +332,8 @@ export const api = {
     return info;
   },
 
-  listAgents: () => request<ListAgentsResponse>("GET", "/v1/agents"),
+  /** `executions`: also the execution sessions cloned for a task before teammates did the work themselves. */
+  listAgents: (executions = false) => request<ListAgentsResponse>("GET", executions ? "/v1/agents?executions=true" : "/v1/agents"),
   listAvatars: () => request<ListAvatarsResponse>("GET", "/v1/avatars"),
   avatar: (id: string) => request<AttachmentContent>("GET", `/v1/avatars/${enc(id)}`),
   uploadAvatars: (req: UploadAvatarsRequest) => request<UploadAvatarsResponse>("POST", "/v1/avatars", req),

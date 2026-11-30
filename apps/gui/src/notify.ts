@@ -5,7 +5,7 @@
 
 import { useEffect, useRef } from "react";
 import { sessionHref, useAgents } from "./components";
-import { onHubEvent } from "./hub";
+import { executionOf, onHubEvent } from "./hub";
 import { noticeName, noticeText, noticeWho } from "./lib/notify";
 import { useRunTree } from "./runTree";
 
@@ -27,8 +27,9 @@ export function useSystemNotices() {
         if (event.type !== "agent.turn_completed") return;
         const { id, stop_reason } = event.data;
         // Leader, teammate or a one-person chat: the person cares most which one finished.
-        const agent = names.current?.find((a) => a.id === id);
-        const notice = noticeText(noticeName(agent, id), noticeWho(id, agent, rounds.current ?? []), stop_reason);
+        const agent = names.current?.find((a) => a.id === id) ?? executionOf(id);
+        const who = noticeWho(id, agent, rounds.current ?? []);
+        const notice = noticeText(noticeName(agent, id, who), who, stop_reason);
         if (notice) window.crossagents?.notify?.({ ...notice, agentId: id });
       }),
     [],

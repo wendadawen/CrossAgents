@@ -7,7 +7,9 @@ import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import { api, errorText } from "../api";
 import { HeldFiles, MiniFiles, useHeld } from "../attach";
-import { ErrorBox, Icon, Vendor, displayName } from "../components";
+import { ErrorBox, Icon, Vendor, displayName, useWorkGroupMembers, vendorName } from "../components";
+import { goesByName } from "../lib/workGroup";
+import { prettyModel } from "../lib/models";
 import { useCompact } from "../contextusage";
 import { useHubData } from "../hub";
 import { useNodePlugins } from "../nodes";
@@ -134,6 +136,8 @@ export function Composer({
   const [deferred, setDeferred] = useState<string[]>([]);
   const [keepNote, setKeepNote] = useState<string>();
   const ref = useRef<HTMLTextAreaElement>(null);
+  // A one-person conversation shows no name: the box speaks to the model it runs on.
+  const named = goesByName(agent, useWorkGroupMembers());
   const plugins = useNodePlugins(agent.node);
   const mention = useMention(ref, setDraft, mentionsFor(mates, (plugins.data ?? []).filter((p) => p.models.length > 0)));
   const compact = useCompact(agent);
@@ -340,7 +344,7 @@ export function Composer({
             mention.sync();
           }}
           onKeyDown={(e) => slash.onKeyDown(e) || mention.onKeyDown(e) || onKey(e)}
-          placeholder={composerPlaceholder({ name: displayName(agent), state: delivery.state, steer, platform: shortcutPlatform, touch })}
+          placeholder={composerPlaceholder({ name: named ? displayName(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin), state: delivery.state, steer, platform: shortcutPlatform, touch })}
         />
         <div className="bar">
           <div className="composer-bar-chips">

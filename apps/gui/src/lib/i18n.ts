@@ -9,6 +9,10 @@ const zhCN = {
   "common.less": "收起",
   "common.none": "无",
 
+  "plan.defaultTeammate": "默认队员",
+  "plan.keepConversation": "接着聊",
+  "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
+
   "nav.usage": "用量",
   "nav.expertise": "专长",
   "nav.lessons": "排障记录",
@@ -79,10 +83,6 @@ const zhCN = {
   "session.state.archived": "已归档",
   "session.state.other": "状态未知",
 
-  "plan.newWorkerFamily": "新建 · {family}",
-  "worker.notLoggedIn": "未登录",
-  "worker.notInstalled": "CLI 未安装",
-  "worker.unknownPick": "认不出这个人选：{pick}",
 
 } as const;
 
