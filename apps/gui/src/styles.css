@@ -1358,10 +1358,6 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .setting-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--border); min-width: 0; max-width: 100%; }
 .setting-line > * { min-width: 0; max-width: 100%; }
 .setting-card > .setting-line:first-child { border-top: 0; }
-.chat-profile-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.chat-profile-actions { flex-wrap: wrap; }
-#chat-profile-name { width: min(100%, 240px); }
-.chat-profile-card > .error { margin: 8px 16px; }
 .setting-card.model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .model-grid .setting-line { flex-wrap: nowrap; }
 .model-grid .setting-line:nth-child(2) { border-top: 0; }

@@ -6,7 +6,6 @@ import type { RemoteClientBridge, RemoteClientSnapshot, RemotePairingRecord } fr
 import { startEventLog } from "./eventlog";
 import { startExtensionsUi } from "./extensions/wire";
 import { startEvents } from "./hub";
-import { startChatProfileSync } from "./lib/chatProfile";
 import { startTheme } from "./lib/theme";
 import { startPhoneViewport } from "./platform/viewport";
 import { installTauriBridge } from "./tauriBridge";
@@ -39,7 +38,6 @@ function RemoteAppShell({
     if (!paired || booted) return;
     setBooted(true);
     startEvents();
-    startChatProfileSync();
     startActivity();
     startEventLog();
   }, [paired, booted]);
@@ -80,7 +78,6 @@ if (target !== "desktop") {
     installTauriBridge();
     startTheme();
     startEvents();
-    startChatProfileSync();
     startActivity();
     startEventLog();
     // Extensions load beside the app: a failure marks that one failed, the page keeps running.

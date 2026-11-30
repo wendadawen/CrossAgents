@@ -276,20 +276,7 @@ body,
     font-size: var(--fs-title);
   }
 
-  /* My own words: a bubble on the right, no 「我」 and no avatar. */
-  .turn .person-message-name,
-  .turn .person-message > .chat-avatar,
-  .turn .person-message > .avatar {
-    display: none;
-  }
-
-  .turn .person-message,
-  .turn .person-message.with-avatar {
-    gap: 0;
-  }
-
-  .turn .person-message:not(.with-avatar) .bubble,
-  .turn .person-message.with-avatar {
+  .turn .person-message .bubble {
     max-width: 85%;
   }
 

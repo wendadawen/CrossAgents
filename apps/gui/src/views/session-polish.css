@@ -97,7 +97,6 @@
   border: 1px solid var(--line); border-radius: var(--radius-xl) var(--radius-xl) 2px var(--radius-xl);
   line-height: 1.65;
 }
-.pane.ca-chat .turn .person-message.with-avatar .bubble { max-width: 100%; }
 
 /* The agent's reply: its name, 「过程」, then the text. */
 .pane.ca-chat .ca-chat-by { gap: 8px; margin-top: 2px; font-size: var(--fs-ui); color: var(--ink-3); }

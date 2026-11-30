@@ -30,7 +30,6 @@ import { errorHint } from "../lib/errors";
 import { isModerationError } from "../lib/moderation";
 import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat } from "../lib/toolcall";
 import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../lib/models";
-import { useChatProfile } from "../lib/chatProfile";
 import { clock, range } from "../lib/time";
 import { useRunSideResize } from "./useRailResize";
 import { ResizeBar } from "../ui/ResizeBar";
@@ -75,7 +74,7 @@ import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
 import { ProfileEditor } from "./Agents";
 import { Composer, QueuePanel } from "./SessionComposer";
-import { AgentText, Bubble, CiteContext, fromPerson, MessageAppearance, PersonMessage } from "./SessionMessage";
+import { AgentText, Bubble, CiteContext, fromPerson, PersonMessage } from "./SessionMessage";
 import { SteerItem, TurnEnded } from "./SessionSteer";
 import { SessionModeration } from "./SessionModeration";
 
@@ -1103,7 +1102,6 @@ function Conversation({
   const first = remembered >= 0 ? remembered : Math.max(0, turns.length - HISTORY_PAGE);
   const visible = first ? turns.slice(first) : turns;
   const follow = useMemo(() => ({ el: ref, stick }), []);
-  const chatProfile = useChatProfile();
   // The run page shows its lead's conversation inside the run's scope: paths there are the run's.
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
@@ -1244,7 +1242,6 @@ function Conversation({
   });
 
   return (
-    <MessageAppearance.Provider value={chatProfile}>
     <div className="convo-wrap">
       <div
         className="convo"
@@ -1303,7 +1300,6 @@ function Conversation({
       <ScrollThumb scroller={ref} />
       <TurnMap scroller={ref} entries={entries} onJump={jumpTo} />
     </div>
-    </MessageAppearance.Provider>
   );
 }
 
@@ -1433,7 +1429,6 @@ function SwitchNote({ change }: { change: ModelSwitch }) {
 
 const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: TranscriptTurn; agent: Agent; agents: Agent[]; tree: RunDetail[] }) {
   const running = !!turn.started_at && !turn.completed_at;
-  const { showAvatars } = useContext(MessageAppearance);
   const speaker = useSpeakerName(agent);
   // Which step the conversation shows live, as Steps reports it: the live line leaves that step's
   // command and output out, so the same lines are not written twice (see ShownLive).
@@ -1456,11 +1451,11 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
       ) : answered ? (
         <AnswerNote answer={answered} at={turn.sent_at} />
       ) : (
-        <PeerMessage turn={turn} agents={agents} tree={tree} showAvatars={showAvatars} />
+        <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
       {turn.items.length > 0 && (
         <div className="author ca-chat-by" title={time(turn.started_at ?? turn.sent_at)}>
-          {showAvatars && <Avatar agent={agent} size={22} />}
+          <Avatar agent={agent} size={22} />
           <span className="who">{speaker}</span>
         </div>
       )}

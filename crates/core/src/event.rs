@@ -131,9 +131,6 @@ pub enum EventKind {
     /// A device's permission level or metadata was updated.
     #[serde(rename = "device.updated")]
     DeviceUpdated { device: crate::Device },
-    /// The user's shared chat profile (name / avatar) changed on the hub.
-    #[serde(rename = "profile.updated")]
-    ProfileUpdated,
     /// A remote execution node connected, updated its registration, or disconnected.
     #[serde(rename = "node.changed")]
     NodeChanged { id: String },
@@ -899,7 +896,6 @@ impl EventKind {
             Self::DeviceCreated { .. } => "device.created",
             Self::DeviceRevoked { .. } => "device.revoked",
             Self::DeviceUpdated { .. } => "device.updated",
-            Self::ProfileUpdated => "profile.updated",
             Self::NodeChanged { .. } => "node.changed",
             Self::HubStarted { .. } => "hub.started",
             Self::HubStopping => "hub.stopping",
@@ -1021,7 +1017,6 @@ impl EventKind {
             Self::DeviceCreated { .. }
             | Self::DeviceRevoked { .. }
             | Self::DeviceUpdated { .. }
-            | Self::ProfileUpdated
             | Self::NodeChanged { .. }
             | Self::HubStarted { .. }
             | Self::HubStopping

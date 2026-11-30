@@ -1,5 +1,5 @@
 const KEYS = [
-  "crossagents.theme", "crossagents.chatProfile", "crossagents.panes",
+  "crossagents.theme", "crossagents.panes",
   "crossagents.widths", "crossagents.sidebarHidden", "crossagents.railHidden",
   "crossagents.railFolded", "crossagents.railOpened",
 ] as const;
