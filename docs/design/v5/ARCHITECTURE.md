@@ -1,6 +1,6 @@
 # v5 工程架构：多端统一、分层解耦、样式收敛、迁移顺序
 
-> 本文只定规则和接入方式。token、组件的具体名字以同目录的 `README.md` / `tokens.css` / `prototype.html`（design 任务）为准，这里提到组件时用通用名（按钮、行、底部面板……）。
+> 本文只定规则和接入方式。概念、画面、token、组件名以同目录的 `README.md` / `tokens.css` / `prototype.html` 为准；本文提到组件时用 README §5 的组件名，名词和状态词用 README §3.1、§3.4 的。
 > 数字由一次性脚本在 `crossagents/dcecb9c2-round-3dda3be8-arch` 分支上统计（2026-11-30），脚本不进仓库；第 3 节说明以后怎样每轮重新量。
 
 ---
@@ -11,20 +11,20 @@
 
 | | 现状 | v5 目标 |
 |---|---|---|
-| 多端 | 一份代码三个构建目标，但「手机」靠 `phone.css`(577) + `mobile.css`(439) 最后加载去**覆盖**桌面规则 | 一套响应式布局，从小屏往大屏写，没有覆盖层；`phone.css`、`mobile.css` 归零 |
-| 取值 | 颜色 352 处写死（hex 216 + rgb/hsl 136）、字号 540 处写死 px（21 种值）、间距 1454 处写死 px、断点 14 种 | `tokens.css` 是唯一取值来源，组件 CSS 只写 `var(--…)`；断点 1 个 |
+| 多端 | 一份代码三个构建目标，但「手机」靠 `phone.css`(577) + `mobile.css`(439) 最后加载去**覆盖**桌面规则 | 一套响应式布局：外壳按容器宽度分三档（≥ 1180 / 720–1179 / < 720），没有覆盖层；`phone.css`、`mobile.css` 归零 |
+| 取值 | 颜色 352 处写死（hex 216 + rgb/hsl 136）、字号 540 处写死 px（21 种值）、间距 1454 处写死 px、断点 14 种 | `tokens.css` 是唯一取值来源，组件 CSS 只写 `var(--…)`；宽度条件只有两个数（720、1180），全部是容器查询 |
 | 作用域 | 3232 个全局选择器，65 个在多个文件里重复定义 | 组件样式和组件放在一起，CSS Modules 自动隔离；全局只剩 tokens、基础排版、外壳布局三份 |
 | 分层 | 79 个页面/外壳组件里 50 个直接 import `api`/`hub`/`session`，`.tsx` 里 161 处直接 `api.xxx(` | 数据层 → 纯函数 view-model（单测）→ 只吃 props 的展示组件 → 页面组合；只有页面组合这一层碰数据 |
 | 平台 | `.tsx` 里 50 处直接判断平台（`matchMedia`/`useIsNarrow`/`useIsTouch`/`__TARGET__`/`getBridge()`/`remoteClient`） | 全部经过一个 `platform/` 适配层；组件只问「能力」，不问「我是哪个端」 |
 
 **五条规则（以后评审照这五条看）：**
 1. **一个取值来源。** 颜色、字号、间距、圆角、阴影、动效只在 `tokens.css` 里有数字；别处出现数字就是缺 token，去补 token，不就地写。
-2. **一套布局。** 默认就是手机宽度的写法，宽屏用一个断点（`min-width: 760px`）往上加；组件内部按自身宽度用容器查询。不写「手机覆盖」。
+2. **一套布局。** 和原型一样用容器查询 `@container app`：外壳在 `frame.css` 里分三档（宽：列表｜对话｜面板；中：面板盖在对话上；窄：一次一屏），组件内部只在 720 一个容器断点上变。不写视口宽度媒体查询，不写「手机覆盖」。
 3. **数据只在页面组合层取。** 展示组件不 import 数据层，只拿 props 和回调；「显示什么」由纯函数 view-model 算出并有单测。
-4. **平台差异只经过 `platform/`。** 组件问 `canOpenTerminal`、`input: touch` 这样的能力，不问 `android`。
+4. **平台差异只经过 `platform/`。** 组件问 `can.terminal`、`input: touch` 这样的能力，不问 `android`；布局档（wide / medium / narrow）只给外壳和面板用。
 5. **重建即删除。** 每页重建的同一个 PR 里删掉它的旧组件和旧样式；用第 3 节的指标做「只降不升」的守卫测试。
 
-**迁移：** 先做一轮看不出变化的地基（第 0 轮），之后每轮重建 2–3 页，每轮能单独发版；按页硬切，不做长期并行开关；每页验收是 dev 场景 × {1440, 390} × {亮, 暗} 四张截图。共 6 轮，第 6 轮结束时旧 CSS 归零。
+**迁移：** 第 0 轮打地基（看不出变化），之后按 README §2 功能去向表依次是：外壳 + 列表 + 等你（待办页、图标栏、底部标签栏删掉）→ 对话 + 新对话（信息栏、多栏并排删掉）→ 团队的工作进对话（工作组页、轮次侧栏删掉）→ 面板（底部终端、全局 Git 页删掉）→ 设置 → 收尾（`phone.css`、`mobile.css` 和其余旧 CSS 归零）。每轮能单独发版；按页硬切，不做长期并行开关；每页验收是和原型同名的 dev 场景 × {1440, 390 触屏} × {亮, 暗}，面板和列表另加 1024 宽。
 
 **需要用户拍板的取舍（详见第 6 节）：**
 1. 样式隔离用 CSS Modules（推荐）还是全局类名加前缀。
@@ -108,17 +108,18 @@
 view-model     features/<区域>/model.ts：纯函数，输入 hub 数据，输出要显示的东西；单测覆盖
 展示组件       features/<区域>/*.tsx（本区域专用）· ui/*（通用）：只吃 props，不取数据
    ↑ 能力
-平台适配       platform/：端、输入方式、尺寸、桥能力、视口与键盘
+平台适配       platform/：端、输入方式、布局档、桥能力、视口与键盘
 ```
 
 依赖方向只能向下，越层是评审时直接打回的问题：
 
 - **数据层**：保留现有文件和位置（搬家只会制造 import 改动，不带来解耦）。允许小的增补（例如给某个 view-model 需要的资源加一个共享 hook），不改 hub 接口。
-- **view-model**：纯 TypeScript，不 import React、不 import 数据层的运行时（只 import `@bindings` 类型），不读时间和环境——`now`、视角（`lib/perspective.ts`）等作为参数传入。输出是**已经能直接显示的东西**：按名词规则写好的中文文案、格式化好的时间、`tone`（如 在做 / 等你 / 完成 / 失败）这样的语义状态，**不输出 CSS 类名或颜色**。
-  - 「界面只有对话一个主概念」是 view-model 的职责：hub 里仍有工作组、轮、任务、问题，对话页的 view-model 把对话记录、这段对话关联的工作（计划、进度、等你确认的事、结尾块）折成**一条时间线**，展示组件只画时间线上的条目。这样 hub 不动，界面也不再长出「工作组页」「轮次侧栏」。
+- **view-model**：纯 TypeScript，不 import React、不 import 数据层的运行时（只 import `@bindings` 类型），不读时间和环境——`now`、视角（`lib/perspective.ts`）等作为参数传入。输出是**已经能直接显示的东西**：按 README §6 文案规则写好的中文、格式化好的时间、README §3.4 的状态词（对话：在做 / 等你 / 失败；任务：排队 / 在做 / 检查 / 退回 / 完成 / 等你；计划和结尾卡：等你批准 / 已批准 / 等你合并 / 已合并到 main；AI 服务：可用 / 要登录 / 没装），**不输出 CSS 类名或颜色**。
+  - 「界面只有对话一个主概念」是 view-model 的职责。hub 里仍有 work、run、task、question、permission，对话页的 view-model 把对话记录和它关联的团队工作折成**一条时间线**（消息、过程、「第 2 轮」分隔线、计划卡、结尾卡）加上钉在顶部的「第 N 轮」进度和输入框上方的「等你」卡片；展示组件只画这些条目。hub 不动，界面也不再长出工作组页和轮次侧栏。
+  - 「等你」是跨对话的一个 view-model：把 question、permission、待批准的计划、待合并的轮汇成一组卡片，列表顶部和对话里输入框上方用同一份输出、同一个组件（README §2.5）。
   - `lib/` 里已有的纯函数直接被 view-model 调用；某个函数只服务于一个区域时，随该区域重建一起挪进 `features/<区域>/`。
-- **展示组件**：只吃 props；动作是回调（`onSend`、`onApprove`），不知道背后是哪个接口。可以有纯界面状态（展开/收起、悬停、输入框草稿），不能有数据状态（加载、重试、缓存）。
-- **页面组合**：每个路由一个，薄：取数据（`useSharedAgents`、`useSession` …）→ 调 view-model → 渲染展示组件 → 把回调接到 `api`。加载中、出错用统一的通用组件表达。一个页面组合超过约 200 行，说明 view-model 或展示组件该拆了。
+- **展示组件**：只吃 props；动作是回调（`onSend`、`onApprove`、`onMerge`），不知道背后是哪个接口。可以有纯界面状态（展开 / 收起、悬停、输入框草稿），不能有数据状态（加载、重试、缓存）。
+- **页面组合**：每个路由一个，薄：取数据（`useSharedAgents`、`useSession` …）→ 调 view-model → 渲染展示组件 → 把回调接到 `api`。一个页面组合超过约 200 行，说明 view-model 或展示组件该拆了。
 - **平台适配**：见 2.3。
 
 ### 2.2 目录结构
@@ -126,76 +127,108 @@ view-model     features/<区域>/model.ts：纯函数，输入 hub 数据，输�
 ```
 apps/gui/src/
   styles/
-    tokens.css        唯一取值来源（design 任务产出，亮暗两套）
-    base.css          元素级排版与重置：body、标题、正文、代码、链接、滚动条；只用 token
-    frame.css         应用外壳的栅格：列表栏 / 对话 / 工具栏 / 底部 tab 的摆放；唯一写断点的文件
+    tokens.css        唯一取值来源（docs/design/v5/tokens.css 原样搬入，亮暗两套）
+    base.css          元素级排版与重置：body、标题、正文、代码、链接、焦点环；只用 token
+    frame.css         外壳的三档排法（容器查询，见 2.4）；唯一写 1180 的文件
   platform/
-    index.ts          usePlatform()：端、输入方式、尺寸档、能力
+    index.ts          usePlatform()：端、输入方式、布局档、能力
+    layout.ts         观测外壳容器宽度，给出布局档
     viewport.ts       可视高度与键盘（由 lib/phoneViewport.ts 迁入）
-    breakpoints.ts    断点常量（与 frame.css 的数字由守卫测试比对）
-  ui/                 通用展示组件：按钮、图标按钮、行、分组、底部面板/浮层、头像、状态点、标签、
-                      输入框、分段控件、进度刻度、空状态、加载与出错……每个 Foo.tsx + Foo.module.css
+    breakpoints.ts    720 / 1180 两个常量（与 CSS 里的数字由守卫测试比对）
+  ui/                 通用展示组件，不带业务名词（清单见 2.7）；每个 Foo.tsx + Foo.module.css
   features/
-    conversation/     对话：model.ts + model.test.ts、时间线条目组件、输入框、ConversationPage.tsx
-    conversation-list/
-    new-conversation/
-    settings/         设置、账号、用量、AI 服务、网络、连接、设备收在一处
-    tools/            文件、Git、终端、浏览器
+    conversation-list/   对话列表
+    wait/                「等你」：跨对话汇总和卡片，被列表和对话共用
+    conversation/        对话（新对话就是空的对话，不单独成区域）
+    team/                交给团队的工作在对话里的部分：第 N 轮、任务行、计划卡、结尾卡
+    panel/               面板：改动（含提交）、文件、终端、浏览器、扩展标签
+    settings/            设置：通用、AI 服务、用量、连接与设备、网络、偏好与经验、扩展、关于
   app/
-    App.tsx · routes.ts   外壳与路由（由现 App.tsx、router.ts 收敛而来）
+    AppShell.tsx · routes.ts   外壳与路由（由现 App.tsx、router.ts 收敛而来）
   api.ts hub.ts session.ts …   数据层，位置不变
   lib/                纯函数工具（保留；区域专用的随重建挪走）
   dev/                mock 与场景（保留）
 ```
 
-旧的 `views/`、`shell/`、根目录下的页面组件和 `*.css` 不移动，只在被重建时删除。目录本身就是进度条：第 6 轮结束时 `views/`、`shell/` 和根目录的 `*.css` 应该是空的。
+区域与 README §3.2 的四种画面一一对应（对话列表、对话、面板、设置），另加两个被对话共用的部分（`wait`、`team`）。旧的 `views/`、`shell/`、根目录下的页面组件和 `*.css` 不移动，只在被重建时删除。目录本身就是进度条：第 6 轮结束时 `views/`、`shell/` 和根目录的 `*.css` 应该是空的。
 
 ### 2.3 平台适配层
 
 `platform/` 对外只给一个钩子 `usePlatform()` 和少量非 React 的同名函数，返回：
 
-- **尺寸档** `size: "compact" | "regular"`：只用于**结构**不同的地方（手机上列表和对话是前后两屏、底部 tab；宽屏三栏）。只有外壳（`app/`）和极少数页面组合可以用；展示组件不用，展示上的差异交给 CSS。
-- **输入方式** `input: "pointer" | "touch"`：用于**行为**不同的地方（悬停按钮 ↔ 长按菜单）。
+- **布局档** `layout: "wide" | "medium" | "narrow"`，与 README §3.2 的三档一一对应（≥ 1180 / 720–1179 / < 720）。**量的是外壳容器的宽度**（`ResizeObserver` 看 `AppShell` 的根元素），不是窗口宽度，所以 JS 和 CSS 的 `@container app` 永远对同一个数得出同一档。
+  - 为什么是三档而不是两档：三档之间不只是样式不同，**行为**也不同——`narrow` 是一次一屏的返回栈（列表 → 对话 → 面板，滑动返回、Android 返回键）；`medium` 的面板盖在对话上，要有遮罩、点遮罩和 Esc 关闭、焦点留在面板里；`wide` 面板并排，不拦焦点。这些只有 JS 能做，所以 JS 需要知道三档。
+  - 谁能读：只有 `app/`（外壳、路由、返回栈）和 `features/panel` 的页面组合。展示组件不读它，展示上的差异交给 CSS。
+- **输入方式** `input: "pointer" | "touch"`：用于**行为**不同的地方（悬停按钮 ↔ 长按菜单）。触控尺寸不靠它：`tokens.css` 已按 `pointer: coarse` 把 `--hit` 从 32 改成 44，组件只用 `var(--hit)`。
 - **能力** `can.terminal`、`can.browser`、`can.connection`、`can.updates`、`can.pairing`……：由桥上可选成员推出来。**组件问能力，不问端。** 「Android 上没有终端」写成 `!can.terminal`，以后 PWA 有了终端不用改组件。
 - **端** `target`：只给 `platform/` 内部和 `main.tsx` 用，业务代码不读。
 
-规则：`matchMedia(`、`__TARGET__`、`getBridge()`、`remoteClient`、`isCoarsePointer`、`useIsNarrow` 只能出现在 `platform/`、`main.tsx`、数据层和 `remote/` 里；守卫测试统计其余地方的出现次数（第 3 节）。桥接本身（`tauriBridge.ts`、`remote/*`、`bridge.d.ts`）位置和接口不变。
+规则：`matchMedia(`、`__TARGET__`、`getBridge()`、`remoteClient`、`isCoarsePointer`、`useIsNarrow`、`ResizeObserver`（看外壳宽度的那一个）只能出现在 `platform/`、`main.tsx`、数据层和 `remote/` 里；守卫测试统计其余地方的出现次数（第 3 节）。桥接本身（`tauriBridge.ts`、`remote/*`、`bridge.d.ts`）位置和接口不变。
 
-### 2.4 一套响应式布局
+### 2.4 一套响应式布局：容器查询，三档外壳，一个组件断点
 
-- **从手机往上写。** 组件的默认样式就是 390 宽、触屏下应有的样子（v4 §6.0.0 那六条手机规则直接成为默认规则：可视区高度、正文上不浮东西、永不横向滚动、次要信息一行、44px 触控、16px 边距）；宽屏的差异用 `@media (min-width: 760px)` 往上加。不再存在「后加载的文件把桌面规则改回手机」。
-- **一个视口断点，只写在 `styles/frame.css`。** 外壳的栅格由它切换；`platform/breakpoints.ts` 里同一个数字给 `size` 用，守卫测试比对两边一致（CSS 自定义属性不能用在媒体查询里，所以只能两处写、用测试绑住）。
-- **组件内按自己的宽度变化用容器查询**（`@container`）。同一个组件放在宽屏的侧栏里和手机全屏里自然不同，不需要知道视口多宽。三端的 WebView（WebView2、macOS 13+ 的 WKWebView、Android System WebView）都支持。
-- **输入方式的纯视觉差异**用 `@media (hover: hover)` / `(pointer: coarse)` 写在组件自己的样式里；行为差异走 `usePlatform().input`。
-- 键盘与安全区：`platform/viewport.ts` 写 `--app-height` 和键盘状态，`frame.css` 用 `env(safe-area-inset-*)`；Android 原生层的处理（`patch-android-manifest.mjs`）不变。
+照 `prototype.html` 的做法：外壳的根元素声明 `container: app / inline-size`，**所有宽度相关的规则都写成 `@container app (…)`，不写视口媒体查询**。
+
+| 层 | 写在哪 | 能用的条件 | 做什么 |
+|---|---|---|---|
+| 外壳三档 | 只在 `styles/frame.css` | `@container app (max-width: 1179px)`、`(max-width: 719px)` | ≥ 1180：列表 280 ｜ 对话 ｜ 面板 480（打开时）；720–1179：列表 ｜ 对话，面板盖在对话上带遮罩；< 720：一次一屏，面板整屏，顶栏出现返回按钮 |
+| 组件 | 各自的 `.module.css` | 只有 `@container app (max-width: 719px)` / `(min-width: 720px)` | README §5 列的两件事：任务行隐藏模型名、设置页从两栏变一栏；另有原型里随返回按钮出现的顶栏左边距、设置页顶栏这类同一断点上的微调。新增别的变化先改 README |
+| 输入方式 | `tokens.css`，组件里少量 | `@media (pointer: coarse)`、`(hover: hover)` | `--hit` 32 → 44；悬停才出现的东西在触屏上的纯视觉处理。按输入方式切，不按宽度切 |
+| 主题、动效 | 只在 `tokens.css` | `prefers-color-scheme`、`prefers-reduced-motion` | 换 token，组件不写 |
+
+**为什么用容器查询而不是视口媒体查询：**
+1. **量的是应用真正拿到的宽度。** 桌面窗口里有标题栏，将来可能有第二个窗口或被嵌进别的页面（扩展页、mock 预览框）；视口宽度和应用宽度不一定相等，容器宽度一定相等。
+2. **手机排法不用模拟设备也能看到。** 原型的「手机 390」预览框、dev 场景、截图都只要把容器设成 390 宽，同一份代码就进入 `< 720` 档；视口媒体查询必须真的把窗口缩到 390 才生效。这让「每页四张截图」的验收更便宜、更可靠。
+3. **和原型同一套写法**，原型里调好的排法可以原样搬进 `frame.css`，不用翻译。
+4. 三端的 WebView 都支持（Windows WebView2、macOS 13 以上的 WKWebView、Android System WebView）。
+
+**数字只有两个，各写一次，用测试绑住：** 720 和 1180。CSS 的 `@container` 条件里不能用自定义属性，所以 `tokens.css` 里的 `--bp-narrow`、`--bp-overlay-panel` 只是备查；真正生效的是 `frame.css` 和组件里写的字面量 `719px / 720px / 1179px`，以及 `platform/breakpoints.ts` 给 JS 用的常量。守卫测试读这三处，断言：`breakpoints.ts` 的两个数 = `tokens.css` 的 `--bp-*`；`frame.css` 只出现 719/720/1179/1180；其余 CSS 只出现 719/720；全项目没有 `@media (…width…)`。v4 的 759 / 760 不再是依据，随旧样式一起删掉。
+
+键盘与安全区：`platform/viewport.ts` 写 `--app-height` 和键盘状态，`frame.css` 用 `env(safe-area-inset-*)`；Android 原生层的处理（`patch-android-manifest.mjs`）不变。
 
 ### 2.5 样式：放哪、作用域、取值
 
-- **全局只有三份：** `tokens.css`、`base.css`、`frame.css`，在 `main.tsx` 按这个顺序加载。它们之间没有覆盖关系，只有「取值 → 元素 → 栅格」的分工。
-- **组件样式和组件放在一起：** `Foo.tsx` 旁边的 `Foo.module.css`，由 CSS Modules 自动加作用域。一个组件不改别的组件的内部样式；要变体就给 props（`tone`、`size`），在自己的样式里写变体。
-- **只用 token：** 组件 CSS 里颜色、字号、行高、间距、圆角、阴影、时长只能是 `var(--…)`。允许的字面量：`0`、`1px` 的线宽、`100%`/`auto`/`fr` 这类布局值、`44px` 触控下限若 tokens 里没有。缺值时去 `tokens.css` 加，不就地写。主题只换 token，组件里不写 `[data-theme=dark]`。
+- **全局只有三份：** `tokens.css`、`base.css`、`frame.css`，在 `main.tsx` 按这个顺序加载。它们之间没有覆盖关系，只有「取值 → 元素 → 外壳排法」的分工。
+- **组件样式和组件放在一起：** `Foo.tsx` 旁边的 `Foo.module.css`，由 CSS Modules 自动加作用域。一个组件不改别的组件的内部样式；要变体就给 props（README §5 的「变体」「状态」列），在自己的样式里写。
+- **只用 token：** 组件 CSS 里颜色、字号、行高、字重、间距、圆角、阴影、时长、层级只能是 `var(--…)`（`--color-*`、`--text-*`、`--leading-*`、`--weight-*`、`--space-*`、`--radius-*`、`--shadow-*`、`--duration-*`/`--ease-*`、`--z-*`、`--hit`、尺寸类 `--sidebar-width` 等）。允许的字面量：`0`、`1px` 线宽、`100%`/`auto`/`fr` 这类布局值，以及 2.4 里的容器断点。缺值时先改 README §4 和 `tokens.css`，不就地写；README 的原则是「档位故意少，不加新档」。
+- **主题只换 token**：暗色按 README §4 写两次（跟随系统 + `data-theme="dark"`），组件里不写 `[data-theme]`。
 - **不写 `!important`，不写 ID 选择器，不选别的组件的类名，选择器嵌套不超过两层。**
-- **`.tsx` 不写颜色和间距**：`style={{…}}` 只用于真正动态的值（拖动宽度、进度百分比、头像色从 token 里选）。
+- **`.tsx` 不写颜色和间距**：`style={{…}}` 只用于真正动态的值（进度百分比、额度条长度）。
 
 ### 2.6 命名
 
 | 东西 | 规则 | 例 |
 |---|---|---|
-| 区域目录 | kebab-case，用界面上的名词，不用 hub 内部名词 | `conversation`、`settings`（不叫 `run`、`work`、`session`） |
-| 页面组合 | `<Name>Page.tsx`，每个路由一个 | `ConversationPage.tsx` |
-| view-model | `model.ts`，导出 `toXxxView(input): XxxView` | `toConversationView` |
-| 展示组件 | PascalCase，文件名 = 组件名；props 类型 `<Name>Props` | `PlanCard.tsx` |
-| 样式 | 同名 `.module.css`，类名 camelCase | `PlanCard.module.css` → `.taskRow` |
+| 区域目录 | kebab-case，用 README §3.1 用户看到的名词，不用 hub 内部名词 | `conversation`、`panel`、`wait`（不叫 `run`、`work`、`session`、`tools`） |
+| 组件 | 用 README §5 的组件名，不另起 | `WaitCard.tsx`、`RoundBar.tsx`、`PlanCard.tsx` |
+| 页面组合 | `<Name>Page.tsx`，每个路由一个 | `ConversationPage.tsx`、`SettingsPage` 已被 README 用作组件名，页面组合叫 `SettingsRoute.tsx` |
+| view-model | `model.ts`，导出 `toXxxView(input): XxxView` | `toConversationView`、`toWaitItems` |
+| props 类型 | `<组件名>Props` | `WaitCardProps` |
+| 样式 | 同名 `.module.css`，类名 camelCase | `TaskRow.module.css` → `.model` |
 | 平台能力 | `can.<名词>`，不写端名 | `can.terminal` |
-| 文案 | 写在 view-model 或展示组件里，遵守名词规则（v5 README） | 「等你」「在做」 |
+| 文案 | 写在 view-model 或展示组件里，遵守 README §6 | 「等你」「合并到 main」→「已合并到 main」 |
 
-### 2.7 组件之间怎么复用
+### 2.7 组件放哪、怎么复用
 
-- 被两个及以上区域用到的展示组件进 `ui/`；只一个区域用的留在区域里，第二次被需要时再上提，不预先抽象。
-- `ui/` 组件不 import `features/`；`features/a` 不 import `features/b` 的内部组件，要共用就上提到 `ui/`。
-- 组合靠 children 和插槽 props（行的「左边、标题、副行、右边」），不靠一个组件塞十几个布尔开关。
-- 自适应容器（宽屏浮层 ↔ 手机底部面板）只有一个通用组件，由 `platform` 的尺寸档决定形态；现 `shell/AdaptiveSheet.tsx` 是它的前身。
-- 组件清单以 design 任务的 README 为准；新加通用组件时，先在 `prototype.html` 或 dev 场景里出现过。
+README §5 的组件（表中 36 行）按「有没有业务名词、被几个区域用」分到 `ui/` 和各区域：
+
+| 放在 | 组件（README §5 名） |
+|---|---|
+| `ui/`（通用，props 只有文字、语义状态和回调） | Button、IconButton、Chip、Segmented、Switch、Menu、Avatar、StatusWord / Dot、CodeBlock、Banner、Toast、Tooltip |
+| `app/` | AppShell |
+| `features/conversation-list` | ConversationList、ConversationRow、GroupHeader |
+| `features/wait` | WaitCard（列表顶部和对话输入框上方共用） |
+| `features/conversation` | ConvHeader、AgentLabel、ContextRing、ProfilePopover、MessageYou、MessageAgent、ProcessFold、FileChanges、Composer（新对话 / 对话中两个变体） |
+| `features/team` | RoundDivider、RoundBar、TaskRow、PlanCard、EndCard |
+| `features/panel` | Panel、DiffView |
+| `features/settings` | SettingsNav、SettingsPage、SettingRow、QuotaMeter |
+
+复用规则：
+- `ui/` 组件不 import `features/`，不出现业务名词（「轮」「任务」「合并」）；有业务名词的组件属于某个区域。
+- 区域之间只通过区域的 `index.ts` 引用对方公开的组件和 view-model：`conversation-list` 和 `conversation` 用 `wait` 的 WaitCard，`conversation` 用 `team` 的条目；不 import 对方的内部文件。被第三个区域需要、又没有业务名词时，上提到 `ui/`。
+- 组合靠 children 和插槽 props（行的「左边、标题、副行、右边」），不靠一个组件塞十几个布尔开关；变体和状态就是 README §5 表里那两列，不多加。
+- 现 `ui/SettingRow.tsx`、`shell/AdaptiveSheet.tsx`、`TitleTip.tsx` 是 SettingRow、Menu（手机上从底部弹出）、Tooltip 的前身，重建时替换，不并存。
+- README 之外的新组件，先进 README §5 和 `prototype.html`，再进代码。
 
 ---
 
@@ -207,7 +240,7 @@ apps/gui/src/
 2. **不允许新增任何覆盖旧样式的规则。** 新组件用 CSS Modules，天然不碰旧的全局类名；旧页面如果在新外壳里显示不对，改旧页面自己的样式或尽快重建它，不在新文件里写补丁。
 3. **`phone.css`、`mobile.css` 只减不增。** 从第 0 轮起禁止往里加规则。
 4. `lib/uxGuards.test.ts` 里绑在旧 CSS 上的断言，随对应页面删除；新页面的「不许回退」写成对 view-model 的单测或对新组件的守卫，不再用正则匹配 CSS 文本。
-5. 旧路由在新页面接管后改成重定向（如工作组页的旧链接 → 对应的对话），重定向留一个发版周期后删除。
+5. 旧路由在新页面接管后改成重定向（如 `#/work/…`、`#/runs/…` → Leader 的对话，`#/todos` → 列表，`#/git` → 面板「改动 → 提交」），第 6 轮统一删除。
 
 ### 3.2 指标（自动检查，只降不升）
 
@@ -220,19 +253,19 @@ apps/gui/src/
 | 写死颜色 | `tokens.css` 以外 CSS 里的 `#hex`、`rgb()`、`hsl()`、`oklch()`、`color-mix()` 出现次数，加 `.tsx` 里的颜色字面量 | 352 + 11 | 0 |
 | 写死字号 | `tokens.css` 以外 `font-size: Npx` 次数 | 540 | 0 |
 | 写死间距 | `tokens.css` 以外 `padding/margin/gap` 里带 px 的声明数 | 1454 | 0（1px 线宽除外） |
-| 断点 | `frame.css` 以外的 `@media (max/min-width…)` 次数；不同断点值的个数 | 47；14 种 | 0；1 种 |
+| 宽度条件 | 全项目视口宽度 `@media (max/min-width…)` 次数；不同宽度值的个数；1180 出现在 `frame.css` 以外的次数 | 47；14 种；— | 0；2 种（720、1180，均为 `@container app`）；0 |
 | 重复选择器 | 在两个及以上 CSS 文件里定义的选择器个数 | 65 | 0 |
-| 组件直接取数据 | `features/`、`ui/` 里 import 数据层的展示组件个数（`*Page.tsx` 除外）；旧目录里 import 数据层的 `.tsx` 个数 | —；50 | 0；0 |
+| 组件直接取数据 | `app/`、`features/`、`ui/` 里 import 数据层的展示组件个数（页面组合除外）；旧目录里 import 数据层的 `.tsx` 个数 | —；50 | 0；0 |
 | 组件直接调接口 | `*Page.tsx` 以外 `.tsx` 里 `api.xxx(` 次数 | 161 | 0 |
 | 散落的平台判断 | `platform/`、`main.tsx`、`remote/`、数据层以外的 `matchMedia(`、`__TARGET__`、`getBridge()`、`remoteClient`、`useIsNarrow(`、`useIsTouch(`、`isCoarsePointer(` 次数 | 50 | 0 |
 | 内联样式 | `.tsx` 里 `style={{` 次数 | 94 | 只留动态值（目标 ≤ 20） |
 
-新目录（`features/`、`ui/`、`styles/`、`platform/`）从第一天起就是 0，守卫测试对它们**直接断言为 0**；旧目录的数字用棘轮慢慢降。
+新目录（`app/`、`features/`、`ui/`、`styles/`、`platform/`）从第一天起就是 0，守卫测试对它们**直接断言为 0**；旧目录的数字用棘轮慢慢降。
 
 ### 3.3 每轮怎么量
 
 1. 跑统计脚本，数字写进 PR 描述，和上一轮对比。
-2. `npm test` 跑守卫（第 0 轮把 `package.json` 的测试 glob 扩到 `src/features/**`、`src/platform/*`、`src/ui/*`）。
+2. `npm test` 跑守卫（第 0 轮把 `package.json` 的测试 glob 扩到 `src/app/*`、`src/features/**`、`src/platform/*`、`src/ui/*`）。
 3. 截图验收（4.3）。三样都齐，lead 才看合入。
 
 ---
@@ -241,65 +274,73 @@ apps/gui/src/
 
 ### 4.1 每轮的内容
 
-每轮都能单独发版；每轮结束时界面上没有半新半旧的同一页。
+每轮都能单独发版；每轮结束时界面上没有半新半旧的同一页。「删除」一列按 README §2 功能去向表：去向是「对话里」「设置」的，旧入口在新位置接管时删除；去向是「去掉」的，在列出的那一轮删除，不留到最后。
 
-| 轮 | 重建 | 同时删除 | 发版后用户看到 |
+| 轮 | 重建（README §5 组件） | 同时删除 | 发版后用户看到 |
 |---|---|---|---|
-| 0 地基 | `styles/tokens.css` 接入（design 产出）、`base.css`、`frame.css` 骨架；`platform/`（包住 `lib/layout.ts`、`useInputMode`、`phoneViewport`、`media`）；`ui/` 最小一组（按钮、行、底部面板、状态点）；指标脚本 + 守卫 + 测试 glob；截图脚本（4.3） | `MobileChrome` 一类已无人引用的残留；旧 `:root` 的硬编码值改成指向新 token（见取舍 3） | 几乎没有变化（若取舍 3 选「接上」，颜色和字号统一一次） |
-| 1 | 应用外壳（列表栏 / 对话 / 工具栏 / 手机底部 tab）+ 对话列表 | `shell/shell.css` 的外壳与列表部分、`shell/ConversationListPane.tsx`、`mobile.css`/`phone.css` 里对应段落、`App.tsx` 里的窄屏分支 | 新的外壳和列表；手机上列表是第一屏 |
-| 2 | 对话（单人）：顶栏、消息、过程折叠、输入框 | `views/Session.tsx`、`SessionMessage.tsx`、`SessionComposer.tsx` 及其样式（`sessionmessage.css`、`session-polish.css`、`steer.css`…）、`phone.css` 的对话段 | 新的对话页 |
-| 3 | 团队的工作进对话：计划卡、进度、等你确认的事、结尾块（合并、看改动） | `views/Run.tsx`、`RunSide.tsx`、`Work.tsx`、`work.css`、`relay.css`、工作组页路由（改重定向）、轮次侧栏 | 不再有工作组页和轮次侧栏 |
-| 4 | 设置一处：设置首页、账号、用量、AI 服务、网络、连接、设备 | `views/Settings.tsx`、`Quota.tsx`、`Usage.tsx`、`Services.tsx`、`Network.tsx`、`Connection.tsx`、`Devices.tsx`、`usage.css` 及 `styles.css` 对应段 | 设置、账号、用量收在一处 |
-| 5 | 新对话 + 待办（若 README 保留独立入口）+ 配对页 | `views/Home.tsx`、`TodosView.tsx`、`mobile.css` 配对段（迁入 `remote/` 的模块样式）；**`phone.css`、`mobile.css` 删除** | 覆盖层归零 |
-| 6 | 工具：文件、Git、终端、浏览器；其余零散页（经验、扩展、节点） | `styles.css` 余下部分、根目录其余 `*.css`、`views/`、`shell/` 清空 | 旧 CSS 归零 |
+| 0 地基 | `styles/`（tokens.css 搬入、base.css、frame.css 骨架）；`platform/`（包住 `lib/layout.ts`、`useInputMode`、`phoneViewport`、`media`）；`ui/` 的 Button、IconButton、Menu、Tooltip、StatusWord / Dot、Avatar；指标脚本 + 守卫 + 测试 glob；截图（4.3） | 已无人引用的残留；旧 `:root` 的硬编码值改成指向新 token（见取舍 3） | 几乎没有变化（若取舍 3 选「接上」，颜色和字号统一一次） |
+| 1 外壳 + 列表 + 等你 | AppShell（三档）、ConversationList、ConversationRow、GroupHeader、WaitCard（列表顶部）、Banner | 左侧图标栏（`App.tsx` rail 段）、手机底部标签栏、待办页 `views/TodosView.tsx` 和 `#/todos`（→ 列表顶部「等你」）、待办角标（→「等你 3」）、`shell/ConversationListPane.tsx`、`ConvRowMenu.tsx`（→ Menu；上移下移改拖动）、`GlobalBanners.tsx`、不支持的功能页、`shell/shell.css` 对应段、`mobile.css`/`phone.css` 的外壳、列表、待办段 | 新的外壳和列表；手机打开就是列表，第一块是「等你」 |
+| 2 对话 + 新对话 | ConvHeader、AgentLabel、ContextRing、ProfilePopover、MessageYou、MessageAgent、ProcessFold、FileChanges、CodeBlock、Composer（两个变体）、Chip、Segmented、Switch、Toast；对话里输入框上方的 WaitCard | `views/Session.tsx`、`SessionMessage.tsx`、`SessionComposer.tsx`、`SessionSteer.tsx`、`SessionModeration.tsx`、`NoticeStrip.tsx` 及样式；`views/Home.tsx`（→ 空的对话）、菜单栏「新建 Work」、`shell/BackButton.tsx`（→ ConvHeader 的返回）；信息栏 `rail.tsx`、花费、执行横条、轮次小地图 `turnmap.tsx`、自绘滚动条 `scrollthumb.tsx`；多栏并排（`App.tsx` `Sessions`、`panes.ts` 的 beside 部分）；`CouncilModal.tsx`（→ 对话里的卡片）；行内问答和权限的旧卡片（→ WaitCard）；`phone.css` 的对话段 | 新的对话页；新对话就是空的对话 |
+| 3 团队的工作 | RoundDivider、RoundBar（含计划 / 合并开关）、TaskRow、PlanCard、EndCard；执行者的对话（同一个对话画面，多「中断任务 #x」） | 工作组页 `views/Work.tsx`、run 页 `views/Run.tsx`、「这一轮」侧栏 `views/RunSide.tsx`、轮次菜单、计划待批准 dock；接力链和交接卡 `relay.tsx`、`handoff.tsx`、原地 / 新目录标记 `runmode.tsx`、`deleteRun.tsx`、项目概览 `views/Workspace.tsx`；列表里的工作组行和执行会话行；`work.css`、`relay.css`、`views/workspace.css`；旧路由 `#/work/…`、`#/runs/…` 改为重定向到 Leader 的对话 | 不再有工作组页和轮次侧栏；计划、进度、做完了都在对话里 |
+| 4 面板 | Panel（并排 / 盖上 / 整屏）、DiffView；四个标签：改动（顶部可切到「提交」）、文件、终端（后台进程是其中一个标签）、浏览器；扩展注册的标签 | 工具列 `ToolColumn.tsx`、`tabs.tsx`、`panes.ts`、`lib/docks.ts`；**底部 dock 和底部终端**；**全局 Git 页 `views/Git.tsx` 和 `#/git`**（→ 面板「改动 → 提交」）；提交图的独立入口（`commitgraph.tsx`、`gitgraph.tsx` 并入「提交」）；活动、事件流的标签（`ActivityFeed.tsx`，挪到开发者工具）；任务详情页 `#/runs/<id>/tasks/<t>`（→ 执行者的对话 + 面板「改动」按任务分组）；`files.css`、`git.css`、`browser.css`、`activityfeed.css`、`commitgraph.css` | 一个右侧面板，宽屏并排、较窄时盖在对话上、手机整屏 |
+| 5 设置 | SettingsNav、SettingsPage、SettingRow、QuotaMeter；子页：通用（外观、语言、通知）、AI 服务、用量、连接与设备、网络、偏好与经验、扩展、关于 | `views/Settings.tsx`、`Services.tsx`、`services/*`、`Quota.tsx`、`Usage.tsx`、`Network.tsx`、`Connection.tsx`、`Devices.tsx`、`NodesView.tsx`、`Expertise.tsx`、`Lessons/*`、`ToolTabs.tsx`、`Agents.tsx`（`#/agents` → AI 服务）、`ui/SettingRow.*`；`usage.css`、`expertise.css`、`lessons/lessons.css`；菜单栏「显示信息栏」 | 设置、账号、用量收在一处；`#/usage`、`#/git` 等旧链接都有去处 |
+| 6 收尾 | 配对页、版本不匹配页用新组件重写；Tooltip 接管悬停提示 | `TitleTip.tsx`；**`phone.css`、`mobile.css` 删除**（配对段随配对页迁入 `remote/` 的模块样式）；`styles.css` 余下部分、根目录其余 `*.css`；`views/`、`shell/` 清空；第 1–5 轮留下的重定向 | 旧 CSS 归零 |
 
-顺序的理由：外壳先行，否则新页面没有地方放；对话是最常用的、也是 v5 的唯一主概念，第 2、3 轮集中做；设置独立、风险小；工具区复杂但不常看，最后。
+顺序的理由：外壳和列表先行，否则新页面没有地方放，而且「等你」是手机上最常用的入口；对话是唯一主概念，第 2、3 轮集中做；面板依赖对话的顶栏按钮，放在对话之后；设置独立、风险小；收尾只剩没有画面变化的清理。
+
+**过渡期的入口：** 第 1 轮去掉图标栏后，「用量」和「工具」下的页面（Git、偏好、经验、扩展、节点）暂时从列表底部的设置进入：第 1 轮在旧设置页顶部临时加一组链接，第 4、5 轮各自接管时删掉。这是唯一允许加到旧代码里的东西，PR 里标明。
+
+**README §8 还没拍板的项：** 按 README 当前方案排进上表，用户若改，只影响对应的那一格：
+- §8.1 执行者的对话不在列表里：第 1 轮列表的 view-model 过滤掉执行者对话；若用户要保留，改成在团队对话下面缩进一层显示，只改 view-model，不改组件。
+- §8.2 回复用衬线字：只是 `--font-voice` 一个 token；若用户要无衬线，改 token，不改组件。
+- §8.3 去掉多栏并排和底部终端：分别在第 2 轮、第 4 轮删除；若用户要保留，对应的那部分不删，改成在 AppShell 里多一个可选区域，作为新组件进 README §5，不沿用旧的 `panes.ts`。
+- §8.4 去掉全局 Git 页：第 4 轮删除；若用户要保留，在设置里加一个「仓库」子页，复用面板「改动 → 提交」的组件。
+- §8.5 计划 / 合并开关在 RoundBar 里：第 3 轮；若用户要全局默认值，第 5 轮在设置「通用」里加两行 SettingRow，RoundBar 里的开关仍保留。
 
 ### 4.2 新旧共存期
 
-- **按页硬切**（推荐，见取舍 2）：一页的新版在同一个 PR 里接管它的路由并删掉旧版。没有长期开关，因而没有两套代码要同时维护；风险由合入前的四张截图和 dev 场景兜住。
-- 第 1 轮之后，新外壳里会暂时装着旧页面。旧页面继续用旧全局 CSS（第 6 轮前 `styles.css` 还在），新组件用 CSS Modules，两边互不影响。外壳给页面的只是一块区域，不对页面内部写样式。
+- **按页硬切**（推荐，见取舍 2）：一页的新版在同一个 PR 里接管它的路由并删掉旧版。没有长期开关，因而没有两套代码要同时维护；风险由合入前的截图和 dev 场景兜住。
+- 第 1 轮之后，新外壳里会暂时装着旧页面（对话、面板、设置）。旧页面继续用旧全局 CSS（第 6 轮前 `styles.css` 还在），新组件用 CSS Modules，两边互不影响。外壳只给页面一块区域，不对页面内部写样式。
 - 旧 token 名（`--ink`、`--fs-body` 等）在过渡期作为新 token 的别名保留在旧文件里，最后一个使用者删除时一起删。
-- 路由：旧链接（工作组、run、各设置子页）在接管的那一轮改成重定向到新位置，下一轮删除重定向。
+- 路由：旧链接（`#/todos`、`#/work/…`、`#/runs/…`、`#/git`、`#/usage`、`#/agents`、各设置子页）在接管的那一轮改成重定向到新位置，第 6 轮统一删除重定向。
 
 ### 4.3 每页验收
 
-- 每页至少一个 dev 场景（`dev/scenarios.ts` + `dev/MockBridge.ts` 的数据）；截 **1440 × 900 和 390 × 844，亮暗两色**，共四张，随 PR 附上并发给用户。
-- **手机宽度必须是触屏模拟。** `gui_screenshot` 工具目前没有触屏参数，390 宽截出来是「窄的桌面」（悬停按钮还在、长按菜单没有）。两个办法，第 0 轮选一个：给 hub 的 `gui_screenshot` 加一个 `mobile` 参数（对应 `scripts/screenshot.mjs` 已有的 `--mobile 1`）；或在补上之前，手机截图用 `npm run screenshot -- --mobile 1`。
-- 每个新场景同时可以被 `scripts/browser-regression.mjs` 走一遍「390 宽无横向滚动」检查（v4 已在 24 个场景上这样扫过）。
+- 每页至少一个 dev 场景（`dev/scenarios.ts` + `dev/MockBridge.ts` 的数据），场景和原型的画面一一对应，截图和 `docs/design/v5/shots/` 里同名的 `d-*`、`p-*` 并排比对。
+- 截 **1440 × 900 和 390 × 844，亮暗两色**，共四张，随 PR 附上并发给用户。面板和列表这两轮另截 **1024 宽**（中档：面板盖在对话上），各亮暗一张。
+- **手机宽度必须带触屏。** 布局档靠容器宽度，390 宽就会进入一次一屏；但 `--hit` 44 和长按菜单靠 `pointer: coarse`，`gui_screenshot` 工具目前没有触屏参数。第 0 轮二选一：给 hub 的 `gui_screenshot` 加一个 `mobile` 参数（对应 `scripts/screenshot.mjs` 已有的 `--mobile 1`）；或在补上之前，手机截图用 `npm run screenshot -- --mobile 1`。
+- 每个新场景同时被 `scripts/browser-regression.mjs` 走一遍「390 宽无横向滚动」检查。
 
 ### 4.4 需要补的 dev 场景
 
-现有 153 个场景大多围绕 run 页和右侧栏，v5 之后一部分会作废（随第 3 轮删除）。需要新增或改造的（名字是建议）：
+和 `prototype.html` 的 `screen=` / `set=` 一一对应，场景名用 `v5-` 加原型的画面名，内容照原型那一屏的数据。现有 153 个场景里围绕 run 页、右侧栏、工作组页的，随第 3、4 轮删除。
 
-| 场景 | 内容 | 用在 |
-|---|---|---|
-| `v5-list` | 对话列表：置顶、两个项目分组、一段在等你、一段在做、一段很长的标题、一段归档 | 第 1 轮 |
-| `v5-list-empty` | 第一次打开（可由现 `empty` 改造） | 第 1 轮 |
-| `v5-chat` | 单人对话：多轮、过程折叠、代码块、长路径、图片 | 第 2 轮 |
-| `v5-chat-keyboard` | 同上，手机上输入框获得焦点、可视高度变矮 | 第 2 轮 |
-| `v5-chat-streaming` | 回复正在流出、排队一条消息（可由 `live-stream`、`delivery` 改造） | 第 2 轮 |
-| `v5-team-plan` | 对话里出现待批准的计划卡 | 第 3 轮 |
-| `v5-team-running` | 对话里显示进度（6 个任务做完 2 个） | 第 3 轮 |
-| `v5-team-needs-you` | 等你确认：一个问题、一个审批、Leader 停下了 | 第 3 轮 |
-| `v5-team-done` | 结尾块：做完了、合并到 main、看改动；以及有冲突 | 第 3 轮 |
-| `v5-settings` | 设置首页，每行都有当前值 | 第 4 轮 |
-| `v5-accounts-usage` | 多家服务的账号与剩余额度（含额度用完、风控暂停，可由 `usage`、`accounts-risk` 改造） | 第 4 轮 |
-| `v5-connection` | 本机 / 远程 / 离线 三种连接状态（可由 `connection-*` 改造） | 第 4 轮 |
-| `v5-new` | 新对话：选目录、选模型、带草稿（可由 `kept-draft` 改造） | 第 5 轮 |
-| `v5-pairing` | 手机配对页 | 第 5 轮 |
-| `v5-overflow` | 专门的压力场景：超长标题、超长链接、宽表格、长模型名（可由 `work-phone`、`home-long-model` 改造） | 每轮回归 |
+| 场景 | 对应原型 | 内容 | 用在 |
+|---|---|---|---|
+| `v5-list` | `screen=list` | 列表顶部三张「等你」卡片：一个问题（选项 + 自己写）、一个确认（允许 / 不允许）、一个合并（合并到 main），每张写明所在对话；下面置顶、两个项目分组、不在项目里、折叠的已归档；行上有在做（蓝点）、等你（暖点）、失败（红点）、空闲（只有时间）各一；一个很长的标题 | 第 1 轮 |
+| `v5-list-calm` | — | 没有等你的事：「等你」一块不显示（可由现 `empty` 改造出「第一次打开」） | 第 1 轮 |
+| `v5-new` | `screen=new` | 新对话：「要做什么？」、输入框下的项目、模型、团队 chip；带一段草稿（可由 `kept-draft` 改造） | 第 2 轮 |
+| `v5-chat` | `screen=chat` | 普通对话：多轮、收起的「过程」、改过的文件、代码块、长路径、图片；回复末尾「在做」的一行浅字；输入框上方「排队 1」 | 第 2 轮 |
+| `v5-chat-keyboard` | — | 同上，手机上输入框获得焦点、可视高度变矮 | 第 2 轮 |
+| `v5-plan` | `screen=plan` | 团队：对话里一张计划卡（等你批准，暖边，批准 / 改一下），任务行带执行者和模型；列表顶部同一件事的「等你」卡片 | 第 3 轮 |
+| `v5-team` | `screen=team` | 团队在做：钉在顶部的「第 1 轮」进度（收起一行 / 展开任务列表加计划 / 合并开关），任务行状态排队 / 在做 / 检查 / 退回 / 完成 / 等你各有；输入框上方「等你」：一个问题、一个确认 | 第 3 轮 |
+| `v5-worker` | — | 从任务行进入的执行者对话：顶栏可返回团队对话，⋯ 里有「中断任务 #x」 | 第 3 轮 |
+| `v5-done` | `screen=done` | 「第 1 轮做完了」结尾卡：做完的任务（勾）、合并到 main、看改动；另一条已合并的轮收成「已合并到 main」 | 第 3 轮 |
+| `v5-panel` | `screen=panel` | 团队对话打开面板「改动」：按任务分组的文件、一个文件的 DiffView；顶部切到「提交」；文件、终端（含一个后台进程标签）、浏览器各有内容；截 1440 / 1024 / 390 三档 | 第 4 轮 |
+| `v5-settings` | `screen=settings` + `set=…` | 一个场景，路由切子页：通用、AI 服务（可用 / 要登录 / 没装各一）、用量（正常和快用完的额度条，设置项上的暖点）、连接与设备（本机、远程节点、配对设备）、网络、偏好与经验、扩展、关于；手机上先是设置导航，点一项进设置页 | 第 5 轮 |
+| `v5-offline` | — | 断开时顶部的 Banner、有更新的 Banner（可由 `connection-offline` 改造） | 第 1 轮 |
+| `v5-overflow` | — | 压力场景：超长标题、超长链接、宽表格、长模型名（可由 `work-phone`、`home-long-model` 改造） | 每轮回归 |
 
 ---
 
 ## 5. 评审清单（每个 v5 PR）
 
-- [ ] 新 `.tsx` 在 `features/`、`ui/` 下；展示组件不 import 数据层，接口调用只在 `*Page.tsx`。
-- [ ] 「显示什么」的逻辑在 `model.ts`，有单测。
-- [ ] 新 CSS 是 `.module.css`，只有 `var(--…)`，没有视口断点（断点只在 `frame.css`）。
-- [ ] 没有在 `platform/` 以外判断端、视口或桥。
-- [ ] 删掉了这一页的旧组件、旧样式、旧场景断言；指标数字贴在描述里，且没有一项上升。
-- [ ] 四张截图（1440 / 390 触屏 × 亮 / 暗）。
+- [ ] 新 `.tsx` 在 `app/`、`features/`、`ui/` 下，组件名用 README §5 的；展示组件不 import 数据层，接口调用只在页面组合里。
+- [ ] 「显示什么」的逻辑在 `model.ts`，有单测；状态词只用 README §3.4 的。
+- [ ] 新 CSS 是 `.module.css`，只有 `var(--…)`；宽度条件只有 `@container app` 的 719 / 720（1180 只在 `frame.css`），没有视口宽度媒体查询。
+- [ ] 没有在 `platform/` 以外判断端、宽度、输入方式或桥。
+- [ ] 按 4.1 删掉了这一轮的旧组件、旧样式、旧场景断言和 README 标为「去掉」的入口；指标数字贴在描述里，且没有一项上升。
+- [ ] 截图：1440 / 390（触屏）× 亮 / 暗，面板和列表另加 1024；和 `shots/` 同名图对照过。
 
 ---
 
