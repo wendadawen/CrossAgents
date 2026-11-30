@@ -45,13 +45,6 @@ function typeInto(selector: string, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function showUnavailableSession() {
-  const panel = document.querySelector<HTMLDetailsElement>(".settings-sessions");
-  if (!panel) return;
-  panel.open = true;
-  panel.querySelector("[data-unusable]")?.scrollIntoView({ block: "center" });
-}
-
 export const SCENARIOS: Scenario[] = [
   {
     key: "multi-node",
@@ -386,6 +379,82 @@ export const SCENARIOS: Scenario[] = [
       { at: 800, act: () => document.querySelector(".card.form")?.scrollIntoView({ block: "start" }) },
     ] };
   } },
+  { key: "network-long", label: "网络：长名字的代理", hint: "设置 → 网络：三个自建代理，名字很长、地址带用户名；选项、按钮和账号出口都只占一行，只写地区、名称和延迟，地址、IP、用户名一律不出现", build: () => {
+    const state = usageScene();
+    const secret = "http://user-vendor-zone-hk-session-a1b2c3:secret@proxy.gateway.example.test:18080";
+    state.network = {
+      default_proxy: secret,
+      extra_candidates: [
+        { value: secret, label: "香港家宽 · 原生 IP · 主力线路（高峰别用来下载） (user-vendor-zone-hk-session-a1b2c3:***@proxy.gateway.example.test:18080)", source: "custom", ip: "203.0.113.61", country: "HK", asn: "AS9304", latency_ms: 361 },
+        { value: "socks5://jp.example.test:1080", label: "jp.example.test:1080", source: "custom", ip: "203.0.113.80", country: "JP", asn: "AS2516", latency_ms: 142 },
+        { value: "http://user-x:pw@sg.example.test:3128", label: "新加坡备用 (user-x:***@sg.example.test:3128)", source: "custom", error: "timeout" },
+      ],
+    };
+    const first = state.quota.accounts[0];
+    if (first) first.account.proxy = "socks5://jp.example.test:1080";
+    const leaks = ["user-vendor", "user-x", "example.test", "203.0.113", "://"];
+    const verify = () => {
+      const text = document.querySelector(".settings-page, main")?.textContent ?? document.body.textContent ?? "";
+      for (const leak of leaks) if (text.includes(leak)) throw new Error(`the network page shows ${leak}`);
+    };
+    return { state, route: "#/settings/network", script: [{ at: 900, act: verify }] };
+  } },
+  { key: "network-long-open", label: "网络：代理列表展开", hint: "同上，点开「默认出口」：手机上是底部弹层，每项一行", build: () => {
+    const scene = SCENARIOS.find((x) => x.key === "network-long")!.build();
+    return { ...scene, script: [...scene.script, { at: 1000, act: () => document.querySelector<HTMLButtonElement>(".net-pick")?.click() }] };
+  } },
+  { key: "services-cards", label: "AI 服务：精简的账号与 CLI 卡片", hint: "设置 → AI 服务，点开 CodeBuddy：CLI 一行名称 + 版本 + 状态点，自检结果一行；账号一行名称 + 状态点，一行账号 · 套餐，其余操作在 ⋯ 里", build: () => {
+    const state = usageScene();
+    const plugin = state.plugins.find((p) => p.name === "codebuddy");
+    if (plugin?.cli) {
+      Object.assign(plugin.cli, {
+        installed: true, probing: false, version: "2.187.0", source: "path", below_minimum: false, can_upgrade: true,
+        upgrade_command: ["npm", "i", "-g", "@tencent-ai/codebuddy-code"], docs: "https://example.test/docs",
+        version_status: "known_good", self_check_status: "ok", self_check_message: "回复正常，登录、网络与接口都通", self_check_latency_ms: 3400,
+      });
+    }
+    const template = state.quota.accounts.find((a) => a.account.provider === "codebuddy");
+    if (template) {
+      template.status = { ...template.status, logged_in: true, email: "dev-team-lead-with-a-long-name@corp.example.test", plan: "enterprise", note: "企业版统一配额，无个人积分包" };
+      template.self_check = { status: "ok", message: "模型响应正常", latency_ms: 2100, checking: false, checked_at: new Date().toISOString() } as typeof template.self_check;
+      state.quota.accounts.push({
+        ...template,
+        account: { ...template.account, id: "codebuddy-intl", label: "国际站备用账号（个人）", codebuddy_site: "international" },
+        status: { ...template.status, logged_in: false, email: "backup@example.test", plan: null, note: null },
+        self_check: undefined as typeof template.self_check,
+        agents: [],
+      });
+    }
+    return { state, route: "#/settings/services", script: [
+      { at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "CodeBuddy")?.click() },
+    ] };
+  } },
+  { key: "notices-phone", label: "系统通知：输入框上方一行 + 对话里的卡片", hint: "Nova 的对话：已读的通知折成一行卡片，还没送达的通知在输入框上方一行；手机宽度下都不换行", build: () => {
+    const scene = soloSession();
+    const nova = scene.state.agents[0];
+    const t = scene.state.transcripts.get(nova.id)!;
+    const digest = (rows: string[]) => ["CrossAgents notices (things you asked to hear about):", "To handle:", ...rows].join("\n");
+    const read = turn({ input: digest([
+      "- [decide] Reminder (r1): check whether the release branch build of the desktop app finished and post the result in the team channel",
+      "- [silent] Watch (w2): task #c in run polish reported complete with a very long summary that goes on",
+    ]), from: { kind: "notice" }, minutesAgo: 12, took: 1, items: [say("收到，构建还在跑，我十分钟后再看。")] });
+    const waiting = turn({ input: digest([
+      "- [decide] Task #d needs your decision: the review sent it back with three findings about the settings page layout",
+      "- [unblock] Run polish: #e is unblocked now that #d landed on the run branch",
+      "- [silent] Watch (w3): the nightly checks of the desktop build passed on all three platforms",
+    ]), from: { kind: "notice" }, minutesAgo: 0.1, queued: true, items: [] });
+    t.turns.splice(1, 0, read.turn);
+    t.turns.push(waiting.turn);
+    return scene;
+  } },
+  { key: "row-menu-phone", label: "手机：长按对话行的菜单", hint: "对话列表里长按第二行：底部弹层列出 重命名、移到项目、置顶、上移 / 下移、分组上移 / 下移、归档，每项一行", build: () => ({
+    state: workspaceState(),
+    route: "#/",
+    script: [{ at: 900, act: () => {
+      const row = document.querySelectorAll<HTMLElement>(".ca-conv-row")[1];
+      row?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 40, clientY: 40 }));
+    } }],
+  }) },
   { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/usage", script: [] }) },
   { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，各有一句话提示，悬停看原因。", build: () => {
     const state = accountsRiskScene();
@@ -539,59 +608,6 @@ export const SCENARIOS: Scenario[] = [
         // Then open the executor menu on the same task: the candidate is there, greyed out.
         { at: 1100, act: () => document.querySelector<HTMLButtonElement>('.who-pick[data-task="a"] .chip-pick')?.click() },
         { at: 1400, act: verify },
-      ],
-    };
-  } },
-  { key: "permission-card", label: "Cursor 的权限提醒", hint: "Agents 页：Windows 上权限不是「自动执行」的 Cursor 卡片写着 hub 的原因，旁边是直接打开它权限设置的链接", build: () => {
-    const scene = oauthRun("plan");
-    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
-    cursor.config = { permission: "deny" };
-    scene.state.agents.push(cursor);
-    const verify = () => {
-      const link = [...document.querySelectorAll<HTMLButtonElement>(".member-unusable button")].find((b) => b.textContent?.includes("去设置权限"));
-      if (!link) throw new Error("the unusable card has no link to the permission setting");
-      console.info("the Cursor unusable card links to the permission setting");
-    };
-    return {
-      ...scene,
-      route: "#/agents",
-      script: [
-        { at: 700, act: showUnavailableSession },
-        { at: 1200, act: verify },
-      ],
-    };
-  } },
-  { key: "permission", label: "每个 agent 的权限", hint: "Agents 页：Pia 的权限不是自动执行，Windows 上的 Cursor 就用不了——卡片写着原因，点「去设置权限」直接打开它的权限设置；Cursor 的「危险操作要我确认」置灰并写着 hub 的理由", build: () => {
-    const scene = oauthRun("plan");
-    const state = scene.state;
-    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
-    // Not bypass: on Windows this machine cannot give it a usable session, so the card says why
-    // and links to the choice that fixes it.
-    cursor.config = { permission: "deny" };
-    state.agents.push(cursor);
-    const verify = () => {
-      const group = document.querySelector<HTMLElement>(".permission-picks");
-      if (!group) throw new Error("the permission setting is not in the editor");
-      const radios = [...group.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-      const guard = radios.find((i) => i.closest("label")?.textContent?.includes("危险操作要我确认"));
-      if (!guard) throw new Error("the guard choice is missing");
-      if (!guard.disabled) throw new Error("Cursor can still choose guard on Windows");
-      if (!group.textContent?.includes("Cursor cannot ask before each action on Windows")) throw new Error("the greyed choice has no reason");
-      const chosen = radios.find((i) => i.checked)?.closest("label")?.textContent ?? "";
-      if (!chosen.includes("拒绝")) throw new Error("the agent's stored permission is not shown as chosen");
-      console.info("permission setting: Cursor guard greyed out with the hub's reason");
-    };
-    return {
-      ...scene,
-      route: "#/agents",
-      script: [
-        { at: 700, act: showUnavailableSession },
-        { at: 1000, act: () => {
-          const link = [...document.querySelectorAll<HTMLButtonElement>(".member-unusable button")].find((b) => b.textContent?.includes("去设置权限"));
-          if (!link) throw new Error("the unusable card has no link to the permission setting");
-          link.click();
-        } },
-        { at: 1500, act: verify },
       ],
     };
   } },
@@ -767,15 +783,14 @@ export const SCENARIOS: Scenario[] = [
       ],
     };
   } },
-  { key: "unusable-model", label: "账号不再提供的模型", hint: "模型已经不在账号的名单里：Agents 页把那张卡片置灰，行内和 tooltip 都写原因；在会话里 @ 它同样置灰、点不了（用 --route 打开会话看 @ 菜单）", build: () => {
+  { key: "unusable-model", label: "账号不再提供的模型", hint: "模型已经不在账号的名单里：在会话里 @ 它置灰、点不了，tooltip 写原因", build: () => {
     const scene = soloSession();
     const state = scene.state;
     const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", title: "后端", color: "amber" } });
     state.agents.push(hazel);
     const why = "the account no longer offers deepseek-v4.1-flash-sg: the gateway answers 400 service info not found. Pick another model or another account.";
     state.unusable = { [hazel.id]: why };
-    // `@` opens the mention menu: the same row greys out for the same reason. On the Agents
-    // page (the default route) there is no composer, so this only runs for the session shot.
+    // `@` opens the mention menu: the row greys out with the reason.
     const typeAt = () => {
       const el = document.querySelector<HTMLTextAreaElement>(".composer textarea");
       if (!el) return;
@@ -783,19 +798,13 @@ export const SCENARIOS: Scenario[] = [
       el.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const verify = () => {
-      const card = document.querySelector<HTMLElement>(".settings-session[data-unusable] .member-unusable");
       const row = document.querySelector<HTMLButtonElement>(".mention-menu .menu-item.disabled");
-      if (location.hash.startsWith("#/agents")) {
-        if (!card) throw new Error("the stale-model agent is not greyed out on the Agents page");
-        if (card.title !== why || !card.textContent?.includes(why)) throw new Error("the Agents page card has no reason");
-      } else if (document.querySelector(".composer textarea")) {
+      if (document.querySelector(".composer textarea")) {
         if (!row) throw new Error("the stale-model agent is not greyed out in the @ menu");
         if (!row.disabled || row.title !== why) throw new Error("the @ menu row has no reason or is still pickable");
       }
     };
-    return { ...scene, route: "#/agents", script: [
-      // The CLI list comes first; bring the greyed card into view at any width.
-      { at: 600, act: showUnavailableSession },
+    return { ...scene, script: [
       { at: 900, act: typeAt },
       { at: 1300, act: verify },
     ] };

@@ -224,9 +224,20 @@ body,
 }
 
 .ca-work-now-n {
-  color: var(--ink-2);
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  color: var(--ink-3);
   font-size: var(--fs-ui);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ca-work-now-n b {
+  color: var(--ink);
+  font-size: var(--fs-big);
+  font-weight: var(--fw-strong);
+  line-height: 1;
 }
 
 .ca-work-now-pick {
@@ -235,12 +246,25 @@ body,
 }
 
 .ca-work-now-say {
-  margin: 6px 0 0;
-  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+  margin: var(--sp-2) 0 0;
   color: var(--ink-2);
   font-size: var(--fs-ui);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ca-work-now-say > :first-child {
+  flex: none;
+}
+
+.ca-work-now-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ca-work-mini.wide {

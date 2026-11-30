@@ -359,8 +359,8 @@ export function RunNeeds({ run, asks, agents, place }: { run: Run; asks: HumanIt
 const NARROW_TASKS = 6;
 
 /**
- * The same side where it opens over the conversation (a phone, a narrow window): one line that
- * says where the round stands, the ticks, then the first tasks, each opening its task. The round
+ * The same side where it opens over the conversation (a phone, a narrow window): the count done
+ * as the one big number, one line that says where the round stands, the ticks, then the first tasks, each opening its task. The round
  * picker is a small control beside the state; what waits on the person stands above the
  * conversation already (RunNeeds place="top").
  */
@@ -373,16 +373,17 @@ function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: 
     <div className="ca-work-side narrow">
       <div className="ca-work-now">
         <div className="ca-work-now-top">
-          <StateWordV3 word={word} />
           {lines.length > 0 && (
             <span className="ca-work-now-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
-              {done} / {lines.length}
+              <b>{done}</b>
+              <span>/ {lines.length}</span>
             </span>
           )}
           <span className="ca-work-now-pick">{picker}</span>
         </div>
         <p className="ca-work-now-say" title={word.detail}>
-          {firstSentence(word.detail)}
+          <StateWordV3 word={word} />
+          <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
         </p>
         {lines.length > 0 && (
           <div className="ca-work-mini wide" aria-hidden="true">

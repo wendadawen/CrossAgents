@@ -193,7 +193,10 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   assert.equal(quotaSectionSrc.includes("管理账号"), false);
   assert.equal(usageTsx.includes("管理账号"), false);
 
-  assert.equal(connectionTsx.includes("<ExternalMcpSection"), true);
+  // 外部接入（MCP） is not a settings section any more (the hub's endpoint stays).
+  assert.equal(connectionTsx.includes("ExternalMcpSection"), false);
+  assert.equal(agentsTsx.includes("ExternalMcpSection"), false);
+  assert.equal(agentsTsx.includes("外部接入"), false);
   assert.equal(agentsTsx.includes("托管会话"), false);
   assert.equal(networkTsx.includes("全部测 IP"), true);
   assert.equal(networkTsx.includes("测 IP"), true);
@@ -223,13 +226,18 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
 
   assert.equal(networkTsx.includes("仅添加到列表"), true);
   assert.equal(networkTsx.includes("保存并设为默认"), true);
-  assert.equal(networkTsx.includes("maskProxyUrl"), true);
+  // The proxy picker shows names only: no native <select> spelling out addresses, IPs or user names.
+  assert.equal(networkTsx.includes("<select"), false);
+  assert.equal(networkTsx.includes("maskProxyUrl"), false);
+  assert.equal(networkTsx.includes("shortProxyAddress"), false);
+  assert.equal(networkTsx.includes("proxyName"), true);
+  assert.equal(networkTsx.includes("<ProxyPicker"), true);
   assert.equal(networkTsx.includes("network-custom-proxy-line"), true);
   assert.equal(/\.network-add-line\s*\{[^}]*flex-wrap:\s*wrap;/.test(stylesCss), true);
   assert.equal(/\.network-custom-proxy-line\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
 });
 
-test("CLI self-check copy wraps cleanly and Network view follows native Settings cards with account identity", () => {
+test("CLI self-check result is one line cut to fit and Network view follows native Settings cards with account identity", () => {
   const agentsTsx = readGui("views/Agents.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
@@ -239,8 +247,8 @@ test("CLI self-check copy wraps cleanly and Network view follows native Settings
   const cliActionsIdx = agentsTsx.indexOf('<div className="cli-actions">', modelNameIdx);
   const selfCheckIdx = agentsTsx.indexOf("<SelfCheckStatus", modelNameIdx);
   assert.ok(modelNameIdx !== -1 && cliActionsIdx !== -1 && selfCheckIdx > cliActionsIdx);
-  assert.equal(/\.cli-done\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
-  assert.equal(/\.cli-check-result\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
+  assert.equal(/\.cli-done\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
+  assert.equal(/\.cli-check-result\s*\{[^}]*white-space:\s*nowrap;[^}]*text-overflow:\s*ellipsis;/.test(stylesCss), true);
 
   assert.equal(networkTsx.includes("network-switch"), false);
   assert.equal(networkTsx.includes("network-guard-item"), false);

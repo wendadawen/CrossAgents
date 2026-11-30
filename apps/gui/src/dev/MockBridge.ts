@@ -6,6 +6,7 @@
 
 import { API_VERSION } from "../hub";
 import { importCandidates } from "../views/AccountImport.mock";
+import type { EgressCandidate } from "@bindings/EgressCandidate";
 import type { Account } from "@bindings/Account";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
 import type { AgentExecution } from "@bindings/AgentExecution";
@@ -107,7 +108,7 @@ export type MockState = {
   background?: BackgroundResponse;
   quota: QuotaResponse;
   /** Unified network settings in mock preview (`GET /v1/network`). */
-  network?: { default_proxy?: string; cn_guard_providers?: string[] };
+  network?: { default_proxy?: string; cn_guard_providers?: string[]; extra_candidates?: EgressCandidate[] };
   /** Devices the hub issued (`GET /v1/devices`): revoked ones stay in the list, as the hub keeps them. */
   devices?: Device[];
   /** Why revoking answers 403: a credential below admin (docs/API-AUTH.md §4), in access.rs's words. */
@@ -1951,6 +1952,7 @@ export class MockBridge implements CrossAgentsBridge {
     const candidates = [
       { value: "direct", label: "直连", source: "direct", ip: "192.0.2.44", country: "CN", asn: "AS45090", latency_ms: 42 },
       { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "43.132.141.23", country: "US", asn: "AS13335", latency_ms: 85 },
+      ...(net.extra_candidates ?? []),
     ];
     return {
       default_proxy: net.default_proxy,
