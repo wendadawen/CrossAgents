@@ -65,7 +65,6 @@ const zhCN = {
   "home.chooseWorkspace": "选工作区",
   "home.pickFolder": "选择文件夹…",
   "home.lead": "Leader",
-  "home.existing": "已有的",
   "home.noModels": "暂无可用模型，请检查智能体与账号。",
   "home.options": "选项",
   "home.permission": "权限",
