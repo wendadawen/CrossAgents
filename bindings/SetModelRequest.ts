@@ -8,4 +8,9 @@ export type SetModelRequest = { model: string | null,
  * Reasoning effort for the following turns (e.g. "low", "high"); absent keeps the
  * current one, empty goes back to the model's default. Kept in `config.effort`.
  */
-effort?: string, };
+effort?: string, 
+/**
+ * Speed tier for the following turns (a `ModelSpeed::id`, e.g. "priority"); absent keeps
+ * the current one, empty goes back to the standard speed. Kept in `config.speed`.
+ */
+speed?: string, };

@@ -11,7 +11,8 @@ import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { Avatar, Dot, Icon, VendorMark, agentTone, displayName, sessionHref, statusLabel } from "./components";
 import { ContextUsageButton } from "./contextusage";
 import { InfoTip } from "./InfoTip";
-import { effortLabel, effortOf } from "./lib/models";
+import { DEFAULT_EFFORT_LABEL, effortLabel, effortOf, speedLabel, speedOf, speedsOf } from "./lib/models";
+import { useNodePlugins } from "./nodes";
 import { taskState } from "./lib/taskState";
 import { openTool } from "./panes";
 import { StateWord } from "./parts";
@@ -127,6 +128,9 @@ export function InfoRail({
 }) {
   const effort = effortOf(agent.config);
   const effortName = effort ? effortLabel(effort) : undefined;
+  const speed = speedOf(agent.config);
+  const plugins = useNodePlugins(agent.node);
+  const speedName = speed ? speedLabel(speedsOf(plugins.data?.find((p) => p.name === agent.plugin), agent.model), speed) : undefined;
   const account = (agent.config as Record<string, unknown> | null)?.account;
 
   // Everything the session changed, over all its turns.
@@ -177,7 +181,10 @@ export function InfoRail({
           </Line>
         )}
         <Line icon={<VendorMark plugin={agent.plugin} size={14} />}>{agent.model ?? "插件默认模型"}</Line>
-        <Line icon={<Icon name="brain" size={14} />}>推理：{effortName ?? "默认"}</Line>
+        <Line icon={<Icon name="brain" size={14} />}>
+          推理：{effortName ?? DEFAULT_EFFORT_LABEL}
+          {speedName && ` · ${speedName}`}
+        </Line>
         {typeof account === "string" && account && <Line icon={<Icon name="account" size={14} />}>{account}</Line>}
       </Card>
 

@@ -57,6 +57,7 @@ struct ModelRead {
     loading: bool,
     models: Vec<String>,
     efforts: std::collections::BTreeMap<String, Vec<String>>,
+    speeds: std::collections::BTreeMap<String, Vec<crossagents_core::ModelSpeed>>,
 }
 
 fn model_identity(account: &Account) -> String {
@@ -1272,10 +1273,10 @@ impl Accounts {
             }
             reads.next += 1;
             let ticket = reads.next;
-            let (previous, previous_efforts) = reads
+            let (previous, previous_efforts, previous_speeds) = reads
                 .entries
                 .remove(&account.id)
-                .map(|r| (r.models, r.efforts))
+                .map(|r| (r.models, r.efforts, r.speeds))
                 .unwrap_or_default();
             reads.entries.insert(
                 account.id.clone(),
@@ -1286,6 +1287,7 @@ impl Accounts {
                     loading: true,
                     models: previous,
                     efforts: previous_efforts,
+                    speeds: previous_speeds,
                 },
             );
             drop(reads);
@@ -1311,15 +1313,22 @@ impl Accounts {
                         Ok(result) => {
                             let mut ids = Vec::with_capacity(result.len());
                             let mut efforts = std::collections::BTreeMap::new();
+                            let mut speeds = std::collections::BTreeMap::new();
                             for m in result {
                                 if let Some(levels) = m.efforts {
                                     efforts.insert(m.id.clone(), levels);
                                 }
+                                if !m.speeds.is_empty() {
+                                    speeds.insert(m.id.clone(), m.speeds);
+                                }
                                 ids.push(m.id);
                             }
-                            let changed = read.models != ids || read.efforts != efforts;
+                            let changed = read.models != ids
+                                || read.efforts != efforts
+                                || read.speeds != speeds;
                             read.models = ids;
                             read.efforts = efforts;
+                            read.speeds = speeds;
                             changed
                         }
                         Err(_) => false,
@@ -1361,6 +1370,37 @@ impl Accounts {
                 by_model
                     .entry(model.clone())
                     .or_insert_with(|| levels.clone());
+            }
+        }
+        by_model
+    }
+
+    /// Per-model speed tiers reported by `plugin`'s cached account model lists, read the way
+    /// [`Self::offered_model_efforts`] reads efforts: first account to report a model wins.
+    /// A model with no tier is not in the map.
+    pub async fn offered_model_speeds(
+        &self,
+        plugin: &str,
+    ) -> std::collections::BTreeMap<String, Vec<crossagents_core::ModelSpeed>> {
+        let Ok(accounts) = self.store().list_accounts().await else {
+            return std::collections::BTreeMap::new();
+        };
+        let reads = self.model_reads.lock().unwrap();
+        let mut by_model = std::collections::BTreeMap::new();
+        for account in accounts.into_iter().filter(|a| a.provider == plugin) {
+            let account = self.with_effective_proxy(&account);
+            let identity = model_identity(&account);
+            let Some(read) = reads
+                .entries
+                .get(&account.id)
+                .filter(|r| r.identity == identity)
+            else {
+                continue;
+            };
+            for (model, speeds) in &read.speeds {
+                by_model
+                    .entry(model.clone())
+                    .or_insert_with(|| speeds.clone());
             }
         }
         by_model
@@ -2715,6 +2755,7 @@ mod login_tests {
                     description: None,
                     context_window: None,
                     credit_multiplier: None,
+                    speeds: Vec::new(),
                     efforts: None,
                 }]
             } else {
@@ -2953,6 +2994,10 @@ mod login_tests {
                 description: None,
                 context_window: None,
                 credit_multiplier: None,
+                speeds: vec![crossagents_core::ModelSpeed {
+                    id: "priority".into(),
+                    name: "Fast".into(),
+                }],
                 efforts: Some(vec!["low".into(), "high".into()]),
             }]
         }
@@ -3012,6 +3057,9 @@ mod login_tests {
                 vec!["low".to_owned(), "high".to_owned()]
             )])
         );
+        let speeds = accounts.offered_model_speeds("qoder").await;
+        assert_eq!(speeds["new-account-model"][0].id, "priority");
+        assert_eq!(speeds["new-account-model"][0].name, "Fast");
         assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
         // Plugin install/uninstall/refresh and successful login discard the account list.
         for kind in [

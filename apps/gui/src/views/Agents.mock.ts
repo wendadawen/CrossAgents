@@ -18,6 +18,7 @@ export const plugins = (): PluginInfo[] => [
     efforts: ["low", "medium", "high", "xhigh", "max"],
     // Claude Code reports no per-model levels: the one list above applies to all of them.
     efforts_by_model: {},
+    speeds_by_model: {},
     cli: {
       installed: true,
       probing: false,
@@ -51,6 +52,7 @@ export const plugins = (): PluginInfo[] => [
     capabilities: capabilitiesOf("codex"),
     efforts: ["low", "medium", "high"],
     efforts_by_model: {},
+    speeds_by_model: {},
     cli: {
       installed: true,
       probing: false,
@@ -84,6 +86,7 @@ export const plugins = (): PluginInfo[] => [
     capabilities: capabilitiesOf("codebuddy"),
     efforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
     efforts_by_model: {},
+    speeds_by_model: {},
     cli: {
       installed: false,
       probing: false,
@@ -110,5 +113,6 @@ export const plugins = (): PluginInfo[] => [
     capabilities: capabilitiesOf("mock"),
     efforts: [],
     efforts_by_model: {},
+    speeds_by_model: {},
   },
 ];

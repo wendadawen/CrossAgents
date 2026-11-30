@@ -461,7 +461,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
         if (agent && permissionOf(agent) !== permOf(task)) await applyPermission(agent, permOf(task));
       }
       // null keeps what the run has: its policy and the hub's parallelism.
-      return await api.approveRun(run.id, { policy: null, max_parallel: null, assignees });
+      return await api.approveRun(run.id, { policy: null, max_parallel: null, assignees, overrides: null });
     } catch (err) {
       // A task the hub will not assign (`task "a": Cursor: ...`): its reason goes on that row.
       setRefused(refusedTasks(errorText(err), run.plan.map((t) => t.key)));

@@ -2,6 +2,7 @@
 // the composer is enough to start a run: the page reuses an agent with that plugin, model and
 // role in the workspace, or creates one named after the model.
 
+import type { ModelSpeed } from "@bindings/ModelSpeed";
 import { bareModel, familyKeys, modelFamily as familyOf } from "./modelFamily.ts";
 
 /** "claude-opus-4-1" → "Opus 4.1", "gpt-5-codex" → "GPT-5 Codex", "mock-haiku" → "Haiku". */
@@ -154,10 +155,13 @@ export function chatTitle(text: string, max = 24): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/** Names for the effort levels CLIs use; any other level shows as itself. */
-const EFFORT_LABELS: Record<string, string> = { none: "不推理", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", ultra: "极致" };
+/** Reasoning levels under the names the models themselves use; any other level shows as itself. */
+const EFFORT_LABELS: Record<string, string> = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max", ultra: "Ultra" };
 
-/** "high" → "高"; a level no CLI here uses yet keeps its own name. */
+/** What "the model's own level" is called wherever a level is picked. */
+export const DEFAULT_EFFORT_LABEL = "Default";
+
+/** "high" → "High", "xhigh" → "Extra High"; a level no CLI here uses yet keeps its own name. */
 export function effortLabel(value: string): string {
   return EFFORT_LABELS[value] ?? value;
 }
@@ -174,4 +178,28 @@ export function effortLevels(efforts: readonly string[] | undefined): { value: s
 export function effortOf(config: unknown): string | undefined {
   const e = config && typeof config === "object" ? (config as Record<string, unknown>).effort : undefined;
   return typeof e === "string" && e ? e : undefined;
+}
+
+/** The speed an agent's config asks for (a tier id such as "priority"), if any. */
+export function speedOf(config: unknown): string | undefined {
+  const v = config && typeof config === "object" ? (config as Record<string, unknown>).speed : undefined;
+  return typeof v === "string" && v ? v : undefined;
+}
+
+/** What the unmarked speed is called next to the tiers the CLI names. */
+export const STANDARD_SPEED_LABEL = "Standard";
+
+/** The speed tiers `model` offers besides Standard (`PluginInfo.speeds_by_model`); none for most. */
+export function speedsOf(plugin: { speeds_by_model?: Record<string, ModelSpeed[]> } | undefined, model: string | null | undefined): ModelSpeed[] {
+  return plugin?.speeds_by_model?.[model ?? ""] ?? [];
+}
+
+/** A tier's name as the CLI gives it ("Fast"); a tier it no longer lists keeps its id. */
+export function speedLabel(speeds: readonly ModelSpeed[], id: string): string {
+  return speeds.find((s) => s.id === id)?.name ?? id;
+}
+
+/** The speed to keep when the model changes: `speed` if the model offers it, else Standard (""). */
+export function speedKept(speeds: readonly ModelSpeed[], speed: string | undefined): string {
+  return speed && speeds.some((s) => s.id === speed) ? speed : "";
 }

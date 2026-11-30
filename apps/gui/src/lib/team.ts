@@ -8,8 +8,9 @@ import { workerModelFor } from "./models.ts";
 /** A model to run on, and which login of its vendor pays for it (absent: the default one). */
 export type Choice = { plugin: string; model: string; account?: string };
 
-/** A teammate to be made: a model and login, and the reasoning effort ("" is the default). */
-export type Member = Choice & { effort: string };
+/** A teammate to be made: a model and login, the reasoning effort ("" is the default) and the
+ *  speed tier ("" or absent is Standard). */
+export type Member = Choice & { effort: string; speed?: string };
 
 export const DEFAULT_TEAM_SIZE = 2;
 
@@ -30,9 +31,9 @@ export function parseTeam(value: unknown): Member[] | undefined {
   const team: Member[] = [];
   for (const m of value) {
     if (!m || typeof m !== "object") return undefined;
-    const { plugin, model, account, effort } = m as Record<string, unknown>;
+    const { plugin, model, account, effort, speed } = m as Record<string, unknown>;
     if (typeof plugin !== "string" || typeof model !== "string" || !plugin || !model) return undefined;
-    team.push({ plugin, model, ...(typeof account === "string" && account ? { account } : {}), effort: typeof effort === "string" ? effort : "" });
+    team.push({ plugin, model, ...(typeof account === "string" && account ? { account } : {}), effort: typeof effort === "string" ? effort : "", ...(typeof speed === "string" && speed ? { speed } : {}) });
   }
   return team;
 }

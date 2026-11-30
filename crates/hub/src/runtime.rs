@@ -3018,14 +3018,16 @@ impl Runtime {
     }
 
     /// Changes the agent's model and, when `effort` is given, its reasoning effort (empty:
-    /// the model's default; kept in `config.effort`, which drivers read at launch). A running
-    /// session switches from its next turn when the driver can; otherwise both apply when the
-    /// session next starts.
+    /// the model's default; kept in `config.effort`, which drivers read at launch), and, when
+    /// `speed` is given, its speed tier (empty: the standard speed; kept in `config.speed`).
+    /// A running session switches from its next turn when the driver can; otherwise all apply
+    /// when the session next starts.
     pub async fn set_model(
         &self,
         key: &AgentKey,
         model: Option<String>,
         effort: Option<String>,
+        speed: Option<String>,
     ) -> Result<Agent, CoreError> {
         let mut agent = self.store().get_agent(key).await?;
         let (from_model, from_effort) = (agent.model.clone(), effort_of(&agent));
@@ -3043,31 +3045,47 @@ impl Runtime {
                 effort = Some(String::new());
             }
         }
-        if let Some(effort) = &effort {
+        if effort.is_some() || speed.is_some() {
             if !agent.config.is_object() {
                 agent.config = serde_json::json!({});
             }
             let config = agent.config.as_object_mut().expect("config is an object");
-            if effort.is_empty() {
-                config.remove("effort");
-            } else {
-                config.insert("effort".into(), effort.clone().into());
+            for (key, value) in [("effort", &effort), ("speed", &speed)] {
+                match value {
+                    Some(v) if v.is_empty() => {
+                        config.remove(key);
+                    }
+                    Some(v) => {
+                        config.insert(key.into(), v.clone().into());
+                    }
+                    None => {}
+                }
             }
             self.store()
                 .update_agent_config(agent.id, &agent.config)
                 .await?;
         }
         let live = self.live.lock().await.get(&agent.id).cloned();
-        if let Some(live) = live
-            && (agent.model.is_some() || effort.is_some())
-        {
-            match live
-                .session
-                .set_model(agent.model.as_deref(), effort.as_deref())
-                .await
-            {
-                Ok(()) | Err(CoreError::Unsupported(_)) => {}
-                Err(err) => return Err(err),
+        if let Some(live) = live {
+            if agent.model.is_some() || effort.is_some() {
+                match live
+                    .session
+                    .set_model(agent.model.as_deref(), effort.as_deref())
+                    .await
+                {
+                    Ok(()) | Err(CoreError::Unsupported(_)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            if let Some(speed) = &speed {
+                match live
+                    .session
+                    .set_speed(Some(speed.as_str()).filter(|s| !s.is_empty()))
+                    .await
+                {
+                    Ok(()) | Err(CoreError::Unsupported(_)) => {}
+                    Err(err) => return Err(err),
+                }
             }
         }
         publish(
@@ -5768,6 +5786,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-3.8-flash".into()),
                 Some(String::new()),
+                None,
             )
             .await
             .unwrap();
@@ -5779,6 +5798,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-3.8-flash".into()),
                 Some("medium".into()),
+                None,
             )
             .await
             .unwrap();
@@ -5790,6 +5810,7 @@ mod tests {
             .set_model(
                 &AgentKey::Id(agent.id),
                 Some("gemini-4-neon-xhigh".into()),
+                None,
                 None,
             )
             .await
@@ -5803,6 +5824,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-4-neon-xhigh".into()),
                 Some("medium".into()),
+                None,
             )
             .await
             .unwrap();
@@ -5817,6 +5839,110 @@ mod tests {
                 (Some("gemini-4-neon-xhigh".into()), Some(String::new())),
                 (Some("gemini-4-neon-xhigh".into()), Some(String::new())),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
+        struct SpeedSession {
+            speeds: std::sync::Mutex<Vec<Option<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl DriverSession for SpeedSession {
+            fn session_id(&self) -> &str {
+                "speed-1"
+            }
+            async fn prompt(&self, _text: &str) -> Result<crossagents_core::TurnOutcome, CoreError> {
+                Ok(crossagents_core::TurnOutcome {
+                    stop_reason: StopReason::EndTurn,
+                    turn_id: None,
+                })
+            }
+            async fn interrupt(&self) -> Result<(), CoreError> {
+                Ok(())
+            }
+            async fn set_speed(&self, speed: Option<&str>) -> Result<(), CoreError> {
+                self.speeds.lock().unwrap().push(speed.map(str::to_owned));
+                Ok(())
+            }
+            async fn shutdown(&self) {}
+        }
+
+        let store = Arc::new(
+            crossagents_store_sqlite::SqliteStore::open_in_memory()
+                .await
+                .unwrap(),
+        );
+        let runtime = Runtime::new(
+            Arc::new(EventBus::new(store.clone())),
+            PluginRegistry::with_config(&Default::default()),
+        );
+        let agent = Agent {
+            node: None,
+            id: AgentId::new(),
+            name: "Rae".into(),
+            name_source: Default::default(),
+            plugin: "codex".into(),
+            driver: None,
+            model: Some("gpt-6.2-sol".into()),
+            role: crossagents_core::Role::Worker,
+            home: PathBuf::from("."),
+            cwd: PathBuf::from("."),
+            config: serde_json::json!({ "effort": "high" }),
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+        };
+        store.insert_agent(&agent).await.unwrap();
+        let session = Arc::new(SpeedSession {
+            speeds: std::sync::Mutex::new(Vec::new()),
+        });
+        let (control, _rx) = mpsc::unbounded_channel();
+        runtime.live.lock().await.insert(
+            agent.id,
+            Arc::new(Live {
+                generation: 1,
+                session: session.clone(),
+                inbox: Arc::new(Inbox::default()),
+                control,
+                attachments: None,
+                steer: false,
+            }),
+        );
+        let key = AgentKey::Id(agent.id);
+        let speed_of = |agent: &Agent| {
+            agent
+                .config
+                .get("speed")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
+
+        // Fast is kept in `config.speed` (next to the effort) and goes to the live session.
+        let fast = runtime
+            .set_model(&key, None, None, Some("priority".into()))
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&fast).as_deref(), Some("priority"));
+        assert_eq!(effort_of(&fast).as_deref(), Some("high"));
+        // Not naming a speed leaves it alone, and tells the session nothing.
+        let same = runtime
+            .set_model(&key, None, Some("low".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&same).as_deref(), Some("priority"));
+        // The empty speed is the standard one: stored as no key, told as `None`.
+        let standard = runtime
+            .set_model(&key, None, None, Some(String::new()))
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&standard), None);
+        assert_eq!(
+            session.speeds.lock().unwrap().clone(),
+            vec![Some("priority".to_owned()), None]
         );
     }
 }

@@ -32,7 +32,3 @@
 /* The model chip now carries its reasoning too: room for both before the name gives way. */
 .composer .bar .chips:not(.narrow) > :global(.chip-model) { max-width: min(17rem, 55%); }
 
-/* "Sonnet 5.5 · 高": the name takes the ellipsis, the reasoning keeps its words. */
-.modelLabel { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; max-width: 100%; }
-.modelName { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.modelEffort { flex: none; white-space: nowrap; color: var(--ink-3); }

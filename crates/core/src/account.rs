@@ -500,6 +500,19 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub efforts: Option<Vec<String>>,
+    /// Speed tiers this model offers besides the standard one (Codex `serviceTiers`:
+    /// Fast, Ultrafast), when the vendor reports them. Empty for a vendor without any.
+    #[serde(default)]
+    pub speeds: Vec<ModelSpeed>,
+}
+
+/// One speed tier of a model: `id` is what the CLI takes (`priority`), `name` what it calls
+/// the tier (`Fast`). The standard speed is no tier: it is no id at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ModelSpeed {
+    pub id: String,
+    pub name: String,
 }
 
 /// How a login is carried out.

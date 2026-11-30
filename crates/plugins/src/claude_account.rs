@@ -198,6 +198,7 @@ fn models_of(init: &Value) -> Vec<ModelInfo> {
                     .map(str::to_owned),
                 context_window: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: model_efforts_of(m),
                 id,
             })

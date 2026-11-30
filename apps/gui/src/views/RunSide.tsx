@@ -520,7 +520,7 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
   }
   /** A new teammate like `member`: the permission picked here, else the one `like` has. */
   const makeMate = (member: Member, like: Agent) =>
-    picked === undefined ? createTeammate(member, run.repo, like) : createAgentOn("worker", member, run.repo, member.effort || undefined, picked);
+    picked === undefined ? createTeammate(member, run.repo, like) : createAgentOn("worker", member, run.repo, member.effort || undefined, picked, member.speed || undefined);
   /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
   const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
     const worker = run.config.worker === swap?.from ? swap.to : ids.includes(run.config.worker) ? run.config.worker : ids[0];
@@ -530,7 +530,7 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
     apply(async () => {
       const was = memberOf(agent);
       if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
-        await api.setModel(agent.id, next.model, next.effort);
+        await api.setModel(agent.id, next.model, next.effort, next.speed ?? "");
         return;
       }
       const made = await makeMate(next, agent);

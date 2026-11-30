@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cursorFamilies, cursorMode, cursorModeLabel, cursorVariants, cursorVariantsOrdered, cursorWith, reasoningModels, usesVariantReasoning } from "./reasoning.ts";
+import type { PluginInfo } from "@bindings/PluginInfo";
+import { cursorFamilies, cursorMode, cursorModeLabel, cursorVariants, cursorVariantsOrdered, cursorWith, hasReasoning, reasoningChoices, reasoningModels, reasoningText, usesVariantReasoning } from "./reasoning.ts";
 
 const models = ["auto", "claude-opus-5-thinking-high", "claude-opus-5-high", "claude-opus-5-medium", "claude-opus-5-thinking-max", "claude-opus-5-thinking-high-fast", "composer-2.5", "composer-2.5-fast"];
 
@@ -47,12 +48,12 @@ test("cursorFamilies groups every variant under its base in first-seen order", (
   ]);
 });
 
-test("cursorModeLabel names effort, then Thinking and Fast, or 默认", () => {
-  assert.equal(cursorModeLabel("claude-opus-5-thinking-high-fast"), "高 · Thinking · Fast");
-  assert.equal(cursorModeLabel("gpt-5.5-extra-high"), "超高");
+test("cursorModeLabel names effort, then Thinking and Fast, or Default", () => {
+  assert.equal(cursorModeLabel("claude-opus-5-thinking-high-fast"), "High · Thinking · Fast");
+  assert.equal(cursorModeLabel("gpt-5.5-extra-high"), "Extra High");
   assert.equal(cursorModeLabel("composer-2.5-fast"), "Fast");
   assert.equal(cursorModeLabel("claude-4.6-sonnet-thinking"), "Thinking");
-  assert.equal(cursorModeLabel("composer-2.5"), "默认");
+  assert.equal(cursorModeLabel("composer-2.5"), "Default");
 });
 
 test("cursorVariantsOrdered sorts by effort, then standard before Thinking, then Fast off before on", () => {
@@ -71,4 +72,47 @@ test("controls select only offered variants and effort never silently changes Th
   assert.equal(cursorWith(models, "claude-opus-5-thinking-high-fast", { effort: "max" }), undefined);
   assert.equal(cursorWith(models, "claude-opus-5-thinking-high", { fast: true }), "claude-opus-5-thinking-high-fast");
   assert.equal(cursorWith(models, "auto", { effort: "high" }), undefined);
+});
+
+const info = (name: string, over: Record<string, unknown> = {}) =>
+  ({ name, models: [], all_models: [], efforts: ["low", "medium", "high", "xhigh"], efforts_by_model: {}, speeds_by_model: {}, ...over }) as unknown as PluginInfo;
+
+test("reasoningChoices offers the effort levels and speed tiers of the model", () => {
+  const fast = { id: "priority", name: "Fast" };
+  const codex = info("codex", { efforts_by_model: { "gpt-6.2-sol": ["low", "high", "ultra"] }, speeds_by_model: { "gpt-6.2-sol": [fast, { id: "ultrafast", name: "Ultrafast" }] } });
+  const sol = reasoningChoices(codex, "gpt-6.2-sol");
+  assert.deepEqual(sol.levels.map((l) => l.label), ["Low", "High", "Ultra"]);
+  assert.deepEqual(sol.speeds.map((s) => s.name), ["Fast", "Ultrafast"]);
+  assert.deepEqual(sol.variants, []);
+  // A model the CLI does not name takes the plugin's levels and has no speed tier.
+  const other = reasoningChoices(codex, "gpt-5");
+  assert.deepEqual(other.levels.map((l) => l.value), ["low", "medium", "high", "xhigh"]);
+  assert.deepEqual(other.speeds, []);
+  assert.equal(hasReasoning(other), true);
+  assert.equal(hasReasoning(reasoningChoices(info("kimi", { efforts: [] }), "kimi-k3")), false);
+  assert.equal(hasReasoning(reasoningChoices(undefined, "x")), false);
+});
+
+test("Cursor names the effort in the model ID: variants, no native levels, no speed row", () => {
+  const cursor = info("cursor", { models, efforts: ["low", "high"] });
+  const c = reasoningChoices(cursor, "claude-opus-5-high");
+  assert.equal(c.variants.length > 1, true);
+  assert.deepEqual(c.levels, []);
+  assert.deepEqual(c.speeds, []);
+  // A Cursor base with one ID has nothing to pick.
+  assert.equal(hasReasoning(reasoningChoices(cursor, "auto")), false);
+});
+
+test("reasoningText is what the chip says: effort and speed, nothing for the defaults", () => {
+  const fast = { id: "priority", name: "Fast" };
+  const codex = info("codex", { speeds_by_model: { sol: [fast] } });
+  const sol = reasoningChoices(codex, "sol");
+  assert.equal(reasoningText(sol, { model: "sol", effort: "high", speed: "priority" }), "High · Fast");
+  assert.equal(reasoningText(sol, { model: "sol", effort: "xhigh" }), "Extra High");
+  assert.equal(reasoningText(sol, { model: "sol", effort: "", speed: "priority" }), "Fast");
+  assert.equal(reasoningText(sol, { model: "sol", effort: "" }), "");
+  const cursor = info("cursor", { models });
+  const variants = reasoningChoices(cursor, "claude-opus-5-thinking-high-fast");
+  assert.equal(reasoningText(variants, { model: "claude-opus-5-thinking-high-fast" }), "High · Thinking · Fast");
+  assert.equal(reasoningText(reasoningChoices(cursor, "claude-opus-5-medium"), { model: "claude-opus-5-medium" }), "Medium");
 });

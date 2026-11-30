@@ -661,6 +661,8 @@ fn snapshot_to_plugin_info(p: PluginSnapshot) -> PluginInfo {
         multi_account: false,
         efforts: p.efforts,
         efforts_by_model: p.efforts_by_model,
+        // A node reports no speed tiers; they come from the hub's own logins.
+        speeds_by_model: Default::default(),
         cli: Some(CliInfo {
             installed: p.installed,
             probing: false,

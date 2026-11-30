@@ -2,6 +2,7 @@
 import type { Capabilities } from "./Capabilities";
 import type { CliInfo } from "./CliInfo";
 import type { DriverKind } from "./DriverKind";
+import type { ModelSpeed } from "./ModelSpeed";
 
 export type PluginInfo = { name: string, 
 /**
@@ -45,6 +46,11 @@ efforts: Array<string>,
  * all; one not named takes `efforts`.
  */
 efforts_by_model: { [key in string]: Array<string> }, 
+/**
+ * Per-model speed tiers besides the standard one (Codex's Fast and Ultrafast), as the
+ * logins report them; a model not named here has none.
+ */
+speeds_by_model: { [key in string]: Array<ModelSpeed> }, 
 /**
  * Where its CLI is on this machine, for native drivers; `None` for ACP agents
  * (docs/DESIGN.md §9.3).
