@@ -58,6 +58,7 @@ function Options({ item, busy, onAnswer, extra }: { item: WaitItem; busy?: boole
 }
 
 export function WaitCard({ item, from = "conversation", result, busy, error, onAnswer, onMerge, onOpen }: WaitCardProps) {
+  const mergeLabel = item.doneWord.replace(/^已/, "");
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
   const done = result != null;
@@ -102,16 +103,20 @@ export function WaitCard({ item, from = "conversation", result, busy, error, onA
         </form>
       ) : item.kind === "plan" ? (
         <div className={styles.acts}>
-          <Button size="sm" variant="primary" onClick={() => onOpen(item.conversation.route)}>
+          <Button size="sm" variant="primary" onClick={() => onOpen(item.route)}>
             看计划
           </Button>
         </div>
       ) : item.kind === "merge" ? (
         <div className={styles.acts}>
-          <Button size="sm" variant="primary" disabled={busy} onClick={onMerge}>
-            {item.doneWord.replace(/^已/, "")}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => onOpen(item.conversation.route)}>
+          <span className={styles.shrink}>
+            <Button size="sm" variant="primary" disabled={busy} onClick={onMerge}>
+              <span className={styles.label} title={mergeLabel}>
+                {mergeLabel}
+              </span>
+            </Button>
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => onOpen(item.route)}>
             看看
           </Button>
         </div>

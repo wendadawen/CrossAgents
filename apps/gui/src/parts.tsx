@@ -20,7 +20,6 @@ import { clock } from "./lib/time";
 import { duration } from "./lib/workGroups";
 import { openBeside, openTool } from "./panes";
 import { isEscalated } from "./handoff";
-import { NoticeCard } from "./views/NoticeStrip";
 
 /** A state as glyph + word; a moving one breathes. */
 export function StateWord({ state, children }: { state: State; children?: ReactNode }) {
@@ -265,8 +264,8 @@ function preview(text: string): string {
 export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[]; showAvatars: boolean }) {
   const [open, setOpen] = useState(false);
   const from = turn.from!;
-  // A system notice is a small folded card of its own, the hub's English behind a click.
-  if (from.kind === "notice") return <NoticeCard turn={turn} />;
+  // A system notice goes to the agent, not onto the page.
+  if (from.kind === "notice") return null;
   const sender = from.kind === "agent" ? agents.find((a) => a.id === from.agent_id) : undefined;
   const found = from.kind === "orchestrator" ? findTask(tree, from.task_id) : undefined;
   const run = from.kind === "orchestrator" ? (found?.run ?? tree?.find((d) => d.run.id === from.run_id)?.run) : undefined;

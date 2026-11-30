@@ -36,16 +36,13 @@ export const isNotice = (from: Sender) => !!from && from.kind === "notice";
 
 /**
  * What waits over the input: messages that have not started and that the person did not send.
- * The composer splits them (views/SessionComposer.tsx): notices go to their own line
- * (`waitingNotice`), the rest to 排队 (`inQueue`).
+ * The composer lists them in 排队 (`inQueue`), notices left out.
  */
 export const inNextUp = (turn: TurnLike) => !started(turn) && !sentByPerson(turn.from);
 
 /** What 排队 lists: orchestration and teammates' messages that have not started. Never a notice. */
 export const inQueue = (turn: TurnLike) => inNextUp(turn) && !isNotice(turn.from);
 
-/** A notice not yet read by the agent: the 系统通知 line over the input, gone once it starts. */
-export const waitingNotice = (turn: TurnLike) => inNextUp(turn) && isNotice(turn.from);
 
 /**
  * The turns after a message was withdrawn: it is gone from the conversation. One that already
