@@ -1791,3 +1791,21 @@ function settingSources() {
   const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", title: "后端", color: "teal" } });
   return { ...solo, state: { ...solo.state, agents: [...solo.state.agents, vega] }, script: [], route: "#/agents" };
 }
+
+/** 执行会话顶栏的返回按钮：Mia 在做第 3 轮的 #a（点任务 → 执行 → Mia 的会话），按钮回到这一轮的团队对话。 */
+SCENARIOS.push({
+  key: "task-page",
+  label: "任务页与执行会话返回",
+  hint: "工作组里点任务进详情（没有「审查」和指向自己的链接）；点「执行」进 Mia 的会话，顶栏左侧「回到团队对话」回到这一轮并选中这个任务",
+  build: () => {
+    const scene = workRounds();
+    const { state } = scene;
+    const run = state.runs.find((r) => r.tasks.some((t) => t.status === "running"))!;
+    const task = run.tasks.find((t) => t.status === "running")!;
+    state.executions = {
+      ...state.executions,
+      [task.assignee!]: { run_id: run.run.id, run_title: run.run.title, task_id: task.id, task_key: task.key, role: "worker", fresh: false, since: ago(20) },
+    };
+    return scene;
+  },
+});

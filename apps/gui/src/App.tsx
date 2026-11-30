@@ -276,7 +276,7 @@ export function App() {
       break;
     // 一个工作组：主导的对话连续不断，各轮是其中的分隔（docs/tasks/G1.md §3.5）。
     case "work":
-      main = a ? <WorkView key={a} workId={a} roundId={b} /> : <HomeView />;
+      main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={c} /> : <HomeView />;
       if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
     case "agents":

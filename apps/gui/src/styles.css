@@ -1934,18 +1934,10 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .dl .ln { display: inline-block; flex: none; width: 44px; padding: 0 8px 0 0; margin-right: 4px; text-align: right; color: var(--muted); border: none; border-radius: 0; background: none; font: inherit; user-select: none; }
 .dl button.ln { cursor: pointer; }
 .dl button.ln:hover { color: var(--accent-text); background: var(--surface-sunk); }
-.review-edit, .review-draft { white-space: normal; font-family: var(--font-sans); margin: 4px 10px 6px 58px; display: flex; gap: 6px; }
-.review-edit { flex-direction: column; }
-.review-edit textarea { width: 100%; min-width: 0; }
-.review-draft { align-items: baseline; padding: 4px 8px; border-left: 2px solid var(--accent-text); background: var(--surface-sunk); border-radius: 0 var(--radius) var(--radius) 0; }
-.review-draft .small { flex: 1; }
-.review-send { display: flex; flex-direction: column; gap: 6px; position: sticky; bottom: -16px; margin-bottom: -16px; background: var(--canvas); padding: 8px 0 16px; border-top: 1px solid var(--border); }
-.review-send textarea { width: 100%; }
 .run-changes { margin-top: 8px; }
 .run-changes > summary { cursor: pointer; color: var(--text-2); }
 .run-changes .review { margin-top: 8px; }
 @media (max-width: 600px) {
-  .review-edit, .review-draft { margin-left: 10px; }
   .dl .ln { width: 34px; }
 }
 
