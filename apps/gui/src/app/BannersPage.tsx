@@ -7,6 +7,9 @@ import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
 import { restartHub, useHubControl } from "../lib/hubControl";
 import { staleHubText } from "../features/settings";
+import { useHubInfo } from "../hub";
+import { navigate } from "../router";
+import { closeFreshStart, ellipsizeMiddle, isFreshStartClosed, splitFreshStart } from "./freshStart";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 
@@ -156,6 +159,27 @@ export function HubStaleBanner() {
       actions={<Button size="sm" variant="ghost" disabled={busy !== undefined} onClick={() => void restartHub()}>{busy === "restart" ? "重启中…" : "重启换新"}</Button>}
     >
       {text}
+    </Banner>
+  );
+}
+
+/** 干净重来：hub 发现老数据，整个挪走了；账号要重新登录。关掉后同一个备份路径不再提示。 */
+export function FreshStartBanner() {
+  const text = useHubInfo().data?.fresh_start;
+  const [closed, setClosed] = useState<string>();
+  if (!text || closed === text || isFreshStartClosed(text)) return null;
+  const { before, path, after } = splitFreshStart(text);
+  return (
+    <Banner
+      actions={<Button size="sm" variant="primary" onClick={() => navigate("settings", "services")}>去登录</Button>}
+      onClose={() => {
+        closeFreshStart(text);
+        setClosed(text);
+      }}
+    >
+      {before}
+      {path ? <span title={path}>{ellipsizeMiddle(path)}</span> : null}
+      {after}
     </Banner>
   );
 }

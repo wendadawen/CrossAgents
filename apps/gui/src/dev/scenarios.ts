@@ -1190,6 +1190,7 @@ export const SCENARIOS: Scenario[] = [
     script: [],
     route: "#/settings/extensions",
   }) },
+  { key: "fresh-start", label: "干净重来后", hint: "hub 发现旧版数据，整个挪到备份目录：顶部横幅「旧版数据已移到 …，账号要重新登录」，「去登录」进 AI 服务，× 关掉后不再提示", build: () => ({ state: { ...emptyHub(), freshStart: "旧版数据已移到 /Users/demo/.crossagents-backup-20261130-0912，账号要重新登录" }, script: [], route: "#/" }) },
   { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.5" } };
