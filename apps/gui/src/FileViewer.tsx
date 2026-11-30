@@ -363,7 +363,7 @@ function usePaneBrowser(scope: FileScope, saved?: PaneSaved) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAll, reloads]);
 
-  // The working copy's marks; an older hub or a non-git directory simply has none.
+  // The working copy's marks; a non-git directory simply has none.
   useEffect(() => {
     let live = true;
     api.filesStatus(scope).then(

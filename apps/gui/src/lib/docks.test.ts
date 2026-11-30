@@ -47,12 +47,6 @@ test("showing a tab finds it in either dock, or adds it on the right", () => {
   assert.equal(showTab(folded, "a", false).right.open, false);
 });
 
-test("a layout saved before tabs keeps every kind as a tab, its first pane showing", () => {
-  const got = restoreDocks({ ratio: 0.5, tools: { open: true, panes: ["graph", "files"], split: 0.5 } }, known, ["changes", "files", "task", "graph"]);
-  assert.deepEqual(got.right, { tabs: ["changes", "files", "task", "graph"], active: "graph", open: true });
-  assert.deepEqual(got.bottom, { tabs: [], active: null, open: false });
-});
-
 test("a saved layout drops unknown and repeated tabs, and an empty dock stays folded", () => {
   const got = restoreDocks({ right: { tabs: ["files", "events", "files"], active: "events", open: true }, bottom: { tabs: ["files", 3], active: "files", open: true } }, known, []);
   assert.deepEqual(got.right, { tabs: ["files"], active: null, open: true });

@@ -1,10 +1,9 @@
 // What a desktop notice says when a turn ends: who finished (the Leader of a round, a teammate on
 // a task, or a one-person chat) and how. Pure, tested in notify.test.ts; notify.ts sends it.
 
-import { sessionOfOf } from "./relations.ts";
 
-/** The bits of an agent this needs: its name, topic, role, and `session_of` for an old execution session. */
-export type NoticeAgent = { name: string; topic?: string | null; role?: string; session_of?: unknown };
+/** The bits of an agent this needs: its name, topic and role. */
+export type NoticeAgent = { name: string; topic?: string | null; role?: string };
 
 /** The bits of a run and its tasks this needs (RunDetail has them). */
 export type NoticeRun = {
@@ -34,26 +33,23 @@ export function noticeWho(id: string, agent: NoticeAgent | undefined, runs: Noti
   const led = runs.filter((r) => r.run.planner === id).sort((a, b) => b.run.created_at.localeCompare(a.run.created_at));
   if (led.length > 0) return { kind: "leader", roundDone: led[0].run.status === "completed" };
   if (role === "planner") return { kind: "leader", roundDone: false };
-  const of = sessionOfOf(agent);
-  if (of?.task_key) return { kind: "teammate", task: of.task_key };
   const tasks = runs
     .flatMap((r) => r.tasks)
     .filter((t) => t.assignee === id || t.reviewer === id)
     .sort((a, b) => Number(LIVE_TASK.includes(b.status)) - Number(LIVE_TASK.includes(a.status)) || b.updated_at.localeCompare(a.updated_at));
   if (tasks.length > 0) return { kind: "teammate", task: tasks[0].key };
-  if (role === "reviewer" || of) return { kind: "teammate" };
+  if (role === "reviewer") return { kind: "teammate" };
   return { kind: "solo" };
 }
 
 /**
- * The name a notice uses: a teammate or a Leader is itself; an old execution session (from before
- * teammates did the work themselves) goes by the teammate it ran for. A one-person chat has no
+ * The name a notice uses: a teammate or a Leader is itself. A one-person chat has no
  * name to show: it is its topic, else 「新对话」.
  */
 export function noticeName(agent: NoticeAgent | undefined, id: string, who?: NoticeWho): string {
   if (!agent) return who?.kind === "solo" ? "新对话" : id.slice(0, 8);
   if (who?.kind === "solo") return agent.topic?.trim() || "新对话";
-  return sessionOfOf(agent)?.name ?? agent.name;
+  return agent.name;
 }
 
 /**

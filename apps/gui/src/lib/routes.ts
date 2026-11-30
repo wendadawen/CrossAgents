@@ -27,12 +27,11 @@ export function buildHash(...parts: string[]): string {
 
 /**
  * Whether `route` is a screen pushed on the conversation list (`#/` is the list itself). On a
- * narrow container the list is the root page and everything else is pushed on it; the old
- * `#/todos` is gone (it redirects to the list, app/routes.ts).
+ * narrow container the list is the root page and everything else is pushed on it.
  */
 export function isDetailRoute(route: readonly string[]): boolean {
   const [section = ""] = route;
-  return Boolean(section) && section !== "todos";
+  return Boolean(section);
 }
 
 /** The settings page with no sub-page open: on a narrow container it shows the settings list. */

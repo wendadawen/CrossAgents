@@ -11,7 +11,7 @@ import type { DriverKind } from "@bindings/DriverKind";
 import type { MessageSource } from "@bindings/MessageSource";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { Role } from "@bindings/Role";
-import type { AgentNow, AgentRelations, SessionOf } from "../lib/relations";
+import type { AgentNow, AgentRelations } from "../lib/relations";
 import type { Run } from "@bindings/Run";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
@@ -102,15 +102,12 @@ type AgentInit = {
   topic?: string;
   /** The conversation that recruited it (chat mode). */
   recruitedBy?: string;
-  /** For an execution session: the agent it runs for and the task (`session_of`). */
-  sessionOf?: SessionOf;
   /** What it is doing now; left out, the mock hub works it out from runs and executions. */
   now?: AgentNow | null;
 };
 
 export function agent(init: AgentInit): Agent & AgentRelations {
   return {
-    ...(init.sessionOf ? { session_of: init.sessionOf } : {}),
     ...(init.now !== undefined ? { now: init.now } : {}),
     id: uid(),
     // The name is what people read ("Ada"); routes and lookups go by id or by name, any case.
@@ -144,7 +141,7 @@ export function team() {
 
 /** A task's worker: a fresh clone of a teammate, as the orchestrator makes them. */
 export function clone(of: Agent, suffix: string, status: AgentStatus, cwd: string): Agent {
-  const made = agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40, sessionOf: { id: of.id, name: of.name, task_key: suffix } });
+  const made = agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40 });
   return { ...made, profile: { ...of.profile } };
 }
 

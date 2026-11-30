@@ -5,7 +5,7 @@ import { api, errorText, type ApplyReport, type IntegrationStatus } from "./api"
 import { useFeatureSupport } from "./lib/features";
 
 export function ApplyButton({ run }: { run: Run }) {
-  // An older hub has no apply at all, and one that refused it (403) greys the button with its
+  // A hub without apply, and one that refused it (403) greys the button with its
   // own message instead of raising an error (docs/TODO.md §二).
   const gate = useFeatureSupport("apply");
   const [status, setStatus] = useState<IntegrationStatus>();

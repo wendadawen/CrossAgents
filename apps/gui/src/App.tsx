@@ -169,8 +169,8 @@ export function App() {
   const hub = useHubControl();
   const hubDown = hub.local && hub.status?.running === false && !(route[0] === "settings" && route[1] === "hub");
 
-  // Pages an older hub does not have, and pages whose request it refused, have no entry points;
-  // an old link to one (or to #/todos) lands on the list (app/routes.ts).
+  // Pages the hub does not have, and pages whose request it refused, have no entry points;
+  // a link to one lands on the list (app/routes.ts).
   const git = useFeatureSupport("git");
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
@@ -259,10 +259,6 @@ export function App() {
           onCloseTask: () => replaceNavigate("work", a, ...(b ? [b] : [])),
         };
       else if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
-      break;
-    case "agents":
-      // Legacy #/agents links now route to 设置 → AI 服务.
-      main = <SettingsView page="services" />;
       break;
     case "settings":
       main = <SettingsView page={a} rest={route.slice(2)} />;

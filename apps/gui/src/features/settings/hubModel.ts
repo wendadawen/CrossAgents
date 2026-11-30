@@ -54,13 +54,6 @@ export function staleHubText(status: HubStatus | undefined): string | null {
   return `后台 Hub 是旧版本 ${status.running_version ?? "?"}，部分功能用不了`;
 }
 
-/** Old hubs answer an unknown route with a bare 404; a real "not found" carries an error body. */
-export const STALE_HUB_404 = "后台 Hub 版本太旧，不支持这个操作，到 设置 → Hub 重启换新";
-
-export function isUnknownRoute(status: number, body: string): boolean {
-  return status === 404 && body.trim() === "";
-}
-
 /** Whether a hub_* rejection means "not the local hub" (remote mode, or no bundled hub). */
 export function isRemoteRefusal(message: string): boolean {
   return message.includes("远程模式");
