@@ -157,7 +157,7 @@ export function InfoRail({
     <aside className="rail" aria-label="会话信息">
       <Card id="env" title="环境">
         {isChat(agent) ? (
-          <Line icon={<Icon name="chat" size={14} />}>对话（不在项目里）</Line>
+          <Line icon={<Icon name="chat" size={14} />}>对话（其他）</Line>
         ) : (
           <a className="rail-line link" href={wsHref(wsKey(agent.cwd))} title={agent.cwd}>
             <Icon name="folder" size={14} />
