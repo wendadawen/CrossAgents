@@ -7,6 +7,7 @@ import type { LoginStarted } from "@bindings/LoginStarted";
 import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
 import { api, errorText } from "../api";
+import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { ErrorBox, Field, VendorMark, vendorName } from "../components";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
@@ -125,7 +126,7 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         </div>
       )}
       {quota.data && !accounts.length && !adding && (
-        <p className="setting-hint">暂无 {vendorName(provider)} 账号，点击右上角「添加账号」开始登录。</p>
+        <p className="setting-hint" title="点右上角「添加账号」登录">暂无 {vendorName(provider)} 账号</p>
       )}
     </section>
   );
@@ -274,11 +275,10 @@ function ServiceAccountCard({
   const checkBadge = selfCheck?.status ? selfCheckBadge(selfCheck.status) : undefined;
   const checkSeconds =
     selfCheck?.latency_ms != null ? `${(selfCheck.latency_ms / 1000).toFixed(1)}s` : undefined;
-  const checkLine = isChecking
-    ? "正在自检…"
-    : checkBadge
-      ? [checkBadge.label, selfCheck?.message, checkSeconds].filter(Boolean).join(" · ")
-      : undefined;
+  const checkDetail = checkBadge ? [checkBadge.label, selfCheck?.message, checkSeconds].filter(Boolean).join(" · ") : undefined;
+  // A result older than RECENT_CHECK_MS is no news: it moves to the dot's hover tip.
+  const checkLine = isChecking ? "正在自检…" : checkDetail && checkIsRecent(selfCheck?.checked_at) ? checkDetail : undefined;
+  const checkTip = checkDetail ? lastCheckTip(selfCheck?.checked_at, checkDetail) : undefined;
   const site = account.codebuddy_site ? (account.codebuddy_site === "china" ? "国内站" : "国际站") : undefined;
   // 已登录 is the dot's colour; any other state is said in words first.
   const meta = [statusTone === "ok" ? undefined : statusText, status.email, plan, site].filter(Boolean).join(" · ");
@@ -306,7 +306,7 @@ function ServiceAccountCard({
   return (
     <article className={`service-account-card${atRisk ? " is-risk" : blocked ? " is-blocked" : ""}`}>
       <div className="service-account-head">
-        <span className={`service-account-dot ${statusTone}`} role="img" aria-label={statusText} />
+        <span className={`service-account-dot ${statusTone}`} role="img" aria-label={statusText} title={checkTip ? `${statusText}\n${checkTip}` : statusText} />
         <strong className="service-account-name">{displayName}</strong>
         <span className="service-account-acts">
           {canLogin && (
@@ -412,7 +412,7 @@ function ServiceAccountCard({
       {checkLine && (
         <div
           className={`service-account-check ${isChecking ? "" : (checkBadge?.cls ?? "")}`}
-          title={selfCheck?.checked_at ? `最近自检：${new Date(selfCheck.checked_at).toLocaleString()}` : undefined}
+          title={checkTip}
         >
           {checkLine}
         </div>
@@ -701,14 +701,13 @@ function AddAccount({
         {!sharedLogin && <label>
           <input type="radio" checked={source === "new"} onChange={() => setSource("new")} /> 新的独立登录（会打开浏览器登录）
         </label>}
-        <label>
+        <label title={sharedLogin ? sharedKeychainHint(perspective) : undefined}>
           <input type="radio" checked={source === "local"} onChange={() => setSource("local")} /> {localLoginOptionLabel(perspective)}
         </label>
         {!sharedLogin && <label>
           <input type="radio" checked={source === "copy"} onChange={() => setSource("copy")} /> {copyLoginOptionLabel(perspective)}
         </label>}
       </div>
-      {sharedLogin && <p className="muted small">{sharedKeychainHint(perspective)}</p>}
       {source === "copy" && (
         <div className="choice">
           {!candidates ? (

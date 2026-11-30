@@ -1,0 +1,5 @@
+/* A drag bar on a column's edge (views/useRailResize.ts): an invisible 8px grip, a 2px accent line on hover or while dragging. */
+.bar { position: absolute; top: 0; bottom: 0; left: 0; width: var(--space-2); z-index: var(--z-sticky); cursor: col-resize; touch-action: none; }
+.bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--duration-fast) var(--ease-standard); }
+.bar:hover::after, :global(body.col-resizing) .bar::after { background: var(--color-accent); }
+:global(body.col-resizing) { cursor: col-resize; user-select: none; }

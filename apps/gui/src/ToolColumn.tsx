@@ -222,8 +222,8 @@ function TaskPane({ follow, target, routeTask }: { follow?: string; target: Targ
   if (run && task) return <TaskDetail key={task} runId={run} taskId={task} />;
   if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={`#/runs/${encodeURIComponent(detail.data.run.id)}`}>{detail.data.run.title}</a><PlanTasks run={detail.data.run} /></div>;
   if (detail.error) return <ErrorBox error={detail.error} />;
-  if (run) return <Blank text="正在读取关联工作。" />;
-  return <Blank text="当前没有执行中的任务。请从会话的关联工作中选择计划或任务。" />;
+  if (run) return <Blank text="正在读取任务。" />;
+  return <Blank text="当前没有执行中的任务。" />;
 }
 
 /** Events after which the board is read again: what may add, end or rename one of its items. */
