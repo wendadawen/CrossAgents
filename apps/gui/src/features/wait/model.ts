@@ -72,14 +72,17 @@ function commandOf(text: string): string | undefined {
 }
 
 /** 提问的一句话（README §6）。 */
-function humanText(item: HumanItem, who: string): { kind: WaitKind; text: string; doneWord: string } {
+function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: string; doneWord: string; who: string } {
+  // 权限请求的正文里 hub 已把克隆的执行会话换成队友名（「{who} 想要执行（…）」），用它。
+  const named = item.action === "approval" ? /^(.+?) 想要执行/.exec(item.text)?.[1]?.trim() : undefined;
+  const who = named || agentWho;
   if (item.action === "approval") {
     const command = commandOf(item.text);
-    return { kind: "confirm", text: command ? `${who} 要运行 ${command}` : `${who} 要你确认：${item.text.trim()}`, doneWord: "已允许" };
+    return { kind: "confirm", text: command ? `${who} 要运行 ${command}` : `${who} 要你确认：${item.text.trim()}`, doneWord: "已允许", who };
   }
-  if (item.action === "work") return { kind: "confirm", text: `${who} 想开始：${item.text.trim()}`, doneWord: "已确认" };
-  if (item.action === "budget") return { kind: "confirm", text: `${who}：${item.text.trim()}`, doneWord: "已确认" };
-  return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答" };
+  if (item.action === "work") return { kind: "confirm", text: `${who} 想开始：${item.text.trim()}`, doneWord: "已确认", who };
+  if (item.action === "budget") return { kind: "confirm", text: `${who}：${item.text.trim()}`, doneWord: "已确认", who };
+  return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答", who };
 }
 
 /** 同一个作品（work_id）的轮按创建时间排号，第一轮是 1；没有 work_id 的算第 1 轮。 */
@@ -121,16 +124,18 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
     if (item.status !== "open" || item.kind === "notice") continue;
     const agent = byAgent.get(item.from);
     const who = agentName(agent, item.from);
-    const { kind, text, doneWord } = humanText(item, who);
+    const { kind, text, doneWord, who: shownWho } = humanText(item, who);
     const detail = item.run_id ? byRun.get(item.run_id) : undefined;
-    const conversation = item.action === "work" && detail ? runConversation(detail.run) : { title: conversationTitle(agent, item.from), route: path("s", item.from) };
+    // 带 run_id 的（执行者的问题和权限请求也是）属于那一轮所在的对话：团队对话或 Leader 的对话；
+    // 执行者自己的对话不在列表里。
+    const conversation = detail ? runConversation(detail.run) : { title: conversationTitle(agent, item.from), route: path("s", item.from) };
     add(`human:${item.id}`, {
       id: item.id,
       kind,
       text,
       conversation,
       route: path("s", item.from, "questions", item.id),
-      who: { id: item.from, name: who },
+      who: { id: item.from, name: shownWho },
       options: [...item.options],
       defaultOption: item.default,
       canWrite: kind === "question",
@@ -215,6 +220,6 @@ export function waitResult(item: Pick<WaitItem, "doneWord" | "since">, now: numb
  * 权限请求的拒绝选项是「拒绝」，允许选项是「允许」（crates/orchestrator approval.rs）。
  */
 export function doneWordFor(item: Pick<WaitItem, "kind" | "doneWord">, answer?: string): string {
-  if (item.kind === "confirm" && answer && /^(拒绝|不允许|不批准|否|no|deny)/i.test(answer.trim())) return "已拒绝";
+  if (item.kind === "confirm" && answer && /^(拒绝|不允许)$/.test(answer.trim())) return "已拒绝";
   return item.doneWord;
 }

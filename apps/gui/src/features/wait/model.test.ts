@@ -152,3 +152,27 @@ test("结果词：不到一分钟只有词，之后带等了多久；拒绝单�
   assert.equal(doneWordFor({ kind: "question", doneWord: "已回答" }, "拒绝"), "已回答");
   assert.equal(doneWordFor({ kind: "merge", doneWord: "已合并到 main" }), "已合并到 main");
 });
+
+test("执行者带 run_id 的问题和权限请求归到团队对话；名字取正文里的队友名", async () => {
+  const { toConversationListView } = await import("../conversation-list/model.ts");
+  const team = run({ id: "r9", work_id: "w1", status: "running" });
+  const workers = [...agents, { id: "w-1a2b-a", name: "w-1a2b-a", topic: null }];
+  const perm = human("pp", { from: "w-1a2b-a", run_id: "r9", task_id: "t1", action: "approval", options: ["允许", "拒绝"], text: "Lin 想要执行（写文件）：\npnpm add qrcode" });
+  const ask = human("qq", { from: "w-1a2b-a", run_id: "r9", task_id: "t1" });
+  const out = toWaitItems({ items: [perm, ask], runs: [{ run: team, tasks: [] }], agents: workers, works, now });
+  assert.deepEqual(out.map((i) => i.conversation), [{ title: "做登录页", route: "#/work/w1" }, { title: "做登录页", route: "#/work/w1" }]);
+  assert.equal(out[0].route, "#/s/w-1a2b-a/questions/pp");
+  assert.equal(out[0].text, "Lin 要运行 pnpm add qrcode");
+  assert.equal(out[0].who.name, "Lin");
+  const leadAgent = { id: "theo", name: "Theo", topic: "二维码登录", home: "/p", cwd: "/p", config: {}, status: "idle", archived_at: null, node: null, plugin: "claude", model: null, created_at: at(1) } as never;
+  const view = toConversationListView({
+    agents: [leadAgent], works: [{ ...works[0], repo: "/p", created_at: at(1), updated_at: at(2) }], runs: [{ run: team as never, tasks: [] }],
+    nodes: [], waits: out, busyAgentIds: new Set(), failedAgentIds: new Set(), pinned: new Set(), order: { rows: [], groups: [] }, query: "", machine: "all", now,
+  });
+  assert.equal(view.groups.flatMap((g) => g.rows)[0].dot, "wait");
+});
+
+test("doneWordFor 只认完整的「拒绝 / 不允许」", () => {
+  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "now"), "已允许");
+  assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "不允许"), "已拒绝");
+});

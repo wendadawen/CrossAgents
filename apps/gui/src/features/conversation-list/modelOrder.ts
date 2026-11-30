@@ -18,7 +18,7 @@ export function applyOrder<T>(items: readonly T[], keyOf: (item: T) => string, o
 }
 
 /**
- * 把 `key` 拖到 `shown`（一个列表现在显示的键，已经 applyOrder）的第 `to` 个位置之后的新排序；
+ * 把 `key` 拖到 `shown`（一个列表现在显示的键，已经 applyOrder）的第 `to` 个位置（拖到那里，原来在那里的往后让）的新排序；
  * 位置没变、键不在列表里时为 null。`to` 超出范围按两端算。显示出来的每个键都有了位置，
  * 列表保持人留下的样子；order 里原有的、不在这个列表里的键保留。
  */
