@@ -1,0 +1,38 @@
+/* The new-conversation box (Home.tsx). Its bottom line holds every choice a start is set up
+   with, as Cursor's box does: 单人 / 工作组, the model and its reasoning, the workspace and the
+   machine. The selectors repeat the box's own classes so they win over the older
+   `.home-composer .bar-chips …` rules in styles.css. */
+
+/* One row that scrolls sideways when it has no room: nothing is clipped and nothing spills
+   out of the box. */
+.composer .bar .chips {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.composer .bar .chips::-webkit-scrollbar { display: none; }
+/* A phone's row is short: the chips wrap onto a second line rather than hide off the edge. */
+.composer .bar .chips.narrow { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
+
+/* 单人 / 工作组: a compact two-way switch the height of the chips beside it. */
+.composer .bar .mode { flex: none; }
+.composer .bar .mode > button {
+  height: 26px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.composer .bar .narrow .mode > button { height: 28px; }
+
+/* The workspace and the machine give way after the model when room is short. */
+.composer .bar .chips > .shrink { flex: 0 1 auto; min-width: 3.5rem; }
+/* On a phone the row scrolls instead: every chip keeps its words. */
+.composer .bar .chips.narrow > .shrink { flex: 0 0 auto; }
+
+/* The model chip now carries its reasoning too: room for both before the name gives way. */
+.composer .bar .chips:not(.narrow) > :global(.chip-model) { max-width: min(17rem, 55%); }
+
+/* "Sonnet 5.5 · 高": the name takes the ellipsis, the reasoning keeps its words. */
+.modelLabel { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; max-width: 100%; }
+.modelName { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modelEffort { flex: none; white-space: nowrap; color: var(--ink-3); }
