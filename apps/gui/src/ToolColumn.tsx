@@ -8,6 +8,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "@bindings/Agent";
+import type { Run } from "@bindings/Run";
+import type { Task } from "@bindings/Task";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { BackgroundReminder } from "@bindings/BackgroundReminder";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
@@ -32,7 +34,9 @@ import { TabRow } from "./tabs";
 import { TerminalBody, useTabShows } from "./terminal";
 import { useSession, type TranscriptTurn } from "./session";
 import { usePlatform } from "./platform";
-import { TaskDetail, PlanTasks } from "./views/Run";
+import { TaskDetail } from "./views/Run";
+import { paneRows } from "./lib/taskPane";
+import { stClass } from "./lib/taskWord";
 import { executionOf, onHubEvent, useHubData } from "./hub";
 
 /** The panel covers the conversation (medium) or is a page of its own (narrow) instead of sitting beside it. */
@@ -221,10 +225,43 @@ function TaskPane({ follow, target, routeTask }: { follow?: string; target: Targ
   const task = routeTask?.task ?? target?.task ?? (target?.run ? undefined : x?.task_id);
   const detail = useHubData(() => run ? api.getRun(run) : Promise.resolve(null), [run], (e) => e.type.startsWith("run.") || e.type === "task.status_changed");
   if (run && task) return <TaskDetail key={task} runId={run} taskId={task} />;
-  if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={`#/runs/${encodeURIComponent(detail.data.run.id)}`}>{detail.data.run.title}</a><PlanTasks run={detail.data.run} /></div>;
+  if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={`#/runs/${encodeURIComponent(detail.data.run.id)}`}>{detail.data.run.title}</a><PaneTasks run={detail.data.run} tasks={detail.data.tasks} /></div>;
   if (detail.error) return <ErrorBox error={detail.error} />;
   if (run) return <Blank text="正在读取任务。" />;
   return <Blank text="当前没有执行中的任务。" />;
+}
+
+/** The round's real tasks, one row each: key, title, who does it, the task's own state word. */
+function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
+  const agents = useAgents();
+  const rows = paneRows(run, tasks);
+  const fallback = agents.data?.find((a) => a.id === run.config.worker);
+  return (
+    <ul className="ca-work-tasks" aria-label="任务">
+      {rows.map((r) => {
+        const who = (r.doer ? agents.data?.find((a) => a.id === r.doer || isAgent(a, r.doer!)) : undefined) ?? fallback;
+        const body = (
+          <>
+            <code>{r.key}</code>
+            <span className="ca-work-task-n">{r.title}</span>
+            {r.after.length > 0 && <span className="chip">等 {r.after.join(", ")}</span>}
+            {who && (
+              <span className="ca-work-task-who">
+                <Avatar agent={who} size={16} />
+                <span className="ca-work-task-who-n">{displayName(who)}</span>
+              </span>
+            )}
+            <span className={`v3-st ${stClass(r.word.tone)}`} title={r.word.detail}>{r.word.word}</span>
+          </>
+        );
+        return (
+          <li key={r.id ?? r.key}>
+            {r.id ? <a className="ca-work-task" href={`#/runs/${encodeURIComponent(run.id)}/tasks/${encodeURIComponent(r.id)}`} title={r.title}>{body}</a> : <span className="ca-work-task" title={r.title}>{body}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** Events after which the board is read again: what may add, end or rename one of its items. */
