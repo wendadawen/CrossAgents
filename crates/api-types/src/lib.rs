@@ -1505,12 +1505,13 @@ pub struct CreateRunRequest {
     pub reviewer: Option<String>,
     #[serde(default)]
     pub auto_approve: bool,
+    /// Ignored: the team's size is the limit (each teammate does one task at a time).
     #[serde(default)]
     pub max_parallel: Option<u32>,
     #[serde(default)]
     pub max_attempts: Option<u32>,
-    /// Teammates the planner may assign tasks to, by name. Omitted: every worker and
-    /// reviewer registered in the planner's repository.
+    /// The team, by name; exactly these (plus the worker and reviewer). Omitted: just the
+    /// default worker.
     #[serde(default)]
     pub team: Option<Vec<String>>,
     /// How much the run may do without a person; the hub's defaults when omitted.
@@ -2584,6 +2585,20 @@ pub struct RenameWorkRequest {
     pub title: String,
 }
 
+/// `PUT /v1/works/{id}/team`: the whole team of the work group, in order. Each teammate does
+/// one task at a time, so its size is how many tasks run at once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateWorkTeamRequest {
+    /// Agent ids or names. At least one; not the group's lead; not archived.
+    pub members: Vec<String>,
+    /// The default worker: used when it is a member, else the current one if still a member,
+    /// else the first member.
+    #[serde(default)]
+    #[ts(optional)]
+    pub worker: Option<String>,
+}
+
 /// `POST /v1/works/{id}/runs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2641,6 +2656,7 @@ pub struct ApproveRunRequest {
     /// Replaces the run's policy from here on (how much it does without you, its caps).
     #[serde(default)]
     pub policy: Option<crossagents_core::RunPolicy>,
+    /// Ignored: the team's size is the limit (each teammate does one task at a time).
     #[serde(default)]
     pub max_parallel: Option<u32>,
     /// Who works on each task, by task key: a worker's name or id, or `null` for the run's

@@ -9,7 +9,11 @@ export type ApproveRunRequest = {
 /**
  * Replaces the run's policy from here on (how much it does without you, its caps).
  */
-policy: RunPolicy | null, max_parallel: number | null, 
+policy: RunPolicy | null, 
+/**
+ * Ignored: the team's size is the limit (each teammate does one task at a time).
+ */
+max_parallel: number | null, 
 /**
  * Who works on each task, by task key: a worker's name or id, or `null` for the run's
  * default worker. Tasks left out keep the plan's choice.

@@ -923,3 +923,52 @@ async fn learned_unavailable_model_refuses_assignments_until_cleared() {
         .await
         .unwrap();
 }
+
+/// A run made without a team has just its default worker on it (nobody when that is the lead);
+/// a given team is used as it is, with the worker and reviewer added.
+#[tokio::test]
+async fn a_run_without_a_team_gets_only_its_default_worker() {
+    let f = Fixture::new().await;
+    let mut config = f.run.config.clone();
+    config.team = Vec::new();
+    // The workspace has Rex and Max, but only the worker comes along.
+    let team = f.orchestrator.gather_team(&config).await.unwrap();
+    assert_eq!(team.iter().map(|a| a.id).collect::<Vec<_>>(), [f.rex.id]);
+    // A lead standing in as the worker is no teammate: the team stays empty.
+    config.worker = f.lead.id;
+    assert!(f.orchestrator.gather_team(&config).await.unwrap().is_empty());
+    // A given team is exact, plus the reviewer.
+    config.worker = f.rex.id;
+    config.team = vec![f.max.id];
+    config.reviewer = Some(f.lead.id);
+    let team = f.orchestrator.gather_team(&config).await.unwrap();
+    assert_eq!(
+        team.iter().map(|a| a.id).collect::<Vec<_>>(),
+        [f.rex.id, f.max.id, f.lead.id]
+    );
+}
+
+/// Scheduling gives each teammate one task at a time: two pending tasks, a team of two, both
+/// start, on different people; a third waits.
+#[tokio::test]
+async fn the_team_decides_how_many_tasks_run_at_once() {
+    let f = Fixture::new().await;
+    for key in ["a", "b", "c"] {
+        let mut task = f.insert(key, TaskStatus::Pending, &[], None).await;
+        // Files of their own, or they would wait for each other.
+        task.spec.scope.allow = vec![format!("{key}/**")];
+        f.store.update_task(&task).await.unwrap();
+    }
+    let mut run = f.run.clone();
+    // Whatever the old setting says, the team (two) is the limit.
+    run.config.max_parallel = 9;
+    let _ = f.orchestrator.schedule_reporting(&mut run).await;
+    let tasks = f.store.list_tasks(run.id).await.unwrap();
+    let started: Vec<_> = tasks
+        .iter()
+        .filter(|t| t.status != TaskStatus::Pending)
+        .collect();
+    assert_eq!(started.len(), 2, "{tasks:?}");
+    let pending = tasks.iter().find(|t| t.status == TaskStatus::Pending);
+    assert_eq!(pending.map(|t| t.key.as_str()), Some("c"));
+}

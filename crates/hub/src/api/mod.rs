@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -24,7 +24,7 @@ use crossagents_api_types::{
     ApproveRunRequest, ArchiveAgentRequest, AttachmentContent, AttachmentUpload,
     BackgroundReminder, BackgroundResponse, BackgroundWatch, ChangesResponse, CliInfo,
     CliInstallAccepted, CommitGraph, ConnectInfo, CreateAccountRequest, CreateAgentRequest,
-    CreateRunRequest, CreateWorkRequest, CreateWorkRunRequest, DeleteRunResponse, DiffSide,
+    CreateRunRequest, CreateWorkRequest, CreateWorkRunRequest, DeleteRunResponse, UpdateWorkTeamRequest, DiffSide,
     EgressFingerprint, ErrorCode, FEATURES, FileContentResponse, FileEntry, FileGitChange,
     FileKind, FileSearchResponse, FileStatusEntry, FileStatusResponse, FileTreeResponse,
     FinishRequest, GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph,
@@ -266,6 +266,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/works/{id}", get(get_work))
         .route("/v1/works/{id}/title", post(rename_work))
         .route("/v1/works/{id}/runs", post(create_work_run))
+        .route("/v1/works/{id}/team", put(update_work_team))
         .route("/v1/history", get(list_history))
         .route(
             "/v1/runs",
@@ -2872,6 +2873,29 @@ async fn create_work_run(
     Ok((StatusCode::CREATED, Json(run)))
 }
 
+/// `PUT /v1/works/{id}/team`: changes the team of the group's latest round (see
+/// [`Orchestrator::set_work_team`]); returns that round.
+async fn update_work_team(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateWorkTeamRequest>,
+) -> ApiResult<Json<Run>> {
+    let id = id
+        .parse::<crossagents_core::WorkId>()
+        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
+    let mut members = Vec::new();
+    for key in &req.members {
+        members.push(agent_id(&state, key).await?);
+    }
+    let worker = match &req.worker {
+        Some(key) => Some(agent_id(&state, key).await?),
+        None => None,
+    };
+    Ok(Json(
+        state.orchestrator.set_work_team(id, members, worker).await?,
+    ))
+}
+
 async fn create_run(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateRunRequest>,
@@ -2972,7 +2996,6 @@ async fn approve_run(
     }
     let approval = Approval {
         policy: req.policy,
-        max_parallel: req.max_parallel,
         assignees,
     };
     state.orchestrator.approve(id, approval).await?;
