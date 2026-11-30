@@ -68,11 +68,11 @@ fn planned_task_schema() -> Value {
             "title": { "type": "string" },
             "spec": spec_schema(),
             "depends_on": { "type": "array", "items": { "type": "string" } },
-            "assignee": { "type": "string", "description": "Name of a teammate whose specialty fits this task, or of any session (a new execution session copies its model); omit for the default worker. With fresh: false, any session of this workspace (see agent_list or your kickoff's sessions)" },
-            "fresh": { "type": "boolean", "description": "Default true: a new execution session of the assignee takes the task, from a clean context. false: the assignee itself does it, with its conversation; refused (with the reason) when it is busy with a person or another run, archived, or cannot move" },
+            "assignee": { "type": "string", "description": "Name of the teammate who does this task: a member of this run's team (see your kickoff's roster and agent_list), or you yourself; omit for the default worker. The task is handed to that teammate itself, not to a copy of it" },
+            "fresh": { "type": "boolean", "description": "Default true: the assignee opens a new segment of its own on this task — it moves into the task's worktree in a new CLI session, from a clean context, and goes home when the task ends. false: it works on the task in the conversation it has now; refused (with the reason) when it is busy with a person or another run, archived, or cannot move. A teammate does one task at a time: while it is busy the task waits" },
             "restore": { "type": "boolean", "description": "With fresh: false, restore the assignee first if it is archived" },
-            "reviewer": { "type": "string", "description": "Name of a session to review it: a reviewer on your team (e.g. a security reviewer) or any other session" },
-            "reviewer_fresh": { "type": "boolean", "description": "Like fresh, for the reviewer (default true)" }
+            "reviewer": { "type": "string", "description": "Name of the teammate to review it (e.g. a security reviewer on your team)" },
+            "reviewer_fresh": { "type": "boolean", "description": "Like fresh, for the reviewer: true (default) a new segment in a new session, false its own conversation" }
         },
         "required": ["key", "title", "spec"]
     })
@@ -526,7 +526,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "plan_submit",
-        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task goes to a new execution session of its assignee by default (fresh: true); write fresh: false to have that session itself, with its conversation, do it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
+        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task is handed to its assignee, a teammate of your team: by default it opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); write fresh: false to have it do the task in the conversation it has now. A teammate does one task at a time, so another task for the same teammate waits for it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
         groups: PLANNER,
         schema: || {
             json!({
@@ -540,7 +540,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_create",
-        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. If the run lets workers delegate, a worker can split parts off its own task this way: they branch from it and merge back into it, and the worker accepts them. Like plan_submit, each task goes to a new execution session unless it says fresh: false; tasks that could not start are listed in not_started with the reason.",
+        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. If the run lets workers delegate, a worker can split parts off its own task this way: they branch from it and merge back into it, and the worker accepts them. Like plan_submit, each task is handed to its assignee, in a new segment unless it says fresh: false; tasks that could not start (their teammate is busy, or out of quota) are listed in not_started with the reason, and start when it is free.",
         groups: RUN,
         schema: || {
             object(
@@ -584,13 +584,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_assign",
-        description: "Give a task you issued to another session (by name). By default a new execution session of `to` takes it (fresh: true); fresh: false gives it to `to` itself, with its conversation (a session of this workspace; restore: true brings back an archived one), and is refused with the reason when it cannot take it now. A started task keeps its worktree; the new worker continues from it and gets a handoff card (files changed, last word, rework notes, open questions). reason says why it changes hands.",
+        description: "Give a task you issued to a teammate of your team (by name). By default `to` opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); fresh: false has it do the task in the conversation it has now (restore: true brings back an archived one), and is refused with the reason when it cannot take it now. A started task keeps its worktree; the new worker continues from it and gets a handoff card (files changed, last word, rework notes, open questions). reason says why it changes hands.",
         groups: RUN,
         schema: || {
             task_schema(json!({
                 "to": { "type": "string" },
                 "reason": { "type": "string" },
-                "fresh": { "type": "boolean", "description": "Default true: a new execution session. false: `to` itself, with its conversation" },
+                "fresh": { "type": "boolean", "description": "Default true: `to` opens a new segment in a new CLI session. false: `to` works on it in the conversation it has now. Left out for a teammate that already has the task, it goes on where it is, in the session it had (this wakes a stalled task); true starts it over in a new session" },
                 "restore": { "type": "boolean", "description": "With fresh: false, restore `to` first if it is archived" }
             }))
         },
@@ -664,13 +664,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "review_request",
-        description: "Ask a reviewer (any session by name, else the task's or run's reviewer) for a verdict on a task reported done; its verdict comes back to you. A new execution session of the reviewer reviews by default; fresh: false has the reviewer itself do it, with its conversation.",
+        description: "Ask a reviewer (a teammate by name, else the task's or run's reviewer) for a verdict on a task reported done; its verdict comes back to you. The reviewer opens a new segment on the review by default (a new CLI session in the task's worktree); fresh: false has it do it in the conversation it has now. A reviewer that is busy with another task reviews when it is free.",
         groups: RUN,
         schema: || {
             task_schema(json!({
                 "reviewer": { "type": "string" },
                 "focus": { "type": "string" },
-                "fresh": { "type": "boolean", "description": "false: the reviewer itself, with its conversation (default: a new execution session)" },
+                "fresh": { "type": "boolean", "description": "false: the reviewer works in the conversation it has now (default: a new segment in a new session)" },
                 "restore": { "type": "boolean", "description": "With fresh: false, restore the reviewer first if it is archived" }
             }))
         },

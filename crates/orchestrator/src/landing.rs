@@ -752,6 +752,10 @@ impl Orchestrator {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
@@ -960,7 +964,9 @@ impl Orchestrator {
                     task.assignee,
                     crossagents_core::HandoffOutcome::Cancelled,
                 );
-                let released = self.release_agents(&mut task).await;
+                let released = self
+                    .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
+                    .await;
                 self.cleanup_worktree(&run, &task, false, released.is_empty())
                     .await;
                 task.report.failure = Some("cancelled when the run finished".into());

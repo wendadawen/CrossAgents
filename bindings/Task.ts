@@ -31,8 +31,11 @@ worker_template: AgentId | null,
  */
 reviewer_template: AgentId | null, 
 /**
- * Whether its worker is a new execution session of `worker_template` (`true`), or
- * `worker_template` itself, with its conversation (docs/tasks/S1.md §3.3).
+ * How `worker_template` takes the task. The teammate itself does it, in a segment of
+ * its own life on this task: `true` (the default), in a new CLI session with a clean
+ * context; `false`, in the conversation it has now (docs/tasks/S1.md §3.3). Tasks
+ * from before teammates did the work themselves ran in an execution session cloned
+ * from the teammate; those keep it until they end.
  */
 worker_fresh: boolean, 
 /**
@@ -42,7 +45,29 @@ worker_restore: boolean,
 /**
  * Like `worker_fresh`, for `reviewer_template`.
  */
-reviewer_fresh: boolean, status: TaskStatus, 
+reviewer_fresh: boolean, 
+/**
+ * The CLI session the worker's segment on this task runs in: the teammate moved into the
+ * task's worktree in a new session (or took its own conversation there with
+ * `worker_fresh: false`), and this is that session's id once it started. Rework,
+ * answers and reminders rejoin it: the teammate is put back in the worktree with this
+ * session before they reach it. `None` before the session started, and for a task done
+ * by an execution session from before teammates did the work themselves.
+ */
+worker_session?: string, 
+/**
+ * The same for the reviewer's segment.
+ */
+reviewer_session?: string, 
+/**
+ * The model the person picked for this task when approving the plan: the worker runs
+ * on it for this segment only, and goes back to its own at the end. `None`: its own.
+ */
+model?: string, 
+/**
+ * The reasoning effort picked the same way (`low`, `medium`, `high`, ...).
+ */
+effort?: string, status: TaskStatus, 
 /**
  * Attempts by the current worker.
  */

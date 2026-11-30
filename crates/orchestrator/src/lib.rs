@@ -41,6 +41,7 @@ mod rework;
 pub mod risk;
 pub mod running;
 pub mod screenshot;
+pub mod segments;
 mod sessions;
 pub mod setup;
 pub mod snapshot;
@@ -56,11 +57,15 @@ pub mod workspace;
 #[cfg(test)]
 mod tests_scheduling;
 #[cfg(test)]
+mod tests_segments;
+#[cfg(test)]
 mod tests_verification;
 
 pub use claims::Execution;
 pub use delete::{DeleteRun, DeletedRun, DeletedRunAgents};
-pub use engine::{Approval, DEFAULT_BUILD_CACHE_LIMIT, NewRun, Orchestrator, OrchestratorConfig};
+pub use engine::{
+    Approval, DEFAULT_BUILD_CACHE_LIMIT, NewRun, Orchestrator, OrchestratorConfig, TaskOverride,
+};
 pub use files::{FileError, FilesScope};
 pub use gitview::GitError;
 pub use graph::{Graph, RefEntry, RefKind};

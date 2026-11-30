@@ -765,6 +765,11 @@ fn hostname() -> String {
 struct ListAgentsQuery {
     #[serde(default)]
     run: Option<String>,
+    /// Also list the execution sessions cloned from a teammate for a task, from before
+    /// teammates did the work themselves (`cloned_from`). Without it they stay out: a
+    /// teammate is one agent with one conversation, and its tasks are segments of it.
+    #[serde(default)]
+    executions: bool,
 }
 
 async fn list_agents(
@@ -783,7 +788,10 @@ async fn list_agents(
     } else {
         None
     };
-    let agents = state.store().list_agents().await?;
+    let mut agents = state.store().list_agents().await?;
+    if !query.executions {
+        agents.retain(|a| a.cloned_from().is_none());
+    }
     let mut unusable = Vec::new();
     let mut unguarded = Vec::new();
     for agent in &agents {
@@ -2990,9 +2998,24 @@ async fn approve_run(
         };
         assignees.push((task, worker));
     }
+    let overrides = req
+        .overrides
+        .into_iter()
+        .flatten()
+        .map(|(task, pick)| {
+            (
+                task,
+                crossagents_orchestrator::TaskOverride {
+                    model: pick.model,
+                    effort: pick.effort,
+                },
+            )
+        })
+        .collect();
     let approval = Approval {
         policy: req.policy,
         assignees,
+        overrides,
     };
     state.orchestrator.approve(id, approval).await?;
     run_detail(&state, id).await

@@ -15,8 +15,8 @@ use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, Attachment, ClaimRole, CoreError, Envelope, EventBus,
     EventKind, HandoffKind, HumanItemKind, ISSUE_PREFIX, LeadPhase, LeadPlace, MessageId,
     MessageSource, NoteScope, NoticeClass, PlannedTask, Role, Run, RunConfig, RunId, RunMode,
-    RunPolicy, RunStatus, StopReason, Store, Task, TaskId, TaskReport, TaskRunOutcome, TaskStatus,
-    WorkspaceVcs,
+    RunPolicy, RunStatus, SegmentSession, StopReason, Store, Task, TaskId, TaskReport,
+    TaskRunOutcome, TaskStatus, WorkspaceVcs,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -125,8 +125,21 @@ impl SessionCandidate {
 #[derive(Debug, Clone, Default)]
 pub struct Approval {
     pub policy: Option<RunPolicy>,
-    /// Who works on each task, by task key: a worker, or `None` for the run's default.
+    /// Who works on each task, by task key: a worker of the run's team, or `None` for the
+    /// run's default. Nobody is created for it.
     pub assignees: Vec<(String, Option<AgentId>)>,
+    /// The model and reasoning effort the person picked for single tasks, by task key. They
+    /// are written on the task and apply to its segment only: the teammate goes back to its
+    /// own model and effort when the task ends.
+    pub overrides: Vec<(String, TaskOverride)>,
+}
+
+/// What the person picked for one task when approving: the model and the reasoning effort its
+/// worker runs on during the task's segment. `None`: the teammate's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskOverride {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Locks by human card id. A plain mutex around the table, so a guard can clean up on drop.
@@ -499,7 +512,11 @@ impl Orchestrator {
     /// agent can take minutes.
     pub(crate) fn send_in_background(&self, to: AgentId, envelope: Envelope) {
         let host = self.host.clone();
+        let store = self.store.clone();
         let handle = tokio::spawn(async move {
+            // A teammate on a task is put back in the task's session before the message
+            // reaches it (docs/tasks: a segment is rejoined).
+            crate::claims::rejoin_segment(store.as_ref(), host.as_ref(), to).await;
             if let Err(err) = host.send_envelope(to, envelope, false).await {
                 tracing::warn!(agent = %to, error = %err, "cannot deliver message");
             }
@@ -1272,7 +1289,14 @@ impl Orchestrator {
         run: &Run,
         tasks: &[PlannedTask],
     ) -> Result<Vec<(Option<AgentId>, Option<AgentId>)>, CoreError> {
-        let team = self.team_of(run).await?;
+        let mut team = self.team_of(run).await?;
+        // The run's own reviewer reviews though it does no tasks of its own.
+        if let Some(reviewer) = run.config.reviewer
+            && !team.iter().any(|a| a.id == reviewer)
+            && let Ok(agent) = self.store.get_agent(&AgentKey::Id(reviewer)).await
+        {
+            team.push(agent);
+        }
         let mut problems = Vec::new();
         let mut resolved = Vec::new();
         for t in tasks {
@@ -1351,17 +1375,19 @@ impl Orchestrator {
             }
             return None;
         };
-        if fresh {
-            if let Some(agent) = team.iter().find(|a| a.name == name) {
-                return Some(agent.id);
-            }
-            // A new execution session copies the named one's model and login: any session will do.
-            if let Ok(agent) = self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
-                return Some(agent.id);
-            }
+        // Only teammates of this work group do its tasks (and the lead itself): nobody is
+        // copied for a task, so a name that is not on the team has no one behind it.
+        let mate = match team.iter().find(|a| a.name == name) {
+            Some(agent) => Some(agent.clone()),
+            None => match self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
+                Ok(agent) if agent.id == run.planner => Some(agent),
+                _ => None,
+            },
+        };
+        let Some(agent) = mate else {
             let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
             problems.push(format!(
-                "task {task:?}: no session named {name:?} for {field} (team: {}; agent_list lists the rest)",
+                "task {task:?}: no teammate named {name:?} for {field} (team: {}; only the work group's teammates take tasks)",
                 if known.is_empty() {
                     "none".to_owned()
                 } else {
@@ -1369,24 +1395,16 @@ impl Orchestrator {
                 }
             ));
             return None;
+        };
+        if fresh {
+            // A new session of the teammate itself: nothing more to check until it starts.
+            return Some(agent.id);
         }
-        // The session itself: any of the workspace's, archived ones too.
-        match self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
-            Ok(agent) => match self.may_take_self(run, &agent, restore).await {
-                Ok(()) => Some(agent.id),
-                Err(CoreError::Conflict(why)) => {
-                    problems.push(format!("task {task:?}: {why}"));
-                    None
-                }
-                Err(err) => {
-                    problems.push(format!("task {task:?}: {err}"));
-                    None
-                }
-            },
-            Err(_) => {
-                problems.push(format!(
-                    "task {task:?}: no session named {name:?} (agent_list lists them)"
-                ));
+        // The conversation it has now goes into the task: that needs its driver to move it.
+        match self.may_take_self(run, &agent, restore).await {
+            Ok(()) => Some(agent.id),
+            Err(err) => {
+                problems.push(format!("task {task:?}: {err}"));
                 None
             }
         }
@@ -1448,7 +1466,7 @@ impl Orchestrator {
         })
         .await;
         if run.config.auto_approves() {
-            self.approve_locked(&mut run, &[]).await?;
+            self.approve_locked(&mut run, &[], &[]).await?;
         }
         Ok(run)
     }
@@ -1462,15 +1480,20 @@ impl Orchestrator {
                 run.status
             )));
         }
-        let changes = self.settle(&mut run, approval).await?;
-        self.approve_locked(&mut run, &changes).await?;
+        let (changes, overrides) = self.settle(&mut run, approval).await?;
+        self.approve_locked(&mut run, &changes, &overrides).await?;
         Ok(run)
     }
 
     /// Applies the person's choices to the run before its tasks are created; returns what
-    /// differs from the plan and the run's settings, for the lead. A worker picked for a task
-    /// joins the team, so it is assignable like the plan's own picks.
-    async fn settle(&self, run: &mut Run, approval: Approval) -> Result<Vec<String>, CoreError> {
+    /// differs from the plan and the run's settings, for the lead, and the model and effort
+    /// picked for single tasks. A worker picked for a task is one of the run's team (or the
+    /// lead itself): nobody is added to the team or created for the pick.
+    async fn settle(
+        &self,
+        run: &mut Run,
+        approval: Approval,
+    ) -> Result<(Vec<String>, Vec<(String, TaskOverride)>), CoreError> {
         let mut changes = Vec::new();
         if let Some(policy) = approval.policy {
             changes.extend(policy_changes(&run.config.policy, &policy));
@@ -1484,22 +1507,7 @@ impl Orchestrator {
                 None => None,
                 Some(id) => {
                     let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
-                    if run.config.team.is_empty() {
-                        // Runs created before teams existed: make the implicit team explicit
-                        // (a lead standing in as the default worker is no teammate).
-                        for id in [Some(run.config.worker), run.config.reviewer]
-                            .into_iter()
-                            .flatten()
-                        {
-                            let mate = self.store.get_agent(&AgentKey::Id(id)).await;
-                            if mate.is_ok_and(|m| m.role != Role::Planner) {
-                                run.config.team.push(id);
-                            }
-                        }
-                    }
-                    if !run.config.team.contains(&agent.id) {
-                        run.config.team.push(agent.id);
-                    }
+                    self.require_teammate(run, &agent).await?;
                     Some(agent.name)
                 }
             };
@@ -1514,12 +1522,43 @@ impl Orchestrator {
             }
             run.plan[index].assignee = name;
         }
-        Ok(changes)
+        let mut overrides = Vec::new();
+        for (key, pick) in approval.overrides {
+            if !run.plan.iter().any(|t| t.key == key) {
+                return Err(CoreError::Conflict(format!("the plan has no task {key:?}")));
+            }
+            let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+            let pick = TaskOverride {
+                model: clean(pick.model),
+                effort: clean(pick.effort).map(|e| e.to_lowercase()),
+            };
+            if pick == TaskOverride::default() {
+                continue;
+            }
+            let mut parts = Vec::new();
+            if let Some(model) = &pick.model {
+                parts.push(format!("model {model}"));
+            }
+            if let Some(effort) = &pick.effort {
+                parts.push(format!("reasoning effort {effort}"));
+            }
+            changes.push(format!(
+                "#{key} runs on {} for this task only",
+                parts.join(" and ")
+            ));
+            overrides.push((key, pick));
+        }
+        Ok((changes, overrides))
     }
 
     /// Creates the plan's tasks and starts them. The lead hears who does each task, and
     /// `changes`: what the person changed when approving.
-    async fn approve_locked(&self, run: &mut Run, changes: &[String]) -> Result<(), CoreError> {
+    async fn approve_locked(
+        &self,
+        run: &mut Run,
+        changes: &[String],
+        overrides: &[(String, TaskOverride)],
+    ) -> Result<(), CoreError> {
         if run.status != RunStatus::AwaitingApproval {
             return Err(CoreError::Conflict(format!(
                 "run is {:?}, not awaiting approval",
@@ -1539,18 +1578,19 @@ impl Orchestrator {
                 ),
                 Err(_) => "the default worker".into(),
             };
-            // A new execution session of the template does it, unless the plan names the
-            // session itself; the session's name comes when the task is handed out.
+            // The teammate itself does it: in a new session of its own, or (`fresh: false`)
+            // in the conversation it has.
             if planned.fresh {
+                who.push(format!("#{} 交给 {name}（新会话）", planned.key));
+            } else {
                 who.push(format!(
-                    "#{} 由模板 {name} 派生的新执行会话执行",
+                    "#{} 交给 {name}（接着它当前的对话）",
                     planned.key
                 ));
-            } else {
-                who.push(format!("#{} 由 {name} 本人执行", planned.key));
             }
         }
         for (planned, (worker_template, reviewer_template)) in run.plan.iter().zip(assignments) {
+            let pick = overrides.iter().find(|(key, _)| *key == planned.key);
             let task = Task {
                 id: TaskId::new(),
                 run_id: run.id,
@@ -1564,6 +1604,10 @@ impl Orchestrator {
                 reviewer_template,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
+                worker_session: None,
+                reviewer_session: None,
+                model: pick.and_then(|(_, p)| p.model.clone()),
+                effort: pick.and_then(|(_, p)| p.effort.clone()),
                 reviewer_fresh: planned.reviewer_fresh,
                 status: TaskStatus::Pending,
                 attempts: 0,
@@ -1591,7 +1635,7 @@ impl Orchestrator {
         let mut text = format!(
             "The plan of run {} was approved: {} task(s) start as their dependencies allow.
 Who does each task: {}
-The name of each execution session (the one to message) comes in a notice when its task is handed out.",
+Each task is done by its teammate itself, in a segment of its own on it; to reach whoever has a task, message that teammate by name (agent_send).",
             run.id,
             run.plan.len(),
             who.join(", ")
@@ -1676,7 +1720,9 @@ The person changed: {}",
                 task.assignee,
                 crossagents_core::HandoffOutcome::Cancelled,
             );
-            let released = self.release_agents(&mut task).await;
+            let released = self
+                .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
+                .await;
             self.cleanup_worktree(&run, &task, false, released.is_empty())
                 .await;
             task.report.failure = Some("run cancelled".into());
@@ -1825,13 +1871,14 @@ The person changed: {}",
             })
             .collect();
         for mut task in ready {
-            let itself = !task.worker_fresh && !task.escalated;
             let mut tries = 0u32;
             loop {
                 let Err(err) = self.dispatch(run, &mut task).await else {
                     break;
                 };
-                if itself && task.status == TaskStatus::Pending {
+                // The teammate it is for cannot take it now (busy, out of quota, a driver that
+                // cannot move): the task waits where it is, and its issuer hears why.
+                if matches!(err, CoreError::Busy(_)) && task.status == TaskStatus::Pending {
                     refused.push(self.not_started(run, &mut task, err).await?);
                     break;
                 }
@@ -1852,6 +1899,8 @@ The person changed: {}",
                 return Ok(refused);
             }
         }
+        // Reviews that waited for a busy reviewer open now that the run moved on.
+        self.retry_waiting_reviews(run).await;
         // Every task ended: the lead lands and closes the run (run_land, run_finish).
         let tasks = self.store.list_tasks(run.id).await?;
         if !tasks.is_empty() && tasks.iter().all(|t| t.status.is_terminal()) {
@@ -1876,8 +1925,8 @@ The person changed: {}",
         Ok(refused)
     }
 
-    /// `task` names a session to work on it itself and that session would not take it now
-    /// (docs/tasks/S1.md §3.3): the task stays pending, says why, and its issuer hears it.
+    /// The teammate `task` is for would not take it now (docs/tasks/S1.md §3.3): the task
+    /// stays pending, says why, and its issuer hears it.
     async fn not_started(
         &self,
         run: &Run,
@@ -1888,7 +1937,7 @@ The person changed: {}",
             CoreError::Conflict(why) | CoreError::Busy(why) | CoreError::Agent(why) => why,
             other => other.to_string(),
         };
-        task.progress = Some(format!("not started: {why}"));
+        task.progress = Some(format!("{}{why}", crate::segments::NOT_STARTED));
         task.updated_at = Utc::now();
         // Keeps the worktree made for it, for the next try.
         self.store.update_task(task).await?;
@@ -1896,7 +1945,7 @@ The person changed: {}",
             task.issuer_or(run.planner),
             &format!("task:{}", task.id),
             &format!(
-                "Task {} did not start: {why}. It stays pending and is tried again when the run next moves on; or task_assign it (a new execution session by default, or someone else).",
+                "Task {} did not start: {why}. It stays pending and is tried again when the run next moves on (or when its teammate is free); or task_assign it to someone else.",
                 brief::task_ref(task)
             ),
             NoticeClass::Silent,
@@ -1966,18 +2015,32 @@ The person changed: {}",
         } else {
             assigned
         };
-        let name = worker_name(run, task, template);
         let left = self.left_by_issuer(run, task).await;
-        let (worker, cloned, rerouted) = if !task.worker_fresh && !task.escalated {
-            // The session itself, with its conversation (docs/tasks/S1.md §3.3).
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            if let Err(err) = self
-                .take_self(run, task, &me, ClaimRole::Worker, task.worker_restore)
-                .await
-            {
+        // The teammate itself does the task, in a segment of its own life on it: a new CLI
+        // session with a clean context (the default), or the conversation it has now
+        // (`fresh: false`, docs/tasks/S1.md §3.3). On an account with quota left, else
+        // another teammate; else the task waits and says why (docs/tasks/DOGFOOD.md §5).
+        let session = worker_session(task);
+        let seated = self
+            .routed_worker(
+                run,
+                task,
+                template,
+                ClaimRole::Worker,
+                session.clone(),
+                task.worker_restore,
+                None,
+            )
+            .await;
+        let (worker, cloned, rerouted) = match seated {
+            Ok(seated) => seated,
+            Err(err) => {
                 // It could not take its conversation there: that execution failed, and the
                 // card says why (docs/tasks/S1.md §3.1).
-                if let CoreError::Agent(why) = &err {
+                if session == SegmentSession::Keep
+                    && let CoreError::Agent(why) = &err
+                    && let Ok(me) = self.store.get_agent(&AgentKey::Id(template)).await
+                {
                     self.hand_off(
                         run,
                         task,
@@ -1994,15 +2057,18 @@ The person changed: {}",
                     }
                     self.store.update_task(task).await?;
                 }
-                return Err(err);
+                // A teammate that cannot take it now is a wait, not a failure of the task.
+                return Err(match err {
+                    CoreError::Conflict(why) | CoreError::Agent(why) => CoreError::Busy(why),
+                    other => other,
+                });
             }
-            task.progress = None;
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            (me, template, None)
-        } else {
-            // On an account with quota left (docs/tasks/DOGFOOD.md §5).
-            self.routed_worker(run, task, template, &name, None).await?
         };
+        if rerouted.is_none() {
+            task.progress = None;
+        }
+        // A new segment, so no session yet: it is recorded when the session starts.
+        task.worker_session = None;
         task.assignee = Some(worker.id);
         task.attempts = 1;
         task.nudges = 0;
@@ -2019,7 +2085,7 @@ The person changed: {}",
         } else {
             (HandoffKind::Assign, rerouted)
         };
-        // A session started for the task names the teammate it came from.
+        // Moved to another teammate than the one it was for, the card says who that was.
         let template_name = if cloned == worker.id {
             None
         } else {
@@ -2048,22 +2114,25 @@ The person changed: {}",
         Ok(())
     }
 
-    /// Tells `to` (the task's issuer) who has the task now, by the name to message it by.
+    /// Tells `to` (the task's issuer) who has the task now: `#key 交给 Lyra`. The name is the
+    /// teammate's own: a message to it reaches it, whatever task it is on.
     pub(crate) async fn notify_dispatched(
         &self,
         to: AgentId,
         task: &Task,
         card: &crossagents_core::Handoff,
     ) {
+        let how = if card.fresh {
+            "在它身上开新的一段"
+        } else {
+            "接着它当前的对话"
+        };
         let line = match &card.template {
-            Some(template) => format!(
-                "#{} 已派给 {}（来自模板 {template}），给它发消息用这个名字",
+            Some(planned) => format!(
+                "#{} 交给 {}（{how}；原定 {planned}）",
                 task.key, card.to_name
             ),
-            None => format!(
-                "#{} 已派给 {}（它本人，带着自己的对话），给它发消息用这个名字",
-                task.key, card.to_name
-            ),
+            None => format!("#{} 交给 {}（{how}）", task.key, card.to_name),
         };
         let line = match &card.reason {
             Some(reason) => format!("{line}（{reason}）"),
@@ -2078,100 +2147,26 @@ The person changed: {}",
         .await;
     }
 
-    /// An execution session cloned from a teammate is nobody's recruit: the clone copies the
-    /// template's config, recruiting marks included, and those would count it among the
-    /// run's or a conversation's recruits. It remembers instead the teammate it came from
-    /// (the root template: a clone of a clone points past the session in between) and the
-    /// task it was started for.
-    pub(crate) async fn unmark_recruit(
-        &self,
-        mut agent: Agent,
-        template: AgentId,
-        task_key: &str,
-    ) -> Result<Agent, CoreError> {
-        use crossagents_core::model::{CLONED_FOR, CLONED_FROM};
-        let root = match agent.cloned_from() {
-            Some(root) => root,
-            None => match self.store.get_agent(&AgentKey::Id(template)).await {
-                Ok(t) => t.cloned_from().unwrap_or(t.id),
-                Err(_) => template,
-            },
-        };
-        if !agent.config.is_object() {
-            agent.config = serde_json::json!({});
-        }
-        let Some(map) = agent.config.as_object_mut() else {
-            return Ok(agent);
-        };
-        map.remove(crossagents_core::model::SPAWNED_BY_AGENT);
-        map.remove("spawned_by_run");
-        map.insert(CLONED_FROM.into(), root.to_string().into());
-        map.insert(CLONED_FOR.into(), task_key.into());
-        self.store
-            .update_agent_config(agent.id, &agent.config)
-            .await?;
-        self.publish(EventKind::AgentUpdated {
-            agent: agent.clone(),
-        })
-        .await;
-        Ok(agent)
-    }
-
-    /// A new execution session of `template` for `task`, working in `cwd` and held for it
-    /// (docs/tasks/S1.md §3.3). Named `name`, or `name-2`… when an earlier one (archived)
-    /// has that name.
-    pub(crate) async fn fresh_agent(
-        &self,
-        task: &Task,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-    ) -> Result<Agent, CoreError> {
-        let name = self.free_name(name).await?;
-        let agent = self.host.clone_agent(template, &name, role, cwd).await?;
-        let agent = self.unmark_recruit(agent, template, &task.key).await?;
-        let claim = if role == Role::Reviewer {
-            ClaimRole::Reviewer
-        } else {
-            ClaimRole::Worker
-        };
-        self.claim(&agent, task.run_id, Some(task.id), claim, true)
-            .await?;
-        Ok(agent)
-    }
-
-    /// `name`, or `name-2`, `name-3`… when an agent has it: execution sessions are archived,
-    /// not deleted, and keep their names.
-    pub(crate) async fn free_name(&self, name: &str) -> Result<String, CoreError> {
-        let mut candidate = name.to_owned();
-        for n in 2..1000 {
-            match self
-                .store
-                .get_agent(&AgentKey::Name(candidate.clone()))
-                .await
-            {
-                Err(CoreError::NotFound { .. }) => return Ok(candidate),
-                Err(err) => return Err(err),
-                Ok(_) => {
-                    let suffix = format!("-{n}");
-                    let mut base = name.to_owned();
-                    base.truncate(32 - suffix.len());
-                    candidate = format!("{}{suffix}", base.trim_end_matches('-'));
-                }
-            }
-        }
-        Err(CoreError::Conflict(format!("no free name like {name:?}")))
-    }
-
     /// The task's worker and reviewer are done with it: what the run holds for the task is
     /// let go (docs/tasks/S1.md §3.4). Execution sessions are archived, agents working on it
     /// themselves go back to their workspace; nothing is deleted. What could not be confirmed
     /// stopped is returned, by words; whoever would delete its checkout must not.
+    #[cfg(test)]
     pub(crate) async fn release_agents(&self, task: &mut Task) -> Vec<String> {
+        self.release_agents_for(task, None).await
+    }
+
+    /// [`Self::release_agents`] for a task about to be `ending`: the segments it ends say so.
+    pub(crate) async fn release_agents_for(
+        &self,
+        task: &mut Task,
+        ending: Option<TaskStatus>,
+    ) -> Vec<String> {
         task.assignee = None;
         task.reviewer = None;
-        let (_gone, problems) = self.let_go_task(task.run_id, task.id, None).await;
+        let (_gone, problems) = self
+            .let_go_task_ending(task.run_id, task.id, None, ending)
+            .await;
         problems
     }
 
@@ -2516,7 +2511,9 @@ The person changed: {}",
             task.assignee,
             crossagents_core::HandoffOutcome::Failed,
         );
-        let released = self.release_agents(task).await;
+        let released = self
+            .release_agents_for(task, Some(TaskStatus::Failed))
+            .await;
         // Keep the branch so the issuer or a person can inspect what was done.
         self.cleanup_worktree(run, task, false, released.is_empty())
             .await;
@@ -2591,6 +2588,11 @@ The person changed: {}",
                             });
                         }
                         EventKind::AgentUsage { id, used, .. } => this.record_context(id, used),
+                        // The CLI session a teammate works in on a task is the task's segment.
+                        EventKind::AgentSessionStarted { id, session_id } => {
+                            let this = this.clone();
+                            tokio::spawn(async move { this.note_session(id, session_id).await });
+                        }
                         // Idle is set after the turn's end is published, and only when nothing
                         // is queued: the lead is really between turns here, so its run's
                         // checkpoint is rewritten now rather than by the next clock tick.
@@ -2603,6 +2605,8 @@ The person changed: {}",
                         } => {
                             let this = this.clone();
                             tokio::spawn(async move {
+                                // What waited for this teammate (a task, a review) starts now.
+                                this.retry_waiting(id).await;
                                 this.settle_continuation(id).await;
                                 // A landing waited for this turn to end to remove its checkout.
                                 let landed = this.land_cleanup.lock().unwrap().remove(&id);
@@ -2804,29 +2808,14 @@ The person changed: {}",
     }
 }
 
-/// What a new worker's name starts with: `e` on the run's escalation teammate, `w` on any
-/// other worker.
-pub(crate) fn worker_prefix(run: &Run, task: &Task, template: AgentId) -> &'static str {
-    if task.escalated || run.config.escalate == Some(template) {
-        "e"
+/// How `task`'s worker takes it: in a new CLI session of its own (the default, and always on
+/// an escalated task), or in the conversation it has now (`fresh: false`).
+pub(crate) fn worker_session(task: &Task) -> SegmentSession {
+    if task.worker_fresh || task.escalated {
+        SegmentSession::New
     } else {
-        "w"
+        SegmentSession::Keep
     }
-}
-
-/// `w-<run>-<task key>`, within the 32-character agent name limit.
-pub(crate) fn agent_name(prefix: &str, run: &Run, task: &Task) -> String {
-    let mut name = format!("{prefix}-{}-{}", &short(run.id)[..6], task.key);
-    name.truncate(32);
-    name.trim_end_matches('-').to_owned()
-}
-
-/// The name of the session of `template` that works on `task`: `e-…` on an escalated task or
-/// the run's escalation teammate (`worker_prefix`), `w-…` otherwise, so the name says what the
-/// session is. Every place that names a worker goes through this, or the prefix drifts apart
-/// between them.
-pub(crate) fn worker_name(run: &Run, task: &Task, template: AgentId) -> String {
-    agent_name(worker_prefix(run, task, template), run, task)
 }
 
 /// What a person's new policy changes, in words the lead acts on.

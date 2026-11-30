@@ -40,6 +40,8 @@ async fn setup(repo: &Path) -> TestHub {
     let t = TestHub::start().await;
     t.add_agent_in("boss", Some("opus"), "planner", repo).await;
     t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    // A second teammate: a part split off a task goes to someone other than its worker.
+    t.add_agent_in("aide", Some("haiku"), "worker", repo).await;
     t
 }
 
@@ -51,7 +53,7 @@ async fn start_run(t: &TestHub, tasks: Value, policy: Value) -> String {
     let resp = t
         .post(
             "/v1/runs",
-            json!({ "request": request, "planner": "boss", "worker": "coder", "policy": policy }),
+            json!({ "request": request, "planner": "boss", "worker": "coder", "team": ["aide"], "policy": policy }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
@@ -128,13 +130,24 @@ async fn the_lead_recruits_within_the_cap_and_assigns_by_name() {
     let helper: Value = t.get("/v1/agents/helper").await.json().await.unwrap();
     assert_eq!(helper["config"]["spawned_by_run"], json!(id));
     assert_eq!(helper["model"], "mock-opus");
-    // b's worker was cloned from the recruit.
-    let clone = w.seen.iter().find_map(|e| match &e.kind {
-        EventKind::AgentCreated { agent } if agent.name.ends_with("-b") => Some(agent.clone()),
-        _ => None,
-    });
-    assert_eq!(clone.unwrap().model.as_deref(), Some("mock-opus"));
+    // b was done by the recruit itself, not by a copy of it: no agent was made for the task.
+    let made: Vec<String> = w
+        .seen
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::AgentCreated { agent } => Some(agent.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, ["helper"], "only the recruit was created");
     let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    let b = detail["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["key"] == "b")
+        .unwrap();
+    assert_eq!(b["handoffs"][0]["to_name"], "helper", "{b}");
     let branch = detail["run"]["branch"].as_str().unwrap();
     assert_eq!(git_show(repo.path(), &format!("{branch}:b.txt")), "bee");
 }

@@ -738,9 +738,9 @@ pub struct PlannedTask {
     /// Teammate (reviewer, by name) to review this task instead of the run's reviewer.
     #[serde(default)]
     pub reviewer: Option<String>,
-    /// `true` (the default): a new execution session of `assignee` does the task, starting
-    /// from a clean context. `false`: `assignee` itself, with its conversation — a session of
-    /// the run's workspace (docs/tasks/S1.md §3.3).
+    /// `assignee` itself does the task, in a segment of its own on it. `true` (the default):
+    /// in a new CLI session, starting from a clean context. `false`: in the conversation it
+    /// has now (docs/tasks/S1.md §3.3).
     #[serde(default = "yes")]
     pub fresh: bool,
     /// With `fresh` false: restore `assignee` first when it is archived.
@@ -1036,8 +1036,11 @@ pub struct Task {
     /// The teammate reviewers on this task are cloned from (the plan's `reviewer`).
     #[serde(default)]
     pub reviewer_template: Option<AgentId>,
-    /// Whether its worker is a new execution session of `worker_template` (`true`), or
-    /// `worker_template` itself, with its conversation (docs/tasks/S1.md §3.3).
+    /// How `worker_template` takes the task. The teammate itself does it, in a segment of
+    /// its own life on this task: `true` (the default), in a new CLI session with a clean
+    /// context; `false`, in the conversation it has now (docs/tasks/S1.md §3.3). Tasks
+    /// from before teammates did the work themselves ran in an execution session cloned
+    /// from the teammate; those keep it until they end.
     #[serde(default = "yes")]
     pub worker_fresh: bool,
     /// With `worker_fresh` false: restore it first if it is archived.
@@ -1046,6 +1049,28 @@ pub struct Task {
     /// Like `worker_fresh`, for `reviewer_template`.
     #[serde(default = "yes")]
     pub reviewer_fresh: bool,
+    /// The CLI session the worker's segment on this task runs in: the teammate moved into the
+    /// task's worktree in a new session (or took its own conversation there with
+    /// `worker_fresh: false`), and this is that session's id once it started. Rework,
+    /// answers and reminders rejoin it: the teammate is put back in the worktree with this
+    /// session before they reach it. `None` before the session started, and for a task done
+    /// by an execution session from before teammates did the work themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub worker_session: Option<String>,
+    /// The same for the reviewer's segment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reviewer_session: Option<String>,
+    /// The model the person picked for this task when approving the plan: the worker runs
+    /// on it for this segment only, and goes back to its own at the end. `None`: its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub model: Option<String>,
+    /// The reasoning effort picked the same way (`low`, `medium`, `high`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub effort: Option<String>,
     pub status: TaskStatus,
     /// Attempts by the current worker.
     pub attempts: u32,
@@ -1263,6 +1288,10 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,

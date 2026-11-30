@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentKey, ClaimRole, CoreError, EventKind, Run, RunId, Task,
-    TaskId, TaskStatus,
+    Agent, AgentClaim, AgentId, AgentKey, ClaimRole, CoreError, EventKind, NEW_SESSION,
+    RESUME_SESSION, Run,
+    RunId, SegmentPlan, SegmentSession, Task, TaskId, TaskStatus,
 };
 
 use crate::brief;
@@ -208,6 +209,17 @@ impl Orchestrator {
         run: RunId,
         agent: AgentId,
     ) -> Result<Option<LetGo>, CoreError> {
+        self.let_go_ending(run, agent, None).await
+    }
+
+    /// [`Self::let_go`], saying the status the task is about to end in when the caller knows
+    /// it (the segment's end is announced with it); else the task's status as stored.
+    pub(crate) async fn let_go_ending(
+        &self,
+        run: RunId,
+        agent: AgentId,
+        ending: Option<TaskStatus>,
+    ) -> Result<Option<LetGo>, CoreError> {
         let claim = match self.store.claim_of(agent).await? {
             Some(claim) => claim,
             None => return Ok(None),
@@ -222,6 +234,15 @@ impl Orchestrator {
             .name_of(agent)
             .await
             .unwrap_or_else(|| agent.to_string());
+        // The task's work is over for a teammate that did it (not for one that only
+        // reported it: the accepted task is merged): whatever it still does for it stops,
+        // as the end of an execution session used to stop it.
+        if !claim.fresh
+            && claim.role == ClaimRole::Worker
+            && ending != Some(TaskStatus::Merged)
+        {
+            let _ = self.host.interrupt(agent).await;
+        }
         if claim.fresh {
             // A lead copied for the run keeps its directory: its driver resumes only there,
             // and restoring it brings the checkout back (`lead_returned`).
@@ -238,8 +259,33 @@ impl Orchestrator {
                     "{name} was let go of the run, but cannot be sent home, so it is not known to have stopped: {err}"
                 ))
             })?;
+            self.segment_ended(&claim, ending).await;
             Ok(Some(LetGo::Home(name)))
         }
+    }
+
+    /// The teammate's segment on a task is over (it went home): said in its own event stream,
+    /// with how the task stood.
+    async fn segment_ended(&self, claim: &AgentClaim, ending: Option<TaskStatus>) {
+        let Some(task_id) = claim.task_id else { return };
+        let Ok(task) = self.store.get_task(task_id).await else {
+            return;
+        };
+        let session_id = match claim.role {
+            ClaimRole::Reviewer => task.reviewer_session.clone(),
+            _ => task.worker_session.clone(),
+        };
+        self.publish(EventKind::AgentSegmentEnded {
+            id: claim.agent_id,
+            run_id: claim.run_id,
+            task_id,
+            key: task.key.clone(),
+            title: task.title.clone(),
+            role: claim.role,
+            status: ending.unwrap_or(task.status),
+            session_id,
+        })
+        .await;
     }
 
     /// Archives an execution session and, unless `keep_dir`, puts it back in its workspace,
@@ -284,12 +330,24 @@ impl Orchestrator {
         task: TaskId,
         role: Option<ClaimRole>,
     ) -> (Vec<LetGo>, Vec<String>) {
+        self.let_go_task_ending(run, task, role, None).await
+    }
+
+    /// [`Self::let_go_task`], with the status the task ends in ([`Self::let_go_ending`]).
+    pub(crate) async fn let_go_task_ending(
+        &self,
+        run: RunId,
+        task: TaskId,
+        role: Option<ClaimRole>,
+        ending: Option<TaskStatus>,
+    ) -> (Vec<LetGo>, Vec<String>) {
         let claims = self.store.list_claims(Some(run)).await.unwrap_or_default();
         self.let_go_each(
             run,
             claims
                 .into_iter()
                 .filter(|c| c.task_id == Some(task) && role.is_none_or(|r| c.role == r)),
+            ending,
         )
         .await
     }
@@ -297,18 +355,19 @@ impl Orchestrator {
     /// Lets go of everything `run` holds.
     pub(crate) async fn let_go_run(&self, run: RunId) -> (Vec<LetGo>, Vec<String>) {
         let claims = self.store.list_claims(Some(run)).await.unwrap_or_default();
-        self.let_go_each(run, claims).await
+        self.let_go_each(run, claims, None).await
     }
 
     async fn let_go_each(
         &self,
         run: RunId,
         claims: impl IntoIterator<Item = AgentClaim>,
+        ending: Option<TaskStatus>,
     ) -> (Vec<LetGo>, Vec<String>) {
         let mut done = Vec::new();
         let mut problems = Vec::new();
         for claim in claims {
-            match self.let_go(run, claim.agent_id).await {
+            match self.let_go_ending(run, claim.agent_id, ending).await {
                 Ok(Some(gone)) => done.push(gone),
                 Ok(None) => {}
                 Err(err) => problems.push(err.to_string()),
@@ -319,10 +378,11 @@ impl Orchestrator {
 }
 
 impl Orchestrator {
-    /// The checks a session must pass before it works on `task` itself, with its
-    /// conversation (`fresh: false`, docs/tasks/S1.md §3.3) that do not depend on the
-    /// moment: it belongs to the run's workspace, its driver resumes a session elsewhere, and
-    /// it is not archived (unless `restore` says to bring it back, which happens later).
+    /// The checks a teammate must pass before it takes a task itself (docs/tasks/S1.md §3.3)
+    /// that do not depend on the moment: it belongs to the run's workspace, it is not the
+    /// conversation the run came from, its driver resumes a session elsewhere when the task
+    /// is to be done in its own conversation (`Keep`), and it is not archived (unless
+    /// `restore` says to bring it back, which happens later).
     pub(crate) async fn may_take_self(
         &self,
         run: &Run,
@@ -342,13 +402,13 @@ impl Orchestrator {
     ) -> Result<(), CoreError> {
         if run.origin_chat_id == Some(agent.id) {
             return Err(CoreError::Conflict(format!(
-                "{} is this run's source conversation; use a fresh execution session instead",
+                "{} is this run's source conversation: someone else on the team takes the task",
                 agent.name
             )));
         }
         if agent.home() != run.repo {
             return Err(CoreError::Conflict(format!(
-                "{} belongs to {}, not to this run's workspace {}: give the task to a new execution session (leave fresh out)",
+                "{} belongs to {}, not to this run's workspace {}: only teammates of this workspace take its tasks",
                 agent.name,
                 agent.home().display(),
                 run.repo.display()
@@ -356,25 +416,27 @@ impl Orchestrator {
         }
         if needs_move && !self.host.can_move(agent).await {
             return Err(CoreError::Conflict(format!(
-                "{}'s driver cannot resume its session in another directory, so it cannot work on a task itself: leave fresh out, and a new execution session takes the task",
+                "{}'s driver cannot resume its conversation in another directory, so it cannot carry it into a task: leave fresh out, and it takes the task in a new session of its own",
                 agent.name
             )));
         }
         if agent.archived_at.is_some() && !restore {
             return Err(CoreError::Conflict(format!(
-                "{} is archived: restore it first (fresh: false with restore: true), or leave fresh out",
+                "{} is archived: restore it first (fresh: false with restore: true)",
                 agent.name
             )));
         }
         Ok(())
     }
 
-    /// Puts `agent` itself on `task` (`fresh: false`, docs/tasks/S1.md §3.3), after checking
-    /// in order: same workspace, a driver that moves, not archived (or restored now), no
-    /// person waiting on it, held for nobody else (one atomic claim), and not moved off its
-    /// account by quota. Then it moves into the task's worktree with its conversation;
-    /// failing to resume there is an error, never a new session. On any refusal nothing is
-    /// held and the agent is where it was.
+    /// Puts the teammate `agent` itself on `task`, for a segment of its life: it moves into
+    /// the task's worktree in the session `plan` says (a new CLI session by default, or its
+    /// own conversation with `fresh: false`), and works there until the task ends, then goes
+    /// home (docs/tasks: 队员就是一个人、一个对话). Checked in order: same workspace, a
+    /// driver that moves when its own conversation goes along, not archived (or restored
+    /// now), no person waiting on it, held for nobody else (one atomic claim). On any
+    /// refusal nothing is held and the agent is where it was. Failing to resume a
+    /// conversation in the worktree is an error, never a new session.
     pub(crate) async fn take_self(
         &self,
         run: &Run,
@@ -382,50 +444,125 @@ impl Orchestrator {
         agent: &Agent,
         role: ClaimRole,
         restore: bool,
+        plan: &SegmentPlan,
     ) -> Result<(), CoreError> {
-        self.may_take_self(run, agent, restore).await?;
+        let keeps = plan.session == SegmentSession::Keep;
+        self.may_take_self_with_move(run, agent, restore, keeps)
+            .await?;
         if agent.archived_at.is_some() {
             self.host.restore_agent(agent.id).await?;
         }
         if self.host.serving_person(agent.id).await {
             return Err(CoreError::Busy(format!(
-                "{} is answering a person, or a person's message waits for it: the person comes first. Pick someone else, leave fresh out, or try again later",
+                "{} is answering a person, or a person's message waits for it: the person comes first. The task waits for it, or give it to someone else",
                 agent.name
             )));
         }
         self.claim(agent, run.id, Some(task.id), role, false)
             .await?;
-        let mut team: Vec<AgentId> = run.config.team.clone();
-        team.push(run.config.worker);
-        // Taking the task with its conversation keeps the prompt cache, so the rework
-        // threshold applies. Moving because another account resets sooner is not a reason
-        // to refuse: only an account that cannot take the work at all is.
-        let decision = self
-            .host
-            .route(agent.id, &team, None, RouteMode::Rework)
-            .await;
-        if !decision.current_usable
-            && let Route::Account { reason, .. } | Route::Teammate { reason, .. } = &decision.route
-        {
-            let _ = self.store.release_agent(agent.id, run.id).await;
-            return Err(CoreError::Conflict(format!(
-                "{} cannot work on it now: {reason}. Its conversation lives on its own account, so another account means a new session: leave fresh out",
-                agent.name
-            )));
+        if keeps {
+            // Its own conversation keeps the prompt cache, so the rework threshold applies.
+            // Moving because another account resets sooner is not a reason to refuse: only
+            // an account that cannot take the work at all is. (A new session starts on
+            // whichever account has quota: `routed_worker` chose it.)
+            let mut team: Vec<AgentId> = run.config.team.clone();
+            team.push(run.config.worker);
+            let decision = self
+                .host
+                .route(agent.id, &team, None, RouteMode::Rework)
+                .await;
+            if !decision.current_usable
+                && let Route::Account { reason, .. } | Route::Teammate { reason, .. } =
+                    &decision.route
+            {
+                let _ = self.store.release_agent(agent.id, run.id).await;
+                return Err(CoreError::Conflict(format!(
+                    "{} cannot work on it now: {reason}. Its conversation lives on its own account, so another account means a new session: leave fresh out",
+                    agent.name
+                )));
+            }
         }
         let dir = task.worktree.clone().unwrap_or_else(|| run.repo.clone());
-        if let Err(err) = self.host.place(agent.id, &dir, true).await {
+        if let Err(err) = self.host.begin_segment(agent.id, &dir, plan).await {
             let _ = self.store.release_agent(agent.id, run.id).await;
             // It may have been moved before its session failed to resume: back home.
             let _ = self.host.send_home(agent.id).await;
             return Err(match err {
                 CoreError::Agent(why) => CoreError::Agent(format!(
-                    "{why} (上下文没能延续). Give the task to a new execution session (leave fresh out) or to someone else"
+                    "{why} (上下文没能延续). Give the task to someone else, or leave fresh out so it starts in a new session"
                 )),
                 other => other,
             });
         }
+        let session_id = match &plan.session {
+            SegmentSession::Resume(id) => Some(id.clone()),
+            SegmentSession::Keep => self.store.last_session_id(agent.id).await.ok().flatten(),
+            SegmentSession::New => None,
+        };
+        self.publish(EventKind::AgentSegmentStarted {
+            id: agent.id,
+            run_id: run.id,
+            task_id: task.id,
+            key: task.key.clone(),
+            title: task.title.clone(),
+            role,
+            session_id,
+        })
+        .await;
         Ok(())
+    }
+
+}
+
+/// Before a message reaches a teammate working on a task, its segment is rejoined: the
+/// teammate is where the task's worktree is, in the session the segment started
+/// (`worker_session` / `reviewer_session`). Rework, an answer or a reminder that comes
+/// after the teammate was moved or its session changed finds the task's own conversation,
+/// not whatever it did last. Nothing when it is there already, when no session is
+/// recorded yet, or for an execution session of a task from before (its own agent).
+pub(crate) async fn rejoin_segment(
+    store: &dyn crossagents_core::Store,
+    host: &dyn crate::host::AgentHost,
+    agent: AgentId,
+) {
+    let Ok(Some(claim)) = store.claim_of(agent).await else {
+        return;
+    };
+    let (Some(task_id), false) = (claim.task_id, claim.fresh) else {
+        return;
+    };
+    let Ok(task) = store.get_task(task_id).await else {
+        return;
+    };
+    let session = match claim.role {
+        ClaimRole::Reviewer => task.reviewer_session.clone(),
+        ClaimRole::Worker => task.worker_session.clone(),
+        ClaimRole::Lead => None,
+    };
+    let (Some(session), Some(dir)) = (session, task.worktree.clone()) else {
+        return;
+    };
+    let Ok(record) = store.get_agent(&AgentKey::Id(agent)).await else {
+        return;
+    };
+    let last = store.last_session_id(agent).await.ok().flatten();
+    let pinned = record
+        .config
+        .get(RESUME_SESSION)
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    // A next session marked to start clean would not be the task's.
+    let there = record.cwd == dir
+        && !record.config.as_object().is_some_and(|c| c.contains_key(NEW_SESSION))
+        && pinned.as_ref().is_none_or(|p| *p == session)
+        && last.as_deref() == Some(session.as_str());
+    if there {
+        return;
+    }
+    let plan = SegmentPlan::new(SegmentSession::Resume(session));
+    if let Err(err) = host.begin_segment(agent, &dir, &plan).await {
+        // A teammate in the middle of a turn keeps it: the message waits behind it.
+        tracing::warn!(%agent, task = %task.key, error = %err, "cannot rejoin the task's session");
     }
 }
 
@@ -560,7 +697,7 @@ impl Orchestrator {
             task.issuer_or(run.planner),
             &format!("task:{}", task.id),
             &format!(
-                "The person interrupted {} {what} {}. Nobody works on it now: task_assign it (a new execution session by default, or someone with fresh: false), or drop it.",
+                "The person interrupted {} {what} {}. Nobody works on it now: task_assign it (to the same teammate or another, a new segment by default, or fresh: false for its current conversation), or drop it.",
                 record.name,
                 brief::task_ref(&task)
             ),

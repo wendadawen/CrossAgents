@@ -390,6 +390,10 @@ impl Fixture {
             reviewer_template: None,
             worker_fresh: false,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
@@ -1729,6 +1733,7 @@ async fn without_a_max_rework_a_change_request_goes_back_as_before() {
     in_review(&f, &reviewer, 1, "c0ffee1").await;
 
     ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
+    f.orchestrator.drain_relays().await;
 
     let after = f.task().await;
     assert!(!after.report.rework.is_empty(), "{after:?}");
@@ -1784,6 +1789,7 @@ async fn a_tasks_own_budget_wins_over_the_runs_default() {
     in_review(&f, &reviewer, 1, "c0ffee1").await;
 
     ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
+    f.orchestrator.drain_relays().await;
 
     let after = f.task().await;
     assert!(!after.report.rework.is_empty(), "{after:?}");

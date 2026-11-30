@@ -200,8 +200,8 @@ async fn deleting_an_old_run_leaves_the_run_that_holds_its_lead_now() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Assigning work: a new execution session by default, the session itself with `fresh: false`
-// (S1 §3.3).
+// Assigning work: the teammate in a new session by default, in its current conversation with
+// `fresh: false` (S1 §3.3).
 
 /// `[call plan_submit {tasks}]` whose strings hide their `[` (as `[`): the lead's mock
 /// acts on markers anywhere in its kickoff, and the plan is in there. The worker gets the
@@ -425,15 +425,19 @@ async fn fresh_false_gives_a_task_to_the_session_run_a_used() {
     assert!(t.agent("Rex").await.archived_at.is_none());
 }
 
+/// Nothing is cloned for a task, so nothing is archived when it ends: the teammate itself
+/// had it in a new session, and it is home again, not archived, with the task's conversation
+/// left in its record (docs/tasks: 队员就是一个人、一个对话).
 #[tokio::test]
-async fn a_new_execution_session_is_archived_and_can_be_used_again_once_restored() {
+async fn a_teammates_segment_leaves_nothing_to_archive() {
     let repo = git_repo();
     let t = TestHub::start_with(native_plugin).await;
     let pia = t.add_native("Pia", "planner", repo.path()).await;
     let rex = t.add_native("Rex", "worker", repo.path()).await;
     let mut w = t.watch().await;
+    let before = agent_count(&t).await;
 
-    // No fresh: a new execution session of Rex does it.
+    // No fresh: Rex opens a new segment, a new session of his own.
     let a_task = task("a", goal("[session] [write a.txt=1]"), None, None);
     let a = run_with(
         &t,
@@ -446,32 +450,16 @@ async fn a_new_execution_session_is_archived_and_can_be_used_again_once_restored
     common::lead_accepts_when_waiting(&t, &mut w, "Pia", "a", &accept_and_finish("a")).await;
     run_ends(&mut w, &a).await;
     retained_lead(&t, &mut w, pia.id, repo.path()).await;
+    back_home(&mut w, rex.id, repo.path()).await;
     let tasks = tasks_of(&t, &a).await;
-    let exec_id: AgentId = tasks[0]["handoffs"][0]["to"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_ne!(exec_id, rex.id);
+    assert_eq!(tasks[0]["handoffs"][0]["to"], json!(rex.id), "{tasks:?}");
     assert_eq!(tasks[0]["handoffs"][0]["fresh"], true, "{tasks:?}");
     assert_eq!(tasks[0]["handoffs"][0]["outcome"], "delivered", "{tasks:?}");
-    // Archived, not deleted: its conversation can still be read.
-    let mut exec = Value::Null;
-    for _ in 0..100 {
-        exec = t
-            .get(&format!("/v1/agents/{exec_id}"))
-            .await
-            .json()
-            .await
-            .unwrap();
-        if !exec["archived_at"].is_null() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    assert!(!exec["archived_at"].is_null(), "{exec}");
+    assert_eq!(agent_count(&t).await, before, "nobody was started for it");
+    assert!(t.agent("Rex").await.archived_at.is_none());
+    // The task's conversation is Rex's, in his own transcript.
     let transcript: Value = t
-        .get(&format!("/v1/agents/{exec_id}/transcript"))
+        .get(&format!("/v1/agents/{}/transcript", rex.id))
         .await
         .json()
         .await
@@ -480,54 +468,23 @@ async fn a_new_execution_session_is_archived_and_can_be_used_again_once_restored
         !transcript["turns"].as_array().unwrap().is_empty(),
         "{transcript}"
     );
-    let exec_session = after(&said(&w, exec_id), "session=").to_owned();
-
-    // Run B uses it itself, restoring it first.
-    let name = exec["name"].as_str().unwrap();
-    let mut b_task = task(
-        "b",
-        goal("[session] [write b.txt=2]"),
-        Some(name),
-        Some(false),
-    );
-    b_task["restore"] = json!(true);
-    let b = run_with(
-        &t,
-        "Pia",
-        "Rex",
-        format!("Run B. {}", plan(json!([b_task]))),
-        true,
-    )
-    .await;
-    common::lead_accepts_when_waiting(&t, &mut w, "Pia", "b", &accept_and_finish("b")).await;
-    run_ends(&mut w, &b).await;
-    let tasks = tasks_of(&t, &b).await;
-    assert_eq!(tasks[0]["handoffs"][0]["to"], json!(exec_id), "{tasks:?}");
-    let text = said(&w, exec_id);
-    assert!(
-        text.contains(&format!("session={exec_session} (resumed)")),
-        "{text}"
-    );
-    // Used itself this time: back home, not archived.
-    back_home(&mut w, exec_id, repo.path()).await;
-    let exec: Value = t
-        .get(&format!("/v1/agents/{exec_id}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(exec["archived_at"].is_null(), "{exec}");
+    let segment = after(&said(&w, rex.id), "session=").to_owned();
+    assert_eq!(tasks[0]["worker_session"], json!(segment), "{tasks:?}");
 }
 
-/// S1 §7: an execution session whose driver moves keeps its conversation when its run is
-/// deleted: restored, the next message resumes the same session, with no warning.
+/// Deleting the run a teammate had a segment in leaves the teammate as it is: home, not
+/// archived, and still on its own conversation.
 #[tokio::test]
-async fn an_execution_session_restored_after_its_run_is_deleted_carries_on() {
+async fn a_teammate_is_untouched_when_the_run_of_its_segment_is_deleted() {
     let repo = git_repo();
     let t = TestHub::start_with(native_plugin).await;
     let pia = t.add_native("Pia", "planner", repo.path()).await;
-    t.add_native("Rex", "worker", repo.path()).await;
+    let rex = t.add_native("Rex", "worker", repo.path()).await;
     let mut w = t.watch().await;
+    t.send("Rex", "hello [session]").await;
+    turn_of(&mut w, rex.id).await;
+    let own = after(&said(&w, rex.id), "session=").to_owned();
+
     let a_task = task("a", goal("[session] [write a.txt=1]"), None, None);
     let a = run_with(
         &t,
@@ -540,47 +497,25 @@ async fn an_execution_session_restored_after_its_run_is_deleted_carries_on() {
     common::lead_accepts_when_waiting(&t, &mut w, "Pia", "a", &accept_and_finish("a")).await;
     run_ends(&mut w, &a).await;
     retained_lead(&t, &mut w, pia.id, repo.path()).await;
-    let tasks = tasks_of(&t, &a).await;
-    let exec_id: AgentId = tasks[0]["handoffs"][0]["to"]
-        .as_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    w.find("archived", |e| {
-        matches!(&e.kind, EventKind::AgentUpdated { agent } if agent.id == exec_id && agent.archived_at.is_some())
-    })
-    .await;
-    let exec_session = after(&said(&w, exec_id), "session=").to_owned();
+    back_home(&mut w, rex.id, repo.path()).await;
+    let before = agent_count(&t).await;
 
     let resp = t
         .delete(&format!("/v1/runs/{}", a["id"].as_str().unwrap()))
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let resp = t
-        .post(
-            &format!("/v1/agents/{exec_id}/archive"),
-            json!({ "archived": false }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let before = w.seen.len();
-    t.send(&exec_id.to_string(), "[session] still you?").await;
-    w.until(
-        "answered",
-        |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == exec_id),
-    )
-    .await;
-    let text = said(&w, exec_id);
-    assert!(
-        text.contains(&format!("session={exec_session} (resumed)")),
-        "{text}"
-    );
-    let warned: Vec<&String> = w.seen[before..]
+
+    assert_eq!(agent_count(&t).await, before);
+    assert!(t.agent("Rex").await.archived_at.is_none());
+    let seen = w.seen.len();
+    t.send("Rex", "[session] still you?").await;
+    turn_of(&mut w, rex.id).await;
+    let text = said(&w, rex.id);
+    assert!(text.contains(&format!("session={own} (resumed)")), "{text}");
+    let warned: Vec<&EventKind> = w.seen[seen..]
         .iter()
-        .filter_map(|e| match &e.kind {
-            EventKind::AgentWarning { id, message } if *id == exec_id => Some(message),
-            _ => None,
-        })
+        .map(|e| &e.kind)
+        .filter(|k| matches!(k, EventKind::AgentWarning { id, .. } if *id == rex.id))
         .collect();
     assert!(warned.is_empty(), "{warned:?}");
 }
@@ -851,7 +786,7 @@ async fn a_session_whose_driver_cannot_move_is_refused() {
     turn_of(&mut w, pia.id).await;
     let text = said(&w, pia.id);
     assert!(
-        text.contains("cannot resume its session in another directory"),
+        text.contains("cannot resume its conversation in another directory"),
         "{text}"
     );
     assert!(text.contains("leave fresh out"), "{text}");

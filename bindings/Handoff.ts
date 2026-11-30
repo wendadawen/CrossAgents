@@ -22,14 +22,15 @@ from_name: string | null,
  */
 to: AgentId, 
 /**
- * The name of `to` itself: the execution session that works on the task (the name to
- * message it by), or the agent itself when it took the task with its conversation.
- * Cards from before kept the teammate it was cloned from here.
+ * The name of `to`: the teammate that works on the task, the name to message it by.
+ * Cards from before teammates did the work themselves name an execution session here
+ * (`w-…`), cloned from the teammate in `template`.
  */
 to_name: string, 
 /**
- * The teammate `to` was cloned from, when it is an execution session started for the
- * task; `None` when the agent took the task itself (or on cards from before).
+ * The teammate the task was for, when quota or an escalation gave it to `to` instead;
+ * `None` when `to` is who it was for. (Cards from before: the teammate an execution
+ * session was cloned from.)
  */
 template?: string, 
 /**
@@ -63,8 +64,8 @@ open_questions: Array<string>,
  */
 context_tokens: number | null, 
 /**
- * `to` is an execution session started for the task (`true`; every card from before
- * S1), or the agent itself with its conversation (docs/tasks/S1.md §3.5).
+ * `to` took the task in a new CLI session (`true`; every card from before S1 was an
+ * execution session), or in the conversation it has (docs/tasks/S1.md §3.5).
  */
 fresh: boolean, 
 /**

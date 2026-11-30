@@ -6,18 +6,19 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
     AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, Role, RunId,
+    SegmentPlan, SegmentSession,
 };
 use serde_json::Value;
 
 /// Where a task's worker runs, by quota.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Route {
-    /// As planned: the template, on its own account.
+    /// As planned: the teammate, on its own account.
     #[default]
     Same,
-    /// The template on another account of the same vendor.
+    /// The teammate on another account of the same vendor (for a segment in a new session).
     Account { account: String, reason: String },
-    /// Another teammate (another vendor, or an account of its own) instead of the template.
+    /// Another teammate (another vendor, or an account of its own) instead of the planned one.
     Teammate { agent: AgentId, reason: String },
     /// Nothing better is left; it runs as planned. Why, to say so.
     Exhausted { reason: String },
@@ -26,8 +27,8 @@ pub enum Route {
 /// What a worker is, for the quota it may use before handing over (magpie-lancer §2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteMode {
-    /// A new execution session: an account at 90% of its window already hands over, so a
-    /// fresh clone never starts on one about to run out.
+    /// A new segment, in a new CLI session: an account at 90% of its window already hands
+    /// over, so a fresh session never starts on one about to run out.
     Fresh,
     /// A task in rework: its worker keeps the account until 98%, because the vendor's
     /// prompt cache for the earlier attempt lives there and a switch would pay for the
@@ -43,8 +44,8 @@ pub struct RouteDecision {
     pub chosen: Option<String>,
     /// The same vendor's accounts weighed, best first, each with why it ranks there.
     pub candidates: Vec<AccountCandidate>,
-    /// Whether the template's own account can still take the work in this mode (a false
-    /// here with a move below is why an agent cannot take a task itself).
+    /// Whether the teammate's own account can still take the work in this mode (a false
+    /// here with a move below is why a teammate cannot take a task in its own conversation).
     pub current_usable: bool,
     /// Accounts whose unused quota resets away soon: worth more work now (§2.5).
     pub expiring: Vec<ExpiringQuota>,
@@ -114,6 +115,8 @@ pub trait AgentHost: Send + Sync {
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError>;
     /// Creates a new agent with `template`'s plugin, model and settings, working in `cwd`.
+    /// No longer used for tasks: teammates do them themselves, in segments
+    /// ([`Self::begin_segment`]). Kept for hosts that still make execution sessions.
     async fn clone_agent(
         &self,
         template: AgentId,
@@ -184,6 +187,22 @@ pub trait AgentHost: Send + Sync {
     async fn place(&self, agent: AgentId, dir: &Path, carry: bool) -> Result<(), CoreError> {
         let _ = (agent, dir, carry);
         Err(CoreError::Unsupported("moving agents".into()))
+    }
+    /// Moves the teammate into `dir` for a segment of its life, a task (docs/tasks: 队员就是
+    /// 一个人、一个对话): in a new CLI session, in the conversation it has now, or in the task's
+    /// own session rejoined by id, as `plan` says, and on the model, effort and account the
+    /// plan names for this segment only. [`Self::send_home`] ends the segment: the teammate's
+    /// own conversation, model and account come back. [`CoreError::Busy`] while a turn runs
+    /// or messages wait for it. Failing to resume a session is an error, never a new one.
+    /// The default moves the agent and leaves the rest to the host.
+    async fn begin_segment(
+        &self,
+        agent: AgentId,
+        dir: &Path,
+        plan: &SegmentPlan,
+    ) -> Result<(), CoreError> {
+        self.place(agent, dir, plan.session != SegmentSession::New)
+            .await
     }
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends.
     /// `true` when it moved now.

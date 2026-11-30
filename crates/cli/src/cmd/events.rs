@@ -371,6 +371,20 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::AgentSessionStarted { id, session_id } => {
             format!("{} vendor session {session_id}", short(id))
         }
+        EventKind::AgentSegmentStarted { id, key, title, .. } => {
+            format!("{} began a segment on #{key} {}", short(id), one_line(title))
+        }
+        EventKind::AgentSegmentEnded {
+            id,
+            key,
+            title,
+            status,
+            ..
+        } => format!(
+            "{} ended its segment on #{key} {} ({status:?})",
+            short(id),
+            one_line(title)
+        ),
         EventKind::AccountCreated { account } => {
             format!(
                 "{} ({}, {})",

@@ -259,7 +259,7 @@ impl Orchestrator {
 
         let mut done = DeletedRun::default();
         // b. What the run still holds, by its own claims only: an agent another run holds now
-        // is not touched. The agents themselves go home, its execution sessions are archived.
+        // is not touched. The teammates themselves go home; only execution sessions cloned for a task (before teammates did the work themselves) are archived.
         let (gone, problems) = self.let_go_run(id).await;
         for problem in problems {
             done.warnings.push(problem);
