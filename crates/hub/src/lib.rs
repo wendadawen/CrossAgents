@@ -13,6 +13,7 @@ pub mod browser;
 pub mod builtin_node;
 pub mod cli_runs;
 pub mod collab;
+pub mod data_format;
 pub mod devices;
 pub mod egress;
 pub mod event_log;
@@ -125,6 +126,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         .with_context(|| format!("cannot create {}", paths.home.display()))?;
 
     let lock = acquire_lock_waiting(&paths).await?;
+    // Data of another format is moved aside before anything reads it: a clean start.
+    let fresh_start = data_format::ensure(&paths.home, || data_format::stop_old_hosts(paths.runtimes()))
+        .await?
+        .map(|moved| moved.notice());
     // `cargo` in a run worktree is this executable. Failing to
     // place the shims is not fatal: the worktrees then run the real programs directly, which
     // is what happened before them.
@@ -212,13 +217,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         ),
     );
     accounts.watch();
-    // Accounts of the old versions, before anything can start on one: extras of a machine-login
-    // vendor go, and Claude/Codex/Qoder accounts leave the CLI's own directory (their
-    // conversations are copied along). Only stored accounts and a few session files are
-    // touched, so this does not wait for any CLI.
-    if let Err(err) = accounts.migrate_stored().await {
-        tracing::warn!(error = %err, "cannot bring the stored accounts up to date");
-    }
     let tokens = Arc::new(AgentTokens::load(paths.agent_tokens()));
     let (plugins, plugin_warnings) = PluginRegistry::load(&config.plugins, &paths.plugins());
     for warning in &plugin_warnings {
@@ -268,17 +266,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     }
     let refresher = Arc::new(refresh::Refresher::new());
     let model_choice = Arc::new(models::ModelChoice::load(paths.models()));
-    // Agents from before names were for people get a name and (chats) a title.
-    if let Err(err) = identity::fix_up(
-        store.as_ref(),
-        &paths.home.join("chats"),
-        &identity::denied_words(runtime.plugins()),
-    )
-    .await
-    {
-        tracing::warn!(error = %err, "cannot bring agent names up to date");
-    }
-
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port))
         .await
         .with_context(|| format!("cannot bind 127.0.0.1:{}", config.port))?;
@@ -361,16 +348,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             // finished.
             orchestrator.recover_inplace_applies().await;
         });
-    }
-    // Agents from before homes get the workspace they belong to; claims of runs that ended
-    // while no hub was there go.
-    match orchestrator.migrate_homes().await {
-        Ok(moved) => {
-            for (name, home) in &moved {
-                tracing::info!(agent = %name, home = %home.display(), "agent home set");
-            }
-        }
-        Err(err) => tracing::warn!(error = %err, "cannot set agent homes"),
     }
     if let Err(err) = orchestrator.settle_claims().await {
         tracing::warn!(error = %err, "cannot drop stale claims");
@@ -455,6 +432,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         token: token.clone(),
         read_token: read_token.clone(),
         home: paths.home.clone(),
+        fresh_start,
         started_at,
         shutdown: shutdown.clone(),
         stop_agents: stop_agents.clone(),

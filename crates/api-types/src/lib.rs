@@ -200,6 +200,11 @@ pub struct HubInfo {
     #[serde(default)]
     #[ts(optional)]
     pub machine: Option<HubMachine>,
+    /// Set when this start found data of an older format and moved it away: the notice for the
+    /// GUI (「旧版数据已移到 <路径>，账号要重新登录」).
+    #[serde(default)]
+    #[ts(optional)]
+    pub fresh_start: Option<String>,
 }
 
 /// The hub's own machine, as `/v1/info` reports it.
@@ -3647,6 +3652,7 @@ mod tests {
                 os: DeviceOs::Macos,
                 hostname: "mini".into(),
             }),
+            fresh_start: None,
         };
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["api"], "v2");
