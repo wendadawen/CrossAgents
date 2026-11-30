@@ -139,7 +139,7 @@ async function runUiRegression(page, url) {
   await wheel(".sidebar .scroll");
   matrix.sidebar = { sideBefore, sideAfter, boundary: await positions(".sidebar .scroll") };
 
-  await js("import('/src/panes.ts').then(m=>m.openTool('activity'))");
+  await js("import('/src/panes.ts').then(m=>m.openTool('background'))");
   await until("!!document.querySelector('.tool-body')");
   await js("const p=document.createElement('div');p.style.height='2000px';p.textContent='controlled right pane';document.querySelector('.tool-body').append(p)");
   const rightBefore = await positions(".tool-body");

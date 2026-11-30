@@ -1,7 +1,7 @@
 // The tabs around conversations (panes.ts): a browser-like row of them in each dock, on the right
-// and under the conversations — 改动 (what each turn changed), 文件 (the workspace's files), 任务
-// (a task's details), 提交图 (commits), and 后台 (the agents' reminders and watches, the tasks being
-// verified). 事件流 (raw hub events, for debugging) is offered only
+// and under the conversations — 文件 (the workspace's files), 任务 (a task's details), 提交图
+// (commits), and 后台 (the agents' reminders and watches, the tasks being verified); 改动 (what a
+// turn changed) only when a 「查看改动」 opened it. 事件流 (raw hub events, for debugging) is offered only
 // where debugging is on (panes.ts `PANE_KINDS`). Tabs show the focused conversation, or what was
 // opened on purpose (panes.ts `target`); nothing from another conversation mixes in. When docking
 // would squeeze the conversation, both docks are one row in a drawer over the page.
@@ -14,7 +14,6 @@ import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import type { BackgroundWatch } from "@bindings/BackgroundWatch";
 import type { VerifyingTask } from "@bindings/VerifyingTask";
 import { api, errorText } from "./api";
-import { ActivityFeed } from "./ActivityFeed";
 import { BrowserBody } from "./browser";
 import { Avatar, ErrorBox, Icon, displayName, isAgent, sessionHref, useAgents } from "./components";
 import { board, countdown, elapsed, watchOn, withoutReminder, type Split } from "./lib/background";
@@ -95,7 +94,7 @@ function useSafeTarget(follow: string | undefined, target: Target | null) {
 
 function FollowButton({ kind, follow, target }: { kind: PaneKind; follow?: string; target: Target | null }) {
   const safeTarget = useSafeTarget(follow, target);
-  if (kind === "task" || kind === "activity" || !safeTarget?.agent || safeTarget.agent === follow) return null;
+  if (kind === "task" || !safeTarget?.agent || safeTarget.agent === follow) return null;
   return (
     <button className="ghost small" onClick={clearTarget} title="回到当前对话">
       跟随对话
@@ -128,7 +127,6 @@ function PaneBody({ kind, follow, target, routeTask, routeRun }: { kind: PaneKin
           <Blank text="打开一个会话或 run，这里显示它的提交图。" />
         ))}
       {kind === "background" && <BackgroundPane follow={agent} routeRun={routeRun ?? routeTask?.run} />}
-      {kind === "activity" && <ActivityFeed />}
     </div>
   );
 }
