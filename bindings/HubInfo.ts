@@ -18,4 +18,9 @@ features: Array<string>,
 /**
  * The machine the hub runs on. Missing from a hub built before the field.
  */
-machine?: HubMachine, };
+machine?: HubMachine, 
+/**
+ * Set when this start found data of an older format and moved it away: the notice for the
+ * GUI (「旧版数据已移到 <路径>，账号要重新登录」).
+ */
+fresh_start?: string, };

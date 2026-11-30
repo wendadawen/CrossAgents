@@ -278,13 +278,13 @@ pub const EGRESS_ENV: &str = "CROSSAGENTS_EGRESS_POLICY";
 impl EgressPolicy {
     /// The policy an account gets when it does not name one.
     ///
-    /// `claude` and `codex` logins are overseas vendors, where a bare-IP direct connection
+    /// `claude`, `codex` and `antigravity` logins are overseas vendors, where a bare-IP direct connection
     /// is exactly the exposure the policy exists to stop; everything else keeps the old
     /// behaviour. `[accounts] egress_default` / `egress_by_provider` in `config.toml`
     /// override this.
     pub fn default_for_provider(provider: &str) -> Self {
         match provider {
-            "claude" | "codex" => Self::ProxyOnly,
+            "claude" | "codex" | "antigravity" => Self::ProxyOnly,
             _ => Self::AllowDirect,
         }
     }
@@ -712,6 +712,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.egress_policy(), EgressPolicy::AllowDirect);
+        assert_eq!(EgressPolicy::default_for_provider("antigravity"), EgressPolicy::ProxyOnly);
         // An explicit choice is kept, including one that differs from the provider default.
         let mut data = serde_json::json!({"id":"claude", "provider":"claude", "label":"old", "home":"/old", "created_at":"2026-10-30T00:00:00Z"});
         data["egress"] = "allow_direct".into();

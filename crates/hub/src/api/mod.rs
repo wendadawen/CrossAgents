@@ -94,6 +94,8 @@ pub struct AppState {
     /// The read-only token (`<home>/token-read`).
     pub read_token: String,
     pub home: PathBuf,
+    /// The notice of a fresh start (old data moved aside), shown in `/v1/info`.
+    pub fresh_start: Option<String>,
     pub started_at: DateTime<Utc>,
     pub shutdown: CancellationToken,
     /// Set: stopping the hub stops every agent too. Clear: agents in runtime hosts are
@@ -665,6 +667,7 @@ fn build_hub_info(state: &AppState) -> HubInfo {
             os: crossagents_core::DeviceOs::current(),
             hostname: effective_hub_name(&state.home),
         }),
+        fresh_start: state.fresh_start.clone(),
     }
 }
 

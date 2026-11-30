@@ -259,73 +259,6 @@ impl Accounts {
         out
     }
 
-    /// Brings the stored accounts in line with what CrossAgents owns, at startup:
-    ///
-    /// - A vendor that only has the machine's own login (Antigravity, Cursor, CodeBuddy: see
-    ///   [`AccountProvider::multi_account`]) has exactly one account, that login. Any other
-    ///   account of such a vendor stored by an older version is forgotten here: it is no
-    ///   longer listed or probed, and its agents run on the machine login. Its files are left
-    ///   where they are.
-    /// - An account of Claude, Codex or Qoder that sits on the CLI's own directory
-    ///   (`~/.codex`, `~/.claude`, Qoder's default home) is moved to a fresh
-    ///   `<data>/accounts/<id>/`. It keeps its id and label and now reads as not logged in.
-    ///   The conversations of the agents that ran on it are carried along
-    ///   ([`Self::carry_sessions`]), or `--resume <id>` would find nothing in the new home.
-    ///
-    /// The person's own directory is never written, and read only for those session files.
-    pub async fn migrate_stored(&self) -> Result<(), CoreError> {
-        let _creating = self.creating.lock().await;
-        let agents = self.store().list_agents().await?;
-        for account in self.store().list_accounts().await? {
-            let Some(provider) = self.providers.get(&account.provider) else {
-                continue;
-            };
-            if !provider.multi_account() {
-                let Some(login) = provider.default_home() else {
-                    continue;
-                };
-                if same_path(&login, &account.home) {
-                    continue;
-                }
-                self.store().delete_account(&account.id).await?;
-                self.forget_account_state(&account.id);
-                self.bus
-                    .publish(EventKind::AccountRemoved {
-                        id: account.id.clone(),
-                    })
-                    .await?;
-                tracing::info!(account = %account.id, provider = %account.provider, "forgot an extra account of a vendor that only has the machine login");
-                continue;
-            }
-            if !provider
-                .user_homes()
-                .iter()
-                .any(|own| same_path(own, &account.home))
-            {
-                continue;
-            }
-            let home = self.fresh_home(&account.id);
-            std::fs::create_dir_all(&home).map_err(|e| {
-                CoreError::Storage(format!("cannot create {}: {e}", home.display()))
-            })?;
-            let moved = Account {
-                home,
-                ..account.clone()
-            };
-            let carried = carry_sessions(provider.as_ref(), &account, &moved.home, &agents, self.store().as_ref()).await;
-            self.store().update_account(&moved).await?;
-            self.forget_account_state(&moved.id);
-            provider.forget_status(&account);
-            self.bus
-                .publish(EventKind::AccountUpdated {
-                    id: moved.id.clone(),
-                })
-                .await?;
-            tracing::info!(account = %moved.id, carried, "moved an account off a CLI's own directory; it needs to log in again");
-        }
-        Ok(())
-    }
-
     /// Registers each machine-login vendor's own login (Antigravity, Cursor, CodeBuddy) as
     /// its one account, if it is logged in and no account uses that home yet (label
     /// 「本机登录」). Claude, Codex and Qoder are not registered from their CLI's own
@@ -398,22 +331,6 @@ impl Accounts {
             .into_iter()
             .find(|a| a.provider == plugin && same_path(&a.home, &home))
             .map(|a| a.id)
-    }
-
-    /// A directory for a new home of account `id` that holds nothing yet:
-    /// `<data>/accounts/<id>`, or the first of `<id>-2`, `<id>-3`, … when that one is taken.
-    fn fresh_home(&self, id: &str) -> PathBuf {
-        let empty = |dir: &Path| {
-            std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
-        };
-        let first = self.root.join(id);
-        if !first.exists() || empty(&first) {
-            return first;
-        }
-        (2..)
-            .map(|n| self.root.join(format!("{id}-{n}")))
-            .find(|dir| !dir.exists() || empty(dir))
-            .expect("an unbounded range finds a free directory")
     }
 
     /// Drops what the hub cached about an account.
@@ -2134,80 +2051,6 @@ fn migrate_map_key<V>(map: &mut HashMap<String, V>, old_id: &str, new_id: &str) 
     if let Some(value) = map.remove(old_id) {
         map.insert(new_id.to_owned(), value);
     }
-}
-
-/// Copies the conversations of the agents that ran on `old` (bound to it, or implicitly on the
-/// CLI's own directory) into `new_home`, so the CLI finds them when it resumes by session id
-/// there. Only the files `provider` names for each session the hub knows (its last native id,
-/// from the store): never a whole directory, never a credential. The old directory is only
-/// read; nothing in it is written or deleted. Returns how many files and directories were
-/// copied.
-async fn carry_sessions(
-    provider: &dyn AccountProvider,
-    old: &Account,
-    new_home: &Path,
-    agents: &[Agent],
-    store: &dyn Store,
-) -> usize {
-    let mut copied = 0;
-    for agent in agents {
-        if agent.plugin != old.provider || crate::runtime::is_remote_agent(agent) {
-            continue;
-        }
-        let bound = account_of(agent);
-        if bound.as_deref().is_some_and(|id| id != old.id) {
-            continue;
-        }
-        let Ok(Some(session)) = store.last_session_id(agent.id).await else {
-            continue;
-        };
-        for relative in provider.session_files(&old.home, &session) {
-            // A path the provider names is inside the account's home, or it is not copied.
-            if relative.is_absolute()
-                || relative
-                    .components()
-                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
-            {
-                continue;
-            }
-            let (from, to) = (old.home.join(&relative), new_home.join(&relative));
-            if to.exists() {
-                continue;
-            }
-            match copy_tree(&from, &to) {
-                Ok(n) => copied += n,
-                Err(err) => tracing::warn!(
-                    agent = %agent.name,
-                    error = %err,
-                    "cannot carry a conversation to the account's new home"
-                ),
-            }
-        }
-    }
-    copied
-}
-
-/// Copies a file, or a directory with what is in it (symlinks are skipped), from `from` to
-/// `to`; returns how many files were copied.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
-    let meta = std::fs::symlink_metadata(from)?;
-    if meta.file_type().is_symlink() {
-        return Ok(0);
-    }
-    if meta.is_dir() {
-        std::fs::create_dir_all(to)?;
-        let mut copied = 0;
-        for entry in std::fs::read_dir(from)? {
-            let entry = entry?;
-            copied += copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-        }
-        return Ok(copied);
-    }
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::copy(from, to)?;
-    Ok(1)
 }
 
 /// A relay's base URL as stored: trimmed, `http(s)://` with a host, no trailing slash.
@@ -4709,89 +4552,6 @@ mod owned_accounts_tests {
         (Arc::new(Accounts::new(bus.clone(), providers, root)), bus)
     }
 
-    async fn session_started(bus: &EventBus, agent: &Agent, session: &str) {
-        bus.publish(EventKind::AgentSessionStarted {
-            id: agent.id,
-            session_id: session.to_owned(),
-        })
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_account_on_a_cli_directory_moves_off_it_with_its_conversations_and_nothing_else() {
-        let dir = tempfile::tempdir().unwrap();
-        let own = dir.path().join("home").join(".codex");
-        std::fs::create_dir_all(own.join("sessions")).unwrap();
-        std::fs::write(own.join("login"), "the person's own login").unwrap();
-        std::fs::write(own.join("keep.txt"), "theirs").unwrap();
-        for id in ["s-bound", "s-implicit", "s-elsewhere", "s-unknown"] {
-            std::fs::write(own.join("sessions").join(format!("{id}.jsonl")), id).unwrap();
-        }
-        let root = dir.path().join("data").join("accounts");
-        let (accounts, bus) = hub(
-            vec![Arc::new(Fake::new("codex", Some(own.clone())))],
-            root.clone(),
-        )
-        .await;
-        let store = bus.store();
-        let elsewhere = dir.path().join("elsewhere");
-        std::fs::create_dir_all(elsewhere.join("sessions")).unwrap();
-        store.insert_account(&account("codex-default", "codex", own.clone())).await.unwrap();
-        store.insert_account(&account("codex-other", "codex", elsewhere.clone())).await.unwrap();
-        // The agents that ran on the account: bound to it, and with none (implicitly on the
-        // CLI's own directory). One on another account keeps its own, and one is remote.
-        let bound = agent("codex", serde_json::json!({ "account": "codex-default" }));
-        let implicit = agent("codex", serde_json::json!({}));
-        let other = agent("codex", serde_json::json!({ "account": "codex-other" }));
-        for (agent, session) in [(&bound, "s-bound"), (&implicit, "s-implicit"), (&other, "s-elsewhere")] {
-            store.insert_agent(agent).await.unwrap();
-            session_started(&bus, agent, session).await;
-        }
-        // The new home name is taken by something already: another one is chosen.
-        std::fs::create_dir_all(root.join("codex-default")).unwrap();
-        std::fs::write(root.join("codex-default").join("other"), "x").unwrap();
-        let mut events = bus.subscribe();
-
-        accounts.migrate_stored().await.unwrap();
-
-        let moved = store.get_account("codex-default").await.unwrap();
-        assert_eq!(moved.label, "label of codex-default");
-        assert_eq!(moved.home, root.join("codex-default-2"));
-        assert_eq!(store.get_account("codex-other").await.unwrap().home, elsewhere);
-        // It reads as not logged in now.
-        assert!(!accounts.status("codex-default").await.unwrap().logged_in);
-        // The conversations of the agents that ran on it came along, and only those.
-        let copied: Vec<String> = std::fs::read_dir(moved.home.join("sessions"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        let mut copied = copied;
-        copied.sort();
-        assert_eq!(copied, ["s-bound.jsonl", "s-implicit.jsonl"]);
-        assert_eq!(
-            std::fs::read_to_string(moved.home.join("sessions/s-bound.jsonl")).unwrap(),
-            "s-bound"
-        );
-        assert!(!moved.home.join("login").exists() && !moved.home.join("keep.txt").exists());
-        // The person's own directory was only read: everything is where it was.
-        assert_eq!(std::fs::read_to_string(own.join("login")).unwrap(), "the person's own login");
-        assert_eq!(std::fs::read_to_string(own.join("keep.txt")).unwrap(), "theirs");
-        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 3);
-        assert_eq!(std::fs::read_dir(own.join("sessions")).unwrap().count(), 4);
-        let mut updated = 0;
-        while let Ok(event) = events.try_recv() {
-            if matches!(event.kind, EventKind::AccountUpdated { id } if id == "codex-default") {
-                updated += 1;
-            }
-        }
-        assert_eq!(updated, 1);
-
-        // Done once: another start finds nothing to do.
-        accounts.migrate_stored().await.unwrap();
-        assert_eq!(store.get_account("codex-default").await.unwrap().home, moved.home);
-    }
-
     #[tokio::test]
     async fn a_machine_login_vendor_has_one_account_and_refuses_a_second() {
         let dir = tempfile::tempdir().unwrap();
@@ -4840,23 +4600,6 @@ mod owned_accounts_tests {
         }
         assert!(store.get_account("cursor-work").await.is_err());
         assert!(!dir.path().join("second").exists());
-
-        // Extras an older version stored are forgotten at startup (their files stay), and the
-        // agents bound to one run on the machine login.
-        let extra_home = dir.path().join("extra");
-        std::fs::create_dir_all(&extra_home).unwrap();
-        store.insert_account(&account("cursor-extra", "cursor", extra_home.clone())).await.unwrap();
-        let bound = agent("cursor", serde_json::json!({ "account": "cursor-extra" }));
-        store.insert_agent(&bound).await.unwrap();
-        accounts.migrate_stored().await.unwrap();
-        let ids: Vec<String> = store.list_accounts().await.unwrap().into_iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["cursor"]);
-        assert!(extra_home.is_dir());
-        assert_eq!(accounts.account_for(&bound).await.as_deref(), Some("cursor"));
-        let env = accounts.agent_env(&bound).await.unwrap();
-        assert!(env.contains(&("OWN_HOME".into(), machine.display().to_string())), "{env:?}");
-        // The machine login itself is never moved.
-        assert_eq!(store.get_account("cursor").await.unwrap().home, machine);
 
         // With no account registered yet the first one is the machine login, nothing else; and
         // an agent runs without one, as it always did.
