@@ -6,12 +6,11 @@
 //   等你       only when something waits on the person
 //   tasks      one row per task: its name, who does it, one state word
 //
-// The only panel left is 设置 (WorkSettingsPanel): 计划 and 合并, each 手动 / 自动. Everything
-// else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
+// 设置 (计划 and 合并, each 手动 / 自动) sits at the foot of the side as two small segmented
+// rows (RoundSettings), saved at once. Everything else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
 // and is not on the page (docs/design/v4 §1.3).
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -24,7 +23,7 @@ import { Avatar, Icon, displayName, firstSentence, isAgent } from "../components
 import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
 import { taskState } from "../lib/taskState";
-import { useBackHandler } from "../lib/useBackHandler";
+import { toggleRail } from "../rail";
 import { useSideSlot } from "./Session";
 import "../work.css";
 
@@ -115,49 +114,6 @@ export function StateWordV3({ word, className = "" }: { word: Word; className?: 
   );
 }
 
-/* ---- The panel that slides in from the right ---------------------------------------------- */
-
-/**
- * A drawer over the page's right edge (v3-d-work-set.png): a title, a close button, a body
- * that scrolls, and an optional footer for 取消 / 保存. Esc, the back gesture and a click on
- * the scrim close it; it takes focus when it opens and gives it back when it closes.
- */
-export function SidePanel({ title, onClose, footer, children }: { title: string; onClose: () => void; footer?: ReactNode; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useBackHandler(true, onClose);
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      before?.focus?.();
-    };
-  }, [onClose]);
-  return createPortal(
-    <div className="ca-work-panel-layer">
-      <div className="ca-work-panel-scrim" onClick={onClose} />
-      <div className="ca-work-panel" role="dialog" aria-label={title} tabIndex={-1} ref={ref}>
-        <div className="ca-work-panel-head">
-          <h2>{title}</h2>
-          <button type="button" className="v3-ib sm" onClick={onClose} aria-label="关闭" title="关闭">
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-        <div className="ca-work-panel-body">{children}</div>
-        {footer && <div className="ca-work-panel-foot">{footer}</div>}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
 /** 手动 / 自动, the v3 segmented choice. */
 export function Seg<T extends string>({
   value,
@@ -223,19 +179,28 @@ function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
   }));
 }
 
-/** How many are done out of how many, and one tick per row in its state's colour. */
-function Progress({ lines, picker }: { lines: Line[]; picker?: ReactNode }) {
+/**
+ * The top of the side, two small lines: the round picker with (wide) the button that folds the
+ * side away, then 「3 / 5 完成」 and one thin tick per row in its state's colour.
+ */
+function Progress({ lines, picker, collapse }: { lines: Line[]; picker?: ReactNode; collapse?: boolean }) {
   const done = lines.filter((l) => l.word.tone === "ok").length;
   return (
     <div className="ca-work-prog">
-      {picker}
+      <div className="ca-work-prog-top">
+        <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
+        {collapse && (
+          <button type="button" className="ghost icon" onClick={toggleRail} title="收起" aria-label="收起这一轮">
+            <Icon name="panel" size={15} />
+          </button>
+        )}
+      </div>
       {lines.length > 0 && (
         <>
-          <div className="ca-work-big" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
-            {done}
-            <small> / {lines.length}</small>
+          <div className="ca-work-prog-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
+            {done} / {lines.length} 完成
           </div>
-          <div className="ca-work-ticks" style={{ gridTemplateColumns: `repeat(${Math.min(lines.length, 12)}, minmax(0, 1fr))` }}>
+          <div className="ca-work-ticks" style={{ gridTemplateColumns: `repeat(${lines.length}, minmax(0, 1fr))` }}>
             {lines.map((l) =>
               l.href ? (
                 <a key={l.key} className={`ca-work-tick ${l.word.tone}`} href={l.href} title={`${l.title}：${l.word.word}`} aria-label={`${l.title}，${l.word.word}`} />
@@ -359,40 +324,22 @@ export function RunNeeds({ run, asks, agents, place }: { run: Run; asks: HumanIt
 const NARROW_TASKS = 6;
 
 /**
- * The same side where it opens over the conversation (a phone, a narrow window): the count done
- * as the one big number, one line that says where the round stands, the ticks, then the first tasks, each opening its task. The round
- * picker is a small control beside the state; what waits on the person stands above the
- * conversation already (RunNeeds place="top").
+ * The same side where it opens over the conversation (a phone, a narrow window): as compact as
+ * the wide one, with one line that says where the round stands, no fold button (the drawer
+ * closes itself), and the first tasks, each opening its task. What waits on the person stands
+ * above the conversation already (RunNeeds place="top").
  */
 function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: Task[]; lines: Line[]; picker?: ReactNode; selected?: string }) {
   const [all, setAll] = useState(false);
   const word = runWord(run, tasks);
-  const done = lines.filter((l) => l.word.tone === "ok").length;
   const shown = all ? lines : lines.slice(0, NARROW_TASKS);
   return (
     <div className="ca-work-side narrow">
-      <div className="ca-work-now">
-        <div className="ca-work-now-top">
-          {lines.length > 0 && (
-            <span className="ca-work-now-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
-              <b>{done}</b>
-              <span>/ {lines.length}</span>
-            </span>
-          )}
-          <span className="ca-work-now-pick">{picker}</span>
-        </div>
-        <p className="ca-work-now-say" title={word.detail}>
-          <StateWordV3 word={word} />
-          <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
-        </p>
-        {lines.length > 0 && (
-          <div className="ca-work-mini wide" aria-hidden="true">
-            {lines.map((l) => (
-              <i key={l.key} className={l.word.tone} />
-            ))}
-          </div>
-        )}
-      </div>
+      <Progress lines={lines} picker={picker} />
+      <p className="ca-work-now-say" title={word.detail}>
+        <StateWordV3 word={word} />
+        <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
+      </p>
       {lines.length > 0 ? (
         <>
           <TaskLines lines={shown} selected={selected} />
@@ -405,6 +352,7 @@ function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: 
       ) : (
         <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
       )}
+      {picker && <RoundSettings run={run} />}
     </div>
   );
 }
@@ -434,9 +382,10 @@ export function RunSide({
   if (narrow) return <NarrowSide run={run} tasks={tasks} lines={lines} picker={picker} selected={selected} />;
   return (
     <div className="ca-work-side">
-      <Progress lines={lines} picker={picker} />
+      <Progress lines={lines} picker={picker} collapse />
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
+      {picker && <RoundSettings run={run} />}
     </div>
   );
 }
@@ -478,31 +427,22 @@ const MANUAL_AUTO = [
 ] as const;
 
 /**
- * 设置 (docs/design/v4 第 9 点): the only two things a work group asks the person — whether a
- * plan waits for their approval, and whether a finished round waits for them to merge it.
- * Saved on this round; the rounds after it start from it (orchestrator work.rs).
+ * 设置 (docs/design/v4 第 9 点), at the foot of the side: whether a plan waits for the person's
+ * approval, and whether a finished round waits for them to merge it. A change is saved at once on
+ * this round (the rounds after it start from it); a failure says so right there.
  */
-export function WorkSettingsPanel({ run, onClose, onDone }: { run: Run; onClose: () => void; onDone: () => void }) {
+function RoundSettings({ run }: { run: Run }) {
   const policy = run.config.policy;
-  const [plan, setPlan] = useState<"manual" | "auto">(policy.plan_approval === "auto" ? "auto" : "manual");
-  // A run set to open a pull request keeps that until the person picks one of the two.
-  const [land, setLand] = useState<LandPolicy>(policy.land);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const planValue: PlanApproval = plan === "auto" ? "auto" : "required";
-  const changed = planValue !== policy.plan_approval || land !== policy.land;
+  const plan: "manual" | "auto" = policy.plan_approval === "auto" ? "auto" : "manual";
+  const land = policy.land;
 
-  async function save() {
+  async function save(body: { plan_approval?: PlanApproval; land?: LandPolicy }) {
     setBusy(true);
     setError(undefined);
     try {
-      await api.updateRunPolicy(run.id, {
-        reset_attempts: false,
-        ...(planValue !== policy.plan_approval ? { plan_approval: planValue } : {}),
-        ...(land !== policy.land ? { land } : {}),
-      });
-      onDone();
-      onClose();
+      await api.updateRunPolicy(run.id, { reset_attempts: false, ...body });
     } catch (err) {
       setError(failureText(err instanceof ApiError ? err.status : 0, errorText(err)));
     } finally {
@@ -510,44 +450,33 @@ export function WorkSettingsPanel({ run, onClose, onDone }: { run: Run; onClose:
     }
   }
 
-  const footer = (
-    <>
-      {error && (
-        <span className="ca-work-foot-err" role="alert" title={error}>
-          {error}
-        </span>
-      )}
-      <button type="button" className="v3-btn" onClick={onClose}>
-        取消
-      </button>
-      <button type="button" className="v3-btn primary" disabled={busy || !changed} onClick={() => void save()}>
-        保存
-      </button>
-    </>
-  );
-
   return (
-    <SidePanel title="设置" onClose={onClose} footer={footer}>
-      <div className="ca-work-row">
-        <span className="ca-work-row-l">
-          计划
-          <small className="ca-work-row-sub">{plan === "auto" ? "Leader 拆好就开始" : "等你批准再开始"}</small>
-        </span>
-        <Seg label="计划" value={plan} options={[...MANUAL_AUTO]} disabled={busy} onChange={setPlan} />
+    <section className="ca-work-set" aria-label="设置">
+      <div className="ca-work-set-row">
+        <span title={plan === "auto" ? "Leader 拆好就开始" : "等你批准再开始"}>计划</span>
+        <Seg
+          label="计划"
+          value={plan}
+          options={[...MANUAL_AUTO]}
+          disabled={busy}
+          onChange={(v) => v !== plan && void save({ plan_approval: v === "auto" ? "auto" : "required" })}
+        />
       </div>
-      <div className="ca-work-row">
-        <span className="ca-work-row-l">
-          合并
-          <small className="ca-work-row-sub">{land === "auto" ? `做完 Leader 自己合并到 ${run.base_branch}` : land === "pr" ? "做完 Leader 开一个 PR" : `做完等你合并到 ${run.base_branch}`}</small>
-        </span>
+      <div className="ca-work-set-row">
+        <span title={land === "auto" ? `做完 Leader 自己合并到 ${run.base_branch}` : land === "pr" ? "做完 Leader 开一个 PR" : `做完等你合并到 ${run.base_branch}`}>合并</span>
         <Seg<string>
           label="合并"
           value={land}
           options={land === "pr" ? [...MANUAL_AUTO, { key: "pr", label: "PR" }] : [...MANUAL_AUTO]}
           disabled={busy}
-          onChange={(v) => setLand(v as LandPolicy)}
+          onChange={(v) => v !== land && void save({ land: v as LandPolicy })}
         />
       </div>
-    </SidePanel>
+      {error && (
+        <p className="ca-work-foot-err" role="alert" title={error}>
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
