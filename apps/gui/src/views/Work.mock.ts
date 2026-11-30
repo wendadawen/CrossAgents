@@ -283,11 +283,6 @@ export function workRounds(): { state: MockState; script: Step[]; route: string 
     readme.detail,
     homepage.detail,
   ];
-  state.runCost = {
-    [first.id]: { run_id: first.id, slices: [], tokens: 184_000, cost_usd: 1.42, notes: [] },
-    [second.id]: { run_id: second.id, slices: [], tokens: 96_000, cost_usd: 0.63, notes: [] },
-    [third.id]: { run_id: third.id, slices: [], tokens: 41_000, cost_usd: 0.21, notes: [] },
-  };
 
   return { state, route: `#/work/${work.id}`, script: [] };
 }

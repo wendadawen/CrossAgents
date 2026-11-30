@@ -5,8 +5,7 @@
 //! its models. An agent of your own uses the same format, dropped in as a directory with a
 //! manifest ([`manifest`]) or added in `config.toml`; no code changes.
 //!
-//! Without a `driver` a plugin is an ACP agent (`acp-generic`), which is what every
-//! configuration written before drivers existed means. Any ACP agent can be registered from
+//! Without a `driver` a plugin is an ACP agent (`acp-generic`). Any ACP agent can be registered from
 //! `config.toml` without code:
 //!
 //! ```toml
@@ -170,41 +169,6 @@ pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
     })
 }
 
-/// Whether `id` can be one path component: a session id that names another place is not one.
-fn is_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id != "."
-        && id != ".."
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
-/// The files of one Claude-flavoured conversation in `home` (Claude Code and Qoder), relative
-/// to it: `projects/<cwd-slug>/<session_id>.jsonl`, and the session's own directory beside it
-/// (`projects/<cwd-slug>/<session_id>/`) when there is one. The directory names under
-/// `projects/` are only listed to find the slug; nothing else is looked at.
-pub(crate) fn project_session_files(home: &Path, session_id: &str) -> Vec<std::path::PathBuf> {
-    if !is_session_id(session_id) {
-        return Vec::new();
-    }
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for dir in projects.flatten() {
-        let relative = Path::new("projects").join(dir.file_name());
-        if dir.path().join(format!("{session_id}.jsonl")).is_file() {
-            found.push(relative.join(format!("{session_id}.jsonl")));
-            if dir.path().join(session_id).is_dir() {
-                found.push(relative.join(session_id));
-            }
-        }
-    }
-    found
-}
-
 /// The models a relay account offers: the list the person gave it. `None` for an account with
 /// a login of its own (its CLI reports the models); `Some(vec![])` for a relay without a list,
 /// which leaves agents on it with the plugin's own list.
@@ -346,8 +310,7 @@ pub struct PluginConfig {
     /// version is too low.
     #[serde(default)]
     pub min_version: Option<String>,
-    /// The upstream version series the driver was checked against (`"2.1"`), lowest first
-    ///. A CLI outside them still runs, and is marked unverified.
+    /// The upstream version series the driver was checked against (`"2.1"`), lowest first. A CLI outside them still runs, and is marked unverified.
     #[serde(default)]
     pub verified: Vec<String>,
     /// Overrides the driver's `move_cwd`: `false` for a CLI that resumes a session only in
@@ -404,7 +367,7 @@ impl PluginConfig {
     fn overlay(mut self, over: &PluginConfig) -> Self {
         if !over.command.is_empty() {
             self.command = over.command.clone();
-            // An ACP command alone means the entry is about ACP, as before drivers existed.
+            // An ACP command alone means the entry is about ACP.
             if over.native_command.is_empty() {
                 self.driver = None;
             }
@@ -530,8 +493,7 @@ impl Profile {
     }
 }
 
-/// Wraps the drivers a registry hands out, so the hub's built-in node can serve them
-///. This crate does not depend on the node crate: the hub
+/// Wraps the drivers a registry hands out, so the hub's built-in node can serve them. This crate does not depend on the node crate: the hub
 /// supplies the wrapper.
 pub trait DriverWrap: Send + Sync {
     /// `local` is the plugin's own driver for `kind`; the result is what callers get.
@@ -693,9 +655,8 @@ impl PluginRegistry {
 mod tests {
     use super::*;
 
-    /// The fixed point of the migration (2026-10-26): field by field, what
-    /// `PluginConfig::claude()/codex()/codebuddy()` returned before they went away. A change
-    /// here changes behaviour, not formatting.
+    /// Field by field, what the built-in descriptions say. A change here changes behaviour,
+    /// not formatting.
     #[test]
     fn the_built_in_descriptions_say_what_the_functions_said() {
         assert_eq!(builtin::all().len(), 6);
@@ -988,53 +949,6 @@ mod tests {
                 .kind(),
             DriverKind::AcpGeneric
         );
-    }
-
-    #[test]
-    fn a_conversations_own_files_are_found_by_session_id_and_nothing_else() {
-        use crossagents_core::AccountProvider as _;
-        let home = tempfile::tempdir().unwrap();
-        let project = home.path().join("projects").join("-work-repo");
-        std::fs::create_dir_all(project.join("sess-1")).unwrap();
-        std::fs::write(project.join("sess-1.jsonl"), "{}\n").unwrap();
-        std::fs::write(project.join("sess-1").join("tool-result.txt"), "x").unwrap();
-        std::fs::write(project.join("other.jsonl"), "{}\n").unwrap();
-        std::fs::write(home.path().join(".credentials.json"), "secret").unwrap();
-
-        // Claude Code and Qoder: the transcript and the session's own directory.
-        for found in [
-            claude_account::ClaudeAccounts::default().session_files(home.path(), "sess-1"),
-            qoder_account::QoderAccounts::new(None).session_files(home.path(), "sess-1"),
-        ] {
-            assert_eq!(
-                found,
-                [
-                    Path::new("projects/-work-repo/sess-1.jsonl"),
-                    Path::new("projects/-work-repo/sess-1"),
-                ]
-            );
-        }
-        assert!(claude_account::ClaudeAccounts::default()
-            .session_files(home.path(), "unknown")
-            .is_empty());
-        // An id that names another place finds nothing.
-        for bad in ["../x", "a/b", "", ".."] {
-            assert!(project_session_files(home.path(), bad).is_empty(), "{bad:?}");
-        }
-
-        // Codex: the rollout file of the thread, wherever the date put it.
-        let day = home.path().join("sessions/2026/10/21");
-        std::fs::create_dir_all(&day).unwrap();
-        std::fs::write(day.join("rollout-2026-10-21T01-02-03-thread-9.jsonl"), "{}\n").unwrap();
-        std::fs::write(day.join("rollout-2026-10-21T01-02-04-thread-8.jsonl"), "{}\n").unwrap();
-        let found = codex_account::CodexAccounts::default().session_files(home.path(), "thread-9");
-        assert_eq!(
-            found,
-            [Path::new("sessions/2026/10/21/rollout-2026-10-21T01-02-03-thread-9.jsonl")]
-        );
-        assert!(codex_account::CodexAccounts::default()
-            .session_files(home.path(), "thread-1")
-            .is_empty());
     }
 
     #[test]

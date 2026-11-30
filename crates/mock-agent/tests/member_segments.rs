@@ -136,7 +136,7 @@ async fn tasks_of(t: &TestHub, run: &Value) -> Vec<Value> {
 /// Every agent, execution sessions cloned for tasks included.
 async fn agent_count(t: &TestHub) -> usize {
     let all: Value = t
-        .get("/v1/agents?executions=true")
+        .get("/v1/agents")
         .await
         .json()
         .await
@@ -641,52 +641,4 @@ async fn a_model_picked_at_approval_is_the_segments_only() {
             if *id == rex.id && text.contains("model=mock-native") && text.contains("and now?"))
     })
     .await;
-}
-
-#[tokio::test]
-async fn the_agent_list_leaves_out_execution_sessions_unless_asked() {
-    let repo = git_repo();
-    let t = TestHub::start_with(native_plugin).await;
-    let _pia = t.add_native("Pia", "planner", repo.path()).await;
-    let rex = t.add_native("Rex", "worker", repo.path()).await;
-    // An execution session from before: it names the teammate it was cloned from.
-    let resp = t
-        .post(
-            "/v1/agents",
-            json!({
-                "name": "w-abc123-old", "plugin": "native", "model": "mock-native", "role": "worker",
-                "cwd": repo.path().display().to_string(),
-                "config": { "cloned_from": rex.id.to_string(), "cloned_for": "old" },
-            }),
-        )
-        .await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-
-    let names = |list: &Value| -> Vec<String> {
-        list["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| a["name"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    let plain: Value = t.get("/v1/agents").await.json().await.unwrap();
-    assert!(
-        !names(&plain).contains(&"w-abc123-old".to_owned()),
-        "{:?}",
-        names(&plain)
-    );
-    assert!(names(&plain).contains(&"Rex".to_owned()));
-    let all: Value = t
-        .get("/v1/agents?executions=true")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        names(&all).contains(&"w-abc123-old".to_owned()),
-        "{:?}",
-        names(&all)
-    );
-    assert_eq!(names(&all).len(), names(&plain).len() + 1);
 }

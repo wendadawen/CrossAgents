@@ -152,10 +152,8 @@ pub struct LinkInvite {
 
 pub const API_VERSION: &str = "v2";
 
-/// Entry points this hub has that a hub from before the list did not: the
-/// GUI hides what a hub does not list, and a hub built before this field sends no list at all,
-/// which the GUI reads as "an older hub" (`apps/gui/src/lib/features.ts`). Names are stable ids;
-/// adding one is not an API break, removing one is.
+/// Entry points this hub has: the GUI hides what a hub does not list
+/// (`apps/gui/src/lib/features.ts`). Names are stable ids.
 pub const FEATURES: [&str; 5] = ["git", "work", "apply", "devices", "link"];
 
 /// Checks rerun in the person's directory after applying merged files.
@@ -192,11 +190,10 @@ pub struct HubInfo {
     pub pid: u32,
     pub home: String,
     pub started_at: DateTime<Utc>,
-    /// The `FEATURES` this build has. Missing from a hub built before the field: the GUI then
-    /// treats it as an older hub and hides those entries (the sidebar's version tooltip says so).
+    /// The `FEATURES` this build has.
     #[serde(default)]
     pub features: Vec<String>,
-    /// The machine the hub runs on. Missing from a hub built before the field.
+    /// The machine the hub runs on.
     #[serde(default)]
     #[ts(optional)]
     pub machine: Option<HubMachine>,
@@ -233,8 +230,7 @@ pub struct CreateAgentRequest {
     pub driver: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// Deprecated: absent means worker. It is kept on the record for old clients and decides
-    /// nothing.
+    /// Deprecated: absent means worker. It decides nothing.
     #[serde(default)]
     #[ts(optional)]
     pub role: Option<Role>,
@@ -290,7 +286,7 @@ pub struct UploadAvatarsResponse {
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null, session_of?: { id: string, name: string, task_key: string | null } | null }>"
+        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
     #[ts(skip)]
@@ -300,9 +296,6 @@ pub struct ListAgentsResponse {
     /// What each agent is doing now (its claim), `None` when idle.
     #[ts(skip)]
     pub now: Vec<Option<crossagents_core::AgentNow>>,
-    /// The teammate each execution session was cloned from.
-    #[ts(skip)]
-    pub session_of: Vec<Option<crossagents_core::SessionOf>>,
 }
 
 impl<'de> Deserialize<'de> for ListAgentsResponse {
@@ -317,8 +310,6 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             unguarded: bool,
             #[serde(default)]
             now: Option<crossagents_core::AgentNow>,
-            #[serde(default)]
-            session_of: Option<crossagents_core::SessionOf>,
         }
         #[derive(Deserialize)]
         struct Response {
@@ -330,14 +321,12 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             unusable: Vec::new(),
             unguarded: Vec::new(),
             now: Vec::new(),
-            session_of: Vec::new(),
         };
         for e in entries {
             out.agents.push(e.agent);
             out.unusable.push(e.unusable);
             out.unguarded.push(e.unguarded);
             out.now.push(e.now);
-            out.session_of.push(e.session_of);
         }
         Ok(out)
     }
@@ -355,10 +344,6 @@ impl Serialize for ListAgentsResponse {
             value["unguarded"] = self.unguarded.get(i).copied().unwrap_or(false).into();
             value["now"] = match self.now.get(i) {
                 Some(Some(now)) => serde_json::to_value(now).map_err(S::Error::custom)?,
-                _ => serde_json::Value::Null,
-            };
-            value["session_of"] = match self.session_of.get(i) {
-                Some(Some(of)) => serde_json::to_value(of).map_err(S::Error::custom)?,
                 _ => serde_json::Value::Null,
             };
             agents.push(value);
@@ -432,7 +417,8 @@ pub struct SetModelRequest {
     /// current one, empty goes back to the model's default. Kept in `config.effort`.
     #[serde(default)]
     #[ts(optional)]
-    pub effort: Option<String>,    /// Speed tier for the following turns (a `ModelSpeed::id`, e.g. "priority"); absent keeps
+    pub effort: Option<String>,
+    /// Speed tier for the following turns (a `ModelSpeed::id`, e.g. "priority"); absent keeps
     /// the current one, empty goes back to the standard speed. Kept in `config.speed`.
     #[serde(default)]
     #[ts(optional)]
@@ -662,7 +648,7 @@ pub struct ModelSwitch {
 pub struct TranscriptTurn {
     pub message_id: MessageId,
     pub input: String,
-    /// Who sent the message; `None` for messages recorded before senders were.
+    /// Who sent the message; `None` for a person.
     pub from: Option<MessageSource>,
     /// The message this one answers, the conversation it belongs to, and the start of the
     /// message it answers.
@@ -1517,9 +1503,6 @@ pub struct CreateRunRequest {
     pub reviewer: Option<String>,
     #[serde(default)]
     pub auto_approve: bool,
-    /// Ignored: the team's size is the limit (each teammate does one task at a time).
-    #[serde(default)]
-    pub max_parallel: Option<u32>,
     #[serde(default)]
     pub max_attempts: Option<u32>,
     /// The team, by name; exactly these (plus the worker and reviewer). Omitted: just the
@@ -2091,7 +2074,7 @@ pub struct Spent {
 }
 
 /// One dispatch of a task's worker: the accounts weighed for it, best first, and the one it
-/// got (magpie-lancer §2.8).
+/// got.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DispatchTrace {
@@ -2142,7 +2125,7 @@ pub struct StatusTrace {
     pub agent: Option<AgentId>,
 }
 
-/// Something that happened to a lane's session rather than its task (magpie-lancer §2.3).
+/// Something that happened to a lane's session rather than its task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -2314,8 +2297,7 @@ pub struct DeleteRunResponse {
     pub warnings: Vec<String>,
 }
 
-/// `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything
-///. `POST …/execution/interrupt` stops it.
+/// `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything. `POST …/execution/interrupt` stops it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AgentExecutionResponse {
@@ -2529,9 +2511,6 @@ pub struct ApproveRunRequest {
     /// Replaces the run's policy from here on (how much it does without you, its caps).
     #[serde(default)]
     pub policy: Option<crossagents_core::RunPolicy>,
-    /// Ignored: the team's size is the limit (each teammate does one task at a time).
-    #[serde(default)]
-    pub max_parallel: Option<u32>,
     /// Who works on each task, by task key: a worker's name or id, or `null` for the run's
     /// default worker. Tasks left out keep the plan's choice.
     #[serde(default)]
@@ -3419,14 +3398,6 @@ mod tests {
                 }),
                 None,
             ],
-            session_of: vec![
-                None,
-                Some(crossagents_core::SessionOf {
-                    id: crossagents_core::AgentId::new(),
-                    name: "Ada".into(),
-                    task_key: None,
-                }),
-            ],
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(value["agents"][0]["unusable"], "unavailable");
@@ -3434,14 +3405,11 @@ mod tests {
         assert_eq!(value["agents"][0]["now"]["kind"], "reviewing");
         assert_eq!(value["agents"][0]["now"]["task_key"], "auth");
         assert!(value["agents"][1]["now"].is_null());
-        assert!(value["agents"][0]["session_of"].is_null());
-        assert_eq!(value["agents"][1]["session_of"]["name"], "Ada");
-        assert!(value["agents"][1]["session_of"]["task_key"].is_null());
         let restored: ListAgentsResponse = serde_json::from_value(value).unwrap();
         assert_eq!(restored, response);
     }
 
-    /// Role is deprecated: requests and records without it still read, as a worker.
+    /// Role is deprecated: a request without it reads as a worker.
     #[test]
     fn role_may_be_left_out() {
         let request: CreateAgentRequest =
@@ -3451,24 +3419,6 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "plugin": "claude", "role": "reviewer" }))
                 .unwrap();
         assert_eq!(request.role, Some(Role::Reviewer));
-        let old = serde_json::json!({
-            "id": crossagents_core::AgentId::new(),
-            "name": "Ada",
-            "plugin": "claude",
-            "driver": null,
-            "model": null,
-            "cwd": "/tmp",
-            "config": {},
-            "status": "idle",
-            "created_at": "2026-01-01T00:00:00Z",
-        });
-        let agent: Agent = serde_json::from_value(old).unwrap();
-        assert_eq!(agent.role, Role::Worker);
-        // An old record with its role reads it too.
-        let mut with = serde_json::to_value(&agent).unwrap();
-        with["role"] = "planner".into();
-        let agent: Agent = serde_json::from_value(with).unwrap();
-        assert_eq!(agent.role, Role::Planner);
     }
 
     /// Core types are not `#[ts(export)]` themselves; export them (and everything they
@@ -3488,10 +3438,9 @@ mod tests {
         crossagents_core::SessionSearchHit::export_all(&cfg).unwrap();
     }
 
-    /// The list `/v1/info` carries: a hub that predates the field omits it, and the GUI hides
-    /// these entries rather than guessing.
+    /// The list `/v1/info` carries.
     #[test]
-    fn hub_info_lists_the_entries_older_hubs_lacked() {
+    fn hub_info_lists_its_entries() {
         let info = HubInfo {
             version: "0.2.6".into(),
             commit: None,
@@ -3517,16 +3466,6 @@ mod tests {
             json["features"],
             serde_json::json!(["git", "work", "apply", "devices", "link"])
         );
-        // An older hub's `/v1/info`, without the field, still parses (that is the whole point).
-        let old: HubInfo = serde_json::from_value(serde_json::json!({
-            "version": "0.2.5",
-            "api": "v1",
-            "pid": 1,
-            "home": "/tmp",
-            "started_at": Utc::now(),
-        }))
-        .unwrap();
-        assert!(old.features.is_empty());
     }
 
     #[test]
@@ -3634,7 +3573,6 @@ mod tests {
         let all = [
             (QueuedReason::TurnRunning, "turn_running"),
             (QueuedReason::OwnerQueueAhead, "owner_queue_ahead"),
-            (QueuedReason::ExternalAgent, "external_agent"),
             (QueuedReason::RuntimeNoSteer, "runtime_no_steer"),
             (QueuedReason::NoActiveTurn, "no_active_turn"),
             (QueuedReason::SteerWriteFailed, "steer_write_failed"),

@@ -441,7 +441,7 @@ export const api = {
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),
   createRun: (req: CreateRunRequest) => request<Run>("POST", "/v1/runs", req),
-  approveRun: (key: string, req: ApproveRunRequest = { policy: null, max_parallel: null, assignees: null, overrides: null }) =>
+  approveRun: (key: string, req: ApproveRunRequest = { policy: null, assignees: null, overrides: null }) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/approve`, req),
   rejectRun: (key: string, req: RejectRunRequest) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/reject`, req),

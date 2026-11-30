@@ -39,8 +39,7 @@ pub struct AddArgs {
     /// Model, e.g. `opus` or `haiku`.
     #[arg(long)]
     pub model: Option<String>,
-    /// Deprecated: a label kept on the record for old clients (absent: worker); it decides
-    /// nothing.
+    /// Deprecated: a label on the record (absent: worker); it decides nothing.
     #[arg(long, value_enum)]
     pub role: Option<RoleArg>,
     /// Working directory; defaults to the current directory (or the node's default when `--node` is set).
@@ -103,7 +102,6 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                     None => serde_json::Value::Null,
                 },
                 profile: AgentProfile {
-                    display_name: None,
                     avatar: args.avatar,
                     avatar_image: None,
                     color: args.color,

@@ -2,7 +2,6 @@
 
 /**
  * One `[[on]]` block in a snapshot: a process started for every new event of this type
- * (docs/EXTENSIONS.md §3).
  */
 export type ExtensionHookInfo = { 
 /**

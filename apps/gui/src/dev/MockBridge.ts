@@ -32,14 +32,12 @@ import type { QuotaResponse } from "@bindings/QuotaResponse";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { RunCostResponse } from "@bindings/RunCostResponse";
 import type { RunHistory } from "@bindings/RunHistory";
 import type { RunTrace } from "@bindings/RunTrace";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { SessionCandidate } from "@bindings/SessionCandidate";
 import type { StartChatRequest } from "@bindings/StartChatRequest";
-import type { TaskReviewRequest } from "@bindings/TaskReviewRequest";
 import type { Transcript } from "@bindings/Transcript";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
@@ -82,8 +80,6 @@ export type MockState = {
   commitDiffs?: Map<string, string>;
   /** Run traces (docs/tasks/DOGFOOD.md §8), by run id; absent: tasks only. */
   traces: Map<string, RunTrace>;
-  /** Cost bars (`GET /v1/runs/{key}/cost`), by run id; absent: nothing reported yet. */
-  runCost?: Record<string, RunCostResponse>;
   /** Files sent with messages, by id: type and base64 bytes. */
   files: Map<string, { mime: string; data: string }>;
   questions: HumanItem[];
@@ -877,18 +873,6 @@ export class MockBridge implements CrossAgentsBridge {
         if (!turn?.diff || !diff) return notFound("turn diff");
         return json(200, { message_id: mid, diff, stat: turn.diff });
       }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/tasks\/([^/]+)\/diff$/))) {
-        const found = this.task(m[1], m[2]);
-        const diff = found && s.taskDiffs.get(found.task.id);
-        if (!found) return notFound("task");
-        if (diff === undefined) return json(409, { error: { code: "conflict", message: `#${found.task.key} has no worktree (not started, or ended)` } });
-        return json(200, { base: found.run.run.branch, head: found.task.branch ?? "", diff, truncated: false });
-      }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/cost$/))) {
-        const d = s.runs.find((x) => x.run.id === m![1]);
-        if (!d) return notFound("run");
-        return json(200, s.runCost?.[d.run.id] ?? { run_id: d.run.id, slices: [], tokens: 0, cost_usd: null, notes: ["这个 run 还没有 agent 上报用量。"] });
-      }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/trace$/))) {
         const trace = s.traces.get(m[1]);
         const d = s.runs.find((x) => x.run.id === m![1]);
@@ -1311,30 +1295,18 @@ export class MockBridge implements CrossAgentsBridge {
             enabled: boolean;
             max_attempts?: number;
             interval_seconds?: number;
-            stuck_minutes?: number | null;
           };
           reset_attempts?: boolean;
-          lead_models?: { plan?: string | null; coordinate?: string | null; verify?: string | null } | null;
         };
         if (req.continuation?.enabled) {
-          const had = d.run.config.policy.continuation ?? { max_attempts: 3, interval_seconds: 60, stuck_minutes: null };
+          const had = d.run.config.policy.continuation ?? { max_attempts: 3, interval_seconds: 60 };
           d.run.config.policy.continuation = {
             max_attempts: req.continuation.max_attempts ?? had.max_attempts,
             interval_seconds: req.continuation.interval_seconds ?? had.interval_seconds,
-            // Unstated keeps what the run had; `null` turns the quiet-wait report off.
-            stuck_minutes:
-              req.continuation.stuck_minutes === undefined ? had.stuck_minutes : req.continuation.stuck_minutes,
           };
         } else if (req.continuation) {
           d.run.config.policy.continuation = null;
           d.run.continuation = null;
-        }
-        if ("lead_models" in req) {
-          const lm = req.lead_models;
-          d.run.config.policy.lead_models =
-            lm && (lm.plan || lm.coordinate || lm.verify)
-              ? { plan: lm.plan ?? null, coordinate: lm.coordinate ?? null, verify: lm.verify ?? null }
-              : undefined;
         }
         if (req.reset_attempts && d.run.continuation) {
           d.run.continuation = { ...d.run.continuation, attempts: 0, next_at: null, exhausted_notified: false };
@@ -1342,8 +1314,6 @@ export class MockBridge implements CrossAgentsBridge {
         if (d.run.continuation) this.emit({ type: "run.continuation_changed", data: { id: d.run.id, state: d.run.continuation } });
         return json(200, d);
       }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/tasks\/([^/]+)\/review$/))) return this.review(m[1], m[2], body as TaskReviewRequest);
-      if (p === "/v1/repos/init") return json(200, body);
       if ((m = p.match(/^\/v1\/questions\/([^/]+)\/(answer|dismiss)$/))) {
         const q = s.questions.find((x) => x.id === m![1]);
         if (q) {
@@ -1353,7 +1323,6 @@ export class MockBridge implements CrossAgentsBridge {
         }
         return json(m[2] === "answer" ? 200 : 204, q);
       }
-      if (p === "/v1/repos/init") return json(200, body);
       if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/rearm$/))) {
         const id = decodeURIComponent(m[1]);
         const row = s.quota.accounts.find((a) => a.account.id === id);
@@ -1542,7 +1511,7 @@ export class MockBridge implements CrossAgentsBridge {
       this.timers.push(setTimeout(() => this.emit({ type: "agent.steer_read", data: { id: a.id, message_id } }), 1_500));
       return json(202, { message_id, queued: false, steered: true });
     }
-    const reason: QueuedReason | undefined = external ? "external_agent" : req.steer && busy ? "runtime_no_steer" : busy ? "turn_running" : undefined;
+    const reason: QueuedReason | undefined = req.steer && busy ? "runtime_no_steer" : busy ? "turn_running" : undefined;
     this.emit({ type: "agent.input", data: { id: a.id, message_id, text: req.text, queued: busy || external, from: { kind: "human" }, ...(reason ? { queued_reason: reason } : {}), ...(attachments.length ? { attachments } : {}) } });
     this.emit({
       type: "agent.delivery_changed",
@@ -1641,31 +1610,6 @@ export class MockBridge implements CrossAgentsBridge {
       { type: "agent.delivery_changed", data: { id, delivery: { state: "idle", queued: 0 } } },
       { type: "agent.status_changed", data: { id, from: "running", to: "idle" } },
     ]);
-  }
-
-  private task(run: string, key: string) {
-    const d = this.state.runs.find((x) => x.run.id === decodeURIComponent(run));
-    const k = decodeURIComponent(key).replace(/^#/, "");
-    const task = d?.tasks.find((t) => t.id === k || t.key === k);
-    return d && task ? { run: d, task } : undefined;
-  }
-
-  /** Like the hub: the person's comments reach the worker as a message; `rework` reopens the task. */
-  private review(run: string, key: string, req: TaskReviewRequest): HubResponse {
-    const found = this.task(run, key);
-    if (!found) return notFound("task");
-    const { task } = found;
-    if (!task.assignee || !["running", "waiting_answer", "passed", "stalled", "reviewing"].includes(task.status))
-      return json(409, { error: { code: "conflict", message: `#${task.key} is ${task.status}` } });
-    if (req.rework && ["passed", "stalled", "reviewing"].includes(task.status)) {
-      task.attempts += 1;
-      this.emit({ type: "task.status_changed", data: { run_id: task.run_id, id: task.id, key: task.key, from: task.status, to: "running", assignee: task.assignee } });
-    }
-    const place = (c: TaskReviewRequest["comments"][number]) => (c.line ? (c.side === "old" ? `${c.path} (old line ${c.line})` : `${c.path}:${c.line}`) : c.path);
-    const lines = req.comments.map((c) => `- ${place(c)} — ${c.text}`);
-    const parts = [req.note ?? "", lines.length ? `Review comments on #${task.key}:\n${lines.join("\n")}` : "", `---\nfrom: the person, reviewing task #${task.key}`];
-    this.emit({ type: "agent.input", data: { id: task.assignee, message_id: uid(), text: parts.filter(Boolean).join("\n\n"), queued: true, from: { kind: "human" } } });
-    return json(200, task);
   }
 
   /** Looking for the CLIs again: `202` at once, then each row's version is probed and the

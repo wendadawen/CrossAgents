@@ -6,7 +6,7 @@ import type { Spent } from "./Spent";
 import type { TaskTrace } from "./TaskTrace";
 
 /**
- * `GET /v1/runs/{key}/trace` (docs/tasks/DOGFOOD.md §8): what happened in a run, by task,
+ * `GET /v1/runs/{key}/trace`: what happened in a run, by task,
  * folded from the events (so it outlives the workers).
  */
 export type RunTrace = { run_id: RunId | null, 

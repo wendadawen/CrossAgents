@@ -39,8 +39,6 @@ pub struct OrchestratorConfig {
     /// hub's `PATH` lacks. Appended, when they exist, to the `PATH` the checks and setup run
     /// with, after the shims and the hub's own `PATH` (`workspace::worktree_env`).
     pub tool_dirs: Vec<PathBuf>,
-    /// No longer used: the hub does not nudge (H1). Kept so configurations still load.
-    pub max_nudges: u32,
     /// Soft budget for all build output under `worktrees` (`workspace::build_cache_size`):
     /// what nothing uses is reclaimed; what is in use is kept and only warned about.
     pub build_cache_limit: u64,
@@ -48,8 +46,8 @@ pub struct OrchestratorConfig {
 
 /// `build_cache_limit` unless the hub's configuration says otherwise.
 ///
-/// Each worktree builds into its own directory (`<run>/targets/<tree>`), so a run at the
-/// default parallelism of three holds up to four of them, where a repository used to share one.
+/// Each worktree builds into its own directory (`<run>/targets/<tree>`), so a run with a team
+/// of three holds up to four of them.
 /// Measured on this workspace with an empty target: `cargo check --workspace` takes 32s and
 /// 646 MB, a full `cargo test --workspace --no-run` 68s and 10 GB (debug info and every test
 /// binary). Four trees of a run are therefore up to ~40 GB, so 120 GB leaves about three runs
@@ -729,10 +727,9 @@ impl Orchestrator {
         let mut new = new;
         let team = self.gather_team(&new.config).await?;
         new.config.team = team.iter().map(|a| a.id).collect();
-        // The layers one flag used to carry: a directory outside
-        // version control has its lead and its work in it; a repository follows the
-        // person's choice. `in_place` stays the flag runs were recorded with: a directory
-        // with no branch of the hub's at all.
+        // A directory outside version control has its lead and its work in it; a repository
+        // follows the person's choice. `in_place` marks a directory with no branch of the
+        // hub's at all.
         let versioned = self.workspaces.versioned(&repo).await;
         let mode = if versioned {
             match new.lead_place {
@@ -792,7 +789,7 @@ impl Orchestrator {
                 format!("crossagents/{}", short(id))
             },
             in_place,
-            mode: Some(mode),
+            mode,
             note: None,
             plan: Vec::new(),
             lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
@@ -810,15 +807,6 @@ impl Orchestrator {
                 suffix += 1;
             }
         }
-        // A directory without version control is one place, so one task at a time there. A
-        // lead in place in a repository dispatches workers into worktrees of their own (P3),
-        // so its tasks may run side by side as any run's do.
-        run.config.max_parallel =
-            if mode.lead == LeadPlace::InPlace && mode.vcs == WorkspaceVcs::None {
-                1
-            } else {
-                run.config.max_parallel.max(1)
-            };
         run.config.max_attempts = run.config.max_attempts.max(1);
         let reused = previous
             .as_ref()
@@ -1252,8 +1240,7 @@ impl Orchestrator {
         Ok(team)
     }
 
-    /// The run's teammates. Runs created before teams existed have just their worker and
-    /// reviewer.
+    /// The run's teammates; a run with no team listed has just its worker and reviewer.
     pub(crate) async fn team_of(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
         let ids: Vec<AgentId> = if run.config.team.is_empty() {
             [Some(run.config.worker), run.config.reviewer]
@@ -1275,8 +1262,7 @@ impl Orchestrator {
 
     /// Resolves each planned task's `assignee` and `reviewer` to sessions: for a new execution
     /// session (`fresh`, the default) a teammate or any other session to copy, or, with
-    /// `fresh: false`, any session of the run's workspace that may work on it itself
-    ///. A session's role is how it was made, not what it may do: a
+    /// `fresh: false`, any session of the run's workspace that may work on it itself. A session's role is how it was made, not what it may do: a
     /// chat session (a `planner`) can review or take a task like anyone.
     pub(crate) async fn resolve_assignments(
         &self,
@@ -1444,7 +1430,7 @@ impl Orchestrator {
         plan::validate(&tasks)
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
         // A handoff that names nothing, or a step the stage gate could never release, is
-        // refused here, before anything of it takes effect (multica §2.12).
+        // refused here, before anything of it takes effect.
         self.check_routes(&tasks)
             .await
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
@@ -1606,7 +1592,6 @@ impl Orchestrator {
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -1620,7 +1605,7 @@ impl Orchestrator {
             };
             self.store.insert_task(&task).await?;
         }
-        // `spec.next` says which step follows which (multica §2.12): the step it names waits
+        // `spec.next` says which step follows which: the step it names waits
         // for the task that names it, so the plan writes the workflow once.
         self.link_next(run).await?;
         self.set_run_status(run, RunStatus::Running, None).await?;
@@ -1775,7 +1760,7 @@ The person changed: {}",
         // released.
         self.wake_stages(run, &tasks).await?;
         // Each teammate does one task at a time; a directory outside version control is one
-        // place, so one task at a time there whoever does it (docs: the team is the limit).
+        // place, so one task at a time there whoever does it.
         let roster = plan::Roster {
             default: run.config.worker,
             team: run.config.team.clone(),
@@ -1806,7 +1791,7 @@ The person changed: {}",
                 }
                 let why = format!("cannot start the task: {err}");
                 // Offline, a timeout, a directory that could not be prepared: the platform's,
-                // and worth another try at once (multica §2.5). Nothing was handed over yet.
+                // and worth another try at once. Nothing was handed over yet.
                 if tries < crate::attempts::MAX_INFRA_RETRIES
                     && task.assignee.is_none()
                     && crate::attempts::start_is_retryable(&why)
@@ -1877,7 +1862,7 @@ The person changed: {}",
 
     pub(crate) async fn dispatch(&self, run: &Run, task: &mut Task) -> Result<(), CoreError> {
         // A lead in the person's directory gives work out from a snapshot and a hub-owned
-        // integration worktree: the worker never writes where the lead works (LEAD §5).
+        // integration worktree: the worker never writes where the lead works.
         if run.leads_in_place() {
             if !run.versioned() {
                 return Err(CoreError::Conflict(
@@ -2013,7 +1998,7 @@ The person changed: {}",
             opening = format!("{opening}\n\n{note}");
         }
         // The run this dispatch starts: the opening message is its turn, and a run that ends
-        // without a report is not the task ending (multica §2.4).
+        // without a report is not the task ending.
         let envelope = self.relay_envelope(issuer, opening);
         crate::attempts::begin(task, Some(worker.id), Some(envelope.id));
         task.updated_at = Utc::now();
@@ -2300,10 +2285,7 @@ The person changed: {}",
         tokio::spawn(async move {
             let keep = targets_in_use(store.as_ref()).await;
             let pruned = tokio::task::spawn_blocking(move || {
-                let mut gone = crate::workspace::prune_all_targets(&root, &keep);
-                // The old layout: `<root>/targets/<repo>-<hash>` and `<run>/target`.
-                gone.extend(crate::workspace::prune_shared_targets(&root, 0));
-                gone.extend(crate::workspace::prune_legacy_run_targets(&root));
+                let gone = crate::workspace::prune_all_targets(&root, &keep);
                 let used = crate::workspace::build_cache_size(&root);
                 (gone, used)
             })
@@ -2581,7 +2563,7 @@ The person changed: {}",
     /// An agent's turn ended (or it crashed) while its task still waits for its report. The
     /// run is recorded; a platform fault is retried where trying again may help, and one that
     /// a retry cannot fix (`agent_error`) stops the task and says why. The task itself never
-    /// counts as done because a run ended (multica §2.4–2.5).
+    /// counts as done because a run ended.
     async fn on_idle(
         &self,
         agent: AgentId,
@@ -2716,7 +2698,7 @@ The person changed: {}",
     }
 }
 
-/// How `task`'s worker takes it: in a new CLI session of its own/// an escalated task), or in the conversation it has now (`fresh: false`).
+/// How `task`'s worker takes it: in a new CLI session of its own (`fresh: true`), or in the conversation it has now (`fresh: false`).
 pub(crate) fn worker_session(task: &Task) -> SegmentSession {
     if task.worker_fresh {
         SegmentSession::New

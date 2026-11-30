@@ -53,6 +53,5 @@ efforts_by_model: { [key in string]: Array<string> },
 speeds_by_model: { [key in string]: Array<ModelSpeed> }, 
 /**
  * Where its CLI is on this machine, for native drivers; `None` for ACP agents
- * (docs/DESIGN.md §9.3).
  */
 cli?: CliInfo, };

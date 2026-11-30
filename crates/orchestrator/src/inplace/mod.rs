@@ -70,8 +70,7 @@ pub async fn unchanged(dir: &Path, recorded: &str) -> bool {
     matches!(snapshot(dir).await, Ok(now) if now == recorded)
 }
 
-/// What `dir` changed since `base`, read-only: nothing is staged, not even an intent to add
-///. Tracked files are diffed from where `base` and the commit
+/// What `dir` changed since `base`, read-only: nothing is staged, not even an intent to add. Tracked files are diffed from where `base` and the commit
 /// checked out part, so committed and uncommitted work both show; every untracked file is
 /// handed in as a new file, ignored ones left out as git leaves them out.
 pub async fn diff(dir: &Path, base: &str) -> Result<String, CoreError> {

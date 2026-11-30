@@ -2,7 +2,6 @@
 // model, reasoning effort). Pure, so the defaults and what is read back are tested
 // (team.test.ts); the rows themselves are in team.tsx.
 
-import type { RunPolicy } from "@bindings/RunPolicy";
 import { workerModelFor } from "./models.ts";
 
 /** A model to run on, and which login of its vendor pays for it (absent: the default one). */
@@ -47,11 +46,4 @@ export function teamOffered(team: Member[], offered: { name: string; models: str
 export function teamLine(members: number): string {
   if (members === 0) return "还没有队员 · 任务由 Leader 的副本一个一个做";
   return `${members} 人 · 最多同时做 ${members} 个任务`;
-}
-
-/** The caps typed on the form ($, minutes, thousands of tokens), blank for none. */
-export function budgetOf(usd: string, minutes: string, kTokens: string): RunPolicy["budget"] {
-  const num = (s: string) => (s.trim() && Number(s) > 0 ? Number(s) : null);
-  const k = num(kTokens);
-  return { max_usd: num(usd), max_minutes: num(minutes), max_tokens: k === null ? null : Math.round(k * 1000) };
 }

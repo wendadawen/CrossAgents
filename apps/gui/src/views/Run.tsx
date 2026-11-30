@@ -7,7 +7,7 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
-import { HandoffChain, isEscalated } from "../handoff";
+import { HandoffChain } from "../handoff";
 import { TaskRuns } from "../attempts";
 import {
   Avatar,
@@ -342,8 +342,8 @@ export function usePlanApproval(run: Run, busy: boolean) {
         const agent = assigneeOf(task);
         if (agent && permissionOf(agent) !== permOf(task)) await applyPermission(agent, permOf(task));
       }
-      // null keeps what the run has: its policy and the hub's parallelism.
-      return await api.approveRun(run.id, { policy: null, max_parallel: null, assignees, overrides: Object.keys(overrides).length ? overrides : null });
+      // null keeps what the run has: its policy.
+      return await api.approveRun(run.id, { policy: null, assignees, overrides: Object.keys(overrides).length ? overrides : null });
     } catch (err) {
       // A task the hub will not assign (`task "a": Cursor: ...`): its reason goes on that row.
       setRefused(refusedTasks(errorText(err), run.plan.map((t) => t.key)));
@@ -546,7 +546,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <dt>执行</dt>
             <dd>
               {task.assignee ? <a href={sessionHref(task.assignee)}>{agentName(agents.data, task.assignee)}</a> : "—"}
-              {isEscalated(task) && <span className="chip warn" style={{ marginLeft: 6 }}>已升级</span>}
             </dd>
             {task.reviewer && (
               <>

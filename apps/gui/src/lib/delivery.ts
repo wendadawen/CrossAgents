@@ -20,7 +20,6 @@ export type DeliveryOutcome = "unreachable" | "outcome_unknown";
 const REASON_TEXT: Record<QueuedReason, string> = {
   turn_running: "本轮结束后发送",
   owner_queue_ahead: "前面还有你的消息在排队",
-  external_agent: "它不在 hub 里跑，等它自己来取",
   runtime_no_steer: "这个驱动不能插话，已排到下一轮",
   no_active_turn: "这一轮刚结束，已排到下一轮",
   steer_write_failed: "没插进去，也没有排队；要发送请重发一次",

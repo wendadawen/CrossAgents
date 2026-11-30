@@ -252,8 +252,7 @@ pub enum OutputCapture {
     LogOnly,
 }
 
-/// One command outside the tool checks: an event hook or a resident service
-///. Everything a tool gets — snapshot cwd, hub env, token, process
+/// One command outside the tool checks: an event hook or a resident service. Everything a tool gets — snapshot cwd, hub env, token, process
 /// tree, log — is the same; only the group and schema checks and the result protocol are
 /// left out.
 pub struct CommandSpec {
@@ -474,8 +473,7 @@ impl Runner {
     }
 
     /// Issues a token for `extension` at `level`. It stops working the moment the guard is
-    /// dropped, so one guard lives exactly as long as its process tree
-    ///. Never outlives the hub: the table is memory only.
+    /// dropped, so one guard lives exactly as long as its process tree. Never outlives the hub: the table is memory only.
     pub fn issue_token(&self, extension: &str, level: ExtensionAccess) -> TokenGuard {
         let token = format!(
             "ca-ext-{}{}",
@@ -691,8 +689,7 @@ impl Runner {
         Ok(accepted)
     }
 
-    /// Starts one command outside the tool checks: a hook or a service
-    ///. It returns at once; await [`CommandRun::wait`]. Must run
+    /// Starts one command outside the tool checks: a hook or a service. It returns at once; await [`CommandRun::wait`]. Must run
     /// inside a tokio runtime. A hook takes a tool-call slot, so an over-limit event is
     /// dropped here with [`CallError::Busy`] and nothing runs; a service never waits for one.
     pub fn start_command(&self, spec: CommandSpec) -> Result<CommandRun, CallError> {

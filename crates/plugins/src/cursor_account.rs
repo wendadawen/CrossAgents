@@ -16,7 +16,7 @@
 //! ([`AccountProvider::multi_account`]).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -788,6 +788,7 @@ impl AccountProvider for CursorAccounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use serde_json::json;
 
     fn account(home: &Path) -> Account {

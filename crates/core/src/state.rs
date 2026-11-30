@@ -62,7 +62,7 @@ impl TaskStatus {
                 | (Stalled, Running | Passed | WaitingAnswer | Verifying)
                 | (Passed, Running | Verifying)
                 | (Reviewing, Running)
-                // Earlier pipeline states, still found in older runs.
+                // The automatic-retry pipeline states.
                 | (Pending, Running)
                 | (Running, WaitingAnswer | Retrying | Escalated)
                 | (WaitingAnswer, Running)

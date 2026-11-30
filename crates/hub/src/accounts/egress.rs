@@ -4,7 +4,7 @@ use chrono::Utc;
 use crossagents_api_types::{EgressFingerprint, ExitProbeInfo};
 use crossagents_core::{
     Account, Agent, AgentId, CoreError, EgressPolicy, EventKind, HumanItem, HumanItemKind,
-    HumanItemStatus, Store,
+    HumanItemStatus,
 };
 
 use super::{Accounts, EgressSettings};

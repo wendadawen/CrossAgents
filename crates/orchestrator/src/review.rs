@@ -382,8 +382,7 @@ fn same_commit(given: &str, current: &str) -> bool {
 
 impl Orchestrator {
     /// What landing the run would bring into its base branch — and, for a lead working in the
-    /// person's own directory, what differs there now, since the run has no branch of its own
-    ///. Read-only: the person's staging area is not the hub's, so the
+    /// person's own directory, what differs there now, since the run has no branch of its own. Read-only: the person's staging area is not the hub's, so the
     /// diff never stages an intent to add (`crate::inplace::diff`).
     pub async fn run_changes(&self, run: RunId) -> Result<Changes, CoreError> {
         let run = self.store.get_run(run).await?;
@@ -955,9 +954,8 @@ impl Orchestrator {
         let worker = if alive {
             old
         } else {
-            // The session is gone (an execution session cloned for it before teammates did
-            // the work themselves, archived since): the teammate it was for takes it over,
-            // in a new session in the same worktree.
+            // The session is gone: the teammate it was for takes it over, in a new session in
+            // the same worktree.
             let template = task.worker_template.unwrap_or(old);
             let me = self.store.get_agent(&AgentKey::Id(template)).await?;
             self.take_self(

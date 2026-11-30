@@ -18,7 +18,7 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "process", "time", "rt"] }
 tracing.workspace = true
-ts-rs = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true, features = ["no-serde-warnings"] }
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]

@@ -79,8 +79,7 @@ pub trait WorkspaceProvider: Send + Sync {
         }
         self.land(repo, base, branch, mode, message).await
     }
-    /// Merges what `base` gained into the branch checked out at `into`, before landing
-    ///. On conflict nothing changes and the conflicts are told.
+    /// Merges what `base` gained into the branch checked out at `into`, before landing. On conflict nothing changes and the conflicts are told.
     async fn sync_base(&self, into: &Path, base: &str) -> Result<Synced, CoreError>;
     /// Removes the working copy at `path`; with `delete_branch`, also `branch`.
     async fn remove(&self, repo: &Path, path: &Path, branch: Option<&str>)
@@ -788,8 +787,8 @@ pub const SHARED_TARGETS: &str = "targets";
 /// `<root>/<run>/targets/<tree>`: one build directory per worktree - the run's checkout is
 /// `integration`, a task's is its key. The worker and the hub's checks in the same worktree
 /// share it; another worktree never does, because workspace members have the same package
-/// names and versions there, so their artefacts overwrite each other (fake "unresolved import"
-/// errors:).
+/// names and versions there, so their artefacts overwrite each other (fake "unresolved
+/// import" errors).
 pub fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
     worktree_path(root, run, SHARED_TARGETS).join(tree)
 }
@@ -935,59 +934,22 @@ pub fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEn
 /// The run worktree `cwd` is in under `root`, and its build directory ([`target_dir`]). The
 /// build directory lies outside every checkout, so nothing commits it, and is
 /// absolute: a relative one would follow every `cd`. `None` for a directory that is nobody's
-/// checkout: the build directories themselves, the run's own directory, the old shared ones,
+/// checkout: the build directories themselves, the run's own directory,
 /// and everything outside.
 pub fn worktree_dirs(root: &Path, cwd: &Path) -> Option<(PathBuf, PathBuf)> {
     let canon = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let (root, cwd) = (canon(root), canon(cwd));
     let mut parts = cwd.strip_prefix(&root).ok()?.components();
     let run = parts.next()?.as_os_str().to_string_lossy().into_owned();
-    // `<root>/targets/<repo>-<hash>`: where every run of a repository used to build.
-    if run == SHARED_TARGETS {
-        return None;
-    }
     let tree = parts.next()?.as_os_str().to_string_lossy().into_owned();
-    // `<root>/<run>` itself is no checkout, and neither are `<run>/targets` (nor a shell in
-    // the old `<run>/target`).
-    if tree == SHARED_TARGETS || tree == "target" {
+    // `<root>/<run>` itself is no checkout, and neither is `<run>/targets`.
+    if tree == SHARED_TARGETS {
         return None;
     }
     Some((
         worktree_path(&root, &run, &tree),
         target_dir(&root, &run, &tree),
     ))
-}
-
-/// `<name>-<hash>` of the repository `worktree` is a working copy of: its `.git` file names
-/// the worktree's git directory, whose `commondir` (or grandparent) is the repository's.
-fn repo_key(worktree: &Path) -> Option<String> {
-    let common = common_dir(worktree)?;
-    let repo = if common.file_name()? == ".git" {
-        common.parent()?
-    } else {
-        &common
-    };
-    let name: String = repo
-        .file_name()?
-        .to_string_lossy()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    // FNV-1a: stable across builds, unlike `DefaultHasher`.
-    let mut path = common.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        path = path.to_lowercase();
-    }
-    let hash = path.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Some(format!("{name}-{:08x}", hash & 0xffff_ffff))
 }
 
 /// The repository's git directory, from `worktree`'s `.git` file.
@@ -1010,43 +972,6 @@ pub fn common_repo(worktree: &Path) -> Option<PathBuf> {
     } else {
         Some(common)
     }
-}
-
-/// Removes each old shared build directory (`<root>/targets/*`, where every run of a
-/// repository used to build) that none of them uses any more. Nothing writes them now
-/// (`worktree_env`), so this only finishes the old layout off: `limit` is 0 in practice, and a
-/// directory some run's worktree still maps to its repository stays. Renamed first, so a build
-/// that starts meanwhile gets a fresh directory, and a directory a process still holds (Windows
-/// refuses the rename) stays. Returns what went, with its size. Blocking: walks the
-/// directories to size them.
-pub fn prune_shared_targets(root: &Path, limit: u64) -> Vec<(PathBuf, u64)> {
-    let shared = root.join(SHARED_TARGETS);
-    let Ok(entries) = std::fs::read_dir(&shared) else {
-        return Vec::new();
-    };
-    let entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    // Left by an earlier pass that could not finish deleting.
-    for trash in entries.iter().filter(|p| is_trash(p)) {
-        let _ = std::fs::remove_dir_all(trash);
-    }
-    let in_use = keys_in_use(root);
-    let mut removed = Vec::new();
-    for dir in entries.iter().filter(|p| p.is_dir() && !is_trash(p)) {
-        let Some(key) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        if in_use.contains(&key) {
-            continue;
-        }
-        let size = dir_size(dir);
-        if size <= limit {
-            continue;
-        }
-        if let Some(gone) = remove_build_dir(dir, size) {
-            removed.push(gone);
-        }
-    }
-    removed
 }
 
 fn is_trash(path: &Path) -> bool {
@@ -1161,29 +1086,8 @@ pub fn remove_target(root: &Path, run: &str, tree: &str) -> Vec<(PathBuf, u64)> 
         }
     }
     let _ = std::fs::remove_dir(worktree_path(root, run, SHARED_TARGETS));
-    // The old fallback for a worktree whose repository could not be told; nothing writes it.
-    let legacy = worktree_path(root, run, "target");
-    if legacy.is_dir() && !has_other_trees(root, run) {
-        let size = dir_size(&legacy);
-        if let Some(gone) = remove_build_dir(&legacy, size) {
-            removed.push(gone);
-        }
-    }
     let _ = std::fs::remove_dir(root.join(run));
     removed
-}
-
-/// Whether anything besides build directories is left in a run's directory.
-fn has_other_trees(root: &Path, run: &str) -> bool {
-    std::fs::read_dir(root.join(run))
-        .map(|rd| {
-            rd.flatten().map(|e| e.path()).any(|p| {
-                p.is_dir()
-                    && p.file_name()
-                        .is_some_and(|n| n != "target" && n != SHARED_TARGETS && !is_trash(&p))
-            })
-        })
-        .unwrap_or(false)
 }
 
 /// The whole build area of a run that is going away: every `<run>/targets/*` (not only the
@@ -1208,13 +1112,6 @@ pub fn remove_run_build_dirs(root: &Path, run: &str) -> Vec<(PathBuf, u64)> {
         }
     }
     let _ = std::fs::remove_dir(&targets);
-    let legacy = worktree_path(root, run, "target");
-    if legacy.is_dir() {
-        let size = dir_size(&legacy);
-        if let Some(gone) = remove_build_dir(&legacy, size) {
-            removed.push(gone);
-        }
-    }
     let _ = std::fs::remove_dir(root.join(run));
     removed
 }
@@ -1261,42 +1158,7 @@ pub fn remove_run_targets_except(
     removed
 }
 
-/// Removes `<root>/<run>/target` (the old fallback, where a worktree whose repository could not
-/// be told used to build) once the run has no checkout left to build anything, and the run's
-/// directory when it is empty. Blocking: sizes what it removes.
-pub fn prune_legacy_run_targets(root: &Path) -> Vec<(PathBuf, u64)> {
-    let mut removed = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return removed;
-    };
-    for run in entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n != SHARED_TARGETS))
-    {
-        let target = run.join("target");
-        let busy = std::fs::read_dir(&run)
-            .map(|rd| {
-                rd.flatten().map(|e| e.path()).any(|p| {
-                    p.is_dir()
-                        && p.file_name()
-                            .is_some_and(|n| n != "target" && n != SHARED_TARGETS && !is_trash(&p))
-                })
-            })
-            .unwrap_or(true);
-        if target.is_dir() && !busy {
-            let size = dir_size(&target);
-            if let Some(gone) = remove_build_dir(&target, size) {
-                removed.push(gone);
-            }
-        }
-        let _ = std::fs::remove_dir(&run);
-    }
-    removed
-}
-
-/// Bytes of build output under `root`: each run's `<run>/targets/*`, the old `<run>/target`,
-/// and the old shared `<root>/targets/*`. Blocking: walks them.
+/// Bytes of build output under `root`: each run's `<run>/targets/*`. Blocking: walks them.
 pub fn build_cache_size(root: &Path) -> u64 {
     let mut total = 0;
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -1306,53 +1168,17 @@ pub fn build_cache_size(root: &Path) -> u64 {
         if !run.is_dir() {
             continue;
         }
-        if run.file_name().is_some_and(|n| n == SHARED_TARGETS) {
-            total += std::fs::read_dir(&run)
-                .map(|rd| rd.flatten().map(|e| dir_size(&e.path())).sum::<u64>())
-                .unwrap_or(0);
-            continue;
-        }
         total += std::fs::read_dir(&run)
             .map(|rd| {
                 rd.flatten()
                     .map(|e| e.path())
-                    .filter(|p| {
-                        p.is_dir()
-                            && p.file_name()
-                                .is_some_and(|n| n == "target" || n == SHARED_TARGETS)
-                    })
+                    .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n == SHARED_TARGETS))
                     .map(|p| dir_size(&p))
                     .sum::<u64>()
             })
             .unwrap_or(0);
     }
     total
-}
-
-/// The old shared build directories some worktree under `root` (`<root>/<run>/<tree>`) maps to:
-/// nothing builds there any more, but a run that is still working may be about to.
-fn keys_in_use(root: &Path) -> std::collections::HashSet<String> {
-    let dirs = |dir: &Path| -> Vec<PathBuf> {
-        std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    dirs(root)
-        .iter()
-        .filter(|run| run.file_name().is_some_and(|n| n != SHARED_TARGETS))
-        .flat_map(|run| dirs(run))
-        // `<run>/targets` and `<run>/target` are build directories, not checkouts.
-        .filter(|tree| {
-            tree.file_name()
-                .is_some_and(|n| n != SHARED_TARGETS && n != "target")
-        })
-        .filter_map(|tree| repo_key(&tree))
-        .collect()
 }
 
 /// Bytes of the files under `dir`, not following links.
@@ -1518,13 +1344,8 @@ mod tests {
         // The worker and the hub's checks in one checkout build together; a subdirectory too.
         std::fs::create_dir_all(task.join("src")).unwrap();
         assert_eq!(target(&task.join("src")), target(&task));
-        // Build directories, the run's own directory and the old shared ones are no checkouts.
-        for cwd in [
-            target(&task),
-            root.join("ab12cd34"),
-            root.join("ab12cd34").join("target"),
-            root.join(SHARED_TARGETS).join("repo-0000aaaa"),
-        ] {
+        // Build directories and the run's own directory are no checkouts.
+        for cwd in [target(&task), root.join("ab12cd34")] {
             assert_eq!(worktree_dirs(&root, &cwd), None, "{}", cwd.display());
         }
     }
@@ -1622,36 +1443,12 @@ mod tests {
         assert!(!trash.exists(), "a leftover of an interrupted delete goes");
     }
 
-    #[tokio::test]
-    async fn old_shared_directories_go_once_no_run_maps_to_them() {
-        let repo = repo().await;
+    #[test]
+    fn the_build_cache_is_counted_and_a_missing_root_is_empty() {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().join("worktrees");
-        let open = worktree_path(&root, "ab12cd34", "integration");
-        GitWorkspaces
-            .create(repo.path(), "ca/open", "main", &open)
-            .await
-            .unwrap();
-        let shared = root.join(SHARED_TARGETS);
-        let busy = shared.join(repo_key(&open).unwrap());
-        let (idle, leftover) = (shared.join("gone-0000aaaa"), shared.join(".trash-old-1"));
-        for dir in [&busy, &idle, &leftover] {
-            built(dir, 100);
-        }
-
-        // Every one of them is past the limit; only the one a live worktree maps to stays.
-        assert_eq!(prune_shared_targets(&root, 0), [(idle.clone(), 100)]);
-        assert!(!idle.exists() && !leftover.exists());
-        assert!(busy.exists());
-        // The old fallback `<run>/target` goes once nothing else is in the run's directory.
-        let legacy = root.join("ab12cd34").join("target");
-        built(&legacy, 100);
-        std::fs::remove_dir_all(&open).unwrap();
-        assert_eq!(prune_legacy_run_targets(&root), [(legacy.clone(), 100)]);
-        assert!(!legacy.exists());
-        // What is left is counted, and the old shared directory goes with it.
+        built(&target_dir(&root, "ab12cd34", "auth"), 100);
         assert!(build_cache_size(&root) >= 100);
-        assert_eq!(prune_shared_targets(&root, 0), [(busy.clone(), 100)]);
         assert_eq!(build_cache_size(&home.path().join("nowhere")), 0);
         assert!(
             prune_run_targets(&home.path().join("nowhere"), "x", &Default::default()).is_empty()

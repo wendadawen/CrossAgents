@@ -1,7 +1,6 @@
 //! Where agents belong and what holds them: each agent's home is its
 //! workspace, and a claim in the store says which run (and task) it works for now.
 
-use std::path::PathBuf;
 
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentKey, ClaimRole, CoreError, EventKind, NEW_SESSION,
@@ -10,74 +9,13 @@ use crossagents_core::{
 };
 
 use crate::brief;
-use crate::engine::{Orchestrator, short};
+use crate::engine::Orchestrator;
 use crate::host::{Route, RouteMode};
 
-/// Agent config key from before homes: the directory a lead lived in before a run moved it
-/// into its checkout. Read once, by [`Orchestrator::migrate_homes`], and dropped.
-const LEAD_HOME: &str = "lead_home";
-
 impl Orchestrator {
-    /// Gives agents from before homes the workspace they belong to: a lead the run moved in
-    /// gets the directory it came from (`lead_home`, which goes); an agent living in a run's
-    /// worktree gets that run's repository. Run at hub start; doing it again changes nothing.
-    /// Returns who moved, by name, with their home.
-    pub async fn migrate_homes(&self) -> Result<Vec<(String, PathBuf)>, CoreError> {
-        let runs = self.store.list_runs().await?;
-        let mut moved = Vec::new();
-        for agent in self.store.list_agents().await? {
-            let lead_home = agent
-                .config
-                .get(LEAD_HOME)
-                .and_then(serde_json::Value::as_str)
-                .map(PathBuf::from);
-            let home = match &lead_home {
-                Some(home) => Some(home.clone()),
-                None => agent
-                    .home()
-                    .strip_prefix(&self.config.worktrees)
-                    .ok()
-                    .and_then(|rest| rest.components().next())
-                    .and_then(|dir| {
-                        let dir = dir.as_os_str().to_string_lossy();
-                        runs.iter().find(|r| short(r.id) == dir.as_ref())
-                    })
-                    .map(|run| run.repo.clone()),
-            };
-            if lead_home.is_none()
-                && home.is_none()
-                && agent.home().starts_with(&self.config.worktrees)
-            {
-                tracing::warn!(agent = %agent.name, home = %agent.home().display(), "lives in the worktree of a run that is gone; its home stays there");
-            }
-            let Some(home) = home else { continue };
-            if home != agent.home() {
-                self.store.update_agent_home(agent.id, &home).await?;
-            }
-            if lead_home.is_some() {
-                let mut config = agent.config.clone();
-                if let Some(map) = config.as_object_mut() {
-                    map.remove(LEAD_HOME);
-                }
-                self.store.update_agent_config(agent.id, &config).await?;
-            }
-            if home != agent.home() || lead_home.is_some() {
-                let agent = self.store.get_agent(&AgentKey::Id(agent.id)).await?;
-                self.publish(EventKind::AgentUpdated {
-                    agent: agent.clone(),
-                })
-                .await;
-                moved.push((agent.name, home));
-            }
-        }
-        Ok(moved)
-    }
-
     /// Drops claims left by runs and tasks that ended (or went) while no hub was there to
-    /// let go of them, and gives open runs from before claims theirs (see
-    /// [`Self::backfill_claims`]). Run at hub start. Returns how many were dropped.
+    /// let go of them. Run at hub start. Returns how many were dropped.
     pub async fn settle_claims(&self) -> Result<usize, CoreError> {
-        self.backfill_claims().await?;
         let mut dropped = 0;
         for claim in self.store.list_claims(None).await? {
             let run_open = match self.store.get_run(claim.run_id).await {
@@ -103,49 +41,6 @@ impl Orchestrator {
             }
         }
         Ok(dropped)
-    }
-
-    /// Open runs from before claims hold nothing, so ending them would let nobody go: their
-    /// lead, and each open task's worker and reviewer, are claimed for them as they are now.
-    /// A lead the run moved in (`lead_home`) is the agent itself; the rest were copies and
-    /// clones made for the run. Agents some claim already holds are left as they are.
-    async fn backfill_claims(&self) -> Result<(), CoreError> {
-        for run in self.store.list_runs().await? {
-            if run.status.is_terminal() || !self.store.list_claims(Some(run.id)).await?.is_empty() {
-                continue;
-            }
-            let mut claims = Vec::new();
-            if let Ok(lead) = self.store.get_agent(&AgentKey::Id(run.planner)).await
-                && !run.in_place
-                && lead.cwd == self.integration_path(&run)
-            {
-                let moved = lead.config.get(LEAD_HOME).is_some();
-                claims.push(AgentClaim::new(
-                    lead.id,
-                    run.id,
-                    None,
-                    ClaimRole::Lead,
-                    !moved,
-                ));
-            }
-            for task in self.store.list_tasks(run.id).await? {
-                if task.status.is_terminal() {
-                    continue;
-                }
-                for (agent, role) in [
-                    (task.assignee, ClaimRole::Worker),
-                    (task.reviewer, ClaimRole::Reviewer),
-                ] {
-                    if let Some(agent) = agent {
-                        claims.push(AgentClaim::new(agent, run.id, Some(task.id), role, true));
-                    }
-                }
-            }
-            for claim in claims {
-                self.store.claim_agent(&claim).await?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -235,8 +130,7 @@ impl Orchestrator {
             .await
             .unwrap_or_else(|| agent.to_string());
         // The task's work is over for a teammate that did it (not for one that only
-        // reported it: the accepted task is merged): whatever it still does for it stops,
-        // as the end of an execution session used to stop it.
+        // reported it: the accepted task is merged): whatever it still does for it stops.
         if !claim.fresh
             && claim.role == ClaimRole::Worker
             && ending != Some(TaskStatus::Merged)
@@ -519,7 +413,7 @@ impl Orchestrator {
 /// (`worker_session` / `reviewer_session`). Rework, an answer or a reminder that comes
 /// after the teammate was moved or its session changed finds the task's own conversation,
 /// not whatever it did last. Nothing when it is there already, when no session is
-/// recorded yet, or for an execution session of a task from before (its own agent).
+/// recorded yet.
 pub(crate) async fn rejoin_segment(
     store: &dyn crossagents_core::Store,
     host: &dyn crate::host::AgentHost,

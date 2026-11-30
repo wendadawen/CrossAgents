@@ -4,8 +4,7 @@ import type { ExtensionFileChange } from "./ExtensionFileChange";
 
 /**
  * `GET /v1/extensions/{name}/pending/diff`: the snapshot waiting for approval against the
- * version running now, so the approval screen can show what changes (docs/EXTENSIONS.md
- * §3, §6). 404 when nothing is pending.
+ * version running now, so the approval screen can show what changes. 404 when nothing is pending.
  */
 export type ExtensionDiffResponse = { name: string, 
 /**

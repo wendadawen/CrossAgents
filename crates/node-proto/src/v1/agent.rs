@@ -207,8 +207,6 @@ impl From<WireAgentCommandKind> for core::AgentCommandKind {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAgentProfile {
     #[serde(default)]
-    pub display_name: Option<String>,
-    #[serde(default)]
     pub avatar: Option<String>,
     #[serde(default)]
     pub avatar_image: Option<String>,
@@ -218,7 +216,6 @@ pub struct WireAgentProfile {
 impl From<&core::AgentProfile> for WireAgentProfile {
     fn from(v: &core::AgentProfile) -> Self {
         Self {
-            display_name: v.display_name.clone(),
             avatar: v.avatar.clone(),
             avatar_image: v.avatar_image.clone(),
             color: v.color.clone(),
@@ -228,7 +225,6 @@ impl From<&core::AgentProfile> for WireAgentProfile {
 impl From<WireAgentProfile> for core::AgentProfile {
     fn from(v: WireAgentProfile) -> Self {
         Self {
-            display_name: v.display_name,
             avatar: v.avatar,
             avatar_image: v.avatar_image,
             color: v.color,

@@ -165,7 +165,7 @@ async fn setup() -> (tempfile::TempDir, TestHub) {
     (repo, t)
 }
 
-/// R1 §3.4: only a run that ended can go, and cancelling it first is the way.
+/// Only a run that ended can go, and cancelling it first is the way.
 #[tokio::test]
 async fn a_run_that_is_still_open_must_be_cancelled_first() {
     let (repo, t) = setup().await;
@@ -190,7 +190,7 @@ async fn a_run_that_is_still_open_must_be_cancelled_first() {
     );
 }
 
-/// R1 §3.4: a landed run takes its branches with it, leaves `/v1/runs`, and says so on the
+/// A landed run takes its branches with it, leaves `/v1/runs`, and says so on the
 /// event stream. Finishing retains the lead and its checkout but reclaims the build trees;
 /// landing (last round, clean checkout, idle lead) archives the copy and removes the
 /// checkout, so deleting is left with the branches.
@@ -276,7 +276,7 @@ async fn a_landed_run_goes_with_its_worktrees_branches_and_lead() {
     );
 }
 
-/// R1 §3.4: an unlanded run's branch is all its changes exist in, so it stays unless asked
+/// An unlanded run's branch is all its changes exist in, so it stays unless asked
 /// for; a second run deleted with `branches=true` takes its branch too.
 #[tokio::test]
 async fn an_unlanded_run_keeps_its_branch_unless_asked() {
@@ -309,7 +309,7 @@ async fn an_unlanded_run_keeps_its_branch_unless_asked() {
     assert_eq!(branches(repo.path()), vec![first_branch]);
 }
 
-/// R1 §3.4: work left uncommitted in the checkout would be thrown away, so it answers 409
+/// Work left uncommitted in the checkout would be thrown away, so it answers 409
 /// with the files; `force` goes ahead.
 #[tokio::test]
 async fn a_dirty_checkout_asks_for_force() {
@@ -361,7 +361,7 @@ async fn a_dirty_checkout_asks_for_force() {
     );
 }
 
-/// R1 §3.4: the conversation that proposed the Work is not the run's to delete.
+/// The conversation that proposed the Work is not the run's to delete.
 #[tokio::test]
 async fn the_conversation_that_proposed_the_work_stays() {
     let (_repo, t) = setup().await;
@@ -454,14 +454,13 @@ async fn a_lead_moved_into_the_run_goes_back_home() {
     assert_eq!(done["warnings"], json!([]), "{done}; back={back}");
     assert_eq!(back["cwd"], json!(repo.path()), "{back}");
     assert!(back["archived_at"].is_null(), "{back}");
-    assert!(back["config"].get("lead_home").is_none(), "{back}");
     assert!(
         !Path::new(moved["cwd"].as_str().unwrap()).exists(),
         "{moved}"
     );
 }
 
-/// S1 §7: the lead copied for a run has a driver that resumes a session only where it ran.
+/// The lead copied for a run has a driver that resumes a session only where it ran.
 /// Once the run is deleted that directory is gone, so restoring the copy and talking to it
 /// cannot carry on its conversation: both say so, and the next session is a new one — never
 /// a resume that quietly starts over.

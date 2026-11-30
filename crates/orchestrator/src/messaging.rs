@@ -226,12 +226,10 @@ impl Orchestrator {
             ),
             None => (Value::Null, Vec::new(), Vec::new()),
         };
-        let everyone = self.store().list_agents().await?;
-        let relations = crate::relations::Relations::of(self.store().as_ref(), &everyone).await?;
+        let relations = crate::relations::Relations::of(self.store().as_ref()).await?;
         let mine = relations.json(caller.id);
         Ok(json!({
             "name": caller.name,
-            "display_name": caller.profile.display_name,
             "role": caller.role,
             "groups": self.groups(caller).await.iter().map(|g| g.name()).collect::<Vec<_>>(),
             "plugin": caller.plugin,
@@ -241,7 +239,6 @@ impl Orchestrator {
             "tasks_assigned": assigned,
             "tasks_issued": issued,
             "now": mine["now"],
-            "session_of": mine["session_of"],
             "tools": tools,
         }))
     }
@@ -275,7 +272,7 @@ impl Orchestrator {
             .filter(|run| !run.status.is_terminal());
         let about = |id: AgentId| sessions.iter().find(|s| s.agent.id == id).map(|s| s.json());
         let everyone = self.store().list_agents().await?;
-        let relations = crate::relations::Relations::of(self.store().as_ref(), &everyone).await?;
+        let relations = crate::relations::Relations::of(self.store().as_ref()).await?;
         let mut agents: Vec<Value> = Vec::new();
         for a in everyone {
             if a.archived_at.is_some() {
@@ -304,7 +301,6 @@ impl Orchestrator {
                     "busy_with": held,
                     "last_execution": session.and_then(|s| s["last_execution"].as_str().map(str::to_owned)),
                     "now": rel["now"],
-                    "session_of": rel["session_of"],
                 })
             });
         }
@@ -328,8 +324,6 @@ impl Orchestrator {
                 &s.agent,
                 run.as_ref().map(|r| &r.config.policy)
             ));
-            let rel = relations.json(s.agent.id);
-            entry["session_of"] = rel["session_of"].clone();
             entry["note"] = json!("archived: assign with fresh: false and restore: true to use it");
             agents.push(entry);
         }
@@ -645,7 +639,7 @@ impl Orchestrator {
                 ));
             }
         };
-        // A wait lasts at most `WAIT_MAX_DAYS` (multica §2.1): longer is cut to that, and the
+        // A wait lasts at most `WAIT_MAX_DAYS`: longer is cut to that, and the
         // wake says the thing waited for did not happen instead of staying silent for weeks.
         let cap = Utc::now() + crate::watch::wait_max();
         let wait_expired = requested > cap;
@@ -754,8 +748,7 @@ impl Orchestrator {
             target,
             on,
             created_at: Utc::now(),
-            // The default wait; a rule that never fires is woken once when it runs out
-            // (multica §2.1).
+            // The default wait; a rule that never fires is woken once when it runs out.
             expires_at: None,
             chain: 0,
             health: crossagents_core::Health::default(),

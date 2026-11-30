@@ -12,13 +12,9 @@ export type CreateRunRequest = { request: string, title: string | null, planner:
  */
 fresh?: boolean, restore?: boolean, 
 /**
- * Template for workers. Omitted: the lead's own model, cloned (docs/tasks/W1.md).
+ * Template for workers. Omitted: the lead's own model, cloned.
  */
-worker?: string, escalate: string | null, reviewer: string | null, auto_approve: boolean, 
-/**
- * Ignored: the team's size is the limit (each teammate does one task at a time).
- */
-max_parallel: number | null, max_attempts: number | null, 
+worker?: string, reviewer: string | null, auto_approve: boolean, max_attempts: number | null, 
 /**
  * The team, by name; exactly these (plus the worker and reviewer). Omitted: just the
  * default worker.
@@ -30,7 +26,7 @@ team: Array<string> | null,
  */
 policy?: RunPolicy, 
 /**
- * Where the lead works (docs/tasks/LEAD.md §2): in the person's own directory
+ * Where the lead works: in the person's own directory
  * (`in_place`), or in a checkout the hub makes (the default). A directory outside
  * version control gets one in place whatever this says.
  */

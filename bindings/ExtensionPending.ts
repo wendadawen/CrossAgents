@@ -3,7 +3,7 @@ import type { AgentId } from "./AgentId";
 import type { ExtensionVersion } from "./ExtensionVersion";
 
 /**
- * A snapshot waiting for a person to approve it (docs/EXTENSIONS.md §6). The hub notices a
+ * A snapshot waiting for a person to approve it. The hub notices a
  * changed source directory by polling and records one; `extension_request_enable` records
  * one at once. It never times out and has no default answer.
  */

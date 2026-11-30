@@ -296,7 +296,7 @@ impl Orchestrator {
                 "reason": "the integration workspace has no commit to apply",
             }));
         }
-        // A new run may not take the directory while it is written in (LEAD §7); nor may an
+        // A new run may not take the directory while it is written in; nor may an
         // apply write under a run that took it after this one ended.
         let _gate = self.dir_gate(&run.repo).await;
         if let Some(holder) = self.dir_holder(&run.repo).await?
@@ -351,8 +351,7 @@ impl Orchestrator {
         Ok(value)
     }
 
-    /// After a run ends: write what its workers did into the person's directory, once
-    ///. Failure is said, never fatal — the run itself ended.
+    /// After a run ends: write what its workers did into the person's directory, once. Failure is said, never fatal — the run itself ended.
     pub(crate) async fn apply_in_place_after_finish(&self, run: &Run) {
         if !(run.leads_in_place() && run.versioned()) {
             return;

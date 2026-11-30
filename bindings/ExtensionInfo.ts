@@ -20,7 +20,7 @@ source: string,
 enabled: boolean, 
 /**
  * A changed source directory is snapshotted and switched to without asking. Only a
- * person can turn this on; no agent tool reaches it (docs/EXTENSIONS.md §6).
+ * person can turn this on; no agent tool reaches it.
  */
 auto_trust: boolean, 
 /**

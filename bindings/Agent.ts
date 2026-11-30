@@ -29,16 +29,14 @@ plugin: string,
  */
 driver: string | null, model: string | null, 
 /**
- * Deprecated: how the agent was made (a chat, a worker or a reviewer session). Old
- * records still read (absent: worker); nothing new should show it, and nothing decides who
- * may do what by it — the run's claims do (docs/AGENT-WORKSPACE.md §6). Who an agent is
- * shows by its current relation and strengths (`GET /v1/agents`).
+ * Deprecated: how the agent was made (a chat, a worker or a reviewer session). Nothing
+ * new should show it, and nothing decides who may do what by it — the run's claims do. Who an agent is
+ * shows by its current relation (`GET /v1/agents`).
  */
 role: Role, 
 /**
- * The workspace the agent belongs to (docs/DESIGN.md §4.7): where it lives between
- * executions, and what the sidebar groups it under. Empty in records from before homes,
- * which read it as `cwd`.
+ * The workspace the agent belongs to: where it lives between
+ * executions, and what the sidebar groups it under.
  */
 home: string, 
 /**
@@ -50,7 +48,7 @@ cwd: string,
  */
 config: JsonValue, status: AgentStatus, created_at: string, 
 /**
- * Who the agent is to people and to itself (docs/DESIGN.md §4.3).
+ * Who the agent is to people and to itself.
  */
 profile: AgentProfile, 
 /**
@@ -64,6 +62,6 @@ topic: string | null,
 archived_at: string | null, 
 /**
  * The node (device id) the agent runs on; `None` (and an empty id) is the hub's own
- * built-in node. See docs/tasks/B1-NODE.md §5.
+ * built-in node.
  */
 node: string | null, };

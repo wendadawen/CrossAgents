@@ -2,12 +2,12 @@
 import type { DeletedRunAgents } from "./DeletedRunAgents";
 
 /**
- * `DELETE /v1/runs/{key}?branches=&force=` (docs/tasks/R1.md §3.3): what the delete cleaned
+ * `DELETE /v1/runs/{key}?branches=&force=`: what the delete cleaned
  * up, and what it could not. The run itself is gone either way.
  */
 export type DeleteRunResponse = { 
 /**
- * The sessions the run still held, by name. None is deleted (docs/tasks/S1.md §3.4).
+ * The sessions the run still held, by name. None is deleted.
  */
 agents: DeletedRunAgents, 
 /**

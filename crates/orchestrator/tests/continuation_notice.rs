@@ -144,7 +144,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
             locks: home.path().join("locks"),
             shims: None,
             tool_dirs: Vec::new(),
-            max_nudges: 0,
             build_cache_limit: u64::MAX,
         },
     );
@@ -180,7 +179,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
             worker: lead.id,
             reviewer: None,
             auto_approve: true,
-            max_parallel: 1,
             max_attempts: 3,
             team: vec![],
             policy: RunPolicy {
@@ -195,7 +193,7 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         base_branch: "main".into(),
         branch: "test".into(),
         in_place: false,
-        mode: None,
+        mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: vec![],
         lead_note: None,

@@ -23,18 +23,15 @@ from_name: string | null,
 to: AgentId, 
 /**
  * The name of `to`: the teammate that works on the task, the name to message it by.
- * Cards from before teammates did the work themselves name an execution session here
- * (`w-…`), cloned from the teammate in `template`.
  */
 to_name: string, 
 /**
- * The teammate the task was for, when quota or an escalation gave it to `to` instead;
- * `None` when `to` is who it was for. (Cards from before: the teammate an execution
- * session was cloned from.)
+ * The teammate the task was for, when quota gave it to `to` instead; `None` when `to` is
+ * who it was for.
  */
 template?: string, 
 /**
- * Why it changed hands; always given for `reroute` and `escalate`.
+ * Why it changed hands; always given for `reroute`.
  */
 reason: string | null, 
 /**
@@ -64,8 +61,7 @@ open_questions: Array<string>,
  */
 context_tokens: number | null, 
 /**
- * `to` took the task in a new CLI session (`true`; every card from before S1 was an
- * execution session), or in the conversation it has (docs/tasks/S1.md §3.5).
+ * `to` took the task in a new CLI session (`true`), or in the conversation it has.
  */
 fresh: boolean, 
 /**

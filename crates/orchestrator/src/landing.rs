@@ -68,7 +68,7 @@ impl Orchestrator {
         let run = &checked_run;
         // Where the workers' results are, when there are any: checks about a run whose lead
         // works in the person's directory are about the integration workspace it gathered
-        // them in, not the directory the results have not reached yet (LEAD §6).
+        // them in, not the directory the results have not reached yet.
         let dir = self
             .inplace_checks_dir(run)
             .await
@@ -255,7 +255,7 @@ impl Orchestrator {
         }
         // With an integration workspace the checks ran on a commit there, which binds them
         // as any checkout does; only checks run in the person's directory need a content
-        // fingerprint (LEAD §6, §7).
+        // fingerprint.
         if self.inplace_checks_dir(run).await.is_some() {
             return None;
         }
@@ -749,7 +749,6 @@ impl Orchestrator {
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -852,60 +851,6 @@ impl Orchestrator {
             self.apply_in_place_after_finish(&run).await;
         }
         Ok(run)
-    }
-
-    /// Marks the finished runs that were recorded before `nothing_to_land` existed: completed,
-    /// not landed, with nothing their branch brings into its base. A run whose branch cannot
-    /// be compared (gone, git error) is left as it is. Returns how many it marked.
-    pub async fn mark_nothing_to_land(&self) -> usize {
-        let runs = match self.store.list_runs().await {
-            Ok(runs) => runs,
-            Err(err) => {
-                tracing::warn!(error = %err, "cannot list runs to mark empty rounds");
-                return 0;
-            }
-        };
-        let mut marked = 0;
-        for run in runs {
-            if run.status != RunStatus::Completed
-                || run.landed.is_some()
-                || run.in_place
-                || run.nothing_to_land
-            {
-                continue;
-            }
-            let tasks = match self.store.list_tasks(run.id).await {
-                Ok(tasks) => tasks,
-                Err(err) => {
-                    tracing::warn!(run = %run.id, error = %err, "cannot read tasks; round not marked");
-                    continue;
-                }
-            };
-            match self.has_changes(&run, &tasks).await {
-                Ok(false) => {}
-                Ok(true) => continue,
-                Err(err) => {
-                    tracing::warn!(run = %run.id, error = %err, "cannot compare branch; round not marked");
-                    continue;
-                }
-            }
-            let _guard = self.lock(run.id).await;
-            let Ok(mut fresh) = self.store.get_run(run.id).await else {
-                continue;
-            };
-            if fresh.status != RunStatus::Completed
-                || fresh.landed.is_some()
-                || fresh.nothing_to_land
-            {
-                continue;
-            }
-            fresh.nothing_to_land = true;
-            match self.store.update_run(&fresh).await {
-                Ok(()) => marked += 1,
-                Err(err) => tracing::warn!(run = %run.id, error = %err, "cannot mark empty round"),
-            }
-        }
-        marked
     }
 
     async fn finish_locked(
@@ -1114,7 +1059,7 @@ impl Orchestrator {
             self.prune_run_build(&run).await;
         }
         // A lead that worked in its own directory kept no checkout of the hub's, but its run
-        // gathered the workers' results in one: leaving takes that with it (LEAD §6).
+        // gathered the workers' results in one: leaving takes that with it.
         for run in self.store.list_runs().await? {
             if run.planner != lead.id
                 || !run.status.is_terminal()

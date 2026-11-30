@@ -472,7 +472,6 @@ pub fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Mach
         HandoffKind::Assign => "assigned",
         HandoffKind::Reassign => "reassigned",
         HandoffKind::Reroute => "rerouted",
-        HandoffKind::Escalate => "escalated",
     };
     let _ = write!(
         out,
@@ -669,7 +668,6 @@ mod tests {
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -699,10 +697,7 @@ mod tests {
             config: serde_json::Value::Null,
             status: crossagents_core::AgentStatus::Stopped,
             created_at: Utc::now(),
-            profile: crossagents_core::AgentProfile {
-                display_name: Some(name.into()),
-                ..crossagents_core::AgentProfile::default()
-            },
+            profile: crossagents_core::AgentProfile::default(),
         }
     }
 
@@ -778,7 +773,6 @@ mod tests {
                 worker,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![],
                 policy: RunPolicy::default(),
@@ -787,7 +781,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             lead_note: None,
@@ -803,6 +797,11 @@ mod tests {
         };
         for in_place in [false, true] {
             run.in_place = in_place;
+            run.mode = if in_place {
+                crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::None)
+            } else {
+                crossagents_core::RunMode::worktree()
+            };
             let text = kickoff(
                 &run,
                 &[],
@@ -838,7 +837,7 @@ mod tests {
             run.config.policy.plan_approval = PlanApproval::Required;
         }
         // The dispatch protocol and the roster are fixed sections, in that order, whatever the
-        // team is (multica §2.3).
+        // team is.
         let team = vec![agent("Rex")];
         let text = kickoff(
             &run,
@@ -890,7 +889,6 @@ mod tests {
                 worker: AgentId::new(),
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![],
                 policy: RunPolicy::default(),
@@ -899,7 +897,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "run-first".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             lead_note: None,

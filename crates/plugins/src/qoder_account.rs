@@ -325,10 +325,6 @@ impl AccountProvider for QoderAccounts {
         qoder_native::default_home()
     }
 
-    fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
-        crate::project_session_files(home, session_id)
-    }
-
     async fn status(&self, account: &Account) -> AccountStatus {
         if let Some((status, _)) = self.live.get(account) {
             return status;

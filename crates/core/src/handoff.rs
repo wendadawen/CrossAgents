@@ -19,8 +19,6 @@ pub enum HandoffKind {
     Reassign,
     /// Quota: the worker's account ran out and the task went to another account or teammate.
     Reroute,
-    /// It moved to the run's stronger escalation teammate.
-    Escalate,
 }
 
 /// How an execution (one hand on the task) ended.
@@ -55,10 +53,6 @@ impl HandoffOutcome {
     }
 }
 
-fn yes() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Handoff {
@@ -77,17 +71,14 @@ pub struct Handoff {
     /// The worker that has the task now.
     pub to: AgentId,
     /// The name of `to`: the teammate that works on the task, the name to message it by.
-    /// Cards from before teammates did the work themselves name an execution session here
-    /// (`w-…`), cloned from the teammate in `template`.
     #[serde(default)]
     pub to_name: String,
-    /// The teammate the task was for, when quota or an escalation gave it to `to` instead;
-    /// `None` when `to` is who it was for. (Cards from before: the teammate an execution
-    /// session was cloned from.)
+    /// The teammate the task was for, when quota gave it to `to` instead; `None` when `to` is
+    /// who it was for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub template: Option<String>,
-    /// Why it changed hands; always given for `reroute` and `escalate`.
+    /// Why it changed hands; always given for `reroute`.
     #[serde(default)]
     pub reason: Option<String>,
     /// The task's goal, from its spec.
@@ -110,9 +101,7 @@ pub struct Handoff {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_tokens: Option<u64>,
-    /// `to` took the task in a new CLI session (`true`; every card from before S1 was an
-    /// execution session), or in the conversation it has.
-    #[serde(default = "yes")]
+    /// `to` took the task in a new CLI session (`true`), or in the conversation it has.
     pub fresh: bool,
     /// How this execution ended; `None` while it goes on.
     #[serde(default)]
@@ -157,8 +146,7 @@ impl Handoff {
             HandoffKind::Assign => "assign",
             HandoffKind::Reassign => "reassign",
             HandoffKind::Reroute => "reroute",
-            HandoffKind::Escalate => "escalate",
-        };
+            };
         match &self.reason {
             Some(reason) => format!("{to} ({kind}: {reason})"),
             None => format!("{to} ({kind})"),
@@ -221,12 +209,6 @@ mod tests {
         assert_eq!(cards[1].outcome, None, "Mia's goes on");
         Handoff::end(&mut cards, None, HandoffOutcome::Delivered);
         assert_eq!(cards[1].outcome, Some(HandoffOutcome::Delivered));
-        // Cards from before S1 read as execution sessions, still open.
-        let mut old = serde_json::to_value(&cards[0]).unwrap();
-        old.as_object_mut().unwrap().remove("fresh");
-        old.as_object_mut().unwrap().remove("outcome");
-        let old: Handoff = serde_json::from_value(old).unwrap();
-        assert!(old.fresh && old.outcome.is_none());
     }
 
     #[test]

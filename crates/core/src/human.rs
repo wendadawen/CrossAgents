@@ -33,9 +33,6 @@ pub enum HumanItemStatus {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum HumanAction {
-    /// The run hit its budget: the first option raises it by half and resumes, the second
-    /// cancels the run.
-    Budget,
     /// An agent asks to do something dangerous: the first option
     /// allows it, anything else declines.
     Approval,

@@ -19,8 +19,7 @@ pub(crate) const NOT_STARTED: &str = "not started: ";
 impl Orchestrator {
     /// The CLI session an agent on a task started or resumed is the session of its segment:
     /// written on the task, so that rework, answers and reminders rejoin it. Ignored for an
-    /// agent that holds no task, and for an execution session cloned for a task before
-    /// teammates did the work themselves.
+    /// agent that holds no task.
     pub(crate) async fn note_session(&self, agent: AgentId, session_id: String) {
         let Ok(Some(claim)) = self.store.claim_of(agent).await else {
             return;

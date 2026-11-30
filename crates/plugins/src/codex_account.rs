@@ -514,36 +514,6 @@ impl AccountProvider for CodexAccounts {
         Some(PathBuf::from(home).join(".codex"))
     }
 
-    /// `sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<thread_id>.jsonl`: the one rollout file of
-    /// the thread. Directories are only listed to find it.
-    fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
-        if !crate::is_session_id(session_id) {
-            return Vec::new();
-        }
-        fn walk(root: &Path, dir: &Path, id: &str, out: &mut Vec<PathBuf>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.filter_map(Result::ok) {
-                let path = entry.path();
-                let Ok(kind) = entry.file_type() else { continue };
-                if kind.is_dir() {
-                    walk(root, &path, id, out);
-                } else if kind.is_file()
-                    && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        n.starts_with("rollout-") && n.ends_with(".jsonl") && n.contains(id)
-                    })
-                    && let Ok(relative) = path.strip_prefix(root)
-                {
-                    out.push(relative.to_path_buf());
-                }
-            }
-        }
-        let mut found = Vec::new();
-        walk(home, &home.join("sessions"), session_id, &mut found);
-        found
-    }
-
     fn user_homes(&self) -> Vec<PathBuf> {
         let mut homes: Vec<PathBuf> = self.default_home().into_iter().collect();
         if let Some(home) = std::env::var_os("CODEX_HOME") {

@@ -553,8 +553,7 @@ const TOOLS: &[ToolDef] = &[
                     "name": { "type": "string" },
                     "role": { "type": "string", "enum": ["planner", "worker", "reviewer"] },
                     "plugin": { "type": "string" },
-                    "model": { "type": "string" },
-                    "display_name": { "type": "string" }
+                    "model": { "type": "string" }
                 }),
                 &[],
             )

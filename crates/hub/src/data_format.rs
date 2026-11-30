@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use chrono::Local;
 
 /// The format of the data this build writes.
-pub const DATA_FORMAT: u32 = 1;
+pub const DATA_FORMAT: u32 = 2;
 
 /// The mark file in the data directory.
 pub const MARK_FILE: &str = "data-format";

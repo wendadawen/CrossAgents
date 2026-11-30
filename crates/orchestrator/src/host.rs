@@ -24,7 +24,7 @@ pub enum Route {
     Exhausted { reason: String },
 }
 
-/// What a worker is, for the quota it may use before handing over (magpie-lancer §2.2).
+/// What a worker is, for the quota it may use before handing over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteMode {
     /// A new segment, in a new CLI session: an account at 90% of its window already hands
@@ -36,7 +36,7 @@ pub enum RouteMode {
     Rework,
 }
 
-/// What routing decided for one dispatch, and how it got there (magpie-lancer §2.8).
+/// What routing decided for one dispatch, and how it got there.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RouteDecision {
     pub route: Route,
@@ -114,10 +114,10 @@ pub trait AgentHost: Send + Sync {
         line: &str,
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError>;
-    /// Where a clone of `template` should run, given what the accounts have left
+    /// Where the work of `template` should run, given what the accounts have left
     /// and what it is (`mode`). `team` are the run's teammates to
     /// fall back on; `limited` is an agent whose account just hit its limit. The decision
-    /// also carries the accounts weighed and why, for the run's trace (magpie-lancer §2.8).
+    /// also carries the accounts weighed and why, for the run's trace.
     async fn route(
         &self,
         template: AgentId,

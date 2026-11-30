@@ -215,8 +215,7 @@ pub enum ExecError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    /// The request cannot run inside the outer `exec` it was started from
-    ///: a resource the outer one does not hold, or an upgrade
+    /// The request cannot run inside the outer `exec` it was started from: a resource the outer one does not hold, or an upgrade
     /// from shared to exclusive.
     #[error("{0}")]
     Nesting(String),

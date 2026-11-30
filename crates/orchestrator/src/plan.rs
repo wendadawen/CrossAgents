@@ -167,7 +167,7 @@ pub fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
         .collect()
 }
 
-/// Who may take a task: the run's default worker and its team (docs: one task at a time each).
+/// Who may take a task: the run's default worker and its team.
 #[derive(Debug, Clone)]
 pub struct Roster {
     /// The run's default worker: what a task with no `worker_template` is given to.
@@ -210,15 +210,9 @@ fn member_of(task: &Task, roster: &Roster) -> AgentId {
     task.worker_template.unwrap_or(roster.default)
 }
 
-/// Who a task in progress keeps busy: the teammate it is for. A task from before teammates did
-/// the work themselves runs in an execution session cloned from that teammate, which is
-/// therefore free for another task; nobody is occupied by it.
+/// Who a task in progress keeps busy: the teammate it is for.
 fn occupied_by(task: &Task, roster: &Roster) -> Option<AgentId> {
-    let member = member_of(task, roster);
-    match task.assignee {
-        Some(worker) if worker != member => None,
-        _ => Some(member),
-    }
+    Some(member_of(task, roster))
 }
 
 /// Tasks that can start now: pending, every dependency merged, every earlier stage ended (see
@@ -365,7 +359,6 @@ mod tests {
             status,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -544,19 +537,6 @@ mod tests {
         child.worker_template = Some(team[0]);
         let tasks = vec![parent, child];
         assert!(ready_tasks(&tasks, &roster(team[0], &team)).is_empty());
-    }
-
-    #[test]
-    fn a_task_in_an_old_execution_session_does_not_occupy_its_teammate() {
-        let team = team_of(1);
-        let mut old = task("old", TaskStatus::Running, &["old/**"], &[]);
-        old.worker_template = Some(team[0]);
-        // Its worker is a session cloned from the teammate, not the teammate.
-        old.assignee = Some(AgentId::new());
-        let mut new = task("new", TaskStatus::Pending, &["new/**"], &[]);
-        new.worker_template = Some(team[0]);
-        let tasks = vec![old, new];
-        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["new"]);
     }
 
     #[test]

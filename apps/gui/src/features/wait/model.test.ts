@@ -47,19 +47,17 @@ test("permission: 「Lin 要运行 …」，对话标题回落到名字；解析
   assert.equal(b.text, "Lin 要你确认：随便什么");
 });
 
-test("work 提案和预算也是确认；通知、已处理的不进", () => {
+test("work 提案也是确认；通知、已处理的不进", () => {
   const out = derive([
     human("w", { action: "work", text: "做登录页", detail: "详细请求" }),
-    human("b", { action: "budget", text: "预算到了" }),
     human("n", { kind: "notice" }),
     human("done", { status: "answered" }),
     human("def", { status: "defaulted" }),
     human("dis", { status: "dismissed" }),
   ]);
-  assert.deepEqual(out.map((i) => i.id), ["w", "b"]);
+  assert.deepEqual(out.map((i) => i.id), ["w"]);
   assert.equal(out[0].text, "Theo 想开始：做登录页");
   assert.equal(out[0].detail, "详细请求");
-  assert.equal(out[1].text, "Theo：预算到了");
 });
 
 test("未知 agent 用 id 当名字", () => {

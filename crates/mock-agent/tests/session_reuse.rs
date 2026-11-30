@@ -201,7 +201,7 @@ async fn deleting_an_old_run_leaves_the_run_that_holds_its_lead_now() {
 
 // ---------------------------------------------------------------------------------------
 // Assigning work: the teammate in a new session by default, in its current conversation with
-// `fresh: false` (S1 §3.3).
+// `fresh: false`.
 
 /// `[call plan_submit {tasks}]` whose strings hide their `[` (as `[`): the lead's mock
 /// acts on markers anywhere in its kickoff, and the plan is in there. The worker gets the
@@ -371,7 +371,7 @@ async fn fresh_false_gives_a_task_to_the_session_run_a_used() {
     .await;
     common::lead_accepts_when_waiting(&t, &mut w, "Pia", "b", &accept_and_finish("b")).await;
     run_ends(&mut w, &b).await;
-    // The lead was told who works in the workspace, and what each did last (S1 §3.6).
+    // The lead was told who works in the workspace, and what each did last.
     let kickoff = w
         .seen
         .iter()
@@ -402,7 +402,7 @@ async fn fresh_false_gives_a_task_to_the_session_run_a_used() {
     // Rex himself got it: the same agent, his conversation resumed in run B's worktree.
     let tasks = tasks_of(&t, &b).await;
     assert_eq!(tasks[0]["handoffs"][0]["to"], json!(rex.id), "{tasks:?}");
-    // The execution record says it was Rex himself, and that he delivered (S1 §3.5).
+    // The execution record says it was Rex himself, and that he delivered.
     assert_eq!(tasks[0]["handoffs"][0]["fresh"], false, "{tasks:?}");
     assert_eq!(tasks[0]["handoffs"][0]["outcome"], "delivered", "{tasks:?}");
     let text = said(&w, rex.id);
@@ -799,108 +799,6 @@ async fn a_session_whose_driver_cannot_move_is_refused() {
     assert_eq!(detail["run"]["status"], "planning", "{detail}");
 }
 
-/// Ivy's CLI resumes a session only where it ran (`move_cwd = false`) and she has a session,
-/// so the run gets a copy of her as lead. Finish retains it; explicit archival removes
-/// its checkout. Restoring rebuilds at the same path, and the copy
-/// carries on its own session there, with what it was told.
-async fn pinned_run(
-    t: &TestHub,
-    w: &mut Watcher,
-    repo: &Path,
-) -> (AgentId, String, std::path::PathBuf) {
-    let ivy = t.add_on("pinned", "Ivy", "planner", repo).await;
-    t.send("Ivy", "[session] hello").await;
-    w.until(
-        "Ivy answered",
-        |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == ivy.id),
-    )
-    .await;
-    let run = start_run(
-        t,
-        "Ivy",
-        &format!("Run. [remember PELICAN-42] [session] {}", finish()),
-    )
-    .await;
-    assert_ne!(run["planner"], json!(ivy.id), "a copy leads: {run}");
-    assert!(!run["lead_note"].is_null(), "{run}");
-    let lead: AgentId = run["planner"].as_str().unwrap().parse().unwrap();
-    run_ends(w, &run).await;
-    // The turn that closed the run is still finishing: wait for it to end (it may still be
-    // answering), then for the copy to be archived with its checkout gone (S1 §3.4). Both
-    // land after the run's status changes, and leaving the turn's events unread would let
-    // the restore below answer to the old turn.
-    w.until(
-        "the lead finished the turn that closed the run",
-        |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == lead),
-    )
-    .await;
-    let retained = t.agent(&lead.to_string()).await;
-    assert!(retained.archived_at.is_none());
-    assert!(retained.cwd.is_dir(), "finish retains the checkout");
-    let resp = t
-        .post(
-            &format!("/v1/agents/{lead}/archive"),
-            json!({ "archived": true }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let mut copy = t.agent(&lead.to_string()).await;
-    for _ in 0..300 {
-        if copy.archived_at.is_some() && !copy.cwd.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        copy = t.agent(&lead.to_string()).await;
-    }
-    assert!(copy.archived_at.is_some(), "{copy:?}");
-    assert!(!copy.cwd.exists(), "{copy:?}");
-    let first = after(&said(w, lead), "session=").to_owned();
-    (lead, first, copy.cwd)
-}
-
-fn warnings_since(w: &Watcher, from: usize, agent: AgentId) -> Vec<String> {
-    w.seen[from..]
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EventKind::AgentWarning { id, message } if *id == agent => Some(message.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-async fn restore_and_ask(t: &TestHub, w: &mut Watcher, lead: AgentId) -> String {
-    let resp = t
-        .post(
-            &format!("/v1/agents/{lead}/archive"),
-            json!({ "archived": false }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    // The checkout is made as part of restoring (S1 §7): wait for it rather than race the
-    // event that builds it.
-    let mut rebuilt = false;
-    for _ in 0..300 {
-        if t.agent(&lead.to_string()).await.cwd.is_dir() {
-            rebuilt = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(rebuilt, "restoring {lead} did not bring its checkout back");
-    let before = said(w, lead).len();
-    t.send(&lead.to_string(), "[recall] [session] still you?")
-        .await;
-    w.until(
-        "answered",
-        |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == lead),
-    )
-    .await;
-    said(w, lead)[before..].to_owned()
-}
-
-/// The same copy once its run is deleted: no checkout to rebuild, so it does not try to
-/// resume elsewhere (the CLI would refuse anyway): a new session, said on restore and again
-/// when it opens.
 #[tokio::test]
 async fn a_finished_work_can_start_another_round_and_keeps_the_previous_workspace() {
     let repo = git_repo();

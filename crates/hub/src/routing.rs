@@ -87,7 +87,7 @@ struct Ordered {
 }
 
 /// Which account or teammate a fresh worker should go to, with the accounts weighed and
-/// why (magpie-lancer §2.8).
+/// why.
 pub async fn route(
     host: &HubHost,
     template: AgentId,
@@ -688,7 +688,7 @@ mod tests {
     }
 
     /// The fit marks a window that is about to reset with most of it unused, and not one
-    /// whose reset is far off (magpie-lancer §2.5).
+    /// whose reset is far off.
     #[test]
     fn only_a_soon_and_largely_unused_window_is_expiring() {
         let status = |used: f64, resets_in: ChronoDuration| AccountStatus {

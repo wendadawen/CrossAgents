@@ -1,7 +1,6 @@
 //! Events: the record of every change in the system.
 //!
-//! Compatibility rule: only ever *add* variants or optional fields. Clients must ignore
-//! event types they do not know.
+//! Clients ignore event types they do not know.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -45,8 +44,6 @@ pub enum QueuedReason {
     TurnRunning,
     /// A person's message is already waiting ahead of this one.
     OwnerQueueAhead,
-    /// The agent runs outside the hub; it takes its messages when it asks for them.
-    ExternalAgent,
     /// A steer was asked for, but the driver cannot take one.
     RuntimeNoSteer,
     /// A steer was asked for, but no turn runs (it just ended).
@@ -98,7 +95,7 @@ pub struct DeliveryStatus {
 }
 
 /// One account weighed for a dispatch, with why it ranks where it does: the accounts are
-/// listed best first (magpie-lancer §2.8).
+/// listed best first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AccountCandidate {
@@ -165,7 +162,7 @@ pub enum EventKind {
         message_id: MessageId,
         text: String,
         queued: bool,
-        /// Who sent it; absent in events written before the field existed (a person).
+        /// Who sent it; absent for a person.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         from: Option<MessageSource>,
@@ -232,7 +229,7 @@ pub enum EventKind {
         id: AgentId,
         message_id: MessageId,
         text: String,
-        /// Who sent it; absent in events written before the field existed (a person).
+        /// Who sent it; absent for a person.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         from: Option<MessageSource>,
@@ -286,8 +283,8 @@ pub enum EventKind {
     AgentTurnDiff {
         id: AgentId,
         diff: String,
-        /// The turn it belongs to; absent in events written before the field existed (the
-        /// running turn, else the last one that started).
+        /// The turn it belongs to; absent for the running turn, else the last one that
+        /// started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         message_id: Option<MessageId>,
@@ -408,25 +405,6 @@ pub enum EventKind {
     /// The event stays: the log only grows, and the trace outlives the run.
     #[serde(rename = "run.deleted")]
     RunDeleted { run_id: RunId },
-    /// A run used `percent` of a budget cap (`what`: tokens, usd or minutes).
-    #[serde(rename = "run.budget")]
-    RunBudget {
-        id: RunId,
-        what: String,
-        percent: u32,
-    },
-    /// A task passed one cap of its budget (`what`: usd, tokens, requests, rework, minutes or
-    /// idle), in that cap's unit. Usage is reported when a turn ends, so the cap may have been
-    /// passed a turn earlier.
-    #[serde(rename = "task.budget")]
-    TaskBudget {
-        run_id: RunId,
-        id: TaskId,
-        key: String,
-        what: String,
-        used: f64,
-        max: f64,
-    },
     /// The reviewer a review round of the task went to. Its usage counts for the task from then.
     #[serde(rename = "task.reviewer")]
     TaskReviewer {
@@ -491,8 +469,7 @@ pub enum EventKind {
         #[serde(default)]
         session_id: Option<String>,
     },
-    /// The worktrees' build output is over its soft budget after reclaiming what nothing uses
-    ///. A warning, not an action: what is in use is never deleted for it.
+    /// The worktrees' build output is over its soft budget after reclaiming what nothing uses. A warning, not an action: what is in use is never deleted for it.
     #[serde(rename = "hub.build_cache")]
     BuildCache {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -591,8 +568,7 @@ pub enum EventKind {
         key: String,
         text: String,
     },
-    /// The task went to another account or teammate than planned, because of quota
-    ///. `to` is the worker that now has it.
+    /// The task went to another account or teammate than planned, because of quota. `to` is the worker that now has it.
     #[serde(rename = "task.rerouted")]
     TaskRerouted {
         run_id: RunId,
@@ -602,8 +578,7 @@ pub enum EventKind {
         reason: String,
     },
     /// A worker was dispatched for the task: the same-vendor accounts weighed, best first,
-    /// and the one it got. Sent for every dispatch, not only when quota moved it
-    /// (magpie-lancer §2.8).
+    /// and the one it got. Sent for every dispatch, not only when quota moved it.
     #[serde(rename = "task.routed")]
     TaskRouted {
         run_id: RunId,
@@ -692,8 +667,7 @@ pub enum EventKind {
     PluginChanged { name: String },
     /// An extension changed in a way clients should re-read (`GET /v1/extensions`): its
     /// source directory was found changed by the hub's poll, a snapshot is waiting for
-    /// approval, a version was enabled or disabled, or auto-trust was switched
-    ///. The state itself is not carried: the client reads it, as
+    /// approval, a version was enabled or disabled, or auto-trust was switched. The state itself is not carried: the client reads it, as
     /// it does after `plugin.changed`.
     #[serde(rename = "extension.changed")]
     ExtensionChanged { name: String },
@@ -897,8 +871,6 @@ impl EventKind {
             Self::NoteWritten { .. } => "note.written",
             Self::HumanAnswered { .. } => "human.answered",
             Self::HumanDismissed { .. } => "human.dismissed",
-            Self::RunBudget { .. } => "run.budget",
-            Self::TaskBudget { .. } => "task.budget",
             Self::TaskReviewer { .. } => "task.reviewer",
             Self::TaskCheckTimed { .. } => "task.check_timed",
             Self::TaskReworkSession { .. } => "task.rework_session",
@@ -968,7 +940,6 @@ impl EventKind {
             Self::RunContinuationChanged { id, .. }
             | Self::RunStatusChanged { id, .. }
             | Self::RunPlanSubmitted { id, .. }
-            | Self::RunBudget { id, .. }
             | Self::RunLanded { id, .. } => Some(*id),
             Self::RunDeleted { run_id } => Some(*run_id),
             Self::NoteWritten { run_id, .. } => *run_id,
@@ -1005,7 +976,6 @@ impl EventKind {
             | Self::TaskChecked { .. }
             | Self::TaskProgress { .. }
             | Self::TaskRouted { .. }
-            | Self::TaskBudget { .. }
             | Self::TaskCheckTimed { .. }
             | Self::AccountCreated { .. }
             | Self::AccountUpdated { .. }
@@ -1013,7 +983,6 @@ impl EventKind {
             | Self::NetworkChanged
             | Self::AccountQuotaUpdated { .. }
             | Self::HumanDismissed { .. }
-            | Self::RunBudget { .. }
             | Self::BuildCache { .. }
             | Self::RunLanded { .. }
             | Self::RunDeleted { .. }

@@ -311,7 +311,6 @@ impl Fixture {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -333,7 +332,6 @@ impl Fixture {
                 worker: worker.id,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 1,
                 max_attempts: 3,
                 team: vec![worker.id],
                 policy: RunPolicy::default(),
@@ -342,7 +340,7 @@ impl Fixture {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -385,7 +383,6 @@ impl Fixture {
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: Some("crossagents/run-a".into()),
             worktree: Some(worktree),
@@ -1138,7 +1135,7 @@ async fn the_startup_sweep_retries_what_a_cleanup_left_behind() {
     assert!(!ended_targets.join("integration").exists());
 }
 
-/// USAGE-TRIM §3.3: a child run that ended before its start notice was written still leaves
+/// A child run that ended before its start notice was written still leaves
 /// its result for the source chat, not a stale "started"; nothing wakes the chat.
 #[tokio::test]
 async fn a_run_that_ended_before_its_start_notice_leaves_its_result() {
@@ -1163,7 +1160,7 @@ async fn a_run_that_ended_before_its_start_notice_leaves_its_result() {
     assert!(f.host.delivered_to(chat).await.is_empty());
 }
 
-/// USAGE-TRIM §3.3: while the run goes on the chat keeps the start notice, and the closing
+/// While the run goes on the chat keeps the start notice, and the closing
 /// result replaces it on the same topic.
 #[tokio::test]
 async fn the_closing_result_replaces_the_start_notice() {

@@ -307,7 +307,7 @@ impl Orchestrator {
                 )
                 .await;
             // Every wakeup is a run of this automation; the breaker counts it whichever way it
-            // went (multica §2.14). A pause is written with the rest before anyone is told.
+            // went. A pause is written with the rest before anyone is told.
             let tripped = crate::breaker::record(&mut state.health, now, delivered.is_ok());
             if let Some(reason) = &tripped {
                 state.phase = "automation_paused".into();

@@ -2,6 +2,6 @@
 
 /**
  * What an extension's own hub token may do. Never admin: the level only guards against
- * mistakes, not against malicious code (docs/EXTENSIONS.md §6).
+ * mistakes, not against malicious code.
  */
 export type ExtensionAccess = "read" | "write";

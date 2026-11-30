@@ -33,7 +33,9 @@
 #[path = "support/lock_kill_win.rs"]
 mod win;
 
+#[cfg(windows)]
 use std::io::{BufRead, BufReader};
+#[cfg(windows)]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -100,6 +102,7 @@ fn writer_pid(ready: &str) -> u32 {
 }
 
 /// `steady 123 1` out of the writer's ready line: did it really inherit the lock handle?
+#[cfg(windows)]
 fn inherited(ready: &str) -> bool {
     ready.split_whitespace().last().map(str::trim) == Some("1")
 }

@@ -30,21 +30,19 @@ repo: string,
 base_branch: string, 
 /**
  * Integration branch that collects every merged task. Empty when the run works in the
- * person's own directory: there is no branch of the hub's there (docs/tasks/LEAD.md §9).
+ * person's own directory: there is no branch of the hub's there.
  */
 branch: string, 
 /**
  * The directory is not under version control: tasks run one at a time in it directly,
- * with no branches, worktrees, diffs or merges (and nothing to roll back to). Kept for
- * runs recorded before the meanings were split; read [`Self::versioned`] instead.
+ * with no branches, worktrees, diffs or merges (and nothing to roll back to).
  */
 in_place: boolean, 
 /**
  * Where the lead works, whether the workspace is versioned, who owns it and whether it
- * is kept afterwards (docs/tasks/LEAD.md §11). Absent in runs recorded before the split,
- * which [`Self::mode`] reads out of `in_place`.
+ * is kept afterwards.
  */
-mode?: RunMode | null, 
+mode: RunMode, 
 /**
  * Why the run failed or was cancelled, or the last plan rejection.
  */
@@ -55,8 +53,7 @@ note: string | null,
 plan: Array<PlannedTask>, 
 /**
  * What to know about the lead: set when it is a copy of the agent picked, without that
- * agent's conversation (its driver cannot resume a session elsewhere, docs/tasks/S1.md
- * §3.2).
+ * agent's conversation (its driver cannot resume a session elsewhere).
  */
 lead_note: string | null, 
 /**
@@ -78,14 +75,13 @@ checks: Array<CheckResult>,
 checks_state: ChecksState | null, 
 /**
  * What those checks ran on, for a run whose lead works in the person's own directory:
- * a fingerprint of the directory's content at that moment (docs/tasks/LEAD.md §7). When
+ * a fingerprint of the directory's content at that moment. When
  * the content changed since, the result is about other content and does not count
  * either way. Absent when nothing was checked, or for a run with a checkout of its own.
  */
 checks_snapshot?: string | null, 
 /**
- * The commit those checks ran on, for a run whose checks ran in a checkout with commits
- * (docs/tasks/DOGFOOD.md §9): when they all passed and the checkout is still at that
+ * The commit those checks ran on, for a run whose checks ran in a checkout with commits: when they all passed and the checkout is still at that
  * commit, landing or finishing does not run them again. Absent when nothing was checked,
  * or the content had no commit to stand for it.
  */

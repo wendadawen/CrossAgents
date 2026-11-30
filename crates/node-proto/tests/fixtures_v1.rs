@@ -496,10 +496,7 @@ fn agent() -> core::Agent {
         config: serde_json::json!({"account": "claude-main"}),
         status: core::AgentStatus::Idle,
         created_at: ts(),
-        profile: core::AgentProfile {
-            display_name: Some("Luna".into()),
-            ..Default::default()
-        },
+        profile: core::AgentProfile::default(),
         topic: Some("Fix the login flow".into()),
         archived_at: None,
         node: Some("mac-studio".into()),

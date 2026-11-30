@@ -11,8 +11,7 @@ export type Account = {
 api?: AccountApi, 
 /**
  * Whether a session on this account may reach the vendor's API without the proxy.
- * `None` takes [`EgressPolicy::default_for_provider`]'s answer, so accounts stored
- * before the policy existed read as their provider's default (docs/ACCOUNT-RISK.md).
+ * `None` takes [`EgressPolicy::default_for_provider`]'s answer.
  */
 egress?: EgressPolicy, 
 /**
