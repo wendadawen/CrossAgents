@@ -10,7 +10,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { noteDelivery } from "./activity";
 import { api, errorText } from "./api";
 import { onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
-import { withoutWithdrawn } from "./lib/conversation";
+import { keepEarlier, withEarlier, withoutWithdrawn } from "./lib/conversation";
 import { turnStat } from "./lib/diff";
 import { mergeUsage } from "./lib/mergeUsage";
 import {
@@ -35,9 +35,24 @@ export type TurnExtras = {
 /** The extras of a turn (`TranscriptTurn` from a binding that has no fields for them). */
 export const turnExtras = (turn: TranscriptTurn): TurnExtras => turn as TranscriptTurn & TurnExtras;
 
-export type SessionState = { transcript?: Transcript; error?: string; reload: () => void };
+export type SessionState = {
+  transcript?: Transcript;
+  error?: string;
+  reload: () => void;
+  /**
+   * Fetches the turns before the first one loaded (`all`: every one of them, else a page) and
+   * puts them in front; resolves with the turns it added. Only a paged session has any.
+   */
+  loadEarlier: (all?: boolean) => Promise<TranscriptTurn[]>;
+};
 
-export function useSession(key: string): SessionState {
+/**
+ * A session's conversation, kept live. With `page`, only its latest `page` turns are fetched
+ * (a conversation of hundreds of turns opens on its last ones; `transcript.has_more` says there
+ * are earlier ones and `loadEarlier` brings them); without, all of them.
+ */
+export function useSession(key: string, opts?: { page?: number }): SessionState {
+  const page = opts?.page;
   const [transcript, setTranscript] = useState<Transcript>();
   const [error, setError] = useState<string>();
   const current = useRef<Transcript | undefined>(undefined);
@@ -48,10 +63,14 @@ export function useSession(key: string): SessionState {
   const reconcileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const status = useConnectionStatus();
 
+  const earlier = useRef<Promise<TranscriptTurn[]> | undefined>(undefined);
+
   const reload = (force = false) => {
     const mine = ++generation.current;
-    api.transcript(key).then(
-      (t) => {
+    api.transcript(key, page ? { limit: page } : undefined).then(
+      (fetched) => {
+        // A reload of a paged session keeps the earlier pages the person already scrolled to.
+        const t = page ? keepEarlier(current.current, fetched) : fetched;
         if (
           !shouldAcceptTranscriptResponse({
             mine,
@@ -88,6 +107,7 @@ export function useSession(key: string): SessionState {
     current.current = undefined;
     errorRef.current = undefined;
     pending.current = [];
+    earlier.current = undefined;
     clearTimeout(reconcileTimer.current);
     setTranscript(undefined);
     setError(undefined);
@@ -138,7 +158,7 @@ export function useSession(key: string): SessionState {
       offReset();
       offDelivered();
     };
-  }, [key]);
+  }, [key, page]);
 
   useEffect(() => {
     if (status === "connected" && (current.current || errorRef.current)) {
@@ -152,7 +172,31 @@ export function useSession(key: string): SessionState {
     if (transcript) noteDelivery(transcript.agent.id, transcript.delivery);
   }, [transcript]);
 
-  return { transcript, error, reload: () => reload(true) };
+  const loadEarlier = (all = false): Promise<TranscriptTurn[]> => {
+    const t = current.current;
+    const first = t?.turns[0]?.message_id;
+    if (!page || !t?.has_more || !first) return Promise.resolve([]);
+    if (earlier.current) return earlier.current;
+    const asked = api.transcript(key, all ? { before: first } : { limit: page, before: first }).then(
+      (older) => {
+        const now = current.current;
+        // Replaced meanwhile (a reset, another session): these no longer go in front of it.
+        if (!now || now.turns[0]?.message_id !== first) return [];
+        const next = { ...now, turns: withEarlier(now.turns, older.turns), has_more: older.has_more ?? false, total_turns: older.total_turns ?? now.total_turns };
+        current.current = next;
+        setTranscript(next);
+        return older.turns;
+      },
+    );
+    earlier.current = asked;
+    const done = () => {
+      if (earlier.current === asked) earlier.current = undefined;
+    };
+    asked.then(done, done);
+    return asked;
+  };
+
+  return { transcript, error, reload: () => reload(true), loadEarlier };
 }
 
 /** Returns a new transcript with `event` folded in, or `t` itself if it is unrelated. */
@@ -220,23 +264,17 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     case "agent.steer_read": {
       if (event.data.id !== id) return t;
       const mid = event.data.message_id;
-      const read = (items: TranscriptItem[]): TranscriptItem[] =>
-        items.map((x) => (x.type === "steer" && x.message_id === mid && !x.read ? { ...x, read: true } : x));
-      return { ...t, turns: turns.map((x) => ({ ...x, items: read(x.items) })), last_seq: seq };
+      return withItem(t, seq, (x) => x.type === "steer" && x.message_id === mid && !x.read, (x) => ({ ...x, read: true }) as TranscriptItem);
     }
     case "agent.turn_started": {
       if (event.data.id !== id) return t;
       const mid = event.data.message_id;
-      return { ...t, turns: turns.map((x) => (x.message_id === mid ? { ...x, started_at: event.ts } : x)), last_seq: seq };
+      return withTurn(t, seq, mid, (x) => ({ ...x, started_at: event.ts }));
     }
     case "agent.turn_completed": {
       if (event.data.id !== id) return t;
       const { message_id, stop_reason } = event.data;
-      return {
-        ...t,
-        turns: turns.map((x) => (x.message_id === message_id ? { ...x, completed_at: event.ts, stop_reason } : x)),
-        last_seq: seq,
-      };
+      return withTurn(t, seq, message_id, (x) => ({ ...x, completed_at: event.ts, stop_reason }));
     }
     case "agent.output": {
       if (event.data.id !== id) return t;
@@ -257,11 +295,7 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     case "agent.tool_call_updated": {
       if (event.data.id !== id) return t;
       const { tool_call_id, title, status } = event.data;
-      const update = (item: TranscriptItem): TranscriptItem =>
-        item.type === "tool_call" && item.tool_call_id === tool_call_id
-          ? { ...item, title: title ?? item.title, status: status ?? item.status }
-          : item;
-      return { ...t, turns: turns.map((x) => ({ ...x, items: x.items.map(update) })), last_seq: seq };
+      return withCall(t, seq, tool_call_id, (item) => ({ ...item, title: title ?? item.title, status: status ?? item.status }));
     }
     case "agent.tool_output": {
       if (event.data.id !== id) return t;
@@ -327,6 +361,15 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
 
 type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
 
+/** Changes the turn of `messageId` (searching back from the newest); the rest stay the same objects. */
+function withTurn(t: Transcript, seq: number, messageId: string, change: (turn: TranscriptTurn) => TranscriptTurn): Transcript {
+  const i = t.turns.findLastIndex((x) => x.message_id === messageId);
+  if (i < 0) return { ...t, last_seq: seq };
+  const turns = t.turns.slice();
+  turns[i] = change(turns[i]);
+  return { ...t, turns, last_seq: seq };
+}
+
 /** Changes one tool call, searching back from the newest turn. */
 function withCall(t: Transcript, seq: number, callId: string, change: (item: ToolCall) => ToolCall): Transcript {
   for (let i = t.turns.length - 1; i >= 0; i--) {
@@ -334,6 +377,23 @@ function withCall(t: Transcript, seq: number, callId: string, change: (item: Too
     if (at < 0) continue;
     const items = t.turns[i].items.slice();
     items[at] = change(items[at] as ToolCall);
+    const turns = t.turns.slice();
+    turns[i] = { ...turns[i], items };
+    return { ...t, turns, last_seq: seq };
+  }
+  return { ...t, last_seq: seq };
+}
+
+/**
+ * Changes the newest item that `match` picks, searching back from the newest turn: only that
+ * turn becomes a new object, so the others' memoized rows stay as they are.
+ */
+function withItem(t: Transcript, seq: number, match: (item: TranscriptItem) => boolean, change: (item: TranscriptItem) => TranscriptItem): Transcript {
+  for (let i = t.turns.length - 1; i >= 0; i--) {
+    const at = t.turns[i].items.findIndex(match);
+    if (at < 0) continue;
+    const items = t.turns[i].items.slice();
+    items[at] = change(items[at]);
     const turns = t.turns.slice();
     turns[i] = { ...turns[i], items };
     return { ...t, turns, last_seq: seq };

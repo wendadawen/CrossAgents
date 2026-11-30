@@ -95,3 +95,30 @@ export function agentStateWord(status: string): { word: string; tone: "act" | "b
   if (status === "error") return { word: "出错", tone: "back" };
   return undefined;
 }
+
+/**
+ * `turns` with the `earlier` page fetched before them in front (a long conversation is fetched
+ * a page at a time, views/Session.tsx). A turn already there is not repeated.
+ */
+export function withEarlier<T extends { message_id: string }>(turns: T[], earlier: readonly T[]): T[] {
+  if (!earlier.length) return turns;
+  const have = new Set(turns.map((turn) => turn.message_id));
+  const before = earlier.filter((turn) => !have.has(turn.message_id));
+  return before.length ? [...before, ...turns] : turns;
+}
+
+type Paged<T> = { turns: T[]; has_more?: boolean; total_turns?: number };
+
+/**
+ * A reloaded last page (`incoming`), with the earlier turns the conversation already had
+ * (`current`) kept in front of it, so a reconnect does not throw away what the person scrolled
+ * up to. When the two do not meet (the page starts at a turn `current` does not have), it is
+ * the page alone.
+ */
+export function keepEarlier<T extends { message_id: string }, P extends Paged<T>>(current: Paged<T> | undefined, incoming: P): P {
+  const head = incoming.turns[0]?.message_id;
+  if (!current || !head || !incoming.has_more) return incoming;
+  const at = current.turns.findIndex((turn) => turn.message_id === head);
+  if (at <= 0) return incoming;
+  return { ...incoming, turns: [...current.turns.slice(0, at), ...incoming.turns], has_more: current.has_more ?? incoming.has_more };
+}

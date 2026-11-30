@@ -484,6 +484,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         remote_nodes,
         web_push,
         webrtc: webrtc.clone(),
+        folds: Default::default(),
     });
     state
         .self_check
