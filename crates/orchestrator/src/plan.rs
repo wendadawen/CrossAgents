@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crossagents_core::{PlannedTask, Scope, Task, TaskStatus};
+use crossagents_core::{AgentId, PlannedTask, Scope, Task, TaskStatus};
 
 const KEY_MAX: usize = 24;
 
@@ -167,38 +167,94 @@ pub fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
         .collect()
 }
 
+/// Who may take a task: the run's default worker and its team (docs: one task at a time each).
+#[derive(Debug, Clone)]
+pub struct Roster {
+    /// The run's default worker: what a task with no `worker_template` is given to.
+    pub default: AgentId,
+    /// The teammates, in order. Empty: the default worker is the only (implicit) one.
+    pub team: Vec<AgentId>,
+    /// A directory outside version control is one place: one task at a time, whoever it is.
+    pub serial: bool,
+}
+
+impl Roster {
+    /// The members unassigned tasks go to, the default worker first.
+    fn candidates(&self) -> Vec<AgentId> {
+        if self.team.is_empty() {
+            return vec![self.default];
+        }
+        let mut out = Vec::new();
+        if self.team.contains(&self.default) {
+            out.push(self.default);
+        }
+        for id in &self.team {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        out
+    }
+}
+
+/// A task that can start, and the teammate who takes it: its own `worker_template`, or, when
+/// it names nobody, the first idle member (the default worker if it is idle).
+#[derive(Debug)]
+pub struct Ready<'a> {
+    pub task: &'a Task,
+    pub member: AgentId,
+}
+
+/// The member a task occupies while it is in progress.
+fn member_of(task: &Task, roster: &Roster) -> AgentId {
+    task.worker_template.unwrap_or(roster.default)
+}
+
 /// Tasks that can start now: pending, every dependency merged, every earlier stage ended (see
-/// [`crate::stage`]), no scope overlap with work in progress or with each other, and within the
-/// parallelism limit.
-pub fn ready_tasks(tasks: &[Task], max_parallel: u32) -> Vec<&Task> {
+/// [`crate::stage`]), no scope overlap with work in progress or with each other, and a member
+/// free to take it: each member does one task at a time (a review does not occupy anyone).
+pub fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
     let merged: HashSet<&str> = tasks
         .iter()
         .filter(|t| t.status == TaskStatus::Merged)
         .map(|t| t.key.as_str())
         .collect();
-    let mut active: Vec<&Task> = tasks
+    // Work in progress and who does it; tasks picked in this pass join it.
+    let mut active: Vec<(&Task, AgentId)> = tasks
         .iter()
         .filter(|t| t.status != TaskStatus::Pending && !t.status.is_terminal())
+        .map(|t| (t, member_of(t, roster)))
         .collect();
     let mut ready = Vec::new();
     for task in tasks.iter().filter(|t| t.status == TaskStatus::Pending) {
         // A task split off another works in its own worktree and merges back into it: the
-        // tasks it came from neither block it nor count against the limit (they wait for it).
-        let others: Vec<&&Task> = active
+        // tasks it came from neither block it nor occupy its member (they wait for it).
+        let others: Vec<&(&Task, AgentId)> = active
             .iter()
-            .filter(|other| !is_ancestor(tasks, other, task))
+            .filter(|(other, _)| !is_ancestor(tasks, other, task))
             .collect();
-        if others.len() >= max_parallel.max(1) as usize {
+        if roster.serial && !others.is_empty() {
             continue;
         }
         let deps_done = task.depends_on.iter().all(|d| merged.contains(d.as_str()));
         let clashes = others
             .iter()
-            .any(|other| scopes_overlap(&task.spec.scope, &other.spec.scope));
-        if deps_done && !clashes && crate::stage::released(tasks, task.spec.stage) {
-            active.push(task);
-            ready.push(task);
+            .any(|(other, _)| scopes_overlap(&task.spec.scope, &other.spec.scope));
+        if !deps_done || clashes || !crate::stage::released(tasks, task.spec.stage) {
+            continue;
         }
+        let busy = |id: AgentId| {
+            others
+                .iter()
+                .any(|(o, who)| o.status != TaskStatus::Reviewing && *who == id)
+        };
+        let member = match task.worker_template {
+            Some(id) => (!busy(id)).then_some(id),
+            None => roster.candidates().into_iter().find(|id| !busy(*id)),
+        };
+        let Some(member) = member else { continue };
+        active.push((task, member));
+        ready.push(Ready { task, member });
     }
     ready
 }
@@ -352,8 +408,24 @@ mod tests {
         assert!(scopes_overlap(&tasks[0].spec.scope, &tasks[1].spec.scope));
     }
 
+    fn keys(v: Vec<Ready>) -> Vec<String> {
+        v.iter().map(|r| r.task.key.clone()).collect()
+    }
+
+    fn roster(default: AgentId, team: &[AgentId]) -> Roster {
+        Roster {
+            default,
+            team: team.to_vec(),
+            serial: false,
+        }
+    }
+
+    fn team_of(n: usize) -> Vec<AgentId> {
+        (0..n).map(|_| AgentId::new()).collect()
+    }
+
     #[test]
-    fn schedules_by_deps_scope_and_limit() {
+    fn schedules_by_deps_and_scope() {
         let tasks = vec![
             task("a", TaskStatus::Merged, &["a/**"], &[]),
             task("b", TaskStatus::Pending, &["b/**"], &["a"]),
@@ -361,18 +433,103 @@ mod tests {
             task("d", TaskStatus::Pending, &["b/x"], &[]),
             task("e", TaskStatus::Pending, &["e/**"], &[]),
         ];
-        let keys = |v: Vec<&Task>| v.iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+        let team = team_of(3);
         // d overlaps b, which comes first.
-        assert_eq!(keys(ready_tasks(&tasks, 3)), ["b", "e"]);
-        assert_eq!(keys(ready_tasks(&tasks, 1)), ["b"]);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b", "e"]);
+        // One member: one task at a time.
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team[..1]))), ["b"]);
 
         let mut running = tasks.clone();
         running[1].status = TaskStatus::Running;
-        assert_eq!(keys(ready_tasks(&running, 3)), ["e"]);
+        assert_eq!(keys(ready_tasks(&running, &roster(team[0], &team))), ["e"]);
+    }
+
+    #[test]
+    fn each_member_does_one_task_at_a_time() {
+        let team = team_of(2);
+        let mut tasks = vec![
+            task("a", TaskStatus::Pending, &["a/**"], &[]),
+            task("b", TaskStatus::Pending, &["b/**"], &[]),
+            task("c", TaskStatus::Pending, &["c/**"], &[]),
+        ];
+        // Unassigned tasks go to the default worker first, then the next idle member; the
+        // third waits: two people, two tasks.
+        let ready = ready_tasks(&tasks, &roster(team[1], &team));
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[1], &team))), ["a", "b"]);
+        assert_eq!((ready[0].member, ready[1].member), (team[1], team[0]));
+
+        // Named tasks occupy their member; the busy one waits though others are idle.
+        tasks[0].worker_template = Some(team[0]);
+        tasks[1].worker_template = Some(team[0]);
+        tasks[2].worker_template = Some(team[1]);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["a", "c"]);
+
+        // A running task occupies who does it (an unassigned one, the default worker).
+        tasks[0].status = TaskStatus::Running;
+        tasks[0].worker_template = None;
+        tasks[1].worker_template = None;
+        let ready = ready_tasks(&tasks, &roster(team[0], &team));
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b"]);
+        assert_eq!(ready[0].member, team[1]);
+
+        // A review occupies nobody.
+        tasks[0].status = TaskStatus::Reviewing;
+        tasks[1].worker_template = Some(team[0]);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b", "c"]);
+    }
+
+    #[test]
+    fn an_empty_team_is_one_implicit_member() {
+        let lead_copy = AgentId::new();
+        let tasks = vec![
+            task("a", TaskStatus::Pending, &["a/**"], &[]),
+            task("b", TaskStatus::Pending, &["b/**"], &[]),
+        ];
+        assert_eq!(keys(ready_tasks(&tasks, &roster(lead_copy, &[]))), ["a"]);
+    }
+
+    #[test]
+    fn outsiders_get_one_task_at_a_time_each() {
+        let team = team_of(1);
+        let outsider = AgentId::new();
+        let mut tasks = vec![
+            task("a", TaskStatus::Pending, &["a/**"], &[]),
+            task("b", TaskStatus::Pending, &["b/**"], &[]),
+            task("c", TaskStatus::Pending, &["c/**"], &[]),
+        ];
+        tasks[0].worker_template = Some(outsider);
+        tasks[1].worker_template = Some(outsider);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_split_task_ignores_its_ancestors() {
+        let team = team_of(1);
+        let mut parent = task("p", TaskStatus::Running, &["p/**"], &[]);
+        parent.worker_template = Some(team[0]);
+        let mut child = task("c", TaskStatus::Pending, &["p/sub/**"], &[]);
+        child.parent = Some(parent.id);
+        child.worker_template = Some(team[0]);
+        let tasks = vec![parent, child];
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["c"]);
+    }
+
+    #[test]
+    fn a_directory_without_version_control_is_one_task_at_a_time() {
+        let team = team_of(3);
+        let tasks = vec![
+            task("a", TaskStatus::Pending, &["a/**"], &[]),
+            task("b", TaskStatus::Pending, &["b/**"], &[]),
+        ];
+        let mut r = roster(team[0], &team);
+        r.serial = true;
+        assert_eq!(keys(ready_tasks(&tasks, &r)), ["a"]);
     }
 
     #[test]
     fn later_stages_wait_for_earlier_ones() {
+        let team = team_of(3);
+        let r = roster(team[0], &team);
         let mut tasks = vec![
             task("a", TaskStatus::Pending, &["a/**"], &[]),
             task("b", TaskStatus::Pending, &["b/**"], &[]),
@@ -381,14 +538,13 @@ mod tests {
         tasks[0].spec.stage = Some(1);
         tasks[1].spec.stage = Some(1);
         tasks[2].spec.stage = Some(2);
-        let keys = |v: Vec<&Task>| v.iter().map(|t| t.key.clone()).collect::<Vec<_>>();
         // c depends on nothing and shares no files, but stage 1 has not ended.
-        assert_eq!(keys(ready_tasks(&tasks, 3)), ["a", "b"]);
+        assert_eq!(keys(ready_tasks(&tasks, &r)), ["a", "b"]);
         tasks[0].status = TaskStatus::Merged;
-        assert_eq!(keys(ready_tasks(&tasks, 3)), ["b"]);
+        assert_eq!(keys(ready_tasks(&tasks, &r)), ["b"]);
         // Ended is enough, whatever it came to.
         tasks[1].status = TaskStatus::Cancelled;
-        assert_eq!(keys(ready_tasks(&tasks, 3)), ["c"]);
+        assert_eq!(keys(ready_tasks(&tasks, &r)), ["c"]);
     }
 
     #[test]

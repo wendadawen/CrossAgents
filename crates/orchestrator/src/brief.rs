@@ -392,8 +392,9 @@ pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths) ->
         return String::new();
     }
     let lines: Vec<String> = team.iter().map(line).collect();
+    let n = team.len();
     format!(
-        "\nteam (name one as a task's assignee or reviewer):\n{}",
+        "\nteam (name one as a task's assignee or reviewer): each teammate does one task at a time, so {n} teammate(s) run at most {n} task(s) at once; a task with no assignee goes to whoever is idle (the default one first), and waits when all are busy. A review takes nobody away from their task.\n{}",
         lines.join("\n")
     )
 }

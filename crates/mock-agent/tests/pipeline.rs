@@ -1406,6 +1406,7 @@ fn waiting_for(key: &'static str) -> impl Fn(&crossagents_api_types::Event) -> b
 async fn several_waiting_tasks_are_accepted_in_one_call_each_with_its_own_result() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
+    t.add_agent_in("coder2", Some("haiku"), "worker", repo.path()).await;
     let mut w = t.watch().await;
 
     // Their scopes do not overlap, so they run side by side.
@@ -1416,7 +1417,7 @@ async fn several_waiting_tasks_are_accepted_in_one_call_each_with_its_own_result
     let id = start_run(
         &t,
         request(json!([a, c])),
-        json!({ "auto_approve": true, "max_parallel": 2 }),
+        json!({ "auto_approve": true, "team": ["coder", "coder2"] }),
     )
     .await;
     w.find("a waits", waiting_for("a")).await;
@@ -1493,6 +1494,8 @@ async fn a_task_whose_acceptance_releases_downstream_work_is_an_unblock() {
 async fn a_task_that_leaves_another_still_waiting_says_so_in_its_notice() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
+    t.add_agent_in("coder2", Some("haiku"), "worker", repo.path()).await;
+    t.add_agent_in("coder3", Some("haiku"), "worker", repo.path()).await;
     let mut w = t.watch().await;
 
     // b waits for a and for c. Accepting a does not unlock b while c is still open.
@@ -1509,7 +1512,7 @@ async fn a_task_that_leaves_another_still_waiting_says_so_in_its_notice() {
     let _id = start_run(
         &t,
         request(plan),
-        json!({ "auto_approve": true, "max_parallel": 3 }),
+        json!({ "auto_approve": true, "team": ["coder", "coder2", "coder3"] }),
     )
     .await;
     let waiting = w.until("a waits", waiting_for("a")).await;

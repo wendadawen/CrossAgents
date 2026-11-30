@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run, RunConfig,
+    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run,
     RunPolicy, model::SPAWNED_BY_AGENT,
 };
 use serde::Deserialize;
@@ -107,6 +107,26 @@ impl Orchestrator {
         }
     }
 
+    /// Puts `agent` on the run's team if it is not there. An empty team stood for the default
+    /// worker alone, so that worker is written down first.
+    async fn join_team(&self, run_id: crossagents_core::RunId, agent: &Agent) -> Result<(), CoreError> {
+        let _guard = self.lock(run_id).await;
+        let mut run = self.store.get_run(run_id).await?;
+        if run.config.team.contains(&agent.id) {
+            return Ok(());
+        }
+        if run.config.team.is_empty()
+            && let Ok(worker) = self.store.get_agent(&AgentKey::Id(run.config.worker)).await
+            && worker.role != Role::Planner
+        {
+            run.config.team.push(worker.id);
+        }
+        run.config.team.push(agent.id);
+        run.updated_at = Utc::now();
+        self.store.update_run(&run).await?;
+        Ok(())
+    }
+
     async fn run_spawn(&self, run: Run, a: SpawnArgs) -> Result<Value, CoreError> {
         let policy = &run.config.policy;
         if !policy.spawn {
@@ -119,6 +139,7 @@ impl Orchestrator {
             && let Ok(existing) = self.store.get_agent(&AgentKey::Name(name.clone())).await
         {
             if spawned_by(&existing).as_deref() == Some(run.id.to_string().as_str()) {
+                self.join_team(run.id, &existing).await?;
                 return Ok(json!({ "agent": existing.name, "repeated": true }));
             }
             return Err(CoreError::Conflict(format!(
@@ -176,15 +197,9 @@ impl Orchestrator {
             },
         };
         let agent = self.host.spawn_agent(agent).await?;
-        // A teammate of the run: tasks can be assigned to it by name.
-        let _guard = self.lock(run.id).await;
-        let mut run = self.store.get_run(run.id).await?;
-        let RunConfig { team, .. } = &mut run.config;
-        if !team.contains(&agent.id) {
-            team.push(agent.id);
-        }
-        run.updated_at = Utc::now();
-        self.store.update_run(&run).await?;
+        // A teammate of the run: tasks can be assigned to it by name, and it counts as one
+        // more task at a time.
+        self.join_team(run.id, &agent).await?;
         Ok(
             json!({ "agent": agent.name, "role": agent.role, "plugin": agent.plugin, "model": agent.model }),
         )
