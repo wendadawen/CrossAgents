@@ -343,44 +343,6 @@
 
   /* Master-Detail chats collapse cleanly on narrow screens */
 
-  /* Settings Master-Detail collapse on narrow screens */
-  .ca-shell:not(.ca-is-detail) .page-inner.settings-layout > .settings {
-    display: none;
-  }
-
-  .ca-shell.ca-is-detail .page-inner.settings-layout > .settings-nav {
-    display: none;
-  }
-
-  .page-inner.settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding: 12px;
-  }
-
-  .settings-nav {
-    position: static;
-    flex-direction: column;
-    flex-wrap: nowrap;
-    gap: 4px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
-    padding: 6px;
-  }
-
-  .settings-nav button {
-    width: 100%;
-    justify-content: flex-start;
-    padding: 11px 12px;
-  }
-
-  .settings-nav-chevron {
-    margin-left: auto;
-    color: var(--muted);
-    flex: none;
-  }
-
   .ca-back-btn {
     flex: none;
   }
@@ -478,13 +440,11 @@
 
 /* Tactile iOS press & smooth scroll containment */
 button,
-a,
-.settings-nav button {
+a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.ca-node-card,
-.settings-nav button {
+.ca-node-card {
   transition:
     transform 120ms cubic-bezier(0.32, 0.72, 0, 1),
     background 150ms ease,
@@ -492,7 +452,6 @@ a,
     color 150ms ease;
 }
 
-.settings-nav button:active,
 .ca-tool-link:active,
 .ca-dir-crumb:active {
   transform: scale(0.975);
@@ -520,15 +479,10 @@ button.ghost:active:not(:disabled) {
     animation: none !important;
   }
 
-  .settings-nav button,
-.segmented button,
+  .segmented button,
 button {
     transition: none !important;
     transform: none !important;
   }
 }
 
-/* The gap between 设置's own sections and the tool pages (用量, Git, 偏好, 扩展, 节点). */
-.ca-set-nav-gap {
-  height: var(--space-3);
-}
