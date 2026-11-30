@@ -327,12 +327,11 @@ impl CursorSession {
             totals.clone()
         };
         // The result event never says the window: the one the CLI's model list names for this
-        // model, else the model's best-known one; 0 for `auto` and a model nobody states.
+        // model, else 0 for `auto` and a model nobody states.
         let model = self.model.lock().expect("model").clone();
         let size = model
             .as_deref()
             .and_then(|m| self.windows.get().and_then(|w| w.get(m).copied()))
-            .or_else(|| crate::context_window::context_window_for(model.as_deref()))
             .unwrap_or(0);
         self.emit(SessionEventKind::Usage {
             used,
@@ -1318,10 +1317,10 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         session.shutdown().await;
     }
 
-    // The window comes from the CLI's own model list, ahead of the name table; a model whose
+    // The window comes from the CLI's own model list, and nothing else is guessed; a model whose
     // list entry states none stays 0 for the UI to handle.
     #[test]
-    fn usage_size_prefers_the_cli_list_then_the_table_else_zero() {
+    fn usage_size_takes_the_cli_list_else_zero() {
         let root = tempfile::tempdir().unwrap();
         let (spec, mut rx) = spec(root.path());
         let session = CursorSession::new("chat".into(), ndjson_cli(root.path()), spec).unwrap();
@@ -1331,7 +1330,7 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         let usage = serde_json::json!({"inputTokens": 10, "outputTokens": 2});
         for (model, size) in [
             ("claude-opus-5-thinking-high", 1_000_000),
-            ("gpt-5.2", 272_000),
+            ("gpt-5.2", 0),
             ("grok-4.7-high", 0),
         ] {
             *session.model.lock().unwrap() = Some(model.into());
@@ -1380,7 +1379,7 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         assert_eq!(usages.len(), 1, "one Usage event per turn");
         let (used, size, cost_usd, tokens) = &usages[0];
         assert_eq!(*used, 120); // input + output
-        assert_eq!(*size, 272_000, "gpt-5's window: the CLI never says one");
+        assert_eq!(*size, 0, "the CLI says no window, so none is made up");
         assert!(cost_usd.is_none());
         assert_eq!(
             tokens.as_ref().unwrap(),
@@ -1408,13 +1407,13 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         assert_eq!(tokens.reasoning_output, 14);
         assert_eq!(tokens.output, 40);
 
-        // The CLI never says the window: a model whose family is known gets its window.
+        // The CLI never says the window: a model named only in the table gets none.
         session
             .set_model(Some("claude-4.5-sonnet"), None)
             .await
             .unwrap();
         session.prompt("three").await.unwrap();
-        assert_eq!(drain_usage(&mut rx)[0].1, 200_000);
+        assert_eq!(drain_usage(&mut rx)[0].1, 0);
         session.shutdown().await;
     }
 }

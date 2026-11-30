@@ -236,9 +236,7 @@ impl AntigravityAccounts {
         let models: Vec<ModelInfo> = parse_models(&stdout)
             .into_iter()
             .map(|id| ModelInfo {
-                context_window: crossagents_drivers::antigravity_native::context_window_for(Some(
-                    &id,
-                )),
+                context_window: None,
                 name: id.clone(),
                 id,
                 description: None,

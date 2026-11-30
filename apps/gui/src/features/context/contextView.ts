@@ -1,6 +1,6 @@
 // What the context meter shows, as pure functions of the agent's usage: a percentage ring when
 // the window is known, the plain token count when only the usage is (a model whose CLI and
-// vendor never say its window), nothing when there is no usage at all.
+// vendor never report its window), nothing when there is no usage at all.
 
 import { contextLevel, tokenCount } from "../../lib/conversation.ts";
 
@@ -8,7 +8,7 @@ export type ContextMeter =
   | { kind: "ring"; pct: number; high: boolean; text: string; title: string; aria: string }
   | { kind: "count"; pct: 0; high: false; count: string; text: string; title: string; aria: string };
 
-export const NO_WINDOW_NOTE = "这个模型没公布上下文上限";
+export const NO_WINDOW_NOTE = "这个模型没报上下文上限";
 
 /** The header meter for `usage`; undefined while the agent has reported nothing. */
 export function contextMeter(usage: { used: number; size: number } | null | undefined): ContextMeter | undefined {
