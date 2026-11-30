@@ -59,11 +59,69 @@ pub struct RunChecks {
     pub timeout: Duration,
 }
 
-/// One command, and the paths that call for it (empty: every change does).
+/// One command, the paths that call for it (empty: every change does), and when it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCheck {
     pub command: String,
     pub paths: Vec<String>,
+    pub level: CheckLevel,
+}
+
+/// When a check runs (`level` in `crossagents.toml`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckLevel {
+    /// On every task the hub verifies, in the task's worktree, and again before the run lands
+    /// or finishes, on the merged result: the fast checks worth knowing early.
+    Task,
+    /// Only before the run lands or finishes (the default): the slow ones, run once.
+    #[default]
+    Land,
+}
+
+impl CheckLevel {
+    /// The value checks get in [`CHECK_LEVEL_ENV`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Land => "land",
+        }
+    }
+}
+
+/// What a check is told about the change it checks (docs/tasks/DOGFOOD.md §9), so that a
+/// project can test only what the change touches: the files it changed, newline-separated
+/// and relative to the checkout, against [`BASE_ENV`]. Unset when that is not known (the
+/// list could not be read, or it is too long for the environment): test everything then.
+pub const CHANGED_FILES_ENV: &str = "CROSSAGENTS_CHANGED_FILES";
+/// What the changes in [`CHANGED_FILES_ENV`] are against: the branch or commit the run or
+/// the task started from.
+pub const BASE_ENV: &str = "CROSSAGENTS_BASE";
+/// `task` when the check runs on one task's worktree, `land` before the run lands or
+/// finishes.
+pub const CHECK_LEVEL_ENV: &str = "CROSSAGENTS_CHECK_LEVEL";
+/// Past this many bytes the changed files are not passed (the environment has a limit):
+/// the check sees them as unknown and tests everything.
+const MAX_CHANGED_ENV: usize = 64 * 1024;
+
+/// The environment a check gets about its change (see [`CHANGED_FILES_ENV`]). `changed`
+/// is `None` when it is not known.
+pub fn check_env(
+    level: CheckLevel,
+    base: &str,
+    changed: Option<&[String]>,
+) -> Vec<(String, String)> {
+    let mut env = vec![(CHECK_LEVEL_ENV.to_owned(), level.as_str().to_owned())];
+    if !base.is_empty() {
+        env.push((BASE_ENV.to_owned(), base.to_owned()));
+    }
+    if let Some(changed) = changed {
+        let list = changed.join("\n");
+        if list.len() <= MAX_CHANGED_ENV && !list.contains('\0') {
+            env.push((CHANGED_FILES_ENV.to_owned(), list));
+        }
+    }
+    env
 }
 
 impl RunCheck {
@@ -88,6 +146,16 @@ impl RunChecks {
     pub fn commands_for(&self, changed: &[String]) -> Vec<String> {
         self.checks
             .iter()
+            .filter(|c| changed.is_empty() || c.applies_to(changed))
+            .map(|c| c.command.clone())
+            .collect()
+    }
+
+    /// [`Self::commands_for`] for one task: only the checks declared `level = "task"`.
+    pub fn task_commands_for(&self, changed: &[String]) -> Vec<String> {
+        self.checks
+            .iter()
+            .filter(|c| c.level == CheckLevel::Task)
             .filter(|c| changed.is_empty() || c.applies_to(changed))
             .map(|c| c.command.clone())
             .collect()
@@ -172,7 +240,11 @@ enum Check {
 #[serde(deny_unknown_fields)]
 struct Scoped {
     command: String,
-    paths: Vec<String>,
+    /// Left out: every change calls for it.
+    #[serde(default)]
+    paths: Option<Vec<String>>,
+    #[serde(default)]
+    level: CheckLevel,
 }
 
 /// `./crates/` and `crates\` are `crates`.
@@ -198,28 +270,37 @@ pub fn run_checks(dir: &Path) -> Result<RunChecks, String> {
     let file = read(dir)?;
     let mut checks = Vec::new();
     for check in file.run.checks {
-        let (command, paths) = match check {
-            Check::Command(command) => (command, Vec::new()),
+        let (command, paths, level) = match check {
+            Check::Command(command) => (command, Vec::new(), CheckLevel::default()),
             Check::Scoped(s) => {
-                let paths: Vec<String> = s
-                    .paths
-                    .iter()
-                    .map(|p| normalize(p))
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                // An empty list would quietly mean "always": say so instead.
-                if paths.is_empty() {
-                    return Err(format!(
-                        "{FILE} is not valid: `{}` has no paths; leave `paths` out to run it on every change",
-                        s.command.trim()
-                    ));
-                }
-                (s.command, paths)
+                let paths = match &s.paths {
+                    None => Vec::new(),
+                    Some(declared) => {
+                        let paths: Vec<String> = declared
+                            .iter()
+                            .map(|p| normalize(p))
+                            .filter(|p| !p.is_empty())
+                            .collect();
+                        // An empty list would quietly mean "always": say so instead.
+                        if paths.is_empty() {
+                            return Err(format!(
+                                "{FILE} is not valid: `{}` has no paths; leave `paths` out to run it on every change",
+                                s.command.trim()
+                            ));
+                        }
+                        paths
+                    }
+                };
+                (s.command, paths, s.level)
             }
         };
         let command = command.trim().to_owned();
         if !command.is_empty() {
-            checks.push(RunCheck { command, paths });
+            checks.push(RunCheck {
+                command,
+                paths,
+                level,
+            });
         }
     }
     Ok(RunChecks {
@@ -594,35 +675,66 @@ checks = [
     }
 
     #[test]
-    fn this_repository_runs_cargo_only_for_rust_changes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let checks = run_checks(&root).unwrap();
-        let cargo = ["cargo test --workspace"];
-        // A change under `crates/hub` also runs the sandbox smoke that starts a hub build.
-        let hub = checks.commands_for(&changed(&["crates/hub/src/api.rs"]));
-        assert_eq!(hub.first().map(String::as_str), Some(cargo[0]), "{hub:?}");
-        assert!(
-            hub.iter().skip(1).all(|c| c.contains("hub sandbox smoke")),
-            "{hub:?}"
-        );
-        // Any other Rust change runs cargo and nothing else.
+    fn a_check_says_when_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        std::fs::write(
+            &file,
+            r#"[run]
+checks = [
+    { command = "unit", level = "task" },
+    { command = "lint", level = "task", paths = ["apps"] },
+    { command = "e2e", paths = ["crates"] },
+    { command = "smoke" },
+    "all",
+]
+"#,
+        )
+        .unwrap();
+        let checks = run_checks(dir.path()).unwrap();
+        let levels: Vec<CheckLevel> = checks.checks.iter().map(|c| c.level).collect();
         assert_eq!(
-            checks.commands_for(&changed(&["crates/core/src/lib.rs"])),
-            cargo
+            levels,
+            [
+                CheckLevel::Task,
+                CheckLevel::Task,
+                CheckLevel::Land,
+                CheckLevel::Land,
+                CheckLevel::Land
+            ]
         );
-        assert_eq!(checks.commands_for(&changed(&["Cargo.lock"])), cargo);
-        // A GUI change waits for the GUI's own checks, not cargo.
-        let gui = checks.commands_for(&changed(&["apps/gui/src/styles.css"]));
-        assert!(
-            !gui.is_empty() && gui.iter().all(|c| c.starts_with("npm ")),
-            "{gui:?}"
-        );
-        // Docs alone run nothing.
-        assert!(
-            checks
-                .commands_for(&changed(&["docs/DESIGN.md"]))
-                .is_empty()
-        );
+        let crates = changed(&["crates/x.rs"]);
+        // A task runs only its level's, scoped by its changes.
+        assert_eq!(checks.task_commands_for(&crates), ["unit"]);
+        assert_eq!(checks.task_commands_for(&[]), ["unit", "lint"]);
+        // Landing runs them all: the task checks hold on the merged result too.
+        assert_eq!(checks.commands_for(&crates), ["unit", "e2e", "smoke", "all"]);
+        // A level nobody knows is an error, not a quiet default.
+        std::fs::write(&file, "[run]\nchecks = [{ command = \"x\", level = \"ci\" }]\n").unwrap();
+        assert!(run_checks(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_check_is_told_what_changed() {
+        let files = changed(&["crates/a.rs", "apps/gui/b.ts"]);
+        let env = check_env(CheckLevel::Land, "main", Some(&files));
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get(CHECK_LEVEL_ENV), Some("land"));
+        assert_eq!(get(BASE_ENV), Some("main"));
+        assert_eq!(get(CHANGED_FILES_ENV), Some("crates/a.rs\napps/gui/b.ts"));
+        // Not known, or too long for the environment: unset, so the check tests everything.
+        let env = check_env(CheckLevel::Task, "", None);
+        assert_eq!(env, [(CHECK_LEVEL_ENV.to_owned(), "task".to_owned())]);
+        let many: Vec<String> = (0..10_000).map(|i| format!("crates/x/src/file{i}.rs")).collect();
+        let env = check_env(CheckLevel::Land, "main", Some(&many));
+        assert!(env.iter().all(|(n, _)| n != CHANGED_FILES_ENV));
+    }
+
+    #[test]
+    fn this_repository_declares_no_checks() {
+        // The person chose to run no checks before landing (crossagents.toml).
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(run_checks(&root).unwrap().checks.is_empty());
     }
 
     fn vars(env: &RunEnv) -> Vec<(&str, &str)> {

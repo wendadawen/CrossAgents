@@ -1148,6 +1148,7 @@ mod tests {
             checks: Vec::new(),
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: start,
             updated_at: start + Duration::minutes(12),
         }

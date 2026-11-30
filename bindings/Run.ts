@@ -82,4 +82,11 @@ checks_state: ChecksState | null,
  * the content changed since, the result is about other content and does not count
  * either way. Absent when nothing was checked, or for a run with a checkout of its own.
  */
-checks_snapshot?: string | null, created_at: string, updated_at: string, };
+checks_snapshot?: string | null, 
+/**
+ * The commit those checks ran on, for a run whose checks ran in a checkout with commits
+ * (docs/tasks/DOGFOOD.md §9): when they all passed and the checkout is still at that
+ * commit, landing or finishing does not run them again. Absent when nothing was checked,
+ * or the content had no commit to stand for it.
+ */
+checks_commit?: string | null, created_at: string, updated_at: string, };

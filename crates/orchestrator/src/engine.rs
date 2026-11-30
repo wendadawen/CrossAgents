@@ -787,6 +787,7 @@ impl Orchestrator {
             plan: Vec::new(),
             lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };

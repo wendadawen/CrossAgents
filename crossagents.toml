@@ -8,21 +8,8 @@
 setup = [
     { command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] },
 ]
-# Run by the hub in the run's checkout before the lead lands or finishes a run that changed
-# something; all must pass. A check with `paths` runs only when the run changed one of them,
-# so a run that only touches the GUI or the docs does not wait for cargo. Checks run in order
-# and stop at the first failure: the GUI's `npm ci` puts a fresh worktree's dependencies in
-# `apps/gui/node_modules` before its typecheck and tests, whatever the setup above did, so the
-# checks compare against the lock file either way.
-checks = [
-    { command = "cargo test --workspace", paths = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "crossagents.toml"] },
-    { command = "npm --prefix apps/gui ci", paths = ["apps/gui", "crossagents.toml"] },
-    { command = "npm --prefix apps/gui run typecheck", paths = ["apps/gui", "crossagents.toml"] },
-    { command = "npm --prefix apps/gui test", paths = ["apps/gui", "crossagents.toml"] },
-    # A build of the hub, actually run: throwaway home, a mock agent, a message and its events,
-    # then `sandbox stop` (docs/tasks/SELF.md §C3). `cargo test` above compiles the hub; this is
-    # what says the build can start one and carry a turn.
-    { command = "cargo build -q -p crossagents-mock-agent && cargo run -q -p crossagents-cli --bin crossagents -- hub sandbox smoke", paths = ["crates/hub", "crates/orchestrator"] },
-]
-# A first build of the workspace takes a while; later runs reuse the repository's shared one.
-timeout_secs = 1800
+# No `checks`: the hub runs nothing before a run lands or finishes, by the person's choice
+# (2026-11-30: a full test run on every landing was too heavy). Nothing else runs the
+# workspace's Rust tests either (CI tests only the GUI and src-tauri, on pull requests): run
+# what a change needs by hand. To bring checks back, see the `checks` and `level` keys the
+# orchestrator reads (crates/orchestrator/src/project.rs).

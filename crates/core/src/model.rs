@@ -419,6 +419,12 @@ pub struct Run {
     /// either way. Absent when nothing was checked, or for a run with a checkout of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_snapshot: Option<String>,
+    /// The commit those checks ran on, for a run whose checks ran in a checkout with commits
+    /// (docs/tasks/DOGFOOD.md §9): when they all passed and the checkout is still at that
+    /// commit, landing or finishing does not run them again. Absent when nothing was checked,
+    /// or the content had no commit to stand for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_commit: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -835,6 +841,14 @@ pub struct FindingAnswer {
     pub note: String,
 }
 
+/// Checks that all passed on one commit ([`TaskReport::passed_on`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PassedChecks {
+    pub sha: String,
+    pub checks: Vec<CheckResult>,
+}
+
 /// What is known about a task's outcome so far.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -888,6 +902,11 @@ pub struct TaskReport {
     /// The commit the checks ran on. `task_accept` merges this one, and only this one.
     #[serde(default)]
     pub verified_sha: Option<String>,
+    /// The last commit every check of the task passed on, and those results. Kept across a
+    /// rework and a new report, unlike `checks`: a report on the same commit again (nothing
+    /// changed since) takes these instead of running the same checks a second time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_on: Option<PassedChecks>,
     /// The hub restarted before the checks finished: nothing verified this report. Counted
     /// as a failure, so accepting it takes `force`.
     #[serde(default)]

@@ -78,6 +78,63 @@ fn merge_recheck(
         .collect()
 }
 
+/// What a task's verification runs, and how.
+struct TaskChecks {
+    /// The task's acceptance commands, then the project's checks declared for every task
+    /// (`level = "task"` in `crossagents.toml`) that its changes call for.
+    declared: Vec<String>,
+    timeout: Duration,
+    /// What the commands are told about the change (`project::check_env`).
+    env: Vec<(String, String)>,
+}
+
+impl Orchestrator {
+    /// [`TaskChecks`] for `task`, whose worktree is `dir` and whose changes are against
+    /// `base`. A `crossagents.toml` that does not parse adds nothing here: the run's own
+    /// checks refuse it before landing, with the reason.
+    async fn task_checks(&self, run: &Run, task: &Task, dir: &Path, base: &str) -> TaskChecks {
+        let listed = if base.is_empty() {
+            None
+        } else {
+            self.ws_for(run)
+                .changed_files(dir, base)
+                .await
+                .inspect_err(|err| {
+                    tracing::warn!(task = %task.key, error = %err, "cannot list the task's changes; running every task check");
+                })
+                .ok()
+        };
+        let mut declared = task.spec.acceptance.clone();
+        let mut timeout = self.verifier.default_timeout();
+        match crate::project::run_checks(dir) {
+            Ok(checks) => {
+                let project = checks.task_commands_for(listed.as_deref().unwrap_or(&[]));
+                if !project.is_empty() {
+                    timeout = timeout.max(checks.timeout);
+                }
+                for command in project {
+                    if !declared.contains(&command) {
+                        declared.push(command);
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(task = %task.key, error = %err, "cannot read the project's task checks")
+            }
+        }
+        let env = crate::project::check_env(
+            crate::project::CheckLevel::Task,
+            base,
+            listed.as_deref(),
+        );
+        TaskChecks {
+            declared,
+            timeout,
+            env,
+        }
+    }
+}
+
 fn task_json(task: &Task) -> Value {
     json!({
         "task_id": task.id,
@@ -844,25 +901,43 @@ impl Orchestrator {
             return Ok(());
         }
         let dir = Self::worktree(&task)?;
-        self.ws_for(&run)
+        let committed = self
+            .ws_for(&run)
             .commit_all(&dir, &format!("{}: {}", task.key, task.title))
             .await?;
         let sha = self.ws_for(&run).head(&dir).await.ok();
         let (base, _) = self.base_of(&run, &task).await?;
         let diff_stat = self.ws_for(&run).diff_stat(&dir, &base).await.ok();
-        let unchecked = task.spec.acceptance.is_empty();
+        let plan = self.task_checks(&run, &task, &dir, &base).await;
+        let unchecked = plan.declared.is_empty();
         let started = std::time::Instant::now();
         let commands = match &recheck {
             Some(recheck) => recheck.commands.clone(),
-            None => task.spec.acceptance.clone(),
+            None => plan.declared.clone(),
+        };
+        // The same commit passed every one of these already (a report again with nothing
+        // changed since): what they would say is what they said.
+        let reused = match (&recheck, &sha, &task.report.passed_on) {
+            (None, Some(sha), Some(passed)) if !unchecked && !committed && &passed.sha == sha => {
+                commands
+                    .iter()
+                    .map(|c| passed.checks.iter().find(|r| &r.command == c && r.passed).cloned())
+                    .collect::<Option<Vec<_>>>()
+            }
+            _ => None,
         };
         let rerun = if unchecked {
             Vec::new()
+        } else if let Some(reused) = reused {
+            tracing::info!(task = %task.key, "the checks passed on this commit already; not running them again");
+            reused
         } else {
-            self.verifier.check(&dir, &commands).await
+            self.verifier
+                .check_with(&dir, &commands, plan.timeout, &plan.env)
+                .await
         };
         let checks = match &recheck {
-            Some(recheck) => merge_recheck(&task.spec.acceptance, &recheck.previous, &rerun),
+            Some(recheck) => merge_recheck(&plan.declared, &recheck.previous, &rerun),
             None => rerun.clone(),
         };
         let check_ms = started.elapsed().as_millis() as u64;
@@ -875,6 +950,15 @@ impl Orchestrator {
         }
         task.report.diff_stat = diff_stat;
         task.report.checks = checks.clone();
+        if let Some(sha) = sha.clone()
+            && all_passed(&checks)
+            && checks.len() == plan.declared.len()
+        {
+            task.report.passed_on = Some(crossagents_core::PassedChecks {
+                sha,
+                checks: checks.clone(),
+            });
+        }
         task.report.verified_sha = sha;
         task.report.unchecked = unchecked;
         task.report.verification = None;
@@ -1031,6 +1115,8 @@ impl Orchestrator {
         task.report.interrupted = false;
         task.report.forced = None;
         task.report.checks.clear();
+        // Asked to check again: run them, whatever passed on this commit before.
+        task.report.passed_on = None;
         task.report.related_lessons.clear();
         let token = uuid::Uuid::new_v4().to_string();
         task.report.verification = Some(token.clone());
@@ -1345,15 +1431,20 @@ impl Orchestrator {
     ) -> Result<Value, CoreError> {
         let (run, task) = self.task_arg(caller, &input).await?;
         Self::require_insider(&run, &task, caller)?;
-        if task.spec.acceptance.is_empty() {
+        let dir = Self::worktree(&task)?;
+        let (base, _) = self.base_of(&run, &task).await?;
+        let plan = self.task_checks(&run, &task, &dir, &base).await;
+        if plan.declared.is_empty() {
             return Err(CoreError::Conflict(format!(
                 "#{} has no checks; use workspace_run, or add spec.acceptance with task_update",
                 task.key
             )));
         }
-        let dir = Self::worktree(&task)?;
         let started = std::time::Instant::now();
-        let checks = self.verifier.check(&dir, &task.spec.acceptance).await;
+        let checks = self
+            .verifier
+            .check_with(&dir, &plan.declared, plan.timeout, &plan.env)
+            .await;
         let check_ms = started.elapsed().as_millis() as u64;
         let passed = all_passed(&checks);
         let _guard = self.lock(run.id).await;

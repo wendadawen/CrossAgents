@@ -69,8 +69,9 @@ pub use lesson::{
 pub use model::{
     Agent, AgentProfile, AgentStatus, CONTEXT_LOST, CheckResult, ChecksState, ContinuationState,
     FindingAnswer, FindingStatus, Health, HistoryTask, LandMode, Landing, LeadPlace, NameSource,
-    PlannedTask, Retention, Role, Run, RunConfig, RunHistory, RunMode, RunRecord, RunStatus, Scope,
-    Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, Work, WorkspaceOwner, WorkspaceVcs,
+    PassedChecks, PlannedTask, Retention, Role, Run, RunConfig, RunHistory, RunMode, RunRecord,
+    RunStatus, Scope, Task, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, Work, WorkspaceOwner,
+    WorkspaceVcs,
     validate_agent_name, validate_slug,
 };
 pub use note::{EXTERNAL_PLUGIN, Note, NoteScope};

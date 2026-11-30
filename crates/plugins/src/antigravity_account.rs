@@ -299,6 +299,9 @@ impl AccountProvider for AntigravityAccounts {
             return status;
         }
         let (logged_in, _, note) = self.probe(account).await;
+        // Signed out is the CLI saying so; anything else that is not signed in (it did not
+        // run, did not answer in time, listed nothing) says nothing about the login.
+        let login_unknown = !logged_in && note.as_deref() != Some(SIGN_IN_NOTE);
         let mut status = AccountStatus {
             logged_in,
             auth_mode: logged_in.then(|| "google".to_owned()),
@@ -314,6 +317,7 @@ impl AccountProvider for AntigravityAccounts {
             source: None,
             as_of: None,
             note,
+            login_unknown,
         };
         if logged_in {
             let (quota, credits) = tokio::join!(
@@ -963,6 +967,7 @@ console.log('gemini-3.8-flash-high');
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let usage = serde_json::json!({
             "conversation_id": "",

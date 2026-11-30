@@ -1046,6 +1046,53 @@ async fn a_check_for_other_paths_does_not_hold_up_landing() {
     );
 }
 
+/// The lead finishes, then lands: the checks passed on that commit when it finished, so
+/// landing the same commit does not run them again. They were told what the run changed.
+#[cfg(unix)]
+#[tokio::test]
+async fn checks_that_passed_on_a_commit_do_not_run_again_and_see_what_changed() {
+    let out = tempfile::tempdir().unwrap();
+    let log = out.path().join("ran.txt");
+    let check = format!(
+        "printf '%s|%s|%s\\n' \"$CROSSAGENTS_CHECK_LEVEL\" \"$CROSSAGENTS_BASE\" \"$CROSSAGENTS_CHANGED_FILES\" >> '{}'",
+        log.display()
+    );
+    let repo = git_repo();
+    std::fs::write(
+        repo.path().join("crossagents.toml"),
+        format!("[run]\nchecks = [{check:?}]\n"),
+    )
+    .unwrap();
+    commit_all(repo.path(), "checks");
+    let t = setup(repo.path()).await;
+    let mut w = t.watch().await;
+    let z = task("z", goal("[write z.txt=zed]", "z done"), &[]);
+    let id = start_run(
+        &t,
+        request(json!([z])),
+        json!({ "policy": { "plan_approval": "auto", "land": "auto", "human_ask": "timeout" } }),
+    )
+    .await;
+    common::lead_accepts_when_waiting(&t, &mut w, "boss", "z", &accept("z")).await;
+    w.until("z merged", task_is("z", TaskStatus::Merged)).await;
+    let close = format!(
+        "{} {}",
+        call("run_finish", json!({ "summary": "z is there" })),
+        call("run_land", json!({ "mode": "merge" }))
+    );
+    t.send("boss", &close).await;
+    w.until("run landed", |e| {
+        matches!(&e.kind, EventKind::RunLanded { id: landed, .. } if landed.to_string() == id)
+    })
+    .await;
+    assert_eq!(git_show(repo.path(), "main:z.txt"), "zed");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(ran.lines().collect::<Vec<_>>(), ["land|main|z.txt"], "{ran}");
+    let detail = detail(&t, &id).await;
+    assert_eq!(detail["run"]["checks"][0]["passed"], true, "{detail}");
+    assert!(detail["run"]["checks_commit"].is_string(), "{detail}");
+}
+
 #[tokio::test]
 async fn a_manual_run_leaves_landing_to_the_person() {
     let repo = git_repo();

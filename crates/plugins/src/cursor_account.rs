@@ -175,6 +175,7 @@ impl CursorAccounts {
             Ok(text) => text,
             Err(err) => {
                 status.note = Some(err);
+                status.login_unknown = true;
                 return (status, Vec::new());
             }
         };
@@ -183,6 +184,7 @@ impl CursorAccounts {
                 "unexpected answer to `agent status`: {}",
                 answer.trim()
             ));
+            status.login_unknown = true;
             return (status, Vec::new());
         };
         read_status_json(&mut status, &value);
@@ -351,16 +353,17 @@ fn blank_status() -> AccountStatus {
         source: None,
         as_of: None,
         note: None,
+        login_unknown: false,
     }
 }
 
 /// Login state and the account's identity from `agent status --format json`. The file holds
 /// tokens next to these fields; none of them is read here.
 fn read_status_json(status: &mut AccountStatus, value: &Value) {
-    status.logged_in = value
-        .get("isAuthenticated")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let authenticated = value.get("isAuthenticated").and_then(Value::as_bool);
+    status.logged_in = authenticated.unwrap_or(false);
+    // An answer without the field says nothing about the login.
+    status.login_unknown = authenticated.is_none();
     status.auth_mode = status.logged_in.then(|| "cursor".to_owned());
     status.email = value
         .pointer("/userInfo/email")

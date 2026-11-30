@@ -690,6 +690,7 @@ impl Accounts {
                             source: None,
                             as_of: None,
                             note: Some("正在后台检测账号状态与额度…".to_owned()),
+                            login_unknown: false,
                         };
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -941,9 +942,19 @@ impl Accounts {
         pause_and_stop(&self.bus, &self.risk, id, why).await;
     }
 
-    /// A person re-arms the account by hand; nothing else clears a risk pause.
-    pub fn clear_risk(&self, id: &str) {
-        self.risk.lock().unwrap().remove(id);
+    /// A person re-arms the account by hand; nothing else clears a risk pause. The signals
+    /// counted so far go with it, and so does the last read: the next one is fresh, so what
+    /// the person sees after re-arming is the account as it is now. Returns whether it was
+    /// paused.
+    pub async fn clear_risk(&self, id: &str) -> bool {
+        let was = self.risk.lock().unwrap().remove(id).is_some_and(|h| h.is_paused());
+        self.statuses.lock().unwrap().remove(id);
+        self.refresh_attempts.lock().unwrap().remove(id);
+        let _ = self
+            .bus
+            .publish(EventKind::AccountQuotaUpdated { id: id.to_owned() })
+            .await;
+        was
     }
 
     fn refresh_status_throttled(&self, account: Account, provider: Arc<dyn AccountProvider>) {
@@ -1742,6 +1753,7 @@ fn paused_status(reason: String) -> AccountStatus {
         source: Some(DataSource::Snapshot),
         as_of: None,
         note: Some(reason),
+        login_unknown: false,
     }
 }
 
@@ -1810,10 +1822,16 @@ fn record_status(
 ) {
     let mut statuses = statuses.lock().unwrap();
     let previous = statuses.get(id).map(|(_, status)| status.clone());
-    let signal = previous.as_ref().and_then(|old| {
-        crossagents_orchestrator::risk::classify_login(old.logged_in, fresh.logged_in)
-    });
-    let status = keep_last_quota(previous.as_ref(), fresh);
+    // Only a read that could tell is a logout: one that timed out or could not run the CLI
+    // says nothing about the login, and taking it for a logout paused healthy accounts.
+    let signal = previous
+        .as_ref()
+        .filter(|_| !fresh.login_unknown)
+        .and_then(|old| {
+            crossagents_orchestrator::risk::classify_login(old.logged_in, fresh.logged_in)
+        });
+    let status = keep_last_login(previous.as_ref(), fresh);
+    let status = keep_last_quota(previous.as_ref(), status);
     let changed = previous.is_none_or(|old| {
         let undated = |s: &AccountStatus| AccountStatus {
             as_of: None,
@@ -1823,6 +1841,23 @@ fn record_status(
     });
     statuses.insert(id.to_owned(), (Instant::now(), status.clone()));
     (status, changed, signal)
+}
+
+/// A read that could not tell whether the account is logged in keeps the last read that
+/// could, marked as that read's, instead of showing a healthy account as logged out until
+/// the next good read. With no earlier read it is taken as it is: logged out, unknown.
+fn keep_last_login(previous: Option<&AccountStatus>, fresh: AccountStatus) -> AccountStatus {
+    match previous {
+        Some(last) if fresh.login_unknown && !last.login_unknown => AccountStatus {
+            source: Some(DataSource::Snapshot),
+            note: Some(match fresh.note {
+                Some(why) => format!("{why}; showing the last read status"),
+                None => "the login status could not be read; showing the last read status".into(),
+            }),
+            ..last.clone()
+        },
+        _ => fresh,
+    }
 }
 
 /// A read that comes back logged in but without the quota (the vendor's usage call failed
@@ -2099,6 +2134,7 @@ mod tests {
             source: Some(DataSource::Live),
             as_of: Some(Utc::now()),
             note: note.map(str::to_owned),
+            login_unknown: false,
         }
     }
 
@@ -2131,6 +2167,35 @@ mod tests {
         let (out, _, signal) = record_status(&statuses, "claude", status(false, None, None));
         assert!(!out.logged_in && out.rate_limits.is_empty());
         assert_eq!(signal, Some(crossagents_orchestrator::risk::Signal::Logout));
+    }
+
+    /// A read that timed out or could not run the CLI is not a logout: it neither counts as
+    /// a risk signal nor shows the account logged out. A read that could tell still does.
+    #[test]
+    fn a_read_that_cannot_tell_is_not_a_logout() {
+        let statuses = Statuses::default();
+        record_status(&statuses, "claude", status(true, Some(40.0), None));
+        let mut unknown = status(false, None, Some("`agent status` did not answer in 20 s"));
+        unknown.login_unknown = true;
+        let (shown, _, signal) = record_status(&statuses, "claude", unknown.clone());
+        assert_eq!(signal, None);
+        assert!(shown.logged_in && !shown.login_unknown, "{shown:?}");
+        assert_eq!(shown.rate_limits[0].used_percent, 40.0);
+        assert_eq!(shown.source, Some(DataSource::Snapshot));
+        assert!(shown.note.unwrap().contains("did not answer"));
+        // Again: still no signal, however many times the CLI fails.
+        let (_, _, signal) = record_status(&statuses, "claude", unknown);
+        assert_eq!(signal, None);
+        // The CLI saying it is logged out is a signal, as before.
+        let (out, _, signal) = record_status(&statuses, "claude", status(false, None, None));
+        assert!(!out.logged_in);
+        assert_eq!(signal, Some(crossagents_orchestrator::risk::Signal::Logout));
+        // A first read that cannot tell is shown as it is.
+        let fresh = Statuses::default();
+        let mut first = status(false, None, Some("cannot run claude"));
+        first.login_unknown = true;
+        let (shown, _, signal) = record_status(&fresh, "claude", first);
+        assert!(!shown.logged_in && shown.login_unknown && signal.is_none());
     }
 
     #[test]
@@ -2233,6 +2298,7 @@ mod login_tests {
                 source: Some(DataSource::Live),
                 as_of: Some(Utc::now()),
                 note: None,
+                login_unknown: false,
             }
         }
         async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
@@ -2732,9 +2798,10 @@ mod login_tests {
         );
         assert_eq!(accounts.risk_reason(&account.id), reason);
 
-        // Only a person re-arms it.
-        accounts.clear_risk(&account.id);
+        // Only a person re-arms it (`POST /v1/accounts/{id}/rearm`), and only once.
+        assert!(accounts.clear_risk(&account.id).await);
         assert!(accounts.fit(&account.id, None).await.at_risk.is_none());
+        assert!(!accounts.clear_risk(&account.id).await);
     }
 
     /// An agent bound to `account`, as `clone_agent_on` writes it.
@@ -2886,7 +2953,7 @@ mod login_tests {
         );
 
         // Only a person re-arms it.
-        accounts.clear_risk(&account.id);
+        accounts.clear_risk(&account.id).await;
         assert!(!accounts.is_at_risk(&account.id));
     }
 
@@ -3037,6 +3104,7 @@ mod login_tests {
                 source: Some(DataSource::Live),
                 as_of: Some(Utc::now()),
                 note: None,
+                login_unknown: false,
             }
         }
         async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
@@ -3120,6 +3188,7 @@ mod login_tests {
                     source: Some(DataSource::Live),
                     as_of: Some(Utc::now()),
                     note: None,
+                    login_unknown: false,
                 }
             }
             async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {

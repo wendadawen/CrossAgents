@@ -1335,6 +1335,7 @@ function signedOutKimi(): AccountQuota {
       source: null,
       as_of: null,
       note: "请完成登录",
+      login_unknown: false,
     },
     models: [],
     agents: [],

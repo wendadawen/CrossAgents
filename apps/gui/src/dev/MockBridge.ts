@@ -1487,6 +1487,15 @@ export class MockBridge implements CrossAgentsBridge {
         return json(m[2] === "answer" ? 200 : 204, q);
       }
       if (p === "/v1/repos/init") return json(200, body);
+      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/rearm$/))) {
+        const id = decodeURIComponent(m[1]);
+        const row = s.quota.accounts.find((a) => a.account.id === id);
+        if (!row) return notFound("account");
+        const rearmed = Boolean(row.at_risk);
+        row.at_risk = undefined;
+        this.emit({ type: "account.quota_updated", data: { id } });
+        return json(200, { rearmed });
+      }
       if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/egress$/))) {
         const id = decodeURIComponent(m[1]);
         const row = s.quota.accounts.find((a) => a.account.id === id);
@@ -1552,6 +1561,7 @@ export class MockBridge implements CrossAgentsBridge {
               source: "live",
               as_of: new Date().toISOString(),
               note: `从 ${candidate.source} 复制`,
+              login_unknown: false,
             },
             models: [],
             agents: [],

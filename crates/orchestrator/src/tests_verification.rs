@@ -193,7 +193,8 @@ impl WorkspaceProvider for FakeWorkspaces {
         if self.cannot_commit.load(Ordering::SeqCst) {
             return Err(CoreError::Storage("index.lock is held".into()));
         }
-        Ok(true)
+        // Something to commit when the checkout has it; the head is what the test sets.
+        Ok(!self.dirty.lock().await.is_empty())
     }
     async fn diff_stat(&self, _: &Path, _: &str) -> Result<String, CoreError> {
         Ok(" a.txt | 1 +\n".into())
@@ -363,6 +364,7 @@ impl Fixture {
             checks: Vec::new(),
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
@@ -932,6 +934,86 @@ async fn reporting_the_same_report_again_does_not_check_it_again() {
         .filter(|n| n.contains("waits for your acceptance"))
         .count();
     assert_eq!(accepts, 1, "its issuer is not told the same report twice");
+}
+
+/// The project's checks declared `level = "task"` run on every task after its own
+/// acceptance; the rest wait for the run's end.
+#[tokio::test]
+async fn a_task_runs_the_project_s_task_level_checks_after_its_own() {
+    let f = Fixture::new(&["cargo test"]).await;
+    let dir = f.task().await.worktree.unwrap();
+    std::fs::write(
+        dir.join("crossagents.toml"),
+        r#"[run]
+checks = [
+    { command = "fast", level = "task" },
+    { command = "cargo test", level = "task" },
+    { command = "gui only", level = "task", paths = ["apps/gui"] },
+    "slow",
+]
+"#,
+    )
+    .unwrap();
+    *f.ws.changed.lock().await = vec!["crates/a.rs".into()];
+    *f.ws.head.lock().await = Some("1111111".into());
+    f.orchestrator
+        .complete(&f.worker, f.task.id, "wrote a".into())
+        .await
+        .unwrap();
+    let task = f.settled().await;
+    assert_eq!(task.status, TaskStatus::Passed, "{task:?}");
+    assert_eq!(
+        f.checks.seen.lock().await.last().unwrap(),
+        &["cargo test".to_owned(), "fast".to_owned()],
+        "its own first, the project's once, none for other paths, none for landing"
+    );
+    assert_eq!(task.report.checks.len(), 2);
+}
+
+/// Sent back and reported again on the same commit with nothing changed: the checks that
+/// passed on it stand, and do not run again.
+#[tokio::test]
+async fn a_report_on_a_commit_that_passed_already_does_not_run_the_checks_again() {
+    let f = Fixture::new(&["cargo test"]).await;
+    *f.ws.head.lock().await = Some("1111111".into());
+    f.orchestrator
+        .complete(&f.worker, f.task.id, "wrote a".into())
+        .await
+        .unwrap();
+    let first = f.settled().await;
+    assert_eq!(first.status, TaskStatus::Passed, "{first:?}");
+    assert_eq!(*f.checks.rounds.lock().await, 1);
+    assert_eq!(
+        first.report.passed_on.as_ref().map(|p| p.sha.as_str()),
+        Some("1111111")
+    );
+    // As a rework leaves it: back to the worker, the last results cleared.
+    let mut task = f.task().await;
+    task.status = TaskStatus::Running;
+    task.report.checks.clear();
+    task.report.verified_sha = None;
+    f.store.update_task(&task).await.unwrap();
+    f.orchestrator
+        .complete(&f.worker, f.task.id, "nothing to change: it was right".into())
+        .await
+        .unwrap();
+    let second = f.settled().await;
+    assert_eq!(second.status, TaskStatus::Passed, "{second:?}");
+    assert_eq!(*f.checks.rounds.lock().await, 1, "the same commit is not checked twice");
+    assert_eq!(second.report.verified_sha.as_deref(), Some("1111111"));
+    assert!(second.report.checks.iter().all(|c| c.passed) && second.report.checks.len() == 1);
+
+    // A new commit is checked again.
+    let mut task = f.task().await;
+    task.status = TaskStatus::Running;
+    f.store.update_task(&task).await.unwrap();
+    *f.ws.head.lock().await = Some("2222222".into());
+    f.orchestrator
+        .complete(&f.worker, f.task.id, "fixed b too".into())
+        .await
+        .unwrap();
+    f.settled().await;
+    assert_eq!(*f.checks.rounds.lock().await, 2);
 }
 
 #[tokio::test]

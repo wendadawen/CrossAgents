@@ -282,6 +282,7 @@ mod tests {
             checks: vec![],
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         }

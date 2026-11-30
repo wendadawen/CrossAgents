@@ -17,6 +17,11 @@ use crate::workspace::worktree_env;
 pub trait Verifier: Send + Sync {
     async fn check(&self, dir: &Path, commands: &[String]) -> Vec<CheckResult>;
 
+    /// How long one command of [`Self::check`] may take.
+    fn default_timeout(&self) -> Duration {
+        Duration::from_secs(600)
+    }
+
     /// `check` with each command's time limit given (the project's run checks).
     async fn check_within(
         &self,
@@ -25,6 +30,18 @@ pub trait Verifier: Send + Sync {
         _timeout: Duration,
     ) -> Vec<CheckResult> {
         self.check(dir, commands).await
+    }
+
+    /// `check_within` with what the commands are told about the change they check
+    /// (`project::check_env`: the changed files, the base, the level).
+    async fn check_with(
+        &self,
+        dir: &Path,
+        commands: &[String],
+        timeout: Duration,
+        _env: &[(String, String)],
+    ) -> Vec<CheckResult> {
+        self.check_within(dir, commands, timeout).await
     }
 }
 
@@ -124,6 +141,92 @@ async fn end_tree(tree: &mut process::Tree, deadline: tokio::time::Instant) {
     }
 }
 
+/// What in a tool's output names a failure, across the usual test runners and compilers
+/// (cargo/libtest, rustc, tsc, node, jest/vitest, pytest, go test, TAP). Matched as is.
+const FAILURE_MARKERS: &[&str] = &[
+    "panicked at",
+    "FAILED",
+    "--- FAIL",
+    "FAIL:",
+    "error[",
+    "error:",
+    "Error:",
+    "error TS",
+    "AssertionError",
+    "assertion failed",
+    "assertion `",
+    "not ok ",
+    "✖",
+    "✗",
+    "✕",
+    "Traceback",
+];
+
+/// Whether `line` names a failure (see [`FAILURE_MARKERS`]).
+fn names_a_failure(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.starts_with("FAIL ")
+        || line.starts_with("E   ")
+        || FAILURE_MARKERS.iter().any(|m| line.contains(m))
+}
+
+/// How many lines the failure summary keeps at most, and how long each may be.
+const SUMMARY_LINES: usize = 40;
+const SUMMARY_LINE_CHARS: usize = 300;
+
+/// A failed check's output cut to `max`: first the lines that name what failed (a test that
+/// panicked and its message, a `FAILED` test, a compiler error), wherever they are, then the
+/// end of the output. Keeping only the end lost the failing test's name whenever a long run
+/// printed more after it, and the check had to be run again to find out.
+fn failure_output(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    // The summary takes at most a third; what the tail shows already is not repeated.
+    let budget = max / 3;
+    let tail_start = text.len().saturating_sub(max - budget);
+    let mut summary: Vec<String> = Vec::new();
+    let mut used = 0;
+    let mut offset = 0;
+    let mut context: usize = 0;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        if start >= tail_start || summary.len() >= SUMMARY_LINES {
+            break;
+        }
+        let line = line.trim_end();
+        let wanted = names_a_failure(line);
+        if !(wanted || context > 0) || line.trim().is_empty() {
+            context = context.saturating_sub(1);
+            continue;
+        }
+        // A panic's message is on the lines after it.
+        context = if line.contains("panicked at") {
+            3
+        } else {
+            context.saturating_sub(1)
+        };
+        let line: String = line.chars().take(SUMMARY_LINE_CHARS).collect();
+        if summary.contains(&line) {
+            continue;
+        }
+        if used + line.len() + 1 > budget {
+            break;
+        }
+        used += line.len() + 1;
+        summary.push(line);
+    }
+    if summary.is_empty() {
+        return tail(text, max);
+    }
+    format!(
+        "what failed, from the whole output:\n{}\n\n{}",
+        summary.join("\n"),
+        tail(text, max - budget)
+    )
+}
+
 /// Keeps the end of long output, where errors usually are.
 fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -142,11 +245,25 @@ impl Verifier for ShellVerifier {
         self.check_within(dir, commands, self.timeout).await
     }
 
+    fn default_timeout(&self) -> Duration {
+        self.timeout
+    }
+
     async fn check_within(
         &self,
         dir: &Path,
         commands: &[String],
         timeout: Duration,
+    ) -> Vec<CheckResult> {
+        self.check_with(dir, commands, timeout, &[]).await
+    }
+
+    async fn check_with(
+        &self,
+        dir: &Path,
+        commands: &[String],
+        timeout: Duration,
+        env: &[(String, String)],
     ) -> Vec<CheckResult> {
         let commands: Vec<&String> = commands.iter().filter(|c| !c.trim().is_empty()).collect();
         if commands.is_empty() {
@@ -190,6 +307,7 @@ impl Verifier for ShellVerifier {
                     &self.tool_dirs,
                 ));
             }
+            cmd.envs(env.iter().map(|(k, v)| (k, v)));
             cmd.current_dir(dir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -231,10 +349,11 @@ impl Verifier for ShellVerifier {
                                 let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
                                 text.push_str(&String::from_utf8_lossy(&out.stderr));
                                 let code = out.status.code();
-                                let mut output = tail(text.trim(), self.max_output);
-                                if !out.status.success() {
-                                    output = explain(code, output);
-                                }
+                                let output = if out.status.success() {
+                                    tail(text.trim(), self.max_output)
+                                } else {
+                                    explain(code, failure_output(text.trim(), self.max_output))
+                                };
                                 CheckResult {
                                     command: command.clone(),
                                     exit_code: code,
@@ -492,6 +611,34 @@ mod tests {
         assert!(out[0].output.starts_with("cargo "));
         assert_eq!(out[1].output.lines().collect::<Vec<_>>(), ["one", "two"]);
         assert!(out[2].output.contains("piped"));
+    }
+
+    /// A long cargo run whose failing test printed early: the name and the panic message
+    /// come first, the end of the output after them.
+    #[test]
+    fn a_failure_names_what_failed_before_the_end() {
+        let mut text = String::from("running 3 tests\n");
+        text.push_str("thread 'api::lands' panicked at crates/hub/tests/api.rs:12:5:\n");
+        text.push_str("assertion `left == right` failed\n  left: 1\n right: 2\n");
+        text.push_str("test api::lands ... FAILED\n");
+        for i in 0..400 {
+            text.push_str(&format!("test other::t{i} ... ok\n"));
+        }
+        text.push_str("test result: FAILED. 399 passed; 1 failed\n");
+        text.push_str("error: test failed, to rerun pass `-p crossagents-hub --test api`");
+        let out = failure_output(&text, 2_000);
+        assert!(out.len() <= 2_200, "{}", out.len());
+        let summary = out.split("\n\n").next().unwrap();
+        assert!(summary.contains("panicked at crates/hub/tests/api.rs:12:5"), "{out}");
+        assert!(summary.contains("left: 1"), "{out}");
+        assert!(summary.contains("api::lands ... FAILED"), "{out}");
+        // The end is still there, and what it holds is not repeated in the summary.
+        assert!(out.ends_with("--test api`"), "{out}");
+        assert!(!summary.contains("to rerun pass"), "{out}");
+        // Short output stays as it is; output that names nothing keeps its end.
+        assert_eq!(failure_output("boom", 2_000), "boom");
+        let quiet = "x\n".repeat(2_000);
+        assert!(failure_output(&quiet, 100).starts_with("…(truncated)"));
     }
 
     #[test]

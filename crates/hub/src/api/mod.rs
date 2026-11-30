@@ -255,6 +255,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/accounts/{id}/models", get(account_models))
         .route("/v1/accounts/{id}/login", post(account_login))
         .route("/v1/accounts/{id}/egress", post(set_account_egress))
+        .route("/v1/accounts/{id}/rearm", post(rearm_account))
         .route("/v1/egress/candidates", get(egress_candidates))
         .route("/v1/egress/proxies", post(save_egress_proxy))
         .route("/v1/network", get(get_network).post(update_network))
@@ -4313,6 +4314,23 @@ async fn self_check_account(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// The person dealt with what paused the account for risk (or it was a false alarm) and
+/// turns it back on (docs/ACCOUNT-RISK.md 「风控熔断」): the pause and the signals counted
+/// so far go, and the next status read is a fresh one. The agents it stopped stay stopped
+/// until someone talks to them again. Re-arming an account that is not paused changes
+/// nothing but the read.
+async fn rearm_account(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    state.store().get_account(&id).await?;
+    let was_paused = state.accounts.clear_risk(&id).await;
+    if was_paused {
+        tracing::info!(account = %id, "a person re-armed the account after a risk pause");
+    }
+    Ok(Json(serde_json::json!({ "rearmed": was_paused })))
+}
+
 async fn account_status(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -5013,6 +5031,7 @@ mod candidate_policy_tests {
             checks: Vec::new(),
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };

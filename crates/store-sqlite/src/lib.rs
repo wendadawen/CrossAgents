@@ -3250,6 +3250,7 @@ mod tests {
             note: None,
             plan: vec![],
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };
@@ -3382,6 +3383,7 @@ mod tests {
             note: None,
             plan: vec![],
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };
@@ -3896,6 +3898,7 @@ mod tests {
             note: None,
             plan: vec![],
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         }
@@ -4390,6 +4393,7 @@ mod tests {
             note: None,
             plan: vec![],
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         }

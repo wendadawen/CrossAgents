@@ -527,6 +527,7 @@ impl AccountProvider for CodexAccounts {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let Some(auth) = Auth::read(&account.home) else {
             status.note = Some(format!(

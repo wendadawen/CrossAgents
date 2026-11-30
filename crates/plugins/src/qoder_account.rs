@@ -97,16 +97,19 @@ impl QoderAccounts {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let Some(command) = self.command() else {
             status.note = Some(
                 "the Qoder CLI is not installed (npm install -g @qoder-ai/qodercli)".into(),
             );
+            status.login_unknown = true;
             return (status, Vec::new());
         };
         let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let Some(auth) = qoder_native::auth_status(&command, &env).await else {
             status.note = Some("cannot run qodercli status".into());
+            status.login_unknown = true;
             return (status, Vec::new());
         };
         apply_auth_status(&mut status, &auth);
@@ -169,6 +172,8 @@ fn apply_auth_status(status: &mut AccountStatus, auth: &Value) {
             .filter(|s| !s.is_empty())
     };
     status.logged_in = auth.get("logged_in").and_then(Value::as_bool) == Some(true);
+    // An answer without the field says nothing about the login.
+    status.login_unknown = auth.get("logged_in").and_then(Value::as_bool).is_none();
     status.auth_mode = text("login_method")
         .or_else(|| text("auth_source"))
         .or_else(|| text("account_type"))
@@ -475,6 +480,7 @@ mod tests {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         apply_auth_status(
             &mut status,
@@ -510,6 +516,7 @@ mod tests {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         apply_auth_status(
             &mut signed_out,

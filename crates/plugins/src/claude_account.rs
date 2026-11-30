@@ -103,15 +103,19 @@ impl ClaudeAccounts {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let env = crate::proxy_env_with_base(self.env_for(account), account.proxy.as_deref(), account.egress);
         let program = self.program();
         let Some(auth) = claude_native::auth_status(&program, &env).await else {
             status.note = Some("cannot run claude (install Claude Code or the Claude app)".into());
+            status.login_unknown = true;
             return (status, Vec::new());
         };
         let text = |key: &str| auth.get(key).and_then(Value::as_str);
         status.logged_in = auth.get("loggedIn").and_then(Value::as_bool) == Some(true);
+        // An answer without the field says nothing about the login.
+        status.login_unknown = auth.get("loggedIn").and_then(Value::as_bool).is_none();
         status.auth_mode = text("authMethod")
             .filter(|m| *m != "none")
             .map(str::to_owned);
@@ -834,6 +838,7 @@ mod tests {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         }
     }
 
