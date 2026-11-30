@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, withoutWithdrawn } from "./conversation.ts";
+import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, waitingNotice, withoutWithdrawn } from "./conversation.ts";
 
 const turn = (id: string, from: { kind: string } | null, started = false) => ({
   message_id: id,
@@ -48,6 +48,24 @@ test("an orchestration message waits in 接下来 until it starts", () => {
   assert.equal(inNextUp(waiting), true);
   assert.equal(inConversation({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), true);
   assert.equal(inNextUp({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), false);
+  assert.equal(inQueue(waiting), true);
+  assert.equal(waitingNotice(waiting), false);
+});
+
+test("a system notice never waits in 排队: it is the notice line until it starts, then the conversation's", () => {
+  const notice = turn("n", { kind: "notice" });
+  assert.equal(isNotice(notice.from), true);
+  assert.equal(inQueue(notice), false);
+  assert.equal(waitingNotice(notice), true);
+  assert.equal(inConversation(notice), false);
+  const read = { ...notice, started_at: "2026-11-29T10:00:00Z" };
+  assert.equal(waitingNotice(read), false);
+  assert.equal(inQueue(read), false);
+  assert.equal(inConversation(read), true);
+  // The person's own messages are not notices, and neither is a teammate's.
+  assert.equal(isNotice({ kind: "human" }), false);
+  assert.equal(isNotice({ kind: "agent" }), false);
+  assert.equal(isNotice(null), false);
 });
 
 test("an answer is the person's, but not words they typed", () => {
