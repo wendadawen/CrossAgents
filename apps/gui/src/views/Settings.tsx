@@ -22,7 +22,7 @@ import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatPro
 import { useUpdateState } from "../lib/updates";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
 import { formatApkSize } from "../remote/androidUpdater";
-import { FONTS, MODES, PAPERS, setTheme, useAppliedTheme, useTheme } from "../lib/theme";
+import { MODES, setTheme, useTheme } from "../lib/theme";
 import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
@@ -152,7 +152,6 @@ export function SettingsView({ page }: { page?: string }) {
 
 function AppearancePage() {
   const theme = useTheme();
-  const dark = useAppliedTheme() === "dark";
   return (
     <section className="settings-section">
       <ChatProfileSettings />
@@ -163,42 +162,6 @@ function AppearancePage() {
             {MODES.map((m) => (
               <button key={m.key} role="radio" aria-checked={theme.mode === m.key} className={theme.mode === m.key ? "active" : ""} onClick={() => setTheme({ mode: m.key })}>
                 {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="setting-line">
-          <SettingLabel
-            label="页面色调"
-            hint={dark ? (theme.paper === "ink" ? "深色模式下墨色主按钮依然生效。" : "切回浅色时生效。") : "选择页面背景色调。"}
-          />
-          <div className="papers" role="radiogroup" aria-label="页面色调">
-            {PAPERS.map((p) => (
-              <button key={p.key} role="radio" aria-checked={theme.paper === p.key} className={`paper ${theme.paper === p.key ? "on" : ""}`} onClick={() => setTheme({ paper: p.key })} title={p.hint}>
-                <span className="paper-swatch" style={{ background: p.swatch }}>
-                  <span className="paper-card" style={p.card ? { background: p.card, borderColor: p.card } : undefined} />
-                </span>
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="setting-line">
-          <SettingLabel
-            label="字体风格"
-            hint="标准：系统默认无衬线；柔和：苹方 / MiSans；衬线：阅读体；代码始终等宽。"
-          />
-          <div className="segmented" role="radiogroup" aria-label="对话字体">
-            {FONTS.map((f) => (
-              <button
-                key={f.key}
-                role="radio"
-                aria-checked={theme.font === f.key}
-                className={theme.font === f.key ? "active" : ""}
-                title={f.hint}
-                onClick={() => setTheme({ font: f.key })}
-              >
-                {f.label}
               </button>
             ))}
           </div>
