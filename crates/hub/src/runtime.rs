@@ -11,10 +11,11 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, AttachmentSupport, Capabilities, CarriedNotice,
-    CoreError, DeliveryState, DeliveryStatus, DiffSource, DriverSession, EXTERNAL_PLUGIN, Envelope,
+    CoreError, DeliveryState, DeliveryStatus, DiffSource, DriverSession, Envelope,
     EventBus, EventKind, McpServerSpec, MessageId, MessageSource, NameSource, NoticeClass,
-    OutputStream, PendingNotice, PermissionPolicy, Prompt, QueuedReason, SessionEvent,
-    SessionEventKind, SessionSpec, StopReason, Store, validate_agent_name,
+    OutputStream, PendingNotice, PermissionPolicy, Prompt, QueuedReason, RESUME_SESSION,
+    SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession, SessionEvent, SessionEventKind,
+    SessionSpec, StopReason, Store, validate_agent_name,
 };
 use crossagents_plugins::PluginRegistry;
 use tokio::sync::{Mutex, Notify, mpsc};
@@ -37,7 +38,7 @@ pub trait SessionSetup: Send + Sync {
     }
 
     /// How the agent's permission requests are decided: an override of its policy and a
-    /// handler (docs/tasks/DOGFOOD.md §7). Also for sessions taken over.
+    /// handler. Also for sessions taken over.
     async fn permissions(
         &self,
         _agent: &Agent,
@@ -63,7 +64,7 @@ pub struct SessionExtras {
     pub env: Vec<(String, String)>,
     /// Overrides the agent's own permission policy (`config.permission`).
     pub permission: Option<PermissionPolicy>,
-    /// Decides the session's permission requests (docs/tasks/DOGFOOD.md §7).
+    /// Decides the session's permission requests.
     pub permissions: Option<Arc<dyn crossagents_core::PermissionHandler>>,
 }
 
@@ -106,7 +107,7 @@ impl Delivery {
 #[derive(Debug)]
 pub enum SteerFailure {
     /// The message never reached the CLI: nothing was queued, and the sender decides
-    /// whether to send it again (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// whether to send it again.
     Refused {
         message_id: MessageId,
         reason: QueuedReason,
@@ -114,7 +115,6 @@ pub enum SteerFailure {
     },
     /// The write timed out: it may or may not have reached the CLI. Nothing is queued and
     /// it is not sent again; the sender is told the outcome is unknown
-    /// (docs/tasks/DELIVERY-AUDIT.md §3, §4).
     Unknown {
         message_id: MessageId,
         error: String,
@@ -139,7 +139,7 @@ enum ClientEntry {
 
 /// How many finished deliveries one agent keeps by client id. A hub runs for weeks, so the
 /// ids it will never see again are dropped oldest first instead of piling up; a send still
-/// in flight (`Pending`) is never dropped (docs/tasks/DELIVERY-AUDIT.md §4).
+/// in flight (`Pending`) is never dropped.
 const CLIENT_HISTORY: usize = 256;
 
 /// The answer to a repeat of a message whose earlier write timed out: it may already be in,
@@ -244,7 +244,6 @@ impl Drop for Live {
 struct Inbox {
     waiting: std::sync::Mutex<VecDeque<(MessageId, Prompt)>>,
     /// The messages a person sent, waiting or running: work is not put ahead of them
-    /// (docs/tasks/S1.md §3.3).
     from_person: std::sync::Mutex<HashSet<MessageId>>,
     /// The message whose turn is running.
     running: std::sync::Mutex<Option<MessageId>>,
@@ -255,7 +254,6 @@ struct Inbox {
     /// Held by a sender from the moment it works out whether its message waits until the
     /// moment it is in line. Without it two sends can both be told they are next and then
     /// enter the queue in a different order than they were told
-    /// (docs/tasks/DELIVERY-AUDIT.md §7, item 8).
     admit: tokio::sync::Mutex<()>,
 }
 
@@ -362,7 +360,7 @@ impl Inbox {
     }
 
     /// What a client should see: the same facts `is_idle` and `busy_with` read, in one
-    /// answer (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
+    /// answer.
     fn delivery(&self) -> DeliveryStatus {
         // Same lock order as `next` and `is_idle`: waiting, then the turn flags.
         let waiting = self.waiting.lock().unwrap();
@@ -449,7 +447,7 @@ type LiveMap = Arc<Mutex<HashMap<AgentId, Arc<Live>>>>;
 
 /// The agent config key that says its next session starts fresh ([`Runtime::renew`]). Unlike
 /// [`crossagents_core::CONTEXT_LOST`] it is not a warning: starting a round is not a loss.
-const NEW_SESSION: &str = "new_session";
+use crossagents_core::NEW_SESSION;
 
 pub struct Runtime {
     bus: Arc<EventBus>,
@@ -464,8 +462,6 @@ pub struct Runtime {
     locks: Mutex<HashMap<AgentId, Arc<Mutex<()>>>>,
     /// Pending notices: what is recorded, what is queued as a wake, and what a turn is reading.
     notice_state: Arc<NoticeState>,
-    /// Messages for agents outside the hub, until they read them (`inbox_read`).
-    external: Mutex<HashMap<AgentId, Vec<Waiting>>>,
     /// What changed about the agent that it has not been told yet (its model or effort, its
     /// name), by topic: said at the top of the next message it gets.
     notices: Mutex<HashMap<AgentId, BTreeMap<String, String>>>,
@@ -481,7 +477,7 @@ pub struct Runtime {
     /// Answers to teammates that were only written, to forward (crate::replies).
     replies: std::sync::Mutex<crate::replies::ReplyTracker>,
     /// Each fixed client id's first delivery, by agent: a repeat gets it instead of a new
-    /// turn (docs/tasks/DELIVERY-AUDIT.md §4).
+    /// turn.
     clients: Mutex<ClientLog>,
     generation: AtomicU64,
     /// Where each session's CLI version is recorded as working or broken.
@@ -562,7 +558,6 @@ impl Runtime {
             locks: Mutex::default(),
             notice_state: Arc::new(NoticeState::new()),
             notices: Mutex::default(),
-            external: Mutex::default(),
             going_home: Mutex::default(),
             archiving: Mutex::default(),
             carried: Mutex::default(),
@@ -697,8 +692,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Picks up where the previous hub left off, at hub start before anything else runs
-    /// (docs/PROCESS-SUPERVISION.md): takes over the agent processes it left running in
+    /// Picks up where the previous hub left off, at hub start before anything else runs: takes over the agent processes it left running in
     /// runtime hosts, closes the turns lost with it as `interrupted`, queues again the
     /// messages that never started, and marks every other agent stopped. `since`: the
     /// event seq to look back from (`None`: nothing to pick up but processes).
@@ -727,7 +721,6 @@ impl Runtime {
             let adopt = was_live
                 && !is_remote_agent(&agent)
                 && !discovery.live.is_empty()
-                && agent.plugin != EXTERNAL_PLUGIN
                 && agent.archived_at.is_none();
             if adopt {
                 match self.adopt(&agent, running).await {
@@ -776,7 +769,7 @@ impl Runtime {
             let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
                 continue;
             };
-            if agent.plugin == EXTERNAL_PLUGIN || agent.archived_at.is_some() {
+            if agent.archived_at.is_some() {
                 continue;
             }
             recovery.requeued += work.waiting.len();
@@ -1024,7 +1017,7 @@ impl Runtime {
         self.live.lock().await.contains_key(&id)
     }
 
-    /// What the agent's driver can do now (docs/TODO.md §7): a live session's own
+    /// What the agent's driver can do now: a live session's own
     /// declaration of the files it takes (ACP `promptCapabilities`) overrides the
     /// driver's static answer.
     pub async fn capabilities(&self, agent: &Agent) -> Option<Capabilities> {
@@ -1056,10 +1049,6 @@ impl Runtime {
         &self,
         agent: &Agent,
     ) -> Result<Option<AttachmentSupport>, CoreError> {
-        // Agents outside the hub read the files themselves, by path.
-        if agent.plugin == EXTERNAL_PLUGIN {
-            return Ok(Some(AttachmentSupport::ALL));
-        }
         let declared = self
             .live
             .lock()
@@ -1088,12 +1077,6 @@ impl Runtime {
     /// Starts the agent's session if it is not running. Idempotent.
     pub async fn start(&self, key: &AgentKey) -> Result<Agent, CoreError> {
         let agent = self.store().get_agent(key).await?;
-        if agent.plugin == EXTERNAL_PLUGIN {
-            return Err(CoreError::Conflict(format!(
-                "{} runs outside the hub; it reads its messages with inbox_read",
-                agent.name
-            )));
-        }
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         if self.is_live(agent.id).await {
@@ -1107,7 +1090,7 @@ impl Runtime {
 
     /// Opens (or resumes) the agent's session; the caller holds its lock. With `carry` a
     /// session that cannot be resumed is an error instead of a new one: the agent was moved
-    /// to work with its conversation (docs/tasks/S1.md §3.1).
+    /// to work with its conversation.
     async fn open(&self, agent: &Agent, carry: bool) -> Result<(), CoreError> {
         let agent = agent.clone();
         let resolved = match self.resolve_driver(&agent).await {
@@ -1176,11 +1159,22 @@ impl Runtime {
         // A renewed session (a new round's lead) starts fresh without a warning: it is the
         // normal way a round starts, and the handoff in its kickoff carries the facts.
         let renewed = agent.config.get(NEW_SESSION).is_some();
+        // A segment's session rejoined by id (`begin_segment`), or the teammate's own
+        // conversation put back when a segment ended: that one, not the last it started.
+        let pinned = agent
+            .config
+            .get(RESUME_SESSION)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
         let previous = if resolved.driver.capabilities().resume && lost.is_none() && !renewed {
-            self.store()
-                .last_session_id(agent.id)
-                .await
-                .unwrap_or_default()
+            match pinned.clone() {
+                Some(id) => Some(id),
+                None => self
+                    .store()
+                    .last_session_id(agent.id)
+                    .await
+                    .unwrap_or_default(),
+            }
         } else {
             None
         };
@@ -1247,6 +1241,9 @@ impl Runtime {
         if renewed {
             self.forget_mark(agent.id, NEW_SESSION).await;
         }
+        if pinned.is_some() {
+            self.forget_mark(agent.id, RESUME_SESSION).await;
+        }
         if let Some(why) = lost {
             self.forget_lost_context(agent.id).await;
             if !renewed {
@@ -1284,19 +1281,13 @@ impl Runtime {
         Ok(())
     }
 
-    /// Moves the agent to work in `dir` (docs/tasks/S1.md §3.1): an idle session's process
+    /// Moves the agent to work in `dir`: an idle session's process
     /// stops, and the session resumes there, with its conversation. Busy while a turn runs
     /// or a message waits: what was asked of it is not cut off, nor put behind the move.
     /// With `carry` the session resumes right away and failing to is an error (it is not
     /// replaced by a new one); without, it resumes with its next message, as any start does.
     pub async fn place(&self, key: &AgentKey, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
         let agent = self.store().get_agent(key).await?;
-        if agent.plugin == EXTERNAL_PLUGIN {
-            return Err(CoreError::Conflict(format!(
-                "{} runs outside the hub and cannot be moved",
-                agent.name
-            )));
-        }
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         // Messages waiting for a renewed session that has not opened: they go on there first.
@@ -1325,6 +1316,11 @@ impl Runtime {
         if agent.cwd != dir {
             self.store().update_agent_cwd(agent.id, dir).await?;
         }
+        // Back in its workspace after a segment: its own conversation, model and account
+        // are put back with it.
+        if dir == agent.home() {
+            self.end_segment(&agent).await?;
+        }
         let agent = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
         publish(
             &self.bus,
@@ -1337,6 +1333,198 @@ impl Runtime {
             self.open(&agent, true).await?;
         }
         Ok(agent)
+    }
+
+    /// Moves the teammate into `dir` for a segment of its life (a task): `plan` says which
+    /// CLI session it works in and what it runs on, and what it goes back to is kept in its
+    /// config until [`Self::place`] sends it home. Busy while a turn runs or a message waits,
+    /// as `place` is. A new session opens with its first message; one that is resumed (its
+    /// own conversation, or the task's session rejoined) opens now, and failing to is an
+    /// error, never a new session. Begun again while in a segment (a rejoin), it keeps what
+    /// the first one recorded to go back to.
+    pub async fn begin_segment(
+        &self,
+        key: &AgentKey,
+        dir: &Path,
+        plan: &SegmentPlan,
+    ) -> Result<Agent, CoreError> {
+        let agent = self.store().get_agent(key).await?;
+        let lock = self.agent_lock(agent.id).await;
+        let _guard = lock.lock().await;
+        if self.carried_waiting(agent.id).await {
+            return Err(CoreError::Busy(format!(
+                "messages are waiting for {}",
+                agent.name
+            )));
+        }
+        let live = {
+            let mut live = self.live.lock().await;
+            match live.get(&agent.id) {
+                Some(l) => match l.inbox.busy_with(&agent.name) {
+                    Some(why) => return Err(CoreError::Busy(why)),
+                    None => live.remove(&agent.id),
+                },
+                None => None,
+            }
+        };
+        if let Some(live) = live {
+            live.session.shutdown().await;
+            let _ = live.control.send(Control::Stopped);
+            set_status(&self.bus, agent.id, AgentStatus::Stopped).await;
+        }
+        self.going_home.lock().await.remove(&agent.id);
+        // Read again after the live session went: it may have written the record meanwhile.
+        let mut record = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        if !record.config.is_object() {
+            record.config = serde_json::json!({});
+        }
+        let own_session = !matches!(plan.session, SegmentSession::Keep);
+        let last = self.store().last_session_id(agent.id).await?;
+        let config = record.config.as_object_mut().expect("config is an object");
+        // What it goes back to: noted once, when the segment first changes something, and
+        // added to when a later part of the same segment (a rejoin, another account) does.
+        let mut home = config
+            .get(SEGMENT_HOME)
+            .and_then(|v| serde_json::from_value::<SegmentHome>(v.clone()).ok());
+        if home.is_none() && own_session {
+            home = Some(SegmentHome {
+                own_session: true,
+                // A next session that was marked to start clean stays clean at the end.
+                session: if config.contains_key(NEW_SESSION) {
+                    None
+                } else {
+                    config
+                        .get(RESUME_SESSION)
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned)
+                        .or(last)
+                },
+                ..SegmentHome::default()
+            });
+        }
+        if plan.overrides_setup() && home.is_none() {
+            home = Some(SegmentHome::default());
+        }
+        if let Some(home) = home.as_mut() {
+            if plan.model.is_some() && !home.model_set {
+                home.model_set = true;
+                home.model = record.model.clone();
+            }
+            if plan.effort.is_some() && !home.effort_set {
+                home.effort_set = true;
+                home.effort = config
+                    .get("effort")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+            }
+            if plan.account.is_some() && !home.account_set {
+                home.account_set = true;
+                home.account = config
+                    .get("account")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+            }
+            config.insert(
+                SEGMENT_HOME.into(),
+                serde_json::to_value(&*home).expect("a plain struct"),
+            );
+        }
+        match &plan.session {
+            SegmentSession::New => {
+                config.remove(RESUME_SESSION);
+                config.insert(NEW_SESSION.into(), serde_json::json!(true));
+            }
+            SegmentSession::Resume(id) => {
+                config.remove(NEW_SESSION);
+                config.insert(RESUME_SESSION.into(), serde_json::json!(id));
+            }
+            SegmentSession::Keep => {}
+        }
+        if let Some(effort) = &plan.effort {
+            config.insert("effort".into(), effort.clone().into());
+        }
+        if let Some(account) = &plan.account {
+            config.insert("account".into(), account.clone().into());
+        }
+        if plan.model.is_some() {
+            self.store()
+                .update_agent_model(agent.id, plan.model.as_deref())
+                .await?;
+        }
+        self.store()
+            .update_agent_config(agent.id, &record.config)
+            .await?;
+        if agent.cwd != dir {
+            self.store().update_agent_cwd(agent.id, dir).await?;
+        }
+        let agent = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        publish(
+            &self.bus,
+            EventKind::AgentUpdated {
+                agent: agent.clone(),
+            },
+        )
+        .await;
+        let resumes = match &plan.session {
+            SegmentSession::New => false,
+            SegmentSession::Resume(_) => true,
+            SegmentSession::Keep => self.store().last_session_id(agent.id).await?.is_some(),
+        };
+        if resumes {
+            self.open(&agent, true).await?;
+        }
+        Ok(agent)
+    }
+
+    /// The segment of `agent` ended and it is back in its workspace: its own conversation,
+    /// model, effort and account come back, and the next session it opens is its own, not
+    /// the segment's. Does nothing for an agent that is in no segment.
+    async fn end_segment(&self, agent: &Agent) -> Result<(), CoreError> {
+        let Some(home) = agent
+            .config
+            .get(SEGMENT_HOME)
+            .and_then(|v| serde_json::from_value::<SegmentHome>(v.clone()).ok())
+        else {
+            return Ok(());
+        };
+        let mut config = agent.config.clone();
+        if let Some(map) = config.as_object_mut() {
+            map.remove(SEGMENT_HOME);
+            if home.own_session {
+                match &home.session {
+                    Some(id) => {
+                        map.remove(NEW_SESSION);
+                        map.insert(RESUME_SESSION.into(), serde_json::json!(id));
+                    }
+                    None => {
+                        map.remove(RESUME_SESSION);
+                        map.insert(NEW_SESSION.into(), serde_json::json!(true));
+                    }
+                }
+            }
+            for (set, key, value) in [
+                (home.effort_set, "effort", &home.effort),
+                (home.account_set, "account", &home.account),
+            ] {
+                if !set {
+                    continue;
+                }
+                match value {
+                    Some(v) => {
+                        map.insert(key.into(), v.clone().into());
+                    }
+                    None => {
+                        map.remove(key);
+                    }
+                }
+            }
+        }
+        if home.model_set && home.model != agent.model {
+            self.store()
+                .update_agent_model(agent.id, home.model.as_deref())
+                .await?;
+        }
+        self.store().update_agent_config(agent.id, &config).await
     }
 
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends
@@ -1522,7 +1710,7 @@ impl Runtime {
     }
 
     /// Whether a person waits on the agent: its running turn answers a person's message,
-    /// or one is in line. Work is not given to it ahead of them (docs/tasks/S1.md §3.3).
+    /// or one is in line. Work is not given to it ahead of them.
     pub async fn serving_person(&self, id: AgentId) -> bool {
         self.live
             .lock()
@@ -1563,24 +1751,10 @@ impl Runtime {
     }
 
     /// What the agent's session does with messages now, from the same inbox the hub admits
-    /// them into (docs/tasks/DELIVERY-AUDIT.md §8 P1-4). An external agent's messages wait
+    /// them into. An external agent's messages wait
     /// for it to fetch them (`held`); an agent with no session is idle, or still `starting`
     /// while its first session opens.
     pub async fn delivery_state(&self, agent: &Agent) -> DeliveryStatus {
-        if agent.plugin == EXTERNAL_PLUGIN {
-            let queued = self
-                .external
-                .lock()
-                .await
-                .get(&agent.id)
-                .map_or(0, Vec::len);
-            let state = if queued > 0 {
-                DeliveryState::Held
-            } else {
-                DeliveryState::Idle
-            };
-            return DeliveryStatus { state, queued };
-        }
         let live = self
             .live
             .lock()
@@ -1607,7 +1781,7 @@ impl Runtime {
     }
 
     /// Tells clients what the agent's session does with messages now, when that just
-    /// changed (docs/tasks/DELIVERY-AUDIT.md §8 P1-4). The agent is read again, so a status
+    /// changed. The agent is read again, so a status
     /// changed just before this call (`stop`) is the one the state is worked out from.
     async fn announce_delivery(&self, id: AgentId) {
         let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
@@ -1748,7 +1922,7 @@ impl Runtime {
     /// Hands a message to the agent's running turn when its driver can steer, else queues
     /// it for the next one. A steer that cannot go in because the driver has no steer, or
     /// because no turn runs, is queued with that reason; a write that failed is a visible
-    /// refusal and is not queued (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// refusal and is not queued.
     pub async fn steer_envelope(
         &self,
         key: &AgentKey,
@@ -1798,14 +1972,14 @@ impl Runtime {
     ) -> Result<Delivery, SteerFailure> {
         let message_id = envelope.id;
         let stored = self.store().get_agent(key).await?;
-        let live = if stored.archived_at.is_none() && stored.plugin != EXTERNAL_PLUGIN {
+        let live = if stored.archived_at.is_none() {
             self.live.lock().await.get(&stored.id).cloned()
         } else {
             None
         };
         let live = live.filter(|live| !live.inbox.is_closed());
         let Some(live) = live else {
-            // Archived, or an agent outside the hub: `deliver` says what happens to it.
+            // Archived: `deliver` says what happens to it.
             return self
                 .deliver(key, envelope, false, None, None)
                 .await
@@ -1901,7 +2075,6 @@ impl Runtime {
                     // No answer came before the timeout: the CLI may or may not have the
                     // message. It is neither queued nor sent again, and the sender is told
                     // the outcome is unknown, not that it failed
-                    // (docs/tasks/DELIVERY-AUDIT.md §3, §4).
                     CoreError::OutcomeUnknown(_) => {
                         tracing::warn!(%message_id, %err, "a steered message may not have arrived");
                         publish(
@@ -2140,73 +2313,6 @@ impl Runtime {
                 stored.name
             )));
         }
-        if stored.plugin == EXTERNAL_PLUGIN {
-            let _human_gate = if from.is_person() {
-                Some(self.notice_state.gate.lock().await)
-            } else {
-                None
-            };
-            let carried = if _human_gate.is_some() {
-                self.absorb_pending_locked(stored.id, None).await
-            } else {
-                None
-            };
-            if let Some(message_id) = carried.as_ref().and_then(|c| c.withdrawn) {
-                publish(
-                    &self.bus,
-                    EventKind::AgentInputWithdrawn {
-                        id: stored.id,
-                        message_id,
-                    },
-                )
-                .await;
-            }
-            let notices = carried
-                .as_ref()
-                .map(|c| c.lines.clone())
-                .unwrap_or_default();
-            publish(
-                &self.bus,
-                EventKind::AgentInput {
-                    id: stored.id,
-                    message_id,
-                    text: text.clone(),
-                    queued: true,
-                    from: Some(from.clone()),
-                    reply_to,
-                    thread,
-                    reply_excerpt,
-                    attachments: attachments.clone(),
-                    notices,
-                    queued_reason: Some(QueuedReason::ExternalAgent),
-                },
-            )
-            .await;
-            let mut text = self.with_notices(stored.id, text).await;
-            if let Some(carried) = &carried {
-                text = format!("{text}\n\n{}", carried.text);
-            }
-            self.external
-                .lock()
-                .await
-                .entry(stored.id)
-                .or_default()
-                .push((
-                    message_id,
-                    from,
-                    Prompt { text, attachments }.with_references(),
-                ));
-            if let Some(carried) = &carried {
-                self.mark_carried(stored.id, message_id, &carried.rows)
-                    .await;
-            }
-            self.announce_delivery(stored.id).await;
-            return Ok(Delivery::new(
-                message_id,
-                true,
-                Some(QueuedReason::ExternalAgent),
-            ));
-        }
         let agent = self.start(key).await?;
         let live = self
             .live
@@ -2224,7 +2330,7 @@ impl Runtime {
             None
         };
         // Deciding whether it waits and putting it in line are one step: two concurrent
-        // sends cannot both be told they are next (docs/tasks/DELIVERY-AUDIT.md §7, item 8).
+        // sends cannot both be told they are next.
         let admission = live.inbox.admit.lock().await;
         let carried = if _human_gate.is_some() {
             self.absorb_pending_locked(agent.id, Some(&live.inbox))
@@ -2293,7 +2399,7 @@ impl Runtime {
 
     /// Moves a message that is still waiting to the front of the line and interrupts the
     /// running turn, so it is the next thing the agent reads. It keeps its id: nothing is
-    /// withdrawn and sent again (docs/tasks/DELIVERY-AUDIT.md §2). A message that already
+    /// withdrawn and sent again. A message that already
     /// started, or one nobody knows, is a conflict and leaves the queue as it was.
     pub async fn promote(
         &self,
@@ -2460,7 +2566,7 @@ impl Runtime {
         {
             return true;
         }
-        self.external_has(id, message).await
+        false
     }
 
     /// Rows a waiting wake should show: ones it already carries, plus ones nobody has.
@@ -2486,9 +2592,6 @@ impl Runtime {
     }
 
     async fn message_is_waiting(&self, agent: &Agent, message: MessageId) -> bool {
-        if agent.plugin == EXTERNAL_PLUGIN {
-            return self.external_has(agent.id, message).await;
-        }
         self.live
             .lock()
             .await
@@ -2557,37 +2660,6 @@ impl Runtime {
             return Ok(true);
         }
         let (text, _) = compose_notices(rows);
-        if agent.plugin == EXTERNAL_PLUGIN {
-            let mut queues = self.external.lock().await;
-            let Some(queue) = queues.get_mut(&agent.id) else {
-                drop(queues);
-                self.release_withdrawn(agent, message).await;
-                return Ok(false);
-            };
-            let Some((_, _, body)) = queue.iter_mut().find(|(id, _, _)| *id == message) else {
-                drop(queues);
-                self.release_withdrawn(agent, message).await;
-                return Ok(false);
-            };
-            *body = text.clone();
-            self.notice_state
-                .set_digest(agent.id, message, versions.clone());
-            drop(queues);
-            self.store()
-                .mark_notices_carried(agent.id, &versions, message)
-                .await?;
-            self.publish_carried(agent.id, message, rows).await;
-            publish(
-                &self.bus,
-                EventKind::AgentInputUpdated {
-                    id: agent.id,
-                    message_id: message,
-                    text,
-                },
-            )
-            .await;
-            return Ok(true);
-        }
         let live = self.live.lock().await.get(&agent.id).cloned();
         let Some(live) = live else {
             self.release_withdrawn(agent, message).await;
@@ -2683,21 +2755,7 @@ impl Runtime {
             }
             return None;
         }
-        let mut queues = self.external.lock().await;
-        let queue = queues.get_mut(&id)?;
-        let index = queue.iter().position(|(m, _, _)| *m == message)?;
-        queue.remove(index);
-        drop(queues);
-        self.notice_state.clear_digest_if(id, message);
-        Some(message)
-    }
-
-    async fn external_has(&self, id: AgentId, message: MessageId) -> bool {
-        self.external
-            .lock()
-            .await
-            .get(&id)
-            .is_some_and(|queue| queue.iter().any(|(m, _, _)| *m == message))
+        None
     }
 
     async fn with_notices(&self, agent: AgentId, text: String) -> String {
@@ -2800,14 +2858,16 @@ impl Runtime {
     }
 
     /// Changes the agent's model and, when `effort` is given, its reasoning effort (empty:
-    /// the model's default; kept in `config.effort`, which drivers read at launch). A running
-    /// session switches from its next turn when the driver can; otherwise both apply when the
-    /// session next starts.
+    /// the model's default; kept in `config.effort`, which drivers read at launch), and, when
+    /// `speed` is given, its speed tier (empty: the standard speed; kept in `config.speed`).
+    /// A running session switches from its next turn when the driver can; otherwise all apply
+    /// when the session next starts.
     pub async fn set_model(
         &self,
         key: &AgentKey,
         model: Option<String>,
         effort: Option<String>,
+        speed: Option<String>,
     ) -> Result<Agent, CoreError> {
         let mut agent = self.store().get_agent(key).await?;
         let (from_model, from_effort) = (agent.model.clone(), effort_of(&agent));
@@ -2825,31 +2885,47 @@ impl Runtime {
                 effort = Some(String::new());
             }
         }
-        if let Some(effort) = &effort {
+        if effort.is_some() || speed.is_some() {
             if !agent.config.is_object() {
                 agent.config = serde_json::json!({});
             }
             let config = agent.config.as_object_mut().expect("config is an object");
-            if effort.is_empty() {
-                config.remove("effort");
-            } else {
-                config.insert("effort".into(), effort.clone().into());
+            for (key, value) in [("effort", &effort), ("speed", &speed)] {
+                match value {
+                    Some(v) if v.is_empty() => {
+                        config.remove(key);
+                    }
+                    Some(v) => {
+                        config.insert(key.into(), v.clone().into());
+                    }
+                    None => {}
+                }
             }
             self.store()
                 .update_agent_config(agent.id, &agent.config)
                 .await?;
         }
         let live = self.live.lock().await.get(&agent.id).cloned();
-        if let Some(live) = live
-            && (agent.model.is_some() || effort.is_some())
-        {
-            match live
-                .session
-                .set_model(agent.model.as_deref(), effort.as_deref())
-                .await
-            {
-                Ok(()) | Err(CoreError::Unsupported(_)) => {}
-                Err(err) => return Err(err),
+        if let Some(live) = live {
+            if agent.model.is_some() || effort.is_some() {
+                match live
+                    .session
+                    .set_model(agent.model.as_deref(), effort.as_deref())
+                    .await
+                {
+                    Ok(()) | Err(CoreError::Unsupported(_)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            if let Some(speed) = &speed {
+                match live
+                    .session
+                    .set_speed(Some(speed.as_str()).filter(|s| !s.is_empty()))
+                    .await
+                {
+                    Ok(()) | Err(CoreError::Unsupported(_)) => {}
+                    Err(err) => return Err(err),
+                }
             }
         }
         publish(
@@ -2861,10 +2937,8 @@ impl Runtime {
         .await;
         let to_effort = effort_of(&agent);
         if (&agent.model, &to_effort) != (&from_model, &from_effort) {
-            if agent.plugin != EXTERNAL_PLUGIN {
-                let note = switch_note(&from_model, &from_effort, &agent.model, &to_effort);
-                self.tell_later(agent.id, "model", note).await;
-            }
+            let note = switch_note(&from_model, &from_effort, &agent.model, &to_effort);
+            self.tell_later(agent.id, "model", note).await;
             publish(
                 &self.bus,
                 EventKind::AgentModelChanged {
@@ -2878,44 +2952,6 @@ impl Runtime {
             .await;
         }
         Ok(agent)
-    }
-
-    /// Hands an agent outside the hub its waiting messages; each counts as read (a turn
-    /// that started and ended). A notice wake included here is consumed, so a restart
-    /// does not deliver it again.
-    pub async fn take_external(&self, id: AgentId) -> Vec<Waiting> {
-        let _gate = self.notice_state.gate.lock().await;
-        let messages = self.external.lock().await.remove(&id).unwrap_or_default();
-        for (message_id, _, _) in &messages {
-            self.notice_state.clear_digest_if(id, *message_id);
-            if let Err(err) = self.store().settle_carried_notices(*message_id, true).await {
-                tracing::warn!(%id, error = %err, "cannot drop notices an external agent took");
-            }
-        }
-        drop(_gate);
-        for (message_id, _, _) in &messages {
-            publish(
-                &self.bus,
-                EventKind::AgentTurnStarted {
-                    id,
-                    message_id: *message_id,
-                },
-            )
-            .await;
-            publish(
-                &self.bus,
-                EventKind::AgentTurnCompleted {
-                    id,
-                    message_id: *message_id,
-                    stop_reason: StopReason::EndTurn,
-                },
-            )
-            .await;
-        }
-        // What it took has started, so nothing waits on the hub any more; a message that
-        // arrived meanwhile still counts.
-        self.announce_delivery(id).await;
-        messages
     }
 
     /// Keeps `note` for the agent's next message (a newer note on the same topic replaces it).
@@ -2942,7 +2978,7 @@ impl Runtime {
             .await?;
         let from = std::mem::replace(&mut agent.name, name.to_owned());
         agent.name_source = NameSource::Chosen;
-        if agent.plugin != EXTERNAL_PLUGIN && from != agent.name {
+        if from != agent.name {
             let note = format!(
                 "[CrossAgents] You have been renamed: you are {} now (was {from}). People and teammates call you {}.",
                 agent.name, agent.name
@@ -2990,16 +3026,42 @@ impl Runtime {
         // Archived or restored now: nothing is left to do once its turn ends.
         self.archiving.lock().await.remove(&root.id);
         let mut ids = vec![root.id];
-        let all = self.store().list_agents().await?;
-        let mut i = 0;
-        while i < ids.len() {
-            let parent = ids[i];
-            ids.extend(
-                all.iter()
-                    .filter(|a| a.recruiter() == Some(parent))
-                    .map(|a| a.id),
-            );
-            i += 1;
+        // Its team goes with it: the teammates it recruited for the work group it leads,
+        // unless another live conversation's group also has them. People picked in from
+        // existing conversations stay as they are.
+        let works = self.store().list_works().await?;
+        for work in works.iter().filter(|w| w.lead == root.id) {
+            for member in &work.team {
+                if ids.contains(member) {
+                    continue;
+                }
+                let Ok(agent) = self.store().get_agent(&AgentKey::Id(*member)).await else {
+                    continue;
+                };
+                let recruited = agent
+                    .config
+                    .get("recruited_for")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|w| w == work.id.to_string());
+                if !recruited {
+                    continue;
+                }
+                let mut shared = false;
+                for other in works
+                    .iter()
+                    .filter(|o| o.id != work.id && o.team.contains(member))
+                {
+                    if let Ok(lead) = self.store().get_agent(&AgentKey::Id(other.lead)).await
+                        && lead.archived_at.is_none()
+                    {
+                        shared = true;
+                        break;
+                    }
+                }
+                if !shared {
+                    ids.push(*member);
+                }
+            }
         }
         let at = archived.then(chrono::Utc::now);
         let mut result = root;
@@ -3072,14 +3134,10 @@ impl Runtime {
                 notes: Vec::new(),
             });
         }
-        let external = agent.plugin == EXTERNAL_PLUGIN;
-        let resolved = if external {
-            None
-        } else {
-            self.plugins
-                .driver(&agent.plugin, agent.driver.as_deref())
-                .ok()
-        };
+        let resolved = self
+            .plugins
+            .driver(&agent.plugin, agent.driver.as_deref())
+            .ok();
         let kind = resolved.as_ref().map(|r| r.driver.kind());
         let resumes = self.capabilities(&agent).await.is_some_and(|c| c.resume);
         let session_id = self.store().last_session_id(agent.id).await?;
@@ -3095,7 +3153,7 @@ impl Runtime {
         // The account's environment, as the session gets it; `resume::build` keeps only the
         // config directories and proxies of it.
         let mut env = match &self.setup {
-            Some(setup) if !external => setup.environment(&agent).await.unwrap_or_default(),
+            Some(setup) => setup.environment(&agent).await.unwrap_or_default(),
             _ => Vec::new(),
         };
         if !env
@@ -3111,7 +3169,6 @@ impl Runtime {
         };
         let facts = resume::Facts {
             name: agent.name.clone(),
-            external,
             kind,
             resumes,
             session_id,
@@ -3121,6 +3178,7 @@ impl Runtime {
             cwd: agent.cwd.clone(),
             program,
             env,
+            inherited: crossagents_core::inherited_account_env_keys(),
             live: self.is_live(agent.id).await,
             session_file,
         };
@@ -3181,9 +3239,9 @@ impl Runtime {
     /// after this call. `false` for an agent that runs outside the hub.
     pub async fn renew(&self, key: &AgentKey) -> Result<bool, CoreError> {
         let agent = self.store().get_agent(key).await?;
-        // An agent outside the hub keeps its session. An archived one gets no mark either: its
-        // next open would start fresh without a handoff, dropping its context on restore.
-        if agent.plugin == EXTERNAL_PLUGIN || agent.archived_at.is_some() {
+        // An archived one gets no mark: its next open would start fresh without a handoff,
+        // dropping its context on restore.
+        if agent.archived_at.is_some() {
             return Ok(false);
         }
         let lock = self.agent_lock(agent.id).await;
@@ -3297,7 +3355,7 @@ async fn publish(bus: &EventBus, kind: EventKind) {
 }
 
 /// Publishes what the session's inbox says now, for a session this forwarder owns: what
-/// clients show as "busy"/"next" (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
+/// clients show as "busy"/"next".
 async fn announce_inbox(bus: &EventBus, id: AgentId, live: &LiveMap, generation: u64) {
     let delivery = live
         .lock()
@@ -3691,7 +3749,7 @@ async fn handle_session_event(
                 out.flush(bus, id).await;
                 // Handing the rule in may wait on the driver (a steer is a request, and an
                 // interrupt is not always instant), so it runs beside the pump: output keeps
-                // flowing while it does (docs/TODO.md §二十五「4 的尾巴」).
+                // flowing while it does.
                 tokio::spawn(inject(
                     bus.clone(),
                     id,
@@ -3792,7 +3850,7 @@ async fn handle_session_event(
         SessionEventKind::SteerRead { message_id } => EventKind::AgentSteerRead { id, message_id },
         SessionEventKind::PromptViaFile => EventKind::AgentPromptViaFile { id },
         // The agent compacted its own context: what the rules said is no longer in it, so
-        // they may be sent again (docs/tasks/STREAM-RULES.md).
+        // they may be sent again.
         SessionEventKind::Compacted => {
             rules.compacted();
             return false;
@@ -4378,7 +4436,7 @@ mod tests {
         let bus = EventBus::new(store.clone());
         let agent: Agent = serde_json::from_value(serde_json::json!({
             "id": AgentId::new(), "name": "Hazel", "plugin": "codebuddy", "driver": null,
-            "model": "deepseek-v4.1-flash-sg", "role": "worker", "cwd": ".", "config": {"account": "site"},
+            "model": "deepseek-v4.1-flash-sg", "role": "worker", "home": ".", "cwd": ".", "config": {"account": "site"},
             "status": "idle", "created_at": chrono::Utc::now()
         })).unwrap();
         learn_model_result(&bus, Some(&agent), StopReason::Error, Some(INCIDENT)).await;
@@ -4546,7 +4604,7 @@ mod tests {
     }
 
     /// A send whose write timed out is remembered as "may have arrived": a repeat must answer
-    /// with that, not start over (docs/TODO.md §二十五「2 的尾巴」).
+    /// with that, not start over.
     #[test]
     fn a_timed_out_send_is_answered_unknown_on_a_repeat() {
         let mut log = ClientLog::default();
@@ -4613,7 +4671,7 @@ mod tests {
             id: AgentId::new(),
             name: name.into(),
             name_source: NameSource::Chosen,
-            plugin: EXTERNAL_PLUGIN.into(),
+            plugin: "external".into(),
             driver: None,
             model: None,
             role: crossagents_core::Role::Worker,
@@ -4657,258 +4715,6 @@ mod tests {
             .collect()
     }
 
-    /// The text of the latest notice wake, including a revision of a message still waiting.
-    fn latest_wake(events: &[crossagents_core::Event]) -> Option<String> {
-        let mut current: Option<(MessageId, String)> = None;
-        for event in events {
-            match &event.kind {
-                EventKind::AgentInput {
-                    from: Some(MessageSource::Notice),
-                    message_id,
-                    text,
-                    ..
-                } => current = Some((*message_id, text.clone())),
-                EventKind::AgentInputUpdated {
-                    message_id, text, ..
-                } if current.as_ref().is_some_and(|(id, _)| id == message_id) => {
-                    current = Some((*message_id, text.clone()));
-                }
-                _ => {}
-            }
-        }
-        current.map(|(_, text)| text)
-    }
-
-    async fn stamp(
-        store: &crossagents_store_sqlite::SqliteStore,
-        agent: AgentId,
-        topic: &str,
-        first_ago: i64,
-        updated_ago: i64,
-    ) {
-        let now = Utc::now();
-        crossagents_store_sqlite::sqlx::query(
-            "UPDATE pending_notices SET first_at = ?1, updated_at = ?2 WHERE agent = ?3 AND topic = ?4",
-        )
-        .bind((now - ChronoDuration::seconds(first_ago)).to_rfc3339())
-        .bind((now - ChronoDuration::seconds(updated_ago)).to_rfc3339())
-        .bind(agent.to_string())
-        .bind(topic)
-        .execute(store.pool())
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn silent_is_kept_and_unblock_or_decide_wakes_at_once() {
-        let (store, runtime, agent) = harness("ada").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "progress", "worker moved", NoticeClass::Silent)
-            .await
-            .unwrap();
-        let events = store.events_since(0, 50).await.unwrap();
-        assert!(notice_texts(&events).is_empty(), "silent started a turn");
-        assert!(events.iter().any(|event| matches!(
-            &event.kind,
-            EventKind::NoticeRecorded { class: NoticeClass::Silent, line, .. } if line == "worker moved"
-        )));
-        assert_eq!(
-            store
-                .list_pending_notices(Some(agent.id))
-                .await
-                .unwrap()
-                .len(),
-            1
-        );
-
-        runtime
-            .notify(&key, "need", "choose a route", NoticeClass::Decide)
-            .await
-            .unwrap();
-        let events = store.events_since(0, 50).await.unwrap();
-        let wakes = notice_texts(&events);
-        assert_eq!(wakes.len(), 1, "{wakes:?}");
-        let wake = &wakes[0];
-        let handle = wake.find("To handle").unwrap();
-        let since = wake.find("Since last time").unwrap();
-        assert!(handle < since, "{wake}");
-        assert!(wake.contains("[decide] choose a route"), "{wake}");
-        assert!(wake.contains("[silent] worker moved"), "{wake}");
-
-        let (store, runtime, agent) = harness("bea").await;
-        runtime
-            .notify(
-                &AgentKey::Id(agent.id),
-                "down",
-                "accepting opens the next task",
-                NoticeClass::Unblock,
-            )
-            .await
-            .unwrap();
-        runtime
-            .notify(
-                &AgentKey::Id(agent.id),
-                "end",
-                "the run ended",
-                NoticeClass::RunDone,
-            )
-            .await
-            .unwrap();
-        let events = store.events_since(0, 50).await.unwrap();
-        assert_eq!(notice_texts(&events).len(), 1, "a second wake was queued");
-        let wake = latest_wake(&events).unwrap();
-        assert!(wake.contains("[unblock]"), "{wake}");
-        assert!(wake.contains("[run_done]"), "{wake}");
-        assert!(wake.find("[unblock]").unwrap() < wake.find("[run_done]").unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_persons_message_carries_pending_notices() {
-        let (store, runtime, agent) = harness("cara").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "progress", "still going", NoticeClass::Silent)
-            .await
-            .unwrap();
-        runtime
-            .send(&key, "please stop".into(), MessageSource::Human)
-            .await
-            .unwrap();
-        let events = store.events_since(0, 50).await.unwrap();
-        assert!(
-            notice_texts(&events).is_empty(),
-            "the silent notice woke on its own"
-        );
-        let human = events.iter().find_map(|event| match &event.kind {
-            EventKind::AgentInput {
-                from: Some(MessageSource::Human),
-                text,
-                notices,
-                ..
-            } => Some((text.clone(), notices.clone())),
-            _ => None,
-        });
-        let (text, notices) = human.expect("the person's message");
-        assert_eq!(text, "please stop");
-        assert!(
-            notices.iter().any(|line| line.contains("still going")),
-            "{notices:?}"
-        );
-        assert_eq!(
-            store
-                .list_pending_notices(Some(agent.id))
-                .await
-                .unwrap()
-                .len(),
-            1,
-            "a person's message deleted the notice before the turn ended"
-        );
-        let taken = runtime.take_external(agent.id).await;
-        assert_eq!(taken.len(), 1);
-        assert!(taken[0].2.contains("please stop"));
-        assert!(
-            taken[0].2.contains("[silent] still going"),
-            "{}",
-            taken[0].2
-        );
-        assert!(
-            store
-                .list_pending_notices(Some(agent.id))
-                .await
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[tokio::test]
-    async fn batch_merges_until_quiet_or_the_max_wait() {
-        let (store, runtime, agent) = harness("dora").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "a", "first batch", NoticeClass::Batch)
-            .await
-            .unwrap();
-        runtime
-            .notify(&key, "b", "second batch", NoticeClass::Batch)
-            .await
-            .unwrap();
-        runtime
-            .notify(&key, "s", "aside", NoticeClass::Silent)
-            .await
-            .unwrap();
-        runtime.poll_notice_wakes().await.unwrap();
-        assert!(
-            notice_texts(&store.events_since(0, 50).await.unwrap()).is_empty(),
-            "a fresh batch woke immediately"
-        );
-
-        // Latest activity is recent, so the quiet interval has not elapsed, but the batch
-        // started long enough ago that the maximum wait has.
-        stamp(&store, agent.id, "a", 200, 10).await;
-        stamp(&store, agent.id, "b", 190, 10).await;
-        runtime.poll_notice_wakes().await.unwrap();
-        let wakes = notice_texts(&store.events_since(0, 50).await.unwrap());
-        assert_eq!(wakes.len(), 1, "{wakes:?}");
-        assert!(wakes[0].contains("[batch] first batch"), "{}", wakes[0]);
-        assert!(wakes[0].contains("[batch] second batch"), "{}", wakes[0]);
-        assert!(wakes[0].contains("[silent] aside"), "{}", wakes[0]);
-        assert!(wakes[0].find("To handle").unwrap() < wakes[0].find("Since last time").unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_batch_waits_out_the_quiet_interval() {
-        let (store, runtime, agent) = harness("eden").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "a", "only batch", NoticeClass::Batch)
-            .await
-            .unwrap();
-        // Old enough that quiet would have elapsed, then a fresh update pushes it out,
-        // while the original first_at is still inside the maximum wait.
-        stamp(&store, agent.id, "a", 100, 10).await;
-        runtime.poll_notice_wakes().await.unwrap();
-        assert!(notice_texts(&store.events_since(0, 20).await.unwrap()).is_empty());
-        stamp(&store, agent.id, "a", 100, 70).await;
-        runtime.poll_notice_wakes().await.unwrap();
-        let wakes = notice_texts(&store.events_since(0, 20).await.unwrap());
-        assert_eq!(wakes.len(), 1, "{wakes:?}");
-        assert!(wakes[0].contains("only batch"));
-    }
-
-    #[tokio::test]
-    async fn pending_notices_survive_a_restart() {
-        let (store, runtime, agent) = harness("fay").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "s", "kept", NoticeClass::Silent)
-            .await
-            .unwrap();
-        runtime
-            .notify(&key, "b", "held", NoticeClass::Batch)
-            .await
-            .unwrap();
-        drop(runtime);
-        assert_eq!(
-            store
-                .list_pending_notices(Some(agent.id))
-                .await
-                .unwrap()
-                .len(),
-            2
-        );
-        stamp(&store, agent.id, "b", 80, 70).await;
-        let runtime = Runtime::new(
-            Arc::new(EventBus::new(store.clone())),
-            PluginRegistry::default(),
-        );
-        runtime.poll_notice_wakes().await.unwrap();
-        let wakes = notice_texts(&store.events_since(0, 50).await.unwrap());
-        assert_eq!(wakes.len(), 1, "{wakes:?}");
-        assert!(wakes[0].contains("[batch] held"), "{}", wakes[0]);
-        assert!(wakes[0].contains("[silent] kept"), "{}", wakes[0]);
-    }
-
     #[tokio::test]
     async fn the_same_topic_replaces_the_line_and_keeps_first_at() {
         let (store, runtime, agent) = harness("gia").await;
@@ -4935,43 +4741,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_agents_failed_delivery_does_not_block_another() {
-        let (store, runtime, broken) = harness("broken").await;
-        crossagents_store_sqlite::sqlx::query("UPDATE agents SET plugin = 'missing' WHERE id = ?1")
-            .bind(broken.id.to_string())
-            .execute(store.pool())
-            .await
-            .unwrap();
-        let other = external("other");
-        store.insert_agent(&other).await.unwrap();
-        let now = Utc::now();
-        for (agent, line) in [(broken.id, "broken notice"), (other.id, "other notice")] {
-            store
-                .upsert_pending_notice(&PendingNotice {
-                    agent,
-                    topic: "need".into(),
-                    line: line.into(),
-                    class: NoticeClass::Decide,
-                    first_at: now,
-                    updated_at: now,
-                    carried_by: None,
-                    wake_tries: 0,
-                })
-                .await
-                .unwrap();
-        }
-        runtime.poll_notice_wakes().await.unwrap();
-        let wakes = notice_texts(&store.events_since(0, 50).await.unwrap());
-        assert_eq!(wakes.len(), 1, "{wakes:?}");
-        assert!(wakes[0].contains("other notice"), "{}", wakes[0]);
-        assert!(!wakes.iter().any(|wake| wake.contains("broken notice")));
-        let broken_rows = store.list_pending_notices(Some(broken.id)).await.unwrap();
-        assert_eq!(broken_rows.len(), 1);
-        assert_eq!(broken_rows[0].wake_tries, 1);
-        assert!(broken_rows[0].carried_by.is_none());
-    }
-
-    #[tokio::test]
     async fn an_archived_agent_is_not_delivered_and_keeps_the_row() {
         let (store, runtime, agent) = harness("lea").await;
         crossagents_store_sqlite::sqlx::query("UPDATE agents SET archived_at = ?1 WHERE id = ?2")
@@ -4994,139 +4763,6 @@ mod tests {
         assert_eq!(rows[0].line, "kept");
         assert!(rows[0].carried_by.is_none());
         assert_eq!(rows[0].wake_tries, 0);
-    }
-
-    #[tokio::test]
-    async fn a_failed_or_interrupted_wake_is_retried_once() {
-        let (store, runtime, agent) = harness("ida").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "need", "choose", NoticeClass::Decide)
-            .await
-            .unwrap();
-        let first = runtime.notice_state.digest_message(agent.id).unwrap();
-        {
-            let mut queues = runtime.external.lock().await;
-            queues
-                .get_mut(&agent.id)
-                .unwrap()
-                .retain(|(id, _, _)| *id != first);
-        }
-        runtime
-            .notice_state
-            .settle(store.as_ref(), first, false)
-            .await;
-        let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].wake_tries, 1);
-        assert!(rows[0].carried_by.is_none());
-        runtime.poll_notice_wakes().await.unwrap();
-        assert_eq!(
-            notice_texts(&store.events_since(0, 20).await.unwrap()).len(),
-            2
-        );
-        let second = runtime.notice_state.digest_message(agent.id).unwrap();
-        {
-            let mut queues = runtime.external.lock().await;
-            queues
-                .get_mut(&agent.id)
-                .unwrap()
-                .retain(|(id, _, _)| *id != second);
-        }
-        runtime
-            .notice_state
-            .settle(store.as_ref(), second, false)
-            .await;
-        runtime.poll_notice_wakes().await.unwrap();
-        assert_eq!(
-            notice_texts(&store.events_since(0, 20).await.unwrap()).len(),
-            2,
-            "a third automatic wake was queued"
-        );
-        let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
-        assert_eq!(rows[0].wake_tries, 2);
-        runtime
-            .notify(&key, "other", "fresh", NoticeClass::Decide)
-            .await
-            .unwrap();
-        let wake = latest_wake(&store.events_since(0, 30).await.unwrap()).unwrap();
-        assert!(wake.contains("[decide] choose"), "{wake}");
-        assert!(wake.contains("[decide] fresh"), "{wake}");
-    }
-
-    #[tokio::test]
-    async fn a_withdrawn_wake_is_queued_again() {
-        let (store, runtime, agent) = harness("jules").await;
-        runtime
-            .notify(
-                &AgentKey::Id(agent.id),
-                "need",
-                "still here",
-                NoticeClass::Decide,
-            )
-            .await
-            .unwrap();
-        let first = runtime.notice_state.digest_message(agent.id).unwrap();
-        {
-            let mut queues = runtime.external.lock().await;
-            queues.get_mut(&agent.id).unwrap().clear();
-        }
-        runtime.poll_notice_wakes().await.unwrap();
-        let second = runtime.notice_state.digest_message(agent.id).unwrap();
-        assert_ne!(first, second);
-        let wakes = notice_texts(&store.events_since(0, 20).await.unwrap());
-        assert_eq!(wakes.len(), 2, "{wakes:?}");
-        assert!(wakes[1].contains("still here"), "{}", wakes[1]);
-        let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].carried_by, Some(second));
-        assert_eq!(rows[0].wake_tries, 1);
-    }
-
-    #[tokio::test]
-    async fn notices_are_deleted_only_when_the_turn_is_handed_off() {
-        let (store, runtime, agent) = harness("kea").await;
-        let key = AgentKey::Id(agent.id);
-        runtime
-            .notify(&key, "need", "first", NoticeClass::Decide)
-            .await
-            .unwrap();
-        let queued = store.list_pending_notices(Some(agent.id)).await.unwrap();
-        assert_eq!(queued.len(), 1);
-        assert!(queued[0].carried_by.is_some());
-        runtime.take_external(agent.id).await;
-        assert!(
-            store
-                .list_pending_notices(Some(agent.id))
-                .await
-                .unwrap()
-                .is_empty()
-        );
-
-        runtime
-            .notify(&key, "need", "old", NoticeClass::Decide)
-            .await
-            .unwrap();
-        let kept = store.list_pending_notices(Some(agent.id)).await.unwrap()[0].clone();
-        store
-            .upsert_pending_notice(&PendingNotice {
-                line: "replaced".into(),
-                updated_at: Utc::now(),
-                carried_by: None,
-                wake_tries: 0,
-                ..kept
-            })
-            .await
-            .unwrap();
-        runtime.take_external(agent.id).await;
-        let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
-        assert_eq!(
-            rows.len(),
-            1,
-            "the replacement was deleted with the old wake"
-        );
-        assert_eq!(rows[0].line, "replaced");
-        assert!(rows[0].carried_by.is_none());
     }
 
     #[tokio::test]
@@ -5339,78 +4975,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restart_retries_an_interrupted_turn_once_and_rebuilds_an_unstarted_wake() {
-        let (store, runtime, queued) = harness("queued").await;
-        runtime
-            .notify(
-                &AgentKey::Id(queued.id),
-                "need",
-                "once",
-                NoticeClass::Decide,
-            )
-            .await
-            .unwrap();
-        let interrupted = external("interrupted");
-        store.insert_agent(&interrupted).await.unwrap();
-        let now = Utc::now();
-        let stored = store
-            .upsert_pending_notice(&PendingNotice {
-                agent: interrupted.id,
-                topic: "hand".into(),
-                line: "in hand".into(),
-                class: NoticeClass::Decide,
-                first_at: now,
-                updated_at: now,
-                carried_by: None,
-                wake_tries: 0,
-            })
-            .await
-            .unwrap();
-        let message = MessageId::new();
-        store
-            .mark_notices_carried(
-                interrupted.id,
-                &[("hand".into(), stored.updated_at)],
-                message,
-            )
-            .await
-            .unwrap();
-        publish(
-            &runtime.bus,
-            EventKind::AgentTurnStarted {
-                id: interrupted.id,
-                message_id: message,
-            },
-        )
-        .await;
-        drop(runtime);
-        let runtime = Arc::new(Runtime::new(
-            Arc::new(EventBus::new(store.clone())),
-            PluginRegistry::default(),
-        ));
-        runtime.recover(Some(0)).await.unwrap();
-        let queued_rows = store.list_pending_notices(Some(queued.id)).await.unwrap();
-        assert_eq!(queued_rows.len(), 1);
-        assert!(queued_rows[0].carried_by.is_none());
-        assert_eq!(queued_rows[0].wake_tries, 0);
-        let interrupted_rows = store
-            .list_pending_notices(Some(interrupted.id))
-            .await
-            .unwrap();
-        assert_eq!(interrupted_rows.len(), 1);
-        assert_eq!(interrupted_rows[0].line, "in hand");
-        assert!(interrupted_rows[0].carried_by.is_none());
-        assert_eq!(interrupted_rows[0].wake_tries, 1);
-        runtime.poll_notice_wakes().await.unwrap();
-        runtime.poll_notice_wakes().await.unwrap();
-        let wakes = notice_texts(&store.events_since(0, 40).await.unwrap());
-        let once = wakes.iter().filter(|wake| wake.contains("once")).count();
-        let handed = wakes.iter().filter(|wake| wake.contains("in hand")).count();
-        assert_eq!(once, 2, "{wakes:?}");
-        assert_eq!(handed, 1, "{wakes:?}");
-    }
-
-    #[tokio::test]
     async fn release_stranded_keeps_a_turn_this_hub_takes_over() {
         let (store, _runtime, agent) = harness("keep").await;
         let now = Utc::now();
@@ -5549,6 +5113,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-3.8-flash".into()),
                 Some(String::new()),
+                None,
             )
             .await
             .unwrap();
@@ -5560,6 +5125,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-3.8-flash".into()),
                 Some("medium".into()),
+                None,
             )
             .await
             .unwrap();
@@ -5571,6 +5137,7 @@ mod tests {
             .set_model(
                 &AgentKey::Id(agent.id),
                 Some("gemini-4-neon-xhigh".into()),
+                None,
                 None,
             )
             .await
@@ -5584,6 +5151,7 @@ mod tests {
                 &AgentKey::Id(agent.id),
                 Some("gemini-4-neon-xhigh".into()),
                 Some("medium".into()),
+                None,
             )
             .await
             .unwrap();
@@ -5598,6 +5166,110 @@ mod tests {
                 (Some("gemini-4-neon-xhigh".into()), Some(String::new())),
                 (Some("gemini-4-neon-xhigh".into()), Some(String::new())),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
+        struct SpeedSession {
+            speeds: std::sync::Mutex<Vec<Option<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl DriverSession for SpeedSession {
+            fn session_id(&self) -> &str {
+                "speed-1"
+            }
+            async fn prompt(&self, _text: &str) -> Result<crossagents_core::TurnOutcome, CoreError> {
+                Ok(crossagents_core::TurnOutcome {
+                    stop_reason: StopReason::EndTurn,
+                    turn_id: None,
+                })
+            }
+            async fn interrupt(&self) -> Result<(), CoreError> {
+                Ok(())
+            }
+            async fn set_speed(&self, speed: Option<&str>) -> Result<(), CoreError> {
+                self.speeds.lock().unwrap().push(speed.map(str::to_owned));
+                Ok(())
+            }
+            async fn shutdown(&self) {}
+        }
+
+        let store = Arc::new(
+            crossagents_store_sqlite::SqliteStore::open_in_memory()
+                .await
+                .unwrap(),
+        );
+        let runtime = Runtime::new(
+            Arc::new(EventBus::new(store.clone())),
+            PluginRegistry::with_config(&Default::default()),
+        );
+        let agent = Agent {
+            node: None,
+            id: AgentId::new(),
+            name: "Rae".into(),
+            name_source: Default::default(),
+            plugin: "codex".into(),
+            driver: None,
+            model: Some("gpt-6.2-sol".into()),
+            role: crossagents_core::Role::Worker,
+            home: PathBuf::from("."),
+            cwd: PathBuf::from("."),
+            config: serde_json::json!({ "effort": "high" }),
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+        };
+        store.insert_agent(&agent).await.unwrap();
+        let session = Arc::new(SpeedSession {
+            speeds: std::sync::Mutex::new(Vec::new()),
+        });
+        let (control, _rx) = mpsc::unbounded_channel();
+        runtime.live.lock().await.insert(
+            agent.id,
+            Arc::new(Live {
+                generation: 1,
+                session: session.clone(),
+                inbox: Arc::new(Inbox::default()),
+                control,
+                attachments: None,
+                steer: false,
+            }),
+        );
+        let key = AgentKey::Id(agent.id);
+        let speed_of = |agent: &Agent| {
+            agent
+                .config
+                .get("speed")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        };
+
+        // Fast is kept in `config.speed` (next to the effort) and goes to the live session.
+        let fast = runtime
+            .set_model(&key, None, None, Some("priority".into()))
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&fast).as_deref(), Some("priority"));
+        assert_eq!(effort_of(&fast).as_deref(), Some("high"));
+        // Not naming a speed leaves it alone, and tells the session nothing.
+        let same = runtime
+            .set_model(&key, None, Some("low".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&same).as_deref(), Some("priority"));
+        // The empty speed is the standard one: stored as no key, told as `None`.
+        let standard = runtime
+            .set_model(&key, None, None, Some(String::new()))
+            .await
+            .unwrap();
+        assert_eq!(speed_of(&standard), None);
+        assert_eq!(
+            session.speeds.lock().unwrap().clone(),
+            vec![Some("priority".to_owned()), None]
         );
     }
 }

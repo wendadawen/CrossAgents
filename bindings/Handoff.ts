@@ -22,18 +22,16 @@ from_name: string | null,
  */
 to: AgentId, 
 /**
- * The name of `to` itself: the execution session that works on the task (the name to
- * message it by), or the agent itself when it took the task with its conversation.
- * Cards from before kept the teammate it was cloned from here.
+ * The name of `to`: the teammate that works on the task, the name to message it by.
  */
 to_name: string, 
 /**
- * The teammate `to` was cloned from, when it is an execution session started for the
- * task; `None` when the agent took the task itself (or on cards from before).
+ * The teammate the task was for, when quota gave it to `to` instead; `None` when `to` is
+ * who it was for.
  */
 template?: string, 
 /**
- * Why it changed hands; always given for `reroute` and `escalate`.
+ * Why it changed hands; always given for `reroute`.
  */
 reason: string | null, 
 /**
@@ -63,8 +61,7 @@ open_questions: Array<string>,
  */
 context_tokens: number | null, 
 /**
- * `to` is an execution session started for the task (`true`; every card from before
- * S1), or the agent itself with its conversation (docs/tasks/S1.md §3.5).
+ * `to` took the task in a new CLI session (`true`), or in the conversation it has.
  */
 fresh: boolean, 
 /**

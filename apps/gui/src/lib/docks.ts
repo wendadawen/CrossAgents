@@ -57,7 +57,7 @@ export function showTab<T extends string>(docks: Docks<T>, tab: T, open = true):
 
 /** A saved layout's docks, keeping only tabs `known` (each once). */
 export function restoreDocks<T extends string>(saved: unknown, known: (tab: unknown) => tab is T, fresh: T[]): Docks<T> {
-  const raw = saved as { right?: Partial<Dock>; bottom?: Partial<Dock>; tools?: { open?: unknown; panes?: unknown } } | null;
+  const raw = saved as { right?: Partial<Dock>; bottom?: Partial<Dock> } | null;
   if (raw?.right && raw.bottom) {
     const seen = new Set<T>();
     const read = (dock: Partial<Dock>): Dock<T> => {
@@ -66,10 +66,8 @@ export function restoreDocks<T extends string>(saved: unknown, known: (tab: unkn
     };
     return { right: read(raw.right), bottom: read(raw.bottom) };
   }
-  // A layout from before tabs: its stacked panes all become tabs, the first one showing.
-  const panes = (Array.isArray(raw?.tools?.panes) ? raw.tools.panes : []).filter(known);
   return {
-    right: { tabs: [...new Set([...fresh, ...panes])], active: panes[0] ?? fresh[0] ?? null, open: raw?.tools?.open === true },
+    right: { tabs: [...new Set(fresh)], active: fresh[0] ?? null, open: false },
     bottom: { tabs: [], active: null, open: false },
   };
 }

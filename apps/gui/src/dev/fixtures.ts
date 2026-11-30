@@ -11,7 +11,7 @@ import type { DriverKind } from "@bindings/DriverKind";
 import type { MessageSource } from "@bindings/MessageSource";
 import type { PlannedTask } from "@bindings/PlannedTask";
 import type { Role } from "@bindings/Role";
-import type { AgentNow, AgentRelations, SessionOf } from "../lib/relations";
+import type { AgentNow, AgentRelations } from "../lib/relations";
 import type { Run } from "@bindings/Run";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Task } from "@bindings/Task";
@@ -96,24 +96,24 @@ type AgentInit = {
   cwd?: string;
   /** The workspace it belongs to; its cwd unless that is a run's worktree. */
   home?: string;
-  profile?: Partial<AgentProfile>;
+  /** `display_name` is fixture-only: the name people read, where `name` is the route key. */
+  profile?: Partial<AgentProfile> & { display_name?: string };
   createdMinutesAgo?: number;
   /** A conversation title (chat mode). */
   topic?: string;
   /** The conversation that recruited it (chat mode). */
   recruitedBy?: string;
-  /** What it is good at (`GET /v1/agents` `strengths`). */
-  strengths?: string[];
-  /** For an execution session: the agent it runs for and the task (`session_of`). */
-  sessionOf?: SessionOf;
   /** What it is doing now; left out, the mock hub works it out from runs and executions. */
   now?: AgentNow | null;
 };
 
+function omitDisplayName(profile: AgentInit["profile"]): Partial<AgentProfile> {
+  const { display_name: _unused, ...rest } = profile ?? {};
+  return rest;
+}
+
 export function agent(init: AgentInit): Agent & AgentRelations {
   return {
-    ...(init.strengths ? { strengths: init.strengths } : {}),
-    ...(init.sessionOf ? { session_of: init.sessionOf } : {}),
     ...(init.now !== undefined ? { now: init.now } : {}),
     id: uid(),
     // The name is what people read ("Ada"); routes and lookups go by id or by name, any case.
@@ -131,23 +131,23 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
-    profile: { title: null, avatar: null, avatar_image: null, color: null, persona: null, ...init.profile, display_name: null },
+    profile: { avatar: null, avatar_image: null, color: null, ...omitDisplayName(init.profile) },
   };
 }
 
 /** The standing team in REPO: a planner, two workers, a reviewer. */
 export function team() {
   return {
-    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", strengths: ["拆任务", "Rust"], profile: { display_name: "Ada", title: "架构师", color: "indigo" } }),
-    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", strengths: ["后端", "测试"], profile: { display_name: "Rex", title: null, color: "sky" } }),
-    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", strengths: ["前端", "视觉"], profile: { display_name: "Mia", title: "设计师", color: "rose" } }),
-    sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", title: "安全审核专员", color: "amber" } }),
+    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", profile: { display_name: "Ada", color: "indigo" } }),
+    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", profile: { display_name: "Rex", color: "sky" } }),
+    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", profile: { display_name: "Mia", color: "rose" } }),
+    sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", color: "amber" } }),
   };
 }
 
 /** A task's worker: a fresh clone of a teammate, as the orchestrator makes them. */
 export function clone(of: Agent, suffix: string, status: AgentStatus, cwd: string): Agent {
-  const made = agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40, sessionOf: { id: of.id, name: of.name, task_key: suffix } });
+  const made = agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40 });
   return { ...made, profile: { ...of.profile } };
 }
 
@@ -200,10 +200,8 @@ export function run(init: { title: string; request: string; planner: Agent; work
     status: init.status,
     config: {
       worker: init.worker.id,
-      escalate: null,
       reviewer: null,
       auto_approve: false,
-      max_parallel: 3,
       max_attempts: 2,
       team: init.team.map((a) => a.id),
       policy: {
@@ -212,11 +210,9 @@ export function run(init: { title: string; request: string; planner: Agent; work
         land: "manual",
         human_ask: "allow",
         ask_timeout_minutes: 30,
-        budget: { max_tokens: null, max_usd: 8, max_minutes: 120 },
         spawn: false,
         max_agents: 6,
         spawn_models: null,
-        delegate: false,
         approvals: "guard",
       },
     },
@@ -224,6 +220,7 @@ export function run(init: { title: string; request: string; planner: Agent; work
     base_branch: "main",
     branch: "crossagents/oauth-login",
     in_place: false,
+    mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
     continuation: null,
     lead_note: null,
     note: null,
@@ -257,7 +254,6 @@ export function task(r: Run, p: PlannedTask, init: { status: TaskStatus; assigne
     status: init.status,
     attempts: 1,
     runs: init.runs ?? [],
-    escalated: false,
     nudges: 0,
     branch: `crossagents/oauth-login/${p.key}`,
     worktree: `${REPO}/.crossagents/worktrees/${p.key}`,
@@ -356,6 +352,7 @@ export function transcript(a: Agent, turns: { turn: TranscriptTurn }[], used = 3
     delivery: { state: a.plugin === "external" ? "held" : running ? "turn" : waiting ? "starting" : "idle", queued: waiting },
     turns: list,
     switches: [],
+    team: [],
     usage: {
       used,
       size: 200_000,

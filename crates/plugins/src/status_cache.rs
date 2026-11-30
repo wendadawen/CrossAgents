@@ -109,7 +109,7 @@ mod tests {
             label: "test".into(),
             home: PathBuf::from(home),
             created_at: Utc::now(),
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: proxy.map(str::to_owned),
         }

@@ -1,4 +1,4 @@
-//! Wire-format fixtures for protocol v1 (docs/tasks/B1-NODE.md §4, §8).
+//! Wire-format fixtures for protocol v1.
 //!
 //! Every message of the v1 contract has at least one sample under
 //! `tests/fixtures/v1/`, recorded from this build: domain objects are built, converted to
@@ -496,12 +496,7 @@ fn agent() -> core::Agent {
         config: serde_json::json!({"account": "claude-main"}),
         status: core::AgentStatus::Idle,
         created_at: ts(),
-        profile: core::AgentProfile {
-            display_name: Some("Luna".into()),
-            title: Some("Worker".into()),
-            persona: Some("Careful, tests first.".into()),
-            ..Default::default()
-        },
+        profile: core::AgentProfile::default(),
         topic: Some("Fix the login flow".into()),
         archived_at: None,
         node: Some("mac-studio".into()),

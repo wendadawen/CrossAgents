@@ -318,7 +318,7 @@ export function pausedRun(): { state: MockState; script: Step[]; route: string }
 export function inPlaceRun(): { state: MockState; script: Step[]; route: string } {
   const scene = oauthRun("plan");
   const d = scene.state.runs[0];
-  d.run = { ...d.run, title: "简历润色", repo: "C:/Users/me/CV_Resume", in_place: true, base_branch: "", branch: "", config: { ...d.run.config, max_parallel: 1 } };
+  d.run = { ...d.run, title: "简历润色", repo: "C:/Users/me/CV_Resume", in_place: true, base_branch: "", branch: "", config: { ...d.run.config } };
   return { ...scene, route: `#/runs/${d.run.id}` };
 }
 
@@ -572,7 +572,7 @@ export function traceRun(): { state: MockState; script: Step[]; route: string } 
 /**
  * Handoff cards (docs/research/magpie-lancer.md §2.1): every task's chain of hands on the run
  * page and in Ada's conversation — #a its first worker (派活), #c given to Mia after a rework
- * (改派), #d escalated to Kai with a question still open (升级), and #b moving to another
+ * (改派), #d reassigned to Kai with a question still open (改派), and #b moving to another
  * account when Mia's ran out (额度改派, arriving a moment in).
  */
 export function handoffRun(): { state: MockState; script: Step[]; route: string } {
@@ -581,12 +581,12 @@ export function handoffRun(): { state: MockState; script: Step[]; route: string 
   const r = d.run;
   const name = (id: string) => scene.state.agents.find((a) => a.id === id)!.name;
   const byKey = (k: string) => d.tasks.find((t) => t.key === k)!;
-  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", title: "资深工程师", color: "emerald" } });
+  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", color: "emerald" } });
   const mia = scene.state.agents.find((a) => a.name === "Mia")!;
   const miaC = clone(mia, "c", "running", `${REPO}/.crossagents/worktrees/c`);
   const kaiD = clone(kai, "d", "running", `${REPO}/.crossagents/worktrees/d`);
   scene.state.agents.push(kai, miaC, kaiD);
-  r.config = { ...r.config, escalate: kai.id, team: [...r.config.team, kai.id] };
+  r.config = { ...r.config, team: [...r.config.team, kai.id] };
 
   const card = (t: Task, { minutesAgo, ...init }: Partial<Handoff> & { kind: Handoff["kind"]; to: string; minutesAgo: number }): Handoff => ({
     id: uid(),
@@ -634,17 +634,15 @@ export function handoffRun(): { state: MockState; script: Step[]; route: string 
     }),
   );
 
-  // #d: two failed attempts, escalated to Kai with Rex's question unanswered.
+  // #d: two failed attempts, handed to Kai with Rex's question unanswered.
   const td = byKey("d");
   const rexD = td.assignee!;
   td.status = "running";
-  // `escalated` stays false: nothing sets it since H1-3 took automatic escalation out; the
-  // badge comes from the escalation card, as it does for a real run.
   td.assignee = kaiD.id;
   td.report = { ...td.report, failure: null };
   td.handoffs.push(
     card(td, {
-      kind: "escalate",
+      kind: "reassign",
       from: rexD,
       from_name: "Rex",
       to: kaiD.id,

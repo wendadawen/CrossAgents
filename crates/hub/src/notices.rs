@@ -1,5 +1,4 @@
-//! Reminders that come due and watches that match (docs/tasks/H1.md §5.3, docs/research/multica.md
-//! §2.1). Both end up as a line in the owner's notification digest (`Runtime::notify`); the hub
+//! Reminders that come due and watches that match. Both end up as a line in the owner's notification digest (`Runtime::notify`); the hub
 //! says nothing else.
 //!
 //! A watch is bounded by [`crossagents_orchestrator::watch`]: it never wakes its owner about the
@@ -27,11 +26,10 @@ pub struct Notices {
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<crossagents_orchestrator::Orchestrator>,
-    pub budgets: Arc<crate::budget::Budgets>,
 }
 
-/// Budgets are checked every this many ticks.
-const BUDGET_EVERY: u32 = 5;
+/// Run continuation is checked every this many ticks.
+const CONTINUE_EVERY: u32 = 5;
 
 impl Notices {
     /// Starts the reminder clock and the watch matcher; both end with `shutdown`.
@@ -53,20 +51,15 @@ impl Notices {
                 if let Err(err) = clock.runtime.poll_notice_wakes().await {
                     tracing::warn!(error = %err, "cannot wake on pending notices");
                 }
-                // A waiting rule that ran out wakes its owner once and closes (multica §2.1).
+                // A waiting rule that ran out wakes its owner once and closes.
                 if let Err(err) = clock.orchestrator.expire_watches().await {
                     tracing::warn!(error = %err, "cannot expire watches");
                 }
                 if let Err(err) = clock.orchestrator.expire_questions().await {
                     tracing::warn!(error = %err, "cannot time out questions");
                 }
-                if ticks.is_multiple_of(BUDGET_EVERY) {
-                    match clock.budgets.check(clock.bus.store().as_ref()).await {
-                        Ok(()) => clock.orchestrator.continue_runs().await,
-                        Err(err) => {
-                            tracing::warn!(error = %err, "cannot check budgets; continuation deferred")
-                        }
-                    }
+                if ticks.is_multiple_of(CONTINUE_EVERY) {
+                    clock.orchestrator.continue_runs().await;
                 }
             }
         });
@@ -80,8 +73,7 @@ impl Notices {
                 };
                 match received {
                     Ok(event) => {
-                        matcher.budgets.apply(&event).await;
-                        // A worker refused for quota hands its task on (docs/tasks/DOGFOOD.md §5).
+                        // A worker refused for quota hands its task on.
                         if let EventKind::AgentRateLimits { id, limits } = &event.kind
                             && let Some(why) = &limits.reached
                         {
@@ -106,7 +98,7 @@ impl Notices {
                         if let Err(err) = matcher.on_event(&event).await {
                             tracing::warn!(error = %err, "cannot match watches");
                         }
-                        // A task or run that ended closes the rules that follow it (multica §2.1).
+                        // A task or run that ended closes the rules that follow it.
                         if let Err(err) = matcher.orchestrator.close_rules_for_event(&event).await {
                             tracing::warn!(error = %err, "cannot close the rules of an ended task or run");
                         }
@@ -141,7 +133,7 @@ impl Notices {
                 })
                 .await?;
             // A wait longer than the cap was cut to it: say that the thing waited for did not
-            // happen rather than pretend it did (multica §2.1).
+            // happen rather than pretend it did.
             let line = if reminder.wait_expired {
                 format!(
                     "Reminder ({}): {} — the wait was cut to {} days: what you were waiting for did not happen.",
@@ -177,7 +169,7 @@ impl Notices {
             if watch.target != target || !watch.wants(what) {
                 continue;
             }
-            // Nobody needs news about their own turn or their own change (multica §2.1, §2.3).
+            // Nobody needs news about their own turn or their own change.
             if event.kind.agent_id() == Some(watch.owner) {
                 continue;
             }
@@ -207,7 +199,7 @@ impl Notices {
             let delivered = self
                 .tell(watch.owner, &format!("watch:{}", watch.id), &line)
                 .await;
-            // The breaker counts every run of the rule, delivered or not (multica §2.14).
+            // The breaker counts every run of the rule, delivered or not.
             let tripped = breaker::record(&mut watch.health, now, delivered);
             save_rule(store.as_ref(), &watch).await?;
             if let Some(reason) = tripped {

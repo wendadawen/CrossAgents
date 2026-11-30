@@ -178,8 +178,7 @@ fn full_run_with_a_directory_plugin() {
     assert_eq!(done["tasks"][0]["status"], "merged");
     // Who had each task, in turn.
     let human = home.stdout(&["run", "show", &id]);
-    assert!(human.contains("#hello boss → w-"), "{human}");
-    assert!(human.contains("（来自模板 coder） (assign)"), "{human}");
+    assert!(human.contains("#hello boss → coder (assign)"), "{human}");
     let ls = home.stdout(&["run", "ls"]);
     assert!(ls.contains("completed"), "{ls}");
 

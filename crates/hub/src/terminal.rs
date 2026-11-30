@@ -366,7 +366,7 @@ impl Terminals {
         req: &CreateTerminalRequest,
         owner: Option<(String, CancellationToken)>,
     ) -> Result<TerminalInfo, CoreError> {
-        // Reserved for cross-node terminals (docs/MULTI-NODE.md): this hub is the only node yet.
+        // Reserved for cross-node terminals: this hub is the only node yet.
         if req.node.is_some() {
             return Err(CoreError::Unsupported(
                 "this hub has no other nodes yet".into(),

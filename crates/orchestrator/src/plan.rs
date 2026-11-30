@@ -50,7 +50,7 @@ pub fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
         }
     }
     // A later stage starts only once this one has ended, so waiting for a task in it would
-    // never end (docs/research/multica.md §2.2).
+    // never end.
     let stages: HashMap<&str, Option<u32>> = tasks
         .iter()
         .map(|t| (t.key.as_str(), t.spec.stage))
@@ -167,7 +167,7 @@ pub fn empty_scope_keys(tasks: &[PlannedTask]) -> Vec<&str> {
         .collect()
 }
 
-/// Who may take a task: the run's default worker and its team (docs: one task at a time each).
+/// Who may take a task: the run's default worker and its team.
 #[derive(Debug, Clone)]
 pub struct Roster {
     /// The run's default worker: what a task with no `worker_template` is given to.
@@ -210,9 +210,15 @@ fn member_of(task: &Task, roster: &Roster) -> AgentId {
     task.worker_template.unwrap_or(roster.default)
 }
 
+/// Who a task in progress keeps busy: the teammate it is for.
+fn occupied_by(task: &Task, roster: &Roster) -> Option<AgentId> {
+    Some(member_of(task, roster))
+}
+
 /// Tasks that can start now: pending, every dependency merged, every earlier stage ended (see
 /// [`crate::stage`]), no scope overlap with work in progress or with each other, and a member
-/// free to take it: each member does one task at a time (a review does not occupy anyone).
+/// free to take it: each member does one task at a time (a review occupies only its
+/// reviewer, and the worker when that is the teammate itself).
 pub fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
     let merged: HashSet<&str> = tasks
         .iter()
@@ -220,16 +226,16 @@ pub fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
         .map(|t| t.key.as_str())
         .collect();
     // Work in progress and who does it; tasks picked in this pass join it.
-    let mut active: Vec<(&Task, AgentId)> = tasks
+    let mut active: Vec<(&Task, Option<AgentId>)> = tasks
         .iter()
         .filter(|t| t.status != TaskStatus::Pending && !t.status.is_terminal())
-        .map(|t| (t, member_of(t, roster)))
+        .map(|t| (t, occupied_by(t, roster)))
         .collect();
     let mut ready = Vec::new();
     for task in tasks.iter().filter(|t| t.status == TaskStatus::Pending) {
         // A task split off another works in its own worktree and merges back into it: the
         // tasks it came from neither block it nor occupy its member (they wait for it).
-        let others: Vec<&(&Task, AgentId)> = active
+        let others: Vec<&(&Task, Option<AgentId>)> = active
             .iter()
             .filter(|(other, _)| !is_ancestor(tasks, other, task))
             .collect();
@@ -243,17 +249,22 @@ pub fn ready_tasks<'a>(tasks: &'a [Task], roster: &Roster) -> Vec<Ready<'a>> {
         if !deps_done || clashes || !crate::stage::released(tasks, task.spec.stage) {
             continue;
         }
+        // A teammate is one person on one task at a time. A task in review occupies its
+        // worker too when that is the teammate itself: it stays on the task, in its
+        // segment, to answer the review. The task a part was split off is no obstacle to
+        // the part's scope (above), but its teammate is occupied all the same: the part
+        // goes to someone else.
         let busy = |id: AgentId| {
-            others
-                .iter()
-                .any(|(o, who)| o.status != TaskStatus::Reviewing && *who == id)
+            active.iter().any(|(o, who)| {
+                *who == Some(id) && (o.status != TaskStatus::Reviewing || o.assignee == Some(id))
+            })
         };
         let member = match task.worker_template {
             Some(id) => (!busy(id)).then_some(id),
             None => roster.candidates().into_iter().find(|id| !busy(*id)),
         };
         let Some(member) = member else { continue };
-        active.push((task, member));
+        active.push((task, Some(member)));
         ready.push(Ready { task, member });
     }
     ready
@@ -340,11 +351,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -472,10 +486,13 @@ mod tests {
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b"]);
         assert_eq!(ready[0].member, team[1]);
 
-        // A review occupies nobody.
+        // A review occupies nobody...
         tasks[0].status = TaskStatus::Reviewing;
         tasks[1].worker_template = Some(team[0]);
         assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["b", "c"]);
+        // ...but the worker itself stays on its task while it is reviewed.
+        tasks[0].assignee = Some(team[0]);
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["c"]);
     }
 
     #[test]
@@ -503,15 +520,23 @@ mod tests {
     }
 
     #[test]
-    fn a_split_task_ignores_its_ancestors() {
-        let team = team_of(1);
+    fn a_split_task_ignores_its_ancestors_files_but_not_their_teammate() {
+        let team = team_of(2);
         let mut parent = task("p", TaskStatus::Running, &["p/**"], &[]);
         parent.worker_template = Some(team[0]);
+        parent.assignee = Some(team[0]);
         let mut child = task("c", TaskStatus::Pending, &["p/sub/**"], &[]);
         child.parent = Some(parent.id);
+        // Its files overlap the parent's, which is no obstacle; with no one named it goes to
+        // a teammate other than the one who split it off.
+        let tasks = vec![parent.clone(), child.clone()];
+        let ready = ready_tasks(&tasks, &roster(team[0], &team));
+        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["c"]);
+        assert_eq!(ready[0].member, team[1]);
+        // Named for the teammate who has the parent, it waits: that one is on the parent.
         child.worker_template = Some(team[0]);
         let tasks = vec![parent, child];
-        assert_eq!(keys(ready_tasks(&tasks, &roster(team[0], &team))), ["c"]);
+        assert!(ready_tasks(&tasks, &roster(team[0], &team)).is_empty());
     }
 
     #[test]

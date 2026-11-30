@@ -168,6 +168,35 @@ pub fn window_command(
     result.map_err(|err| err.to_string())
 }
 
+/// Tray status line for the local Hub.
+fn tray_label(running: bool, stopped_by_user: bool, update: bool) -> &'static str {
+    match (running, stopped_by_user, update) {
+        (false, true, _) => "后台已停止",
+        (false, false, _) => "后台未运行",
+        (true, _, true) => "后台运行中（有新版本）",
+        (true, _, false) => "后台运行中",
+    }
+}
+
+fn hub_tray_label(app: &AppHandle) -> &'static str {
+    let running = crate::hub_home()
+        .map(|home| home.join("hub.json").exists())
+        .unwrap_or(false);
+    #[cfg(feature = "bundled-hub")]
+    {
+        let stopped = app.state::<crate::HubRelay>().startup.manually_stopped();
+        let update = running
+            && matches!((crate::startup::running_version(), crate::startup::shipped_version()),
+                (Some(run), Some(ship)) if crate::startup::is_older(&run, &ship));
+        tray_label(running, stopped, update)
+    }
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = app;
+        tray_label(running, false, false)
+    }
+}
+
 fn build_tray_menu(
     app: &AppHandle,
     stopping: bool,
@@ -181,17 +210,7 @@ fn build_tray_menu(
             if *connected { "已连接" } else { "未连接" }
         ),
         None if stopping => "正在停止后台…".into(),
-        None => {
-            let running = crate::hub_home()
-                .map(|home| home.join("hub.json").exists())
-                .unwrap_or(false);
-            if running {
-                "后台运行中"
-            } else {
-                "后台未运行"
-            }
-            .into()
-        }
+        None => hub_tray_label(app).into(),
     };
 
     let menu = Menu::new(app)?;
@@ -640,7 +659,15 @@ fn runs_when_opened(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowAction;
+    use super::{WindowAction, tray_label};
+
+    #[test]
+    fn tray_label_shows_stopped_and_update() {
+        assert_eq!(tray_label(false, true, false), "后台已停止");
+        assert_eq!(tray_label(false, false, false), "后台未运行");
+        assert_eq!(tray_label(true, false, true), "后台运行中（有新版本）");
+        assert_eq!(tray_label(true, false, false), "后台运行中");
+    }
 
     #[test]
     fn window_actions_deserialize_from_frontend_names() {

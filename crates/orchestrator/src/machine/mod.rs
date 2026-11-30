@@ -1,4 +1,4 @@
-//! What this machine offers an agent that is about to work in it (docs/tasks/SELF.md B4):
+//! What this machine offers an agent that is about to work in it:
 //! the version each toolchain answers with, and the trap Windows leaves in `PATH`, where
 //! `python` is often the Store's App Execution Alias — it prints nothing and opens the Store
 //! instead of running Python.
@@ -261,10 +261,8 @@ mod tests {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![],
                 policy: RunPolicy::default(),
@@ -273,7 +271,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             lead_note: None,
@@ -308,11 +306,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,

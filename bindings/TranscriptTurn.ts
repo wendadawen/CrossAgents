@@ -12,7 +12,7 @@ import type { TurnDiffStat } from "./TurnDiffStat";
  */
 export type TranscriptTurn = { message_id: MessageId, input: string, 
 /**
- * Who sent the message; `None` for messages recorded before senders were.
+ * Who sent the message; `None` for a person.
  */
 from: MessageSource | null, 
 /**
@@ -40,7 +40,7 @@ diff?: TurnDiffStat,
  */
 attachments?: Array<Attachment>, 
 /**
- * Notices that rode along with the message (docs/TODO.md §二十五 第 3 条): in what the
+ * Notices that rode along with the message: in what the
  * agent read, after `input`, but not part of it.
  */
 notices?: Array<string>, 

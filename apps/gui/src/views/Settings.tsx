@@ -1,24 +1,38 @@
-// Settings, laid out like Codex's: sections on the left, one page of cards on the right.
+// Settings, laid out like Claude's and macOS System Settings': grouped sections on the left, one
+// page of cards on the right; on a phone the groups are inset rounded lists and a section is a page
+// of its own. The frame's look is Settings.module.css.
 // 个性化 is kept on this device (docs/tasks/V6-GUI.md §4.4); 模型 is kept by the hub, so every
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import {
+  Bot,
+  Cable,
+  ChevronRight,
+  Gauge,
+  GitBranch,
+  Globe,
+  Info,
+  MonitorSmartphone,
+  Network,
+  NotebookPen,
+  Palette,
+  Puzzle,
+  Server,
+  type LucideIcon,
+} from "lucide-react";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "../bridge";
 import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
-import { avatarDataUrlFromFile } from "../avatarImages";
-import { ChatAvatar } from "../ChatAvatar";
-import { ErrorBox, SettingLabel, type IconName } from "../components";
+import { ErrorBox, SettingLabel } from "../components";
 import { useConnectionStatus, useHubInfo, usePlugins, useSharedHubResource, useSharedNetwork } from "../hub";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
-import { setChatProfile, useChatProfile, type ChatProfile } from "../lib/chatProfile";
 import { useUpdateState } from "../lib/updates";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
 import { formatApkSize } from "../remote/androidUpdater";
@@ -30,47 +44,41 @@ import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
 import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
-import { ExpertiseView } from "./Expertise";
-import { LessonsView } from "./Lessons/Lessons";
 import { NodesView } from "./NodesView";
+import { HubPage, NotesPage } from "../features/settings";
 import { ExtensionsView } from "../extensions/page/Extensions";
 import { ExtensionDetail } from "../extensions/page/Detail";
+import styles from "./Settings.module.css";
 import "../usage.css";
 
-/** `tool` pages sit under the line in the list: what used to be the separate 工具 pages. */
-const PAGES: { key: string; label: string; icon?: IconName; hint?: string; tool?: boolean }[] = [
-  { key: "appearance", label: "个性化", icon: "settings" },
+type Page = { key: string; label: string; icon: LucideIcon; hint?: string };
+
+/** The list's groups: this app's own settings, then the tool pages. A group is named, never ruled off. */
+const GROUPS: { key: string; label: string; pages: Page[] }[] = [
   {
-    key: "services",
-    label: "AI 服务",
-    icon: "brain",
-    hint: "按厂商管理 CLI 引擎、账号登录与可用模型。",
+    key: "general",
+    label: "通用",
+    pages: [
+      { key: "appearance", label: "个性化", icon: Palette },
+      { key: "services", label: "AI 服务", icon: Bot, hint: "按厂商管理 CLI 引擎、账号登录与可用模型。" },
+      { key: "network", label: "网络", icon: Globe, hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。" },
+      { key: "connection", label: "连接", icon: Cable, hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。" },
+      { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
+      { key: "about", label: "关于", icon: Info },
+    ],
   },
   {
-    key: "network",
-    label: "网络",
-    icon: "globe",
-    hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。",
+    key: "tools",
+    label: "工具",
+    pages: [
+      { key: "hub", label: "Hub", icon: Server, hint: "本机后台 Hub：状态、启停、重启换新、日志。" },
+      { key: "usage", label: "用量", icon: Gauge, hint: "各账号还剩多少额度、什么时候重置。" },
+      { key: "git", label: "Git", icon: GitBranch, hint: "项目仓库的分支、提交图和提交详情（只读）。" },
+      { key: "notes", label: "团队笔记", icon: NotebookPen, hint: "agent 们共享的备忘，只读。" },
+      { key: "extensions", label: "扩展", icon: Puzzle, hint: "管理扩展：批准新版本、启用或停用。" },
+      { key: "nodes", label: "节点", icon: Network, hint: "中心与已接入节点，浏览它们的目录。" },
+    ],
   },
-  {
-    key: "connection",
-    label: "连接",
-    icon: "connection",
-    hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。",
-  },
-  {
-    key: "devices",
-    label: "设备",
-    icon: "device",
-    hint: "管理中心与已配对设备，可改名、调整权限或吊销。",
-  },
-  { key: "about", label: "关于", icon: "info" },
-  { key: "usage", label: "用量", hint: "各账号还剩多少额度、什么时候重置。", tool: true },
-  { key: "git", label: "Git", hint: "项目仓库的分支、提交图和提交详情（只读）。", tool: true },
-  { key: "expertise", label: "偏好", hint: "个人与项目的专长档案。", tool: true },
-  { key: "lessons", label: "经验", hint: "项目的排障记录。", tool: true },
-  { key: "extensions", label: "扩展", hint: "管理扩展：批准新版本、启用或停用。", tool: true },
-  { key: "nodes", label: "节点", hint: "中心与已接入节点，浏览它们的目录。", tool: true },
 ];
 
 /**
@@ -83,11 +91,12 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
   // entry greyed with the hub's message.
   const devices = useFeatureSupport("devices");
   const git = useFeatureSupport("git");
-  const lessons = useFeatureSupport("lessons");
   // Kept while the hub has not answered, so opening 设置 → 设备 directly does not flash another
   // page; hidden as soon as the hub says it has no such entry.
   const hidden = (f: { known: boolean; show: boolean; disabled: boolean }) => f.known && (!f.show || f.disabled);
-  const pages = PAGES.filter((p) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git)) && (p.key !== "lessons" || !hidden(lessons)));
+  const shown = (p: Page) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git));
+  const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter(shown) }));
+  const pages = groups.flatMap((g) => g.pages);
   const normalizedPage = page === "models" || page === "agents" ? "services" : page;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
@@ -95,9 +104,9 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
   const plugins = usePlugins();
-  // The phone list's right-hand values (v3-p-set.png): only facts that are cheap and certain.
+  // The phone list's right-hand values: only facts that are cheap and certain.
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
-  // Every row says where it stands now (docs/design/v4 §6.6); nothing when it is not known yet.
+  // Every row says where it stands now; nothing when it is not known yet.
   const network = useSharedNetwork();
   const remote = useRemoteSnapshot();
   const deviceList = useSharedHubResource(
@@ -126,42 +135,53 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
   return (
     <>
       {isNarrow && (
-        <div className="topbar ca-pg-phhead">
+        <div className={`topbar ca-pg-phhead ${styles.phHead}`}>
           <NarrowBackButton onClick={() => stepBack(route)} label={isSubpage ? "返回设置" : "返回对话列表"} />
           <h1 className="title" title={isSubpage ? current.hint : undefined}>
             {isSubpage ? current.label : "设置"}
           </h1>
         </div>
       )}
-      <div className="page ca-set">
-        <div className="page-inner settings-layout">
-          <nav className="settings-nav" aria-label="设置分类">
-            {pages.map((p, i) => {
-              const off = p.key === "devices" && devices.disabled;
-              const isActive = p.key === activeKey;
-              const value = isNarrow ? valueOf(p.key) : undefined;
-              return (
-                <Fragment key={p.key}>
-                  {p.tool && !pages[i - 1]?.tool && <div className="ca-set-nav-sep" role="separator" />}
-                  <button
-                    className={isActive ? "on" : ""}
-                    aria-current={isActive ? "page" : undefined}
-                    aria-disabled={off || undefined}
-                    title={off ? devices.reason : p.hint}
-                    disabled={off}
-                    onClick={() => navigate("settings", p.key)}
-                  >
-                    <span className="ca-set-nav-label">{p.label}</span>
-                    {value && <span className="ca-set-nav-value">{value}</span>}
-                    <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
-                  </button>
-                </Fragment>
-              );
-            })}
+      {/* Below 720 the list and the section are two pages: `sub` says which one shows. */}
+      <div className={`${styles.root}${isSubpage ? ` ${styles.sub}` : ""}`}>
+        <div className={styles.layout}>
+          <nav className={styles.nav} aria-label="设置分类">
+            {groups.map((g) =>
+              g.pages.length === 0 ? null : (
+                <section key={g.key} className={styles.group} aria-label={g.label}>
+                  <h2 className={styles.groupLabel}>{g.label}</h2>
+                  <div className={styles.list}>
+                    {g.pages.map((p) => {
+                      const off = p.key === "devices" && devices.disabled;
+                      const isActive = p.key === activeKey;
+                      const value = isNarrow ? valueOf(p.key) : undefined;
+                      const Icon = p.icon;
+                      return (
+                        <button
+                          key={p.key}
+                          type="button"
+                          className={styles.row}
+                          aria-current={isActive ? "page" : undefined}
+                          aria-disabled={off || undefined}
+                          title={off ? devices.reason : p.hint}
+                          disabled={off}
+                          onClick={() => navigate("settings", p.key)}
+                        >
+                          <Icon className={styles.icon} strokeWidth={1.75} aria-hidden="true" />
+                          <span className={styles.label}>{p.label}</span>
+                          {value && <span className={styles.value}>{value}</span>}
+                          <ChevronRight className={styles.chev} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ),
+            )}
           </nav>
-          <div className="settings">
+          <div className={styles.content}>
             {!isNarrow && (
-              <h1 className="ca-pg-title" title={current.hint}>
+              <h1 className={styles.title} title={current.hint}>
                 {current.label}
               </h1>
             )}
@@ -189,10 +209,10 @@ function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
       return <QuotaSection />;
     case "git":
       return <GitView path={rest[0]} />;
-    case "expertise":
-      return <ExpertiseView />;
-    case "lessons":
-      return <LessonsView />;
+    case "notes":
+      return <NotesPage />;
+    case "hub":
+      return <HubPage />;
     case "extensions":
       return rest[0] ? <ExtensionDetail name={rest[0]} /> : <ExtensionsView />;
     case "nodes":
@@ -206,7 +226,6 @@ function AppearancePage() {
   const theme = useTheme();
   return (
     <section className="settings-section">
-      <ChatProfileSettings />
       <div className="setting-card">
         <div className="setting-line">
           <SettingLabel label="主题" hint="跟随系统时自动切换深浅色。" />
@@ -263,64 +282,6 @@ function PreferencesTransfer() {
           <button type="button" onClick={download}>导出设置</button>
           <button type="button" onClick={() => picker.current?.click()}>导入设置</button>
           <input ref={picker} type="file" accept=".json,application/json" hidden onChange={upload} />
-        </div>
-      </div>
-      <ErrorBox error={error} />
-    </div>
-  );
-}
-
-function ChatProfileSettings() {
-  const profile = useChatProfile();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  function save(patch: Partial<ChatProfile>) {
-    setError(undefined);
-    void setChatProfile(patch).catch((err) => {
-      setError(`头像/昵称已保存在本机，但同步到中心失败：${errorText(err)}`);
-    });
-  }
-
-  async function chooseImage(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const dataUrl = await avatarDataUrlFromFile(file);
-      await setChatProfile({ avatar: dataUrl });
-    } catch (err) {
-      setError(`无法保存头像：${errorText(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="setting-card chat-profile-card">
-      <div className="setting-line">
-        <div className="chat-profile-identity">
-          <ChatAvatar image={profile.avatar} size={44} />
-          <SettingLabel label="我的聊天资料" hint="自动同步到中心与其他设备。" />
-        </div>
-        <div className="row chat-profile-actions">
-          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "正在读取…" : "选择头像"}</button>
-          {profile.avatar && <button type="button" className="ghost" disabled={busy} onClick={() => save({ avatar: null })}>恢复默认</button>}
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={chooseImage} />
-        </div>
-      </div>
-      <div className="setting-line">
-        <label htmlFor="chat-profile-name" className="setting-label">聊天昵称</label>
-        <input id="chat-profile-name" value={profile.name} onChange={(event) => save({ name: event.target.value })} maxLength={32} placeholder="我" />
-      </div>
-      <div className="setting-line">
-        <div className="setting-label">聊天显示</div>
-        <div className="segmented" role="group" aria-label="聊天显示">
-          <button type="button" aria-pressed={profile.showAvatars} className={profile.showAvatars ? "active" : ""} onClick={() => save({ showAvatars: true })}>显示头像</button>
-          <button type="button" aria-pressed={!profile.showAvatars} className={!profile.showAvatars ? "active" : ""} onClick={() => save({ showAvatars: false })}>只看消息</button>
         </div>
       </div>
       <ErrorBox error={error} />
@@ -530,19 +491,19 @@ function UpdateCard() {
         </div>
       )}
       {mirrorCfg && bridge?.setMirrorConfig && state !== null && state.state !== "manual" && (
-        <div className="setting-line" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
-          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+        <div className={`setting-line ${styles.mirrorLine}`}>
+          <div className={styles.mirrorMain}>
             <SettingLabel
               label="下载加速"
               hint="优先通过国内镜像加速，失败自动回退 GitHub；安装包仍经签名/校验验证。"
             />
             {mirrorCfg.mode === "custom" && (
-              <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+              <div className={`row ${styles.mirrorForm}`}>
                 <input
                   value={customDraft}
                   onChange={(e) => setCustomDraft(e.target.value)}
                   placeholder="https://镜像域名/"
-                  style={{ flex: "1 1 180px", minWidth: 0 }}
+                  className={styles.mirrorInput}
                   disabled={mirrorSaving}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !isImeEvent(e)) {
@@ -566,7 +527,7 @@ function UpdateCard() {
           <select
             value={mirrorCfg.mode}
             disabled={mirrorSaving}
-            style={{ width: "auto", flexShrink: 0, fontSize: 12.5 }}
+            className={styles.mirrorSelect}
             aria-label="更新下载加速模式"
             onChange={(e) => {
               const nextMode = e.target.value as UpdateMirrorMode;

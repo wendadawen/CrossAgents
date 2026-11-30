@@ -13,3 +13,7 @@ setup = [
 # workspace's Rust tests either (CI tests only the GUI and src-tauri, on pull requests): run
 # what a change needs by hand. To bring checks back, see the `checks` and `level` keys the
 # orchestrator reads (crates/orchestrator/src/project.rs).
+
+[run.env]
+# 编译缓存：各个任务共用第三方库的编译结果（用户 2026-11-30 同意装了 sccache）。
+RUSTC_WRAPPER = "sccache"

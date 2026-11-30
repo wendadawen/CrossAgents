@@ -12,18 +12,26 @@ export function parseHash(hash: string): string[] {
     });
 }
 
+/**
+ * Where a round (and one of its tasks) is shown: its work group's page on that round. A round
+ * with no group (from before work groups) has only its Leader's conversation.
+ */
+export function runHash(run: { id: string; work_id?: string | null; planner: string }, task?: string): string {
+  if (run.work_id) return "#" + buildHash("work", run.work_id, run.id, ...(task ? [task] : []));
+  return "#" + buildHash("s", run.planner);
+}
+
 export function buildHash(...parts: string[]): string {
   return "/" + parts.map(encodeURIComponent).join("/");
 }
 
 /**
  * Whether `route` is a screen pushed on the conversation list (`#/` is the list itself). On a
- * narrow container the list is the root page and everything else is pushed on it; the old
- * `#/todos` is gone (it redirects to the list, app/routes.ts).
+ * narrow container the list is the root page and everything else is pushed on it.
  */
 export function isDetailRoute(route: readonly string[]): boolean {
   const [section = ""] = route;
-  return Boolean(section) && section !== "todos";
+  return Boolean(section);
 }
 
 /** The settings page with no sub-page open: on a narrow container it shows the settings list. */

@@ -1,5 +1,4 @@
 //! Shim mode: `cargo` in a run worktree's `PATH` is this executable
-//! (`docs/tasks/LOCKS.md` §4.6).
 //!
 //! `main` decides on it from `argv[0]` alone, before clap: a program that was started as
 //! `cargo.exe` has no `crossagents` subcommands to parse — its arguments belong to the real
@@ -49,7 +48,7 @@ fn run(name: &str) -> Result<i32> {
     let own_dir = exe.parent().unwrap_or(&exe).to_path_buf();
     let Some(program) = crossagents_hub::shims::real(name, &own_dir) else {
         eprintln!(
-            "{name}: the program is not on PATH outside {} (docs/tasks/LOCKS.md §4.6)",
+            "{name}: the program is not on PATH outside {}",
             own_dir.display()
         );
         return Ok(EXIT_NOT_FOUND);

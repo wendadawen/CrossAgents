@@ -1,7 +1,6 @@
-//! Events: the record of every change in the system. See docs/DESIGN.md §2.
+//! Events: the record of every change in the system.
 //!
-//! Compatibility rule: only ever *add* variants or optional fields. Clients must ignore
-//! event types they do not know.
+//! Clients ignore event types they do not know.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -21,7 +20,7 @@ use crate::state::TaskStatus;
 
 pub const EVENT_SCHEMA_VERSION: u32 = 1;
 
-/// Who worked out what a turn changed (docs/tasks/V6-GUI.md §5).
+/// Who worked out what a turn changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +33,7 @@ pub enum DiffSource {
 }
 
 /// Why a message waits for its turn instead of starting one, or why a steer attempt
-/// delivered nothing (docs/tasks/DELIVERY-AUDIT.md §3). Clients show a sentence per code
+/// delivered nothing. Clients show a sentence per code
 /// and the raw code for one they do not know, so variants are only ever added, never
 /// renamed or removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,8 +44,6 @@ pub enum QueuedReason {
     TurnRunning,
     /// A person's message is already waiting ahead of this one.
     OwnerQueueAhead,
-    /// The agent runs outside the hub; it takes its messages when it asks for them.
-    ExternalAgent,
     /// A steer was asked for, but the driver cannot take one.
     RuntimeNoSteer,
     /// A steer was asked for, but no turn runs (it just ended).
@@ -56,7 +53,7 @@ pub enum QueuedReason {
     SteerWriteFailed,
     /// A steer was written but the CLI did not answer in time: it may or may not have
     /// arrived. Nothing is queued and it is not sent again; the sender is told the outcome
-    /// is unknown (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// is unknown.
     OutcomeUnknown,
     /// The conversation is archived.
     Archived,
@@ -68,7 +65,7 @@ pub enum QueuedReason {
     Empty,
 }
 
-/// What a session is doing with messages right now (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
+/// What a session is doing with messages right now.
 /// The hub answers this from the inbox that admits messages, so clients do not work "busy"
 /// out of process status, started turns or a queue count of their own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +95,7 @@ pub struct DeliveryStatus {
 }
 
 /// One account weighed for a dispatch, with why it ranks where it does: the accounts are
-/// listed best first (magpie-lancer §2.8).
+/// listed best first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AccountCandidate {
@@ -131,9 +128,6 @@ pub enum EventKind {
     /// A device's permission level or metadata was updated.
     #[serde(rename = "device.updated")]
     DeviceUpdated { device: crate::Device },
-    /// The user's shared chat profile (name / avatar) changed on the hub.
-    #[serde(rename = "profile.updated")]
-    ProfileUpdated,
     /// A remote execution node connected, updated its registration, or disconnected.
     #[serde(rename = "node.changed")]
     NodeChanged { id: String },
@@ -156,7 +150,6 @@ pub enum EventKind {
     },
     /// What the agent's session does with messages now: the same [`DeliveryStatus`] the
     /// transcript carries, so clients need not work it out from other events
-    /// (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
     #[serde(rename = "agent.delivery_changed")]
     AgentDeliveryChanged {
         id: AgentId,
@@ -169,7 +162,7 @@ pub enum EventKind {
         message_id: MessageId,
         text: String,
         queued: bool,
-        /// Who sent it; absent in events written before the field existed (a person).
+        /// Who sent it; absent for a person.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         from: Option<MessageSource>,
@@ -185,11 +178,11 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         reply_excerpt: Option<String>,
-        /// Files sent with it (docs/tasks/DOGFOOD.md §3).
+        /// Files sent with it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<crate::Attachment>>", optional))]
         attachments: Vec<crate::Attachment>,
-        /// Notices that rode along with it (docs/TODO.md §二十五 第 3 条): they are in what
+        /// Notices that rode along with it: they are in what
         /// the agent reads, after the person's words, but not in `text`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
@@ -201,7 +194,7 @@ pub enum EventKind {
     },
     /// A message was not delivered: a steer asked for could not be written into the CLI.
     /// Nothing waits for it and nothing started; the sender decides whether to send it
-    /// again (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// again.
     #[serde(rename = "agent.input_refused")]
     AgentInputRefused {
         id: AgentId,
@@ -236,7 +229,7 @@ pub enum EventKind {
         id: AgentId,
         message_id: MessageId,
         text: String,
-        /// Who sent it; absent in events written before the field existed (a person).
+        /// Who sent it; absent for a person.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         from: Option<MessageSource>,
@@ -290,8 +283,8 @@ pub enum EventKind {
     AgentTurnDiff {
         id: AgentId,
         diff: String,
-        /// The turn it belongs to; absent in events written before the field existed (the
-        /// running turn, else the last one that started).
+        /// The turn it belongs to; absent for the running turn, else the last one that
+        /// started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         message_id: Option<MessageId>,
@@ -408,29 +401,10 @@ pub enum EventKind {
     /// The run's branch reached its base branch (or a pull request was opened).
     #[serde(rename = "run.landed")]
     RunLanded { id: RunId, landing: Landing },
-    /// The run was deleted (docs/tasks/R1.md §3): its row, its tasks and its agents are gone.
+    /// The run was deleted: its row, its tasks and its agents are gone.
     /// The event stays: the log only grows, and the trace outlives the run.
     #[serde(rename = "run.deleted")]
     RunDeleted { run_id: RunId },
-    /// A run used `percent` of a budget cap (`what`: tokens, usd or minutes).
-    #[serde(rename = "run.budget")]
-    RunBudget {
-        id: RunId,
-        what: String,
-        percent: u32,
-    },
-    /// A task passed one cap of its budget (`what`: usd, tokens, requests, rework, minutes or
-    /// idle), in that cap's unit. Usage is reported when a turn ends, so the cap may have been
-    /// passed a turn earlier.
-    #[serde(rename = "task.budget")]
-    TaskBudget {
-        run_id: RunId,
-        id: TaskId,
-        key: String,
-        what: String,
-        used: f64,
-        max: f64,
-    },
     /// The reviewer a review round of the task went to. Its usage counts for the task from then.
     #[serde(rename = "task.reviewer")]
     TaskReviewer {
@@ -450,7 +424,7 @@ pub enum EventKind {
     },
     /// Work sent back to its own worker went to a new model session of that same agent,
     /// because the context its session had in use (`context_tokens`, as last reported) was
-    /// over `threshold` (docs/USAGE-TRIM.md §8). A record only: nobody is woken for it.
+    /// over `threshold`. A record only: nobody is woken for it.
     #[serde(rename = "task.rework_session")]
     TaskReworkSession {
         run_id: RunId,
@@ -462,8 +436,40 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         threshold: u64,
     },
-    /// The worktrees' build output is over its soft budget after reclaiming what nothing uses
-    /// (docs/TODO.md §九 ②). A warning, not an action: what is in use is never deleted for it.
+    /// A teammate began a segment: a stretch of its own life spent on one task. It moved into the task's worktree, in a new CLI session
+    /// (or its current conversation), and works there until the task ends. In the teammate's
+    /// own event stream, so its page can show the stretches as chapters.
+    #[serde(rename = "agent.segment_started")]
+    AgentSegmentStarted {
+        id: AgentId,
+        run_id: RunId,
+        task_id: TaskId,
+        /// The task's key (`#key`).
+        key: String,
+        title: String,
+        role: crate::claim::ClaimRole,
+        /// The CLI session id of the segment, when the teammate carried its own conversation
+        /// there or resumed the task's earlier session; `None` for a new session, whose id
+        /// arrives with `agent.session_started`.
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+    /// The teammate's segment on a task ended: it went home, with its own conversation back.
+    /// `status` is how the task stood when it did (merged, failed, cancelled...).
+    #[serde(rename = "agent.segment_ended")]
+    AgentSegmentEnded {
+        id: AgentId,
+        run_id: RunId,
+        task_id: TaskId,
+        key: String,
+        title: String,
+        role: crate::claim::ClaimRole,
+        status: TaskStatus,
+        /// The CLI session the segment ended on, when it is known.
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+    /// The worktrees' build output is over its soft budget after reclaiming what nothing uses. A warning, not an action: what is in use is never deleted for it.
     #[serde(rename = "hub.build_cache")]
     BuildCache {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -480,25 +486,6 @@ pub enum EventKind {
         author: AgentId,
         text: Option<String>,
     },
-    /// A problem was recorded: a run note under `issue/` was written (derived from
-    /// `note.written`, docs/tasks/LESSONS.md §4.6).
-    #[serde(rename = "issue.recorded")]
-    IssueRecorded {
-        run_id: RunId,
-        key: String,
-        author: AgentId,
-    },
-    /// Recorded problems were sorted: into a lesson, merged into one, or kept in the run.
-    #[serde(rename = "issue.triaged")]
-    IssueTriaged {
-        run_id: RunId,
-        records: Vec<crate::lesson::TriageRecord>,
-    },
-    #[serde(rename = "lesson.created")]
-    LessonCreated { lesson: crate::lesson::Lesson },
-    /// A lesson changed: evidence added, a new resolution or status, or a person's edit.
-    #[serde(rename = "lesson.updated")]
-    LessonUpdated { lesson: crate::lesson::Lesson },
     /// A reminder an agent set came due.
     #[serde(rename = "reminder.fired")]
     ReminderFired {
@@ -581,8 +568,7 @@ pub enum EventKind {
         key: String,
         text: String,
     },
-    /// The task went to another account or teammate than planned, because of quota
-    /// (docs/tasks/DOGFOOD.md §5). `to` is the worker that now has it.
+    /// The task went to another account or teammate than planned, because of quota. `to` is the worker that now has it.
     #[serde(rename = "task.rerouted")]
     TaskRerouted {
         run_id: RunId,
@@ -592,8 +578,7 @@ pub enum EventKind {
         reason: String,
     },
     /// A worker was dispatched for the task: the same-vendor accounts weighed, best first,
-    /// and the one it got. Sent for every dispatch, not only when quota moved it
-    /// (magpie-lancer §2.8).
+    /// and the one it got. Sent for every dispatch, not only when quota moved it.
     #[serde(rename = "task.routed")]
     TaskRouted {
         run_id: RunId,
@@ -634,7 +619,7 @@ pub enum EventKind {
         checks: Vec<CheckResult>,
     },
     /// A CLI install or upgrade started (`action`: `install` or `upgrade`), with the exact
-    /// argv the hub is about to run (docs/DESIGN.md §9.3). Only the description's commands
+    /// argv the hub is about to run. Only the description's commands
     /// are ever run: the request names a plugin and an action, never a command.
     #[serde(rename = "cli.install.started")]
     CliInstallStarted {
@@ -682,14 +667,12 @@ pub enum EventKind {
     PluginChanged { name: String },
     /// An extension changed in a way clients should re-read (`GET /v1/extensions`): its
     /// source directory was found changed by the hub's poll, a snapshot is waiting for
-    /// approval, a version was enabled or disabled, or auto-trust was switched
-    /// (docs/EXTENSIONS.md §5, §6). The state itself is not carried: the client reads it, as
+    /// approval, a version was enabled or disabled, or auto-trust was switched. The state itself is not carried: the client reads it, as
     /// it does after `plugin.changed`.
     #[serde(rename = "extension.changed")]
     ExtensionChanged { name: String },
     /// An extension tool call ended. The result is not carried: it is fetched from
     /// `GET /v1/extensions/calls/{call_id}`, which keeps it for ten minutes
-    /// (docs/EXTENSIONS.md §3).
     #[serde(rename = "extension.call.finished")]
     ExtensionCallFinished {
         /// The id the 202 answered with.
@@ -709,7 +692,7 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(optional))]
         error: Option<String>,
     },
-    /// An agent asked the built-in browser for something (docs/BROWSER.md): the GUI claims
+    /// An agent asked the built-in browser for something: the GUI claims
     /// the request, does it in a tab and answers it on
     /// `POST /v1/browser/requests/{id}/result`.
     #[serde(rename = "browser.request")]
@@ -868,7 +851,6 @@ impl EventKind {
             Self::DeviceCreated { .. } => "device.created",
             Self::DeviceRevoked { .. } => "device.revoked",
             Self::DeviceUpdated { .. } => "device.updated",
-            Self::ProfileUpdated => "profile.updated",
             Self::NodeChanged { .. } => "node.changed",
             Self::HubStarted { .. } => "hub.started",
             Self::HubStopping => "hub.stopping",
@@ -887,14 +869,8 @@ impl EventKind {
             Self::ReminderFired { .. } => "reminder.fired",
             Self::HumanAsked { .. } => "human.asked",
             Self::NoteWritten { .. } => "note.written",
-            Self::IssueRecorded { .. } => "issue.recorded",
-            Self::IssueTriaged { .. } => "issue.triaged",
-            Self::LessonCreated { .. } => "lesson.created",
-            Self::LessonUpdated { .. } => "lesson.updated",
             Self::HumanAnswered { .. } => "human.answered",
             Self::HumanDismissed { .. } => "human.dismissed",
-            Self::RunBudget { .. } => "run.budget",
-            Self::TaskBudget { .. } => "task.budget",
             Self::TaskReviewer { .. } => "task.reviewer",
             Self::TaskCheckTimed { .. } => "task.check_timed",
             Self::TaskReworkSession { .. } => "task.rework_session",
@@ -924,6 +900,8 @@ impl EventKind {
             Self::AgentExited { .. } => "agent.exited",
             Self::AgentAdopted { .. } => "agent.adopted",
             Self::AgentSessionStarted { .. } => "agent.session_started",
+            Self::AgentSegmentStarted { .. } => "agent.segment_started",
+            Self::AgentSegmentEnded { .. } => "agent.segment_ended",
             Self::AccountCreated { .. } => "account.created",
             Self::AccountUpdated { .. } => "account.updated",
             Self::AccountRemoved { .. } => "account.removed",
@@ -962,11 +940,9 @@ impl EventKind {
             Self::RunContinuationChanged { id, .. }
             | Self::RunStatusChanged { id, .. }
             | Self::RunPlanSubmitted { id, .. }
-            | Self::RunBudget { id, .. }
             | Self::RunLanded { id, .. } => Some(*id),
             Self::RunDeleted { run_id } => Some(*run_id),
             Self::NoteWritten { run_id, .. } => *run_id,
-            Self::IssueRecorded { run_id, .. } | Self::IssueTriaged { run_id, .. } => Some(*run_id),
             Self::HumanAsked { item } | Self::HumanAnswered { item } => item.run_id,
             Self::TaskStatusChanged { run_id, .. }
             | Self::TaskChecked { run_id, .. }
@@ -975,6 +951,8 @@ impl EventKind {
             | Self::TaskRouted { run_id, .. }
             | Self::TaskHandedOff { run_id, .. }
             | Self::TaskReworkSession { run_id, .. }
+            | Self::AgentSegmentStarted { run_id, .. }
+            | Self::AgentSegmentEnded { run_id, .. }
             | Self::TaskCommand { run_id, .. } => Some(*run_id),
             _ => None,
         }
@@ -986,7 +964,6 @@ impl EventKind {
             Self::DeviceCreated { .. }
             | Self::DeviceRevoked { .. }
             | Self::DeviceUpdated { .. }
-            | Self::ProfileUpdated
             | Self::NodeChanged { .. }
             | Self::HubStarted { .. }
             | Self::HubStopping
@@ -999,7 +976,6 @@ impl EventKind {
             | Self::TaskChecked { .. }
             | Self::TaskProgress { .. }
             | Self::TaskRouted { .. }
-            | Self::TaskBudget { .. }
             | Self::TaskCheckTimed { .. }
             | Self::AccountCreated { .. }
             | Self::AccountUpdated { .. }
@@ -1007,7 +983,6 @@ impl EventKind {
             | Self::NetworkChanged
             | Self::AccountQuotaUpdated { .. }
             | Self::HumanDismissed { .. }
-            | Self::RunBudget { .. }
             | Self::BuildCache { .. }
             | Self::RunLanded { .. }
             | Self::RunDeleted { .. }
@@ -1018,9 +993,6 @@ impl EventKind {
             | Self::CliInstallFinished { .. }
             | Self::PluginChanged { .. }
             | Self::ExtensionChanged { .. }
-            | Self::IssueTriaged { .. }
-            | Self::LessonCreated { .. }
-            | Self::LessonUpdated { .. }
             // The caller is in the call record, not here: an extension's panel calls its
             // tools as the person, with no agent to attribute them to.
             | Self::ExtensionCallFinished { .. }
@@ -1028,12 +1000,12 @@ impl EventKind {
             | Self::BrowserRequest { .. }
             | Self::BrowserRequestDone { .. } => None,
             Self::AgentSessionStarted { id, .. } => Some(*id),
+            Self::AgentSegmentStarted { id, .. } | Self::AgentSegmentEnded { id, .. } => Some(*id),
             Self::TaskReviewer { reviewer, .. } => Some(*reviewer),
             Self::TaskReworkSession { agent, .. } => Some(*agent),
             Self::ReminderFired { owner, .. } | Self::WatchTriggered { owner, .. } => Some(*owner),
             Self::NoticeRecorded { id, .. } => Some(*id),
             Self::NoteWritten { author, .. } => Some(*author),
-            Self::IssueRecorded { author, .. } => Some(*author),
             Self::HumanAsked { item } | Self::HumanAnswered { item } => Some(item.from),
             Self::TaskStatusChanged { assignee, .. } => *assignee,
             Self::TaskCommand { by, .. } => Some(*by),
@@ -1156,7 +1128,7 @@ mod tests {
         }
     }
 
-    /// Extension events are about an extension, not an agent or a run (docs/EXTENSIONS.md §5).
+    /// Extension events are about an extension, not an agent or a run.
     #[test]
     fn extension_events_belong_to_no_run_or_agent() {
         let changed = EventKind::ExtensionChanged {

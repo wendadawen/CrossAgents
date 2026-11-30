@@ -1,4 +1,4 @@
-// The head of a group of rows: 置顶, a project's name, 其他; 已归档 folds (docs/design/v5 README §2.2).
+// The head of a group of rows: 置顶, a project's name, 其他; 已归档 folds.
 import type { PointerEvent } from "react";
 import { ChevronDown, ChevronRight, Folder } from "lucide-react";
 import { PinIcon } from "../../ui/PinIcon";

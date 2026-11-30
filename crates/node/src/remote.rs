@@ -1,4 +1,4 @@
-//! The hub's side: a [`Driver`] that runs on a node (docs/tasks/B1-NODE.md §3.1).
+//! The hub's side: a [`Driver`] that runs on a node.
 //!
 //! A node keeps up one control stream to the hub, so the hub holds one [`RemoteNode`] per
 //! node and takes a [`RemoteDriver`] from it for each `(plugin, driver)` on that node: the
@@ -560,7 +560,7 @@ fn dispatch(shared: &Arc<HubShared>, frame: ToHub) {
 
 /// The hub's end of one node: the single control stream, what the node has not been acked
 /// for, and the calls waiting for a `Return`. A node accepts one connection
-/// (docs/tasks/B1-NODE.md §3), so every [`RemoteDriver`] on it shares one of these — with a
+///, so every [`RemoteDriver`] on it shares one of these — with a
 /// connection each they would evict one another and ack for each other's `seq`s.
 pub struct RemoteNode {
     shared: Arc<HubShared>,

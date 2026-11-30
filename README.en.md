@@ -14,9 +14,9 @@
 ## What It Does
 
 - **Unified Multi-Machine Control**: Use one machine as your central hub to manage AI coding tools and repositories across your Mac, Windows, and Linux machines in one place.
-- **All Major Coding CLIs Included**: Works with Claude Code, Codex, Gemini CLI, Cursor CLI, Antigravity, Qoder, CodeBuddy, and With, complete with multi-account switching and quota tracking.
+- **All Major Coding CLIs Included**: Works with Claude Code, Codex, Gemini CLI, Cursor CLI, Antigravity, Qoder, CodeBuddy, and With, with quota tracking. Claude, Codex, and Qoder accounts are signed in inside CrossAgents (multiple accounts, plus relay / API accounts); Antigravity, Cursor, and CodeBuddy use the local sign-in only.
 - **Multi-Agent Collaboration**: Chat one-on-one or run coordinated tasks—use strong models to plan and review, dispatch other models to code in parallel, run automated checks, and merge when ready.
-- **Same Experience Across 5 Platforms**: macOS, Windows, Android, iOS, and browser Web share one unified interface with full features (chat, orchestrated runs, files, Git diffs, usage, and lessons).
+- **Same Experience Across 5 Platforms**: macOS, Windows, Android, iOS, and browser Web share one unified interface with full features (chat, orchestrated runs, files, Git diffs, and usage).
 - **Direct Remote Access Out of the Box**: No public IP or extra VPN tools required—connect any device across networks using a one-time pairing code or QR scan.
 
 ## Downloads & Entry Points

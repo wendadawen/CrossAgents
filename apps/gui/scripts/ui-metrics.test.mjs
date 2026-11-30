@@ -1,29 +1,29 @@
 // Guard for the v5 rebuild: the UI numbers may only go down (ratchet), the new directories stay at 0,
-// and the 720 / 1180 breakpoints agree everywhere (docs/design/v5/ARCHITECTURE.md §2.4, §3.2).
+// and the 720 / 1180 breakpoints agree everywhere (tokens.css, frame.css, platform/breakpoints.ts).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkBreakpoints, measure, NEW_DIRS } from "./ui-metrics.mjs";
 
-const limits = JSON.parse(readFileSync(fileURLToPath(new URL("../../../docs/design/v5/metrics.json", import.meta.url)), "utf8"));
+const limits = JSON.parse(readFileSync(fileURLToPath(new URL("./ui-metrics.json", import.meta.url)), "utf8"));
 const current = measure();
 
 function ratchet(label, now, limit) {
-  assert.ok(now <= limit, `${label} is ${now}, over the limit ${limit} in docs/design/v5/metrics.json`);
-  assert.ok(now >= limit, `${label} dropped to ${now} (limit ${limit}): lower it in docs/design/v5/metrics.json in this same change`);
+  assert.ok(now <= limit, `${label} is ${now}, over the limit ${limit} in scripts/ui-metrics.json`);
+  assert.ok(now >= limit, `${label} dropped to ${now} (limit ${limit}): lower it in scripts/ui-metrics.json in this same change`);
 }
 
 test("every UI metric is at its recorded limit (down only)", () => {
   const keys = new Set([...Object.keys(current.total), ...Object.keys(limits.total)]);
   for (const key of keys) {
-    assert.ok(key in limits.total, `metrics.json has no limit for ${key}`);
-    assert.ok(key in current.total, `metrics.json has a limit for unknown metric ${key}`);
+    assert.ok(key in limits.total, `ui-metrics.json has no limit for ${key}`);
+    assert.ok(key in current.total, `ui-metrics.json has a limit for unknown metric ${key}`);
     ratchet(key, current.total[key], limits.total[key]);
   }
 });
 
-test("new directories are at 0 (except what metrics.json records for the old files still in ui/)", () => {
+test("new directories are at 0 (except what ui-metrics.json records for the old files still in ui/)", () => {
   for (const dir of NEW_DIRS) {
     for (const [key, now] of Object.entries(current.newDirs[dir])) {
       ratchet(`${dir}/ ${key}`, now, limits.newDirs?.[dir]?.[key] ?? 0);

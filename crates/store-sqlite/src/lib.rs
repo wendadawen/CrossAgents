@@ -10,19 +10,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, Candidate,
-    CandidateStatus, CoreError, CouncilRecord, EVENT_SCHEMA_VERSION, Event, EventKind,
-    ExpertiseEntry, HumanItem, IssueRef, Lesson, LessonStatus, MessageId, NameSource, Note,
-    NoteScope, NoticeClass, OutputStream, OwnerKind, PendingNotice, Project, Reminder, Run, RunId,
-    SessionSearchHit, SessionSearchQuery, Store, Task, TaskId, Triage, TriageRecord, TriageStep,
-    UsageOutcome, UsageRecord, Watch,
+    Account, Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, EVENT_SCHEMA_VERSION, Event, EventKind,
+    HumanItem, MessageId, NameSource, Note,
+    NoteScope, NoticeClass, OutputStream, PendingNotice, Reminder, Run, RunId,
+    SessionSearchHit, SessionSearchQuery, Store, Task, TaskId,
+    Watch,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous,
 };
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -84,7 +83,6 @@ impl SqliteStore {
 
     async fn migrate(pool: SqlitePool) -> Result<Self, CoreError> {
         MIGRATOR.run(&pool).await.map_err(migration_failed)?;
-        apply_data_migrations(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -120,92 +118,6 @@ fn known_migration() -> i64 {
         .map(|m| m.version)
         .max()
         .unwrap_or(0)
-}
-
-/// One-off data migrations, run after the schema migrations. Each name is recorded in
-/// `applied_migrations` in the same transaction as its change, so it runs exactly once per
-/// database: an upgrade runs what is missing, a fresh install runs it on an empty database
-/// (where it changes nothing) and then leaves it alone.
-const DATA_MIGRATIONS: &[&str] = &[HOOKS_ON];
-
-/// Hooks became opt-in in B5 (docs/tasks/SELF.md §B5): a session passes `disableAllHooks`
-/// unless `config.allow_hooks` is `true`. That silently turned off hooks for everyone who
-/// already had them on, so this writes `allow_hooks: true` for the agents that never chose.
-///
-/// Every agent in the database when this runs was made before this build; agents made after
-/// the switch and before this upgrade cannot be told apart from older ones (both have no
-/// `allow_hooks` key), so they are enabled too. New agents are made after the mark is set and
-/// stay off by default, which is what the switch promises.
-const HOOKS_ON: &str = "hooks_on_for_agents_from_before_the_switch";
-
-async fn apply_data_migrations(pool: &SqlitePool) -> Result<(), CoreError> {
-    for name in DATA_MIGRATIONS {
-        // Reserve the writer before reading: this migration may update the rows it reads.
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
-        let applied: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM applied_migrations WHERE name = ?")
-                .bind(name)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-        if applied.is_some() {
-            tx.rollback().await.map_err(storage)?;
-            continue;
-        }
-        match *name {
-            HOOKS_ON => hooks_on_for_agents_that_never_chose(&mut tx).await?,
-            other => {
-                return Err(storage(format!(
-                    "unknown data migration {other:?}: this database comes from a newer build"
-                )));
-            }
-        }
-        // Ignore a mark another process wrote meanwhile: the change above is the same one.
-        sqlx::query("INSERT OR IGNORE INTO applied_migrations (name, applied_at) VALUES (?, ?)")
-            .bind(name)
-            .bind(Utc::now().to_rfc3339())
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        tx.commit().await.map_err(storage)?;
-    }
-    Ok(())
-}
-
-/// [`HOOKS_ON`]: claude agents whose config has no `allow_hooks` key keep the hooks they had.
-/// Any other plugin never ran hooks through this switch, and an agent that chose (even
-/// `false`) is left as it is.
-async fn hooks_on_for_agents_that_never_chose(
-    tx: &mut Transaction<'_, Sqlite>,
-) -> Result<(), CoreError> {
-    let rows = sqlx::query("SELECT id, config FROM agents WHERE plugin = 'claude'")
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(storage)?;
-    for row in rows {
-        let id: String = row.try_get("id").map_err(storage)?;
-        let raw: String = row.try_get("config").map_err(storage)?;
-        let mut config: serde_json::Value =
-            serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
-        if !config.is_object() {
-            // The same shape the settings API gives a config it cannot use.
-            config = serde_json::json!({});
-        }
-        let object = config
-            .as_object_mut()
-            .expect("config was made an object just above");
-        if object.contains_key("allow_hooks") {
-            continue;
-        }
-        object.insert("allow_hooks".into(), true.into());
-        sqlx::query("UPDATE agents SET config = ? WHERE id = ?")
-            .bind(config.to_string())
-            .bind(&id)
-            .execute(&mut **tx)
-            .await
-            .map_err(storage)?;
-    }
-    Ok(())
 }
 
 fn storage(err: impl std::fmt::Display) -> CoreError {
@@ -249,8 +161,7 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
         driver: get_opt("driver")?,
         model: get_opt("model")?,
         role: enum_from(&get("role")?)?,
-        // NULL only in a row written by something that predates the column.
-        home: PathBuf::from(get_opt("home")?.map_or_else(|| get("cwd"), Ok)?),
+        home: PathBuf::from(get("home")?),
         cwd: PathBuf::from(get("cwd")?),
         config: serde_json::from_str(&get("config")?).map_err(storage)?,
         status: enum_from(&get("status")?)?,
@@ -261,7 +172,7 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
             .as_deref()
             .map(time_from)
             .transpose()?,
-        // NULL: the hub's built-in node (rows from before nodes are not migrated).
+        // NULL: the hub's built-in node.
         node: get_opt("node")?,
     })
 }
@@ -296,96 +207,6 @@ fn event_from_row(row: &SqliteRow) -> Result<Event, CoreError> {
         schema: row.try_get::<i64, _>("schema").map_err(storage)? as u32,
         kind: serde_json::from_value(tagged).map_err(storage)?,
     })
-}
-
-/// Writes a lesson and its search entry; `new` inserts, else replaces the stored one.
-async fn insert_lesson(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    lesson: &Lesson,
-    new: bool,
-) -> Result<(), CoreError> {
-    let status = match lesson.status {
-        LessonStatus::Active => "active",
-        LessonStatus::Review => "review",
-        LessonStatus::Superseded => "superseded",
-    };
-    let data = serde_json::to_string(lesson).map_err(storage)?;
-    let sql = if new {
-        "INSERT INTO lessons (id, project_id, status, created_at, data) VALUES (?1, ?2, ?3, ?4, ?5)"
-    } else {
-        "UPDATE lessons SET project_id = ?2, status = ?3, created_at = ?4, data = ?5 WHERE id = ?1"
-    };
-    sqlx::query(sql)
-        .bind(&lesson.id)
-        .bind(&lesson.project_id)
-        .bind(status)
-        .bind(lesson.created_at.to_rfc3339())
-        .bind(data)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    sqlx::query("DELETE FROM lessons_fts WHERE id = ?")
-        .bind(&lesson.id)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    sqlx::query(
-        "INSERT INTO lessons_fts (id, title, symptom, keywords, resolution)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-    )
-    .bind(&lesson.id)
-    .bind(&lesson.title)
-    .bind(&lesson.symptom)
-    .bind(lesson.keywords.join(" "))
-    .bind(&lesson.resolution)
-    .execute(&mut **tx)
-    .await
-    .map_err(storage)?;
-    Ok(())
-}
-
-/// Writes an expertise entry and its search entry, replacing the stored one by id.
-async fn insert_expertise(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    entry: &ExpertiseEntry,
-) -> Result<(), CoreError> {
-    let status = enum_str(&entry.status)?;
-    let data = serde_json::to_string(entry).map_err(storage)?;
-    sqlx::query(
-        "INSERT INTO expertise_entries (id, owner_kind, owner_id, domain, kind, status, updated_at, data)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(id) DO UPDATE SET owner_kind = ?2, owner_id = ?3, domain = ?4, kind = ?5,
-             status = ?6, updated_at = ?7, data = ?8",
-    )
-    .bind(&entry.id)
-    .bind(enum_str(&entry.owner_kind)?)
-    .bind(&entry.owner_id)
-    .bind(&entry.domain)
-    .bind(enum_str(&entry.kind)?)
-    .bind(status)
-    .bind(entry.updated_at.to_rfc3339())
-    .bind(data)
-    .execute(&mut **tx)
-    .await
-    .map_err(storage)?;
-    sqlx::query("DELETE FROM expertise_fts WHERE id = ?")
-        .bind(&entry.id)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    sqlx::query(
-        "INSERT INTO expertise_fts (id, title, domain, applies_when, text)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-    )
-    .bind(&entry.id)
-    .bind(&entry.title)
-    .bind(&entry.domain)
-    .bind(&entry.applies_when)
-    .bind(&entry.text)
-    .execute(&mut **tx)
-    .await
-    .map_err(storage)?;
-    Ok(())
 }
 
 fn not_found(key: &AgentKey) -> CoreError {
@@ -1141,613 +962,6 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    async fn put_project(&self, project: &Project) -> Result<(), CoreError> {
-        sqlx::query(
-            "INSERT INTO projects (id, data) VALUES (?1, ?2)
-             ON CONFLICT(id) DO UPDATE SET data = ?2",
-        )
-        .bind(&project.id)
-        .bind(serde_json::to_string(project).map_err(storage)?)
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn list_projects(&self) -> Result<Vec<Project>, CoreError> {
-        let rows: Vec<String> = sqlx::query_scalar("SELECT data FROM projects ORDER BY id")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn triage(
-        &self,
-        issues: &[IssueRef],
-        step: TriageStep,
-        by: AgentId,
-    ) -> Result<(Vec<TriageRecord>, Option<Lesson>), CoreError> {
-        // Write lock first, as in `delete_run`: this reads, then writes.
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
-        let mut records = Vec::with_capacity(issues.len());
-        let mut fresh: Vec<IssueRef> = Vec::new();
-        for issue in issues {
-            let earlier: Option<String> =
-                sqlx::query_scalar("SELECT data FROM issue_triage WHERE run_id = ?1 AND key = ?2")
-                    .bind(issue.run_id.to_string())
-                    .bind(&issue.key)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-            match earlier {
-                Some(data) => records.push(serde_json::from_str(&data).map_err(storage)?),
-                None if !fresh.contains(issue) => fresh.push(issue.clone()),
-                None => {}
-            }
-        }
-        if fresh.is_empty() {
-            // A retry of a step that went through: hand back what it did.
-            tx.rollback().await.map_err(storage)?;
-            let lesson = match records.first().map(|r: &TriageRecord| &r.triage) {
-                Some(Triage::Lesson { lesson_id } | Triage::Merged { lesson_id }) => {
-                    Some(self.get_lesson(lesson_id).await?)
-                }
-                _ => None,
-            };
-            return Ok((records, lesson));
-        }
-        let (triage, lesson) = match step {
-            TriageStep::Create(mut lesson) => {
-                lesson.sources = fresh.clone();
-                insert_lesson(&mut tx, &lesson, true).await?;
-                let triage = Triage::Lesson {
-                    lesson_id: lesson.id.clone(),
-                };
-                (triage, Some(lesson))
-            }
-            TriageStep::Merge(mut lesson) => {
-                let stored: Option<String> =
-                    sqlx::query_scalar("SELECT id FROM lessons WHERE id = ?")
-                        .bind(&lesson.id)
-                        .fetch_optional(&mut *tx)
-                        .await
-                        .map_err(storage)?;
-                if stored.is_none() {
-                    return Err(CoreError::NotFound {
-                        kind: "lesson",
-                        id: lesson.id,
-                    });
-                }
-                for issue in &fresh {
-                    if !lesson.sources.contains(issue) {
-                        lesson.sources.push(issue.clone());
-                    }
-                }
-                insert_lesson(&mut tx, &lesson, false).await?;
-                let triage = Triage::Merged {
-                    lesson_id: lesson.id.clone(),
-                };
-                (triage, Some(lesson))
-            }
-            TriageStep::Keep { why } => (Triage::Kept { why }, None),
-        };
-        let at = Utc::now();
-        for issue in fresh {
-            let record = TriageRecord {
-                issue,
-                triage: triage.clone(),
-                by,
-                at,
-            };
-            sqlx::query("INSERT INTO issue_triage (run_id, key, data) VALUES (?1, ?2, ?3)")
-                .bind(record.issue.run_id.to_string())
-                .bind(&record.issue.key)
-                .bind(serde_json::to_string(&record).map_err(storage)?)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
-            records.push(record);
-        }
-        tx.commit().await.map_err(storage)?;
-        Ok((records, lesson))
-    }
-
-    async fn list_triage(&self, run: RunId) -> Result<Vec<TriageRecord>, CoreError> {
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT data FROM issue_triage WHERE run_id = ? ORDER BY key")
-                .bind(run.to_string())
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn get_lesson(&self, id: &str) -> Result<Lesson, CoreError> {
-        let data: Option<String> = sqlx::query_scalar("SELECT data FROM lessons WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        match data {
-            Some(d) => serde_json::from_str(&d).map_err(storage),
-            None => Err(CoreError::NotFound {
-                kind: "lesson",
-                id: id.to_owned(),
-            }),
-        }
-    }
-
-    async fn update_lesson(&self, lesson: &Lesson) -> Result<(), CoreError> {
-        // Acquire the write lock before reading, avoiding a failed WAL snapshot upgrade.
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
-        let stored: Option<String> = sqlx::query_scalar("SELECT id FROM lessons WHERE id = ?")
-            .bind(&lesson.id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(storage)?;
-        if stored.is_none() {
-            return Err(CoreError::NotFound {
-                kind: "lesson",
-                id: lesson.id.clone(),
-            });
-        }
-        insert_lesson(&mut tx, lesson, false).await?;
-        tx.commit().await.map_err(storage)
-    }
-
-    async fn list_lessons(&self, project: &str) -> Result<Vec<Lesson>, CoreError> {
-        let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT data FROM lessons WHERE project_id = ? ORDER BY created_at DESC",
-        )
-        .bind(project)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn search_lessons(
-        &self,
-        project: &str,
-        terms: &[String],
-        superseded: bool,
-        limit: usize,
-    ) -> Result<Vec<Lesson>, CoreError> {
-        let terms: Vec<&str> = terms
-            .iter()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .collect();
-        if terms.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        // Trigrams need three characters; shorter terms ("代理") are looked up as substrings.
-        let (long, short): (Vec<&str>, Vec<&str>) =
-            terms.into_iter().partition(|t| t.chars().count() >= 3);
-        let mut found: Vec<String> = Vec::new();
-        if !long.is_empty() {
-            let query = long
-                .iter()
-                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" OR ");
-            let rows: Vec<String> = sqlx::query_scalar(
-                "SELECT l.data FROM lessons_fts f JOIN lessons l ON l.id = f.id
-                 WHERE lessons_fts MATCH ?1 AND l.project_id = ?2
-                   AND (l.status != 'superseded' OR ?4)
-                 ORDER BY bm25(lessons_fts) LIMIT ?3",
-            )
-            .bind(query)
-            .bind(project)
-            .bind(limit as i64)
-            .bind(superseded)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
-            found.extend(rows);
-        }
-        for term in short {
-            if found.len() >= limit {
-                break;
-            }
-            let pattern = format!(
-                "%{}%",
-                term.replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_")
-            );
-            let rows: Vec<String> = sqlx::query_scalar(
-                "SELECT l.data FROM lessons_fts f JOIN lessons l ON l.id = f.id
-                 WHERE l.project_id = ?1 AND (l.status != 'superseded' OR ?4)
-                   AND (f.title LIKE ?2 ESCAPE '\\' OR f.symptom LIKE ?2 ESCAPE '\\'
-                        OR f.keywords LIKE ?2 ESCAPE '\\' OR f.resolution LIKE ?2 ESCAPE '\\')
-                 ORDER BY l.created_at DESC LIMIT ?3",
-            )
-            .bind(project)
-            .bind(pattern)
-            .bind(limit as i64)
-            .bind(superseded)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?;
-            for row in rows {
-                if !found.contains(&row) {
-                    found.push(row);
-                }
-            }
-        }
-        found.truncate(limit);
-        found
-            .iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn expertise_put(&self, entry: &ExpertiseEntry) -> Result<(), CoreError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        insert_expertise(&mut tx, entry).await?;
-        tx.commit().await.map_err(storage)
-    }
-
-    async fn expertise_get(&self, id: &str) -> Result<ExpertiseEntry, CoreError> {
-        let data: Option<String> =
-            sqlx::query_scalar("SELECT data FROM expertise_entries WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(storage)?;
-        match data {
-            Some(d) => serde_json::from_str(&d).map_err(storage),
-            None => Err(CoreError::NotFound {
-                kind: "expertise entry",
-                id: id.to_owned(),
-            }),
-        }
-    }
-
-    async fn expertise_list(
-        &self,
-        owner_kind: OwnerKind,
-        owner_id: &str,
-        domain: Option<&str>,
-    ) -> Result<Vec<ExpertiseEntry>, CoreError> {
-        let rows: Vec<String> = match domain {
-            Some(domain) => sqlx::query_scalar(
-                "SELECT data FROM expertise_entries
-                     WHERE owner_kind = ?1 AND owner_id = ?2 AND domain = ?3
-                     ORDER BY updated_at DESC",
-            )
-            .bind(enum_str(&owner_kind)?)
-            .bind(owner_id)
-            .bind(domain)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?,
-            None => sqlx::query_scalar(
-                "SELECT data FROM expertise_entries
-                 WHERE owner_kind = ?1 AND owner_id = ?2 ORDER BY updated_at DESC",
-            )
-            .bind(enum_str(&owner_kind)?)
-            .bind(owner_id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(storage)?,
-        };
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn expertise_search(
-        &self,
-        owners: &[(OwnerKind, String)],
-        terms: &[String],
-        limit: usize,
-    ) -> Result<Vec<ExpertiseEntry>, CoreError> {
-        let terms: Vec<&str> = terms
-            .iter()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .collect();
-        if terms.is_empty() || limit == 0 || owners.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Only entries of these owners; history (superseded) is not searched.
-        let owner_clause = owners
-            .iter()
-            .enumerate()
-            .map(|(i, _)| {
-                let kind = 2 + i * 2;
-                format!("(e.owner_kind = ?{kind} AND e.owner_id = ?{})", kind + 1)
-            })
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        let limit_at = 2 + owners.len() * 2;
-        // Trigrams need three characters; shorter terms ("代理") are looked up as substrings.
-        let (long, short): (Vec<&str>, Vec<&str>) =
-            terms.into_iter().partition(|t| t.chars().count() >= 3);
-        let mut found: Vec<String> = Vec::new();
-        if !long.is_empty() {
-            let query = long
-                .iter()
-                .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" OR ");
-            let sql = format!(
-                "SELECT e.data FROM expertise_fts f JOIN expertise_entries e ON e.id = f.id
-                 WHERE expertise_fts MATCH ?1 AND e.status != 'superseded' AND ({owner_clause})
-                 ORDER BY bm25(expertise_fts) LIMIT ?{limit_at}"
-            );
-            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).bind(query);
-            for (kind, owner_id) in owners {
-                q = q.bind(enum_str(kind)?).bind(owner_id);
-            }
-            let rows: Vec<String> = q
-                .bind(limit as i64)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-            found.extend(rows);
-        }
-        for term in short {
-            if found.len() >= limit {
-                break;
-            }
-            let pattern = format!(
-                "%{}%",
-                term.replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_")
-            );
-            let sql = format!(
-                "SELECT e.data FROM expertise_fts f JOIN expertise_entries e ON e.id = f.id
-                 WHERE e.status != 'superseded' AND ({owner_clause})
-                   AND (f.title LIKE ?1 ESCAPE '\\' OR f.domain LIKE ?1 ESCAPE '\\'
-                        OR f.applies_when LIKE ?1 ESCAPE '\\' OR f.text LIKE ?1 ESCAPE '\\')
-                 ORDER BY e.updated_at DESC LIMIT ?{limit_at}"
-            );
-            let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str())).bind(pattern);
-            for (kind, owner_id) in owners {
-                q = q.bind(enum_str(kind)?).bind(owner_id);
-            }
-            let rows: Vec<String> = q
-                .bind(limit as i64)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-            for row in rows {
-                if !found.contains(&row) {
-                    found.push(row);
-                }
-            }
-        }
-        found.truncate(limit);
-        found
-            .iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn expertise_delete(&self, id: &str) -> Result<(), CoreError> {
-        let mut tx = self.pool.begin().await.map_err(storage)?;
-        let result = sqlx::query("DELETE FROM expertise_entries WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        if result.rows_affected() == 0 {
-            return Err(CoreError::NotFound {
-                kind: "expertise entry",
-                id: id.to_owned(),
-            });
-        }
-        sqlx::query("DELETE FROM expertise_fts WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        tx.commit().await.map_err(storage)
-    }
-
-    async fn candidate_put(&self, candidate: &Candidate) -> Result<(), CoreError> {
-        let status = enum_str(&candidate.status)?;
-        sqlx::query(
-            "INSERT INTO expertise_candidates (id, owner_kind, owner_id, status, created_at, data)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET owner_kind = ?2, owner_id = ?3, status = ?4,
-                 created_at = ?5, data = ?6",
-        )
-        .bind(&candidate.id)
-        .bind(enum_str(&candidate.owner_kind)?)
-        .bind(&candidate.owner_id)
-        .bind(status)
-        .bind(candidate.created_at.to_rfc3339())
-        .bind(serde_json::to_string(candidate).map_err(storage)?)
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn candidate_list(
-        &self,
-        owner: Option<(OwnerKind, String)>,
-        status: Option<CandidateStatus>,
-    ) -> Result<Vec<Candidate>, CoreError> {
-        let mut sql = String::from("SELECT data FROM expertise_candidates WHERE 1 = 1");
-        let mut at = 1;
-        if owner.is_some() {
-            sql.push_str(&format!(
-                " AND owner_kind = ?{} AND owner_id = ?{}",
-                at,
-                at + 1
-            ));
-            at += 2;
-        }
-        if status.is_some() {
-            sql.push_str(&format!(" AND status = ?{at}"));
-        }
-        sql.push_str(" ORDER BY created_at");
-
-        let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()));
-        if let Some((kind, id)) = &owner {
-            q = q.bind(enum_str(kind)?).bind(id);
-        }
-        if let Some(status) = status {
-            q = q.bind(enum_str(&status)?);
-        }
-        let rows: Vec<String> = q.fetch_all(&self.pool).await.map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
-    async fn candidate_set_status(
-        &self,
-        id: &str,
-        status: CandidateStatus,
-    ) -> Result<(), CoreError> {
-        let data: Option<String> =
-            sqlx::query_scalar("SELECT data FROM expertise_candidates WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(storage)?;
-        let Some(data) = data else {
-            return Err(CoreError::NotFound {
-                kind: "expertise candidate",
-                id: id.to_owned(),
-            });
-        };
-        let mut candidate: Candidate = serde_json::from_str(&data).map_err(storage)?;
-        candidate.status = status;
-        if status != CandidateStatus::Pending {
-            candidate.decided_at = Some(Utc::now());
-        }
-        sqlx::query("UPDATE expertise_candidates SET status = ?2, data = ?3 WHERE id = ?1")
-            .bind(id)
-            .bind(enum_str(&status)?)
-            .bind(serde_json::to_string(&candidate).map_err(storage)?)
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn usage_record(&self, usage: &UsageRecord) -> Result<(), CoreError> {
-        let outcome = match usage.outcome {
-            Some(o) => Some(enum_str(&o)?),
-            None => None,
-        };
-        sqlx::query(
-            "INSERT INTO expertise_usage (id, entry_id, task_id, outcome, at, data)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(id) DO UPDATE SET entry_id = ?2, task_id = ?3, outcome = ?4, at = ?5,
-                 data = ?6",
-        )
-        .bind(&usage.id)
-        .bind(&usage.entry_id)
-        .bind(usage.task_id.map(|t| t.to_string()).unwrap_or_default())
-        .bind(outcome)
-        .bind(usage.at.to_rfc3339())
-        .bind(serde_json::to_string(usage).map_err(storage)?)
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn usage_set_outcome(
-        &self,
-        task: TaskId,
-        outcome: UsageOutcome,
-    ) -> Result<usize, CoreError> {
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, data FROM expertise_usage WHERE task_id = ?1 AND outcome IS NULL",
-        )
-        .bind(task.to_string())
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(storage)?;
-        for (id, data) in &rows {
-            let mut usage: UsageRecord = serde_json::from_str(data).map_err(storage)?;
-            usage.outcome = Some(outcome);
-            sqlx::query("UPDATE expertise_usage SET outcome = ?2, data = ?3 WHERE id = ?1")
-                .bind(id)
-                .bind(enum_str(&outcome)?)
-                .bind(serde_json::to_string(&usage).map_err(storage)?)
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
-        }
-        tx.commit().await.map_err(storage)?;
-        Ok(rows.len())
-    }
-
-    async fn usage_merged_domains(&self) -> Result<Vec<(AgentId, String, u32)>, CoreError> {
-        let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "SELECT json_extract(u.data, '$.agent') AS agent, e.domain, COUNT(DISTINCT u.task_id)
-             FROM expertise_usage u JOIN expertise_entries e ON e.id = u.entry_id
-             WHERE u.outcome = 'merged_first_try' AND json_extract(u.data, '$.agent') IS NOT NULL
-             GROUP BY agent, e.domain",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(agent, domain, n)| Some((agent.parse().ok()?, domain, n as u32)))
-            .collect())
-    }
-
-    async fn usage_list(
-        &self,
-        entry: Option<&str>,
-        task: Option<TaskId>,
-    ) -> Result<Vec<UsageRecord>, CoreError> {
-        let mut sql = String::from("SELECT data FROM expertise_usage WHERE 1 = 1");
-        let mut at = 1;
-        if entry.is_some() {
-            sql.push_str(&format!(" AND entry_id = ?{at}"));
-            at += 1;
-        }
-        if task.is_some() {
-            sql.push_str(&format!(" AND task_id = ?{at}"));
-        }
-        sql.push_str(" ORDER BY at");
-        let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.as_str()));
-        if let Some(entry) = entry {
-            q = q.bind(entry);
-        }
-        if let Some(task) = task {
-            q = q.bind(task.to_string());
-        }
-        let rows: Vec<String> = q.fetch_all(&self.pool).await.map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
-
     async fn put_human_item(&self, item: &HumanItem) -> Result<(), CoreError> {
         sqlx::query(
             "INSERT INTO human_items (id, status, created_at, data) VALUES (?1, ?2, ?3, ?4)
@@ -1967,7 +1181,7 @@ impl Store for SqliteStore {
     }
 
     /// Deletes the run, its tasks, and the human items and notes that name it, in one
-    /// transaction (docs/tasks/R1.md §3.3). Its `run_history` row stays, marked deleted: the
+    /// transaction. Its `run_history` row stays, marked deleted: the
     /// workspace's history outlives the run. `tasks` are deleted explicitly rather than by
     /// `ON DELETE CASCADE`: a connection need not have `foreign_keys` on. Events stay.
     async fn delete_run(&self, id: RunId) -> Result<(), CoreError> {
@@ -1992,12 +1206,6 @@ impl Store for SqliteStore {
         }
         // human_items has no run column; the record is JSON.
         sqlx::query("DELETE FROM human_items WHERE json_extract(data, '$.run_id') = ?")
-            .bind(id.to_string())
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        // How its issues were sorted goes with them; lessons made of them stay.
-        sqlx::query("DELETE FROM issue_triage WHERE run_id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await
@@ -2668,50 +1876,6 @@ impl Store for SqliteStore {
         }
         Ok(hits)
     }
-
-    async fn upsert_council(&self, council: &CouncilRecord) -> Result<(), CoreError> {
-        let data = serde_json::to_string(council).map_err(storage)?;
-        sqlx::query(
-            "INSERT INTO councils (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data",
-        )
-        .bind(&council.id)
-        .bind(council.created_at.to_rfc3339())
-        .bind(council.updated_at.to_rfc3339())
-        .bind(data)
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    async fn get_council(&self, id: &str) -> Result<CouncilRecord, CoreError> {
-        let row: Option<String> = sqlx::query_scalar("SELECT data FROM councils WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        let Some(data) = row else {
-            return Err(CoreError::NotFound {
-                kind: "council",
-                id: id.to_owned(),
-            });
-        };
-        serde_json::from_str(&data).map_err(storage)
-    }
-
-    async fn list_councils(&self, limit: usize) -> Result<Vec<CouncilRecord>, CoreError> {
-        let limit = limit.clamp(1, 100) as i64;
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT data FROM councils ORDER BY created_at DESC LIMIT ?")
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-        rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
-            .collect()
-    }
 }
 
 const MAX_INDEXED_DOC_BYTES: usize = 128 * 1024;
@@ -3124,7 +2288,7 @@ mod tests {
             provider: "claude".into(),
             label: "A".into(),
             home: PathBuf::from("/tmp/a"),
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
@@ -3177,7 +2341,7 @@ mod tests {
         let path = dir.path().join("rename.db");
         let store = SqliteStore::open(&path).await.unwrap();
         let account = Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "old-id".into(),
@@ -3310,7 +2474,7 @@ mod tests {
     async fn accounts_round_trip() {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let account = Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "codex-main".into(),
@@ -3325,6 +2489,20 @@ mod tests {
             Err(CoreError::Conflict(_))
         ));
         assert_eq!(store.get_account("codex-main").await.unwrap(), account);
+        // A relay account keeps its endpoint, hint and model list, and no key.
+        let relay = Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: "https://relay.example.com".into(),
+                key_hint: Some("wxyz".into()),
+                models: vec!["m1".into()],
+            }),
+            id: "claude-relay".into(),
+            provider: "claude".into(),
+            ..account.clone()
+        };
+        store.insert_account(&relay).await.unwrap();
+        assert_eq!(store.get_account("claude-relay").await.unwrap(), relay);
+        store.delete_account("claude-relay").await.unwrap();
         assert_eq!(store.list_accounts().await.unwrap(), vec![account]);
         store.delete_account("codex-main").await.unwrap();
         assert!(matches!(
@@ -3353,10 +2531,8 @@ mod tests {
             status: RunStatus::Planning,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -3365,7 +2541,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/x".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,
@@ -3379,17 +2555,6 @@ mod tests {
         store.update_run(&run).await.unwrap();
         assert_eq!(store.get_run(run.id).await.unwrap(), run);
         assert_eq!(store.list_runs().await.unwrap(), vec![run.clone()]);
-
-        // Older JSON has no source field; no schema migration is required.
-        let mut old = serde_json::to_value(&run).unwrap();
-        old.as_object_mut().unwrap().remove("origin_chat_id");
-        sqlx::query("UPDATE runs SET data = ? WHERE id = ?")
-            .bind(old.to_string())
-            .bind(run.id.to_string())
-            .execute(store.pool())
-            .await
-            .unwrap();
-        assert_eq!(store.get_run(run.id).await.unwrap().origin_chat_id, None);
 
         let mut tasks = Vec::new();
         for key in ["a", "b"] {
@@ -3413,11 +2578,14 @@ mod tests {
                 reviewer_template: None,
                 worker_fresh: true,
                 worker_restore: false,
+                worker_session: None,
+                reviewer_session: None,
+                model: None,
+                effort: None,
                 reviewer_fresh: true,
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -3438,7 +2606,7 @@ mod tests {
         ));
 
         // A task's runs are part of its record: when each started, ended and how it went
-        // (multica §2.4). They survive the round trip without a schema change.
+        // They survive the round trip.
         let mut with_runs = tasks[0].clone();
         with_runs.runs.push(TaskRun {
             index: 1,
@@ -3452,20 +2620,9 @@ mod tests {
         });
         store.update_task(&with_runs).await.unwrap();
         assert_eq!(store.get_task(with_runs.id).await.unwrap(), with_runs);
-
-        // Older JSON has no runs: it reads as none, and no migration is needed.
-        let mut old = serde_json::to_value(&tasks[1]).unwrap();
-        old.as_object_mut().unwrap().remove("runs");
-        sqlx::query("UPDATE tasks SET data = ? WHERE id = ?")
-            .bind(old.to_string())
-            .bind(tasks[1].id.to_string())
-            .execute(store.pool())
-            .await
-            .unwrap();
-        assert!(store.get_task(tasks[1].id).await.unwrap().runs.is_empty());
     }
 
-    /// docs/tasks/R1.md §3.4: what the run owned goes with it; the log and other runs' things
+    /// what the run owned goes with it; the log and other runs' things
     /// stay; deleting it again says it is not there.
     #[tokio::test]
     async fn deleting_a_run_takes_its_tasks_items_and_notes() {
@@ -3487,10 +2644,8 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -3499,7 +2654,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/x".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,
@@ -3529,11 +2684,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Merged,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -3621,7 +2779,6 @@ mod tests {
     }
 
     use super::*;
-    use crossagents_core::{CandidateOrigin, EntryKind, EntryStats, EntryStatus, UsageSource};
 
     fn agent(name: &str) -> Agent {
         Agent {
@@ -3640,11 +2797,7 @@ mod tests {
             config: serde_json::json!({ "k": 1 }),
             status: AgentStatus::Stopped,
             created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
-            profile: AgentProfile {
-                display_name: Some("Ada".into()),
-                title: Some("设计师".into()),
-                ..AgentProfile::default()
-            },
+            profile: AgentProfile::default(),
         }
     }
 
@@ -3699,7 +2852,6 @@ mod tests {
         let card = AgentProfile {
             avatar: Some("🎨".into()),
             color: Some("rose".into()),
-            persona: Some("Loves whitespace.".into()),
             ..alice.profile.clone()
         };
         store.update_agent_profile(alice.id, &card).await.unwrap();
@@ -3736,88 +2888,6 @@ mod tests {
             store.insert_agent(&agent("alice")).await,
             Err(CoreError::Conflict(_))
         ));
-    }
-
-    fn with_config(mut agent: Agent, config: serde_json::Value) -> Agent {
-        agent.config = config;
-        agent
-    }
-
-    async fn config_of(store: &SqliteStore, name: &str) -> serde_json::Value {
-        store
-            .get_agent(&AgentKey::Name(name.into()))
-            .await
-            .unwrap()
-            .config
-    }
-
-    /// The migration ran when the store opened, on an empty database. Clearing its mark is
-    /// what an upgrade from a build without it looks like, with agents already in place.
-    async fn unmark_hooks_migration(store: &SqliteStore) {
-        sqlx::query("DELETE FROM applied_migrations WHERE name = ?")
-            .bind(HOOKS_ON)
-            .execute(store.pool())
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn upgrading_keeps_hooks_on_for_claude_agents_that_never_chose() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let chose_off = with_config(agent("chose"), serde_json::json!({ "allow_hooks": false }));
-        let codex = {
-            let mut a = with_config(agent("codex"), serde_json::json!({}));
-            a.plugin = "codex".into();
-            a
-        };
-        store.insert_agent(&agent("old")).await.unwrap();
-        store.insert_agent(&chose_off).await.unwrap();
-        store.insert_agent(&codex).await.unwrap();
-
-        unmark_hooks_migration(&store).await;
-        apply_data_migrations(store.pool()).await.unwrap();
-
-        // An agent made before the switch, whose config never named the key, keeps its hooks.
-        assert_eq!(
-            config_of(&store, "old").await,
-            serde_json::json!({ "k": 1, "allow_hooks": true })
-        );
-        // Someone who chose (even "off") is left alone, and another plugin is not ours.
-        assert_eq!(
-            config_of(&store, "chose").await,
-            serde_json::json!({ "allow_hooks": false })
-        );
-        assert_eq!(config_of(&store, "codex").await, serde_json::json!({}));
-    }
-
-    #[tokio::test]
-    async fn the_hooks_migration_runs_once_and_new_agents_stay_off() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        // A fresh database: the mark is already there, and nothing was turned on.
-        let marked: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM applied_migrations WHERE name = ?")
-                .bind(HOOKS_ON)
-                .fetch_optional(store.pool())
-                .await
-                .unwrap();
-        assert!(marked.is_some());
-
-        // Agents made after it are new agents: off unless they turn it on themselves.
-        store.insert_agent(&agent("new")).await.unwrap();
-        apply_data_migrations(store.pool()).await.unwrap();
-        assert_eq!(
-            config_of(&store, "new").await,
-            serde_json::json!({ "k": 1 })
-        );
-
-        // Running it again does not reach back and enable anything either.
-        unmark_hooks_migration(&store).await;
-        apply_data_migrations(store.pool()).await.unwrap();
-        assert_eq!(
-            config_of(&store, "new").await,
-            serde_json::json!({ "k": 1, "allow_hooks": true }),
-            "a database that never ran the migration treats every agent in it as old"
-        );
     }
 
     #[tokio::test]
@@ -3892,43 +2962,7 @@ mod tests {
         store.close().await;
     }
 
-    #[tokio::test]
-    async fn agents_from_before_homes_get_their_cwd_as_home() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.db");
-        let options = SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(options)
-            .await
-            .unwrap();
-        MIGRATOR.run_to(8, &pool).await.unwrap();
-        let id = AgentId::new();
-        sqlx::query(
-            "INSERT INTO agents (id, name, plugin, role, cwd, status, created_at, profile)
-             VALUES (?, 'old', 'claude', 'worker', '/w/repo', 'stopped', ?, '{}')",
-        )
-        .bind(id.to_string())
-        .bind(Utc::now().to_rfc3339())
-        .execute(&pool)
-        .await
-        .unwrap();
-        pool.close().await;
-        // The next hub opens the database it left and migrates it.
-        let store = SqliteStore::open(&path).await.unwrap();
-        let old = store.get_agent(&AgentKey::Id(id)).await.unwrap();
-        assert_eq!(old.home, PathBuf::from("/w/repo"));
-        store
-            .update_agent_home(id, Path::new("/w/other"))
-            .await
-            .unwrap();
-        let old = store.get_agent(&AgentKey::Id(id)).await.unwrap();
-        assert_eq!((old.home, old.cwd), ("/w/other".into(), "/w/repo".into()));
-        store.close().await;
-    }
-
-    /// docs/TODO.md §一: a database written by a newer build says so, instead of refusing to
+    /// a database written by a newer build says so, instead of refusing to
     /// open with "migration 11 was previously applied but is missing".
     #[tokio::test]
     async fn a_database_from_a_newer_build_says_so() {
@@ -3985,502 +3019,6 @@ mod tests {
         store.close().await;
     }
 
-    fn run_for(id: RunId) -> Run {
-        let now = Utc::now();
-        Run {
-            origin_chat_id: None,
-            work_id: None,
-            continuation: None,
-            landed: None,
-            lead_note: None,
-            summary: None,
-            checks: Vec::new(),
-            checks_state: None,
-            id,
-            title: "t".into(),
-            request: "do things".into(),
-            planner: AgentId::new(),
-            status: RunStatus::Completed,
-            config: RunConfig {
-                worker: AgentId::new(),
-                escalate: None,
-                reviewer: None,
-                auto_approve: false,
-                max_parallel: 3,
-                max_attempts: 3,
-                team: vec![],
-                policy: Default::default(),
-            },
-            repo: PathBuf::from("/repo"),
-            base_branch: "main".into(),
-            branch: "crossagents/x".into(),
-            in_place: false,
-            mode: None,
-            note: None,
-            plan: vec![],
-            checks_snapshot: None,
-            checks_commit: None,
-            nothing_to_land: false,
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    fn lesson(id: &str, project: &str, title: &str, symptom: &str) -> Lesson {
-        let now = Utc::now();
-        Lesson {
-            id: id.into(),
-            project_id: project.into(),
-            title: title.into(),
-            symptom: symptom.into(),
-            keywords: Vec::new(),
-            conditions: String::new(),
-            files: Vec::new(),
-            resolution: "use node".into(),
-            outcome: crossagents_core::LessonOutcome::Workaround,
-            status: LessonStatus::Active,
-            superseded_by: None,
-            evidence: Vec::new(),
-            sources: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    #[tokio::test]
-    async fn lesson_update_waits_for_another_writer() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = SqliteStore::open(&dir.path().join("store.db"))
-            .await
-            .unwrap();
-        let mut record = lesson("l1", "p", "original", "symptom");
-        let mut tx = store.pool.begin().await.unwrap();
-        insert_lesson(&mut tx, &record, true).await.unwrap();
-        tx.commit().await.unwrap();
-
-        let mut writer = store.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-        sqlx::query("UPDATE lessons SET status = status WHERE id = 'l1'")
-            .execute(&mut *writer)
-            .await
-            .unwrap();
-        record.title = "updated".into();
-        let update = store.update_lesson(&record);
-        tokio::pin!(update);
-        // A deferred transaction reads while the writer holds the lock, then fails
-        // immediately when it attempts to upgrade. An immediate one waits here.
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(200), &mut update)
-                .await
-                .is_err()
-        );
-        writer.commit().await.unwrap();
-        update.await.unwrap();
-        assert_eq!(store.get_lesson("l1").await.unwrap().title, "updated");
-    }
-
-    /// Sorting is one transaction and safe to repeat: a retry writes nothing new, and only
-    /// the issues not sorted yet go into a step (docs/tasks/LESSONS.md §4.3).
-    #[tokio::test]
-    async fn sorting_issues_twice_stores_the_lesson_once() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let run = RunId::new();
-        let by = AgentId::new();
-        let issue = |k: &str| IssueRef {
-            run_id: run,
-            key: format!("issue/t/{k}"),
-        };
-        let step = || TriageStep::Create(lesson("l1", "p", "python is a stub", "exit 9009"));
-        let (records, made) = store
-            .triage(&[issue("a"), issue("b")], step(), by)
-            .await
-            .unwrap();
-        assert_eq!(records.len(), 2);
-        assert_eq!(made.unwrap().sources, vec![issue("a"), issue("b")]);
-        // The same call again, as after a crash: the same answer, nothing added.
-        let (again, made) = store
-            .triage(&[issue("a"), issue("b")], step(), by)
-            .await
-            .unwrap();
-        assert_eq!(again, records);
-        assert_eq!(made.unwrap().id, "l1");
-        assert_eq!(store.list_lessons("p").await.unwrap().len(), 1);
-        // A step over one sorted and one new issue only takes the new one.
-        let (mixed, _) = store
-            .triage(
-                &[issue("a"), issue("c")],
-                TriageStep::Keep {
-                    why: "one-off".into(),
-                },
-                by,
-            )
-            .await
-            .unwrap();
-        assert!(matches!(mixed[0].triage, Triage::Lesson { .. }));
-        assert!(matches!(mixed[1].triage, Triage::Kept { .. }));
-        assert_eq!(store.list_triage(run).await.unwrap().len(), 3);
-        // Merging into a lesson that is not there writes nothing.
-        let missing = store
-            .triage(
-                &[issue("d")],
-                TriageStep::Merge(lesson("nope", "p", "x", "x")),
-                by,
-            )
-            .await;
-        assert!(matches!(missing, Err(CoreError::NotFound { .. })));
-        assert_eq!(store.list_triage(run).await.unwrap().len(), 3);
-        // Deleting the run takes its sorting records; the lesson stays.
-        store.insert_run(&run_for(run)).await.unwrap();
-        store.delete_run(run).await.unwrap();
-        assert!(store.list_triage(run).await.unwrap().is_empty());
-        assert_eq!(store.list_lessons("p").await.unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn lessons_are_searched_within_their_project() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let by = AgentId::new();
-        let run = RunId::new();
-        let mut python = lesson(
-            "l1",
-            "p",
-            "python 是 Windows Store 的占位程序",
-            "python exited with 9009",
-        );
-        python.keywords = vec!["9009".into(), "WindowsApps".into()];
-        let proxy = lesson("l2", "p", "claude.com 要走代理", "connect ETIMEDOUT");
-        let other = lesson("l3", "q", "python stub elsewhere", "9009");
-        for (i, l) in [python, proxy, other].into_iter().enumerate() {
-            let issue = IssueRef {
-                run_id: run,
-                key: format!("issue/t/{i}"),
-            };
-            store
-                .triage(&[issue], TriageStep::Create(l), by)
-                .await
-                .unwrap();
-        }
-        let ids = |ls: Vec<Lesson>| ls.into_iter().map(|l| l.id).collect::<Vec<_>>();
-        let search = |terms: &[&str], superseded: bool| {
-            let terms: Vec<String> = terms.iter().map(|t| t.to_string()).collect();
-            let store = &store;
-            async move {
-                ids(store
-                    .search_lessons("p", &terms, superseded, 5)
-                    .await
-                    .unwrap())
-            }
-        };
-        // Inside longer words, either language; another project's lesson never shows.
-        assert_eq!(search(&["9009"], false).await, vec!["l1"]);
-        assert_eq!(search(&["占位程序"], false).await, vec!["l1"]);
-        assert_eq!(search(&["TIMEDOUT"], false).await, vec!["l2"]);
-        // Shorter than a trigram: looked up as a substring.
-        assert_eq!(search(&["代理"], false).await, vec!["l2"]);
-        assert!(search(&["nothing like it"], false).await.is_empty());
-        // Quotes and FTS syntax in what an agent pastes are taken as text.
-        assert!(
-            search(&["\"; DROP TABLE lessons; --"], false)
-                .await
-                .is_empty()
-        );
-        assert!(search(&["9009 OR NEAR(x"], false).await.is_empty());
-        // Superseded lessons only when asked for.
-        let mut old = store.get_lesson("l1").await.unwrap();
-        old.status = LessonStatus::Superseded;
-        store.update_lesson(&old).await.unwrap();
-        assert!(search(&["9009"], false).await.is_empty());
-        assert_eq!(search(&["9009"], true).await, vec!["l1"]);
-    }
-
-    fn entry(
-        id: &str,
-        owner: (OwnerKind, &str),
-        domain: &str,
-        kind: EntryKind,
-        title: &str,
-        text: &str,
-    ) -> ExpertiseEntry {
-        let now = Utc::now();
-        ExpertiseEntry {
-            id: id.into(),
-            owner_kind: owner.0,
-            owner_id: owner.1.into(),
-            domain: domain.into(),
-            kind,
-            title: title.into(),
-            text: text.into(),
-            example: None,
-            applies_when: String::new(),
-            evidence: 1,
-            last_confirmed_at: Some(now),
-            status: EntryStatus::Active,
-            superseded_by: None,
-            stats: EntryStats::default(),
-            sources: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    /// Entries of one owner and domain are listed; searches see the owners asked for, in
-    /// either language, and never history.
-    #[tokio::test]
-    async fn expertise_entries_are_listed_and_searched_by_owner() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let me = (OwnerKind::Person, "me");
-        let project = (OwnerKind::Project, "p1");
-        let entries = [
-            entry(
-                "e1",
-                me,
-                "rust",
-                EntryKind::Judgment,
-                "提交前先跑单元测试",
-                "一个会先失败的测试比事后补的更有用",
-            ),
-            entry(
-                "e2",
-                me,
-                "gui",
-                EntryKind::Example,
-                "窄屏下拉到单列",
-                "表格在 800px 以下改成卡片",
-            ),
-            entry(
-                "e3",
-                project,
-                "rust",
-                EntryKind::Limit,
-                "不要给 windows 加软链",
-                "软链在 windows 上要管理员权限",
-            ),
-        ];
-        for e in &entries {
-            store.expertise_put(e).await.unwrap();
-        }
-        store
-            .expertise_put(&entry(
-                "e4",
-                me,
-                "rust",
-                EntryKind::Judgment,
-                "旧判断",
-                "已被替代",
-            ))
-            .await
-            .unwrap();
-        let mut old = store.expertise_get("e4").await.unwrap();
-        old.status = EntryStatus::Superseded;
-        old.superseded_by = Some("e1".into());
-        store.expertise_put(&old).await.unwrap();
-
-        let ids = |es: Vec<ExpertiseEntry>| es.into_iter().map(|e| e.id).collect::<Vec<_>>();
-        // Listing is per owner (and domain), newest first, history included.
-        let mut mine = ids(store
-            .expertise_list(OwnerKind::Person, "me", None)
-            .await
-            .unwrap());
-        mine.sort();
-        assert_eq!(mine, vec!["e1", "e2", "e4"]);
-        assert_eq!(
-            ids(store
-                .expertise_list(OwnerKind::Person, "me", Some("gui"))
-                .await
-                .unwrap()),
-            vec!["e2"]
-        );
-        assert_eq!(
-            ids(store
-                .expertise_list(OwnerKind::Project, "p1", None)
-                .await
-                .unwrap()),
-            vec!["e3"]
-        );
-
-        let search = |owners: &[(OwnerKind, String)], terms: &[&str]| {
-            let owners = owners.to_vec();
-            let terms: Vec<String> = terms.iter().map(|t| t.to_string()).collect();
-            let store = &store;
-            async move { ids(store.expertise_search(&owners, &terms, 5).await.unwrap()) }
-        };
-        let both = [me, project].map(|(k, id)| (k, id.to_string()));
-        // Chinese with no spaces, matched inside a longer sentence.
-        assert_eq!(search(&both, &["单元测试"]).await, vec!["e1"]);
-        // Shorter than a trigram: looked up as a substring.
-        assert_eq!(search(&both, &["软链"]).await, vec!["e3"]);
-        // Only the owners asked for.
-        assert!(
-            search(&[(me.0, me.1.to_string())], &["软链"])
-                .await
-                .is_empty()
-        );
-        assert_eq!(
-            search(&[(me.0, me.1.to_string())], &["卡片"]).await,
-            vec!["e2"]
-        );
-        // Superseded entries are history: not searched, still listed.
-        assert!(search(&both, &["旧判断"]).await.is_empty());
-        assert!(search(&both, &["nothing like it"]).await.is_empty());
-        // FTS syntax in what an agent types is taken as text.
-        assert!(search(&both, &["\" OR x"]).await.is_empty());
-
-        // Deleting takes the search entry with it.
-        store.expertise_delete("e1").await.unwrap();
-        assert!(search(&both, &["单元测试"]).await.is_empty());
-        assert!(matches!(
-            store.expertise_get("e1").await,
-            Err(CoreError::NotFound { .. })
-        ));
-        assert!(matches!(
-            store.expertise_delete("e1").await,
-            Err(CoreError::NotFound { .. })
-        ));
-    }
-
-    fn candidate(id: &str, owner: (OwnerKind, &str), status: CandidateStatus) -> Candidate {
-        let now = Utc::now();
-        Candidate {
-            id: id.into(),
-            owner_kind: owner.0,
-            owner_id: owner.1.into(),
-            domain: "rust".into(),
-            proposed: entry(
-                "proposed",
-                owner,
-                "rust",
-                EntryKind::Judgment,
-                "先写测试",
-                "再写实现",
-            ),
-            conflicts_with: vec!["e1".into()],
-            origin: CandidateOrigin::Rework,
-            status,
-            suggested_by_lead: false,
-            note: "返工两次都是没先写测试".into(),
-            sources: Vec::new(),
-            created_at: now,
-            decided_at: None,
-        }
-    }
-
-    /// Candidates wait for a decision; usage records follow a task and get its outcome once.
-    #[tokio::test]
-    async fn candidates_wait_for_a_decision_and_usage_follows_the_task() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let me = (OwnerKind::Person, "me");
-        let project = (OwnerKind::Project, "p1");
-        store
-            .candidate_put(&candidate("c1", me, CandidateStatus::Pending))
-            .await
-            .unwrap();
-        store
-            .candidate_put(&candidate("c2", project, CandidateStatus::Pending))
-            .await
-            .unwrap();
-        let ids = |cs: Vec<Candidate>| cs.into_iter().map(|c| c.id).collect::<Vec<_>>();
-        assert_eq!(
-            ids(store.candidate_list(None, None).await.unwrap()),
-            vec!["c1", "c2"]
-        );
-        assert_eq!(
-            ids(store
-                .candidate_list(Some((OwnerKind::Person, "me".into())), None)
-                .await
-                .unwrap()),
-            vec!["c1"]
-        );
-        assert_eq!(
-            ids(store
-                .candidate_list(None, Some(CandidateStatus::Pending))
-                .await
-                .unwrap()),
-            vec!["c1", "c2"]
-        );
-        // Accepting is not overwriting: the conflict it names stays for the person to settle.
-        store
-            .candidate_set_status("c1", CandidateStatus::Accepted)
-            .await
-            .unwrap();
-        let accepted = store
-            .candidate_list(Some((OwnerKind::Person, "me".into())), None)
-            .await
-            .unwrap();
-        assert_eq!(accepted[0].status, CandidateStatus::Accepted);
-        assert!(accepted[0].decided_at.is_some());
-        assert_eq!(accepted[0].conflicts_with, vec!["e1"]);
-        assert_eq!(
-            ids(store
-                .candidate_list(None, Some(CandidateStatus::Pending))
-                .await
-                .unwrap()),
-            vec!["c2"]
-        );
-        assert!(matches!(
-            store
-                .candidate_set_status("nope", CandidateStatus::Rejected)
-                .await,
-            Err(CoreError::NotFound { .. })
-        ));
-
-        // Usage: two entries used by one task, one pulled by another.
-        let task = TaskId::new();
-        let run = RunId::new();
-        let agent = AgentId::new();
-        let usage = |id: &str, entry: &str, task: Option<TaskId>| UsageRecord {
-            id: id.into(),
-            entry_id: entry.into(),
-            run_id: Some(run),
-            task_id: task,
-            agent: Some(agent),
-            source: UsageSource::Declared,
-            outcome: None,
-            at: Utc::now(),
-        };
-        for record in [
-            usage("u1", "e1", Some(task)),
-            usage("u2", "e2", Some(task)),
-            usage("u3", "e1", None),
-        ] {
-            store.usage_record(&record).await.unwrap();
-        }
-        assert_eq!(store.usage_list(Some("e1"), None).await.unwrap().len(), 2);
-        assert_eq!(store.usage_list(None, Some(task)).await.unwrap().len(), 2);
-        // Deciding the task settles both of its records, once.
-        assert_eq!(
-            store
-                .usage_set_outcome(task, UsageOutcome::MergedFirstTry)
-                .await
-                .unwrap(),
-            2
-        );
-        assert_eq!(
-            store
-                .usage_set_outcome(task, UsageOutcome::Dropped)
-                .await
-                .unwrap(),
-            0
-        );
-        let settled = store.usage_list(None, Some(task)).await.unwrap();
-        assert!(
-            settled
-                .iter()
-                .all(|u| u.outcome == Some(UsageOutcome::MergedFirstTry))
-        );
-        // The one with no task keeps no outcome until its own task ends.
-        assert!(
-            store
-                .usage_list(Some("e1"), None)
-                .await
-                .unwrap()
-                .iter()
-                .find(|u| u.id == "u3")
-                .unwrap()
-                .outcome
-                .is_none()
-        );
-    }
-
-    /// A run to hang a history record on; only the fields the record reads matter here.
     fn finished_run() -> Run {
         let now = time_from(&Utc::now().to_rfc3339()).unwrap();
         Run {
@@ -4499,10 +3037,8 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -4511,7 +3047,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/login".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,
@@ -4613,10 +3149,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
-        use crossagents_core::{
-            CouncilMemberResponse, CouncilMode, CouncilRecord, CouncilStatus, MessageId,
-            MessageSource, OutputStream, Role,
-        };
+        use crossagents_core::{MessageId, MessageSource, OutputStream, Role};
         let store = SqliteStore::open_in_memory().await.unwrap();
         let now = Utc::now();
         let make_agent = |name: &str, cwd: &str, archived: bool| Agent {
@@ -4780,34 +3313,5 @@ mod tests {
             .await
             .unwrap();
         assert!(hits.is_empty());
-
-        // Councils round-trip in SQLite
-        let council = CouncilRecord {
-            id: "cnc-1".into(),
-            question: "Should we use SQLite FTS5 trigram?".into(),
-            context: None,
-            mode: CouncilMode::Independent,
-            status: CouncilStatus::Completed,
-            requested_by: None,
-            cwd: Some("/repo".into()),
-            members: vec![CouncilMemberResponse {
-                seat: "A".into(),
-                label: "Claude".into(),
-                plugin: "claude-native".into(),
-                model: Some("claude-opus-4-6".into()),
-                agent_id: None,
-                status: "ok".into(),
-                round1: Some("Yes, trigram handles CJK cleanly.".into()),
-                round2: None,
-                error: None,
-                duration_ms: Some(1200),
-            }],
-            summary: None,
-            created_at: now,
-            updated_at: now,
-        };
-        store.upsert_council(&council).await.unwrap();
-        assert_eq!(store.get_council("cnc-1").await.unwrap(), council);
-        assert_eq!(store.list_councils(10).await.unwrap().len(), 1);
     }
 }

@@ -68,7 +68,7 @@ export function composerHint({
         return "处理中，新消息将排队";
     }
   }
-  // Idle: nothing to say (docs/design/v3/README.md); the keys are the usual ones.
+  // Idle: nothing to say; the keys are the usual ones.
   if (state === "idle") return "";
   if (state === "starting") return `Enter 排队，${shortcut(platform, "Shift+Enter")} 换行。会话准备中，起来后按顺序发`;
   if (state === "held") return `Enter 排队，${shortcut(platform, "Shift+Enter")} 换行。它不在 hub 里跑，会自己来取消息`;

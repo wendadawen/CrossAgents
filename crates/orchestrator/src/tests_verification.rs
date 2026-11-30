@@ -1,4 +1,4 @@
-//! The edges of the verification gate (docs/TODO.md §九 ①, ②): what happens when the checks
+//! The edges of the verification gate: what happens when the checks
 //! themselves cannot run, when the hub restarts in the middle of one, when a run is cancelled
 //! under one, and what an agent that cannot be let go of keeps.
 //!
@@ -104,15 +104,6 @@ impl AgentHost for FakeHost {
         self.notices.lock().await.push(format!("{topic}: {line}"));
         Ok(())
     }
-    async fn clone_agent(
-        &self,
-        _: AgentId,
-        _: &str,
-        _: Role,
-        _: &Path,
-    ) -> Result<Agent, CoreError> {
-        Err(CoreError::Unsupported("nothing is recruited here".into()))
-    }
     async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
         Err(CoreError::Unsupported("nothing is recruited here".into()))
     }
@@ -127,9 +118,6 @@ impl AgentHost for FakeHost {
     }
     async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
         Ok(json!({}))
-    }
-    async fn take_inbox(&self, _: AgentId) -> Result<Vec<Value>, CoreError> {
-        Ok(Vec::new())
     }
     async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
         if self.will_not_archive.load(Ordering::SeqCst) {
@@ -323,7 +311,6 @@ impl Fixture {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -343,10 +330,8 @@ impl Fixture {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: worker.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 1,
                 max_attempts: 3,
                 team: vec![worker.id],
                 policy: RunPolicy::default(),
@@ -355,7 +340,7 @@ impl Fixture {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -390,11 +375,14 @@ impl Fixture {
             reviewer_template: None,
             worker_fresh: false,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: Some("crossagents/run-a".into()),
             worktree: Some(worktree),
@@ -1147,7 +1135,7 @@ async fn the_startup_sweep_retries_what_a_cleanup_left_behind() {
     assert!(!ended_targets.join("integration").exists());
 }
 
-/// USAGE-TRIM §3.3: a child run that ended before its start notice was written still leaves
+/// A child run that ended before its start notice was written still leaves
 /// its result for the source chat, not a stale "started"; nothing wakes the chat.
 #[tokio::test]
 async fn a_run_that_ended_before_its_start_notice_leaves_its_result() {
@@ -1172,7 +1160,7 @@ async fn a_run_that_ended_before_its_start_notice_leaves_its_result() {
     assert!(f.host.delivered_to(chat).await.is_empty());
 }
 
-/// USAGE-TRIM §3.3: while the run goes on the chat keeps the start notice, and the closing
+/// While the run goes on the chat keeps the start notice, and the closing
 /// result replaces it on the same topic.
 #[tokio::test]
 async fn the_closing_result_replaces_the_start_notice() {
@@ -1198,7 +1186,7 @@ async fn the_closing_result_replaces_the_start_notice() {
 }
 
 /// A run that ends leaves its history in the workspace, and deleting it afterwards keeps that
-/// record (docs/tasks/R1.md §3): runs do not come back, what they did stays readable.
+/// record: runs do not come back, what they did stays readable.
 #[tokio::test]
 async fn a_finished_run_leaves_its_history_behind() {
     let f = Fixture::new(&[]).await;
@@ -1563,102 +1551,6 @@ async fn re_reporting_a_waiting_task_settles_its_acceptance_notice() {
     );
 }
 
-#[tokio::test]
-async fn sending_a_waiting_task_back_by_hand_settles_its_acceptance_notice() {
-    let f = Fixture::new(&[]).await;
-    let mut task = f.task().await;
-    task.status = TaskStatus::Passed;
-    task.report.summary = Some("wrote a".into());
-    task.report.verified_sha = Some("1111111".into());
-    f.store.update_task(&task).await.unwrap();
-    f.orchestrator
-        .ready_to_accept(&f.run, &task, f.lead.id)
-        .await;
-
-    f.orchestrator
-        .review_task(
-            f.run.id,
-            f.task.id,
-            vec![crate::review::Remark {
-                path: "a.txt".into(),
-                line: Some(1),
-                old_side: false,
-                text: "say beta".into(),
-            }],
-            None,
-            true,
-        )
-        .await
-        .unwrap();
-
-    let notices = accept_notices(&f).await;
-    assert!(
-        notices
-            .last()
-            .is_some_and(|n| n.contains("sent back to its worker by the person")),
-        "{notices:?}"
-    );
-}
-
-// ---------------------------------------------------------------------------------------
-// 10. Task budgets: a passed cap tells the lead once, with its figures; a task that ended
-//     gets no notice; a worker past its max_rework is not sent back on the hub's own
-
-#[tokio::test]
-async fn a_passed_task_cap_tells_the_lead_once_with_its_figures() {
-    let f = Fixture::new(&[]).await;
-    f.orchestrator
-        .task_budget_reached(f.run.id, f.task.id, "tokens", 1200.0, 1000.0)
-        .await
-        .unwrap();
-    let told = f.host.notices.lock().await.clone();
-    let line = told
-        .iter()
-        .find(|n| n.starts_with(&format!("task:{}:budget:tokens", f.task.id)))
-        .unwrap_or_else(|| panic!("no budget notice in {told:?}"));
-    assert!(line.contains("1200") && line.contains("1000"), "{line}");
-    assert!(
-        line.contains("可能已超出"),
-        "the usage may lag a turn: {line}"
-    );
-    assert!(line.contains("#a"), "{line}");
-
-    // A cap the hub cannot measure is said once, as a quiet note.
-    f.orchestrator
-        .task_budget_note(f.run.id, f.task.id, "max_usd 没有生效：unlisted 没有价格。")
-        .await
-        .unwrap();
-    let told = f.host.notices.lock().await.clone();
-    assert!(
-        told.iter().any(|n| n.contains("max_usd 没有生效")),
-        "{told:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_task_that_has_ended_gets_no_budget_notice() {
-    let f = Fixture::new(&[]).await;
-    let mut task = f.task().await;
-    task.status = TaskStatus::Merged;
-    f.store.update_task(&task).await.unwrap();
-    f.orchestrator
-        .task_budget_reached(f.run.id, f.task.id, "minutes", 61.0, 60.0)
-        .await
-        .unwrap();
-    let told = f.host.notices.lock().await.clone();
-    assert!(
-        !told.iter().any(|n| n.contains("budget")),
-        "an ended task is not held to its caps: {told:?}"
-    );
-}
-
-/// Sets the run's default task budget (`RunPolicy::task_budget`).
-async fn set_task_budget(f: &Fixture, budget: crossagents_core::TaskBudget) {
-    let mut run = f.run().await;
-    run.config.policy.task_budget = Some(budget);
-    f.store.update_run(&run).await.unwrap();
-}
-
 /// Sends the task back the way a reviewer asking for a change does, with one blocking finding.
 async fn ask_for_a_change(f: &Fixture, reviewer: &Agent, commit: &str) -> Result<(), CoreError> {
     use crate::review::Submission;
@@ -1689,110 +1581,9 @@ async fn ask_for_a_change(f: &Fixture, reviewer: &Agent, commit: &str) -> Result
         .await
 }
 
-#[tokio::test]
-async fn past_its_max_rework_a_task_goes_to_the_lead_and_not_back_to_the_worker() {
-    let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
-    set_task_budget(
-        &f,
-        crossagents_core::TaskBudget {
-            max_rework: Some(0),
-            ..Default::default()
-        },
-    )
-    .await;
-    in_review(&f, &reviewer, 1, "c0ffee1").await;
-
-    ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
-
-    let after = f.task().await;
-    assert_eq!(after.status, TaskStatus::Passed, "{after:?}");
-    assert!(
-        after.report.rework.is_empty(),
-        "nothing was sent back: {after:?}"
-    );
-    assert!(
-        f.host.delivered_to(f.worker.id).await.is_empty(),
-        "the worker got no return"
-    );
-    let told = f.host.notices.lock().await.clone();
-    assert!(
-        told.iter().any(|n| n.contains("max_rework")),
-        "the lead is told why: {told:?}"
-    );
-}
-
-#[tokio::test]
-async fn without_a_max_rework_a_change_request_goes_back_as_before() {
-    let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
-    in_review(&f, &reviewer, 1, "c0ffee1").await;
-
-    ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
-
-    let after = f.task().await;
-    assert!(!after.report.rework.is_empty(), "{after:?}");
-    assert!(
-        !f.host.delivered_to(f.worker.id).await.is_empty(),
-        "the worker gets the change request"
-    );
-}
-
-#[tokio::test]
-async fn a_task_over_one_of_its_caps_is_not_sent_back_on_its_own() {
-    let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
-    in_review(&f, &reviewer, 1, "c0ffee1").await;
-    f.orchestrator
-        .task_budget_reached(f.run.id, f.task.id, "tokens", 1200.0, 1000.0)
-        .await
-        .unwrap();
-    assert!(f.task().await.report.budget_over.is_some());
-
-    ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
-
-    let after = f.task().await;
-    assert_eq!(after.status, TaskStatus::Passed, "{after:?}");
-    assert!(after.report.rework.is_empty(), "{after:?}");
-    assert!(f.host.delivered_to(f.worker.id).await.is_empty());
-    let told = f.host.notices.lock().await.clone();
-    assert!(
-        told.iter().any(|n| n.contains("budget is used up")),
-        "the lead decides, and is told why: {told:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_tasks_own_budget_wins_over_the_runs_default() {
-    let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
-    // The run allows no rework at all; this task's own plan allows two.
-    set_task_budget(
-        &f,
-        crossagents_core::TaskBudget {
-            max_rework: Some(0),
-            ..Default::default()
-        },
-    )
-    .await;
-    let mut task = f.task().await;
-    task.spec.budget = Some(crossagents_core::TaskBudget {
-        max_rework: Some(2),
-        ..Default::default()
-    });
-    f.store.update_task(&task).await.unwrap();
-    in_review(&f, &reviewer, 1, "c0ffee1").await;
-
-    ask_for_a_change(&f, &reviewer, "c0ffee1").await.unwrap();
-
-    let after = f.task().await;
-    assert!(!after.report.rework.is_empty(), "{after:?}");
-    assert!(!f.host.delivered_to(f.worker.id).await.is_empty());
-}
-
 // ---------------------------------------------------------------------------------------
 // 11. Rework over the context threshold opens a new session of the same worker
-//     (docs/USAGE-TRIM.md §8)
+//
 
 /// A delivered task with the facts a new session must get: what the worker reported, the
 /// files it changed, an interface of the spec and a decision from an earlier rework.
@@ -1978,7 +1769,7 @@ async fn failed_checks_over_the_threshold_open_a_new_session_with_the_check() {
 }
 
 #[tokio::test]
-async fn the_leads_and_the_persons_send_backs_open_a_new_session_too() {
+async fn the_leads_send_back_opens_a_new_session_too() {
     // The lead's task_rework.
     let f = Fixture::new(&[]).await;
     delivered_with_history(&f).await;
@@ -1996,33 +1787,4 @@ async fn the_leads_and_the_persons_send_backs_open_a_new_session_too() {
     assert!(opening.contains("new session:"), "{opening}");
     assert!(opening.contains("keep the old name `a`"), "{opening}");
     assert_eq!(opening.matches("rename it to b").count(), 1, "{opening}");
-
-    // The person's send-back from the review page.
-    let f = Fixture::new(&[]).await;
-    delivered_with_history(&f).await;
-    let mut task = f.task().await;
-    task.status = TaskStatus::Passed;
-    f.store.update_task(&task).await.unwrap();
-    f.orchestrator.record_context(f.worker.id, 200_000);
-    f.orchestrator
-        .review_task(
-            f.run.id,
-            f.task.id,
-            vec![crate::review::Remark {
-                path: "src/a.rs".into(),
-                line: Some(3),
-                old_side: false,
-                text: "return 2".into(),
-            }],
-            None,
-            true,
-        )
-        .await
-        .unwrap();
-    f.orchestrator.drain_relays().await;
-    assert_eq!(*f.host.renewed.lock().await, vec![f.worker.id]);
-    let opening = f.host.delivered_to(f.worker.id).await.pop().unwrap();
-    assert!(opening.contains("new session:"), "{opening}");
-    assert!(opening.contains("src/a.rs:3 — return 2"), "{opening}");
-    assert_eq!(opening.matches("return 2").count(), 1, "{opening}");
 }

@@ -1,13 +1,11 @@
 //! Profiles (still called plugins in the API and config) and the drivers that run them
-//! (docs/DESIGN.md §9).
 //!
 //! A plugin entry names an agent and how to reach it. The built-in agents are description
 //! files under `agents/`, compiled in ([`builtin`]): where their CLI is, how it is installed,
 //! its models. An agent of your own uses the same format, dropped in as a directory with a
 //! manifest ([`manifest`]) or added in `config.toml`; no code changes.
 //!
-//! Without a `driver` a plugin is an ACP agent (`acp-generic`), which is what every
-//! configuration written before drivers existed means. Any ACP agent can be registered from
+//! Without a `driver` a plugin is an ACP agent (`acp-generic`). Any ACP agent can be registered from
 //! `config.toml` without code:
 //!
 //! ```toml
@@ -40,7 +38,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crossagents_core::{CoreError, Driver, DriverKind, EGRESS_ENV, EgressPolicy};
+use crossagents_core::{
+    Account, AccountStatus, CoreError, DataSource, Driver, DriverKind, EGRESS_ENV, EgressPolicy,
+    ModelInfo,
+};
 use crossagents_drivers::acp::AcpDriver;
 use crossagents_drivers::antigravity_native::AntigravityDriver;
 use crossagents_drivers::claude_native::ClaudeNativeDriver;
@@ -135,6 +136,58 @@ pub(crate) fn split_login_env(
     env_remove.sort();
     env_remove.dedup();
     (env, env_remove)
+}
+
+/// What a relay / API account reads as. `None` for an account with a login of its own.
+///
+/// "Logged in" only means a key is stored; a relay has no plan and no quota to read, and the
+/// note says so. Nothing here asks the vendor, so nothing leaves the machine.
+pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
+    let api = account.api.as_ref()?;
+    let key_set = crossagents_core::read_api_key(&account.home).is_some();
+    let place = api.host().unwrap_or_else(|| "（地址无法识别）".to_owned());
+    let note = if key_set {
+        format!("中转账号（{place}）：没有套餐和额度信息，「已登录」只表示已设置密钥")
+    } else {
+        format!("中转账号（{place}）：还没有设置密钥")
+    };
+    Some(AccountStatus {
+        logged_in: key_set,
+        auth_mode: Some("api_key".to_owned()),
+        email: None,
+        plan: None,
+        subscription_until: None,
+        rate_limits: Vec::new(),
+        limit_reached: false,
+        credits: None,
+        limits: Vec::new(),
+        reset_credits: Vec::new(),
+        source: Some(DataSource::Snapshot),
+        as_of: Some(chrono::Utc::now()),
+        note: Some(note),
+        login_unknown: false,
+    })
+}
+
+/// The models a relay account offers: the list the person gave it. `None` for an account with
+/// a login of its own (its CLI reports the models); `Some(vec![])` for a relay without a list,
+/// which leaves agents on it with the plugin's own list.
+pub(crate) fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
+    let api = account.api.as_ref()?;
+    Some(
+        api.models
+            .iter()
+            .map(|id| ModelInfo {
+                id: id.clone(),
+                name: id.clone(),
+                description: None,
+                context_window: None,
+                credit_multiplier: None,
+                speeds: Vec::new(),
+                efforts: None,
+            })
+            .collect(),
+    )
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
@@ -246,23 +299,22 @@ pub struct PluginConfig {
     /// first; empty when it has none. Composers offer exactly these.
     #[serde(default)]
     pub efforts: Vec<String>,
-    /// Where the CLI is, for the native drivers (docs/DESIGN.md §9.3).
+    /// Where the CLI is, for the native drivers.
     #[serde(default)]
     pub locate: Locator,
     /// What installing it takes; shown, never run.
     #[serde(default)]
     pub install: Install,
-    /// The oldest CLI this description accepts (docs/research/multica.md §2.9). A machine
+    /// The oldest CLI this description accepts. A machine
     /// whose CLI is older does not register the agent: no models, and the GUI says the
     /// version is too low.
     #[serde(default)]
     pub min_version: Option<String>,
-    /// The upstream version series the driver was checked against (`"2.1"`), lowest first
-    /// (docs/DESIGN.md §9.4). A CLI outside them still runs, and is marked unverified.
+    /// The upstream version series the driver was checked against (`"2.1"`), lowest first. A CLI outside them still runs, and is marked unverified.
     #[serde(default)]
     pub verified: Vec<String>,
     /// Overrides the driver's `move_cwd`: `false` for a CLI that resumes a session only in
-    /// the directory it ran in (docs/tasks/S1.md §3.1).
+    /// the directory it ran in.
     #[serde(default)]
     pub move_cwd: Option<bool>,
     /// Where this description came from (`built-in`, a manifest's path, `config.toml`),
@@ -315,7 +367,7 @@ impl PluginConfig {
     fn overlay(mut self, over: &PluginConfig) -> Self {
         if !over.command.is_empty() {
             self.command = over.command.clone();
-            // An ACP command alone means the entry is about ACP, as before drivers existed.
+            // An ACP command alone means the entry is about ACP.
             if over.native_command.is_empty() {
                 self.driver = None;
             }
@@ -441,8 +493,7 @@ impl Profile {
     }
 }
 
-/// Wraps the drivers a registry hands out, so the hub's built-in node can serve them
-/// (docs/tasks/B1-NODE.md §8 B1.2). This crate does not depend on the node crate: the hub
+/// Wraps the drivers a registry hands out, so the hub's built-in node can serve them. This crate does not depend on the node crate: the hub
 /// supplies the wrapper.
 pub trait DriverWrap: Send + Sync {
     /// `local` is the plugin's own driver for `kind`; the result is what callers get.
@@ -604,9 +655,8 @@ impl PluginRegistry {
 mod tests {
     use super::*;
 
-    /// The fixed point of the migration (2026-10-26): field by field, what
-    /// `PluginConfig::claude()/codex()/codebuddy()` returned before they went away. A change
-    /// here changes behaviour, not formatting.
+    /// Field by field, what the built-in descriptions say. A change here changes behaviour,
+    /// not formatting.
     #[test]
     fn the_built_in_descriptions_say_what_the_functions_said() {
         assert_eq!(builtin::all().len(), 6);

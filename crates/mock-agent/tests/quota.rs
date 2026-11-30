@@ -1,4 +1,4 @@
-//! Quota-aware workers (docs/tasks/DOGFOOD.md §5): a worker whose account hits its limit
+//! Quota-aware workers: a worker whose account hits its limit
 //! mid-task hands the task to a worker on another account of the same vendor, and the run
 //! says so. Codex here is the mock app-server; `[limit 100]` makes it report the limit.
 
@@ -26,6 +26,7 @@ async fn another_models_exhausted_limit_does_not_reroute() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let home = tempfile::tempdir().unwrap();
     let resp = t
         .post(
@@ -109,6 +110,7 @@ async fn another_models_exhausted_top_update_does_not_reroute() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let home = tempfile::tempdir().unwrap();
     let resp = t
         .post(
@@ -217,6 +219,7 @@ async fn a_rate_limited_worker_hands_its_task_to_another_account() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     for (id, home) in ["codex-a", "codex-b"].iter().zip(&homes) {
         let resp = t
@@ -274,11 +277,9 @@ async fn a_rate_limited_worker_hands_its_task_to_another_account() {
         .unwrap();
     assert_eq!(worker["config"]["account"], "codex-b", "{worker}");
     assert_eq!(worker["plugin"], "codex");
-    // Not an escalation: the new session keeps the plain worker name.
-    assert!(
-        worker["name"].as_str().unwrap().starts_with("w-"),
-        "{worker}"
-    );
+    // The teammate itself goes on, on the other account, in a new session: no other agent.
+    assert_eq!(worker["name"], "coder", "{worker}");
+    assert_eq!(worker["config"]["segment_home"]["account"], "codex-a", "{worker}");
 
     // The run says why: on the task's card.
     let runs: Value = t.get("/v1/runs").await.json().await.unwrap();

@@ -1,4 +1,4 @@
-//! The built-in hole-punching entrance against a real hub (docs/MULTI-NODE.md §14「内置打洞」).
+//! The built-in hole-punching entrance against a real hub.
 use crossagents_api_types::{CreateDeviceResponse, LinkInvite, LinkState, LinkStatus};
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_link::{Event, Invite};

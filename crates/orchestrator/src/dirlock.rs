@@ -1,4 +1,4 @@
-//! One run at a time per checkout (docs/tasks/LEAD.md §7; docs/research/multica.md §2.6).
+//! One run at a time per checkout.
 //!
 //! A run whose lead works in the person's own directory writes there: the lead's own shell,
 //! the hub's checks, and (from P3) what workers' results are applied back as. No lock of the
@@ -16,7 +16,7 @@ use crossagents_core::{Run, RunId};
 
 use crate::engine::Orchestrator;
 
-/// The word for "this run waits for a directory another run is working in" (multica §2.6).
+/// The word for "this run waits for a directory another run is working in".
 pub const WAITING: &str = "waiting_local_directory";
 
 /// A path as one key: normalized, so the same directory spelled two ways (a trailing
@@ -149,9 +149,10 @@ mod tests {
             "planner": crossagents_core::AgentId::new(), "status": "running",
             "config": {
                 "worker": crossagents_core::AgentId::new(),
-                "max_parallel": 1, "max_attempts": 1,
+                "max_attempts": 1,
             },
             "repo": "C:/work", "base_branch": "main", "branch": "",
+            "mode": crossagents_core::RunMode::worktree(),
             "created_at": now, "updated_at": now,
         }))
         .unwrap();

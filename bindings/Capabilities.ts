@@ -2,7 +2,7 @@
 import type { AttachmentSupport } from "./AttachmentSupport";
 
 /**
- * What a driver can do (docs/DESIGN.md §9.2). Clients show an operation only when its
+ * What a driver can do. Clients show an operation only when its
  * flag is set; a missing capability degrades the feature instead of failing.
  */
 export type Capabilities = { 
@@ -32,7 +32,7 @@ multi_session: boolean,
 resume: boolean, 
 /**
  * A suspended session resumes in another working directory with its conversation:
- * the hub can move the agent into a task's worktree and back (docs/tasks/S1.md §3.1).
+ * the hub can move the agent into a task's worktree and back.
  */
 move_cwd: boolean, 
 /**
@@ -72,7 +72,7 @@ permission_callback: boolean,
  */
 compaction: boolean, 
 /**
- * Which kinds of file the agent takes with a message (docs/TODO.md §7). `None` while
+ * Which kinds of file the agent takes with a message. `None` while
  * it has not said: ACP agents declare this when their session starts, so a client
  * allows the entries it knows nothing about and lets the hub decide.
  */

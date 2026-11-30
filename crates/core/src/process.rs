@@ -283,7 +283,7 @@ pub fn spawn_tree(cmd: &mut tokio::process::Command) -> io::Result<(tokio::proce
 ///
 /// [`spawn_tree`] warns and runs the command anyway when the platform will not give it a
 /// tree; the executor cannot accept that, because "the lock is released once the tree ends"
-/// would then be a claim about a process nobody can see (`docs/tasks/LOCKS.md` §4.3). Here a
+/// would then be a claim about a process nobody can see. Here a
 /// failure to join a job (Windows) or to lead a process group (Unix) ends the process and is
 /// returned as an error. Creation flags are replaced just as in [`spawn_tree`].
 pub fn spawn_tree_strict(

@@ -1,4 +1,4 @@
-// The platform adapter (docs/design/v5 ARCHITECTURE §2.3). Components ask what the shell looks
+// The platform adapter. Components ask what the shell looks
 // like and what the build can do; they never ask which build it is.
 
 import { getCapabilities, type Can } from "./capabilities.ts";

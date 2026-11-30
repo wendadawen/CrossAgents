@@ -47,7 +47,9 @@ export const PANE_KINDS: { kind: PaneKind; label: string }[] = (Object.keys(LABE
 /** What a pane was opened for: an agent's turn (and file), or a task. */
 export type Target = { agent?: string; turn?: string; file?: string; run?: string; task?: string };
 
-type Panes = { beside: string | null; ratio: number; docks: Docks<TabId>; web: Record<string, string> };
+/** What a saved browser tab remembers: its page, and the conversation (agent id) it belongs to. */
+export type WebEntry = { url: string; owner: string };
+type Panes = { beside: string | null; ratio: number; docks: Docks<TabId>; web: Record<string, WebEntry> };
 
 const KEY = "crossagents.panes";
 const clamp = (r: number) => Math.min(0.75, Math.max(0.25, r));
@@ -86,12 +88,13 @@ let peek = false;
 const sessionTargets = new Map<string, Target | null>();
 let view: { state: Panes; focus: string | null; target: Target | null; floatTab: TabId | null; peek: boolean } = { state, focus, target, floatTab, peek };
 
-/** The urls of the browser tabs a saved layout names, by tab; bad entries are dropped. */
-function readWeb(raw: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
+/** The browser tabs a saved layout names, by tab; entries without a page or an owner are dropped. */
+function readWeb(raw: unknown): Record<string, WebEntry> {
+  const out: Record<string, WebEntry> = {};
   if (raw && typeof raw === "object") {
-    for (const [tab, url] of Object.entries(raw as Record<string, unknown>)) {
-      if (tab.startsWith("web:") && typeof url === "string" && url) out[tab] = url;
+    for (const [tab, entry] of Object.entries(raw as Record<string, unknown>)) {
+      const e = entry as { url?: unknown; owner?: unknown } | null;
+      if (tab.startsWith("web:") && typeof e?.url === "string" && e.url && typeof e.owner === "string" && e.owner) out[tab] = { url: e.url, owner: e.owner };
     }
   }
   return out;
@@ -301,13 +304,24 @@ export const dropTab = (tab: TabId, dock: DockId, index?: number) => setDocks(mo
  * Where a browser tab's page was, kept with the layout (crossagents.panes) so the tabs come
  * back at the same pages after a reload.
  */
-export const webUrl = (tab: WebTab) => state.web[tab];
+export const webUrl = (tab: WebTab) => state.web[tab]?.url;
 
-/** Remembers where `tab` went; the page calls this on every navigation. */
-export function rememberWebUrl(tab: WebTab, url: string) {
-  if (state.web[tab] === url) return;
-  set({ ...state, web: { ...state.web, [tab]: url } });
+/** The conversation (agent id) a browser tab belongs to; only that conversation's toolbar shows it. */
+export const webOwner = (tab: WebTab) => state.web[tab]?.owner;
+
+/** Remembers where `tab` is and whose it is; the page calls this on every navigation. */
+export function rememberWeb(tab: WebTab, url: string, owner: string) {
+  const known = state.web[tab];
+  if (known?.url === url && known.owner === owner) return;
+  set({ ...state, web: { ...state.web, [tab]: { url, owner } } });
 }
+
+/** The conversation (agent id) whose toolbars are on screen now; a tab the person opens is its. */
+let viewer: string | null = null;
+export const setViewer = (agent: string | null) => {
+  viewer = agent;
+};
+export const viewerNow = () => viewer;
 
 export function shutTab(tab: TabId) {
   if (isExtTab(tab)) {

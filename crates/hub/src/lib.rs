@@ -1,22 +1,18 @@
 //! The CrossAgents hub: owns all state and serves the local API.
 
 pub mod access;
-pub mod account_import;
 pub mod accounts;
 pub mod api;
 pub mod api_bytes;
-pub mod api_expertise;
 pub mod api_nodes;
-pub mod api_projects;
 pub mod api_terminal;
 pub mod attachments;
 pub mod avatars;
 pub mod browser;
-pub mod budget;
 pub mod builtin_node;
 pub mod cli_runs;
 pub mod collab;
-pub mod council;
+pub mod data_format;
 pub mod devices;
 pub mod egress;
 pub mod event_log;
@@ -25,7 +21,6 @@ pub mod guard;
 pub mod identity;
 pub mod image;
 pub mod install;
-pub mod lessons;
 pub mod link;
 pub mod media;
 pub mod models;
@@ -37,14 +32,11 @@ pub mod refresh;
 pub mod remote_nodes;
 pub mod replies;
 pub mod resume;
-pub mod retro;
 pub mod rounds;
 pub mod routing;
 pub mod rules;
-pub mod run_cost;
 pub mod runtime;
 pub mod self_check;
-pub mod session_import;
 pub mod shadow;
 pub mod shims;
 pub mod snapshot;
@@ -54,7 +46,6 @@ pub mod terminal;
 pub mod trace;
 pub mod transcript;
 pub mod usage;
-pub mod usage_series;
 pub mod version_gate;
 pub mod web_push;
 pub mod webrtc;
@@ -92,7 +83,7 @@ pub use runtime::{Runtime, SessionExtras, SessionSetup};
 pub struct RunningHub {
     pub addr: SocketAddr,
     pub token: String,
-    /// The read-only token (docs/API-AUTH.md §3).
+    /// The read-only token.
     pub read_token: String,
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
@@ -133,7 +124,11 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         .with_context(|| format!("cannot create {}", paths.home.display()))?;
 
     let lock = acquire_lock_waiting(&paths).await?;
-    // `cargo` in a run worktree is this executable (docs/tasks/LOCKS.md §4.6). Failing to
+    // Data of another format is moved aside before anything reads it: a clean start.
+    let fresh_start = data_format::ensure(&paths.home, || data_format::stop_old_hosts(paths.runtimes()))
+        .await?
+        .map(|moved| moved.notice());
+    // `cargo` in a run worktree is this executable. Failing to
     // place the shims is not fatal: the worktrees then run the real programs directly, which
     // is what happened before them.
     let shims = match shims::ensure(&paths) {
@@ -150,7 +145,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let read_token = ensure_token_at(&paths.token_read())?;
     let store = Arc::new(SqliteStore::open(&paths.db()).await?);
     // Every event goes to a JSON-lines file per day as well: that history can be read with no
-    // window open (docs/TODO.md §四). The sink holds the writer, so it lives as long as the bus.
+    // window open. The sink holds the writer, so it lives as long as the bus.
     let mut bus = EventBus::new(store.clone() as Arc<dyn Store>);
     if config.event_log {
         bus = bus.with_sink(event_log::EventLog::spawn(paths.logs()) as Arc<dyn EventSink>);
@@ -261,7 +256,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     runtime.watch_moves();
     runtime.watch_replies();
     // Each CLI is asked its version in the background, in parallel: `GET /v1/plugins`
-    // reports it once it answers and never waits for a subprocess (docs/DESIGN.md §9.3).
+    // reports it once it answers and never waits for a subprocess.
     // Asking again later (an install, `POST /v1/plugins/refresh`) goes through `Refresher`,
     // which also says `plugin.changed` when a probe ends.
     for driver in runtime.plugins().defaults() {
@@ -269,17 +264,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     }
     let refresher = Arc::new(refresh::Refresher::new());
     let model_choice = Arc::new(models::ModelChoice::load(paths.models()));
-    // Agents from before names were for people get a name and (chats) a title.
-    if let Err(err) = identity::fix_up(
-        store.as_ref(),
-        &paths.home.join("chats"),
-        &identity::denied_words(runtime.plugins()),
-    )
-    .await
-    {
-        tracing::warn!(error = %err, "cannot bring agent names up to date");
-    }
-
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port))
         .await
         .with_context(|| format!("cannot bind 127.0.0.1:{}", config.port))?;
@@ -344,7 +328,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             locks: paths.home.join("locks"),
             shims,
             tool_dirs,
-            max_nudges: 2,
             build_cache_limit: config.build_cache_limit,
         },
     );
@@ -359,44 +342,14 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         tokio::spawn(async move {
             orchestrator.sweep_worktrees().await;
             // An apply the last hub was in the middle of, or owed when it stopped, is
-            // finished (docs/tasks/LEAD.md §6).
+            // finished.
             orchestrator.recover_inplace_applies().await;
         });
-    }
-    // Settle what runs spent while no hub was there (agents' replayed usage included) before
-    // anything is dispatched: an over-budget run pauses first (docs/tasks/DOGFOOD.md §5).
-    let budgets = Arc::new(
-        budget::Budgets::load_with_prices(
-            store.as_ref() as &dyn crossagents_core::Store,
-            orchestrator.clone(),
-            crate::usage::price_table(&paths.home),
-        )
-        .await?,
-    );
-    if let Err(err) = budgets
-        .check(store.as_ref() as &dyn crossagents_core::Store)
-        .await
-    {
-        tracing::warn!(error = %err, "cannot settle budgets at startup");
-    }
-    // Agents from before homes get the workspace they belong to; claims of runs that ended
-    // while no hub was there go (docs/tasks/S1.md §3.1).
-    match orchestrator.migrate_homes().await {
-        Ok(moved) => {
-            for (name, home) in &moved {
-                tracing::info!(agent = %name, home = %home.display(), "agent home set");
-            }
-        }
-        Err(err) => tracing::warn!(error = %err, "cannot set agent homes"),
     }
     if let Err(err) = orchestrator.settle_claims().await {
         tracing::warn!(error = %err, "cannot drop stale claims");
     }
     orchestrator.resume().await?;
-    let marked = orchestrator.mark_nothing_to_land().await;
-    if marked > 0 {
-        tracing::info!(marked, "marked finished rounds with nothing to merge");
-    }
 
     let started_at = Utc::now();
     let hub_file = HubFile {
@@ -435,7 +388,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         bus: bus.clone(),
         runtime: runtime.clone(),
         orchestrator: orchestrator.clone(),
-        budgets,
     })
     .start(shutdown.clone());
     let terminals = terminal::Terminals::new(config.terminal_shell.clone(), config.terminal_idle);
@@ -443,7 +395,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     terminals.start_reclaiming(shutdown.clone());
     let extension_poll = extensions.start(shutdown.clone());
     // Event hooks and resident services run beside the hub and end with it
-    // (docs/EXTENSIONS.md §3). A service starts here, for what the enabled snapshots declare.
+    //. A service starts here, for what the enabled snapshots declare.
     let extension_hooks = extensions::Hooks::new(
         extension_runner.clone(),
         extensions.clone(),
@@ -473,6 +425,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         token: token.clone(),
         read_token: read_token.clone(),
         home: paths.home.clone(),
+        fresh_start,
         started_at,
         shutdown: shutdown.clone(),
         stop_agents: stop_agents.clone(),
@@ -493,7 +446,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     state
         .self_check
         .watch(bus.clone(), state.cli_runs.clone(), accounts.clone());
-    // The hole-punching entrance, when the person left it on (docs/MULTI-NODE.md §14).
+    // The hole-punching entrance, when the person left it on.
     state.link.resume(&state, addr).await;
     let link = state.link.clone();
     bus.publish(EventKind::HubStarted {
@@ -534,7 +487,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             // The listener has cancelled the hooks' token; wait for their trees to be gone.
             stopping_hooks.shutdown().await;
             let _ = services_task.await;
-            // Running tool calls end with the hub; their results are lost (docs/EXTENSIONS.md §3).
+            // Running tool calls end with the hub; their results are lost.
             stopping_runner.shutdown().await;
             terminals.stop_all();
             if stop_agents.load(Ordering::SeqCst) {

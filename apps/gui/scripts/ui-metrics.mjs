@@ -1,4 +1,4 @@
-// UI metrics for the v5 rebuild (docs/design/v5/ARCHITECTURE.md §3.2). Node built-ins only.
+// UI metrics for the v5 rebuild: the numbers the ratchet in ui-metrics.json holds down. Node built-ins only.
 //
 //   node scripts/ui-metrics.mjs          print the table
 //   node scripts/ui-metrics.mjs --json   print JSON

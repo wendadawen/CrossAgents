@@ -344,7 +344,7 @@ function InstallProgress({ job }: { job: InstallJobProgress }) {
   );
 }
 
-/** Edits an agent's card: name, face, persona, model. Agents are made by the start page or by a lead. */
+/** Edits an agent's card: name, face, model. Agents are made by the start page or by a lead. */
 export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent; onDone: () => void; focusPermission?: boolean }) {
   const perspective = useHubPerspective();
   const plugins = usePlugins();
@@ -387,7 +387,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
     try {
       // By id: a rename in the same save must not lose the agent.
       if (name.trim() && name.trim() !== agent.name) await api.renameAgent(agent.id, name.trim());
-      await api.updateProfile(agent.id, { ...profile, display_name: null });
+      await api.updateProfile(agent.id, profile);
       if ((modelValue.trim() || null) !== agent.model) await api.setModel(agent.id, modelValue.trim() || null);
       const settingsChanged =
         !settingsDenied &&
@@ -418,9 +418,6 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
             <Field label="名字" hint={agent.name_source === "generated" ? "自动起的，可以改" : undefined}>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder="Luna" />
             </Field>
-            <Field label="备注">
-              <input value={profile.title ?? ""} onChange={(e) => set({ title: e.target.value })} placeholder="可选，比如：管前端" />
-            </Field>
             <Field label="头像" hint="emoji 或两个字母">
               <input value={profile.avatar ?? ""} onChange={(e) => set(e.target.value.trim() ? { avatar: e.target.value, avatar_image: null } : { avatar: e.target.value })} placeholder="🎨" maxLength={8} />
             </Field>
@@ -446,10 +443,6 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
           </div>
         </div>
       </div>
-
-      <Field label="角色设定" hint="专长、语气或长期规则，不填也可；下次开会话时生效。">
-        <textarea rows={3} value={profile.persona ?? ""} onChange={(e) => set({ persona: e.target.value })} placeholder="可选" />
-      </Field>
 
       <ModelField value={modelValue} models={reasoningModels(agent.plugin, models, modelValue)} plugin={agent.plugin} onChange={setModel} />
       {claudeLike && (

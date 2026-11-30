@@ -1,12 +1,11 @@
-//! Which account or teammate a task's worker runs on, by quota (docs/tasks/DOGFOOD.md §5,
-//! magpie-lancer §2.2).
+//! Which account or teammate a task's worker runs on, by quota.
 //!
 //! Accounts of the same vendor are used in this order: the one whose quota resets soonest
 //! (its leftover disappears at the reset), then ones nothing is known about (read once
 //! first), then accounts already full enough for the worker to hand over, and finally
 //! accounts that failed (kept at the tail, never dropped).
 //!
-//! A new execution session hands over at [`NEW_WORKER_PERCENT`]; a worker that is keeping
+//! A new segment (a new CLI session) hands over at [`NEW_WORKER_PERCENT`]; a worker that is keeping
 //! its conversation (a rework) only at [`REWORK_PERCENT`], because moving it throws away the
 //! prompt cache it is building on.
 
@@ -17,7 +16,7 @@ use crossagents_orchestrator::{ExpiringQuota, Route, RouteDecision, RouteMode};
 use crate::accounts::{Fit, Health};
 use crate::collab::HubHost;
 
-/// A new execution session hands the task to another account at this window fullness: what
+/// A new segment hands the task to another account at this window fullness: what
 /// is left would not finish a turn, so starting there only wastes the switch.
 pub const NEW_WORKER_PERCENT: f64 = 90.0;
 
@@ -88,7 +87,7 @@ struct Ordered {
 }
 
 /// Which account or teammate a fresh worker should go to, with the accounts weighed and
-/// why (magpie-lancer §2.8).
+/// why.
 pub async fn route(
     host: &HubHost,
     template: AgentId,
@@ -114,7 +113,7 @@ pub async fn route(
     // The same vendor's accounts, each weighed on what is known. One nothing is known about
     // is read once first: routing learns its quota instead of guessing. An account that
     // paused itself on a risk signal is left out entirely — excluded, not ranked lower — and
-    // is never probed or retried (docs/ACCOUNT-RISK.md 「风控熔断」).
+    // is never probed or retried.
     let current = accounts.account_for(&template).await;
     let mut weighed = Vec::new();
     for account in store.list_accounts().await? {
@@ -648,7 +647,7 @@ mod tests {
         );
         store
             .insert_account(&Account {
-                codebuddy_site: None,
+                api: None,
                 egress: None,
                 proxy: None,
                 id: "codex-a".into(),
@@ -689,7 +688,7 @@ mod tests {
     }
 
     /// The fit marks a window that is about to reset with most of it unused, and not one
-    /// whose reset is far off (magpie-lancer §2.5).
+    /// whose reset is far off.
     #[test]
     fn only_a_soon_and_largely_unused_window_is_expiring() {
         let status = |used: f64, resets_in: ChronoDuration| AccountStatus {

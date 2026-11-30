@@ -10,8 +10,8 @@ import type { TaskStatus } from "./TaskStatus";
 
 export type Task = { id: TaskId, run_id: RunId, key: string, title: string, spec: TaskSpec, depends_on: Array<string>, 
 /**
- * Who created the task and decides on its result (docs/tasks/H1.md §2); the run's
- * planner for tasks from a plan. `None` in tasks recorded before issuers existed.
+ * Who created the task and decides on its result; the run's
+ * planner for tasks from a plan.
  */
 issuer: AgentId | null, 
 /**
@@ -23,16 +23,17 @@ assignee: AgentId | null,
  */
 reviewer: AgentId | null, 
 /**
- * The teammate workers on this task are cloned from (the plan's `assignee`).
+ * The teammate the task is for (the plan's `assignee`).
  */
 worker_template: AgentId | null, 
 /**
- * The teammate reviewers on this task are cloned from (the plan's `reviewer`).
+ * The teammate that reviews the task (the plan's `reviewer`).
  */
 reviewer_template: AgentId | null, 
 /**
- * Whether its worker is a new execution session of `worker_template` (`true`), or
- * `worker_template` itself, with its conversation (docs/tasks/S1.md §3.3).
+ * How `worker_template` takes the task. The teammate itself does it, in a segment of
+ * its own life on this task: `true` (the default), in a new CLI session with a clean
+ * context; `false`, in the conversation it has now.
  */
 worker_fresh: boolean, 
 /**
@@ -42,27 +43,43 @@ worker_restore: boolean,
 /**
  * Like `worker_fresh`, for `reviewer_template`.
  */
-reviewer_fresh: boolean, status: TaskStatus, 
+reviewer_fresh: boolean, 
+/**
+ * The CLI session the worker's segment on this task runs in: the teammate moved into the
+ * task's worktree in a new session (or took its own conversation there with
+ * `worker_fresh: false`), and this is that session's id once it started. Rework,
+ * answers and reminders rejoin it: the teammate is put back in the worktree with this
+ * session before they reach it. `None` before the session started.
+ */
+worker_session?: string, 
+/**
+ * The same for the reviewer's segment.
+ */
+reviewer_session?: string, 
+/**
+ * The model the person picked for this task when approving the plan: the worker runs
+ * on it for this segment only, and goes back to its own at the end. `None`: its own.
+ */
+model?: string, 
+/**
+ * The reasoning effort picked the same way (`low`, `medium`, `high`, ...).
+ */
+effort?: string, status: TaskStatus, 
 /**
  * Attempts by the current worker.
  */
 attempts: number, 
 /**
  * Its runs (attempts), oldest first: one per hand-over and turn, with how each ended.
- * A run ending is not the task ending (multica §2.4). Empty in tasks recorded before
- * runs were kept.
+ * A run ending is not the task ending.
  */
 runs: Array<TaskRun>, 
-/**
- * Whether the task moved to the escalation template.
- */
-escalated: boolean, 
 /**
  * Reminders sent because the worker ended a turn without reporting.
  */
 nudges: number, branch: string | null, worktree: string | null, report: TaskReport, 
 /**
- * The task this one was split from (`delegate` policy): it branches from the parent's
+ * The task this one was split from (by a worker's `task_create`): it branches from the parent's
  * branch and merges back into it.
  */
 parent: TaskId | null, 
@@ -71,6 +88,6 @@ parent: TaskId | null,
  */
 progress: string | null, 
 /**
- * Each time the task changed hands, oldest first. Empty in tasks recorded before.
+ * Each time the task changed hands, oldest first.
  */
 handoffs: Array<Handoff>, created_at: string, updated_at: string, };

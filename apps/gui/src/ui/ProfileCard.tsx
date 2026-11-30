@@ -20,9 +20,8 @@ export function ProfileCard({ agent, dir, onEdit, onClose }: { agent: Agent; dir
         <Avatar agent={agent} size={36} />
         <div className={styles.who}>
           <span className={styles.name}>{agent.name}</span>
-          {agent.profile.title && <span className={styles.note}>{agent.profile.title}</span>}
         </div>
-        <button type="button" className="ghost small" onClick={onEdit} title="名字、头像、人设、模型和权限">
+        <button type="button" className="ghost small" onClick={onEdit} title="名字、头像、模型和权限">
           编辑
         </button>
         <button type="button" className="v3-ib sm" onClick={onClose} title="关闭" aria-label="关闭">
@@ -39,11 +38,6 @@ export function ProfileCard({ agent, dir, onEdit, onClose }: { agent: Agent; dir
           </div>
         ))}
       </dl>
-      {agent.profile.persona?.trim() && (
-        <p className={styles.persona} title={agent.profile.persona}>
-          {agent.profile.persona}
-        </p>
-      )}
     </div>
   );
 }

@@ -258,15 +258,16 @@ export function onAgentsLoaded(listener: (agents: readonly Agent[]) => void): ()
 
 const loadHubInfo = (): Promise<HubInfo> => api.info();
 const loadAgents = (): Promise<Agent[]> =>
-  api.listAgents().then((r) => {
+  api.listAgents(true).then((r) => {
+    const agents = r.agents;
     agentsLoadedListeners.forEach((l) => {
       try {
-        l(r.agents);
+        l(agents);
       } catch {
         // ignore listener errors
       }
     });
-    return r.agents;
+    return agents;
   });
 const loadNodes = (): Promise<RemoteNodeInfo[]> => api.listNodes().then((r) => r.nodes);
 const loadWorks = async (): Promise<Work[]> => {

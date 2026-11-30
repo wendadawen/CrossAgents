@@ -1,4 +1,4 @@
-//! When an automation has to stop itself (docs/research/multica.md §2.14): one that runs again
+//! When an automation has to stop itself: one that runs again
 //! and again, or fails almost every time, is broken. Pausing it is cheaper than letting it burn
 //! the person's attention and the run's quota. The hub only counts; what to do with a paused
 //! automation is the person's decision.

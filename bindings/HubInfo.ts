@@ -11,11 +11,15 @@ commit?: string,
  */
 debug: boolean, api: string, pid: number, home: string, started_at: string, 
 /**
- * The `FEATURES` this build has. Missing from a hub built before the field: the GUI then
- * treats it as an older hub and hides those entries (the sidebar's version tooltip says so).
+ * The `FEATURES` this build has.
  */
 features: Array<string>, 
 /**
- * The machine the hub runs on. Missing from a hub built before the field.
+ * The machine the hub runs on.
  */
-machine?: HubMachine, };
+machine?: HubMachine, 
+/**
+ * Set when this start found data of an older format and moved it away: the notice for the
+ * GUI (「旧版数据已移到 <路径>，账号要重新登录」).
+ */
+fresh_start?: string, };

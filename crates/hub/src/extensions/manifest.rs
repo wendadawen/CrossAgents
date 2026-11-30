@@ -31,12 +31,12 @@ pub struct Prompt {
 pub struct Gui {
     pub entry: String,
 }
-/// `[[rules]]`: a stream rule file in the snapshot (docs/EXTENSIONS.md §4).
+/// `[[rules]]`: a stream rule file in the snapshot.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RuleFile {
     pub file: String,
 }
-/// `[[on]]`: one process per event, observe only (docs/EXTENSIONS.md §3).
+/// `[[on]]`: one process per event, observe only.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Hook {
     pub event: String,
@@ -44,7 +44,7 @@ pub struct Hook {
     #[serde(default = "timeout")]
     pub timeout_secs: u32,
 }
-/// `[service]`: one resident process per enabled extension (docs/EXTENSIONS.md §3).
+/// `[service]`: one resident process per enabled extension.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Service {
     pub command: Vec<String>,
@@ -162,7 +162,7 @@ impl Manifest {
         let mut hooked = BTreeSet::new();
         for hook in &m.on {
             // Refused, not merely ignored: an extension that could react to another one
-            // would let two of them trigger each other forever (docs/EXTENSIONS.md §3).
+            // would let two of them trigger each other forever.
             ensure!(
                 !hook.event.starts_with("extension."),
                 "hook {}: extension.* events are refused; extensions cannot react to each other",

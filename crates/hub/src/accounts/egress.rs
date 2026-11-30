@@ -4,7 +4,7 @@ use chrono::Utc;
 use crossagents_api_types::{EgressFingerprint, ExitProbeInfo};
 use crossagents_core::{
     Account, Agent, AgentId, CoreError, EgressPolicy, EventKind, HumanItem, HumanItemKind,
-    HumanItemStatus, Store,
+    HumanItemStatus,
 };
 
 use super::{Accounts, EgressSettings};
@@ -347,7 +347,7 @@ impl Accounts {
         }
     }
 
-    /// Adds the `[accounts]` egress overrides from `config.toml` (docs/ACCOUNT-RISK.md).
+    /// Adds the `[accounts]` egress overrides from `config.toml`.
     pub fn with_egress(
         mut self,
         default: Option<EgressPolicy>,

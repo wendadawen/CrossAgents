@@ -497,6 +497,44 @@ async fn model_effort_and_diffs() {
 }
 
 #[tokio::test]
+async fn speed_is_sent_as_service_tier_only_when_picked() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let driver = driver();
+
+    // No speed picked: neither `thread/start` nor `turn/start` says anything about a tier.
+    let (plain, mut rx) = spec(Opts::new(home.path(), work.path()));
+    let session = driver.open(plain).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=-,sent=no"), "{text}");
+    // Going "back" to the standard speed on a thread that never left it sends nothing.
+    session.set_speed(None).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=-,sent=no"), "{text}");
+    // Fast picked in the middle of the session: from the next turn on.
+    session.set_speed(Some("priority")).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=priority,sent=yes"), "{text}");
+    session.set_speed(Some("ultrafast")).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=ultrafast,sent=yes"), "{text}");
+    // Standard again: Codex is told once (null), then the thread is back on its default.
+    session.set_speed(None).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=-,sent=yes"), "{text}");
+    session.shutdown().await;
+
+    // Fast picked when the agent was made (`config.speed`): the thread and every turn carry it.
+    let mut opts = Opts::new(home.path(), work.path());
+    opts.config = json!({ "speed": "priority" });
+    let (fast, mut rx) = spec(opts);
+    let session = driver.open(fast).await.unwrap();
+    let (_, text, _) = turn(&*session, &mut rx, "[tier]").await;
+    assert!(text.contains("tier=priority,sent=yes"), "{text}");
+    session.shutdown().await;
+}
+
+#[tokio::test]
 async fn failed_turns_and_crashes_are_reported() {
     let home = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();

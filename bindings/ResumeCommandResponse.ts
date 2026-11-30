@@ -2,7 +2,7 @@
 import type { ResumeEnv } from "./ResumeEnv";
 
 /**
- * `GET /v1/agents/{key}/resume-command` (docs/TODO.md §十五): the command that carries the
+ * `GET /v1/agents/{key}/resume-command`: the command that carries the
  * session on in its own CLI, in a terminal, by the same session id. Read-only: the hub runs
  * nothing. `command` is `None` when it cannot be done, and `unavailable` says why.
  */

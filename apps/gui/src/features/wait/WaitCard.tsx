@@ -1,6 +1,5 @@
-// One thing that waits for the person, with the buttons that deal with it (docs/design/v5 README
-// §3.3). The same card is the top of the conversation list (it says which conversation it is
-// from) and, later, sits above a conversation's input (it says who is asking). Once handled it
+// One thing that waits for the person, with the buttons that deal with it. The same card is
+// the top of the conversation list (it says which conversation it is from) and, later, sits above a conversation's input (it says who is asking). Once handled it
 // turns into one line with the result word; whoever holds the list takes it away after a moment.
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Check } from "lucide-react";

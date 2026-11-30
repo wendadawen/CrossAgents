@@ -1,5 +1,4 @@
 //! `crossagents exec`: run a command under the local resource locks of this machine
-//! (`docs/tasks/LOCKS.md` §4).
 //!
 //! ```text
 //! crossagents exec [--resource NAME[:shared|:exclusive]]… [--timeout 10m] -- <command> …
@@ -33,7 +32,6 @@ use serde::Deserialize;
 const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
 /// The resource a build in a run worktree holds, and the one a shim holds for its program
-/// (docs/tasks/LOCKS.md §3, §4.6).
 const BUILD: &str = "build";
 
 #[derive(Debug, Clone, Args)]
@@ -111,7 +109,7 @@ pub(crate) fn locks_dir() -> Result<PathBuf> {
 }
 
 /// The `build` resource [`RESOURCES_ENV`] declares, if it declares one: what the shim holds
-/// for the real program it runs (docs/tasks/LOCKS.md §4.6).
+/// for the real program it runs.
 ///
 /// A value that does not parse is treated as none rather than as an error: the shim must still
 /// run the program, and `exec` reports the mistake when someone asks it for a resource.

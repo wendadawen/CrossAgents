@@ -1,4 +1,4 @@
-//! Runs (attempts) of a task, kept apart from the task itself (Multica §2.4–2.5): a run ends
+//! Runs (attempts) of a task, kept apart from the task itself: a run ends
 //! when a worker's turn does, and that is not the task ending. Each run is recorded with its
 //! start, its end and how it went; a failure is sorted into what the platform can fix by
 //! trying again (offline, a timeout, a directory that could not be prepared, the network) and
@@ -14,12 +14,12 @@ use crossagents_core::{
 use crate::brief;
 use crate::engine::Orchestrator;
 
-/// How many times the hub retries a run that failed on the platform's side (multica §2.5).
+/// How many times the hub retries a run that failed on the platform's side.
 pub const MAX_INFRA_RETRIES: u32 = 2;
 /// A network fault is worth one more try than the rest: it says the least about the task.
 pub const MAX_NETWORK_RETRIES: u32 = 3;
 
-/// Why a run failed, as far as retrying is concerned (multica §2.5).
+/// Why a run failed, as far as retrying is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Offline, a timeout, a directory that could not be prepared: worth another try.
@@ -77,7 +77,7 @@ pub enum Action {
 }
 
 /// Whether `error` reads like a fault the platform can fix (`retryable`) or not
-/// (multica §2.5). Words, not codes: a driver says what went wrong in its own words.
+///. Words, not codes: a driver says what went wrong in its own words.
 pub fn classify(error: &str) -> Fault {
     let text = error.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
@@ -94,7 +94,7 @@ pub fn classify(error: &str) -> Fault {
     ]) {
         return Fault::SessionLost;
     }
-    // Then what a retry does not fix (multica §2.5, `agent_error.*`).
+    // Then what a retry does not fix.
     if has(&[
         "agent_error",
         "unauthor",
@@ -244,7 +244,7 @@ pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>
 }
 
 /// Closes the open run: how it ended, why, and whether a retry follows. `false` when there
-/// is no open run (a duplicate event, or a task from before runs were kept).
+/// is no open run (a duplicate event).
 pub fn close(
     task: &mut Task,
     outcome: TaskRunOutcome,
@@ -281,7 +281,7 @@ fn clip(text: &str) -> String {
 impl Orchestrator {
     /// A worker's turn ended while its task still waits for a report (engine's `on_idle`).
     /// The run is recorded; a platform fault is retried, an `agent_error` stops the task and
-    /// says why (multica §2.5).
+    /// says why.
     pub(crate) async fn turn_ended(
         &self,
         run: &Run,
@@ -296,11 +296,6 @@ impl Orchestrator {
             .name_of(agent)
             .await
             .unwrap_or_else(|| agent.to_string());
-        if task.runs.is_empty() {
-            // A task recorded before runs were kept: the old rule, unchanged.
-            self.stall(run, task, &name, error, None).await;
-            return;
-        }
         if !open_run(task, agent, turn.as_ref()) {
             // A duplicate of an event already handled, or another run's turn.
             return;
@@ -332,7 +327,7 @@ impl Orchestrator {
                 return;
             }
             // The first turn of a run that ends empty-handed gets a reminder; the second
-            // stalls (docs/TODO.md §28.9).
+            // stalls.
             if !reminded(task) {
                 self.remind(task, agent, issuer).await;
                 return;
@@ -343,16 +338,7 @@ impl Orchestrator {
         };
         let fault = classify(&error);
         let retries = retries_so_far(task);
-        let mut action = action_for(fault, retries);
-        // A task over its budget is not tried again by itself: its issuer decides.
-        let over_budget = task
-            .report
-            .budget_over
-            .clone()
-            .filter(|_| action != Action::Stop);
-        if over_budget.is_some() {
-            action = Action::Stop;
-        }
+        let action = action_for(fault, retries);
         close(
             task,
             fault.outcome(),
@@ -362,12 +348,11 @@ impl Orchestrator {
         let run_no = task.runs.len() as u32;
         match action {
             Action::Stop => {
-                let why = match (over_budget, fault.allowance()) {
-                    (Some(over), _) => format!("its budget is used up: {over}"),
-                    (None, Some(cap)) => {
+                let why = match fault.allowance() {
+                    Some(cap) => {
                         format!("it was retried {cap} time(s) already; its allowance is used up")
                     }
-                    (None, None) => "a retry would fail the same way".into(),
+                    None => "a retry would fail the same way".into(),
                 };
                 self.stall(run, task, &name, Some(error), Some(why)).await;
             }
@@ -418,10 +403,8 @@ impl Orchestrator {
     ) {
         let issuer = task.issuer_or(run.planner);
         // The task's failure says why it stopped, not just that a turn ended.
-        let mut related = String::new();
         if let Some(error) = &error {
             task.report.failure = Some(error.clone());
-            related = self.attach_related(&run.repo, task, error).await;
         }
         if task.status == TaskStatus::Running {
             if let Err(err) = self.transition(task, TaskStatus::Stalled).await {
@@ -453,7 +436,7 @@ impl Orchestrator {
         self.notice(
             issuer,
             &format!("task:{}", task.id),
-            &format!("{line}{related}"),
+            &line,
             crossagents_core::NoticeClass::Decide,
         )
         .await;
@@ -514,7 +497,7 @@ impl Orchestrator {
     }
 
     /// The session is unfit to carry on (context overflow): a new one takes the task in the
-    /// same directory, and the worktree is kept as it is (multica §2.5).
+    /// same directory, and the worktree is kept as it is.
     // Retry context is already assembled by the caller and shared with this operation.
     #[allow(clippy::too_many_arguments)]
     async fn retry_new_session(
@@ -535,7 +518,7 @@ impl Orchestrator {
         {
             tracing::warn!(task = %task.key, error = %err, "cannot let go of the polluted session");
         }
-        // A new execution session, in the worktree that is already there.
+        // A new session of the teammate, in the worktree that is already there.
         task.worker_fresh = true;
         task.worker_restore = false;
         task.progress = Some(format!(
@@ -565,14 +548,11 @@ impl Orchestrator {
                 // The new session could not start: it is the issuer's now, told why.
                 let why = format!("a new session could not take it over: {err}");
                 task.report.failure = Some(why.clone());
-                let related = self
-                    .attach_related(&run.repo, task, &format!("{error}\n{why}"))
-                    .await;
                 self.force_stalled(run, task).await;
                 self.notice(
                     issuer,
                     &format!("task:{}", task.id),
-                    &format!("Task {} is stalled: {why}{related}", brief::task_ref(task)),
+                    &format!("Task {} is stalled: {why}", brief::task_ref(task)),
                     crossagents_core::NoticeClass::Decide,
                 )
                 .await;
@@ -602,7 +582,7 @@ impl Orchestrator {
 }
 
 /// A run that could not start at all (its directory, say): recorded as one that failed, so
-/// the count and the reason show in the task's history (multica §2.4–2.5).
+/// the count and the reason show in the task's history.
 pub fn record_start_failure(task: &mut Task, error: &str, retried: bool) {
     let fault = classify(error);
     if let Some(open) = task.runs.last_mut()
@@ -652,11 +632,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -776,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_from_before_runs_has_none_and_reads_them_as_none() {
+    fn a_task_with_no_runs_has_no_retries_and_closes_nothing() {
         let old = serde_json::json!({
             "id": TaskId::new(), "run_id": crossagents_core::RunId::new(),
             "key": "a", "title": "t", "spec": { "goal": "g" }, "status": "running",
@@ -853,34 +836,6 @@ mod tests {
             self.notices.lock().await.push(line.to_owned());
             Ok(())
         }
-        async fn clone_agent(
-            &self,
-            _: AgentId,
-            name: &str,
-            role: Role,
-            cwd: &Path,
-        ) -> Result<Agent, CoreError> {
-            let agent = Agent {
-                node: None,
-                id: AgentId::new(),
-                name: name.into(),
-                name_source: Default::default(),
-                plugin: "mock".into(),
-                driver: None,
-                model: None,
-                role,
-                home: cwd.to_path_buf(),
-                cwd: cwd.to_path_buf(),
-                config: serde_json::json!({}),
-                status: AgentStatus::Idle,
-                created_at: Utc::now(),
-                profile: Default::default(),
-                topic: None,
-                archived_at: None,
-            };
-            self.store.insert_agent(&agent).await?;
-            Ok(agent)
-        }
         async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
             Err(CoreError::Unsupported("nothing is recruited here".into()))
         }
@@ -899,14 +854,22 @@ mod tests {
         ) -> Result<serde_json::Value, CoreError> {
             Ok(serde_json::json!({}))
         }
-        async fn take_inbox(&self, _: AgentId) -> Result<Vec<serde_json::Value>, CoreError> {
-            Ok(Vec::new())
-        }
         async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
             Ok(())
         }
         async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
             Ok(())
+        }
+        async fn place(&self, agent: AgentId, dir: &Path, _: bool) -> Result<(), CoreError> {
+            self.store.update_agent_cwd(agent, dir).await
+        }
+        async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
+            let record = self.store.get_agent(&crossagents_core::AgentKey::Id(agent)).await?;
+            self.store.update_agent_cwd(agent, record.home()).await?;
+            Ok(true)
+        }
+        async fn can_move(&self, _: &Agent) -> bool {
+            true
         }
     }
 
@@ -1010,7 +973,6 @@ mod tests {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -1030,10 +992,8 @@ mod tests {
             status: crossagents_core::RunStatus::Running,
             config: RunConfig {
                 worker: worker.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 1,
                 max_attempts: 3,
                 team: vec![worker.id],
                 policy: RunPolicy::default(),
@@ -1042,7 +1002,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -1150,11 +1110,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -1219,68 +1182,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stalled_turn_carries_the_records_its_error_names() {
-        use crossagents_core::{
-            IssueRef, Lesson, LessonOutcome, LessonStatus, Project, ProjectPath, TriageStep,
-        };
-        let f = live().await;
-        let project = Project {
-            id: "p".into(),
-            name: "repo".into(),
-            remotes: Vec::new(),
-            paths: vec![ProjectPath {
-                node: crate::projects::LOCAL_NODE.into(),
-                path: f.run.repo.clone(),
-            }],
-            unconfirmed_remote: None,
-            created_at: chrono::Utc::now(),
-        };
-        f.store.put_project(&project).await.unwrap();
-        let lesson = Lesson {
-            id: "l1".into(),
-            project_id: "p".into(),
-            title: "the api key is read from the wrong profile".into(),
-            symptom: "agent_error: invalid api key (code 40101)".into(),
-            keywords: vec!["40101".into()],
-            conditions: String::new(),
-            files: Vec::new(),
-            resolution: "log in again".into(),
-            outcome: LessonOutcome::Resolved,
-            status: LessonStatus::Active,
-            superseded_by: None,
-            evidence: Vec::new(),
-            sources: Vec::new(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-        };
-        let issue = IssueRef {
-            run_id: f.run.id,
-            key: "issue/a/1".into(),
-        };
-        f.store
-            .triage(&[issue], TriageStep::Create(lesson), f.lead.id)
-            .await
-            .unwrap();
-        let mut task = f.dispatched("a").await;
-        let task = f
-            .end_turn(&mut task, Some("agent_error: invalid api key (code 40101)"))
-            .await;
-        // Classified and handled as before; the record only rides along.
-        assert_eq!(task.status, TaskStatus::Stalled);
-        assert_eq!(task.runs[0].outcome, TaskRunOutcome::AgentError);
-        assert_eq!(task.report.related_lessons.len(), 1);
-        assert_eq!(task.report.related_lessons[0].id, "l1");
-        assert_eq!(task.report.related_lessons[0].matched[0], "40101");
-        let notices = f.host.notices.lock().await;
-        assert!(
-            notices
-                .iter()
-                .any(|n| n.contains("possibly related") && n.contains("l1")),
-            "{notices:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn a_polluted_session_is_replaced_in_the_same_directory() {
         let f = live().await;
         let mut task = f.dispatched("a").await;
@@ -1292,7 +1193,10 @@ mod tests {
         assert_eq!(task.runs.len(), 2);
         assert_eq!(task.runs[0].outcome, TaskRunOutcome::SessionLost);
         assert!(task.runs[0].retried);
-        assert_ne!(task.assignee, Some(f.worker.id), "a new session");
+        // The teammate itself goes on, in a new session: nobody is cloned for it.
+        assert_eq!(task.assignee, Some(f.worker.id), "the teammate itself");
+        assert!(task.worker_fresh && task.worker_session.is_none(), "a new session");
+        assert_eq!(f.store.list_agents().await.unwrap().len(), 2, "no new agent");
         assert_eq!(task.worktree, worktree, "in the directory it had");
     }
 
@@ -1534,42 +1438,5 @@ mod tests {
                 .review_turn_ended(&task, reviewer, issuer, true)
                 .await
         );
-    }
-
-    #[tokio::test]
-    async fn a_task_over_its_budget_is_not_retried() {
-        let f = live().await;
-        let mut task = f.dispatched("a").await;
-        task.report.budget_over = Some("120000 tokens of 100000".into());
-        f.store.update_task(&task).await.unwrap();
-        let task = f.end_turn(&mut task, Some("request timed out")).await;
-        assert_eq!(task.status, TaskStatus::Stalled, "a stop, not a retry");
-        assert_eq!(task.runs.len(), 1);
-        assert_eq!(task.runs[0].outcome, TaskRunOutcome::Infrastructure);
-        assert!(!task.runs[0].retried);
-        assert_eq!(f.host.sent.lock().await.len(), 1, "nothing was resent");
-        let notices = f.host.notices.lock().await;
-        assert!(
-            notices
-                .iter()
-                .any(|n| n.contains("its budget is used up: 120000 tokens of 100000")),
-            "{notices:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_task_over_its_budget_is_not_given_a_new_session() {
-        let f = live().await;
-        let mut task = f.dispatched("a").await;
-        let worker = task.assignee;
-        task.report.budget_over = Some("over".into());
-        f.store.update_task(&task).await.unwrap();
-        let task = f
-            .end_turn(&mut task, Some("context length exceeded: 400000 > 200000"))
-            .await;
-        assert_eq!(task.status, TaskStatus::Stalled);
-        assert_eq!(task.assignee, worker, "the session was not replaced");
-        assert_eq!(task.runs[0].outcome, TaskRunOutcome::SessionLost);
-        assert!(!task.runs[0].retried);
     }
 }

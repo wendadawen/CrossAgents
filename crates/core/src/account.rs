@@ -1,11 +1,14 @@
-//! Accounts behind agents: login, plan, quota and token usage (docs/tasks/M5.md).
+//! Accounts behind agents: login, plan, quota and token usage.
 //!
-//! An account is one login with a vendor (e.g. a ChatGPT account for Codex). Agents bind
-//! to an account; the account's provider knows how to inspect it. Credentials never leave
-//! the provider: nothing here carries a token.
+//! An account is one login with a vendor (e.g. a ChatGPT account for Codex), or a relay
+//! (`Account::api`: a base URL and a key, for Claude and Codex). CrossAgents owns every
+//! account: each one has its own directory under `<data>/accounts/`, and nothing in the
+//! user's own CLI directories or shell environment reaches an agent. Agents bind to an
+//! account; the account's provider knows how to inspect it. Credentials never leave the
+//! provider: nothing here carries a token.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -26,13 +29,14 @@ use crate::error::CoreError;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Account {
-    /// Explicit CodeBuddy site: uses a private login profile as well as settings.
-    /// None preserves the existing machine login behavior.
-    #[serde(default)]
-    pub codebuddy_site: Option<CodebuddySite>,
+    /// Set for a relay / API account (Claude and Codex only): requests go to `base_url` with
+    /// the account's key instead of a vendor login. The key itself is kept in a file under
+    /// `home` (see [`write_api_key`]) and never travels in this struct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub api: Option<AccountApi>,
     /// Whether a session on this account may reach the vendor's API without the proxy.
-    /// `None` takes [`EgressPolicy::default_for_provider`]'s answer, so accounts stored
-    /// before the policy existed read as their provider's default (docs/ACCOUNT-RISK.md).
+    /// `None` takes [`EgressPolicy::default_for_provider`]'s answer.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub egress: Option<EgressPolicy>,
@@ -47,27 +51,197 @@ pub struct Account {
     /// The provider that manages it, e.g. `codex`.
     pub provider: String,
     pub label: String,
-    /// The provider's home for this account (for Codex: its `CODEX_HOME`).
+    /// The provider's home for this account (for Codex: its `CODEX_HOME`): a directory of
+    /// CrossAgents' own under `<data>/accounts/`, never the CLI's default one.
     pub home: PathBuf,
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The relay behind an API account. The key is not here: only the last characters of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum CodebuddySite {
-    China,
-    International,
+pub struct AccountApi {
+    /// Where requests go, e.g. `https://relay.example.com/v1`.
+    pub base_url: String,
+    /// The last 4 characters of the key, to tell keys apart; `None` while no key is set
+    /// (or the key is too short to show a part of).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key_hint: Option<String>,
+    /// The models agents on this account are offered; empty means the plugin's own list.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
-impl CodebuddySite {
-    pub fn environment(self) -> &'static str {
-        match self {
-            Self::China => "internal",
-            Self::International => "external",
-        }
+impl AccountApi {
+    /// The relay's host (no scheme, credentials, port or path): what a person is shown of
+    /// where requests go.
+    pub fn host(&self) -> Option<String> {
+        let raw = self.base_url.trim();
+        let rest = raw.split_once("://").map_or(raw, |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next()?;
+        let authority = authority.rsplit('@').next()?;
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split_once(']').map_or(v6, |(host, _)| host),
+            None => authority.split(':').next()?,
+        };
+        (!host.is_empty()).then(|| host.to_owned())
+    }
+
+    /// Whether the relay's host is this machine (a local gateway).
+    pub fn is_loopback(&self) -> bool {
+        self.host().is_some_and(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
     }
 }
+
+/// The label of the one account a machine-login vendor (Antigravity, Cursor, CodeBuddy) has.
+pub const MACHINE_LOGIN_LABEL: &str = "本机登录";
+
+/// The refusal for a second account of a vendor that only has the machine's own login.
+pub fn machine_login_only_message(vendor: &str) -> String {
+    format!("{vendor} 只能用本机登录，不支持多账号")
+}
+
+/// The file in an account's home that holds a relay key. Only on the hub machine.
+pub const API_KEY_FILE: &str = ".crossagents-api-key";
+
+/// The relay key stored for the account whose home is `home`, if there is one.
+pub fn read_api_key(home: &Path) -> Option<String> {
+    let key = std::fs::read_to_string(home.join(API_KEY_FILE)).ok()?;
+    let key = key.trim();
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// Stores `key` for the account whose home is `home`, readable by this user only (0600 on
+/// Unix). The file is written aside and moved into place, so a key is never visible with
+/// wider permissions.
+pub fn write_api_key(home: &Path, key: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(home)?;
+    let target = home.join(API_KEY_FILE);
+    let aside = home.join(format!("{API_KEY_FILE}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&aside)?;
+    file.write_all(key.trim().as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&aside, &target)
+}
+
+/// Deletes the relay key stored in `home`. A missing file is fine.
+pub fn remove_api_key(home: &Path) {
+    let _ = std::fs::remove_file(home.join(API_KEY_FILE));
+}
+
+/// What to show of a key: its last 4 characters, or nothing when it is too short for that
+/// to be safe.
+pub fn api_key_hint(key: &str) -> Option<String> {
+    let key = key.trim();
+    let chars: Vec<char> = key.chars().collect();
+    (chars.len() >= 8).then(|| chars[chars.len() - 4..].iter().collect())
+}
+
+/// Whether `key` names an inherited environment variable that could route a vendor CLI to
+/// another API or carry a credential or config directory of the person's own tools (cc
+/// switch, a shell profile, another CLI session): `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`,
+/// `CLAUDE_CODE_USE_BEDROCK` / `USE_VERTEX` / `USE_FOUNDRY` / `OAUTH_TOKEN`, `OPENAI_API_KEY`,
+/// `OPENAI_BASE_URL`, `CODEX_HOME`, and Qoder's `QODER_*` / `QODERCLI_*` / `QODERCN_*`
+/// config and credential variables. Case-insensitive, as Windows reads names.
+pub fn is_inherited_account_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_")
+        || upper.starts_with("QODER_")
+        || upper.starts_with("QODERCLI_")
+        || upper.starts_with("QODERCN_")
+        || ACCOUNT_ENV_NAMES.contains(&upper.as_str())
+}
+
+/// The fixed names among [`is_inherited_account_env_key`]'s: what a command written for a
+/// person's own terminal unsets first (it cannot enumerate the terminal's `ANTHROPIC_*`).
+pub const ACCOUNT_ENV_NAMES: [&str; 14] = [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_BASE",
+    "OPENAI_ORG_ID",
+    "OPENAI_ORGANIZATION",
+    "CODEX_HOME",
+    "CODEX_API_KEY",
+    "CROSSAGENTS_RELAY_BASE_URL",
+    "CROSSAGENTS_RELAY_KEY",
+];
+
+/// Names a command written for the person's own terminal unsets besides
+/// [`ACCOUNT_ENV_NAMES`]: the `ANTHROPIC_*` and `QODER_*` ones that are known by name (a prefix
+/// cannot be unset).
+const TERMINAL_UNSET_EXTRA: [&str; 15] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "QODER_CONFIG_DIR",
+    "QODER_PERSONAL_ACCESS_TOKEN",
+    "QODER_SERVICE_ACCOUNT_KEY",
+    "QODERCN_SERVICE_ACCOUNT_KEY",
+    "QODER_SDK_ACCESS_TOKEN",
+    "QODER_REGION",
+];
+
+/// The variables a command for the person's own terminal unsets before it sets the account's
+/// own: the fixed names above plus `inherited` (what the hub's own environment has that
+/// [`is_inherited_account_env_key`] names: the terminal usually has the same). Sorted, each
+/// once.
+pub fn terminal_unset_names(inherited: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = ACCOUNT_ENV_NAMES
+        .iter()
+        .chain(TERMINAL_UNSET_EXTRA.iter())
+        .map(|name| (*name).to_owned())
+        .chain(inherited.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The variables of this process's own environment that [`is_inherited_account_env_key`]
+/// names: what a CLI started for an account must not inherit. A variable the account's own
+/// environment sets again is set after this removal, so the account's value wins.
+pub fn inherited_account_env_keys() -> Vec<String> {
+    account_env_keys_among(std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()))
+}
+
+/// The names among `names` that [`is_inherited_account_env_key`] says a CLI must not inherit.
+pub fn account_env_keys_among(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    names
+        .into_iter()
+        .filter(|key| is_inherited_account_env_key(key))
+        .collect()
+}
+
+/// Environment variables that carry a relay account's endpoint and key to the Codex driver
+/// (which turns them into a custom model provider; the key stays in the environment).
+pub const RELAY_BASE_URL_ENV: &str = "CROSSAGENTS_RELAY_BASE_URL";
+pub const RELAY_KEY_ENV: &str = "CROSSAGENTS_RELAY_KEY";
 
 impl Account {
     /// The egress policy to enforce: what the account says, else its provider's default.
@@ -78,7 +252,7 @@ impl Account {
 }
 
 /// How far a session on an account may go to reach its vendor's API, in particular
-/// whether a dead proxy may fall back to a direct connection (docs/ACCOUNT-RISK.md).
+/// whether a dead proxy may fall back to a direct connection.
 ///
 /// A direct connection carries no proxy node: the vendor sees this machine's own address,
 /// and the login is the one thing CrossAgents exists to keep out of that position. Overseas
@@ -91,8 +265,7 @@ pub enum EgressPolicy {
     /// Never fall back to a direct connection: a proxy that cannot carry the traffic fails
     /// the session instead.
     ProxyOnly,
-    /// Fall back to a direct connection when the proxy cannot carry it, as CrossAgents did
-    /// before this policy existed.
+    /// Fall back to a direct connection when the proxy cannot carry it.
     AllowDirect,
 }
 
@@ -103,13 +276,13 @@ pub const EGRESS_ENV: &str = "CROSSAGENTS_EGRESS_POLICY";
 impl EgressPolicy {
     /// The policy an account gets when it does not name one.
     ///
-    /// `claude` and `codex` logins are overseas vendors, where a bare-IP direct connection
+    /// `claude`, `codex` and `antigravity` logins are overseas vendors, where a bare-IP direct connection
     /// is exactly the exposure the policy exists to stop; everything else keeps the old
     /// behaviour. `[accounts] egress_default` / `egress_by_provider` in `config.toml`
     /// override this.
     pub fn default_for_provider(provider: &str) -> Self {
         match provider {
-            "claude" | "codex" => Self::ProxyOnly,
+            "claude" | "codex" | "antigravity" => Self::ProxyOnly,
             _ => Self::AllowDirect,
         }
     }
@@ -232,7 +405,7 @@ pub struct AccountStatus {
     /// The read could not tell whether the account is logged in: the CLI could not run, did
     /// not answer in time, or said nothing usable. `logged_in` is then `false` but says
     /// nothing about the login, so it is never taken for a logout, and never for a risk
-    /// signal (docs/ACCOUNT-RISK.md 「风控熔断」).
+    /// signal.
     #[serde(default)]
     pub login_unknown: bool,
 }
@@ -325,6 +498,19 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub efforts: Option<Vec<String>>,
+    /// Speed tiers this model offers besides the standard one (Codex `serviceTiers`:
+    /// Fast, Ultrafast), when the vendor reports them. Empty for a vendor without any.
+    #[serde(default)]
+    pub speeds: Vec<ModelSpeed>,
+}
+
+/// One speed tier of a model: `id` is what the CLI takes (`priority`), `name` what it calls
+/// the tier (`Fast`). The standard speed is no tier: it is no id at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ModelSpeed {
+    pub id: String,
+    pub name: String,
 }
 
 /// How a login is carried out.
@@ -347,13 +533,26 @@ pub struct LoginCommand {
     pub opens_browser: bool,
 }
 
-/// One vendor's accounts (docs/tasks/M5.md §3).
+/// One vendor's accounts.
 #[async_trait]
 pub trait AccountProvider: Send + Sync {
     /// The provider name, matching the plugin it serves (e.g. `codex`).
     fn name(&self) -> &str;
-    /// Where a new account's files go if none is given.
+    /// The CLI's own directory in the user's profile (`~/.codex`). CrossAgents never reads,
+    /// writes or deletes it and no account may use it.
     fn default_home(&self) -> Option<PathBuf>;
+    /// Every directory of the person's own that this provider's CLI uses when nothing moves
+    /// it (`~/.claude`, and a `CLAUDE_CONFIG_DIR` that is set). Same rules as
+    /// [`Self::default_home`]: no account may use one.
+    fn user_homes(&self) -> Vec<PathBuf> {
+        self.default_home().into_iter().collect()
+    }
+    /// Whether the hub may hold more than one account of this vendor. `false` for a vendor
+    /// whose CLI only has the machine's own login (Antigravity, Cursor, CodeBuddy): it has
+    /// exactly one account, [`Self::default_home`], and a second one is refused.
+    fn multi_account(&self) -> bool {
+        true
+    }
     /// Login state, plan, quota and credits. Never fails: problems go into `note`.
     async fn status(&self, account: &Account) -> AccountStatus;
     /// Per-session token use from the vendor's local logs, newest first.
@@ -403,18 +602,91 @@ mod tests {
     }
 
     #[test]
-    fn codebuddy_accounts_keep_old_logins_and_sites_round_trip() {
-        let old = serde_json::json!({"id":"codebuddy", "provider":"codebuddy", "label":"old", "home":"/old", "created_at":"2026-10-30T00:00:00Z"});
-        let account: Account = serde_json::from_value(old.clone()).unwrap();
-        assert_eq!(account.codebuddy_site, None);
-        for site in ["china", "international"] {
-            let mut data = old.clone();
-            data["codebuddy_site"] = site.into();
-            let account: Account = serde_json::from_value(data).unwrap();
-            assert_eq!(
-                serde_json::to_value(account).unwrap()["codebuddy_site"],
-                site
-            );
+    fn old_accounts_have_no_api_and_an_api_account_round_trips_without_a_key() {
+        let old = serde_json::json!({"id":"claude-old", "provider":"claude", "label":"old", "home":"/old", "created_at":"2026-10-30T00:00:00Z", "retired_field": "china"});
+        let account: Account = serde_json::from_value(old).unwrap();
+        assert_eq!(account.api, None);
+        assert!(serde_json::to_value(&account).unwrap().get("api").is_none());
+        let relay = serde_json::json!({"id":"relay", "provider":"claude", "label":"r", "home":"/r", "created_at":"2026-10-30T00:00:00Z",
+            "api": {"base_url": "https://relay.example.com", "key_hint": "wxyz", "models": ["m1"]}});
+        let account: Account = serde_json::from_value(relay.clone()).unwrap();
+        assert_eq!(account.api.as_ref().unwrap().models, ["m1"]);
+        assert_eq!(serde_json::to_value(&account).unwrap()["api"], relay["api"]);
+    }
+
+    #[test]
+    fn the_relay_host_is_shown_without_credentials_port_or_path() {
+        let api = |url: &str| AccountApi {
+            base_url: url.to_owned(),
+            key_hint: None,
+            models: Vec::new(),
+        };
+        assert_eq!(api("https://relay.example.com/v1").host().as_deref(), Some("relay.example.com"));
+        assert_eq!(api("http://user:pw@10.0.0.9:8080/x").host().as_deref(), Some("10.0.0.9"));
+        assert_eq!(api("http://[::1]:3000").host().as_deref(), Some("::1"));
+        assert!(api("http://127.0.0.1:3000").is_loopback());
+        assert!(api("http://localhost/v1").is_loopback());
+        assert!(!api("https://relay.example.com").is_loopback());
+        assert_eq!(api("").host(), None);
+    }
+
+    #[test]
+    fn a_stored_key_is_private_and_only_its_tail_is_a_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_api_key(dir.path()), None);
+        write_api_key(dir.path(), "  sk-test-0123456789  ").unwrap();
+        assert_eq!(read_api_key(dir.path()).as_deref(), Some("sk-test-0123456789"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.path().join(API_KEY_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        remove_api_key(dir.path());
+        assert_eq!(read_api_key(dir.path()), None);
+        assert_eq!(api_key_hint("sk-test-0123456789").as_deref(), Some("6789"));
+        assert_eq!(api_key_hint("short"), None);
+    }
+
+    #[test]
+    fn inherited_routing_and_credential_variables_are_recognised() {
+        for key in [
+            "ANTHROPIC_BASE_URL",
+            "anthropic_api_key",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "CODEX_HOME",
+            "QODER_CONFIG_DIR",
+            "QODER_PERSONAL_ACCESS_TOKEN",
+            "QODERCN_SERVICE_ACCOUNT_KEY",
+        ] {
+            assert!(is_inherited_account_env_key(key), "{key}");
+        }
+        // What Antigravity, Cursor and CodeBuddy find their machine login by is not touched.
+        for key in [
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "XDG_CONFIG_HOME",
+            "HTTPS_PROXY",
+            "CROSSAGENTS_EGRESS_POLICY",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CODEBUDDY_API_KEY",
+            "CODEBUDDY_CONFIG_DIR",
+            "CODEBUDDY_INTERNET_ENVIRONMENT",
+            "CURSOR_API_KEY",
+            "CURSOR_DATA_DIR",
+            "AGENT_CLI_CREDENTIAL_STORE",
+        ] {
+            assert!(!is_inherited_account_env_key(key), "{key}");
         }
     }
 
@@ -425,11 +697,12 @@ mod tests {
         assert_eq!(account.egress, None);
         assert_eq!(account.egress_policy(), EgressPolicy::ProxyOnly);
         let old: Account = serde_json::from_value(serde_json::json!({
-            "id": "codebuddy", "provider": "codebuddy", "label": "old", "home": "/old",
+            "id": "qoder", "provider": "qoder", "label": "old", "home": "/old",
             "created_at": "2026-10-30T00:00:00Z"
         }))
         .unwrap();
         assert_eq!(old.egress_policy(), EgressPolicy::AllowDirect);
+        assert_eq!(EgressPolicy::default_for_provider("antigravity"), EgressPolicy::ProxyOnly);
         // An explicit choice is kept, including one that differs from the provider default.
         let mut data = serde_json::json!({"id":"claude", "provider":"claude", "label":"old", "home":"/old", "created_at":"2026-10-30T00:00:00Z"});
         data["egress"] = "allow_direct".into();

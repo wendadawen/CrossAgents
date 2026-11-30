@@ -1,5 +1,4 @@
 //! A child for `tests/exec_tree.rs` and `tests/exec_kill_regression.rs`
-//! (`docs/tasks/LOCKS.md` §4.3, §4.5, §7 item 4).
 //!
 //! ```text
 //! exec_tree_helper <milliseconds> [--ready]

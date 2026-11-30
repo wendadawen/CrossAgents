@@ -34,8 +34,7 @@ pub fn wait_limit() -> Duration {
 
 /// How many tests of this binary may have hubs running at once: half the machine's
 /// parallelism, at least 2, or `CROSSAGENTS_TEST_HUBS`. Each hub runs agents, git and MCP
-/// processes; 22 at once on Windows made single runs take longer than any wait (lesson
-/// bb72e536).
+/// processes; 22 at once on Windows made single runs take longer than any wait.
 fn hub_slots() -> &'static Arc<Semaphore> {
     static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| {
@@ -91,6 +90,39 @@ pub struct TestHub {
     pub home: tempfile::TempDir,
     /// Declared last: released after the hub is dropped.
     pub permit: HubPermit,
+}
+
+/// The plugins of `config` that run on accounts (`claude`, `codex`, `qoder`): an agent of one
+/// of them refuses to start without an account, so a test that points one at the mock agent
+/// gets an account to run on.
+pub fn managed_plugins(config: &HubConfig) -> Vec<&'static str> {
+    ["claude", "codex", "qoder"]
+        .into_iter()
+        .filter(|name| config.plugins.contains_key(*name))
+        .collect()
+}
+
+/// An account of its own, with a home under `home`, for each of `plugins` that has none yet.
+pub async fn seed_accounts(hub: &RunningHub, home: &std::path::Path, plugins: &[&str]) {
+    let store = hub.bus.store();
+    let existing = store.list_accounts().await.unwrap();
+    for plugin in plugins {
+        if existing.iter().any(|a| a.provider == *plugin) {
+            continue;
+        }
+        let account = crossagents_core::Account {
+            api: None,
+            egress: None,
+            proxy: None,
+            id: format!("test-{plugin}"),
+            provider: (*plugin).to_owned(),
+            label: format!("test {plugin}"),
+            home: home.join("test-accounts").join(plugin),
+            created_at: chrono::Utc::now(),
+        };
+        std::fs::create_dir_all(&account.home).unwrap();
+        store.insert_account(&account).await.unwrap();
+    }
 }
 
 pub fn mock_plugins() -> BTreeMap<String, PluginConfig> {
@@ -291,8 +323,10 @@ impl TestHub {
             "mcp".to_owned(),
         ]);
         adjust(&mut config);
+        let managed = managed_plugins(&config);
         let permit = hub_permit().await;
         let hub = crossagents_hub::start(config).await.unwrap();
+        seed_accounts(&hub, home.path(), &managed).await;
         let base = format!("http://{}", hub.addr);
         Self {
             hub,
@@ -301,6 +335,17 @@ impl TestHub {
             paths,
             home,
             permit,
+        }
+    }
+
+    /// Removes the accounts [`seed_accounts`] gave this hub, for a test that makes its own and
+    /// would otherwise route between them and these.
+    pub async fn drop_seeded_accounts(&self) {
+        let store = self.hub.bus.store();
+        for account in store.list_accounts().await.unwrap() {
+            if account.id.starts_with("test-") {
+                store.delete_account(&account.id).await.unwrap();
+            }
         }
     }
 
@@ -314,6 +359,9 @@ impl TestHub {
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Response {
+        if let Some(reply) = self.without_route(path, &body).await {
+            return reply;
+        }
         self.client
             .post(format!("{}{path}", self.base))
             .bearer_auth(&self.hub.token)
@@ -321,6 +369,63 @@ impl TestHub {
             .send()
             .await
             .unwrap()
+    }
+
+    /// What the hub's routes for creating a work group, starting a round in it and cleaning a
+    /// run's checkouts used to answer. The routes are gone (the conversation's `work_start`
+    /// and `run_next` tools are the ways in), so the tests that need those steps drive the
+    /// orchestrator directly and get the same status and body back.
+    async fn without_route(&self, path: &str, body: &Value) -> Option<Response> {
+        use crossagents_core::{AgentKey, CoreError, RunId, WorkId};
+        let orchestrator = &self.hub.orchestrator;
+        let (route, query) = path.split_once('?').unwrap_or((path, ""));
+        let parts: Vec<&str> = route.trim_matches('/').split('/').collect();
+        let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
+        let result: Result<(u16, Value), CoreError> = match parts.as_slice() {
+            ["v1", "works"] => {
+                let lead = orchestrator
+                    .store()
+                    .get_agent(&AgentKey::parse(&text("lead")?))
+                    .await;
+                match lead {
+                    Ok(lead) => orchestrator
+                        .create_work_group(
+                            &text("title")?,
+                            lead.home().to_path_buf(),
+                            lead.id,
+                        )
+                        .await
+                        .map(|work| (201, serde_json::to_value(work).unwrap())),
+                    Err(err) => Err(err),
+                }
+            }
+            ["v1", "works", id, "runs"] => {
+                let id: WorkId = id.parse().ok()?;
+                let from = text("from");
+                orchestrator
+                    .create_work_round(id, text("request")?, text("title"), from.as_deref())
+                    .await
+                    .map(|run| (201, serde_json::to_value(run).unwrap()))
+            }
+            ["v1", "runs", id, "cleanup"] => {
+                let id: RunId = id.parse().ok()?;
+                orchestrator
+                    .cleanup_run(id, query.contains("force=true"))
+                    .await
+                    .map(|done| (200, serde_json::to_value(done).unwrap()))
+            }
+            _ => return None,
+        };
+        let (status, body) = match result {
+            Ok(ok) => ok,
+            Err(CoreError::NotFound { .. }) => (404, json!({ "error": "not found" })),
+            Err(err) => (409, json!({ "error": err.to_string() })),
+        };
+        let reply = http::Response::builder()
+            .status(status)
+            .body(body.to_string())
+            .unwrap();
+        Some(reply.into())
     }
 
     pub async fn delete(&self, path: &str) -> Response {
@@ -446,7 +551,7 @@ impl Watcher {
     /// Waits for the first event matching `pred`, keeping everything seen.
     ///
     /// The wait is for a fact that lands, not a reason to fail early: it lasts
-    /// [`wait_limit`] (docs/TODO.md §九, the pipeline tests), and hubs running at once are
+    /// [`wait_limit`], and hubs running at once are
     /// limited ([`hub_permit`]) so that a loaded machine stays within it.
     pub async fn until(&mut self, what: &str, pred: impl Fn(&Event) -> bool) -> Event {
         let deadline = tokio::time::Instant::now() + wait_limit();

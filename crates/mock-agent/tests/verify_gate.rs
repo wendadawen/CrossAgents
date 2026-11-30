@@ -1,4 +1,4 @@
-//! The verification gate (docs/TODO.md §九 ①): a task is `Passed` only once the hub committed
+//! The verification gate: a task is `Passed` only once the hub committed
 //! it, ran its checks and recorded the verified commit; a plain accept merges that commit and
 //! nothing else; being verified blocks every other decision. `Passed` no longer means "checked
 //! and approved" - it means "the report is ready, decide".
@@ -480,7 +480,7 @@ async fn a_report_for_a_round_that_ended_is_not_written_back() {
         .await;
 
     // Nothing ends a round under a running verification - not even the person: both would pull
-    // the checkout out from under the checks (docs/TODO.md §九 ①).
+    // the checkout out from under the checks.
     let resp = t.post(&format!("/v1/runs/{id}/cancel"), json!({})).await;
     assert_eq!(resp.status(), 409);
     let said = resp.text().await.unwrap();

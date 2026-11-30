@@ -1,4 +1,4 @@
-//! docs/TODO.md §二十五 第 3 条: a notice digest still waiting when a person writes rides
+//! a notice digest still waiting when a person writes rides
 //! along with the person's message instead of taking a turn of its own.
 
 mod common;

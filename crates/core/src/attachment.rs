@@ -1,4 +1,4 @@
-//! Files that come with a message (docs/tasks/DOGFOOD.md §3): stored by the hub, handed to
+//! Files that come with a message: stored by the hub, handed to
 //! drivers as paths and described in events; never their bytes in the store.
 
 use std::path::{Path, PathBuf};
@@ -171,7 +171,7 @@ pub fn ext_for<'a>(mime: &str, name: &'a str) -> &'a str {
     }
 }
 
-/// Which kinds of file an agent takes (docs/TODO.md §7). Other kinds are refused rather
+/// Which kinds of file an agent takes. Other kinds are refused rather
 /// than passed as a reference the agent cannot use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -263,7 +263,7 @@ impl Attachment {
         self.kind() == Some(AttachmentKind::Text)
     }
 
-    /// The kind drivers think in (docs/TODO.md §7).
+    /// The kind drivers think in.
     pub fn kind(&self) -> Option<AttachmentKind> {
         AttachmentKind::of_mime(&self.mime)
     }

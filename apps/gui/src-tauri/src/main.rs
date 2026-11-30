@@ -142,31 +142,104 @@ struct HubRelay {
     startup: startup::BundledHub,
 }
 
-#[tauri::command]
-async fn dev_hub(
-    app: tauri::AppHandle,
-    remote: State<'_, remote::Remote>,
-) -> Result<Option<serde_json::Value>, String> {
-    #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
-        return Ok(startup::development_hub(&app.package_info().version).await);
-    }
-    let _ = (app, remote);
-    Ok(None)
-}
+const NO_LOCAL_HUB: &str = "远程模式下没有本机 Hub 可管理";
 
+#[cfg(feature = "bundled-hub")]
+type HubStatus = startup::HubStatus;
+#[cfg(not(feature = "bundled-hub"))]
+type HubStatus = serde_json::Value;
+
+/// Whether the local Hub runs, its versions, start time and whether the person stopped it.
 #[tauri::command]
-async fn use_shipped_hub(
+async fn hub_status(
     app: tauri::AppHandle,
+    client: State<'_, Client>,
     relay: State<'_, HubRelay>,
     remote: State<'_, remote::Remote>,
-) -> Result<(), String> {
+) -> Result<HubStatus, String> {
     #[cfg(feature = "bundled-hub")]
     if !remote.is_remote() {
-        return relay.startup.use_shipped().await;
+        let ui = app.package_info().version.to_string();
+        return Ok(relay.startup.status(&client, &ui).await);
     }
-    let _ = (app, relay, remote);
-    Err("当前模式没有可切换的随附 Hub".into())
+    let _ = (app, client, relay, remote);
+    Err(NO_LOCAL_HUB.into())
+}
+
+/// Start the local Hub (also allows automatic starts again). Returns the new status.
+#[tauri::command]
+async fn hub_start(
+    app: tauri::AppHandle,
+    client: State<'_, Client>,
+    relay: State<'_, HubRelay>,
+    remote: State<'_, remote::Remote>,
+) -> Result<HubStatus, String> {
+    #[cfg(feature = "bundled-hub")]
+    if !remote.is_remote() {
+        relay.startup.start(&client).await?;
+        desktop::refresh_tray(&app);
+        let ui = app.package_info().version.to_string();
+        return Ok(relay.startup.status(&client, &ui).await);
+    }
+    let _ = (app, client, relay, remote);
+    Err(NO_LOCAL_HUB.into())
+}
+
+/// Stop the local Hub; `agents` also stops the agents (`crossagents hub stop --agents`).
+/// It stays down until `hub_start` or the app is reopened. Returns the new status.
+#[tauri::command]
+async fn hub_stop(
+    app: tauri::AppHandle,
+    client: State<'_, Client>,
+    relay: State<'_, HubRelay>,
+    remote: State<'_, remote::Remote>,
+    agents: Option<bool>,
+) -> Result<HubStatus, String> {
+    #[cfg(feature = "bundled-hub")]
+    if !remote.is_remote() {
+        relay.startup.stop(agents.unwrap_or(false)).await?;
+        desktop::refresh_tray(&app);
+        let ui = app.package_info().version.to_string();
+        return Ok(relay.startup.status(&client, &ui).await);
+    }
+    let _ = (app, client, relay, remote, agents);
+    Err(NO_LOCAL_HUB.into())
+}
+
+/// Stop the Hub and start the bundled version ("restart to update"). Returns the new status.
+#[tauri::command]
+async fn hub_restart(
+    app: tauri::AppHandle,
+    client: State<'_, Client>,
+    relay: State<'_, HubRelay>,
+    remote: State<'_, remote::Remote>,
+) -> Result<HubStatus, String> {
+    #[cfg(feature = "bundled-hub")]
+    if !remote.is_remote() {
+        relay.startup.restart().await?;
+        desktop::refresh_tray(&app);
+        let ui = app.package_info().version.to_string();
+        return Ok(relay.startup.status(&client, &ui).await);
+    }
+    let _ = (app, client, relay, remote);
+    Err(NO_LOCAL_HUB.into())
+}
+
+/// The last `lines` (default 200, at most 2000) of the newest Hub log, credentials masked.
+#[tauri::command]
+async fn hub_logs(
+    remote: State<'_, remote::Remote>,
+    lines: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    #[cfg(feature = "bundled-hub")]
+    if !remote.is_remote() {
+        let logs = tauri::async_runtime::spawn_blocking(move || startup::logs(lines))
+            .await
+            .map_err(|err| err.to_string())??;
+        return serde_json::to_value(logs).map_err(|err| err.to_string());
+    }
+    let _ = (remote, lines);
+    Err(NO_LOCAL_HUB.into())
 }
 
 #[tauri::command]
@@ -184,10 +257,7 @@ async fn hub_events(
     }
     #[cfg(feature = "bundled-hub")]
     if !remote.is_remote() {
-        relay
-            .startup
-            .ensure_running(&client, &app.package_info().version)
-            .await?;
+        relay.startup.ensure_running(&client).await?;
     }
     let _ = app;
     Abortable::new(
@@ -275,8 +345,11 @@ fn main() {
         remote::connection_set_share_node,
         remote::connection_reconnect,
         remote::connection_forget,
-        dev_hub,
-        use_shipped_hub,
+        hub_status,
+        hub_start,
+        hub_stop,
+        hub_restart,
+        hub_logs,
         terminal::terminal_start,
         terminal::terminal_stop,
         browser::browser_create,

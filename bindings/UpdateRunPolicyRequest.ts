@@ -5,7 +5,7 @@ import type { PlanApproval } from "./PlanApproval";
 
 /**
  * `POST /v1/runs/{key}/policy`: a person changes how an already started run continues by
- * itself, hands its allowance out again, or sets phase-based lead models. Absent fields keep
+ * itself, or hands its allowance out again. Absent fields keep
  * what the run has.
  */
 export type UpdateRunPolicyRequest = { 
@@ -19,10 +19,6 @@ continuation?: ContinuationUpdate,
  * false.
  */
 reset_attempts: boolean, 
-/**
- * Absent: keep the run's current `lead_models`. `null`: clear phase model switching.
- */
-lead_models?: import('./LeadPhaseModels').LeadPhaseModels | null, 
 /**
  * Absent: keep it. Whether a plan (the next one, and a re-plan of this run) waits for the
  * person; `auto` also lets questions fall back to their default after the ask timeout,

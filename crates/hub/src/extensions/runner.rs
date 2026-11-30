@@ -1,4 +1,4 @@
-//! Runs extension processes (docs/EXTENSIONS.md §3).
+//! Runs extension processes.
 //!
 //! Tool calls — an agent calling `<extension>__<tool>` or `extension_call`, a person's GUI —
 //! all go through [`Runner::start`], which checks in the order the document gives and only
@@ -252,8 +252,7 @@ pub enum OutputCapture {
     LogOnly,
 }
 
-/// One command outside the tool checks: an event hook or a resident service
-/// (docs/EXTENSIONS.md §3). Everything a tool gets — snapshot cwd, hub env, token, process
+/// One command outside the tool checks: an event hook or a resident service. Everything a tool gets — snapshot cwd, hub env, token, process
 /// tree, log — is the same; only the group and schema checks and the result protocol are
 /// left out.
 pub struct CommandSpec {
@@ -474,8 +473,7 @@ impl Runner {
     }
 
     /// Issues a token for `extension` at `level`. It stops working the moment the guard is
-    /// dropped, so one guard lives exactly as long as its process tree
-    /// (docs/EXTENSIONS.md §3). Never outlives the hub: the table is memory only.
+    /// dropped, so one guard lives exactly as long as its process tree. Never outlives the hub: the table is memory only.
     pub fn issue_token(&self, extension: &str, level: ExtensionAccess) -> TokenGuard {
         let token = format!(
             "ca-ext-{}{}",
@@ -493,7 +491,7 @@ impl Runner {
     }
 
     /// Appends one line to the extension's log; hooks and services report their lifecycle
-    /// there (docs/EXTENSIONS.md §3).
+    /// there.
     pub fn note(&self, extension: &str, line: &str) {
         self.write_log(
             extension,
@@ -508,7 +506,7 @@ impl Runner {
             }
         }
         // Hooks are not calls but still have to end: a disabled extension must not keep a
-        // process (and its token) running for its full timeout (docs/EXTENSIONS.md §3).
+        // process (and its token) running for its full timeout.
         for command in self.commands.lock().unwrap().values() {
             if command.extension == name
                 && let Some(disabled) = &command.disabled
@@ -691,8 +689,7 @@ impl Runner {
         Ok(accepted)
     }
 
-    /// Starts one command outside the tool checks: a hook or a service
-    /// (docs/EXTENSIONS.md §3). It returns at once; await [`CommandRun::wait`]. Must run
+    /// Starts one command outside the tool checks: a hook or a service. It returns at once; await [`CommandRun::wait`]. Must run
     /// inside a tokio runtime. A hook takes a tool-call slot, so an over-limit event is
     /// dropped here with [`CallError::Busy`] and nothing runs; a service never waits for one.
     pub fn start_command(&self, spec: CommandSpec) -> Result<CommandRun, CallError> {
@@ -744,7 +741,7 @@ impl Runner {
             // The watch is in place before this check, so a disable either sees the command
             // and cancels it, or has already changed the generation and this refuses to
             // start. Without it, a disable between the lease and the registration would let
-            // the process run with a live token until its timeout (docs/EXTENSIONS.md §3).
+            // the process run with a live token until its timeout.
             let current = this.registry.lease_is_current(
                 &extension,
                 &lease.enabled.version.fingerprint,

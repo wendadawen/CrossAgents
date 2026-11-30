@@ -8,8 +8,8 @@
 //! list the CLI caches. Its CLI logs in only inside its TUI, so a login serves the CLI's web
 //! UI locally (`--serve`) and the login is done on that page.
 //!
-//! Explicit site accounts additionally move the child process's user-data profile, so
-//! mainland and international credentials cannot overwrite the machine's shared login.
+//! There is exactly one account: the machine's own login. A second one is refused
+//! ([`AccountProvider::multi_account`]).
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, CodebuddySite, CoreError, DataSource, LoginCommand,
+    Account, AccountProvider, AccountStatus, CoreError, DataSource, LoginCommand,
     ModelInfo, RateWindow, RequestUsage, SessionUsage, TokenTotals, mask_email,
 };
 use crossagents_drivers::codebuddy_native;
@@ -95,47 +95,6 @@ impl CodebuddyAccounts {
 
     /// `CODEBUDDY_CONFIG_DIR` for an account, except for the default directory.
     fn env_for(&self, account: &Account) -> Vec<(String, String)> {
-        if let Some(site) = account.codebuddy_site {
-            let profile = account.home.join("profile");
-            // The CLI's auth lives in CodeBuddyExtension outside CONFIG_DIR. Move the
-            // child process's user profile too, without changing the hub's environment.
-            return vec![
-                (
-                    "CODEBUDDY_CONFIG_DIR".into(),
-                    account.home.display().to_string(),
-                ),
-                ("USERPROFILE".into(), profile.display().to_string()),
-                ("HOME".into(), profile.display().to_string()),
-                (
-                    "APPDATA".into(),
-                    profile.join("AppData/Roaming").display().to_string(),
-                ),
-                (
-                    "LOCALAPPDATA".into(),
-                    profile.join("AppData/Local").display().to_string(),
-                ),
-                (
-                    "XDG_DATA_HOME".into(),
-                    profile.join(".local/share").display().to_string(),
-                ),
-                (
-                    "XDG_CONFIG_HOME".into(),
-                    profile.join(".config").display().to_string(),
-                ),
-                (
-                    "CODEBUDDY_INTERNET_ENVIRONMENT".into(),
-                    site.environment().into(),
-                ),
-                (
-                    "CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT".into(),
-                    site.environment().into(),
-                ),
-                // Empty overrides are removal markers; prepare_env turns them into
-                // env_remove so a parent WorkBuddy/API login cannot win over this login.
-                ("CODEBUDDY_API_KEY".into(), String::new()),
-                ("CODEBUDDY_AUTH_TOKEN".into(), String::new()),
-            ];
-        }
         if self
             .default_home()
             .is_some_and(|home| crate::same_path(&home, &account.home))
@@ -223,12 +182,9 @@ impl CodebuddyAccounts {
                 }
             },
         };
-        let shares_login = account.codebuddy_site.is_none() && !self.env_for(account).is_empty();
+        let shares_login = !self.env_for(account).is_empty();
         let mut enterprise_name = read_initialize(&mut status, &entry.init, shares_login);
-        if account.codebuddy_site == Some(CodebuddySite::International) && status.logged_in {
-            // Do not send an international credential to the mainland billing API.
-            status.note = Some("International CodeBuddy login and models are available; its billing endpoint is not integrated".into());
-        } else if account.codebuddy_site != Some(CodebuddySite::International) {
+        {
             let creds = entry
                 .init
                 .get("account")
@@ -544,6 +500,7 @@ fn models_of(init: &Value) -> Vec<ModelInfo> {
                     .map(str::to_owned),
                 context_window: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
                 id,
             })
@@ -658,6 +615,10 @@ impl AccountProvider for CodebuddyAccounts {
         "codebuddy"
     }
 
+    fn multi_account(&self) -> bool {
+        false
+    }
+
     /// `~/.codebuddy`. Not `CODEBUDDY_CONFIG_DIR`: a hub started from a WorkBuddy terminal
     /// inherits WorkBuddy's own, which agents never get.
     fn default_home(&self) -> Option<PathBuf> {
@@ -760,59 +721,8 @@ impl AccountProvider for CodebuddyAccounts {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn site_logins_probes_and_agents_share_private_profiles() {
-        let provider = CodebuddyAccounts::new(None);
-        let accounts = [CodebuddySite::China, CodebuddySite::International].map(|site| Account {
-            id: site.environment().into(),
-            provider: "codebuddy".into(),
-            label: String::new(),
-            home: PathBuf::from(format!("/accounts/{}", site.environment())),
-            codebuddy_site: Some(site),
-            egress: None,
-            proxy: None,
-            created_at: Utc::now(),
-        });
-        for account in &accounts {
-            let env: BTreeMap<_, _> = provider.agent_env(account).into_iter().collect();
-            let login = provider.login_command(account);
-            for (key, value) in &env {
-                if ["CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"].contains(&key.as_str()) {
-                    assert!(!login.env.contains_key(key), "{key}");
-                    assert!(login.env_remove.contains(key), "{key}");
-                } else {
-                    assert_eq!(login.env.get(key), Some(value), "{key}");
-                }
-            }
-            assert_eq!(
-                env["CODEBUDDY_CONFIG_DIR"],
-                account.home.display().to_string()
-            );
-            assert_eq!(
-                env["USERPROFILE"],
-                account.home.join("profile").display().to_string()
-            );
-            assert!(env["LOCALAPPDATA"].starts_with(&env["USERPROFILE"]));
-            assert_eq!(env["CODEBUDDY_API_KEY"], "");
-            assert_eq!(env["CODEBUDDY_AUTH_TOKEN"], "");
-            assert_eq!(
-                env["CODEBUDDY_INTERNET_ENVIRONMENT"],
-                account.codebuddy_site.unwrap().environment()
-            );
-        }
-        let a: BTreeMap<_, _> = provider.agent_env(&accounts[0]).into_iter().collect();
-        let b: BTreeMap<_, _> = provider.agent_env(&accounts[1]).into_iter().collect();
-        assert_ne!(a["USERPROFILE"], b["USERPROFILE"]);
-        assert_ne!(
-            a["CODEBUDDY_INTERNET_ENVIRONMENT"],
-            b["CODEBUDDY_INTERNET_ENVIRONMENT"]
-        );
-    }
 
     #[test]
     fn counts_each_model_call_once_from_transcripts() {
@@ -1020,7 +930,7 @@ mod tests {
     fn the_default_directory_keeps_codebuddy_config_dir_unset() {
         let accounts = CodebuddyAccounts::new(None);
         let account = |home: PathBuf| Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "codebuddy".into(),

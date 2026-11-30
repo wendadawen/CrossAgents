@@ -1,5 +1,4 @@
 //! `qoder-native`: Qoder CLI (`qodercli`) over its stream-json control protocol
-//! (docs/research/qoder-cli.md).
 //!
 //! Qoder CLI speaks the full Claude Code / Agent SDK stream-json control protocol
 //! (`initialize`, `can_use_tool`, `interrupt`, `set_model`, `apply_flag_settings`,
@@ -232,28 +231,19 @@ fn find_transcript(projects: &Path, session_id: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Qoder's config directory for a session with environment `env`: its `QODER_CONFIG_DIR`,
-/// else `~/.qoder` (under `env`'s `USERPROFILE`/`HOME` when overridden, else [`default_home`]).
+/// Qoder's config directory for a session with environment `env`: its `QODER_CONFIG_DIR`.
+/// `None` without one: the person's own `~/.qoder` is never read or written.
 fn home(env: &[(String, String)]) -> Option<PathBuf> {
-    let set = |key: &str| {
-        env.iter()
-            .rev()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| PathBuf::from(v))
-            .filter(|v| !v.as_os_str().is_empty())
-    };
-    if let Some(dir) = set("QODER_CONFIG_DIR") {
-        return Some(dir);
-    }
-    match set(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
-        Some(user) => Some(user.join(".qoder")),
-        None => default_home(),
-    }
+    env.iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case("QODER_CONFIG_DIR"))
+        .map(|(_, v)| PathBuf::from(v))
+        .filter(|v| !v.as_os_str().is_empty())
 }
 
-/// `~/.qoder`: where `qodercli` keeps its settings and transcripts when nothing moves it.
-/// Does not read an inherited `QODER_CONFIG_DIR` because a hub started inside another Qoder
-/// session withholds enclosing `QODER_*` runtime variables.
+/// `~/.qoder`: where `qodercli` keeps its settings and transcripts when nothing moves it. It
+/// is the person's own: CrossAgents never reads or writes it, and uses this path only to
+/// refuse an account that would sit on it.
 pub fn default_home() -> Option<PathBuf> {
     let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(user).join(".qoder"))

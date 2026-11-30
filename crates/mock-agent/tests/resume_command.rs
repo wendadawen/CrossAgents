@@ -1,4 +1,4 @@
-//! `GET /v1/agents/{key}/resume-command` (docs/TODO.md §十五): the command that carries a
+//! `GET /v1/agents/{key}/resume-command`: the command that carries a
 //! session on in its own CLI, by its id, in the directory it works in, and why there is none
 //! when it cannot be done.
 

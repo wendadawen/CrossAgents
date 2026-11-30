@@ -72,7 +72,7 @@ impl Driver for AcpDriver {
             mcp: true,
             usage: true,
             // Unknown until a session says: the agent declares `promptCapabilities` at
-            // `initialize` (docs/TODO.md §7).
+            // `initialize`.
             attachments: None,
             ..Capabilities::default()
         }
@@ -154,7 +154,7 @@ pub struct AcpSession {
     events: mpsc::UnboundedSender<SessionEvent>,
     /// Set before we kill the process, so its exit is not reported as a failure.
     shutting_down: Arc<AtomicBool>,
-    /// What the agent said it takes at `initialize` (docs/TODO.md §7).
+    /// What the agent said it takes at `initialize`.
     attachments: AttachmentSupport,
     can_close: bool,
     pub agent_info: Option<Implementation>,
@@ -524,7 +524,7 @@ impl AcpSession {
 
 impl AcpSession {
     /// The prompt blocks for one turn: instructions once, the message, then each file as
-    /// what the agent takes (docs/TODO.md §7).
+    /// what the agent takes.
     async fn prompt_blocks(
         &self,
         prompt: &Prompt,
@@ -627,7 +627,7 @@ impl DriverSession for AcpSession {
     }
 
     /// Images go as ACP image blocks when the agent declared them; text is inlined or
-    /// named by path (docs/TODO.md §7).
+    /// named by path.
     async fn prompt_with(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
         self.run_prompt(self.prompt_blocks(prompt, false).await?)
             .await

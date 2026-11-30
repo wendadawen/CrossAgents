@@ -1,4 +1,4 @@
-//! H1-5 (docs/tasks/H1.md): the lead recruits and manages teammates; workers split their
+//! H1-5: the lead recruits and manages teammates; workers split their
 //! tasks when the run lets them. Mock agents act on directives in what they receive.
 
 mod common;
@@ -40,6 +40,8 @@ async fn setup(repo: &Path) -> TestHub {
     let t = TestHub::start().await;
     t.add_agent_in("boss", Some("opus"), "planner", repo).await;
     t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    // A second teammate: a part split off a task goes to someone other than its worker.
+    t.add_agent_in("aide", Some("haiku"), "worker", repo).await;
     t
 }
 
@@ -51,7 +53,7 @@ async fn start_run(t: &TestHub, tasks: Value, policy: Value) -> String {
     let resp = t
         .post(
             "/v1/runs",
-            json!({ "request": request, "planner": "boss", "worker": "coder", "policy": policy }),
+            json!({ "request": request, "planner": "boss", "worker": "coder", "team": ["aide"], "policy": policy }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
@@ -59,10 +61,6 @@ async fn start_run(t: &TestHub, tasks: Value, policy: Value) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-fn task_is(key: &'static str, want: TaskStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    move |e| matches!(&e.kind, EventKind::TaskStatusChanged { key: k, to, .. } if k == key && *to == want)
 }
 
 fn completed(id: &str) -> impl Fn(&crossagents_api_types::Event) -> bool {
@@ -128,97 +126,30 @@ async fn the_lead_recruits_within_the_cap_and_assigns_by_name() {
     let helper: Value = t.get("/v1/agents/helper").await.json().await.unwrap();
     assert_eq!(helper["config"]["spawned_by_run"], json!(id));
     assert_eq!(helper["model"], "mock-opus");
-    // b's worker was cloned from the recruit.
-    let clone = w.seen.iter().find_map(|e| match &e.kind {
-        EventKind::AgentCreated { agent } if agent.name.ends_with("-b") => Some(agent.clone()),
-        _ => None,
-    });
-    assert_eq!(clone.unwrap().model.as_deref(), Some("mock-opus"));
+    // b was done by the recruit itself, not by a copy of it: no agent was made for the task.
+    let made: Vec<String> = w
+        .seen
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::AgentCreated { agent } => Some(agent.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, ["helper"], "only the recruit was created");
     let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
+    let b = detail["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["key"] == "b")
+        .unwrap();
+    assert_eq!(b["handoffs"][0]["to_name"], "helper", "{b}");
     let branch = detail["run"]["branch"].as_str().unwrap();
     assert_eq!(git_show(repo.path(), &format!("{branch}:b.txt")), "bee");
 }
 
 #[tokio::test]
-async fn a_worker_splits_its_task_and_accepts_the_part() {
-    let repo = git_repo();
-    let t = setup(repo.path()).await;
-    let mut w = t.watch().await;
-
-    // p's worker hands part.txt to a subtask. When the part is reported, its issuer (p's worker)
-    // is told so: it accepts the part (into p's branch) and reports p. The lead then accepts p
-    // and finishes the run. Nobody is handed a report: each is told that its task waits.
-    let p_report = call(
-        "task_complete",
-        json!({ "task": "p", "summary": "p with part" }),
-    );
-    let part = task(
-        "part",
-        goal("part", "[write part.txt=piece]", "part is written"),
-    );
-    let p = task(
-        "p",
-        format!(
-            "[write p.txt=main] {}",
-            call("task_create", json!({ "tasks": [part] }))
-        ),
-    );
-    let id = start_run(
-        &t,
-        json!([p]),
-        json!({ "plan_approval": "auto", "delegate": true }),
-    )
-    .await;
-    w.until("the part is reported", task_is("part", TaskStatus::Passed))
-        .await;
-    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
-    let issuer = detail["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["key"] == "part")
-        .unwrap()["issuer"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    common::lead_accepts_when_waiting(
-        &t,
-        &mut w,
-        &issuer,
-        "part",
-        &format!("{} {p_report}", accept("part")),
-    )
-    .await;
-    common::lead_accepts_when_waiting(
-        &t,
-        &mut w,
-        "boss",
-        "p",
-        &format!("{} {}", accept("p"), finish()),
-    )
-    .await;
-    w.until("run completed", completed(&id)).await;
-
-    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
-    let tasks = detail["tasks"].as_array().unwrap();
-    let part = tasks.iter().find(|t| t["key"] == "part").unwrap();
-    let p = tasks.iter().find(|t| t["key"] == "p").unwrap();
-    assert_eq!(part["parent"], p["id"]);
-    // The part was issued by p's worker (gone now that p merged), not by the lead.
-    assert!(part["issuer"].is_string());
-    assert_ne!(part["issuer"], p["issuer"]);
-    let branch = detail["run"]["branch"].as_str().unwrap();
-    assert_eq!(
-        git_show(repo.path(), &format!("{branch}:part.txt")),
-        "piece"
-    );
-    assert_eq!(git_show(repo.path(), &format!("{branch}:p.txt")), "main");
-    assert!(w.seen.iter().any(|e| matches!(&e.kind,
-        EventKind::TaskStatusChanged { key, to: TaskStatus::Merged, .. } if key == "part")));
-}
-
-#[tokio::test]
-async fn without_delegate_workers_cannot_create_tasks() {
+async fn workers_cannot_create_tasks() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     let mut w = t.watch().await;
@@ -232,7 +163,7 @@ async fn without_delegate_workers_cannot_create_tasks() {
     })
     .await;
     assert!(
-        w.output().contains("does not let workers delegate"),
+        w.output().contains("only the run's lead creates tasks"),
         "{}",
         w.output()
     );
@@ -365,14 +296,34 @@ async fn a_conversation_recruits_within_its_policy() {
     assert!(out.contains("at most 1 teammates"), "{out}");
 
     let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
+    // The conversation's team is the team of the work group its first recruit gave it.
+    let transcript: Value = t
+        .get("/v1/agents/Chatty/transcript")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(transcript["work_id"].is_string(), "{transcript}");
     let recruits: Vec<&Value> = agents["agents"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|a| a["config"]["spawned_by_agent"] == chatty["id"])
+        .filter(|a| transcript["team"].as_array().unwrap().contains(&a["id"]))
         .collect();
     assert_eq!(recruits.len(), 1, "{agents}");
     let recruit = recruits[0];
+    // That group is led by the conversation, has no round yet, and holds the recruit.
+    let work: Value = t
+        .get(&format!(
+            "/v1/works/{}",
+            transcript["work_id"].as_str().unwrap()
+        ))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(work["work"]["lead"], chatty["id"], "{work}");
+    assert_eq!(work["work"]["team"], json!([recruit["id"]]), "{work}");
     assert_eq!(recruit["model"], "mock-opus");
     assert_eq!(recruit["name_source"], "generated");
     assert!(
@@ -410,4 +361,121 @@ async fn a_conversation_recruits_within_its_policy() {
         .await
         .unwrap();
     assert!(restored["archived_at"].is_null(), "{restored}");
+}
+
+/// A conversation that already leads a work group recruits into that group's team: one
+/// team per conversation, not a second one beside it.
+#[tokio::test]
+async fn a_work_groups_lead_recruits_into_the_groups_team() {
+    let t = TestHub::start().await;
+    let resp = t
+        .post(
+            "/v1/agents",
+            json!({
+                "name": "Boss", "plugin": "mock", "role": "worker",
+                "cwd": t.home.path().display().to_string(),
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    let work: Value = t
+        .post("/v1/works", json!({ "title": "group", "lead": "Boss" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let work_id = work["id"].as_str().unwrap().to_owned();
+    let mut w = t.watch().await;
+    t.send(
+        "Boss",
+        &call(
+            "agent_spawn",
+            json!({ "model": "mock-opus", "name": "Ann" }),
+        ),
+    )
+    .await;
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+
+    let ann: Value = t.get("/v1/agents/Ann").await.json().await.unwrap();
+    let transcript: Value = t
+        .get("/v1/agents/Boss/transcript")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(transcript["work_id"], json!(work_id), "{transcript}");
+    assert_eq!(transcript["team"], json!([ann["id"]]), "{transcript}");
+    let works: Value = t.get("/v1/works").await.json().await.unwrap();
+    assert_eq!(works["works"].as_array().unwrap().len(), 1, "{works}");
+}
+
+#[tokio::test]
+async fn archiving_a_conversation_takes_only_the_teammates_it_recruited() {
+    let t = TestHub::start().await;
+    for name in ["Boss", "Pal"] {
+        let resp = t
+            .post(
+                "/v1/agents",
+                json!({
+                    "name": name, "plugin": "mock", "role": "worker",
+                    "cwd": t.home.path().display().to_string(),
+                }),
+            )
+            .await;
+        assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    }
+    let work: Value = t
+        .post("/v1/works", json!({ "title": "group", "lead": "Boss" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let work_id = work["id"].as_str().unwrap().to_owned();
+    let mut w = t.watch().await;
+    t.send(
+        "Boss",
+        &call(
+            "agent_spawn",
+            json!({ "model": "mock-opus", "name": "Ann" }),
+        ),
+    )
+    .await;
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+    // An existing conversation picked into the team.
+    let resp = t
+        .client
+        .put(format!("{}/v1/works/{work_id}/team", t.base))
+        .bearer_auth(&t.hub.token)
+        .json(&json!({ "members": ["Ann", "Pal"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+
+    let archived = |key: &'static str| {
+        let t = &t;
+        async move {
+            !t.get(&format!("/v1/agents/{key}"))
+                .await
+                .json::<Value>()
+                .await
+                .unwrap()["archived_at"]
+                .is_null()
+        }
+    };
+    for (flag, expect) in [(true, true), (false, false)] {
+        let resp = t
+            .post("/v1/agents/Boss/archive", json!({ "archived": flag }))
+            .await;
+        assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+        assert_eq!(archived("Boss").await, expect);
+        assert_eq!(archived("Ann").await, expect, "recruit follows");
+        assert!(!archived("Pal").await, "picked-in conversation stays");
+    }
 }

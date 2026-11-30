@@ -3,7 +3,7 @@ import type { AccountCandidate } from "./AccountCandidate";
 
 /**
  * One dispatch of a task's worker: the accounts weighed for it, best first, and the one it
- * got (magpie-lancer §2.8).
+ * got.
  */
 export type DispatchTrace = { at: string, 
 /**

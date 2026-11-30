@@ -10,6 +10,8 @@
 //!   asks about the command CMD
 //! - `[write P=C]` write file P (relative to the thread's cwd), report a file change and diff
 //! - `[history]`   say `history=<earlier inputs joined by |>`
+//! - `[tier]`      say `tier=<service tier the thread runs on, or ->` and whether this
+//!   turn's `turn/start` carried a `serviceTier` at all (`sent=yes|no`)
 //! - `[mcp]`       say the MCP servers the thread was given and their approval mode
 //! - `[instructions]` say the thread's developer instructions
 //! - `[env NAME]`  say an environment variable
@@ -125,6 +127,9 @@ impl MockAppServer {
         if let Some(text) = params.get("developerInstructions").filter(|v| !v.is_null()) {
             thread["instructions"] = text.clone();
         }
+        if let Some(tier) = params.get("serviceTier").filter(|v| !v.is_null()) {
+            thread["tier"] = tier.clone();
+        }
         if let Some(servers) = params.pointer("/config/mcp_servers") {
             thread["mcp"] = servers.clone();
         }
@@ -135,6 +140,7 @@ impl MockAppServer {
             "id": id, "cwd": ".", "model": "mock-default", "effort": "medium",
             "sandbox": "read-only", "approvalPolicy": "on-request",
             "instructions": null, "mcp": {}, "turns": [], "forkedFromId": null,
+            "tier": null, "tierSent": false,
         })
     }
 
@@ -228,6 +234,11 @@ impl MockAppServer {
                     thread[key] = value.clone();
                 }
             }
+            // A `serviceTier` stays on the thread; `null` takes it back to the standard speed.
+            if let Some(tier) = params.get("serviceTier") {
+                thread["tier"] = tier.clone();
+            }
+            thread["tierSent"] = params.get("serviceTier").is_some().into();
         }
         let turn_id = self.new_id("turn");
         let interrupt = Arc::new(Notify::new());
@@ -512,6 +523,15 @@ impl MockAppServer {
                 .collect();
             self.say(tid, uid, &format!("history={} ", inputs.join("|")))
                 .await;
+        }
+        if text.contains("[tier]") {
+            let tier = thread["tier"].as_str().unwrap_or("-");
+            let sent = if thread["tierSent"].as_bool() == Some(true) {
+                "yes"
+            } else {
+                "no"
+            };
+            self.say(tid, uid, &format!("tier={tier},sent={sent} ")).await;
         }
         if text.contains("[mcp]") {
             let servers: Vec<String> = thread["mcp"]

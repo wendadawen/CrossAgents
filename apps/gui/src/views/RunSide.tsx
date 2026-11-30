@@ -1,4 +1,4 @@
-// A round's side (docs/design/v4 §2.1): what the person looks at beside the Leader's
+// A round's side: what the person looks at beside the Leader's
 // conversation, shared by a work group's page (Work.tsx) and a run's own page (Run.tsx). It
 // answers one question — how far has this round got, and is anything waiting on me:
 //
@@ -8,7 +8,7 @@
 //
 // 设置 (计划 and 合并, each 手动 / 自动) sits at the foot of the side as two small segmented
 // rows (RoundSettings), saved at once. Everything else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
-// and is not on the page (docs/design/v4 §1.3).
+// and is not on the page.
 
 import { useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
@@ -19,57 +19,23 @@ import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../api";
 import { ApplyButton } from "../apply";
-import { Avatar, Icon, displayName, firstSentence, isAgent } from "../components";
-import { memberOf, createTeammate } from "../teamAgents";
+import { Avatar, Icon, displayName, firstSentence, isAgent, sessionHref } from "../components";
+import { memberOf, createAgentOn, createTeammate } from "../teamAgents";
+import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../lib/permission";
+import { PermissionPicks, applyPermission } from "../permissionPicks";
 import { MemberRow, TeamFoot } from "../team";
 import { nextMember, type Member } from "../lib/team";
 import { useNodePlugins } from "../nodes";
 import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
-import { taskState } from "../lib/taskState";
 import { useSideSlot } from "./Session";
 import "../work.css";
+import styles from "./RunSide.module.css";
 
 /* ---- Words ------------------------------------------------------------------------------- */
 
-/** The look a state word and a tick take: v3's state colours, plus 检查's lighter blue. */
-export type Tone = "wait" | "act" | "check" | "back" | "ok" | "you" | "off";
-
-/** A state in one word, its tone, and the longer account for its title. */
-export type Word = { word: string; tone: Tone; detail: string };
-
-/** v3's `.v3-st` modifier for a tone (检查 reads like 在做; 排队 and 取消 are plain). */
-export const stClass = (tone: Tone) => (tone === "act" || tone === "check" ? "act" : tone === "you" || tone === "ok" || tone === "back" ? tone : "");
-
-/** A task in one word: 排队 / 在做 / 检查 / 退回 / 完成, and 失败 / 取消 / 卡住 when it ended or stopped. */
-export function taskWord(task: Task, tasks: Task[]): Word {
-  const detail = taskState(task, tasks).word;
-  const w = (word: string, tone: Tone): Word => ({ word, tone, detail });
-  switch (task.status) {
-    case "pending":
-      return w("排队", "wait");
-    case "running":
-    case "retrying":
-    case "escalated":
-    case "waiting_answer":
-      return w("在做", "act");
-    case "verifying":
-    case "reviewing":
-      return w("检查", "check");
-    case "passed": {
-      const failed = task.report?.interrupted || (task.report?.checks ?? []).some((c) => !c.passed);
-      return failed ? w("退回", "back") : w("检查", "check");
-    }
-    case "stalled":
-      return w("卡住", "back");
-    case "merged":
-      return w("完成", "ok");
-    case "failed":
-      return w("失败", "back");
-    case "cancelled":
-      return w("取消", "off");
-  }
-}
+export { stClass, taskWord, type Tone, type Word } from "../lib/taskWord";
+import { stClass, taskWord, type Word } from "../lib/taskWord";
 
 /** Whether a round's result still has to be merged by the person. */
 export const awaitsLanding = (run: Run) => run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
@@ -100,7 +66,7 @@ export function runWord(run: Run, tasks: Task[] = []): Word {
 }
 
 /**
- * The round's word for the header (docs/design/v4 第 3 点): only 在做, 等你 and 失败. A round
+ * The round's word for the header: only 在做, 等你 and 失败. A round
  * that ended well, or was cancelled, says nothing there: it is not a state anyone acts on.
  */
 export function headWord(run: Run, tasks: Task[] = []): Word | undefined {
@@ -156,7 +122,7 @@ export function Seg<T extends string>({
 /** The rows the side lists: the tasks once there are any, else the plan's tasks waiting to start. */
 type Line = { key: string; title: string; word: Word; who?: Agent; href?: string; tip: string };
 
-/** Who does a task, as the person knows them: the teammate an execution session was started from. */
+/** Who does a task: the teammate it was given to (an old execution session's task: the teammate it ran for). */
 function doerOf(task: Task, agents?: Agent[]): Agent | undefined {
   const find = (id: string | null) => (id ? agents?.find((a) => a.id === id) : undefined);
   return find(task.worker_template) ?? find(task.assignee);
@@ -168,7 +134,11 @@ function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
       const word = taskWord(task, tasks);
       const going = !["merged", "failed", "cancelled"].includes(task.status);
       const tip = [task.title, going && task.progress ? task.progress : word.detail].filter(Boolean).join("\n");
-      return { key: task.id, title: task.title, word, who: doerOf(task, agents), href: `#/runs/${run.id}/tasks/${task.id}`, tip };
+      const who = doerOf(task, agents);
+      // The task is a segment of its teammate's own conversation: open that, at the segment.
+      // One an old execution session did has none; its details open instead.
+      const href = who && task.runs?.some((r) => r.agent === who.id) ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}` : `#/runs/${run.id}/tasks/${task.id}`;
+      return { key: task.id, title: task.title, word, who, href, tip };
     });
   }
   const waiting = run.status === "awaiting_approval";
@@ -250,8 +220,8 @@ function TaskLines({ lines, selected }: { lines: Line[]; selected?: string }) {
 }
 
 /**
- * 「Leader 停下了」: the hub woke the Leader as often as it may and the round still stands
- * (docs/design/v4 第 8 点). 继续 hands the allowance out again; nothing else about the
+ * 「Leader 停下了」: the hub woke the Leader as often as it may and the round still stands.
+ * 继续 hands the allowance out again; nothing else about the
  * wakeups is on the page.
  */
 function LeaderStopped({ run }: { run: Run }) {
@@ -351,7 +321,7 @@ function NarrowSide({ run, tasks, agents, lines, picker, selected }: { run: Run;
         <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
       )}
       <RoundSettings run={run} />
-      <TeamSettings run={run} agents={agents} />
+      <TeamPanel workId={run.work_id} team={run.config.team} worker={run.config.worker} repo={run.repo} lead={run.planner} agents={agents} resetKey={run.id} />
     </div>
   );
 }
@@ -385,7 +355,7 @@ export function RunSide({
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} />
-      <TeamSettings run={run} agents={agents} />
+      <TeamPanel workId={run.work_id} team={run.config.team} worker={run.config.worker} repo={run.repo} lead={run.planner} agents={agents} resetKey={run.id} />
     </div>
   );
 }
@@ -402,8 +372,8 @@ export function ProgressStrip({ run, tasks, agents, inline = false, waiting = fa
   const you = waiting || lines.some((l) => l.word.tone === "you");
   const label = `${lines.length > 0 ? `进度 ${done}/${lines.length}` : "进度"}${you ? " · 等你" : ""}`;
   return (
-    // `inline`: in the header, under the title, in place of the Leader's name (docs/design/v4
-    // §6.4): the progress costs no row of its own on a phone.
+    // `inline`: in the header, under the title, in place of the Leader's name: the progress costs
+    // no row of its own on a phone.
     <button type="button" className={`ca-work-strip ${inline ? "inline" : ""}`.trim()} onClick={toggle} aria-expanded={open} aria-label={label}>
       {lines.length > 0 && (
         <span className="ca-work-mini" aria-hidden="true">
@@ -427,7 +397,7 @@ const MANUAL_AUTO = [
 ] as const;
 
 /**
- * 设置 (docs/design/v4 第 9 点), at the foot of the side: whether a plan waits for the person's
+ * 设置, at the foot of the side: whether a plan waits for the person's
  * approval, and whether a finished round waits for them to merge it. A change is saved at once on
  * this round (the rounds after it start from it); a failure says so right there.
  */
@@ -489,16 +459,45 @@ function RoundSettings({ run }: { run: Run }) {
  * (`setModel`); another vendor or login is a new agent that takes the old one's place; adding and
  * removing change the team (`PUT /v1/works/{id}/team`). At least one teammate stays.
  */
-function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
+export function TeamPanel({
+  workId,
+  team,
+  worker,
+  repo,
+  lead,
+  agents,
+  resetKey,
+  onChanged,
+  spend,
+}: {
+  workId?: string | null;
+  /** The team's agent ids, in order. */
+  team: string[];
+  /** The worker tasks start from, when the team has a round. */
+  worker?: string;
+  /** Where a new teammate works. */
+  repo: string;
+  /** The conversation's own agent: a new teammate starts out like it while the team is empty. */
+  lead?: string;
+  agents?: Agent[];
+  resetKey: string;
+  /** Called once a change reached the hub, for a page that does not follow it by itself. */
+  onChanged?: () => void;
+  /** What the conversation spent, its teammates included. */
+  spend?: number | null;
+}) {
   const plugins = useNodePlugins();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const workId = run.work_id;
+  // The 队员权限 last picked here: shown until every teammate has it, and what a teammate added
+  // or swapped in afterwards starts with.
+  const [picked, setPicked] = useState<PermissionChoice>();
+  useEffect(() => setPicked(undefined), [resetKey]);
   if (!workId || !agents) return null;
-  const members = run.config.team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
+  const members = team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
   // No teammate yet (a group started without one): its tasks go to copies of the Leader, one at
   // a time, and the first one added starts out like the Leader.
-  const like = members[members.length - 1] ?? agents.find((a) => a.id === run.planner);
+  const like = members[members.length - 1] ?? agents.find((a) => a.id === lead);
   if (!like) return null;
 
   async function apply(change: () => Promise<unknown>) {
@@ -510,32 +509,66 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
       setError(errorText(err));
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   }
+  /** A new teammate like `member`: the permission picked here, else the one `like` has. */
+  const makeMate = (member: Member, like: Agent) =>
+    picked === undefined ? createTeammate(member, repo, like) : createAgentOn("worker", member, repo, member.effort || undefined, picked, member.speed || undefined);
   /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
   const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
-    const worker = run.config.worker === swap?.from ? swap.to : ids.includes(run.config.worker) ? run.config.worker : ids[0];
-    return api.setWorkTeam(workId, { members: ids, worker });
+    const next = swap && worker === swap.from ? swap.to : worker && ids.includes(worker) ? worker : ids[0];
+    return api.setWorkTeam(workId!, { members: ids, worker: next });
   };
   const change = (agent: Agent, next: Member) =>
     apply(async () => {
       const was = memberOf(agent);
       if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
-        await api.setModel(agent.id, next.model, next.effort);
+        await api.setModel(agent.id, next.model, next.effort, next.speed ?? "");
         return;
       }
-      const made = await createTeammate(next, run.repo, agent);
+      const made = await makeMate(next, agent);
       await setTeam(members.map((a) => (a.id === agent.id ? made.id : a.id)), { from: agent.id, to: made.id });
     });
   const add = () =>
     apply(async () => {
-      const made = await createTeammate(nextMember(members.map(memberOf), memberOf(like)), run.repo, like);
+      const made = await makeMate(nextMember(members.map(memberOf), memberOf(like)), like);
       await setTeam([...members.map((a) => a.id), made.id]);
     });
   const remove = (agent: Agent) => apply(() => setTeam(members.filter((a) => a.id !== agent.id).map((a) => a.id)));
 
+  // 队员权限: one value when the teammates agree; when they do not, the picker is blank (a value
+  // none of its options has, so any pick is a change) and the tooltip says who has what. A pick
+  // shows at once and goes to each teammate, keeping the Claude settings it loads (the hub
+  // clears `setting_sources` when the request leaves it out).
+  const perms = members.map(permissionOf);
+  const pending = picked !== undefined && !error && (busy || perms.some((p) => p !== picked));
+  const mixed = !pending && new Set(perms).size > 1;
+  const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
+  const shown: PermissionChoice = pending ? picked : mixed ? ("mixed" as unknown as PermissionChoice) : (perms[0] ?? null);
+  const setPermission = (p: PermissionChoice) => {
+    setPicked(p);
+    void apply(() => Promise.all(members.map((a) => applyPermission(a, p))));
+  };
+  const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
+
   return (
     <section className="ca-work-set ca-work-team" aria-label="团队">
+      {members.length > 0 && (
+        <div className="ca-work-set-row">
+          <span title={permTitle}>
+            队员权限{mixed && <span className="dim"> · 不一致</span>}
+          </span>
+          <PermissionPicks
+            variant="compact"
+            label="队员权限"
+            value={shown}
+            onChange={setPermission}
+            disabled={busy}
+            plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
+          />
+        </div>
+      )}
       <div className="ca-work-set-row">
         <span>团队</span>
       </div>
@@ -546,8 +579,10 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
           value={memberOf(a)}
           who={
             <>
-              <Avatar agent={a} size={18} />
-              <span className="truncate">{displayName(a)}</span>
+              <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+                <Avatar agent={a} size={18} />
+                <span className="truncate">{displayName(a)}</span>
+              </a>
             </>
           }
           disabled={busy}
@@ -556,6 +591,12 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
         />
       ))}
       <TeamFoot size={members.length} adding={busy} onAdd={() => void add()} />
+      {spend != null && (
+        <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
+          <span>对话花费</span>
+          <span>${spend.toFixed(2)}</span>
+        </div>
+      )}
       {error && (
         <p className="ca-work-foot-err" role="alert" title={error}>
           {error}

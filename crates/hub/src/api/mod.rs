@@ -1,4 +1,4 @@
-//! Local HTTP API (docs/DESIGN.md §11). All business logic lives in the hub; clients only
+//! Local HTTP API. All business logic lives in the hub; clients only
 //! call these routes.
 
 use std::convert::Infallible;
@@ -23,25 +23,23 @@ use crossagents_api_types::{
     AgentExecution, AgentExecutionResponse, AgentSettingsRequest, AnswerRequest, ApiError,
     ApproveRunRequest, ArchiveAgentRequest, AttachmentContent, AttachmentUpload,
     BackgroundReminder, BackgroundResponse, BackgroundWatch, ChangesResponse, CliInfo,
-    CliInstallAccepted, CommitGraph, ConnectInfo, CreateAccountRequest, CreateAgentRequest,
-    CreateRunRequest, CreateWorkRequest, CreateWorkRunRequest, DeleteRunResponse, UpdateWorkTeamRequest, DiffSide,
-    EgressFingerprint, ErrorCode, FEATURES, FileContentResponse, FileEntry, FileGitChange,
+    CliInstallAccepted, CommitGraph, CreateAccountRequest, CreateAgentRequest,
+    CreateRunRequest, DeleteRunResponse, UpdateWorkTeamRequest, EgressFingerprint, ErrorCode, FEATURES, FileContentResponse, FileEntry, FileGitChange,
     FileKind, FileSearchResponse, FileStatusEntry, FileStatusResponse, FileTreeResponse,
     FinishRequest, GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph,
     GitGraphRef, GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef,
-    GraphRefKind, HealthResponse, HubInfo, ImageContent, InitRepoRequest, LandRequest,
-    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse, ListCouncilsResponse,
+    GraphRefKind, HealthResponse, HubInfo, ImageContent, LandRequest,
+    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse,
     ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
     ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent,
     PluginInfo, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
     RenameWorkRequest,
-    ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunCostResponse, RunDetail, RunTrace,
+    ResolvePathsRequest, ResolvePathsResponse, ResolvedPath, RunDetail, RunTrace,
     SearchSessionsResponse, SendMessageRequest, SendMessageResponse, SetAccountEgressRequest,
-    SetModelRequest, SetPluginModelsRequest, SetTopicRequest, StartCouncilRequest,
-    TaskReviewRequest, TaskTrace, ToolCallDetailResponse, Transcript, TurnDiffResponse,
+    SetModelRequest, SetPluginModelsRequest, SetTopicRequest,
+    TaskTrace, ToolCallDetailResponse, Transcript, TurnDiffResponse,
     UpdateAccountRequest, UpdateRunPolicyRequest, UploadAvatarsRequest, UploadAvatarsResponse,
-    UsageGroup, UsageResponse, UsageSeriesGroup, UsageSeriesRange, UsageSeriesResponse,
-    VerifyingTask, WorkDetail,
+    UsageGroup, UsageResponse, VerifyingTask, WorkDetail,
 };
 use crossagents_core::{
     Account, AccountStatus, Agent, AgentId, AgentKey, AgentProfile, AgentStatus, Attachment,
@@ -49,7 +47,7 @@ use crossagents_core::{
     LandMode, MessageId, MessageSource, Run, RunConfig, RunId, Store, Task, TaskId,
 };
 use crossagents_orchestrator::{
-    Approval, DeleteRun, FileError, FilesScope, GitError, GitWorkspaces, NewRun, Orchestrator,
+    Approval, DeleteRun, FileError, FilesScope, GitError, NewRun, Orchestrator,
     files as workspace_files, gitview,
 };
 
@@ -96,6 +94,8 @@ pub struct AppState {
     /// The read-only token (`<home>/token-read`).
     pub read_token: String,
     pub home: PathBuf,
+    /// The notice of a fresh start (old data moved aside), shown in `/v1/info`.
+    pub fresh_start: Option<String>,
     pub started_at: DateTime<Utc>,
     pub shutdown: CancellationToken,
     /// Set: stopping the hub stops every agent too. Clear: agents in runtime hosts are
@@ -115,7 +115,7 @@ pub struct AppState {
     pub self_check: Arc<crate::self_check::SelfCheck>,
     /// The person's terminals on this machine.
     pub terminals: Arc<crate::terminal::Terminals>,
-    /// The built-in hole-punching entrance (docs/MULTI-NODE.md §14).
+    /// The built-in hole-punching entrance.
     pub link: Arc<crate::link::LinkService>,
     /// Unified network defaults, exit probes, and anti-CN direct protection.
     pub network: Arc<crate::network::NetworkService>,
@@ -147,11 +147,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/hub/name", post(set_hub_name))
         .route("/v1/agents", get(list_agents).post(create_agent))
         .route("/v1/session-candidates", get(session_candidates))
-        .route(
-            "/v1/sessions/import",
-            get(crate::session_import::import_candidates)
-                .post(crate::session_import::import_session),
-        )
         .route(
             "/v1/agents/{key}/chat",
             post(start_chat).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)),
@@ -191,7 +186,6 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(interrupt_execution),
         )
         .route("/v1/agents/{key}/resume-command", get(resume_command))
-        .route("/v1/agents/{key}/connect", post(connect_agent))
         .route(
             "/v1/avatars",
             get(list_avatars)
@@ -199,16 +193,8 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT)),
         )
         .route("/v1/avatars/{id}", get(get_avatar).delete(delete_avatar))
-        .route(
-            "/v1/profile",
-            get(get_user_profile)
-                .post(set_user_profile)
-                .layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT)),
-        )
         .route("/v1/notes", get(list_notes))
         .route("/v1/search/sessions", get(search_sessions))
-        .route("/v1/council", get(list_councils).post(start_council))
-        .route("/v1/council/{id}", get(get_council))
         .route("/v1/background", get(background))
         .route("/v1/background/reminders/{id}", delete(cancel_reminder))
         .route("/v1/extensions", get(list_extensions))
@@ -235,13 +221,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/plugins/{name}/upgrade", post(upgrade_plugin))
         .route("/v1/plugins/{name}/self-check", post(self_check_plugin))
         .route("/v1/usage", get(usage))
-        .route("/v1/usage/series", get(usage_series))
         .route("/v1/accounts", get(list_accounts).post(create_account))
-        .route(
-            "/v1/accounts/import",
-            get(crate::account_import::import_candidates)
-                .post(crate::account_import::import_account),
-        )
         .route("/v1/quota", get(quota))
         .route("/v1/questions", get(list_questions))
         .route("/v1/questions/{id}/answer", post(answer_question))
@@ -262,10 +242,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/egress/proxies", post(save_egress_proxy))
         .route("/v1/network", get(get_network).post(update_network))
         .route("/v1/network/probe", post(probe_network))
-        .route("/v1/works", get(list_works).post(create_work))
+        .route("/v1/works", get(list_works))
         .route("/v1/works/{id}", get(get_work))
         .route("/v1/works/{id}/title", post(rename_work))
-        .route("/v1/works/{id}/runs", post(create_work_run))
         .route("/v1/works/{id}/team", put(update_work_team))
         .route("/v1/history", get(list_history))
         .route(
@@ -283,13 +262,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/runs/{key}/finish", post(finish_run))
         .route("/v1/runs/{key}/apply", post(apply_run))
         .route("/v1/runs/{key}/integration", get(run_integration))
-        .route("/v1/runs/{key}/cleanup", post(cleanup_run))
         .route("/v1/runs/{key}/diff", get(run_diff))
         .route("/v1/runs/{key}/trace", get(run_trace))
-        .route("/v1/runs/{key}/retro", get(run_retro))
-        .route("/v1/runs/{key}/cost", get(run_cost))
-        .route("/v1/runs/{key}/tasks/{task}/diff", get(task_diff))
-        .route("/v1/runs/{key}/tasks/{task}/review", post(review_task))
         .route("/v1/agents/{key}/files/tree", get(agent_files_tree))
         .route("/v1/agents/{key}/files/content", get(agent_files_content))
         .route("/v1/agents/{key}/files/status", get(agent_files_status))
@@ -334,12 +308,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/git/commits/{sha}", get(git_commit))
         .route("/v1/git/commits/{sha}/diff", get(git_commit_diff))
         .route("/v1/git/graph", get(git_graph))
-        .route("/v1/repos/init", post(init_repo))
         .route("/v1/events", get(events))
         .route("/v1/shutdown", post(shutdown))
-        .merge(crate::api_expertise::router())
-        .merge(crate::api_projects::router())
-        .merge(crate::lessons::router())
         .merge(crate::api_terminal::router())
         .merge(crate::api_nodes::control_router())
         .merge(crate::browser::router())
@@ -394,7 +364,7 @@ impl AppError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, message)
     }
 
-    /// The same error, saying why a message was refused (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// The same error, saying why a message was refused.
     fn with_reason(self, reason: QueuedReason) -> Self {
         Self(self.0, self.1.with_reason(reason))
     }
@@ -494,7 +464,7 @@ async fn require_token(
         )
         .into_response();
     };
-    // The policy point (docs/tasks/DOGFOOD.md §7): the route's level against the grant's.
+    // The policy point: the route's level against the grant's.
     let pattern = request
         .extensions()
         .get::<MatchedPath>()
@@ -689,6 +659,7 @@ fn build_hub_info(state: &AppState) -> HubInfo {
             os: crossagents_core::DeviceOs::current(),
             hostname: effective_hub_name(&state.home),
         }),
+        fresh_start: state.fresh_start.clone(),
     }
 }
 
@@ -805,28 +776,18 @@ async fn list_agents(
             .await?,
         );
     }
-    // Who each one is now: its claim, the teammate a session came from, its strengths.
+    // Who each one is now: its claim.
     let relations =
-        crossagents_orchestrator::relations::Relations::of(state.store().as_ref(), &agents).await?;
+        crossagents_orchestrator::relations::Relations::of(state.store().as_ref()).await?;
     let now = agents
         .iter()
         .map(|a| relations.now.get(&a.id).cloned())
-        .collect();
-    let session_of = agents
-        .iter()
-        .map(|a| relations.session_of.get(&a.id).cloned())
-        .collect();
-    let strengths = agents
-        .iter()
-        .map(|a| relations.strengths_of(a.id).to_vec())
         .collect();
     Ok(Json(ListAgentsResponse {
         agents,
         unusable,
         unguarded,
         now,
-        session_of,
-        strengths,
     }))
 }
 
@@ -1011,8 +972,7 @@ async fn create_agent(
     )
     .await?;
     if let Some(node) = &remote_node {
-        if req.plugin != crossagents_core::EXTERNAL_PLUGIN
-            && !node.plugins.is_empty()
+        if !node.plugins.is_empty()
             && !node
                 .plugins
                 .iter()
@@ -1036,9 +996,7 @@ async fn create_agent(
             )));
         }
     } else {
-        if req.plugin != crossagents_core::EXTERNAL_PLUGIN
-            && !state.runtime.plugins().contains(&req.plugin)
-        {
+        if !state.runtime.plugins().contains(&req.plugin) {
             return Err(AppError::bad_request(format!(
                 "unknown plugin {:?} (available: {})",
                 req.plugin,
@@ -1046,10 +1004,9 @@ async fn create_agent(
             )));
         }
         // A CLI older than the description's minimum does not register an agent
-        // (docs/research/multica.md §2.9). A CLI that has not answered its version yet is
+        //. A CLI that has not answered its version yet is
         // started as before: unknown is not too old.
-        if req.plugin != crossagents_core::EXTERNAL_PLUGIN
-            && let Some(driver) = state.runtime.plugins().get(&req.plugin)
+        if let Some(driver) = state.runtime.plugins().get(&req.plugin)
             && let Some(status) = driver.cli_status().await
         {
             let version = status
@@ -1255,7 +1212,7 @@ async fn get_agent(
     Ok(Json(state.store().get_agent(&AgentKey::parse(&key)).await?))
 }
 
-/// Replaces the agent's card. A new persona reaches the agent when its next session opens.
+/// Replaces the agent's card (display name, avatar, colour).
 async fn update_profile(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
@@ -1280,7 +1237,7 @@ async fn update_profile(
 const CURSOR_WINDOWS_GUARD_ERROR: &str = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 
 /// `POST /v1/agents/{key}/settings`: which of Claude Code's settings the agent loads, and
-/// whether their hooks may run (docs/tasks/DOGFOOD.md §6, SELF.md §B5). The CLI reads both
+/// whether their hooks may run. The CLI reads both
 /// only at launch, so an idle session is stopped and resumes with them on the next message; a
 /// busy one keeps the old ones until it next starts.
 async fn agent_settings(
@@ -1453,17 +1410,24 @@ async fn transcript(
     } else {
         (fold.turns.clone(), None, None)
     };
-    // The conversation's spend includes its recruits': nothing is spent out of sight.
+    // The work group the conversation leads, and its team.
+    let work = state
+        .store()
+        .list_works()
+        .await?
+        .into_iter()
+        .find(|w| w.lead == agent.id);
+    let team = work.as_ref().map(|w| w.team.clone()).unwrap_or_default();
+    let work_id = work.as_ref().map(|w| w.id);
+    // The conversation's spend includes its teammates': nothing is spent out of sight.
     // Skip scanning recruits on `slim=true` progressive mobile requests to keep latency minimal.
     let conversation_cost_usd = if slim {
         fold.usage.as_ref().and_then(|u| u.cost_usd)
     } else {
         let mut costs = vec![fold.usage.as_ref().and_then(|u| u.cost_usd)];
-        for recruit in state.store().list_agents().await? {
-            if recruit.recruiter() == Some(agent.id) {
-                let recruit = fold_agent(&state, recruit.id).await?;
-                costs.push(recruit.fold.usage.as_ref().and_then(|u| u.cost_usd));
-            }
+        for member in &team {
+            let member = fold_agent(&state, *member).await?;
+            costs.push(member.fold.usage.as_ref().and_then(|u| u.cost_usd));
         }
         costs
             .iter()
@@ -1475,7 +1439,7 @@ async fn transcript(
     let exit = in_error.then(|| fold.last_exit.clone()).flatten();
     let capabilities = state.runtime.capabilities(&agent).await;
     // What the session does with messages, from the hub's inbox: one answer for "busy" and
-    // "next" (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
+    // "next".
     let delivery = state.runtime.delivery_state(&agent).await;
     Ok(Json(Transcript {
         agent,
@@ -1486,6 +1450,8 @@ async fn transcript(
         usage: fold.usage.clone(),
         switches: fold.switches.clone(),
         conversation_cost_usd,
+        work_id,
+        team,
         error,
         exit,
         last_seq: head.max(fold.last_seq),
@@ -1643,7 +1609,7 @@ async fn set_agent_cwd(
     Ok(Json(state.runtime.place(&parsed_key, &cwd, false).await?))
 }
 
-/// What the session works on for a run now (docs/tasks/S1.md §3.3).
+/// What the session works on for a run now.
 async fn agent_execution(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
@@ -1665,7 +1631,7 @@ async fn agent_execution(
     Ok(Json(AgentExecutionResponse { execution }))
 }
 
-/// The command that carries the session on in its own CLI (docs/TODO.md §十五). Always 200
+/// The command that carries the session on in its own CLI. Always 200
 /// for a known agent: why it cannot be done is part of the answer.
 async fn resume_command(
     State(state): State<Arc<AppState>>,
@@ -1698,7 +1664,7 @@ async fn archive_agent(
         .runtime
         .archive(&AgentKey::parse(&key), req.archived)
         .await?;
-    // A lead keeping an ended run's checkout gives it up while archived (docs/tasks/W1.md §11).
+    // A lead keeping an ended run's checkout gives it up while archived.
     let checkout = if req.archived {
         state.orchestrator.lead_left(&agent).await
     } else {
@@ -1720,60 +1686,54 @@ async fn set_model(
         .map(|m| m.trim().to_owned())
         .filter(|m| !m.is_empty());
     let effort = req.effort.map(|e| e.trim().to_owned());
+    let key = AgentKey::parse(&key);
+    let speed = compatible_speed(&state, &key, model.as_deref(), req.speed).await;
     Ok(Json(
-        state
-            .runtime
-            .set_model(&AgentKey::parse(&key), model, effort)
-            .await?,
+        state.runtime.set_model(&key, model, effort, speed).await?,
     ))
 }
 
-/// Lets an agent that runs outside the hub join: a fresh token (the previous one stops
-/// working) and the MCP configuration to paste into it.
-async fn connect_agent(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-) -> ApiResult<Json<ConnectInfo>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if agent.plugin != crossagents_core::EXTERNAL_PLUGIN {
-        return Err(AppError::bad_request(format!(
-            "{} is run by the hub; only external agents connect themselves",
-            agent.name
-        )));
+/// The speed tier to store for a model switch: what was asked for (or the agent's current
+/// one), unless the logins report that the model does not offer it, then the standard speed
+/// (`Some("")`). `None` leaves the agent's speed alone. A model the logins have not reported
+/// yet keeps the speed: the cache may simply not be loaded.
+async fn compatible_speed(
+    state: &AppState,
+    key: &AgentKey,
+    model: Option<&str>,
+    asked: Option<String>,
+) -> Option<String> {
+    let asked = asked.map(|s| s.trim().to_owned());
+    let Ok(agent) = state.store().get_agent(key).await else {
+        return asked;
+    };
+    let current = agent
+        .config
+        .get("speed")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let target = asked.as_deref().or(current).unwrap_or("");
+    let model = model.or(agent.model.as_deref());
+    if target.is_empty() {
+        return asked;
     }
-    let token = state.tokens.issue(agent.id).await;
-    let (command, args) = state
-        .mcp_command
-        .split_first()
-        .map(|(c, a)| (c.clone(), a.to_vec()))
-        .unwrap_or_default();
-    let env = serde_json::json!({
-        crate::collab::URL_ENV: state.url,
-        crate::collab::TOKEN_ENV: token,
-    });
-    let json_config = serde_json::to_string_pretty(&serde_json::json!({
-        "mcpServers": { "crossagents": { "command": command, "args": args, "env": env } }
-    }))
-    .unwrap_or_default();
-    let toml_args = args
+    let Some(model) = model else {
+        return asked;
+    };
+    if !state
+        .accounts
+        .offered_models(&agent.plugin)
+        .await
         .iter()
-        .map(|a| format!("{a:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let toml_config = format!(
-        "[mcp_servers.crossagents]\ncommand = {command:?}\nargs = [{toml_args}]\nenv = {{ {} = {:?}, {} = {:?} }}\n",
-        crate::collab::URL_ENV,
-        state.url,
-        crate::collab::TOKEN_ENV,
-        token
-    );
-    Ok(Json(ConnectInfo {
-        agent: agent.name,
-        token,
-        json_config,
-        toml_config,
-        instructions: crossagents_orchestrator::protocol::guide(agent.role),
-    }))
+        .any(|m| m == model)
+    {
+        return asked;
+    }
+    let offered = state.accounts.offered_model_speeds(&agent.plugin).await;
+    let takes = offered
+        .get(model)
+        .is_some_and(|speeds| speeds.iter().any(|s| s.id == target));
+    if takes { asked } else { Some(String::new()) }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1848,74 +1808,6 @@ async fn search_sessions(
         })
         .await?;
     Ok(Json(SearchSessionsResponse { query: q, hits }))
-}
-
-#[derive(Deserialize)]
-struct CouncilListQuery {
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[derive(Deserialize)]
-struct StartCouncilQuery {
-    /// When `false` (default for GUI live polling), returns the initial `Running` record at once
-    /// while seats execute in the background. When `true` (default), waits until completion.
-    #[serde(default = "default_wait_true")]
-    wait: bool,
-}
-
-fn default_wait_true() -> bool {
-    true
-}
-
-/// `GET /v1/council`: list recent multi-model council consultations, newest first.
-async fn list_councils(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<CouncilListQuery>,
-) -> ApiResult<Json<ListCouncilsResponse>> {
-    let councils = state
-        .store()
-        .list_councils(query.limit.unwrap_or(25).clamp(1, 100))
-        .await?;
-    Ok(Json(ListCouncilsResponse { councils }))
-}
-
-/// `GET /v1/council/{id}`: fetch one council consultation record (including live seat progress).
-async fn get_council(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crossagents_core::CouncilRecord>> {
-    let record = state.store().get_council(&id).await?;
-    Ok(Json(record))
-}
-
-/// `POST /v1/council`: start a multi-model council consultation across 2..=5 seats.
-async fn start_council(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<StartCouncilQuery>,
-    Json(req): Json<StartCouncilRequest>,
-) -> ApiResult<Json<crossagents_core::CouncilRecord>> {
-    let (initial, handle) = crate::council::start_council(
-        state.runtime.clone(),
-        state.bus.clone(),
-        crate::council::CouncilParams {
-            question: req.question,
-            context: req.context,
-            mode: req.mode,
-            members: req.members,
-            cwd: req.cwd,
-            requested_by: req.requested_by,
-            home: state.home.clone(),
-        },
-    )
-    .await?;
-    if !query.wait {
-        return Ok(Json(initial));
-    }
-    let finished = handle
-        .await
-        .map_err(|e| AppError::from(CoreError::Agent(format!("council task panicked: {e}"))))?;
-    Ok(Json(finished))
 }
 
 /// The background board: every agent's reminders and watches, and the tasks being verified.
@@ -2129,7 +2021,7 @@ async fn send_message(
                 );
             }
             // The write timed out: it may or may not have arrived. The GUI shows this code
-            // as "不确定发没发出去，先别重发" (docs/tasks/DELIVERY-AUDIT.md §3).
+            // as "不确定发没发出去，先别重发".
             Err(SteerFailure::Unknown { error: why, .. }) => {
                 return Err(AppError::new(
                     StatusCode::GATEWAY_TIMEOUT,
@@ -2160,8 +2052,7 @@ fn message_response(delivery: Delivery) -> SendMessageResponse {
 }
 
 /// `POST /v1/agents/{key}/messages/{id}/send-now`: moves a waiting message to the front of
-/// the line and interrupts the running turn, keeping its id
-/// (docs/tasks/DELIVERY-AUDIT.md §2). A message that already started, or one nobody knows,
+/// the line and interrupts the running turn, keeping its id. A message that already started, or one nobody knows,
 /// is a conflict and leaves the queue as it was.
 async fn send_now_message(
     State(state): State<Arc<AppState>>,
@@ -2205,7 +2096,7 @@ async fn store_uploads(
         return Ok(Vec::new());
     }
     let agent = state.store().get_agent(key).await?;
-    // Refuse a kind the agent does not take, before storing anything (docs/TODO.md §7); an
+    // Refuse a kind the agent does not take, before storing anything; an
     // ACP agent declares its kinds when its session starts.
     let support = state
         .runtime
@@ -2287,85 +2178,6 @@ async fn get_avatar(
         .ok_or_else(|| CoreError::NotFound { kind: "avatar", id }.into())
 }
 
-const USER_PROFILE_MAX_AVATAR_BYTES: usize = 512 * 1024;
-
-fn normalize_user_avatar(raw: &str) -> Result<Option<String>, AppError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let b64 = match trimmed.strip_prefix("data:") {
-        Some(rest) => {
-            let Some((meta, payload)) = rest.split_once(',') else {
-                return Err(AppError::bad_request("invalid user avatar"));
-            };
-            if !meta.starts_with("image/") || !meta.ends_with(";base64") {
-                return Err(AppError::bad_request("invalid user avatar"));
-            }
-            payload.trim()
-        }
-        None => trimmed,
-    };
-    let bytes = STANDARD
-        .decode(b64.as_bytes())
-        .map_err(|_| AppError::bad_request("invalid user avatar"))?;
-    if bytes.is_empty() || bytes.len() > USER_PROFILE_MAX_AVATAR_BYTES {
-        return Err(AppError::bad_request("invalid user avatar"));
-    }
-    let mime = crate::attachments::sniff(&bytes);
-    if !matches!(mime, "image/png" | "image/jpeg" | "image/webp") {
-        return Err(AppError::bad_request("avatars must be PNG, JPEG or WebP"));
-    }
-    Ok(Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes))))
-}
-
-async fn get_user_profile(
-    State(state): State<Arc<AppState>>,
-) -> Json<crossagents_api_types::UserProfile> {
-    let path = state.home.join("profile.json");
-    let mut profile = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<crossagents_api_types::UserProfile>(&bytes).ok())
-        .unwrap_or_default();
-    if let Some(raw) = profile.avatar.as_deref()
-        && !raw.starts_with("data:")
-        && let Ok(normalized) = normalize_user_avatar(raw)
-    {
-        profile.avatar = normalized;
-    }
-    Json(profile)
-}
-
-async fn set_user_profile(
-    State(state): State<Arc<AppState>>,
-    Json(mut req): Json<crossagents_api_types::UserProfile>,
-) -> ApiResult<Json<crossagents_api_types::UserProfile>> {
-    req.name = req.name.trim().chars().take(32).collect();
-    if let Some(avatar) = req.avatar.as_deref() {
-        req.avatar = normalize_user_avatar(avatar)?;
-    }
-    let path = state.home.join("profile.json");
-    let bytes = serde_json::to_vec_pretty(&req).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            e.to_string(),
-        )
-    })?;
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&path, bytes).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            e.to_string(),
-        )
-    })?;
-    let _ = state.bus.publish(EventKind::ProfileUpdated).await;
-    Ok(Json(req))
-}
-
 async fn delete_avatar(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -2428,7 +2240,7 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         .and_then(|located| located.version.clone());
     let config = registry.config(name);
     // A CLI older than the description's minimum is not registered: no models are offered
-    // for it, and the row says why (docs/research/multica.md §2.9).
+    // for it, and the row says why.
     let below_minimum = config.is_some_and(|config| config.too_old(found.as_deref()));
     let all = match below_minimum {
         true => Vec::new(),
@@ -2441,7 +2253,7 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         Vec::new()
     };
     // What this version did when it ran here; the description's verified series only seeds
-    // it (docs/DESIGN.md §9.4).
+    // it.
     let standing = status
         .as_ref()
         .and_then(|status| status.located.as_ref())
@@ -2507,6 +2319,7 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         models_pinned: registry.models_pinned(name),
         driver: d.kind(),
         capabilities: d.capabilities(),
+        multi_account: state.accounts.multi_account(name),
         // The ACP driver does not pass an effort on, so none is offered there.
         efforts: match d.kind() {
             DriverKind::AcpGeneric => Vec::new(),
@@ -2531,6 +2344,8 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
                 by_model
             }
         },
+        // Only Codex has speed tiers; what its logins report per model (`service_tiers`).
+        speeds_by_model: state.accounts.offered_model_speeds(name).await,
         cli,
     }
 }
@@ -2558,7 +2373,7 @@ async fn set_plugin_models(
 }
 
 /// `POST /v1/plugins/refresh`: looks for the CLIs again and asks each its version, in the
-/// background (docs/DESIGN.md §9.3). `202` at once, never waiting for a subprocess; every
+/// background. `202` at once, never waiting for a subprocess; every
 /// probe that ends publishes `plugin.changed`, so a client re-reads `GET /v1/plugins` and
 /// its rows turn into what the machine has now. `?plugin=<name>` looks for just that one.
 ///
@@ -2637,7 +2452,7 @@ struct RefreshPluginsQuery {
 
 /// `POST /v1/plugins/{name}/install`: runs the description's install command on this machine
 /// (admin: it executes a program here). `202` once it starts; the event stream says how it
-/// went (docs/DESIGN.md §9.3).
+/// went.
 async fn install_plugin(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
@@ -2759,21 +2574,6 @@ async fn agent_id(state: &AppState, key: &str) -> ApiResult<AgentId> {
     Ok(state.store().get_agent(&AgentKey::parse(key)).await?.id)
 }
 
-async fn create_work(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<CreateWorkRequest>,
-) -> ApiResult<(StatusCode, Json<crossagents_core::Work>)> {
-    if req.title.trim().is_empty() {
-        return Err(CoreError::Conflict("the work title is empty".into()).into());
-    }
-    let lead = state.store().get_agent(&AgentKey::parse(&req.lead)).await?;
-    let work = state
-        .orchestrator
-        .create_work_group(&req.title, lead.home().to_path_buf(), lead.id)
-        .await?;
-    Ok((StatusCode::CREATED, Json(work)))
-}
-
 /// `POST /v1/works/{id}/title`: renames a work group. A blank title is refused, as
 /// `create_work` refuses one; the stored group keeps its runs and lead.
 async fn rename_work(
@@ -2858,28 +2658,13 @@ async fn list_history(
     }))
 }
 
-async fn create_work_run(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(req): Json<CreateWorkRunRequest>,
-) -> ApiResult<(StatusCode, Json<Run>)> {
-    let id = id
-        .parse::<crossagents_core::WorkId>()
-        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
-    let run = state
-        .orchestrator
-        .create_work_round(id, req.request, req.title, req.from.as_deref())
-        .await?;
-    Ok((StatusCode::CREATED, Json(run)))
-}
-
-/// `PUT /v1/works/{id}/team`: changes the team of the group's latest round (see
-/// [`Orchestrator::set_work_team`]); returns that round.
+/// `PUT /v1/works/{id}/team`: changes the group's team (see [`Orchestrator::set_work_team`]);
+/// returns the group.
 async fn update_work_team(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(req): Json<UpdateWorkTeamRequest>,
-) -> ApiResult<Json<Run>> {
+) -> ApiResult<Json<crossagents_core::Work>> {
     let id = id
         .parse::<crossagents_core::WorkId>()
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
@@ -2900,10 +2685,6 @@ async fn create_run(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateRunRequest>,
 ) -> ApiResult<(StatusCode, Json<Run>)> {
-    let escalate = match &req.escalate {
-        Some(key) => Some(agent_id(&state, key).await?),
-        None => None,
-    };
     let reviewer = match &req.reviewer {
         Some(key) => Some(agent_id(&state, key).await?),
         None => None,
@@ -2918,7 +2699,7 @@ async fn create_run(
         None => planner,
     };
     // The planner's workspace, wherever it works now (an ended run's checkout, say), from
-    // the branch it is on (docs/tasks/S1.md §3.2).
+    // the branch it is on.
     let planner_agent = state.store().get_agent(&AgentKey::Id(planner)).await?;
     let (repo, base_branch) = (planner_agent.home().to_path_buf(), None);
     let attachments = store_uploads(
@@ -2940,10 +2721,8 @@ async fn create_run(
             .unwrap_or(crossagents_core::LeadPlace::Worktree),
         config: RunConfig {
             worker,
-            escalate,
             reviewer,
             auto_approve: req.auto_approve,
-            max_parallel: req.max_parallel.unwrap_or(RunConfig::DEFAULT_MAX_PARALLEL),
             max_attempts: req.max_attempts.unwrap_or(RunConfig::DEFAULT_MAX_ATTEMPTS),
             team,
             policy: req.policy.unwrap_or_default(),
@@ -2994,9 +2773,24 @@ async fn approve_run(
         };
         assignees.push((task, worker));
     }
+    let overrides = req
+        .overrides
+        .into_iter()
+        .flatten()
+        .map(|(task, pick)| {
+            (
+                task,
+                crossagents_orchestrator::TaskOverride {
+                    model: pick.model,
+                    effort: pick.effort,
+                },
+            )
+        })
+        .collect();
     let approval = Approval {
         policy: req.policy,
         assignees,
+        overrides,
     };
     state.orchestrator.approve(id, approval).await?;
     run_detail(&state, id).await
@@ -3022,7 +2816,7 @@ async fn cancel_run(
 }
 
 /// What `DELETE /v1/runs/{key}` takes: delete the run's branches too, and delete it even with
-/// uncommitted work in its checkout (docs/tasks/R1.md §3.2).
+/// uncommitted work in its checkout.
 #[derive(Debug, Default, Deserialize)]
 struct DeleteRunQuery {
     #[serde(default)]
@@ -3085,18 +2879,17 @@ async fn update_run_policy(
 ) -> ApiResult<Json<RunDetail>> {
     if req.continuation.is_none()
         && !req.reset_attempts
-        && req.lead_models.is_none()
         && req.plan_approval.is_none()
         && req.land.is_none()
     {
         return Err(AppError::bad_request(
-            "say what to change: continuation (on or off, with its limits), lead_models, plan_approval, land, or reset_attempts",
+            "say what to change: continuation (on or off, with its limits), plan_approval, land, or reset_attempts",
         ));
     }
     let id = resolve_run(&state, &key).await?;
     // Under the run's lock, as the continuation clock reads and writes the same record: a
     // pass that read the run before this write wrote its copy back after it, and the person's
-    // change (a new cap, the stuck report) was silently gone.
+    // change (a new cap) was silently gone.
     let guard = state.orchestrator.lock_run(id).await;
     let mut run = state.store().get_run(id).await?;
     if let Some(plan_approval) = req.plan_approval {
@@ -3111,20 +2904,6 @@ async fn update_run_policy(
     if let Some(land) = req.land {
         run.config.policy.land = land;
     }
-    if let Some(lead_models_update) = req.lead_models {
-        run.config.policy.lead_models = lead_models_update.and_then(|mut m| {
-            m.plan = m.plan.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-            m.coordinate = m
-                .coordinate
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            m.verify = m
-                .verify
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            m.is_set().then_some(m)
-        });
-    }
     if let Some(update) = req.continuation {
         if update.enabled {
             // Kept as a value and edited field by field: a limit the request does not
@@ -3136,11 +2915,6 @@ async fn update_run_policy(
             }
             if let Some(interval_seconds) = update.interval_seconds {
                 policy.interval_seconds = interval_seconds;
-            }
-            // Stated or not is the question here: `null` turns the stuck report off, while
-            // saying nothing about it keeps the run's own setting.
-            if let Some(stuck_minutes) = update.stuck_minutes {
-                policy.stuck_minutes = stuck_minutes;
             }
             run.config.policy.continuation = Some(policy);
         } else {
@@ -3181,26 +2955,7 @@ async fn update_run_policy(
     run_detail(&state, id).await
 }
 
-/// `GET /v1/runs/{key}/retro`: the run's retro as Markdown (docs/tasks/SELF.md C1), folded
-/// from its trace and its `issue/` notes. Only a run that ended has one. The caller writes
-/// it where it belongs: the command line in the repository of the current directory, the
-/// lead's `run_retro` in its own checkout.
-async fn run_retro(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let id = resolve_run(&state, &key).await?;
-    let run = state.store().get_run(id).await?;
-    let doc = crate::retro::document(&**state.store(), &run).await?;
-    Ok(Json(serde_json::json!({
-        "run": run.id,
-        "markdown": doc.markdown,
-        "findings": doc.findings,
-        "issues": doc.issues,
-    })))
-}
-
-/// What happened in a run, by task, from its events (docs/tasks/DOGFOOD.md §8).
+/// What happened in a run, by task, from its events.
 async fn run_trace(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
@@ -3240,18 +2995,6 @@ async fn run_trace(
     Ok(Json(trace))
 }
 
-/// What the run spent, split by agent and model — its cost bar
-/// (docs/research/multica.md §十三).
-async fn run_cost(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-) -> ApiResult<Json<RunCostResponse>> {
-    let id = resolve_run(&state, &key).await?;
-    Ok(Json(
-        crate::run_cost::compute(state.store().as_ref(), id).await?,
-    ))
-}
-
 /// A task of `run` by id or key (`auth` or `#auth`).
 async fn resolve_task(state: &AppState, run: RunId, key: &str) -> ApiResult<TaskId> {
     if let Ok(id) = key.parse::<TaskId>() {
@@ -3281,18 +3024,6 @@ fn changes_response(changes: crossagents_orchestrator::Changes) -> Json<ChangesR
         diff: changes.diff,
         truncated: changes.truncated,
     })
-}
-
-/// Everything a task changed, for the person's review (docs/tasks/DOGFOOD.md §2).
-async fn task_diff(
-    State(state): State<Arc<AppState>>,
-    Path((key, task)): Path<(String, String)>,
-) -> ApiResult<Json<ChangesResponse>> {
-    let run = resolve_run(&state, &key).await?;
-    let task = resolve_task(&state, run, &task).await?;
-    Ok(changes_response(
-        state.orchestrator.task_changes(run, task).await?,
-    ))
 }
 
 /// What landing the run would bring into its base branch.
@@ -3421,7 +3152,7 @@ async fn agent_commit_diff(
 }
 
 // ---------------------------------------------------------------------------------------
-// Git view (read-only, docs/TODO.md §14)
+// Git view (read-only)
 
 /// What `GET /v1/git/*` takes: the project directory, and the graph's limit.
 #[derive(Debug, Default, Deserialize)]
@@ -3987,48 +3718,6 @@ async fn files_resolve(
     }))
 }
 
-/// The person's comments on a task, to its worker; optionally sends the task back.
-async fn review_task(
-    State(state): State<Arc<AppState>>,
-    Path((key, task)): Path<(String, String)>,
-    Json(req): Json<TaskReviewRequest>,
-) -> ApiResult<Json<Task>> {
-    let run = resolve_run(&state, &key).await?;
-    let task = resolve_task(&state, run, &task).await?;
-    let remarks = req
-        .comments
-        .into_iter()
-        .map(|c| crossagents_orchestrator::Remark {
-            path: c.path,
-            line: c.line,
-            old_side: c.side == Some(DiffSide::Old),
-            text: c.text,
-        })
-        .collect();
-    Ok(Json(
-        state
-            .orchestrator
-            .review_task(run, task, remarks, req.note, req.rework)
-            .await?,
-    ))
-}
-
-/// The person puts a run's directory under git, for the runs after it.
-async fn init_repo(Json(req): Json<InitRepoRequest>) -> ApiResult<Json<InitRepoRequest>> {
-    GitWorkspaces.init(std::path::Path::new(&req.path)).await?;
-    Ok(Json(req))
-}
-
-/// Explicitly cleans a finished run's managed workspaces while retaining its history.
-async fn cleanup_run(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-    Query(q): Query<DeleteRunQuery>,
-) -> ApiResult<Json<crossagents_orchestrator::DeletedRun>> {
-    let id = resolve_run(&state, &key).await?;
-    Ok(Json(state.orchestrator.cleanup_run(id, q.force).await?))
-}
-
 /// The person closes a run; open tasks are cancelled.
 async fn finish_run(
     State(state): State<Arc<AppState>>,
@@ -4040,8 +3729,7 @@ async fn finish_run(
     run_detail(&state, id).await
 }
 
-/// `POST /v1/runs/{key}/apply` — write the workers' results into the person's own directory
-/// (docs/tasks/LEAD.md §6, §10): three-way, once, and never a commit there. Safe to call
+/// `POST /v1/runs/{key}/apply` — write the workers' results into the person's own directory: three-way, once, and never a commit there. Safe to call
 /// again: a result already applied writes nothing.
 async fn apply_run(
     State(state): State<Arc<AppState>>,
@@ -4052,7 +3740,7 @@ async fn apply_run(
 }
 
 /// `GET /v1/runs/{key}/integration` — what the workers did, which the person's own directory
-/// does not hold until an apply (docs/tasks/LEAD.md §6): the diff against the dispatch
+/// does not hold until an apply: the diff against the dispatch
 /// snapshot, and the integration commit already applied, if any.
 async fn run_integration(
     State(state): State<Arc<AppState>>,
@@ -4301,7 +3989,23 @@ async fn update_account_route(
     Path(id): Path<String>,
     Json(req): Json<UpdateAccountRequest>,
 ) -> ApiResult<Json<Account>> {
+    let relay_changed = req.api.is_some();
     let updated = state.accounts.update(&id, req).await?;
+    if relay_changed && updated.id == id {
+        // A session reads its endpoint and key when it starts: idle ones on this account
+        // start again with the new ones on their next message.
+        if let Ok(agents) = state.store().list_agents().await {
+            for mut agent in agents {
+                if agent.status == AgentStatus::Idle
+                    && state.accounts.account_for(&agent).await.as_deref() == Some(id.as_str())
+                {
+                    let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                    agent.status = AgentStatus::Stopped;
+                    let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
+                }
+            }
+        }
+    }
     if updated.id != id {
         state.self_check.rename_account(&id, &updated.id);
         if let Ok(agents) = state.store().list_agents().await {
@@ -4354,7 +4058,7 @@ async fn self_check_account(
 }
 
 /// The person dealt with what paused the account for risk (or it was a false alarm) and
-/// turns it back on (docs/ACCOUNT-RISK.md 「风控熔断」): the pause and the signals counted
+/// turns it back on: the pause and the signals counted
 /// so far go, and the next status read is a fresh one. The agents it stopped stay stopped
 /// until someone talks to them again. Re-arming an account that is not paused changes
 /// nothing but the read.
@@ -4440,53 +4144,6 @@ async fn usage(
     ))
 }
 
-#[derive(Debug, Deserialize)]
-struct UsageSeriesParams {
-    #[serde(default)]
-    range: Option<String>,
-    #[serde(default)]
-    group: Option<String>,
-    #[serde(default)]
-    source: Option<String>,
-}
-
-/// `GET /v1/usage/series`: token use and cost day by day, across accounts (see
-/// [`crate::usage_series`]). Defaults: the last 30 days, one total, every account.
-async fn usage_series(
-    State(state): State<Arc<AppState>>,
-    Query(params): Query<UsageSeriesParams>,
-) -> ApiResult<Json<UsageSeriesResponse>> {
-    let range = match params.range.as_deref().unwrap_or("30d") {
-        "7d" => UsageSeriesRange::Days7,
-        "30d" => UsageSeriesRange::Days30,
-        "90d" => UsageSeriesRange::Days90,
-        "all" => UsageSeriesRange::All,
-        other => {
-            return Err(AppError::bad_request(format!(
-                "range must be 7d, 30d, 90d or all, not {other:?}"
-            )));
-        }
-    };
-    let group = match params.group.as_deref().unwrap_or("total") {
-        "total" => UsageSeriesGroup::Total,
-        "model" => UsageSeriesGroup::Model,
-        "origin" => UsageSeriesGroup::Origin,
-        "agent" => UsageSeriesGroup::Agent,
-        "run" => UsageSeriesGroup::Run,
-        other => {
-            return Err(AppError::bad_request(format!(
-                "group must be total, model, origin, agent or run, not {other:?}"
-            )));
-        }
-    };
-    let query = crate::usage_series::SeriesQuery {
-        range,
-        group,
-        source: params.source.unwrap_or_else(|| "all".into()),
-    };
-    Ok(Json(state.accounts.usage_series(query).await?))
-}
-
 #[derive(Debug, Default, serde::Deserialize)]
 struct ShutdownQuery {
     /// Stop the agents too, instead of leaving those in runtime hosts running.
@@ -4545,7 +4202,7 @@ async fn events(
     let live = state.bus.subscribe();
     let (tx, rx) = mpsc::channel(256);
     // A stream is a viewer: the browser tools answer "open a window" at once when there is
-    // none, instead of waiting 30 s for a GUI that is not running (docs/BROWSER.md).
+    // none, instead of waiting 30 s for a GUI that is not running.
     let viewer = state.orchestrator.viewers().attach();
     let follow = query.follow.unwrap_or(true);
     if query.live.unwrap_or(false) {
@@ -4715,7 +4372,7 @@ fn call_error(e: crate::extensions::CallError) -> AppError {
 }
 
 /// A person's GUI calls an extension tool. It answers at once with 202; the result is
-/// fetched from `GET /v1/extensions/calls/{id}` (docs/EXTENSIONS.md §3).
+/// fetched from `GET /v1/extensions/calls/{id}`.
 ///
 /// The caller is a human, and only a person's credential is one: the policy point refuses an
 /// extension's token on this route, and this checks again, because the one thing this route
@@ -5049,10 +4706,8 @@ mod candidate_policy_tests {
             status: RunStatus::AwaitingApproval,
             config: RunConfig {
                 worker: agent.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![agent.id],
                 policy: RunPolicy::default(),
@@ -5061,7 +4716,7 @@ mod candidate_policy_tests {
             base_branch: "main".into(),
             branch: "run/test".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,

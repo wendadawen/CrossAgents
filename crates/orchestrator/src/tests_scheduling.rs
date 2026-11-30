@@ -1,4 +1,4 @@
-//! Changing a running run's tasks starts what can start at once (docs/TODO.md §十六):
+//! Changing a running run's tasks starts what can start at once:
 //! `task_create`, `task_assign` and `task_update` schedule after they write, so a task they
 //! make ready does not sit pending until some other task next ends.
 //!
@@ -18,7 +18,7 @@ use crossagents_core::{
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::{Value, json};
 
-use crate::engine::{Orchestrator, OrchestratorConfig, worker_prefix};
+use crate::engine::{Orchestrator, OrchestratorConfig};
 use crate::host::AgentHost;
 use crate::verify::Verifier;
 use crate::workspace::{Synced, WorkspaceProvider};
@@ -75,15 +75,6 @@ impl AgentHost for MovingHost {
         self.notices.lock().await.push(line.to_owned());
         Ok(())
     }
-    async fn clone_agent(
-        &self,
-        _: AgentId,
-        _: &str,
-        _: Role,
-        _: &Path,
-    ) -> Result<Agent, CoreError> {
-        Err(CoreError::Unsupported("nothing is recruited here".into()))
-    }
     async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
         Err(CoreError::Unsupported("nothing is recruited here".into()))
     }
@@ -98,9 +89,6 @@ impl AgentHost for MovingHost {
     }
     async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
         Ok(json!({}))
-    }
-    async fn take_inbox(&self, _: AgentId) -> Result<Vec<Value>, CoreError> {
-        Ok(Vec::new())
     }
     async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
         Ok(())
@@ -233,7 +221,6 @@ impl Fixture {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -254,10 +241,8 @@ impl Fixture {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: rex.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 2,
                 max_attempts: 3,
                 team: vec![rex.id, max.id],
                 policy: RunPolicy::default(),
@@ -266,7 +251,7 @@ impl Fixture {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -318,11 +303,14 @@ impl Fixture {
             reviewer_template: None,
             worker_fresh: false,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -808,26 +796,6 @@ async fn an_assigned_pending_task_starts_at_once() {
     assert_eq!(task.worker_template, Some(f.max.id), "{task:?}");
 }
 
-/// A new execution session on the run's escalation teammate is named `e-`, any other worker
-/// `w-` (docs/TODO.md §九): the prefix follows the role, whichever tool hands the task over.
-#[tokio::test]
-async fn a_new_session_is_named_e_on_the_escalation_teammate() {
-    let f = Fixture::new().await;
-    let mut run = f.run.clone();
-    run.config.escalate = Some(f.max.id);
-    let task = f.insert("a", TaskStatus::Pending, &[], None).await;
-
-    assert_eq!(worker_prefix(&run, &task, f.max.id), "e");
-    assert_eq!(worker_prefix(&run, &task, f.rex.id), "w");
-
-    // Escalated by the plan rather than by a handoff: the flag alone decides it too.
-    let escalated = Task {
-        escalated: true,
-        ..task.clone()
-    };
-    assert_eq!(worker_prefix(&run, &escalated, f.max.id), "e");
-}
-
 // ---------------------------------------------------------------------------------------
 // (c) task_update
 
@@ -874,24 +842,6 @@ async fn a_task_updated_while_the_run_is_paused_does_not_start() {
     assert_eq!(task.status, TaskStatus::Pending, "{task:?}");
     assert_eq!(task.depends_on, vec!["done".to_owned()], "{task:?}");
     assert_eq!(task.assignee, None, "{task:?}");
-}
-
-/// The prefix says what the session is, so an escalated task's session is `e-…`. Three places
-/// name a worker (engine's handout, `tasks.rs`'s reassignment, `quota.rs`'s move off a spent
-/// account); they all go through `worker_name`, or the name stops matching the session.
-#[tokio::test]
-async fn an_escalated_task_names_its_session_with_e() {
-    let f = Fixture::new().await;
-    let mut task = f.insert("auth", TaskStatus::Pending, &[], None).await;
-
-    let plain = crate::engine::worker_name(&f.run, &task, f.rex.id);
-    assert!(plain.starts_with("w-"), "{plain}");
-    assert!(plain.ends_with("-auth"), "{plain}");
-
-    task.escalated = true;
-    let escalated = crate::engine::worker_name(&f.run, &task, f.rex.id);
-    assert!(escalated.starts_with("e-"), "{escalated}");
-    assert_eq!(escalated[1..], plain[1..], "only the prefix differs");
 }
 
 #[tokio::test]
@@ -960,8 +910,6 @@ async fn the_team_decides_how_many_tasks_run_at_once() {
         f.store.update_task(&task).await.unwrap();
     }
     let mut run = f.run.clone();
-    // Whatever the old setting says, the team (two) is the limit.
-    run.config.max_parallel = 9;
     let _ = f.orchestrator.schedule_reporting(&mut run).await;
     let tasks = f.store.list_tasks(run.id).await.unwrap();
     let started: Vec<_> = tasks

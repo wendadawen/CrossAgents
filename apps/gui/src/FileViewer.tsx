@@ -67,7 +67,7 @@ function scopeLabel(scope: FileScope): string {
     case "agent":
       return "会话工作目录";
     case "run":
-      return "run 集成分支";
+      return "这一轮的集成分支";
     case "task":
       return "任务工作树";
   }
@@ -363,7 +363,7 @@ function usePaneBrowser(scope: FileScope, saved?: PaneSaved) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAll, reloads]);
 
-  // The working copy's marks; an older hub or a non-git directory simply has none.
+  // The working copy's marks; a non-git directory simply has none.
   useEffect(() => {
     let live = true;
     api.filesStatus(scope).then(

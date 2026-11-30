@@ -1,4 +1,4 @@
-//! Acceptance checks, run by the hub itself (docs/DESIGN.md §8 Verify).
+//! Acceptance checks, run by the hub itself.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::CheckResult;
 use crossagents_core::exec;
-use crossagents_core::process::{self, NoWindow};
+use crossagents_core::process;
 use tokio::process::Command;
 
 use crate::workspace::worktree_env;
@@ -48,8 +48,7 @@ pub trait Verifier: Send + Sync {
 /// Runs each acceptance command in the system shell; all must exit 0. Stops at the first
 /// failure, since later checks usually depend on earlier ones.
 ///
-/// In a run's worktree the whole group holds the checkout's resources first
-/// (docs/tasks/LOCKS.md §6): a `cargo test` an agent started there and the hub's checks take
+/// In a run's worktree the whole group holds the checkout's resources first: a `cargo test` an agent started there and the hub's checks take
 /// turns, by waiting for the lock rather than by failing.
 #[derive(Debug, Clone)]
 pub struct ShellVerifier {
@@ -58,12 +57,12 @@ pub struct ShellVerifier {
     /// Where runs' worktrees live: checks in one get the environment the run's agents there
     /// do (`workspace::worktree_env`), so they build in the same directory.
     pub worktrees: Option<PathBuf>,
-    /// Where the executor's lock files live (`<home>/locks`, docs/tasks/LOCKS.md §4.1).
+    /// Where the executor's lock files live (`<home>/locks`).
     /// `None` runs the checks without holding anything: for a directory outside the
     /// worktrees, or a check that declares no resources, that is what happens anyway.
     pub locks: Option<PathBuf>,
     /// `<home>/shims/<version>`: the directory a check's `PATH` starts with in a run worktree,
-    /// so `cargo` there is the executor's shim (docs/tasks/LOCKS.md §4.6). `None` leaves
+    /// so `cargo` there is the executor's shim. `None` leaves
     /// `PATH` alone.
     pub shims: Option<PathBuf>,
     /// The common user-tool directories appended to a check's `PATH` when they exist
@@ -125,7 +124,7 @@ fn explain(code: Option<i32>, output: String) -> String {
 
 /// Waits for a command's whole tree to end, and ends what is left of it after
 /// [`exec::LEFTOVER_GRACE`] (or at `deadline`, whichever comes first): the build directory
-/// is let go only then (docs/tasks/LOCKS.md §4.3). Before, what was left ran until the
+/// is let go only then. Before, what was left ran until the
 /// check's own deadline, so a lingering `VCTIP.EXE` held every check for its full timeout.
 async fn end_tree(tree: &mut process::Tree, deadline: tokio::time::Instant) {
     let grace = deadline
@@ -271,7 +270,7 @@ impl Verifier for ShellVerifier {
         }
         // One acquisition for the whole group: the checks in a checkout take turns with
         // whatever else works there (an agent's `crossagents exec`, another check), not with
-        // each other (docs/tasks/LOCKS.md §6).
+        // each other.
         let request = exec::Request {
             resources: self.resources_in(dir),
             command: commands
@@ -363,7 +362,7 @@ impl Verifier for ShellVerifier {
                             }
                         };
                     // The command's own process is done; what it started runs on. The lock
-                    // goes only once the whole tree is gone (LOCKS.md §4.3), so the next
+                    // goes only once the whole tree is gone, so the next
                     // command in the group and whoever gets the build directory next do not
                     // find a compiler of this check still writing there.
                     end_tree(&mut tree, deadline).await;
@@ -381,7 +380,7 @@ impl Verifier for ShellVerifier {
 }
 
 impl ShellVerifier {
-    /// The resources a check in `dir` holds (`docs/tasks/LOCKS.md` §6): those its worktree
+    /// The resources a check in `dir` holds: those its worktree
     /// declares, at the same paths its commands get from [`worktree_env`], so a check and an
     /// agent's `exec` ask for the same lock. Empty outside the worktrees, or for a checkout
     /// that declares none: such a check runs as it did before.
@@ -418,7 +417,7 @@ fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult 
         ),
         error => (
             None,
-            format!("cannot take the checkout's resources (docs/tasks/LOCKS.md): {error}"),
+            format!("cannot take the checkout's resources: {error}"),
         ),
     };
     CheckResult {
@@ -430,7 +429,7 @@ fn without_lock(request: &exec::Request, error: exec::ExecError) -> CheckResult 
 }
 
 /// One command in `dir` with its own time limit (`workspace_run`), building in the run's
-/// shared target when `dir` is under `worktrees` and holding its resources (LOCKS.md §6).
+/// shared target when `dir` is under `worktrees` and holding its resources.
 /// Never fails: problems are in the result.
 pub async fn run_command(
     dir: &Path,
@@ -511,7 +510,7 @@ mod tests {
             .join("integration")
             .join("cargo");
         assert_eq!(out[0].output, want.display().to_string());
-        // A check holds the same build directory the agent builds into (LOCKS §3).
+        // A check holds the same build directory the agent builds into.
         let echo_resources = if cfg!(windows) {
             "echo %CROSSAGENTS_RESOURCES%"
         } else {
@@ -666,7 +665,6 @@ mod tests {
 
     /// A run's worktree with a `Cargo.toml` (so the Rust preset declares `build`), the build
     /// directory a check there holds, and a verifier that holds it
-    /// (docs/tasks/LOCKS.md §6).
     fn worktree(home: &tempfile::TempDir, tree: &str) -> (PathBuf, PathBuf, ShellVerifier) {
         let root = home.path().join("worktrees");
         let dir = root.join("ab12cd34").join(tree);

@@ -6,7 +6,7 @@ import type { TaskSpec } from "./TaskSpec";
  */
 export type PlannedTask = { key: string, title: string, spec: TaskSpec, depends_on: Array<string>, 
 /**
- * Teammate (worker, by name) whose specialty fits; `None` means the run's worker.
+ * Teammate (worker, by name), picked by model and who is idle; `None` means the run's worker.
  */
 assignee: string | null, 
 /**
@@ -14,9 +14,9 @@ assignee: string | null,
  */
 reviewer: string | null, 
 /**
- * `true` (the default): a new execution session of `assignee` does the task, starting
- * from a clean context. `false`: `assignee` itself, with its conversation — a session of
- * the run's workspace (docs/tasks/S1.md §3.3).
+ * `assignee` itself does the task, in a segment of its own on it. `true` (the default):
+ * in a new CLI session, starting from a clean context. `false`: in the conversation it
+ * has now.
  */
 fresh: boolean, 
 /**

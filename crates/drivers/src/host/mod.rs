@@ -1,4 +1,4 @@
-//! Runtime hosts: agent processes that outlive the hub (docs/PROCESS-SUPERVISION.md).
+//! Runtime hosts: agent processes that outlive the hub.
 //!
 //! A runtime host is `crossagents runtime-host`, a small process the hub starts, detached,
 //! for every agent process that can be taken over (a Codex app-server, a Claude Code
@@ -27,7 +27,7 @@ pub use wire::{HostRecord, HostSpec};
 pub(crate) use client::{connect, spawn};
 
 /// Maximum time without a byte of stdin progress. See the CLI measurements in
-/// docs/research/claude-stream-json.md; this is not a deadline for a whole frame.
+///; this is not a deadline for a whole frame.
 pub(crate) const STDIN_STALL: Duration = Duration::from_secs(20);
 
 pub(crate) async fn write_progress<W: tokio::io::AsyncWrite + Unpin + ?Sized>(

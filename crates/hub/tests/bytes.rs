@@ -207,13 +207,20 @@ async fn raw_reads_run_and_task_by_key_and_id() {
     let task_dir = tempfile::tempdir().unwrap();
     std::fs::write(workspace.path().join("run.bin"), [1, 0, 2]).unwrap();
     std::fs::write(task_dir.path().join("task.bin"), [3, 0, 4]).unwrap();
-    let hub = crossagents_hub::start(HubConfig::new(Paths::new(home.path()), 0))
-        .await
-        .unwrap();
+    let mut config = HubConfig::new(Paths::new(home.path()), 0);
+    // The lead's CLI is not there, so its kickoff never starts a process.
+    config.plugins.insert(
+        "claude".into(),
+        crossagents_plugins::PluginConfig {
+            native_command: vec!["crossagents-test-no-such-cli".into()],
+            ..Default::default()
+        },
+    );
+    let hub = crossagents_hub::start(config).await.unwrap();
     let base = format!("http://{}", hub.addr);
     let client = Client::new();
     let created = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token)
-        .json(&json!({"name":"planner", "plugin":"external", "role":"worker", "cwd":workspace.path().display().to_string()}))
+        .json(&json!({"name":"planner", "plugin":"claude", "role":"worker", "cwd":workspace.path().display().to_string()}))
         .send().await.unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
     let created = client
@@ -241,11 +248,14 @@ async fn raw_reads_run_and_task_by_key_and_id() {
         reviewer_template: None,
         worker_fresh: true,
         worker_restore: false,
+        worker_session: None,
+        reviewer_session: None,
+        model: None,
+        effort: None,
         reviewer_fresh: true,
         status: TaskStatus::Pending,
         attempts: 0,
         runs: vec![],
-        escalated: false,
         nudges: 0,
         branch: None,
         worktree: Some(task_dir.path().to_path_buf()),

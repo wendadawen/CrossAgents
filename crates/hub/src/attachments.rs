@@ -1,4 +1,4 @@
-//! Files sent with messages (docs/tasks/DOGFOOD.md §3): checked, stored once per session by
+//! Files sent with messages: checked, stored once per session by
 //! content hash under `<home>/attachments/<agent id>/`, read back for clients.
 //!
 //! A file is kept as `<sha256>.<ext>`: some CLIs (with-cli, Codex) are handed the path and
@@ -23,7 +23,7 @@ fn dir(home: &Path, agent: AgentId) -> PathBuf {
     home.join("attachments").join(agent.to_string())
 }
 
-/// Checks the files against what the agent takes (docs/TODO.md §7). Types that messages
+/// Checks the files against what the agent takes. Types that messages
 /// do not allow at all are left to [`store`], which says why.
 pub fn check_support(
     uploads: &[AttachmentUpload],
@@ -122,7 +122,7 @@ pub fn store(
             let ext = crossagents_core::attachment::ext_for(&mime, &name);
             let file_name = format!("{id}.{ext}");
             // The name is a hash and an alphanumeric extension, so it cannot climb out; the
-            // check is kept anyway, before anything is written (docs/tasks/SELF.md B6).
+            // check is kept anyway, before anything is written.
             crate::paths::precheck(&dir, &file_name)
                 .map_err(|_| Refused(format!("cannot store {name}: bad file name")))?;
             let path = dir.join(&file_name);
@@ -219,8 +219,7 @@ pub fn read_range(
     })
 }
 
-/// Where `id`'s bytes are: `<id>.<ext>`, else the bare `<id>` files stored before the
-/// extension was added.
+/// Where `id`'s bytes are: `<id>.<ext>`.
 fn stored_path(dir: &Path, id: &str) -> Option<PathBuf> {
     let prefixed = format!("{id}.");
     let mut suffixed: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -238,11 +237,7 @@ fn stored_path(dir: &Path, id: &str) -> Option<PathBuf> {
         .collect();
     // One file per content, so at most one; sorted to keep the choice stable.
     suffixed.sort();
-    let bare = dir.join(id);
-    suffixed
-        .into_iter()
-        .next()
-        .or_else(|| bare.exists().then_some(bare))
+    suffixed.into_iter().next()
 }
 
 /// The type of stored bytes, from their extension and first bytes.
@@ -382,9 +377,9 @@ mod tests {
 
     /// A CLI handed the path opens a file by its extension (with-cli says "unsupported
     /// image format" and drops one that has none), so a file is stored as `<id>.<ext>`; the
-    /// id is still the hash, and files stored before that are still read.
+    /// id is still the hash.
     #[test]
-    fn stores_with_an_extension_and_reads_files_without_one() {
+    fn stores_with_an_extension() {
         const PNG: &[u8] = &[0x89, b'P', b'N', b'G'];
         let home = tempfile::tempdir().unwrap();
         let agent = AgentId::new();
@@ -413,15 +408,6 @@ mod tests {
             1
         );
         assert!(read(home.path(), agent, &stored[0].id).is_some());
-
-        // A file an older hub stored as the bare id is still read.
-        const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0x01];
-        let id = format!("{:x}", Sha256::digest(JPEG));
-        std::fs::write(dir(home.path(), agent).join(&id), JPEG).unwrap();
-        let back = read(home.path(), agent, &id).unwrap();
-        assert_eq!(back.id, id);
-        assert_eq!(back.mime, "image/jpeg");
-        assert_eq!(STANDARD.decode(back.data).unwrap(), JPEG);
     }
 
     /// An id is 64 hex digits and nothing else: no `..`, separator, drive or share gets into

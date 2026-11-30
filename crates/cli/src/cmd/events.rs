@@ -92,7 +92,6 @@ pub fn summary(kind: &EventKind) -> String {
         | EventKind::DeviceRevoked { device } => {
             device.name.clone()
         }
-        EventKind::ProfileUpdated => "profile updated".into(),
         EventKind::NodeChanged { id } => format!("node {id}"),
         EventKind::HubStarted { version } => format!("version {version}"),
         EventKind::HubStopping => String::new(),
@@ -104,9 +103,10 @@ pub fn summary(kind: &EventKind) -> String {
             enum_name(&agent.role)
         ),
         EventKind::AgentUpdated { agent } => format!(
-            "{} ({})",
+            "{} ({}, {})",
             agent.name,
-            or_dash(agent.profile.title.as_deref())
+            agent.plugin,
+            or_dash(agent.model.as_deref())
         ),
         EventKind::AgentRemoved { name, .. } => name.clone(),
         EventKind::AgentStatusChanged { id, from, to } => {
@@ -201,16 +201,6 @@ pub fn summary(kind: &EventKind) -> String {
             landing.by,
             landing.reference
         ),
-        EventKind::RunBudget { id, what, percent } => {
-            format!("{} {what} {percent}%", short_tail(id))
-        }
-        EventKind::TaskBudget {
-            key,
-            what,
-            used,
-            max,
-            ..
-        } => format!("#{key} {what} {used:.2} of {max:.2}"),
         EventKind::TaskReviewer { key, reviewer, .. } => {
             format!("#{key} reviewed by {}", short_tail(reviewer))
         }
@@ -235,15 +225,6 @@ pub fn summary(kind: &EventKind) -> String {
             limit >> 30
         ),
         EventKind::RunDeleted { run_id } => short_tail(run_id),
-        EventKind::IssueRecorded { key, author, .. } => format!("{key} by {}", short(author)),
-        EventKind::IssueTriaged { records, .. } => format!("{} issue(s) sorted", records.len()),
-        EventKind::LessonCreated { lesson } | EventKind::LessonUpdated { lesson } => {
-            format!(
-                "{} {}",
-                lesson.id.get(..8).unwrap_or(&lesson.id),
-                one_line(&lesson.title)
-            )
-        }
         EventKind::ReminderFired { owner, note, .. } => {
             format!("{} {}", short(owner), one_line(note))
         }
@@ -371,6 +352,20 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::AgentSessionStarted { id, session_id } => {
             format!("{} vendor session {session_id}", short(id))
         }
+        EventKind::AgentSegmentStarted { id, key, title, .. } => {
+            format!("{} began a segment on #{key} {}", short(id), one_line(title))
+        }
+        EventKind::AgentSegmentEnded {
+            id,
+            key,
+            title,
+            status,
+            ..
+        } => format!(
+            "{} ended its segment on #{key} {} ({status:?})",
+            short(id),
+            one_line(title)
+        ),
         EventKind::AccountCreated { account } => {
             format!(
                 "{} ({}, {})",

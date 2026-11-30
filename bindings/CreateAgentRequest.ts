@@ -14,8 +14,7 @@ name?: string,
  */
 topic?: string, plugin: string, driver: string | null, model: string | null, 
 /**
- * Deprecated: absent means worker. It is kept on the record for old clients and decides
- * nothing.
+ * Deprecated: absent means worker. It decides nothing.
  */
 role?: Role, 
 /**
@@ -24,7 +23,7 @@ role?: Role,
  */
 cwd: string, config: JsonValue, 
 /**
- * Display name, title, avatar and persona; all optional.
+ * Display name, avatar and colour; all optional.
  */
 profile: AgentProfile, 
 /**

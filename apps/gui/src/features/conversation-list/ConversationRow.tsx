@@ -1,4 +1,4 @@
-// One conversation in the list (docs/design/v5 README §2.2): its title, and at the right either
+// One conversation in the list: its title, and at the right either
 // a dot (等你 / 在做 / 失败; at most one) or, when nothing is going on, only the time. A team
 // conversation is a row like any other. On a pointer a ⋯ shows on hover; on a touch screen a long
 // press opens the menu (the gesture lives in useRowGestures, the menu in the page).

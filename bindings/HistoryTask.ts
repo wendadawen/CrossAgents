@@ -7,6 +7,6 @@ import type { TaskStatus } from "./TaskStatus";
  */
 export type HistoryTask = { key: string, title: string, 
 /**
- * The worker's name; whoever the task was assigned to, or the teammate it was cloned from.
+ * The worker's name: whoever the task was assigned to.
  */
 assignee: string | null, model: string | null, status: TaskStatus, };

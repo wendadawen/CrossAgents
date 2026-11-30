@@ -1,4 +1,4 @@
-//! How frames travel (docs/tasks/B1-NODE.md §4).
+//! How frames travel.
 //!
 //! [`Transport`] is one connection: JSON lines in both directions, `None` when it closed.
 //! The node accepts connections with a [`TransportServer`]. This step only ships the

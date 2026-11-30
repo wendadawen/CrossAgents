@@ -1,4 +1,4 @@
-//! A real driver over the node (docs/tasks/B1-NODE.md §8, B1.1): the ACP driver that launches
+//! A real driver over the node: the ACP driver that launches
 //! `crossagents-mock-agent`, a [`NodeService`] behind an in-memory link, and the hub's
 //! [`RemoteDriver`]. What the scripted driver in `node_flow.rs` cannot show is the wire shape
 //! of a real driver's events (`SessionEvent.raw` carries the vendor JSON), so this test runs

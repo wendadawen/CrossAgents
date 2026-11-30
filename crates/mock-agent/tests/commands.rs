@@ -1,5 +1,5 @@
 //! `GET /v1/agents/{key}/commands`: the slash commands and skills the agent's own CLI
-//! brings, which Claude Code's `system/init` names (docs/DESIGN.md §11).
+//! brings, which Claude Code's `system/init` names.
 
 mod common;
 

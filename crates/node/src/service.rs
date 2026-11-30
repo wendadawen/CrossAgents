@@ -1,5 +1,5 @@
 //! The node's side: run `Driver` calls, send `SessionEvent`s, keep what the hub has not
-//! acknowledged (docs/tasks/B1-NODE.md §3.1, §4).
+//! acknowledged.
 //!
 //! [`NodeService`] knows nothing about the transport beyond [`TransportServer`] and nothing
 //! about the hub beyond the frames. It is the one execution path for both a remote node and

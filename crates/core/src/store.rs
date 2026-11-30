@@ -1,18 +1,13 @@
-//! Persistence abstraction. See docs/DESIGN.md §5.
+//! Persistence abstraction.
 
 use async_trait::async_trait;
 
 use crate::account::{Account, EgressRecord};
 use crate::claim::AgentClaim;
-use crate::council::CouncilRecord;
 use crate::error::CoreError;
 use crate::event::{Event, EventKind};
-use crate::expertise::{
-    Candidate, CandidateStatus, ExpertiseEntry, OwnerKind, UsageOutcome, UsageRecord,
-};
 use crate::human::HumanItem;
 use crate::ids::{AgentId, MessageId, RunId, TaskId};
-use crate::lesson::{IssueRef, Lesson, Project, TriageRecord, TriageStep};
 use crate::model::{Agent, AgentProfile, AgentStatus, Run, Task};
 use crate::note::{Note, NoteScope};
 use crate::notify::{PendingNotice, Reminder, Watch};
@@ -167,7 +162,7 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("moving agents".into()))
     }
 
-    /// Sets the workspace the agent belongs to (docs/DESIGN.md §4.7).
+    /// Sets the workspace the agent belongs to.
     async fn update_agent_home(
         &self,
         id: AgentId,
@@ -177,7 +172,7 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("agent homes".into()))
     }
 
-    /// Holds `claim.agent_id` for a run, in one atomic insert (docs/tasks/S1.md §3.1):
+    /// Holds `claim.agent_id` for a run, in one atomic insert:
     /// `None` when it is now held, else the claim already holding it, which stays.
     async fn claim_agent(&self, claim: &AgentClaim) -> Result<Option<AgentClaim>, CoreError> {
         let _ = claim;
@@ -287,7 +282,7 @@ pub trait Store: Send + Sync {
     /// Replaces the stored run with `run` (matched by id).
     async fn update_run(&self, run: &Run) -> Result<(), CoreError>;
     /// Deletes the run and everything the store keeps for it: its tasks, the human items and
-    /// notes that name it (docs/tasks/R1.md §3.3). Events stay, and so does its record in the
+    /// notes that name it. Events stay, and so does its record in the
     /// workspace's history ([`Store::upsert_run_history`]), marked deleted. Fails with
     /// [`CoreError::NotFound`] when there is no such run.
     async fn delete_run(&self, id: RunId) -> Result<(), CoreError> {
@@ -505,151 +500,6 @@ pub trait Store: Send + Sync {
         let _ = (scope, run_id, key);
         Ok(())
     }
-    /// Inserts or replaces a project (by id).
-    async fn put_project(&self, project: &Project) -> Result<(), CoreError> {
-        let _ = project;
-        Err(CoreError::Unsupported("projects".into()))
-    }
-    async fn list_projects(&self) -> Result<Vec<Project>, CoreError> {
-        Ok(Vec::new())
-    }
-    /// Sorts `issues` in one transaction (docs/tasks/LESSONS.md §4.3; see [`TriageStep`]):
-    /// returns every issue's record, the earlier one for those already sorted, and the lesson
-    /// written, if any.
-    async fn triage(
-        &self,
-        issues: &[IssueRef],
-        step: TriageStep,
-        by: crate::ids::AgentId,
-    ) -> Result<(Vec<TriageRecord>, Option<Lesson>), CoreError> {
-        let _ = (issues, step, by);
-        Err(CoreError::Unsupported("lessons".into()))
-    }
-    /// How the issues of `run` were sorted so far.
-    async fn list_triage(&self, run: RunId) -> Result<Vec<TriageRecord>, CoreError> {
-        let _ = run;
-        Ok(Vec::new())
-    }
-    async fn get_lesson(&self, id: &str) -> Result<Lesson, CoreError> {
-        Err(CoreError::NotFound {
-            kind: "lesson",
-            id: id.to_owned(),
-        })
-    }
-    /// Replaces a stored lesson (by id) and its search entry.
-    async fn update_lesson(&self, lesson: &Lesson) -> Result<(), CoreError> {
-        let _ = lesson;
-        Err(CoreError::Unsupported("lessons".into()))
-    }
-    /// The project's lessons, newest first.
-    async fn list_lessons(&self, project: &str) -> Result<Vec<Lesson>, CoreError> {
-        let _ = project;
-        Ok(Vec::new())
-    }
-    /// The project's lessons matching any of `terms`, best first (FTS5 `bm25`), at most
-    /// `limit`. Superseded ones only with `superseded`.
-    async fn search_lessons(
-        &self,
-        project: &str,
-        terms: &[String],
-        superseded: bool,
-        limit: usize,
-    ) -> Result<Vec<Lesson>, CoreError> {
-        let _ = (project, terms, superseded, limit);
-        Ok(Vec::new())
-    }
-    /// Inserts or replaces (by id) an expertise entry and its search entry.
-    async fn expertise_put(&self, entry: &ExpertiseEntry) -> Result<(), CoreError> {
-        let _ = entry;
-        Err(CoreError::Unsupported("expertise".into()))
-    }
-    async fn expertise_get(&self, id: &str) -> Result<ExpertiseEntry, CoreError> {
-        Err(CoreError::NotFound {
-            kind: "expertise entry",
-            id: id.to_owned(),
-        })
-    }
-    /// The owner's entries, newest first; only `domain`'s when given.
-    async fn expertise_list(
-        &self,
-        owner_kind: OwnerKind,
-        owner_id: &str,
-        domain: Option<&str>,
-    ) -> Result<Vec<ExpertiseEntry>, CoreError> {
-        let _ = (owner_kind, owner_id, domain);
-        Ok(Vec::new())
-    }
-    /// Entries of `owners` matching any of `terms`, best first (FTS5 `bm25`), at most `limit`.
-    /// Superseded entries are left out: they are history (`expertise_list` has them).
-    async fn expertise_search(
-        &self,
-        owners: &[(OwnerKind, String)],
-        terms: &[String],
-        limit: usize,
-    ) -> Result<Vec<ExpertiseEntry>, CoreError> {
-        let _ = (owners, terms, limit);
-        Ok(Vec::new())
-    }
-    /// Fails with [`CoreError::NotFound`] when there is no such entry; its usage records stay.
-    async fn expertise_delete(&self, id: &str) -> Result<(), CoreError> {
-        let _ = id;
-        Err(CoreError::Unsupported("expertise".into()))
-    }
-
-    /// Inserts or replaces (by id) a candidate.
-    async fn candidate_put(&self, candidate: &Candidate) -> Result<(), CoreError> {
-        let _ = candidate;
-        Err(CoreError::Unsupported("expertise candidates".into()))
-    }
-    /// Candidates, oldest first; only one owner's and/or one status' when given.
-    async fn candidate_list(
-        &self,
-        owner: Option<(OwnerKind, String)>,
-        status: Option<CandidateStatus>,
-    ) -> Result<Vec<Candidate>, CoreError> {
-        let _ = (owner, status);
-        Ok(Vec::new())
-    }
-    /// Fails with [`CoreError::NotFound`] when there is no such candidate.
-    async fn candidate_set_status(
-        &self,
-        id: &str,
-        status: CandidateStatus,
-    ) -> Result<(), CoreError> {
-        let _ = (id, status);
-        Err(CoreError::Unsupported("expertise candidates".into()))
-    }
-
-    /// Appends one usage record.
-    async fn usage_record(&self, usage: &UsageRecord) -> Result<(), CoreError> {
-        let _ = usage;
-        Err(CoreError::Unsupported("expertise usage".into()))
-    }
-    /// Sets the outcome on every usage record of `task` that has none yet; returns how many.
-    async fn usage_set_outcome(
-        &self,
-        task: TaskId,
-        outcome: UsageOutcome,
-    ) -> Result<usize, CoreError> {
-        let _ = (task, outcome);
-        Err(CoreError::Unsupported("expertise usage".into()))
-    }
-    /// For every agent and expertise domain: on how many tasks an entry of that domain was
-    /// used and the task merged first try, as `(agent, domain, tasks)`; one query for the
-    /// whole agent list (its strengths).
-    async fn usage_merged_domains(&self) -> Result<Vec<(AgentId, String, u32)>, CoreError> {
-        Ok(Vec::new())
-    }
-    /// Usage records of one entry and/or one task, oldest first.
-    async fn usage_list(
-        &self,
-        entry: Option<&str>,
-        task: Option<TaskId>,
-    ) -> Result<Vec<UsageRecord>, CoreError> {
-        let _ = (entry, task);
-        Ok(Vec::new())
-    }
-
     /// Inserts or replaces (by id) an item for the person.
     async fn put_human_item(&self, item: &HumanItem) -> Result<(), CoreError> {
         let _ = item;
@@ -681,26 +531,6 @@ pub trait Store: Send + Sync {
         query: &SessionSearchQuery,
     ) -> Result<Vec<SessionSearchHit>, CoreError> {
         let _ = query;
-        Ok(Vec::new())
-    }
-
-    /// Inserts or updates a persisted multi-model council record.
-    async fn upsert_council(&self, council: &CouncilRecord) -> Result<(), CoreError> {
-        let _ = council;
-        Err(CoreError::Unsupported("councils".into()))
-    }
-
-    /// Loads one persisted multi-model council record by id.
-    async fn get_council(&self, id: &str) -> Result<CouncilRecord, CoreError> {
-        Err(CoreError::NotFound {
-            kind: "council",
-            id: id.to_owned(),
-        })
-    }
-
-    /// Lists persisted council records, newest first.
-    async fn list_councils(&self, limit: usize) -> Result<Vec<CouncilRecord>, CoreError> {
-        let _ = limit;
         Ok(Vec::new())
     }
 }

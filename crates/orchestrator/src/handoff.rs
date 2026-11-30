@@ -1,10 +1,10 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): each time a task changes hands — its
+//! Handoff cards: each time a task changes hands — its
 //! first worker, `task_assign`, a quota reroute, an escalation — the hub records what went
 //! with it on the task and in the event stream, before the new worker hears of it. What the
 //! worker before left is read before it goes; a part that cannot be read stays empty and
 //! never holds up the handoff.
 //!
-//! A task may also say where its work goes (docs/research/multica.md §2.12): `spec.next` is
+//! A task may also say where its work goes: `spec.next` is
 //! the step after it — a task key the hub releases once the task is accepted, or a teammate
 //! for whom the hub opens that step — and `spec.on_reject` is where work goes back when it is
 //! sent back: a step, whose worker takes it again, or a teammate. Both are optional and a
@@ -14,17 +14,17 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EventKind, Handoff, HandoffId, HandoffKind, PlannedTask,
-    Role, Run, Task, TaskId, TaskReport, TaskStatus,
+    Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, Handoff, HandoffId, HandoffKind,
+    NoticeClass, PlannedTask, Run, Task, TaskId, TaskReport, TaskStatus,
 };
 use serde_json::{Value, json};
 
 use crate::brief;
-use crate::engine::{Orchestrator, worker_name};
+use crate::engine::Orchestrator;
 
 /// Where a send-back would go, worked out before it happens.
 enum Route {
-    /// To a fresh execution session of this teammate: the step's worker, or the named one.
+    /// To this teammate, in a new segment of its own: the step's worker, or the named one.
     Elsewhere(Box<Agent>, Target),
     /// To the worker the task already has.
     Own(Target),
@@ -157,12 +157,11 @@ fn free_key(tasks: &[Task], base: &str) -> String {
 
 /// How many times the same work may go back to the same step or teammate before the hub
 /// stops: a bounce that would go on for ever is left with the lead
-/// (docs/research/multica.md §2.12).
 pub const MAX_BOUNCES: u32 = 3;
 
 /// Where a review's change request goes (`Orchestrator::review_return`).
 pub(crate) enum ReviewReturn {
-    /// Back to the task's own worker, in its own execution session.
+    /// Back to the task's own worker, in its own segment of the task.
     Own,
     /// To the teammate or step `spec.on_reject` names, as it always has.
     Elsewhere,
@@ -204,7 +203,7 @@ pub(crate) fn route_names(tasks: &[PlannedTask]) -> Vec<String> {
     names
 }
 
-/// What is wrong with the routing of `tasks` (docs/research/multica.md §2.12), given the
+/// What is wrong with the routing of `tasks`, given the
 /// steps the plan or the run has and the sessions of the workspace that may take work back:
 /// a name that is neither, one that is the task's own key, and a `next` step in an earlier
 /// stage, which the stage gate would never release. Every problem is returned.
@@ -284,8 +283,8 @@ impl Orchestrator {
                 Vec::new()
             }
         };
-        // Who the person knew the worker as: the session the last handoff named, else the
-        // one it was cloned from.
+        // Who the person knew the worker as: the one the last handoff named, else the one the
+        // task was planned for.
         let from_name = match task.handoffs.last() {
             Some(last) => Some(last.to_name.clone()),
             None => {
@@ -324,8 +323,8 @@ impl Orchestrator {
     }
 
     /// Records the card on `task` and announces it. Called once `worker` has the task and
-    /// before its first message is sent. `template` is the teammate `worker` was cloned
-    /// from, `None` when `worker` took the task itself.
+    /// before its first message is sent. `template` is the teammate the task was for, `None`
+    /// when `worker` is who it was for.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hand_off(
         &self,
@@ -363,12 +362,8 @@ impl Orchestrator {
             decisions,
             open_questions: left.open_questions,
             context_tokens: left.context_tokens,
-            // What holds it says how it was taken: started for this, or itself.
-            fresh: self
-                .store
-                .claim_of(worker.id)
-                .await?
-                .is_none_or(|c| c.fresh),
+            // How it was taken: in a new CLI session, or in the conversation the teammate has.
+            fresh: crate::engine::worker_session(task) == crossagents_core::SegmentSession::New,
             outcome: None,
             at: Utc::now(),
         };
@@ -378,7 +373,6 @@ impl Orchestrator {
         // one says something, the task's line says why it changed hands.
         task.report.summary = None;
         task.report.failure = None;
-        task.report.related_lessons.clear();
         task.progress = card.reason.clone();
         task.updated_at = Utc::now();
         self.store.update_task(task).await?;
@@ -399,7 +393,7 @@ impl Orchestrator {
     }
 
     // -----------------------------------------------------------------------------------
-    // Workflow handoffs (docs/research/multica.md §2.12)
+    // Workflow handoffs
 
     /// Checks the routing a plan or a task sets, before anything it says takes effect: a
     /// `next` or `on_reject` that names no step of the run (or of the plan) and no session of
@@ -487,7 +481,7 @@ impl Orchestrator {
     }
 
     /// Whether `spec.on_reject` has taken this work back as often as it may: the hub stops
-    /// and leaves it as it is, rather than send it round again (multica §2.12).
+    /// and leaves it as it is, rather than send it round again.
     pub(crate) async fn reject_stopped(&self, run: &Run, task: &Task) -> Result<bool, CoreError> {
         match self.route_back(run, task).await? {
             Route::None => Ok(false),
@@ -525,7 +519,7 @@ impl Orchestrator {
         }
     }
 
-    /// Records the edge `spec.next` promises (docs/research/multica.md §2.12): a step that
+    /// Records the edge `spec.next` promises: a step that
     /// another task names as its next waits for that task, so a plan writes the workflow
     /// once — in `next` — and not again in `depends_on`.
     pub(crate) async fn link_next(&self, run: &Run) -> Result<(), CoreError> {
@@ -666,7 +660,7 @@ impl Orchestrator {
     }
 
     /// Whether `spec.on_reject` would hand `task` to someone else: a step or teammate of the
-    /// run, not the one its worker was cloned from, and not one that has taken it back
+    /// run, not the one the task is for, and not one that has taken it back
     /// [`MAX_BOUNCES`] times already.
     pub(crate) async fn rejects_elsewhere(
         &self,
@@ -680,7 +674,7 @@ impl Orchestrator {
     }
 
     /// Sends `task` back where `spec.on_reject` says, after `why` sent it back (its issuer's
-    /// `task_rework`, a review that failed): a fresh execution session of the teammate it
+    /// `task_rework`, a review that failed): the teammate it
     /// names — or of the worker of the step it names — takes it over with `notes`. `None`
     /// when nothing is set, it names something the run does not have, or it names the task's
     /// own worker: then it goes back exactly as before.
@@ -709,12 +703,33 @@ impl Orchestrator {
         let Route::Elsewhere(template, target) = route else {
             return Ok(None);
         };
-        let Some(cwd) = task.worktree.clone() else {
+        if task.worktree.is_none() {
             tracing::warn!(task = %task.key, "spec.on_reject has no worktree to hand back into");
             return Ok(None);
-        };
+        }
         let issuer = task.issuer_or(run.planner);
         let left = self.left_by_worker(run, task, task.assignee).await;
+        // The teammate it goes back to takes it in a new session, in the same worktree. One
+        // that cannot now (busy, out of quota) leaves it with its own worker, as it would
+        // go back without `on_reject`; its issuer is told.
+        let plan = crossagents_core::SegmentPlan::new(crossagents_core::SegmentSession::New);
+        if let Err(err) = self
+            .take_self(run, task, &template, ClaimRole::Worker, false, &plan)
+            .await
+        {
+            self.notice(
+                issuer,
+                &format!("task:{}", task.id),
+                &format!(
+                    "{}: on_reject names {}, who cannot take it now ({err}); it goes back to its own worker.",
+                    brief::task_ref(task),
+                    template.name
+                ),
+                NoticeClass::Silent,
+            )
+            .await;
+            return Ok(None);
+        }
         crossagents_core::Handoff::end(
             &mut task.handoffs,
             task.assignee,
@@ -725,15 +740,8 @@ impl Orchestrator {
         {
             tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
         }
-        let worker = self
-            .fresh_agent(
-                task,
-                template.id,
-                &worker_name(run, task, template.id),
-                Role::Worker,
-                &cwd,
-            )
-            .await?;
+        let worker = self.store.get_agent(&AgentKey::Id(template.id)).await?;
+        task.worker_session = None;
         task.worker_template = Some(template.id);
         task.worker_fresh = true;
         task.worker_restore = false;
@@ -761,10 +769,7 @@ impl Orchestrator {
             )
             .await?;
         self.notify_dispatched(issuer, task, &card).await;
-        let mut opening = brief::handover(task, &card);
-        if let Some(pushed) = self.expertise_brief(&worker, task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
+        let opening = brief::handover(task, &card);
         let envelope = self.relay_envelope(issuer, opening);
         crate::attempts::begin(task, Some(worker.id), Some(envelope.id));
         task.updated_at = Utc::now();
@@ -871,7 +876,7 @@ impl Orchestrator {
         match self.reject_route(tasks, target).await {
             Some(agent) => json!({
                 "goes_to": target.name(),
-                "who": format!("a new execution session of {}", agent.name),
+                "who": format!("{}, in a new segment of its own", agent.name),
                 "when": when,
                 // What that session is started with: the notes, then the task's facts.
                 "brief": format!(
@@ -914,11 +919,14 @@ impl Orchestrator {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -938,7 +946,7 @@ impl Orchestrator {
     async fn reject_route(&self, tasks: &[Task], target: &Target) -> Option<Agent> {
         let id = match target {
             Target::Teammate(name) => self.store.get_agent(&AgentKey::parse(name)).await.ok()?.id,
-            // A step goes back to the teammate its workers are cloned from.
+            // A step goes back to the teammate it is for.
             Target::Step(key) => tasks.iter().find(|t| t.key == *key)?.worker_template?,
         };
         self.store.get_agent(&AgentKey::Id(id)).await.ok()
@@ -950,18 +958,16 @@ impl Orchestrator {
             Some(template) => self
                 .name_of(template)
                 .await
-                .unwrap_or_else(|| "a new execution session".into()),
+                .unwrap_or_else(|| "a teammate".into()),
             None => "the run's default worker".into(),
         }
     }
 
-    /// The teammate `name` of the run, if it has one: its worker, reviewer, escalation
-    /// teammate, or a member of its team.
+    /// The teammate `name` of the run, if it has one: its worker, reviewer, or a member of its team.
     async fn teammate(&self, run: &Run, name: &str) -> Option<Agent> {
         let agent = self.store.get_agent(&AgentKey::parse(name)).await.ok()?;
         let in_run = run.config.worker == agent.id
             || run.config.reviewer == Some(agent.id)
-            || run.config.escalate == Some(agent.id)
             || run.config.team.contains(&agent.id);
         in_run.then_some(agent)
     }
@@ -1003,11 +1009,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,

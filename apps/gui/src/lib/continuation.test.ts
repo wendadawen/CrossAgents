@@ -25,7 +25,7 @@ test("re-arming sends only the reset, leaving the policy as it is", () => {
 
 test("a run with no continuation state has no allowance to hand out", () => {
   assert.equal(canReset(runWith({})), false);
-  assert.equal(canReset(runWith({ continuation: { max_attempts: 3, interval_seconds: 60, stuck_minutes: null } })), false);
+  assert.equal(canReset(runWith({ continuation: { max_attempts: 3, interval_seconds: 60 } })), false);
   assert.equal(canReset(runWith({}, state("working"))), true);
   assert.equal(isExhausted(runWith({}, state("exhausted", 3))), true);
   assert.equal(isExhausted(runWith({}, state("working"))), false);

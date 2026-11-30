@@ -1,4 +1,4 @@
-//! Task state machine. See docs/DESIGN.md §7.1.
+//! Task state machine.
 
 use serde::{Deserialize, Serialize};
 
@@ -55,14 +55,14 @@ impl TaskStatus {
         }
         matches!(
             (self, next),
-            // The issuer-driven flow (docs/tasks/H1.md §5.7–5.10). Reporting done goes
-            // through Verifying: Passed only says the report is ready (docs/TODO.md §九).
+            // The issuer-driven flow. Reporting done goes
+            // through Verifying: Passed only says the report is ready.
             (Running, Passed | Stalled | Verifying)
                 | (WaitingAnswer, Stalled | Passed | Verifying)
                 | (Stalled, Running | Passed | WaitingAnswer | Verifying)
                 | (Passed, Running | Verifying)
                 | (Reviewing, Running)
-                // Earlier pipeline states, still found in older runs.
+                // The automatic-retry pipeline states.
                 | (Pending, Running)
                 | (Running, WaitingAnswer | Retrying | Escalated)
                 | (WaitingAnswer, Running)

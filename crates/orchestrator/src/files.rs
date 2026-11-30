@@ -1,6 +1,6 @@
 //! Reading a workspace's files without changing anything: which path a client's string names
 //! (relative, absolute, or a symlink that leads out of the workspace), one directory of it,
-//! and one file — from the working copy, or from what a git ref held (docs/DESIGN.md §11).
+//! and one file — from the working copy, or from what a git ref held.
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -1277,7 +1277,7 @@ mod tests {
         let home = temp();
         let worktrees = temp();
         let cwd = worktrees.path().join("task-1");
-        let mut agent = crossagents_core::Agent {
+        let agent = crossagents_core::Agent {
             node: None,
             id: crossagents_core::AgentId::new(),
             name: "ada".into(),
@@ -1297,10 +1297,6 @@ mod tests {
         };
         assert_eq!(agent_files_dir(&agent), home.path());
         std::fs::create_dir_all(&cwd).unwrap();
-        assert_eq!(agent_files_dir(&agent), cwd);
-        // A record from before homes has none: the error keeps naming where it worked.
-        std::fs::remove_dir_all(&cwd).unwrap();
-        agent.home = PathBuf::new();
         assert_eq!(agent_files_dir(&agent), cwd);
     }
 

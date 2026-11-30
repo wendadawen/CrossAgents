@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useAutoHeight } from "./composer/autoHeight";
 import { shortcutPlatform } from "../lib/shortcuts";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
@@ -7,7 +8,9 @@ import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import { api, errorText } from "../api";
 import { HeldFiles, MiniFiles, useHeld } from "../attach";
-import { ErrorBox, Icon, Vendor, displayName } from "../components";
+import { ErrorBox, Icon, Vendor, displayName, useWorkGroupMembers, vendorName } from "../components";
+import { goesByName } from "../lib/workGroup";
+import { prettyModel } from "../lib/models";
 import { useCompact } from "../contextusage";
 import { useHubData } from "../hub";
 import { useNodePlugins } from "../nodes";
@@ -54,7 +57,7 @@ function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; age
       return true;
     }
   });
-  // A phone (docs/design/v4 §6.3): one line over the composer, opened by a tap and never
+  // A phone: one line over the composer, opened by a tap and never
   // remembered open, so it does not stand on the conversation every time it is opened.
   const [opened, setOpened] = useState(false);
   const open = compact ? opened : remembered;
@@ -111,8 +114,7 @@ export function Composer({
   capabilities,
   driver,
   delivery,
-  draft,
-  setDraft,
+  cite,
   plans,
   onPlanDone,
   mates,
@@ -122,8 +124,8 @@ export function Composer({
   driver: string | null;
   /** The hub's delivery state: the one word on whether a message would wait (P1-4). */
   delivery: DeliveryStatus;
-  draft: string;
-  setDraft: (text: string) => void;
+  /** Text to quote into the draft; each new `n` is appended once. */
+  cite?: { n: number; text: string };
   plans: RunDetail[];
   onPlanDone: () => void;
   /** Agents @ offers, besides the models. */
@@ -133,7 +135,18 @@ export function Composer({
   const [error, setError] = useState<string>();
   const [deferred, setDeferred] = useState<string[]>([]);
   const [keepNote, setKeepNote] = useState<string>();
+  // The draft lives here, not in the conversation: a keystroke re-renders only the composer.
+  const [draft, setDraft] = useState("");
+  const citedN = useRef(0);
+  useEffect(() => {
+    if (!cite || cite.n === citedN.current) return;
+    citedN.current = cite.n;
+    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${cite.text}\n\n` : `${cite.text}\n\n`));
+    ref.current?.focus();
+  }, [cite]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  // A one-person conversation shows no name: the box speaks to the model it runs on.
+  const named = goesByName(agent, useWorkGroupMembers());
   const plugins = useNodePlugins(agent.node);
   const mention = useMention(ref, setDraft, mentionsFor(mates, (plugins.data ?? []).filter((p) => p.models.length > 0)));
   const compact = useCompact(agent);
@@ -175,18 +188,13 @@ export function Composer({
   const note = supportNote(support, driver);
   const touch = useIsTouch();
   const narrow = useIsNarrow();
-  // A phone (docs/design/v4 §6.3): one line, the input and send, until the person starts on a
+  // A phone: one line, the input and send, until the person starts on a
   // message; model, reasoning and attach come with focus or a draft. A tap on those keeps it
   // open: a blur right after a press inside the composer is that press, not leaving it.
   const [focused, setFocused] = useState(false);
   const pressedInside = useRef(0);
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  }, [draft, plan]);
+  useAutoHeight(ref, 240, [draft, plan]);
 
   useEffect(() => {
     if (!touch && !plan) ref.current?.focus();
@@ -340,7 +348,7 @@ export function Composer({
             mention.sync();
           }}
           onKeyDown={(e) => slash.onKeyDown(e) || mention.onKeyDown(e) || onKey(e)}
-          placeholder={composerPlaceholder({ name: displayName(agent), state: delivery.state, steer, platform: shortcutPlatform, touch })}
+          placeholder={composerPlaceholder({ name: named ? displayName(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin), state: delivery.state, steer, platform: shortcutPlatform, touch })}
         />
         <div className="bar">
           <div className="composer-bar-chips">
@@ -369,7 +377,7 @@ export function Composer({
       </div>
       {(() => {
         // A phone says only what is wrong or under way (a note, 压缩中): how sending queues is
-        // already the placeholder's line (docs/design/v4 §6.3).
+        // already the placeholder's line.
         const hintText = compact.busy
           ? "压缩中…"
           : narrow && touch

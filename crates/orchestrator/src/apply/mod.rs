@@ -1,4 +1,4 @@
-//! Applying workers' results to the person's own directory (docs/tasks/LEAD.md §6).
+//! Applying workers' results to the person's own directory.
 //!
 //! A run whose lead works in place gathers its workers on a hub-owned integration branch.
 //! When its result is applied, the person's directory is one side of a three-way merge:
@@ -229,7 +229,7 @@ pub async fn apply(
     let prefix = prefix_of(dir).await?;
     // What the directory held when the merge was about to be computed. Before a byte is
     // written it is read once more; if it moved, nothing is written and the paths that moved
-    // are named (docs/tasks/LEAD.md §6).
+    // are named.
     let fingerprint = crate::inplace::snapshot(dir).await?;
     let current = current_tree(dir).await?;
     let merged = match merge_trees(dir, base, &current, result).await? {
@@ -249,7 +249,7 @@ pub async fn apply(
     }
     // Which applied files the person had changed themselves: base against the directory.
     // The integration checks saw the worker's side only; on these the merged content is not
-    // what they ran on (docs/tasks/LEAD.md §6).
+    // what they ran on.
     let base_entries = entries(dir, base).await?;
     let ours_entries = entries(dir, &current).await?;
     let own_changes: Vec<String> = ops

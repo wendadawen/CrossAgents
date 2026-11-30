@@ -1,4 +1,4 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): every time a task changes hands the
+//! Handoff cards: every time a task changes hands the
 //! hub stores a card on the task and publishes `task.handed_off` before the new worker hears
 //! of it, and the new worker's first message carries the card.
 //!
@@ -24,6 +24,7 @@ async fn setup(repo: &Path) -> TestHub {
     t.add_agent_in("boss", Some("opus"), "planner", repo).await;
     t.add_agent_in("rex", Some("haiku"), "worker", repo).await;
     t.add_agent_in("ada", Some("opus"), "worker", repo).await;
+    t.add_agent_in("kai", Some("opus"), "worker", repo).await;
     t
 }
 
@@ -43,7 +44,7 @@ async fn start_plan(t: &TestHub, plan: Value) -> Value {
         .post(
             "/v1/runs",
             json!({ "request": request, "planner": "boss", "worker": "rex",
-                    "policy": { "plan_approval": "auto" } }),
+                    "team": ["ada", "kai"], "policy": { "plan_approval": "auto" } }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
@@ -134,10 +135,10 @@ async fn the_first_worker_gets_an_assign_card_from_the_lead() {
         run["planner"].as_str().map(str::to_owned)
     );
     assert_eq!(card.from_name.as_deref(), Some("boss"));
-    // The card names the execution session that works the task, and the template it came from.
-    assert!(card.to_name.starts_with("w-"), "{card:?}");
-    assert_ne!(card.to_name, "rex");
-    assert_eq!(card.template.as_deref(), Some("rex"));
+    // The card names the teammate that works the task, by its own name: the name to message.
+    assert_eq!(card.to_name, "rex");
+    assert!(card.template.is_none(), "{card:?}");
+    assert!(card.fresh, "in a new session of its own: {card:?}");
     let session: Value = t
         .get(&format!("/v1/agents/{}", card.to))
         .await
@@ -176,8 +177,8 @@ async fn task_assign_hands_over_the_files_the_worker_changed() {
     let card = card(&mut w, HandoffKind::Reassign).await;
     assert_eq!(card.from, Some(first.to));
     assert_eq!(card.from_name.as_deref(), Some(first.to_name.as_str()));
-    assert_eq!(card.template.as_deref(), Some("ada"));
-    assert!(card.to_name.starts_with("w-"), "{card:?}");
+    assert!(card.template.is_none(), "{card:?}");
+    assert_eq!(card.to_name, "ada");
     assert_ne!(card.to_name, first.to_name);
     assert!(
         card.files.contains(&"notes.txt".to_owned()),
@@ -221,6 +222,7 @@ async fn a_quota_reroute_is_a_reroute_card_with_the_same_reason() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     for (id, home) in ["codex-a", "codex-b"].iter().zip(&homes) {
         let resp = t
@@ -256,8 +258,10 @@ async fn a_quota_reroute_is_a_reroute_card_with_the_same_reason() {
     let first = card(&mut w, HandoffKind::Assign).await;
     let card = card(&mut w, HandoffKind::Reroute).await;
     assert_eq!(card.from, Some(first.to));
-    assert_eq!(card.template.as_deref(), Some("coder"));
-    assert!(card.to_name.starts_with("w-"), "{card:?}");
+    // The teammate itself goes on, on the other account, in a new session: no other agent.
+    assert_eq!(card.to, first.to);
+    assert_eq!(card.to_name, "coder");
+    assert!(card.template.is_none(), "{card:?}");
     let reason = card.reason.clone().expect("a reroute says why");
     assert!(reason.contains("codex-b"), "{reason}");
     let rerouted: Vec<String> = w
@@ -354,46 +358,6 @@ async fn a_worktree_that_is_gone_hands_over_no_files() {
     assert_eq!(task["handoffs"].as_array().unwrap().len(), 2, "{task}");
 }
 
-#[tokio::test]
-async fn giving_it_to_the_escalation_teammate_is_an_escalation() {
-    let repo = git_repo();
-    let t = setup(repo.path()).await;
-    let mut w = t.watch().await;
-    let plan =
-        json!([{ "key": "a", "title": "task a", "spec": { "goal": "[write a.txt=alpha]" } }]);
-    let request = format!(
-        "Build it. {}",
-        call("plan_submit", json!({ "tasks": plan }))
-    );
-    let resp = t
-        .post(
-            "/v1/runs",
-            json!({ "request": request, "planner": "boss", "worker": "rex", "escalate": "ada",
-                    "policy": { "plan_approval": "auto" } }),
-        )
-        .await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    let run: Value = resp.json().await.unwrap();
-    w.until("stalled", task_is(TaskStatus::Stalled)).await;
-
-    reassign(&t, &run, "ada").await;
-    let card = card(&mut w, HandoffKind::Escalate).await;
-    assert_eq!(card.template.as_deref(), Some("ada"));
-    // A new execution session of the escalation teammate: an `e-` name, not `w-`.
-    assert!(card.to_name.starts_with("e-"), "{card:?}");
-    assert_ne!(card.to_name, "ada");
-    let session: Value = t
-        .get(&format!("/v1/agents/{}", card.to))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(session["name"], card.to_name, "{session}");
-    let reason = card.reason.expect("an escalation says why");
-    assert!(reason.contains("escalation"), "{reason}");
-    assert!(card.files.contains(&"a.txt".to_owned()), "{:?}", card.files);
-}
-
 /// Two handoffs in a row: each card carries what its own `from` left. rex reports a
 /// summary and gives way to ada; ada only says how far she got and gives way to kai. kai's
 /// card is ada's word, not rex's summary under ada's name.
@@ -401,8 +365,6 @@ async fn giving_it_to_the_escalation_teammate_is_an_escalation() {
 async fn each_card_carries_what_its_own_worker_left() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
-    t.add_agent_in("kai", Some("opus"), "worker", repo.path())
-        .await;
     let mut w = t.watch().await;
     let run = start(&t, json!({ "goal": "Write a." })).await;
     let first = card(&mut w, HandoffKind::Assign).await;
@@ -442,7 +404,7 @@ async fn each_card_carries_what_its_own_worker_left() {
     let to_kai = w
         .until(
             "the card to kai",
-            |e| matches!(&e.kind, EventKind::TaskHandedOff { handoff, .. } if handoff.template.as_deref() == Some("kai")),
+            |e| matches!(&e.kind, EventKind::TaskHandedOff { handoff, .. } if handoff.to_name == "kai"),
         )
         .await;
     let EventKind::TaskHandedOff {
@@ -469,8 +431,6 @@ async fn each_card_carries_what_its_own_worker_left() {
 async fn a_worker_that_said_nothing_hands_over_nothing_said() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
-    t.add_agent_in("kai", Some("opus"), "worker", repo.path())
-        .await;
     let mut w = t.watch().await;
     let run = start(&t, json!({ "goal": "Write a." })).await;
     let first = card(&mut w, HandoffKind::Assign).await;
@@ -494,7 +454,7 @@ async fn a_worker_that_said_nothing_hands_over_nothing_said() {
     let to_kai = w
         .until(
             "the card to kai",
-            |e| matches!(&e.kind, EventKind::TaskHandedOff { handoff, .. } if handoff.template.as_deref() == Some("kai")),
+            |e| matches!(&e.kind, EventKind::TaskHandedOff { handoff, .. } if handoff.to_name == "kai"),
         )
         .await;
     let EventKind::TaskHandedOff {
@@ -508,16 +468,16 @@ async fn a_worker_that_said_nothing_hands_over_nothing_said() {
     assert!(to_kai.summary.is_none(), "{to_kai:?}");
 }
 
-/// The lead hears which execution session took the task, by the name it answers to.
+/// The lead hears who has the task: `#a 交给 rex`, by the teammate's own name.
 #[tokio::test]
-async fn the_lead_is_told_the_execution_sessions_name() {
+async fn the_lead_is_told_who_has_the_task() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     let mut w = t.watch().await;
     let run = start(&t, json!({ "goal": "[write a.txt=alpha]" })).await;
     let card = card(&mut w, HandoffKind::Assign).await;
     let lead = run["planner"].as_str().unwrap().to_owned();
-    let want = format!("#a 已派给 {}（来自模板 rex）", card.to_name);
+    let want = format!("#a 交给 {}（在它身上开新的一段）", card.to_name);
     let event = w
         .find("the lead's dispatch notice", |e| {
             matches!(&e.kind, EventKind::AgentInput { id, text, .. } | EventKind::AgentInputUpdated { id, text, .. }
@@ -529,55 +489,65 @@ async fn the_lead_is_told_the_execution_sessions_name() {
     else {
         unreachable!()
     };
-    assert!(text.contains("给它发消息用这个名字"), "{text}");
+    assert!(!text.contains("模板") && !text.contains("w-"), "{text}");
 }
 
-/// A worker cloned from a template is the run's execution session, not anyone's recruit: the
-/// template's `spawned_by_*` keys stay on the template and do not come along.
+/// Nothing is cloned for a task: a recruited teammate works on it itself, and its recruiting
+/// marks stay on it, as they were.
 #[tokio::test]
-async fn a_cloned_worker_does_not_carry_the_templates_recruit_marks() {
+async fn a_recruited_teammate_works_the_task_itself_and_keeps_its_marks() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let boss = t
-        .add_agent_in("boss", Some("opus"), "planner", repo.path())
+    t.add_agent_in("boss", Some("opus"), "planner", repo.path())
         .await;
     let resp = t
         .post(
             "/v1/agents",
             json!({ "name": "rex", "plugin": "mock", "model": "haiku", "role": "worker",
                     "cwd": repo.path().display().to_string(),
-                    "config": { "spawned_by_agent": boss.id, "spawned_by_run": "an-old-run" } }),
+                    "config": { "spawned_by_run": "an-old-run" } }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    // The run's team names ada and kai (see `start_plan`).
+    t.add_agent_in("ada", Some("opus"), "worker", repo.path()).await;
+    t.add_agent_in("kai", Some("opus"), "worker", repo.path()).await;
     let mut w = t.watch().await;
     start(&t, json!({ "goal": "[write a.txt=alpha]" })).await;
     let card = card(&mut w, HandoffKind::Assign).await;
-    assert_eq!(card.template.as_deref(), Some("rex"));
+    assert_eq!(card.to_name, "rex");
+    assert!(card.template.is_none(), "{card:?}");
 
-    let clone: Value = t
+    let worker: Value = t
         .get(&format!("/v1/agents/{}", card.to))
         .await
         .json()
         .await
         .unwrap();
-    assert_eq!(clone["name"], card.to_name, "{clone}");
-    assert!(clone["config"].get("spawned_by_agent").is_none(), "{clone}");
-    assert!(clone["config"].get("spawned_by_run").is_none(), "{clone}");
+    assert_eq!(worker["name"], "rex", "{worker}");
+    let all: Value = t
+        .get("/v1/agents")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        all["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|a| !a["name"].as_str().unwrap().starts_with("w-")),
+        "nobody was made for the task: {all}"
+    );
     let template: Value = t.get("/v1/agents/rex").await.json().await.unwrap();
     assert_eq!(
         template["config"]["spawned_by_run"], "an-old-run",
         "{template}"
     );
-    assert_eq!(
-        template["config"]["spawned_by_agent"],
-        json!(boss.id),
-        "{template}"
-    );
 }
 
 // -------------------------------------------------------------------------------------
-// Workflow handoffs (docs/research/multica.md §2.12): `spec.next` and `spec.on_reject`.
+// Workflow handoffs: `spec.next` and `spec.on_reject`.
 
 /// The task with `key` in the run's detail.
 async fn task_by_key(t: &TestHub, run: &Value, key: &str) -> Value {
@@ -690,8 +660,8 @@ async fn next_naming_a_teammate_opens_the_step_for_them() {
         unreachable!()
     };
     assert_eq!(card.kind, HandoffKind::Assign);
-    assert_eq!(card.template.as_deref(), Some("ada"));
-    assert!(card.to_name.starts_with("w-"), "{card:?}");
+    assert_eq!(card.to_name, "ada");
+    assert!(card.template.is_none(), "{card:?}");
 
     let (_, text) = first_input(&mut w, card.to).await;
     assert!(text.contains("Task #a-next"), "{text}");
@@ -741,7 +711,7 @@ async fn on_reject_sends_the_work_back_to_the_teammate_it_names() {
     .await;
     let back = card(&mut w, HandoffKind::Reassign).await;
     assert_eq!(back.from, Some(first.to), "the worker before gives it back");
-    assert_eq!(back.template.as_deref(), Some("ada"));
+    assert_eq!(back.to_name, "ada");
     assert_ne!(back.to, first.to);
     let reason = back.reason.expect("a send-back says why");
     assert!(reason.contains("keep the old one"), "{reason}");
@@ -915,7 +885,7 @@ async fn work_sent_back_and_forth_stops_at_the_limit() {
     .await;
     let lead = run["planner"].as_str().unwrap().to_owned();
     card(&mut w, HandoffKind::Assign).await;
-    // The first round goes back to a fresh session of ada; the next two find it already
+    // The first round goes back to ada, in a new session; the next two find it already
     // there. That is three round trips of the same work along the same route.
     w.until("reported", task_is(TaskStatus::Passed)).await;
     t.send(
@@ -924,7 +894,7 @@ async fn work_sent_back_and_forth_stops_at_the_limit() {
     )
     .await;
     let last = card(&mut w, HandoffKind::Reassign).await;
-    assert_eq!(last.template.as_deref(), Some("ada"));
+    assert_eq!(last.to_name, "ada");
     for round in 2..=3 {
         let said = format!("round {round}");
         w.until("reported", task_is(TaskStatus::Passed)).await;

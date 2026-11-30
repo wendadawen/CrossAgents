@@ -5,29 +5,30 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, Role, RunId,
+    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, RunId,
+    SegmentPlan, SegmentSession,
 };
 use serde_json::Value;
 
 /// Where a task's worker runs, by quota.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Route {
-    /// As planned: the template, on its own account.
+    /// As planned: the teammate, on its own account.
     #[default]
     Same,
-    /// The template on another account of the same vendor.
+    /// The teammate on another account of the same vendor (for a segment in a new session).
     Account { account: String, reason: String },
-    /// Another teammate (another vendor, or an account of its own) instead of the template.
+    /// Another teammate (another vendor, or an account of its own) instead of the planned one.
     Teammate { agent: AgentId, reason: String },
     /// Nothing better is left; it runs as planned. Why, to say so.
     Exhausted { reason: String },
 }
 
-/// What a worker is, for the quota it may use before handing over (magpie-lancer §2.2).
+/// What a worker is, for the quota it may use before handing over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteMode {
-    /// A new execution session: an account at 90% of its window already hands over, so a
-    /// fresh clone never starts on one about to run out.
+    /// A new segment, in a new CLI session: an account at 90% of its window already hands
+    /// over, so a fresh session never starts on one about to run out.
     Fresh,
     /// A task in rework: its worker keeps the account until 98%, because the vendor's
     /// prompt cache for the earlier attempt lives there and a switch would pay for the
@@ -35,7 +36,7 @@ pub enum RouteMode {
     Rework,
 }
 
-/// What routing decided for one dispatch, and how it got there (magpie-lancer §2.8).
+/// What routing decided for one dispatch, and how it got there.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RouteDecision {
     pub route: Route,
@@ -43,8 +44,8 @@ pub struct RouteDecision {
     pub chosen: Option<String>,
     /// The same vendor's accounts weighed, best first, each with why it ranks there.
     pub candidates: Vec<AccountCandidate>,
-    /// Whether the template's own account can still take the work in this mode (a false
-    /// here with a move below is why an agent cannot take a task itself).
+    /// Whether the teammate's own account can still take the work in this mode (a false
+    /// here with a move below is why a teammate cannot take a task in its own conversation).
     pub current_usable: bool,
     /// Accounts whose unused quota resets away soon: worth more work now (§2.5).
     pub expiring: Vec<ExpiringQuota>,
@@ -113,30 +114,10 @@ pub trait AgentHost: Send + Sync {
         line: &str,
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError>;
-    /// Creates a new agent with `template`'s plugin, model and settings, working in `cwd`.
-    async fn clone_agent(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-    ) -> Result<Agent, CoreError>;
-    /// Like [`Self::clone_agent`], on `account` instead of the template's when given.
-    async fn clone_agent_on(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-        account: Option<&str>,
-    ) -> Result<Agent, CoreError> {
-        let _ = account;
-        self.clone_agent(template, name, role, cwd).await
-    }
-    /// Where a clone of `template` should run, given what the accounts have left
-    /// (docs/tasks/DOGFOOD.md §5) and what it is (`mode`). `team` are the run's teammates to
+    /// Where the work of `template` should run, given what the accounts have left
+    /// and what it is (`mode`). `team` are the run's teammates to
     /// fall back on; `limited` is an agent whose account just hit its limit. The decision
-    /// also carries the accounts weighed and why, for the run's trace (magpie-lancer §2.8).
+    /// also carries the accounts weighed and why, for the run's trace.
     async fn route(
         &self,
         template: AgentId,
@@ -162,11 +143,9 @@ pub trait AgentHost: Send + Sync {
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError>;
     /// Spend of a run (or of everything) and the accounts' quota, for `usage_get`.
     async fn usage_report(&self, run: Option<RunId>) -> Result<Value, CoreError>;
-    /// Takes the messages waiting for an agent that runs outside the hub.
-    async fn take_inbox(&self, agent: AgentId) -> Result<Vec<Value>, CoreError>;
-    /// Archives an agent (and the ones its conversation recruited): stopped and out of the
+    /// Archives an agent (and its team, when it leads a work group): stopped and out of the
     /// lists, its transcript kept. Nothing the orchestrator does deletes an agent; only a
-    /// person does (docs/tasks/S1.md §3.4).
+    /// person does.
     async fn archive_agent(&self, agent: AgentId) -> Result<(), CoreError>;
     /// Archives the agent as [`AgentHost::archive_agent`] does, but only once its turn has
     /// ended and nothing waits for it (now when it is idle): a lead closing its own run is
@@ -178,12 +157,27 @@ pub trait AgentHost: Send + Sync {
     /// Stops the agent's session and process, keeping the agent; its next message starts it
     /// again.
     async fn stop_agent(&self, agent: AgentId) -> Result<(), CoreError>;
-    /// Moves the agent to work in `dir` (docs/tasks/S1.md §3.1); [`CoreError::Busy`] while
+    /// Moves the agent to work in `dir`; [`CoreError::Busy`] while
     /// a turn runs or messages wait for it. With `carry` its session resumes there at once,
     /// and failing to is an error: it never quietly becomes a new session.
     async fn place(&self, agent: AgentId, dir: &Path, carry: bool) -> Result<(), CoreError> {
         let _ = (agent, dir, carry);
         Err(CoreError::Unsupported("moving agents".into()))
+    }
+    /// Moves the teammate into `dir` for a segment of its life, a task: in a new CLI session, in the conversation it has now, or in the task's
+    /// own session rejoined by id, as `plan` says, and on the model, effort and account the
+    /// plan names for this segment only. [`Self::send_home`] ends the segment: the teammate's
+    /// own conversation, model and account come back. [`CoreError::Busy`] while a turn runs
+    /// or messages wait for it. Failing to resume a session is an error, never a new one.
+    /// The default moves the agent and leaves the rest to the host.
+    async fn begin_segment(
+        &self,
+        agent: AgentId,
+        dir: &Path,
+        plan: &SegmentPlan,
+    ) -> Result<(), CoreError> {
+        self.place(agent, dir, plan.session != SegmentSession::New)
+            .await
     }
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends.
     /// `true` when it moved now.
@@ -207,7 +201,7 @@ pub trait AgentHost: Send + Sync {
         let _ = agent;
         false
     }
-    /// Brings an archived agent back to the lists (and its recruits with it).
+    /// Brings an archived agent back to the lists (and its team with it).
     async fn restore_agent(&self, agent: AgentId) -> Result<(), CoreError> {
         let _ = agent;
         Err(CoreError::Unsupported("restoring agents".into()))
@@ -225,24 +219,9 @@ pub trait AgentHost: Send + Sync {
         let _ = agent;
         Ok(false)
     }
-    /// Runs a multi-model council consultation (2..=5 seats in parallel, with an optional
-    /// cross-critique round) and returns the persisted record.
-    async fn run_council(
-        &self,
-        caller: AgentId,
-        question: String,
-        context: Option<String>,
-        mode: crossagents_core::CouncilMode,
-        members: Vec<crossagents_core::CouncilMemberSpec>,
-        cwd: Option<String>,
-    ) -> Result<crossagents_core::CouncilRecord, CoreError> {
-        let _ = (caller, question, context, mode, members, cwd);
-        Err(CoreError::Unsupported("council".into()))
-    }
 }
 
 /// One tool of an enabled extension, as the orchestrator lists it for an agent
-/// (docs/EXTENSIONS.md §3).
 #[derive(Debug, Clone)]
 pub struct ExtensionToolSpec {
     /// `<extension>__<tool>`.

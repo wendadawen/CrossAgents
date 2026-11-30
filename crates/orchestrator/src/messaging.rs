@@ -1,4 +1,4 @@
-//! Identity, messaging, reminders and watches (docs/tasks/H1.md §5.1–5.3): the tools every
+//! Identity, messaging, reminders and watches: the tools every
 //! agent has. The hub only delivers and records; what a message says is the sender's.
 
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ const DEDUP_WINDOW: Duration = Duration::from_secs(60);
 /// How long idempotency keys and sent-message records are kept.
 const KEEP: Duration = Duration::from_secs(3600);
 
-/// Permission groups (docs/tasks/H1.md §3). Until tasks name their issuers (H1-3) they
+/// Permission groups. Until tasks name their issuers (H1-3) they
 /// follow the role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -27,7 +27,7 @@ pub enum Group {
     Lead,
     Assignee,
     Reviewer,
-    /// A conversation of its own (not a run's lead, not anyone's recruit): may recruit
+    /// A conversation of its own (not a run's lead, not on anyone's team): may recruit
     /// teammates for itself, within its policy.
     Conversation,
     /// A finished run's lead can start its next round without holding a claim.
@@ -50,14 +50,13 @@ impl Group {
 /// The agent's groups; `held` is the role a run holds it in now, if any. A conversation
 /// gets a role's group only while a run holds it in that role, except a planner or reviewer
 /// chat, which keeps its own (a run may take it in place, without a new session that would
-/// list the tools again). A plain chat, a worker, carries no run tools (docs/SESSION-FIRST.md
-/// §7). This function derives execution-session groups from the claim, not the creation role.
+/// list the tools again). A plain chat, a worker, carries no run tools. This function derives execution-session groups from the claim, not the creation role.
 /// `Orchestrator::groups` also grants a finished lead the separate continuation permission.
 pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
     // Whether it is in a run right now is checked when it recruits. A planner the person
     // talks to in a chat leads no run there: it is a conversation too.
-    let conversation = agent.recruiter().is_none() && agent.config.get("spawned_by_run").is_none();
+    let conversation = agent.config.get("spawned_by_run").is_none();
     // A run's claim is what gives run tools, whatever the agent was made as.
     let role = match held {
         Some(ClaimRole::Lead) => Some(Group::Lead),
@@ -92,6 +91,11 @@ impl Orchestrator {
             }
         };
         let mut groups = groups_of(agent, held);
+        // A teammate on someone's team is not a conversation of its own: no run tools and no
+        // recruiting outside a claim.
+        if held.is_none() && self.is_teammate(agent.id).await {
+            return vec![Group::Everyone];
+        }
         if held.is_none() {
             match self.run_of(agent.id).await {
                 Ok(Some((run, _))) if run.planner == agent.id && run.status.is_terminal() => {
@@ -156,18 +160,6 @@ fn parse_message_id(raw: &str) -> Result<MessageId, CoreError> {
         .map_err(|_| CoreError::Conflict(format!("invalid message id {raw:?}")))
 }
 
-fn first_line(text: &str, max: usize) -> String {
-    let line = text
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or_default()
-        .trim();
-    let mut out: String = line.chars().take(max).collect();
-    if out.len() < line.len() {
-        out.push('…');
-    }
-    out
-}
 
 fn task_brief(task: &Task) -> Value {
     json!({ "task_id": task.id, "key": task.key, "title": task.title, "status": task.status })
@@ -234,13 +226,10 @@ impl Orchestrator {
             ),
             None => (Value::Null, Vec::new(), Vec::new()),
         };
-        let everyone = self.store().list_agents().await?;
-        let relations = crate::relations::Relations::of(self.store().as_ref(), &everyone).await?;
+        let relations = crate::relations::Relations::of(self.store().as_ref()).await?;
         let mine = relations.json(caller.id);
         Ok(json!({
             "name": caller.name,
-            "display_name": caller.profile.display_name,
-            "title": caller.profile.title,
             "role": caller.role,
             "groups": self.groups(caller).await.iter().map(|g| g.name()).collect::<Vec<_>>(),
             "plugin": caller.plugin,
@@ -250,14 +239,12 @@ impl Orchestrator {
             "tasks_assigned": assigned,
             "tasks_issued": issued,
             "now": mine["now"],
-            "session_of": mine["session_of"],
-            "strengths": mine["strengths"],
             "tools": tools,
         }))
     }
 
     /// Current task keys by agent, across active runs.
-    async fn current_tasks(&self) -> Result<HashMap<AgentId, Vec<String>>, CoreError> {
+    pub(crate) async fn current_tasks(&self) -> Result<HashMap<AgentId, Vec<String>>, CoreError> {
         let mut by_agent: HashMap<AgentId, Vec<String>> = HashMap::new();
         for run in self.store().list_runs().await? {
             for task in self.store().list_tasks(run.id).await? {
@@ -274,7 +261,7 @@ impl Orchestrator {
 
     /// Every agent in the lists, then the archived sessions of the caller's workspace (most
     /// recent first, at most a dozen): each with its state (idle, busy and where, archived)
-    /// and its last execution (docs/tasks/S1.md §3.6).
+    /// and its last execution.
     pub(crate) async fn agent_list(&self, caller: &Agent) -> Result<Value, CoreError> {
         let tasks = self.current_tasks().await?;
         let sessions = self.workspace_sessions(caller.home(), None).await?;
@@ -285,7 +272,7 @@ impl Orchestrator {
             .filter(|run| !run.status.is_terminal());
         let about = |id: AgentId| sessions.iter().find(|s| s.agent.id == id).map(|s| s.json());
         let everyone = self.store().list_agents().await?;
-        let relations = crate::relations::Relations::of(self.store().as_ref(), &everyone).await?;
+        let relations = crate::relations::Relations::of(self.store().as_ref()).await?;
         let mut agents: Vec<Value> = Vec::new();
         for a in everyone {
             if a.archived_at.is_some() {
@@ -301,8 +288,6 @@ impl Orchestrator {
                 json!({
                     "name": a.name,
                     "id": a.id,
-                    "title": a.profile.title,
-                    "specialty": a.profile.persona.as_deref().map(|p| first_line(p, 160)),
                     "role": a.role,
                     "status": a.status,
                     "activity": self.running.lock().unwrap().activity.of(a.id, Utc::now()),
@@ -316,8 +301,6 @@ impl Orchestrator {
                     "busy_with": held,
                     "last_execution": session.and_then(|s| s["last_execution"].as_str().map(str::to_owned)),
                     "now": rel["now"],
-                    "session_of": rel["session_of"],
-                    "strengths": rel["strengths"],
                 })
             });
         }
@@ -341,9 +324,6 @@ impl Orchestrator {
                 &s.agent,
                 run.as_ref().map(|r| &r.config.policy)
             ));
-            let rel = relations.json(s.agent.id);
-            entry["session_of"] = rel["session_of"].clone();
-            entry["strengths"] = rel["strengths"].clone();
             entry["note"] = json!("archived: assign with fresh: false and restore: true to use it");
             agents.push(entry);
         }
@@ -659,7 +639,7 @@ impl Orchestrator {
                 ));
             }
         };
-        // A wait lasts at most `WAIT_MAX_DAYS` (multica §2.1): longer is cut to that, and the
+        // A wait lasts at most `WAIT_MAX_DAYS`: longer is cut to that, and the
         // wake says the thing waited for did not happen instead of staying silent for weeks.
         let cap = Utc::now() + crate::watch::wait_max();
         let wait_expired = requested > cap;
@@ -768,8 +748,7 @@ impl Orchestrator {
             target,
             on,
             created_at: Utc::now(),
-            // The default wait; a rule that never fires is woken once when it runs out
-            // (multica §2.1).
+            // The default wait; a rule that never fires is woken once when it runs out.
             expires_at: None,
             chain: 0,
             health: crossagents_core::Health::default(),

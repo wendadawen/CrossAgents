@@ -1,5 +1,5 @@
 /**
- * 对话列表的 view-model（docs/design/v5 README §2.2、§3.4；ARCHITECTURE §2.1）。
+ * 对话列表的 view-model。
  *
  * 输入是 旧的 shell/ConversationListPane.tsx（已删） 现在用的 hub 数据，输出是分组和行：置顶、各项目、
  * 不在项目里、已归档（最底下，默认收起）。一行最多一个点：等你 / 失败 / 在做，空闲没有点。
@@ -15,7 +15,7 @@ import type { Work } from "@bindings/Work";
 import { listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
-import { sessionLabel, sessionOfOf } from "../../lib/relations.ts";
+import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
 import { CENTRE_MACHINE, contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
 import type { WaitItem } from "../wait/model.ts";
 import { applyOrder } from "./modelOrder.ts";
@@ -87,7 +87,7 @@ export type ConversationListInput = {
   agents: readonly Agent[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
-  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at">; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
+  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
   nodes: readonly Pick<RemoteNodeInfo, "id" | "name" | "local">[];
   /** 中心电脑的名字（hub 的 hostname），没有时用「中心电脑」。 */
   hubName?: string;
@@ -161,7 +161,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   const workLeads = new Set<string>(works.map((w) => w.lead));
   const leadIds = new Set<string>(workLeads);
   for (const { run } of runs) if (run.planner) leadIds.add(run.planner);
-  // 执行者：做过任务或评审任务、又不是哪个 Leader 的人，或本身标着是某个对话的执行会话。
+  // 执行者：做过任务或评审任务、又不是哪个 Leader 的人。
   const executorIds = new Set<string>();
   for (const { tasks } of runs) {
     for (const t of tasks) {
@@ -169,7 +169,9 @@ export function toConversationListView(input: ConversationListInput): Conversati
       if (t.reviewer) executorIds.add(t.reviewer);
     }
   }
-  const isExecutor = (a: Agent) => !leadIds.has(a.id) && (executorIds.has(a.id) || !!sessionOfOf(a));
+  // 名字只在工作组里出现：单人对话用主题，还没主题时是「新对话」。
+  const members = workGroupMembers(works, runs);
+  const isExecutor = (a: Agent) => !leadIds.has(a.id) && executorIds.has(a.id);
 
   const waitingAgents = new Set<string>();
   const waitingRoutes = new Set<string>();
@@ -229,7 +231,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       key: `agent:${a.id}`,
       kind: "agent",
       agentId: a.id,
-      title: a.topic?.trim() || sessionLabel(a),
+      title: conversationName(a, members),
       timeText: listTime(a.created_at, nowDate),
       updatedAt: a.created_at,
       dot: "none",

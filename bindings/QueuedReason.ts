@@ -2,8 +2,8 @@
 
 /**
  * Why a message waits for its turn instead of starting one, or why a steer attempt
- * delivered nothing (docs/tasks/DELIVERY-AUDIT.md §3). Clients show a sentence per code
+ * delivered nothing. Clients show a sentence per code
  * and the raw code for one they do not know, so variants are only ever added, never
  * renamed or removed.
  */
-export type QueuedReason = "turn_running" | "owner_queue_ahead" | "external_agent" | "runtime_no_steer" | "no_active_turn" | "steer_write_failed" | "outcome_unknown" | "archived" | "already_started" | "attachment_refused" | "empty";
+export type QueuedReason = "turn_running" | "owner_queue_ahead" | "runtime_no_steer" | "no_active_turn" | "steer_write_failed" | "outcome_unknown" | "archived" | "already_started" | "attachment_refused" | "empty";

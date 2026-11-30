@@ -1,0 +1,49 @@
+.page { display: grid; gap: var(--space-4); }
+.card {
+  display: grid; margin: 0; padding: 0;
+  border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-raised); overflow: hidden;
+}
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  position: relative; min-height: var(--hit); padding: var(--space-3) var(--space-4); font-size: var(--text-md);
+}
+/* 行间细线从文字起点开始，和设置里其他卡片一样。 */
+.row + .row::before {
+  content: ""; position: absolute; top: 0; left: var(--space-4); right: 0; height: 1px; background: var(--color-line);
+}
+.row dt { color: var(--color-text-secondary); }
+.row dd { display: inline-flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--color-text); }
+.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+.dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--color-text-tertiary); }
+.ok { background: var(--color-ok); }
+.bad { background: var(--color-danger); }
+.off { background: var(--color-text-tertiary); }
+.actions, .ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-md); }
+.ask > span { flex: 1 1 100%; color: var(--color-text-secondary); }
+.logs { display: grid; gap: var(--space-2); }
+.logHead { display: flex; align-items: center; justify-content: space-between; }
+.toggle {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--hit);
+  border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--text-md); font-weight: var(--weight-medium);
+}
+.refresh {
+  display: inline-grid; place-items: center; width: var(--hit); height: var(--hit);
+  border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text-secondary);
+}
+.refresh:hover:not(:disabled) { background: var(--color-hover); }
+.refresh:disabled { opacity: 0.45; }
+.toggle:focus-visible, .refresh:focus-visible, .log:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.chev { color: var(--color-text-tertiary); transition: transform var(--duration-base) var(--ease-standard); }
+.chevOpen { transform: rotate(90deg); }
+.log {
+  margin: 0; padding: var(--space-3) var(--space-4); max-height: 360px; overflow: auto;
+  border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-sunken);
+  font-family: var(--font-mono); font-size: var(--text-xs); line-height: var(--leading-tight); color: var(--color-text);
+  white-space: pre; user-select: text;
+}
+.empty { margin: 0; font-size: var(--text-md); color: var(--color-text-tertiary); }
+
+/* 窄于 720 时设置页是灰底，卡片不再描边。 */
+@container app (max-width: 719px) {
+  .card { border-color: transparent; }
+}

@@ -1,5 +1,5 @@
-//! A conversation proposes a Work and the person starts or declines it (docs/tasks/W1.md §6),
-//! and a lead whose run ended starts another one in the same repository (docs/tasks/R1.md §2).
+//! A conversation proposes a Work and the person starts or declines it,
+//! and a lead whose run ended starts another one in the same repository.
 
 mod common;
 
@@ -119,7 +119,7 @@ async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
     assert_eq!(run["title"], "Add notes");
     assert_eq!(run["request"], "Add notes.txt with the agreed wording.");
     // lyra's driver (ACP) cannot resume its session elsewhere: a copy leads it in the run's
-    // checkout, the run says so, and the conversation stays where it was (S1 §3.2).
+    // checkout, the run says so, and the conversation stays where it was.
     assert_ne!(run["planner"], json!(lyra.id));
     assert_eq!(
         run["lead_note"], "主导是复制出来的，没带上原会话的上下文",
@@ -348,7 +348,7 @@ async fn a_dismissal_and_a_start_at_once_settle_one_way() {
     }
 }
 
-/// R1 §2.3 (session-first): after a child run ended unlanded, its source conversation proposes
+/// After a child run ended unlanded, its source conversation proposes
 /// another Work; it starts in the same repository, from its base branch, with a new lead.
 #[tokio::test]
 async fn a_chat_whose_child_ended_starts_another_on_the_repository() {
@@ -465,7 +465,7 @@ async fn only_the_source_conversation_proposes_work_while_a_child_is_open() {
     assert_ne!(second["planner"], first["planner"]);
 }
 
-/// R1 §2.3: the same for a run the person starts from the home page, with the old lead as
+/// The same for a run the person starts from the home page, with the old lead as
 /// its planner.
 #[tokio::test]
 async fn the_home_page_starts_a_run_for_a_lead_that_ended_one() {
@@ -514,7 +514,7 @@ async fn a_movable_proposer_keeps_its_conversation_and_gets_a_fresh_lead() {
     assert_eq!(run["origin_chat_id"], json!(lyra.id));
     assert_eq!(run["config"]["policy"]["land"], "auto");
     // The lead writes what each session must do; the person approves the plan and picks the
-    // model for every task (AGENT-WORKSPACE §6.1).
+    // model for every task.
     assert_eq!(run["config"]["policy"]["plan_approval"], "required");
     let after: Value = t.get("/v1/agents").await.json().await.unwrap();
     assert_eq!(
@@ -569,7 +569,6 @@ async fn starting_and_ending_a_child_never_wake_the_parent() {
     let before = parent_turns().await;
 
     // Started: the lead goes to work at once; the parent gets no turn just to acknowledge it
-    // (docs/USAGE-TRIM.md §3).
     let mut w = t.watch().await;
     let run = start(&t, &item).await;
     let lead: crossagents_core::AgentId = run["planner"].as_str().unwrap().parse().unwrap();
@@ -631,7 +630,7 @@ async fn starting_and_ending_a_child_never_wake_the_parent() {
     );
 }
 
-/// USAGE-TRIM §3.2: while the Work goes on, the parent's next message says it started.
+/// While the Work goes on, the parent's next message says it started.
 #[tokio::test]
 async fn the_parents_next_message_says_its_work_started() {
     let repo = git_repo();
@@ -653,7 +652,7 @@ async fn the_parents_next_message_says_its_work_started() {
     assert!(output.contains(run["branch"].as_str().unwrap()), "{output}");
 }
 
-/// USAGE-TRIM §3.2: declining or closing a proposal wakes nobody; the parent's next message
+/// Declining or closing a proposal wakes nobody; the parent's next message
 /// states the fact without telling it to go ahead here.
 #[tokio::test]
 async fn declining_or_closing_a_proposal_does_not_wake_the_parent() {
@@ -865,7 +864,7 @@ async fn a_solo_child_can_land_before_finishing() {
     );
 }
 
-/// SESSION-FIRST §4.2: the source is on the run from its first record, so the first
+/// The source is on the run from its first record, so the first
 /// `RunCreated` already names it; nothing writes it in afterwards.
 #[tokio::test]
 async fn the_first_run_created_event_names_the_source_chat() {
@@ -890,7 +889,7 @@ async fn the_first_run_created_event_names_the_source_chat() {
     assert_ne!(created.planner, lyra.id);
 }
 
-/// SESSION-FIRST §9: the source is kept with the run, so a restarted hub still knows it.
+/// The source is kept with the run, so a restarted hub still knows it.
 #[tokio::test]
 async fn the_source_chat_survives_a_hub_restart() {
     let repo = git_repo();
@@ -916,7 +915,7 @@ async fn the_source_chat_survives_a_hub_restart() {
     );
 }
 
-/// SESSION-FIRST §5.2: deleting a child run leaves its source conversation as it was.
+/// Deleting a child run leaves its source conversation as it was.
 #[tokio::test]
 async fn deleting_a_child_run_keeps_its_source_chat() {
     let repo = git_repo();

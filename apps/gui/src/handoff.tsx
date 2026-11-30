@@ -10,23 +10,13 @@ import type { HandoffOutcome } from "@bindings/HandoffOutcome";
 import { Avatar, List, Prose, displayName, isAgent, time } from "./components";
 import { clock } from "./lib/time";
 
-/**
- * Whether the task is now with the run's escalation teammate: its last handoff was an escalation
- * (the lead gave it to that teammate), or the hub escalated it on its own (`escalated`, which
- * nothing sets since H1-3 took automatic escalation out).
- */
-export function isEscalated(task: { escalated: boolean; handoffs: Handoff[] }): boolean {
-  return task.escalated || task.handoffs[task.handoffs.length - 1]?.kind === "escalate";
-}
-
 export const KIND_LABEL: Record<HandoffKind, string> = {
   assign: "派活",
   reassign: "改派",
   reroute: "额度改派",
-  escalate: "升级",
 };
 
-const KIND_TONE: Record<HandoffKind, string> = { assign: "", reassign: "accent", reroute: "warn", escalate: "danger" };
+const KIND_TONE: Record<HandoffKind, string> = { assign: "", reassign: "accent", reroute: "warn" };
 
 /** How an execution ended (docs/tasks/S1.md §3.5). */
 export const OUTCOME_LABEL: Record<HandoffOutcome, string> = {
@@ -47,8 +37,8 @@ export const OUTCOME_TONE: Record<HandoffOutcome, string> = {
   cancelled: "",
 };
 
-/** 新开: an execution session started for the task; 本人: the session itself, with its context. */
-export const freshLabel = (h: Handoff) => (h.fresh ? "新开" : "本人");
+/** 新一段: the teammate took the task in a new segment, a clean context; 接着聊: in the conversation it had. */
+export const freshLabel = (h: Handoff) => (h.fresh ? "新一段" : "接着聊");
 
 /** How this hand went: its outcome, or 进行中. */
 export function OutcomeChip({ handoff: h }: { handoff: Handoff }) {
@@ -82,7 +72,7 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         <span className="muted">→</span>
         <Who name={h.to_name} agents={agents} />
         <span className={`chip ${KIND_TONE[h.kind]}`}>{KIND_LABEL[h.kind]}</span>
-        <span className="chip" title={h.fresh ? "为这个任务新开的执行会话，干净的上下文" : "会话本人，带着它原来的上下文"}>
+        <span className="chip" title={h.fresh ? "在队员身上开新的一段，上下文是干净的" : "接着队员现在的对话做，带着原来的上下文"}>
           {freshLabel(h)}
         </span>
         <OutcomeChip handoff={h} />
@@ -92,7 +82,7 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         </span>
       </div>
       {h.reason && (
-        <section className={`tc-section ${h.kind === "reroute" || h.kind === "escalate" ? "warn" : ""}`}>
+        <section className={`tc-section ${h.kind === "reroute" ? "warn" : ""}`}>
           <h4>为什么换手</h4>
           <div className="small">{h.reason}</div>
         </section>

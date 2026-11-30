@@ -2,6 +2,7 @@
 import type { Capabilities } from "./Capabilities";
 import type { CliInfo } from "./CliInfo";
 import type { DriverKind } from "./DriverKind";
+import type { ModelSpeed } from "./ModelSpeed";
 
 export type PluginInfo = { name: string, 
 /**
@@ -28,6 +29,14 @@ models_pinned: boolean,
  */
 driver: DriverKind, capabilities: Capabilities, 
 /**
+ * Whether the hub holds more than one account of this vendor (`POST /v1/accounts` takes
+ * a second one): `true` for Claude, Codex and Qoder. `false` for a vendor that only has
+ * the machine's own login (Antigravity, Cursor, CodeBuddy: exactly one account, a second
+ * is refused), and for a plugin that has no accounts at all. A client hides 「添加账号」
+ * when it is `false`.
+ */
+multi_account: boolean, 
+/**
  * Reasoning effort levels its agents may ask for, lowest first; empty when none.
  */
 efforts: Array<string>, 
@@ -38,7 +47,11 @@ efforts: Array<string>,
  */
 efforts_by_model: { [key in string]: Array<string> }, 
 /**
+ * Per-model speed tiers besides the standard one (Codex's Fast and Ultrafast), as the
+ * logins report them; a model not named here has none.
+ */
+speeds_by_model: { [key in string]: Array<ModelSpeed> }, 
+/**
  * Where its CLI is on this machine, for native drivers; `None` for ACP agents
- * (docs/DESIGN.md §9.3).
  */
 cli?: CliInfo, };

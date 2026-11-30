@@ -261,6 +261,10 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
     // read; it is internal and must not reach the vendor CLI, whichever driver launches it.
     spec.env
         .retain(|(key, _)| !key.eq_ignore_ascii_case(EGRESS_ENV));
+    // Nothing of the person's own routing, credentials or config directories (cc switch, a
+    // shell profile) reaches the CLI: those inherited variables are removed first, and what
+    // the account sets in `spec.env` is applied after the removal.
+    withhold_inherited(&mut spec, crossagents_core::inherited_account_env_keys());
     // Check direct markers properly: only treat as direct when NO_PROXY == "*" OR every
     // proxy key's last entry in `spec.env` is empty.
     let direct_by_empty_keys = {
@@ -331,6 +335,17 @@ pub async fn launch(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
             .map_err(|e| CoreError::Agent(format!("cannot start {}: {e}", spec.label)));
     }
     direct(spec).await
+}
+
+/// Adds `inherited` (the person's own routing, credential and config-directory variables, see
+/// [`crossagents_core::inherited_account_env_keys`]) to what the CLI is started without. The
+/// removal comes before `spec.env` is applied, so what the account sets still wins.
+fn withhold_inherited(spec: &mut LaunchSpec, inherited: Vec<String>) {
+    for key in inherited {
+        if !spec.env_remove.contains(&key) {
+            spec.env_remove.push(key);
+        }
+    }
 }
 
 /// Takes over the process a previous hub left for `owner`, if there is one.
@@ -434,6 +449,88 @@ async fn direct(mut spec: LaunchSpec) -> Result<Launched, CoreError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inherited_routing_credentials_and_config_dirs_are_withheld_and_the_accounts_own_stay() {
+        let inherited = crossagents_core::account_env_keys_among(
+            [
+                "PATH",
+                "HOME",
+                "ANTHROPIC_BASE_URL",
+                "anthropic_auth_token",
+                "ANTHROPIC_API_KEY",
+                "CLAUDE_CONFIG_DIR",
+                "CLAUDE_CODE_USE_BEDROCK",
+                "CLAUDE_CODE_USE_VERTEX",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "OPENAI_API_KEY",
+                "OPENAI_BASE_URL",
+                "CODEX_HOME",
+                "QODER_CONFIG_DIR",
+                "QODER_PERSONAL_ACCESS_TOKEN",
+                "HTTPS_PROXY",
+            ]
+            .map(str::to_owned),
+        );
+        let mut spec = LaunchSpec {
+            env: vec![
+                ("CLAUDE_CONFIG_DIR".to_owned(), "/accounts/a".to_owned()),
+                ("ANTHROPIC_BASE_URL".to_owned(), "https://relay.example.com".to_owned()),
+                ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:1".to_owned()),
+            ],
+            env_remove: vec!["ALREADY".to_owned()],
+            ..LaunchSpec::default()
+        };
+        withhold_inherited(&mut spec, inherited);
+        for key in [
+            "ANTHROPIC_BASE_URL",
+            "anthropic_auth_token",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "CODEX_HOME",
+            "QODER_CONFIG_DIR",
+            "QODER_PERSONAL_ACCESS_TOKEN",
+        ] {
+            assert!(spec.env_remove.iter().any(|k| k == key), "{key} not withheld");
+        }
+        // Proxy handling is its own business, and `PATH`/`HOME` are the person's to keep.
+        for key in ["PATH", "HOME", "HTTPS_PROXY"] {
+            assert!(!spec.env_remove.iter().any(|k| k == key), "{key} withheld");
+        }
+        assert!(spec.env_remove.contains(&"ALREADY".to_owned()));
+        // The account's own values are applied after the removal, so they still reach the CLI.
+        assert_eq!(spec.env.len(), 3);
+        assert!(spec.env.contains(&("CLAUDE_CONFIG_DIR".to_owned(), "/accounts/a".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn what_the_account_sets_survives_the_removal_of_the_same_name() {
+        let (program, args) = if cfg!(windows) {
+            ("powershell", vec!["-NoProfile".to_owned(), "-Command".to_owned(), "[Console]::Out.WriteLine($env:CLAUDE_CONFIG_DIR)".to_owned()])
+        } else {
+            ("sh", vec!["-c".to_owned(), "echo \"$CLAUDE_CONFIG_DIR\"".to_owned()])
+        };
+        let mut spec = LaunchSpec {
+            program: crate::process::resolve_program(program),
+            args,
+            cwd: std::env::temp_dir(),
+            env: vec![("CLAUDE_CONFIG_DIR".to_owned(), "/accounts/own".to_owned())],
+            label: "probe".into(),
+            ..LaunchSpec::default()
+        };
+        // As if the person's shell had it too.
+        withhold_inherited(&mut spec, vec!["CLAUDE_CONFIG_DIR".to_owned()]);
+        let Launched { mut stdout, process, .. } = launch(spec).await.unwrap();
+        let mut out = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut out).await.unwrap();
+        process.wait().await;
+        assert_eq!(out.trim(), "/accounts/own");
+    }
+
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 

@@ -47,19 +47,17 @@ test("permission: 「Lin 要运行 …」，对话标题回落到名字；解析
   assert.equal(b.text, "Lin 要你确认：随便什么");
 });
 
-test("work 提案和预算也是确认；通知、已处理的不进", () => {
+test("work 提案也是确认；通知、已处理的不进", () => {
   const out = derive([
     human("w", { action: "work", text: "做登录页", detail: "详细请求" }),
-    human("b", { action: "budget", text: "预算到了" }),
     human("n", { kind: "notice" }),
     human("done", { status: "answered" }),
     human("def", { status: "defaulted" }),
     human("dis", { status: "dismissed" }),
   ]);
-  assert.deepEqual(out.map((i) => i.id), ["w", "b"]);
+  assert.deepEqual(out.map((i) => i.id), ["w"]);
   assert.equal(out[0].text, "Theo 想开始：做登录页");
   assert.equal(out[0].detail, "详细请求");
-  assert.equal(out[1].text, "Theo：预算到了");
 });
 
 test("未知 agent 用 id 当名字", () => {
@@ -178,13 +176,4 @@ test("执行者带 run_id 的问题和权限请求归到团队对话；名字取
 test("doneWordFor 只认完整的「拒绝 / 不允许」", () => {
   assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "now"), "已允许");
   assert.equal(doneWordFor({ kind: "confirm", doneWord: "已允许" }, "不允许"), "已拒绝");
-});
-
-test("F4：执行者（克隆会话）提的普通问题，「X 问」里的 X 是队友名", () => {
-  const clone = { id: "w-1a2b-a", name: "w-1a2b-a", topic: null, session_of: { id: "lin", name: "Lin", task_key: "t1" } };
-  const out = toWaitItems({ items: [human("q", { from: "w-1a2b-a", text: "用哪个库？" })], runs: [], agents: [...agents, clone], works, now });
-  assert.equal(out[0].text, "Lin 问：用哪个库？");
-  assert.deepEqual(out[0].who, { id: "w-1a2b-a", name: "Lin" });
-  // 没有 session_of 的普通对话不受影响。
-  assert.equal(derive([human("q2")])[0].text, "Theo 问：二维码多久过期？");
 });

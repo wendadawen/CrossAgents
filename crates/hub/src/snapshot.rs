@@ -1,4 +1,4 @@
-//! What a turn changed, for drivers that do not report it (docs/tasks/V6-GUI.md §5).
+//! What a turn changed, for drivers that do not report it.
 //!
 //! Before a turn the hub writes the working copy's content as a git tree, and again after it;
 //! the turn's diff is the difference between the two trees. Trees are written through a

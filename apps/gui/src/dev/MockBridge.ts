@@ -5,7 +5,6 @@
 // look (sending, withdrawing, approving) are acted out; the rest answer 204.
 
 import { API_VERSION } from "../hub";
-import { importCandidates } from "../views/AccountImport.mock";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import type { Account } from "@bindings/Account";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
@@ -23,7 +22,8 @@ import type { ExtensionInfo } from "@bindings/ExtensionInfo";
 import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import type { ExtensionVersion } from "@bindings/ExtensionVersion";
 import type { HumanItem } from "@bindings/HumanItem";
-import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
+import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
+import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { LandMode } from "@bindings/LandMode";
 import type { Note } from "@bindings/Note";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
@@ -32,36 +32,19 @@ import type { QuotaResponse } from "@bindings/QuotaResponse";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { RunCostResponse } from "@bindings/RunCostResponse";
 import type { RunHistory } from "@bindings/RunHistory";
 import type { RunTrace } from "@bindings/RunTrace";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { SessionCandidate } from "@bindings/SessionCandidate";
 import type { StartChatRequest } from "@bindings/StartChatRequest";
-import type { TaskReviewRequest } from "@bindings/TaskReviewRequest";
 import type { Transcript } from "@bindings/Transcript";
 import type { UsageGroup } from "@bindings/UsageGroup";
 import type { UsageResponse } from "@bindings/UsageResponse";
 import type { Work } from "@bindings/Work";
-import type { CrossAgentsBridge, HubResponse, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
+import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import type { HubEvent } from "../hub";
 import { turnStat } from "../lib/diff";
-import {
-  acceptCandidate,
-  budgetReport,
-  conflictList,
-  expertiseCard,
-  exportMarkdown,
-  missingVerdicts,
-  staleScan,
-  type Candidate,
-  type ConflictDecision,
-  type ExpertiseEntry,
-  type ProjectInfo,
-  type UsageRecord,
-} from "../lib/expertise";
-import { exportLessons, lessonMatches, type Lesson, type RunIssue } from "../lessons/lessons";
 import { effortOf } from "../lib/models";
 import { applyEvent } from "../session";
 import { FEATURES, operationOf } from "../lib/features";
@@ -97,8 +80,6 @@ export type MockState = {
   commitDiffs?: Map<string, string>;
   /** Run traces (docs/tasks/DOGFOOD.md §8), by run id; absent: tasks only. */
   traces: Map<string, RunTrace>;
-  /** Cost bars (`GET /v1/runs/{key}/cost`), by run id; absent: nothing reported yet. */
-  runCost?: Record<string, RunCostResponse>;
   /** Files sent with messages, by id: type and base64 bytes. */
   files: Map<string, { mime: string; data: string }>;
   questions: HumanItem[];
@@ -129,8 +110,10 @@ export type MockState = {
    * which sends none. Unset: this hub has all `FEATURES`, as the real one does. */
   features?: string[] | null;
   /** The version `/v1/info` reports; `__BUILD__` ours when unset. With `features: null` this is
-   * what the GUI infers the hub's entries from (0.2.6 has git and lessons). */
+   * what the GUI infers the hub's entries from (0.2.6 has git). */
   version?: string;
+  /** `/v1/info`'s `fresh_start`: the hub moved old data away and starts clean. */
+  freshStart?: string;
   /** Features whose requests answer 403, by feature, with the hub's message: 凭据的级别不够
    * (docs/API-AUTH.md §3), so the entry greys instead of the page erroring. */
   forbidden?: Partial<Record<string, string>>;
@@ -151,17 +134,6 @@ export type MockState = {
    * one rebuilds its checkout from the base and says the code did not come back.
    */
   codeLost?: Record<string, { branch: string; base: string; landed?: { mode: LandMode; reference: string } }>;
-  /** Expertise profiles (docs EXPERTISE.md): entries of every owner, candidates, usages. */
-  expertise?: ExpertiseMock;
-  /** Troubleshooting records (docs/tasks/LESSONS.md) and the problems each run recorded. */
-  lessons?: {
-    lessons: Lesson[];
-    issues: Record<string, RunIssue[]>;
-    /** Records whose files changed after their last check, by id (LESSONS §4.4). */
-    changed?: Record<string, string[]>;
-    /** Projects the records do not imply: a checkout whose identity waits for a person. */
-    projects?: ProjectInfo[];
-  };
   /** Extensions (`GET /v1/extensions`); absent: none. */
   extensions?: ExtensionInfo[];
   /** What each waiting version changes, by extension name (`GET …/pending/diff`). */
@@ -174,6 +146,8 @@ export type MockState = {
   remote?: { phase: RemoteClientSnapshot["phase"]; detail: string };
   /** Where the GUI's own update stands when the page opens; absent: up to date. */
   update?: UpdateState;
+  /** The local hub as `bridge.hub` reports it (设置 → Hub); absent: running, current, up three hours. */
+  hub?: { status?: HubStatus; logs?: string[] };
   /** The remote connection (`bridge.connection`): absent is 本机, as a desktop never paired. */
   connection?: MockConnectionOptions;
   /**
@@ -185,7 +159,6 @@ export type MockState = {
   browserDelay?: number;
 };
 
-export type ExpertiseMock = { entries: ExpertiseEntry[]; candidates: Candidate[]; usages: UsageRecord[] };
 
 /**
  * The hub's own words, filled in the same way, for what the mock acts out. Keep them equal to
@@ -239,6 +212,7 @@ const CURSOR_WINDOWS = "Cursor cannot use this permission on Windows: set this a
 /** crates/hub/src/api.rs `agent_settings`, when Cursor on Windows is set to guard. */
 const CURSOR_GUARD_REFUSED = "Cursor cannot ask before each action on Windows; set this agent's permission to 自动执行 (bypass)";
 const json = (status: number, body?: unknown): HubResponse => ({ status, body: body === undefined ? "" : JSON.stringify(body) });
+const mockWait = () => new Promise((r) => setTimeout(r, 700));
 const notFound = (what: string) => json(404, { error: { code: "not_found", message: `${what} not found` } });
 /** `{scope}/files/{tree|content|status|search|resolve}`; every scope answers from the same mock workspace. */
 const FILES_ROUTE = /^\/v1\/(?:agents\/[^/]+|runs\/[^/]+(?:\/tasks\/[^/]+)?)\/files\/(tree|content|status|search|resolve)$/;
@@ -263,6 +237,7 @@ export class MockBridge implements CrossAgentsBridge {
     private script: Step[] = [],
   ) {
     this.connection = createMockConnection(state.connection ?? {});
+    this.hubState = state.hub?.status ?? MockBridge.HUB_DEFAULT;
     this.browser = createMockBrowser({ delay: state.browserDelay });
     if (state.update) this.update = state.update;
     if (state.remote) {
@@ -370,16 +345,30 @@ export class MockBridge implements CrossAgentsBridge {
     return () => this.statuses.delete(listener);
   }
 
-  /** `?devhub` in the page URL: pretend a development hub runs instead of the shipped one. */
-  private devHubOn = new URLSearchParams(location.search).has("devhub");
-
-  async devHub() {
-    return this.devHubOn ? { exe: "C:/Users/me/.crossagents/shadow/881aadafed8a0740/crossagents.exe", running: "0.1.0", shipped: "0.1.0" } : null;
-  }
-
-  async useShippedHub() {
-    await new Promise((r) => setTimeout(r, 800));
-    this.devHubOn = false;
+  /** The mock desktop's `bridge.hub` (state.hub): start, stop and restart change what `status` says. */
+  readonly hub = {
+    status: async () => this.hubNow(),
+    start: async () => {
+      await mockWait();
+      this.hubState = { ...this.hubState, running: true, manually_stopped: false, pid: 4242, running_version: this.hubState.shipped_version ?? this.hubState.ui_version, started_at: new Date().toISOString(), uptime_secs: 0, update_available: false, older_than_ui: false };
+      return this.hubNow();
+    },
+    stop: async (_agents: boolean) => {
+      await mockWait();
+      this.hubState = { ...this.hubState, running: false, manually_stopped: true, pid: null, running_version: null, started_at: null, uptime_secs: null };
+      return this.hubNow();
+    },
+    restart: async () => {
+      await mockWait();
+      return this.hub.start();
+    },
+    logs: async (lines = 200) => ({ file: "hub.log", lines: (this.state.hub?.logs ?? []).slice(-lines) }),
+  };
+  private hubState!: HubStatus;
+  private static readonly HUB_DEFAULT: HubStatus = { running: true, pid: 4242, running_version: "0.3.72", shipped_version: "0.3.72", ui_version: "0.3.72", update_available: false, older_than_ui: false, started_at: new Date(Date.now() - 3 * 3600_000).toISOString(), uptime_secs: 3 * 3600 + 420, manually_stopped: false };
+  private hubNow(): HubStatus {
+    const h = this.hubState;
+    return h.running && h.started_at ? { ...h, uptime_secs: Math.max(h.uptime_secs ?? 0, Math.round((Date.now() - Date.parse(h.started_at)) / 1000)) } : h;
   }
 
   async pickFolder() {
@@ -739,27 +728,6 @@ export class MockBridge implements CrossAgentsBridge {
     return out;
   }
 
-  /** The projects the preview knows: one per project its records or expertise belong to (the
-   * workspace path is the id, where the hub has a Project.id), the ones a scene names, and
-   * whatever a bind or merge changed here. */
-  private projectCache?: ProjectInfo[];
-  private projects(): ProjectInfo[] {
-    if (this.projectCache) return this.projectCache;
-    const s = this.state;
-    const byId = new Map<string, ProjectInfo>();
-    for (const p of s.lessons?.projects ?? []) {
-      byId.set(p.id, { ...p, remotes: [...p.remotes], paths: p.paths.map((at) => ({ ...at })) });
-    }
-    const ids = new Set((s.expertise?.entries ?? []).filter((e) => e.owner_kind === "project").map((e) => e.owner_id));
-    for (const l of s.lessons?.lessons ?? []) ids.add(l.project_id);
-    for (const id of ids) {
-      if (byId.has(id)) continue;
-      byId.set(id, { id, name: id.split("/").pop() || id, remotes: [], paths: [{ node: "local", path: id }] });
-    }
-    this.projectCache = [...byId.values()];
-    return this.projectCache;
-  }
-
   private route(method: string, path: string, body: unknown): HubResponse {
     const s = this.state;
     const url = new URL(path, "http://mock");
@@ -779,13 +747,17 @@ export class MockBridge implements CrossAgentsBridge {
     if (workTeam && method === "PUT") {
       const req = body as { members?: string[]; worker?: string };
       const id = decodeURIComponent(workTeam[1]);
-      const latest = s.runs.filter((d) => d.run.work_id === id).sort((a, b) => a.run.created_at.localeCompare(b.run.created_at)).pop();
-      if (!latest) return json(404, { error: { code: "not_found", message: `no such work ${id}` } });
+      const work = (s.works ?? []).find((w) => w.id === id);
+      if (!work) return json(404, { error: { code: "not_found", message: `no such work ${id}` } });
       if (!req.members?.length) return json(400, { error: { code: "bad_request", message: "a team needs at least one member" } });
-      latest.run.config.team = req.members;
-      latest.run.config.worker = req.worker ?? req.members[0];
-      this.emit({ type: "run.status_changed", data: { id: latest.run.id, from: latest.run.status, to: latest.run.status, note: null } });
-      return json(200, latest.run);
+      work.team = req.members;
+      const latest = s.runs.filter((d) => d.run.work_id === id).sort((a, b) => a.run.created_at.localeCompare(b.run.created_at)).pop();
+      if (latest) {
+        latest.run.config.team = req.members;
+        latest.run.config.worker = req.worker ?? req.members[0];
+        this.emit({ type: "run.status_changed", data: { id: latest.run.id, from: latest.run.status, to: latest.run.status, note: null } });
+      }
+      return json(200, work);
     }
     const integration = /^\/v1\/runs\/([^/]+)\/integration$/.exec(p);
     if (integration && method === "GET") return json(200, { outcome: "ok", snapshot: "base", integration: "worker", applied: this.appliedRuns.has(integration[1]) ? "worker" : null });
@@ -855,7 +827,7 @@ export class MockBridge implements CrossAgentsBridge {
         const machine = localNode
           ? { os: localNode.os === "windows" || localNode.os === "macos" || localNode.os === "linux" ? localNode.os : HUB_MACHINE.os, hostname }
           : { os: HUB_MACHINE.os, hostname };
-        return json(200, { version: s.version ?? __BUILD__.version, commit, machine, debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(), ...(features ? { features } : {}) });
+        return json(200, { version: s.version ?? __BUILD__.version, commit, machine, debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(), ...(s.freshStart ? { fresh_start: s.freshStart } : {}), ...(features ? { features } : {}) });
       }
       if (p === "/v1/agents") {
         // `?run=`: what the plan being settled changes (list_agents).
@@ -889,8 +861,9 @@ export class MockBridge implements CrossAgentsBridge {
         if (!a) return notFound(`agent ${decodeURIComponent(m[1])}`);
         // An agent whose conversation the mock never opened still has its driver's capabilities:
         // the hub reports them from the plugin (DOGFOOD §10 第 5 条).
-        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], last_seq: 0 };
-        return json(200, { ...base, agent: a, last_seq: this.seq });
+        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], team: [], last_seq: 0 };
+        const work = (s.works ?? []).find((w) => w.lead === a.id);
+        return json(200, { ...base, agent: a, work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {
         const a = this.agent(m[1]);
@@ -899,18 +872,6 @@ export class MockBridge implements CrossAgentsBridge {
         const diff = s.diffs.get(mid);
         if (!turn?.diff || !diff) return notFound("turn diff");
         return json(200, { message_id: mid, diff, stat: turn.diff });
-      }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/tasks\/([^/]+)\/diff$/))) {
-        const found = this.task(m[1], m[2]);
-        const diff = found && s.taskDiffs.get(found.task.id);
-        if (!found) return notFound("task");
-        if (diff === undefined) return json(409, { error: { code: "conflict", message: `#${found.task.key} has no worktree (not started, or ended)` } });
-        return json(200, { base: found.run.run.branch, head: found.task.branch ?? "", diff, truncated: false });
-      }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/cost$/))) {
-        const d = s.runs.find((x) => x.run.id === m![1]);
-        if (!d) return notFound("run");
-        return json(200, s.runCost?.[d.run.id] ?? { run_id: d.run.id, slices: [], tokens: 0, cost_usd: null, notes: ["这个 run 还没有 agent 上报用量。"] });
       }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/trace$/))) {
         const trace = s.traces.get(m[1]);
@@ -974,33 +935,6 @@ export class MockBridge implements CrossAgentsBridge {
         }
         return json(200, { query: q, hits: hits.slice(0, Number(url.searchParams.get("limit") ?? 20)) });
       }
-      if (p === "/v1/council") {
-        if ((method as string) === "POST") {
-          const req = (body ?? {}) as { question?: string; mode?: "independent" | "debate"; members?: { label?: string; plugin?: string; model?: string }[] };
-          const now = new Date().toISOString();
-          return json(200, {
-            id: "council-mock",
-            question: req.question ?? "",
-            mode: req.mode ?? "independent",
-            status: "completed",
-            members: (req.members ?? []).map((mem, i) => ({
-              seat: String.fromCharCode(65 + i),
-              label: mem.label || mem.model || `Seat ${i + 1}`,
-              plugin: mem.plugin || "claude-native",
-              model: mem.model ?? null,
-              status: "ok",
-              round1: `Mock response from ${mem.label || mem.model || `Seat ${i + 1}`}.`,
-              duration_ms: 420,
-            })),
-            created_at: now,
-            updated_at: now,
-          });
-        }
-        return json(200, { councils: [] });
-      }
-      if ((m = p.match(/^\/v1\/council\/([^/]+)$/))) {
-        return notFound("council");
-      }
       if (p === "/v1/runs") return json(200, { runs: s.runs.map((d) => d.run) });
       if (p === "/v1/works") return json(200, { works: s.works ?? [] });
       if ((m = p.match(/^\/v1\/works\/([^/]+)$/))) {
@@ -1015,81 +949,6 @@ export class MockBridge implements CrossAgentsBridge {
         const repo = url.searchParams.get("repo");
         return json(200, { history: historyOf(s).filter((h) => !repo || h.repo === repo) });
       }
-      // The mock's projects are the owners its project entries and records already have, plus
-      // the ones a scene names (a checkout whose remote nobody confirmed yet). A bind or a
-      // merge changes the preview's copy.
-      const writes = (method as string) === "POST";
-      if ((m = p.match(/^\/v1\/projects\/([^/]+)\/bind$/)) && writes) {
-        const project = this.projects().find((x) => x.id === decodeURIComponent(m![1]));
-        if (!project) return notFound("project");
-        const req = (body ?? {}) as { remote?: string; path?: string; split?: boolean };
-        const remote = req.remote?.trim();
-        const path = req.path?.trim();
-        if (!remote && !path) return json(400, { error: "name a remote or a path" });
-        if (path && req.split) {
-          // The directory is another repository: it leaves with the remote that was waiting.
-          const peeled: ProjectInfo = {
-            id: `p-${path}`,
-            name: path.split(/[\\/]/).pop() || path,
-            remotes: project.unconfirmed_remote ? [project.unconfirmed_remote] : [],
-            paths: [{ node: "local", path }],
-          };
-          project.paths = project.paths.filter((at) => at.path !== path);
-          project.unconfirmed_remote = undefined;
-          this.projects().push(peeled);
-          return json(200, peeled);
-        }
-        if (remote) {
-          if (!project.remotes.includes(remote)) project.remotes.push(remote);
-          if (project.unconfirmed_remote === remote) project.unconfirmed_remote = undefined;
-        }
-        if (path) {
-          // A checkout is bound to one project: take it from wherever else it was.
-          for (const other of this.projects()) {
-            if (other.id !== project.id) other.paths = other.paths.filter((at) => at.path !== path);
-          }
-          if (!project.paths.some((at) => at.path === path)) project.paths.push({ node: "local", path });
-          project.unconfirmed_remote = undefined;
-        }
-        return json(200, project);
-      }
-      if (p === "/v1/projects/merge" && writes) {
-        const req = (body ?? {}) as { from: string; into: string };
-        const list = this.projects();
-        const source = list.find((x) => x.id === req.from);
-        const target = list.find((x) => x.id === req.into);
-        if (!source) return notFound("project");
-        if (!target) return notFound("project");
-        if (source.id === target.id) return json(400, { error: "a project cannot be merged into itself" });
-        for (const l of s.lessons?.lessons ?? []) if (l.project_id === source.id) l.project_id = target.id;
-        for (const at of source.paths) if (!target.paths.some((t) => t.path === at.path)) target.paths.push(at);
-        for (const r of source.remotes) if (!target.remotes.includes(r)) target.remotes.push(r);
-        source.paths = [];
-        source.remotes = [];
-        return json(200, target);
-      }
-      if (p === "/v1/projects" && method === "GET") {
-        return json(200, { projects: this.projects() });
-      }
-      if ((m = p.match(/^\/v1\/projects\/([^/]+)\/lessons(\/export)?$/))) {
-        const project = decodeURIComponent(m[1]);
-        const status = url.searchParams.get("status");
-        const list = (s.lessons?.lessons ?? []).filter(
-          (l) => l.project_id === project && (!status || l.status === status) && lessonMatches(l, url.searchParams.get("q") ?? ""),
-        );
-        if (m[2]) return { status: 200, body: exportLessons(list) };
-        const changed = Object.fromEntries(Object.entries(s.lessons?.changed ?? {}).filter(([id]) => list.some((l) => l.id === id)));
-        return json(200, { lessons: list, changed });
-      }
-      if ((m = p.match(/^\/v1\/lessons\/([^/]+)$/))) {
-        const id = decodeURIComponent(m[1]);
-        const l = (s.lessons?.lessons ?? []).find((x) => x.id === id || x.id.startsWith(id));
-        return l ? json(200, l) : notFound("lesson");
-      }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/issues$/))) {
-        const issues = s.lessons?.issues[m[1]] ?? [];
-        return json(200, { run_id: m[1], issues, unsorted: issues.filter((i) => !i.triage).length });
-      }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
         const d = s.runs.find((x) => x.run.id === m![1]);
         return d ? json(200, d) : notFound("run");
@@ -1100,30 +959,6 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/quota") return json(200, s.quota);
       if (p === "/v1/devices") return json(200, { devices: s.devices ?? [] });
       if (p === "/v1/link") return json(200, this.linkStatus());
-      if (p === "/v1/accounts/import") return json(200, { candidates: importCandidates() });
-      if (p === "/v1/expertise" || p === "/v1/expertise/card" || p === "/v1/expertise/maintenance" || p === "/v1/expertise/export") {
-        const x = s.expertise ?? { entries: [], candidates: [], usages: [] };
-        const kind = url.searchParams.get("owner_kind") ?? "person";
-        const owner = url.searchParams.get("owner_id") ?? "";
-        const entries = x.entries.filter((e) => e.owner_kind === kind && e.owner_id === owner);
-        const ids = new Set(entries.map((e) => e.id));
-        const usages = x.usages.filter((u) => ids.has(u.entry_id));
-        if (p === "/v1/expertise") return json(200, { entries });
-        // Like the hub: plain Markdown, an empty body when nothing is left to export.
-        if (p === "/v1/expertise/export") return { status: 200, body: exportMarkdown(entries) };
-        if (p === "/v1/expertise/card") return json(200, expertiseCard(entries, usages, new Date()));
-        const candidates = x.candidates.filter((c) => c.owner_kind === kind && c.owner_id === owner);
-        return json(200, { budgets: budgetReport(entries), stale: staleScan(entries, usages, new Date()), conflicts: conflictList(candidates) });
-      }
-      if (p === "/v1/expertise/candidates") {
-        const status = url.searchParams.get("status") ?? "pending";
-        const kind = url.searchParams.get("owner_kind");
-        const owner = url.searchParams.get("owner_id");
-        const candidates = (s.expertise?.candidates ?? []).filter(
-          (c) => c.status === status && (kind === null || c.owner_kind === kind) && (owner === null || c.owner_id === owner),
-        );
-        return json(200, { candidates });
-      }
       if (p === "/v1/usage") {
         const by = (url.searchParams.get("by") ?? "role") as UsageGroup;
         return json(200, s.usage[by] ?? { by, rows: [], total_cost_usd: 0 });
@@ -1258,26 +1093,6 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, { code: mockInviteCode(this.linkRelay), expires_at: new Date(Date.now() + 30 * 60_000).toISOString() });
       }
       if ((m = p.match(FILES_ROUTE)) && m[1] === "resolve") return json(200, { entries: mockResolve((body as { paths: string[] }).paths ?? []) });
-      if ((m = p.match(/^\/v1\/expertise\/candidates\/([^/]+)\/(accept|reject)$/))) {
-        const x = s.expertise;
-        const c = x?.candidates.find((k) => k.id === decodeURIComponent(m![1]));
-        if (!x || !c) return notFound("candidate");
-        if (c.status !== "pending") return json(409, { error: { code: "conflict", message: `候选已经${c.status === "accepted" ? "接受" : "拒绝"}` } });
-        const now = new Date().toISOString();
-        if (m[2] === "reject") {
-          c.status = "rejected";
-          c.decided_at = now;
-          return json(200, c);
-        }
-        const decisions = (body as { decisions?: ConflictDecision[] } | null)?.decisions ?? [];
-        const missing = missingVerdicts(c, decisions);
-        if (missing.length) return json(400, { error: { code: "bad_request", message: `冲突没有裁决：${missing.join(", ")}` } });
-        const newId = uid();
-        x.entries = acceptCandidate(x.entries, c, decisions, newId, now);
-        c.status = "accepted";
-        c.decided_at = now;
-        return json(200, { candidate: c, entry: x.entries.find((e) => e.id === newId) });
-      }
       if (p === "/v1/agents") {
         const req = body as CreateAgentRequest;
         const taken = (n: string) => s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase());
@@ -1388,8 +1203,8 @@ export class MockBridge implements CrossAgentsBridge {
         const root = this.agent(m[1]);
         if (!root) return notFound("agent");
         const archived = (body as { archived: boolean }).archived;
-        const recruitedBy = (a: Agent) => (a.config as Record<string, unknown> | null)?.spawned_by_agent;
-        for (const a of [root, ...s.agents.filter((x) => recruitedBy(x) === root.id)]) {
+        const teamOf = (s.works ?? []).find((w) => w.lead === root.id)?.team ?? [];
+        for (const a of [root, ...s.agents.filter((x) => teamOf.includes(x.id))]) {
           a.archived_at = archived ? new Date().toISOString() : null;
           if (archived) a.status = "stopped";
           this.emit({ type: "agent.updated", data: { agent: { ...a } } });
@@ -1480,30 +1295,18 @@ export class MockBridge implements CrossAgentsBridge {
             enabled: boolean;
             max_attempts?: number;
             interval_seconds?: number;
-            stuck_minutes?: number | null;
           };
           reset_attempts?: boolean;
-          lead_models?: { plan?: string | null; coordinate?: string | null; verify?: string | null } | null;
         };
         if (req.continuation?.enabled) {
-          const had = d.run.config.policy.continuation ?? { max_attempts: 3, interval_seconds: 60, stuck_minutes: null };
+          const had = d.run.config.policy.continuation ?? { max_attempts: 3, interval_seconds: 60 };
           d.run.config.policy.continuation = {
             max_attempts: req.continuation.max_attempts ?? had.max_attempts,
             interval_seconds: req.continuation.interval_seconds ?? had.interval_seconds,
-            // Unstated keeps what the run had; `null` turns the quiet-wait report off.
-            stuck_minutes:
-              req.continuation.stuck_minutes === undefined ? had.stuck_minutes : req.continuation.stuck_minutes,
           };
         } else if (req.continuation) {
           d.run.config.policy.continuation = null;
           d.run.continuation = null;
-        }
-        if ("lead_models" in req) {
-          const lm = req.lead_models;
-          d.run.config.policy.lead_models =
-            lm && (lm.plan || lm.coordinate || lm.verify)
-              ? { plan: lm.plan ?? null, coordinate: lm.coordinate ?? null, verify: lm.verify ?? null }
-              : undefined;
         }
         if (req.reset_attempts && d.run.continuation) {
           d.run.continuation = { ...d.run.continuation, attempts: 0, next_at: null, exhausted_notified: false };
@@ -1511,8 +1314,6 @@ export class MockBridge implements CrossAgentsBridge {
         if (d.run.continuation) this.emit({ type: "run.continuation_changed", data: { id: d.run.id, state: d.run.continuation } });
         return json(200, d);
       }
-      if ((m = p.match(/^\/v1\/runs\/([^/]+)\/tasks\/([^/]+)\/review$/))) return this.review(m[1], m[2], body as TaskReviewRequest);
-      if (p === "/v1/repos/init") return json(200, body);
       if ((m = p.match(/^\/v1\/questions\/([^/]+)\/(answer|dismiss)$/))) {
         const q = s.questions.find((x) => x.id === m![1]);
         if (q) {
@@ -1522,7 +1323,6 @@ export class MockBridge implements CrossAgentsBridge {
         }
         return json(m[2] === "answer" ? 200 : 204, q);
       }
-      if (p === "/v1/repos/init") return json(200, body);
       if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/rearm$/))) {
         const id = decodeURIComponent(m[1]);
         const row = s.quota.accounts.find((a) => a.account.id === id);
@@ -1562,30 +1362,28 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, this.mockNetworkOverview());
       }
       if (p === "/v1/plugins/refresh") return this.refreshClis();
-      if (p === "/v1/accounts/import") {
-        const req = body as ImportAccountRequest;
-        if (!req.confirm)
-          return json(400, { error: { code: "bad_request", message: "导入前需要确认：刷新令牌会让原来的工具登出" } });
-        const candidate = importCandidates().find((c) => c.provider === req.provider);
-        if (!candidate) return notFound(`${req.provider} 的本机登录`);
+      // As the hub does: a relay is logged in once its key is set; only the key's last 4 come back.
+      if (p === "/v1/accounts") {
+        const req = body as CreateAccountRequest;
         const id = req.id.trim();
         if (s.quota.accounts.some((a) => a.account.id === id))
           return json(409, { error: { code: "conflict", message: `account ${id} already exists` } });
+        const key = req.api?.key ?? "";
         const account: Account = {
-          codebuddy_site: null,
           id,
           provider: req.provider,
           label: req.label || id,
           home: `C:/Users/me/.crossagents/accounts/${id}`,
           created_at: new Date().toISOString(),
+          ...(req.api ? { api: { base_url: req.api.base_url, key_hint: key.length > 8 ? key.slice(-4) : undefined, models: req.api.models } } : {}),
         };
         s.quota.accounts = [
           ...s.quota.accounts,
           {
             account,
             status: {
-              logged_in: true,
-              auth_mode: req.provider === "codex" ? "chatgpt" : "oauth",
+              logged_in: Boolean(req.api && key),
+              auth_mode: req.api ? "api_key" : null,
               email: null,
               plan: null,
               subscription_until: null,
@@ -1594,17 +1392,39 @@ export class MockBridge implements CrossAgentsBridge {
               credits: null,
               limits: [],
               reset_credits: [],
-              source: "live",
+              source: "snapshot",
               as_of: new Date().toISOString(),
-              note: `从 ${candidate.source} 复制`,
+              note: null,
               login_unknown: false,
             },
-            models: [],
+            models: (req.api?.models ?? []).map((m) => ({ id: m, name: m, description: null, context_window: null, speeds: [] })),
             agents: [],
           },
         ];
         this.emit({ type: "account.created", data: { account } });
         return json(201, account);
+      }
+      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/update$/))) {
+        const row = s.quota.accounts.find((a) => a.account.id === decodeURIComponent(m![1]));
+        if (!row) return notFound("account");
+        const req = body as UpdateAccountRequest;
+        if (req.api && !row.account.api) return json(409, { error: { code: "conflict", message: "该账号不是中转账号" } });
+        if (req.label) row.account.label = req.label;
+        if (req.id) row.account.id = req.id;
+        if (req.api && row.account.api) {
+          const { base_url, key, models } = req.api;
+          if (base_url) row.account.api.base_url = base_url;
+          if (key) {
+            row.account.api.key_hint = key.length > 8 ? key.slice(-4) : undefined;
+            row.status.logged_in = true;
+          }
+          if (models) row.account.api.models = models;
+        }
+        this.emit({ type: "account.quota_updated", data: { id: row.account.id } });
+        return json(200, row.account);
+      }
+      if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/login$/))) {
+        return json(200, { url: null, command: "login" });
       }
       if ((m = p.match(/^\/v1\/plugins\/([^/]+)\/(install|upgrade)$/)))
         return this.installCli(decodeURIComponent(m[1]), m[2] as "install" | "upgrade");
@@ -1691,7 +1511,7 @@ export class MockBridge implements CrossAgentsBridge {
       this.timers.push(setTimeout(() => this.emit({ type: "agent.steer_read", data: { id: a.id, message_id } }), 1_500));
       return json(202, { message_id, queued: false, steered: true });
     }
-    const reason: QueuedReason | undefined = external ? "external_agent" : req.steer && busy ? "runtime_no_steer" : busy ? "turn_running" : undefined;
+    const reason: QueuedReason | undefined = req.steer && busy ? "runtime_no_steer" : busy ? "turn_running" : undefined;
     this.emit({ type: "agent.input", data: { id: a.id, message_id, text: req.text, queued: busy || external, from: { kind: "human" }, ...(reason ? { queued_reason: reason } : {}), ...(attachments.length ? { attachments } : {}) } });
     this.emit({
       type: "agent.delivery_changed",
@@ -1790,31 +1610,6 @@ export class MockBridge implements CrossAgentsBridge {
       { type: "agent.delivery_changed", data: { id, delivery: { state: "idle", queued: 0 } } },
       { type: "agent.status_changed", data: { id, from: "running", to: "idle" } },
     ]);
-  }
-
-  private task(run: string, key: string) {
-    const d = this.state.runs.find((x) => x.run.id === decodeURIComponent(run));
-    const k = decodeURIComponent(key).replace(/^#/, "");
-    const task = d?.tasks.find((t) => t.id === k || t.key === k);
-    return d && task ? { run: d, task } : undefined;
-  }
-
-  /** Like the hub: the person's comments reach the worker as a message; `rework` reopens the task. */
-  private review(run: string, key: string, req: TaskReviewRequest): HubResponse {
-    const found = this.task(run, key);
-    if (!found) return notFound("task");
-    const { task } = found;
-    if (!task.assignee || !["running", "waiting_answer", "passed", "stalled", "reviewing"].includes(task.status))
-      return json(409, { error: { code: "conflict", message: `#${task.key} is ${task.status}` } });
-    if (req.rework && ["passed", "stalled", "reviewing"].includes(task.status)) {
-      task.attempts += 1;
-      this.emit({ type: "task.status_changed", data: { run_id: task.run_id, id: task.id, key: task.key, from: task.status, to: "running", assignee: task.assignee } });
-    }
-    const place = (c: TaskReviewRequest["comments"][number]) => (c.line ? (c.side === "old" ? `${c.path} (old line ${c.line})` : `${c.path}:${c.line}`) : c.path);
-    const lines = req.comments.map((c) => `- ${place(c)} — ${c.text}`);
-    const parts = [req.note ?? "", lines.length ? `Review comments on #${task.key}:\n${lines.join("\n")}` : "", `---\nfrom: the person, reviewing task #${task.key}`];
-    this.emit({ type: "agent.input", data: { id: task.assignee, message_id: uid(), text: parts.filter(Boolean).join("\n\n"), queued: true, from: { kind: "human" } } });
-    return json(200, task);
   }
 
   /** Looking for the CLIs again: `202` at once, then each row's version is probed and the

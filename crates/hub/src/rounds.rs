@@ -3,9 +3,6 @@
 //! `agent.round` for it. Nothing here changes what an agent does.
 //!
 //! What a round can and cannot say:
-//! - An external agent (`take_external`) has its turn started and ended at the moment the hub
-//!   hands it its messages. The tools it calls after that count in the next round it has, so
-//!   its rounds lag by one message, and it reports no usage (`tokens` null).
 //! - The counts of a session are measured from the session's start (`agent.status_changed` to
 //!   `starting`, the same boundary `usage.rs` uses). A hub that restarted or took over an agent
 //!   has not seen that start: the agent's first turn then reports no usage, and later turns
@@ -56,11 +53,8 @@ pub fn decides(tool: &str) -> bool {
             | "human_notify"
             | "task_ask"
             | "task_answer"
-            // Shared notes and lessons, and branch sync.
+            // Shared notes and branch sync.
             | "note_write"
-            | "lesson_create"
-            | "lesson_merge"
-            | "lesson_report"
             | "branch_sync"
             // Reminders and watches the agent sets for itself.
             | "remind_set"
@@ -74,7 +68,6 @@ pub fn decides(tool: &str) -> bool {
             | "run_land"
             | "run_finish"
             | "run_apply"
-            | "run_retro"
             // Task state.
             | "task_create"
             | "task_update"
@@ -93,8 +86,6 @@ pub fn decides(tool: &str) -> bool {
             | "agent_retire"
             | "agent_set_model"
             | "agent_interrupt"
-            | "issue_keep"
-            | "expertise_triage"
             | "extension_request_enable"
     )
 }
@@ -108,7 +99,7 @@ fn is_reminder_topic(topic: &str) -> bool {
 /// reminder, not a plain notice.
 fn source_of(from: Option<&MessageSource>, reminder: bool) -> RoundSource {
     match from {
-        // Events written before the field existed were a person's.
+        // No source: a person.
         None | Some(MessageSource::Human | MessageSource::Answer { .. }) => RoundSource::Human,
         Some(MessageSource::Agent { agent_id }) => RoundSource::Teammate {
             agent_id: *agent_id,
@@ -573,11 +564,8 @@ mod tests {
             "usage_get",
             "note_read",
             "note_list",
-            "lesson_search",
-            "lesson_get",
             "agent_list",
             "whoami",
-            "inbox_read",
             "watch_list",
             "task_progress",
             "ext__tool",
@@ -593,9 +581,6 @@ mod tests {
             "run_land",
             "task_complete",
             "note_write",
-            "lesson_create",
-            "lesson_merge",
-            "lesson_report",
             "branch_sync",
         ] {
             assert!(decides(change), "{change} decides");

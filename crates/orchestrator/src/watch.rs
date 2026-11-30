@@ -1,4 +1,4 @@
-//! Everyone a wakeup may reach, and when it must not (docs/research/multica.md §2.1, §2.3).
+//! Everyone a wakeup may reach, and when it must not.
 //!
 //! The rules here are mechanical: the hub counts and closes, and never decides what a wakeup
 //! means. Four of them keep a wakeup from spinning:
@@ -8,7 +8,7 @@
 //! - a waiting rule lasts at most seven days, then wakes its owner once and closes;
 //! - a task or run ending closes the rules that follow it.
 //!
-//! A member's progress note is only recorded (multica §2.3 no longer wakes the lead). It
+//! A member's progress note is only recorded. It
 //! rides the next wake. Something the teammate needs the lead to decide goes through an open
 //! question or a message, not through this note. Addressing another teammate records nothing,
 //! and the lead's own note records nothing. See [`Orchestrator::wake_lead_on_progress`].
@@ -124,7 +124,7 @@ fn one_line(text: &str, max: usize) -> String {
 }
 
 /// Whether `text` addresses a member of the run other than its lead. That is a handoff
-/// already made on purpose, so the lead is not woken as well (multica §2.3).
+/// already made on purpose, so the lead is not woken as well.
 pub fn mentions_another_member(text: &str, lead: AgentId, members: &[(AgentId, String)]) -> bool {
     // Longest name first: "Ada 2" must not be found as "Ada".
     let mut names: Vec<&String> = members
@@ -255,8 +255,7 @@ impl Orchestrator {
         }
     }
 
-    /// Wakes the owner of every rule whose wait ran out, then closes the rule (multica §2.1:
-    /// "the thing you waited for did not happen"). Nothing is left behind that could fire again.
+    /// Wakes the owner of every rule whose wait ran out, then closes the rule. Nothing is left behind that could fire again.
     pub async fn expire_watches(&self) -> Result<(), crossagents_core::CoreError> {
         let now = Utc::now();
         for watch in self.store().list_watches(None).await? {
@@ -301,7 +300,7 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Closes the rules a task or run ending makes pointless (multica §2.1). Called for every
+    /// Closes the rules a task or run ending makes pointless. Called for every
     /// event, so a task that ends by any path closes its own rules.
     pub async fn close_rules_for_event(
         &self,

@@ -1,6 +1,5 @@
 /* ==== v3 pages: 首页, 待办, 设置 / AI 服务, 工具 / 用量 ==================================
-   docs/design/v3/v3-d-home.png, v3-d-todo.png, v3-p-todo.png, v3-d-set.png, v3-p-set.png,
-   v3-d-tool.png. Sizes and colours come only from the tokens in styles.css (IMPLEMENTATION.md);
+   Sizes and colours come only from the tokens in styles.css;
    every class here is the page's own (.ca-pg-*, .ca-home-*, .ca-set-*, .ca-svc-*, .ca-tool-*). */
 
 /* -- Page frame shared by 待办, 设置 and 工具: white, one column, a 20px title. -- */
@@ -317,7 +316,7 @@
     font-size: var(--fs-ph-title);
   }
 
-  /* 待办 on a phone (v3-p-todo.png): word, title, who, then the buttons on their own line. */
+  /* 待办 on a phone: word, title, who, then the buttons on their own line. */
   
   
   
@@ -339,7 +338,7 @@
     flex: none;
   }
 
-  /* 设置 on a phone (v3-p-set.png): the list is full-width cells, the section a page of its own. */
+  /* 设置 on a phone: the list is full-width cells, the section a page of its own. */
   .ca-set > .page-inner.settings-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

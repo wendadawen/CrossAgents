@@ -1,4 +1,4 @@
-//! Who may call what (docs/API-AUTH.md §3, docs/tasks/DOGFOOD.md §7): credentials have a
+//! Who may call what: credentials have a
 //! level, routes require one. The routes say nothing about credentials; A1 (users and
 //! devices) replaces how a credential gets its level, not this table.
 
@@ -20,7 +20,7 @@ pub enum Grant {
         kind: crossagents_core::DeviceKind,
         level: Level,
     },
-    /// The token the hub issued for one run of an extension tool (docs/EXTENSIONS.md §3). It
+    /// The token the hub issued for one run of an extension tool. It
     /// is read or write, never admin, and it names the extension so the log can.
     Extension {
         name: String,
@@ -48,7 +48,7 @@ impl Grant {
     }
 }
 
-/// The route that calls an extension tool as the person who clicked (docs/EXTENSIONS.md §3).
+/// The route that calls an extension tool as the person who clicked.
 pub const EXTENSION_CALL_ROUTE: &str = "/v1/extensions/{name}/tools/{tool}";
 
 /// The level `method` on the route `pattern` (as the router names it, e.g.
@@ -67,11 +67,8 @@ pub fn required(method: &Method, pattern: &str) -> Level {
             | ("POST", "/v1/link/invites")
             // Settings can restore automatic execution, enable hooks or change setting sources.
             | ("POST", "/v1/agents/{key}/settings")
-            // Runs git init and an initial commit at any path supplied by the caller.
-            | ("POST", "/v1/repos/init")
             | ("POST", "/v1/shutdown")
             | ("POST", "/v1/accounts")
-            | ("POST", "/v1/accounts/import")
             | ("DELETE", "/v1/accounts/{id}")
             | ("POST", "/v1/accounts/{id}/update")
             | ("POST", "/v1/accounts/{id}/self-check")
@@ -80,7 +77,7 @@ pub fn required(method: &Method, pattern: &str) -> Level {
             | ("POST", "/v1/egress/proxies")
             | ("POST", "/v1/network")
             | ("POST", "/v1/network/probe")
-            // They run a program on this machine (docs/DESIGN.md §9.3).
+            // They run a program on this machine.
             | ("POST", "/v1/plugins/{name}/install")
             | ("POST", "/v1/plugins/{name}/upgrade")
             // It runs the CLIs' version commands, as those do.
@@ -111,8 +108,7 @@ fn is_node_control(method: &Method, pattern: &str) -> bool {
     *method == Method::POST && pattern.starts_with("/v1/nodes/")
 }
 
-/// Granting an extension trust is admin, and only a person reaches it (docs/EXTENSIONS.md
-/// §6): enabling a snapshot makes the hub run code on this machine as this user, and
+/// Granting an extension trust is admin, and only a person reaches it: enabling a snapshot makes the hub run code on this machine as this user, and
 /// auto-trust makes it do so again on every change without asking anyone.
 ///
 /// `disable` is not here: taking trust away only ever narrows what runs, and the panel's
@@ -128,8 +124,7 @@ fn is_extension_trust(method: &Method, pattern: &str) -> bool {
 }
 
 /// POSTs that only read (or negotiate a read-capable transport without mutating hub state):
-/// `files/resolve` answers which paths name something inside a workspace (docs/tasks/DOGFOOD.md
-/// §7); `/v1/link/webrtc/offer` opens a P2P DataChannel that still enforces the caller's exact
+/// `files/resolve` answers which paths name something inside a workspace; `/v1/link/webrtc/offer` opens a P2P DataChannel that still enforces the caller's exact
 /// credential level on every proxied API call.
 fn reads_only(pattern: &str) -> bool {
     pattern.ends_with("/files/resolve") || pattern == "/v1/link/webrtc/offer"
@@ -149,7 +144,7 @@ pub fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> 
         )),
         // Only a person's credential is a human caller. The route fills `caller` with
         // `{ kind: "human" }`, which opens the tools declared for `human`; an extension that
-        // could reach it would call them as a person (docs/EXTENSIONS.md §3).
+        // could reach it would call them as a person.
         Grant::Extension { name, .. }
             if method == Method::POST && pattern == EXTENSION_CALL_ROUTE =>
         {
@@ -201,7 +196,6 @@ mod tests {
             (Method::POST, "/v1/hub/name", Level::Admin),
             (Method::POST, "/v1/runs", Level::Write),
             (Method::POST, "/v1/agents/{key}/settings", Level::Admin),
-            (Method::POST, "/v1/repos/init", Level::Admin),
             (Method::POST, EXTENSION_CALL_ROUTE, Level::Write),
             (Method::GET, "/v1/terminals/{id}/output", Level::Admin),
         ];
@@ -247,15 +241,11 @@ mod tests {
             required(&Method::POST, "/v1/agents/{key}/settings"),
             Level::Admin
         );
-        assert_eq!(required(&Method::POST, "/v1/repos/init"), Level::Admin);
         assert_eq!(required(&Method::POST, "/v1/runs"), Level::Write);
         assert_eq!(
             required(&Method::POST, "/v1/accounts/{id}/login"),
             Level::Admin
         );
-        // Importing copies a login token into a new account: it touches credentials.
-        assert_eq!(required(&Method::POST, "/v1/accounts/import"), Level::Admin);
-        assert_eq!(required(&Method::GET, "/v1/accounts/import"), Level::Read);
         assert_eq!(required(&Method::DELETE, "/v1/accounts/{id}"), Level::Admin);
         assert_eq!(
             required(&Method::POST, "/v1/accounts/{id}/update"),
@@ -318,7 +308,7 @@ mod tests {
         }
     }
 
-    /// docs/EXTENSIONS.md §5, §6: trusting a version is admin, calling a trusted tool is
+    /// trusting a version is admin, calling a trusted tool is
     /// write, reading is read.
     #[test]
     fn extensions_routes_split_trust_from_use() {
@@ -412,7 +402,7 @@ mod tests {
         }
     }
 
-    /// docs/EXTENSIONS.md §3, §6: an extension's token is read or write and never reaches
+    /// an extension's token is read or write and never reaches
     /// the route that calls a tool as a person.
     #[test]
     fn extensions_token_is_capped_and_cannot_pose_as_a_person() {
@@ -435,7 +425,6 @@ mod tests {
             (Method::POST, "/v1/extensions/{name}/auto-trust"),
             (Method::POST, "/v1/shutdown"),
             (Method::POST, "/v1/accounts"),
-            (Method::POST, "/v1/accounts/import"),
             (Method::GET, "/v1/terminals"),
         ] {
             let why = refusal(&write, &method, pattern).expect(pattern);
@@ -491,7 +480,7 @@ mod tests {
         assert!(refusal(&Grant::Agent, &Method::GET, "/v1/agents").is_some());
     }
 
-    /// docs/TODO.md §14: the Git view only reads, so the read-only credential reaches it.
+    /// the Git view only reads, so the read-only credential reaches it.
     #[test]
     fn the_git_view_is_read_only() {
         for pattern in [

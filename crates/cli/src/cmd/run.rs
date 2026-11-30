@@ -39,9 +39,6 @@ pub struct StartArgs {
     /// own model when omitted.
     #[arg(long)]
     pub worker: Option<String>,
-    /// Stronger template a task moves to after repeated failures.
-    #[arg(long)]
-    pub escalate: Option<String>,
     /// Agent that reviews each change before it is merged.
     #[arg(long)]
     pub reviewer: Option<String>,
@@ -57,7 +54,7 @@ pub struct StartArgs {
     #[arg(long, value_delimiter = ',')]
     pub team: Vec<String>,
     /// Have the lead work in your own directory, with the session and branch you have, and
-    /// no commit, checkout or branch switch of the hub's (docs/tasks/LEAD.md §2). The
+    /// no commit, checkout or branch switch of the hub's. The
     /// default is a checkout of the run's own.
     #[arg(long)]
     pub in_place: bool,
@@ -98,14 +95,6 @@ pub enum RunCommand {
         /// Put the allowance back: a run whose wakeups ran out is woken again.
         #[arg(long, requires = "continue_run")]
         reset: bool,
-        /// Report the run to its lead when its own records go quiet for this many minutes
-        /// while it waits on a busy agent (default: what it had, or off). Only a report:
-        /// no turn is interrupted.
-        #[arg(long, requires = "continue_run")]
-        stuck_minutes: Option<u32>,
-        /// Stop reporting a quiet wait; the run keeps its other limits.
-        #[arg(long, requires = "continue_run", conflicts_with = "stuck_minutes")]
-        no_stuck: bool,
     },
     /// Delete a run that ended, with its tasks and the agents it started.
     Rm {
@@ -125,15 +114,6 @@ pub enum RunCommand {
         /// which then need not be running.
         #[arg(long)]
         log: bool,
-    },
-    /// Review a finished run: write its 现象 / 影响 / 方向 table (DOGFOOD §9) to
-    /// `docs/tasks/RETRO-<run>.md` in this directory's repository, from its trace and its
-    /// issue notes.
-    Retro {
-        run: String,
-        /// Write again over a retro that is already there.
-        #[arg(long)]
-        force: bool,
     },
 }
 
@@ -156,10 +136,8 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             title: start.title,
             planner,
             worker: start.worker,
-            escalate: start.escalate,
             reviewer: start.reviewer,
             auto_approve: start.no_approve,
-            max_parallel: None,
             max_attempts: start.max_attempts,
             team: (!start.team.is_empty()).then_some(start.team),
             policy: start
@@ -273,13 +251,11 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             attempts,
             interval,
             reset,
-            stuck_minutes,
-            no_stuck,
         } => {
             if !continue_run && !no_continue && !reset {
                 anyhow::bail!(
                     "say what to change: --continue-run [--attempts N] [--interval S] \
-                     [--stuck-minutes M | --no-stuck] [--reset], or --no-continue"
+                     [--reset], or --no-continue"
                 );
             }
             let req = UpdateRunPolicyRequest {
@@ -287,16 +263,8 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
                     enabled: continue_run,
                     max_attempts: attempts,
                     interval_seconds: interval,
-                    // Said only when asked for: `--no-stuck` states null, a bare command
-                    // leaves the run's own setting alone.
-                    stuck_minutes: match (stuck_minutes, no_stuck) {
-                        (Some(minutes), _) => Some(Some(minutes)),
-                        (None, true) => Some(None),
-                        (None, false) => None,
-                    },
                 }),
                 reset_attempts: reset,
-                lead_models: None,
                 plan_approval: None,
                 land: None,
             };
@@ -320,7 +288,6 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             println!("run {run} deleted");
             print_cleanup(&done);
         }
-        RunCommand::Retro { run, force } => super::retro::run(ctx, &run, force).await?,
     }
     Ok(())
 }
@@ -343,10 +310,6 @@ fn print_policy(detail: &RunDetail) {
         policy.max_attempts,
         policy.interval_seconds
     );
-    match policy.stuck_minutes {
-        Some(minutes) => println!("stuck:    reported after {minutes} quiet minute(s)"),
-        None => println!("stuck:    a quiet wait is not reported"),
-    }
     if let Some(state) = &run.continuation {
         println!("phase:    {}", state.phase);
         if let Some(at) = state.next_at {
@@ -355,7 +318,7 @@ fn print_policy(detail: &RunDetail) {
     }
 }
 
-/// What deleting a run removed, and what it could not (docs/tasks/R1.md §3.3).
+/// What deleting a run removed, and what it could not.
 fn print_cleanup(done: &DeleteRunResponse) {
     let list = |what: &str, items: &[String]| {
         if items.is_empty() {
@@ -395,13 +358,9 @@ fn print_detail(detail: &RunDetail, verbose: bool) {
     println!("created:  {}", local_time(run.created_at));
     match &run.config.policy.continuation {
         Some(policy) => println!(
-            "policy:   continuation, up to {} wakeup(s) every {}s{}",
+            "policy:   continuation, up to {} wakeup(s) every {}s",
             policy.max_attempts,
-            policy.interval_seconds,
-            match policy.stuck_minutes {
-                Some(minutes) => format!(", quiet for {minutes}min is reported"),
-                None => String::new(),
-            }
+            policy.interval_seconds
         ),
         None => println!("policy:   no automatic continuation"),
     }
@@ -470,11 +429,7 @@ fn print_tasks(tasks: &[Task]) {
             vec![
                 t.key.clone(),
                 enum_name(&t.status),
-                format!(
-                    "{}{}",
-                    t.attempts,
-                    if t.escalated { " (escalated)" } else { "" }
-                ),
+                t.attempts.to_string(),
                 t.title.clone(),
                 note.lines().next().unwrap_or_default().to_owned(),
             ]
@@ -526,7 +481,7 @@ fn print_task_report(task: &Task) {
     }
 }
 
-/// A run's trace from the event log on disk (docs/tasks/DOGFOOD.md §8); `run` is its id or
+/// A run's trace from the event log on disk; `run` is its id or
 /// the start or end of it.
 fn trace_from_log(ctx: &Context, run: &str) -> Result<RunTrace> {
     let events: Vec<Event> = crossagents_hub::trace::read_log(&ctx.paths.logs()).map_err(|e| {
@@ -600,7 +555,7 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
         for reason in &task.rerouted {
             println!("  rerouted: {reason}");
         }
-        // Each dispatch and the accounts weighed for it, best first (magpie-lancer §2.8).
+        // Each dispatch and the accounts weighed for it, best first.
         for dispatch in &task.dispatches {
             println!(
                 "  account: {}",

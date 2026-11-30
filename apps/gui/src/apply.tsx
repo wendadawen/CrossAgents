@@ -5,7 +5,7 @@ import { api, errorText, type ApplyReport, type IntegrationStatus } from "./api"
 import { useFeatureSupport } from "./lib/features";
 
 export function ApplyButton({ run }: { run: Run }) {
-  // An older hub has no apply at all, and one that refused it (403) greys the button with its
+  // A hub without apply, and one that refused it (403) greys the button with its
   // own message instead of raising an error (docs/TODO.md §二).
   const gate = useFeatureSupport("apply");
   const [status, setStatus] = useState<IntegrationStatus>();
@@ -27,7 +27,7 @@ export function ApplyButton({ run }: { run: Run }) {
   if (status && !pending && !report && !error && !gate.disabled) return null;
   const reason = gate.disabled ? gate.reason : error || (!status ? "正在读取集成状态" : !pending ? "没有待应用的结果" : "");
   async function apply() {
-    if (!window.confirm(`将 Worker 的结果应用到 ${run.repo}？`)) return;
+    if (!window.confirm(`将队员的结果应用到 ${run.repo}？`)) return;
     setBusy(true); setError("");
     try {
       const result = await api.applyRun(run.id);

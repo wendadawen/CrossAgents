@@ -1,4 +1,4 @@
-// 设置 → AI 服务 (docs/design/v4/README.md §2.5): one row per service with its account and one
+// 设置 → AI 服务: one row per service with its account and one
 // state word (可用 / 要登录 / 没装); a red dot carries a problem in its hover text. Quota lives on
 // 用量. Choosing a row opens that service's management below the table: the CLI, its accounts
 // (add, log in, self-check, remove; a relay shows there) and its models.
@@ -13,7 +13,6 @@ import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { VendorCliSection } from "./Agents";
 import { VendorAccountsSection } from "./Quota";
-import { ApiOverrideNotice } from "./services/ApiOverrideNotice";
 import { VendorModelsSection } from "./services/VendorModelsSection";
 import "../usage.css";
 
@@ -138,7 +137,6 @@ export function ServicesPage() {
             {vendorLabel(activeVendor)}
           </h2>
           <VendorCliSection key={`cli-${activeVendor}`} pluginName={activeVendor} hasAccounts={activeAccounts.length > 0} />
-          <ApiOverrideNotice accounts={activeAccounts} />
           <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />
           <VendorModelsSection key={`models-${activeVendor}`} plugin={activePlugin} accounts={activeAccounts} onSaved={plugins.reload} />
         </section>

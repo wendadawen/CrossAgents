@@ -1,4 +1,4 @@
-//! `crossagents work`: work groups, and the rounds (runs) each one has (docs/tasks/G1.md).
+//! `crossagents work`: work groups, and the rounds (runs) each one has.
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -218,6 +218,7 @@ mod tests {
             title: title.into(),
             repo: "C:/repo".into(),
             lead: AgentId::new(),
+            team: Vec::new(),
             created_at: now,
             updated_at: now,
         }

@@ -1,4 +1,4 @@
-//! Request, response and error types of the hub's local API (docs/DESIGN.md §11).
+//! Request, response and error types of the hub's local API.
 //!
 //! Running `cargo test -p crossagents-api-types` regenerates the TypeScript bindings in
 //! `bindings/` for GUI clients.
@@ -72,7 +72,7 @@ pub struct SetHubNameRequest {
     pub name: String,
 }
 
-/// `GET /v1/link`: the hub's built-in hole-punching entrance (docs/MULTI-NODE.md §14「内置打洞」).
+/// `GET /v1/link`: the hub's built-in hole-punching entrance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct LinkStatus {
@@ -152,11 +152,9 @@ pub struct LinkInvite {
 
 pub const API_VERSION: &str = "v2";
 
-/// Entry points this hub has that a hub from before the list did not (docs/TODO.md §二): the
-/// GUI hides what a hub does not list, and a hub built before this field sends no list at all,
-/// which the GUI reads as "an older hub" (`apps/gui/src/lib/features.ts`). Names are stable ids;
-/// adding one is not an API break (docs/API-AUTH.md §5), removing one is.
-pub const FEATURES: [&str; 6] = ["git", "lessons", "work", "apply", "devices", "link"];
+/// Entry points this hub has: the GUI hides what a hub does not list
+/// (`apps/gui/src/lib/features.ts`). Names are stable ids.
+pub const FEATURES: [&str; 5] = ["git", "work", "apply", "devices", "link"];
 
 /// Checks rerun in the person's directory after applying merged files.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -192,14 +190,18 @@ pub struct HubInfo {
     pub pid: u32,
     pub home: String,
     pub started_at: DateTime<Utc>,
-    /// The `FEATURES` this build has. Missing from a hub built before the field: the GUI then
-    /// treats it as an older hub and hides those entries (the sidebar's version tooltip says so).
+    /// The `FEATURES` this build has.
     #[serde(default)]
     pub features: Vec<String>,
-    /// The machine the hub runs on. Missing from a hub built before the field.
+    /// The machine the hub runs on.
     #[serde(default)]
     #[ts(optional)]
     pub machine: Option<HubMachine>,
+    /// Set when this start found data of an older format and moved it away: the notice for the
+    /// GUI (「旧版数据已移到 <路径>，账号要重新登录」).
+    #[serde(default)]
+    #[ts(optional)]
+    pub fresh_start: Option<String>,
 }
 
 /// The hub's own machine, as `/v1/info` reports it.
@@ -228,8 +230,7 @@ pub struct CreateAgentRequest {
     pub driver: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// Deprecated: absent means worker. It is kept on the record for old clients and decides
-    /// nothing.
+    /// Deprecated: absent means worker. It decides nothing.
     #[serde(default)]
     #[ts(optional)]
     pub role: Option<Role>,
@@ -239,7 +240,7 @@ pub struct CreateAgentRequest {
     pub cwd: String,
     #[serde(default)]
     pub config: serde_json::Value,
-    /// Display name, title, avatar and persona; all optional.
+    /// Display name, avatar and colour; all optional.
     #[serde(default)]
     pub profile: crossagents_core::AgentProfile,
     /// When true and `cwd` is a git repository, create an isolated git worktree for this session.
@@ -285,7 +286,7 @@ pub struct UploadAvatarsResponse {
 #[ts(export)]
 pub struct ListAgentsResponse {
     #[ts(
-        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null, session_of?: { id: string, name: string, task_key: string | null } | null, strengths?: Array<string> }>"
+        type = "Array<import('./Agent').Agent & { unusable?: string, unguarded: boolean, now?: { kind: 'lead' | 'working' | 'reviewing', run_id: string, run_title: string, task_key: string | null } | null }>"
     )]
     pub agents: Vec<Agent>,
     #[ts(skip)]
@@ -295,12 +296,6 @@ pub struct ListAgentsResponse {
     /// What each agent is doing now (its claim), `None` when idle.
     #[ts(skip)]
     pub now: Vec<Option<crossagents_core::AgentNow>>,
-    /// The teammate each execution session was cloned from.
-    #[ts(skip)]
-    pub session_of: Vec<Option<crossagents_core::SessionOf>>,
-    /// Up to three expertise domains each agent did well in, best first.
-    #[ts(skip)]
-    pub strengths: Vec<Vec<String>>,
 }
 
 impl<'de> Deserialize<'de> for ListAgentsResponse {
@@ -315,10 +310,6 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             unguarded: bool,
             #[serde(default)]
             now: Option<crossagents_core::AgentNow>,
-            #[serde(default)]
-            session_of: Option<crossagents_core::SessionOf>,
-            #[serde(default)]
-            strengths: Vec<String>,
         }
         #[derive(Deserialize)]
         struct Response {
@@ -330,16 +321,12 @@ impl<'de> Deserialize<'de> for ListAgentsResponse {
             unusable: Vec::new(),
             unguarded: Vec::new(),
             now: Vec::new(),
-            session_of: Vec::new(),
-            strengths: Vec::new(),
         };
         for e in entries {
             out.agents.push(e.agent);
             out.unusable.push(e.unusable);
             out.unguarded.push(e.unguarded);
             out.now.push(e.now);
-            out.session_of.push(e.session_of);
-            out.strengths.push(e.strengths);
         }
         Ok(out)
     }
@@ -359,11 +346,6 @@ impl Serialize for ListAgentsResponse {
                 Some(Some(now)) => serde_json::to_value(now).map_err(S::Error::custom)?,
                 _ => serde_json::Value::Null,
             };
-            value["session_of"] = match self.session_of.get(i) {
-                Some(Some(of)) => serde_json::to_value(of).map_err(S::Error::custom)?,
-                _ => serde_json::Value::Null,
-            };
-            value["strengths"] = self.strengths.get(i).cloned().unwrap_or_default().into();
             agents.push(value);
         }
         #[derive(Serialize)]
@@ -389,17 +371,17 @@ pub struct SetTopicRequest {
     pub topic: Option<String>,
 }
 
-/// `POST /v1/agents/{key}/archive`: archive the conversation (and its recruits) or restore it.
+/// `POST /v1/agents/{key}/archive`: archive the conversation (and its team) or restore it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ArchiveAgentRequest {
     pub archived: bool,
 }
 
-/// `POST /v1/agents/{key}/settings` (docs/tasks/DOGFOOD.md §6). `setting_sources`: which
+/// `POST /v1/agents/{key}/settings`. `setting_sources`: which
 /// of Claude Code's settings it loads, comma-separated from `user`, `project`, `local`
 /// (empty: none); `None` goes back to the default (`project,local`). `allow_hooks`: whether
-/// hooks from those files may run, default off (SELF.md §B5); `None` leaves it as it is.
+/// hooks from those files may run, default off; `None` leaves it as it is.
 /// Both are read only at launch, so an idle session is restarted after a change.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -436,6 +418,11 @@ pub struct SetModelRequest {
     #[serde(default)]
     #[ts(optional)]
     pub effort: Option<String>,
+    /// Speed tier for the following turns (a `ModelSpeed::id`, e.g. "priority"); absent keeps
+    /// the current one, empty goes back to the standard speed. Kept in `config.speed`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub speed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -451,7 +438,7 @@ pub struct SendMessageRequest {
     #[serde(default)]
     #[ts(optional)]
     pub steer: Option<bool>,
-    /// Files sent with the message (docs/tasks/DOGFOOD.md §3): at most
+    /// Files sent with the message: at most
     /// [`MAX_ATTACHMENTS`], each at most [`MAX_ATTACHMENT_BYTES`], of [`attachment_mime_ok`]
     /// types.
     #[serde(default)]
@@ -459,7 +446,6 @@ pub struct SendMessageRequest {
     pub attachments: Option<Vec<AttachmentUpload>>,
     /// The sender's id for this message, fixed once and reused on a retry: the hub then
     /// answers a repeat with the first delivery instead of starting another turn
-    /// (docs/tasks/DELIVERY-AUDIT.md §4).
     #[serde(default)]
     #[ts(optional)]
     pub client_message_id: Option<crossagents_core::MessageId>,
@@ -570,7 +556,7 @@ pub struct SendMessageResponse {
     #[serde(default)]
     pub steered: bool,
     /// Why it waits (or why a steer did not go in), for clients to show; absent when it
-    /// started at once with nothing to explain (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// started at once with nothing to explain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub queued_reason: Option<QueuedReason>,
@@ -590,7 +576,6 @@ pub struct Transcript {
     /// admits them into: `state` is `idle`, `starting`, `turn` or `held`, and `queued`
     /// counts the messages that have not started. A client shows "busy" as
     /// `state != idle` and "next" as `queued`, instead of working either out itself
-    /// (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
     #[serde(default)]
     pub delivery: DeliveryStatus,
     /// Oldest first. A message still waiting for its turn is the last turn, not started.
@@ -601,11 +586,19 @@ pub struct Transcript {
     /// turns by time.
     #[serde(default)]
     pub switches: Vec<ModelSwitch>,
-    /// What the conversation has spent: this agent and every teammate it recruited (chat
-    /// mode), as far as they report cost. `None` when none of them reports any.
+    /// What the conversation has spent: this agent and every teammate on its team, as far
+    /// as they report cost. `None` when none of them reports any.
     #[serde(default)]
     #[ts(optional)]
     pub conversation_cost_usd: Option<f64>,
+    /// The work group this conversation leads (its team lives there: `PUT /v1/works/{id}/team`
+    /// changes it); `None` until it has one, which its first recruit gives it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_id: Option<crossagents_core::WorkId>,
+    /// The group's team, in order; empty without a group.
+    #[serde(default)]
+    pub team: Vec<crossagents_core::AgentId>,
     /// Why the agent is in error (its latest `agent.error`), while it is; also when it failed
     /// before any turn, e.g. because its CLI could not be started.
     #[serde(default)]
@@ -655,7 +648,7 @@ pub struct ModelSwitch {
 pub struct TranscriptTurn {
     pub message_id: MessageId,
     pub input: String,
-    /// Who sent the message; `None` for messages recorded before senders were.
+    /// Who sent the message; `None` for a person.
     pub from: Option<MessageSource>,
     /// The message this one answers, the conversation it belongs to, and the start of the
     /// message it answers.
@@ -686,7 +679,7 @@ pub struct TranscriptTurn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<crossagents_core::Attachment>>", optional)]
     pub attachments: Vec<crossagents_core::Attachment>,
-    /// Notices that rode along with the message (docs/TODO.md §二十五 第 3 条): in what the
+    /// Notices that rode along with the message: in what the
     /// agent read, after `input`, but not part of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -899,6 +892,13 @@ pub struct PluginInfo {
     /// The driver its agents use unless they name another.
     pub driver: crossagents_core::DriverKind,
     pub capabilities: crossagents_core::Capabilities,
+    /// Whether the hub holds more than one account of this vendor (`POST /v1/accounts` takes
+    /// a second one): `true` for Claude, Codex and Qoder. `false` for a vendor that only has
+    /// the machine's own login (Antigravity, Cursor, CodeBuddy: exactly one account, a second
+    /// is refused), and for a plugin that has no accounts at all. A client hides 「添加账号」
+    /// when it is `false`.
+    #[serde(default)]
+    pub multi_account: bool,
     /// Reasoning effort levels its agents may ask for, lowest first; empty when none.
     #[serde(default)]
     pub efforts: Vec<String>,
@@ -907,8 +907,11 @@ pub struct PluginInfo {
     /// all; one not named takes `efforts`.
     #[serde(default)]
     pub efforts_by_model: std::collections::BTreeMap<String, Vec<String>>,
+    /// Per-model speed tiers besides the standard one (Codex's Fast and Ultrafast), as the
+    /// logins report them; a model not named here has none.
+    #[serde(default)]
+    pub speeds_by_model: std::collections::BTreeMap<String, Vec<crossagents_core::ModelSpeed>>,
     /// Where its CLI is on this machine, for native drivers; `None` for ACP agents
-    /// (docs/DESIGN.md §9.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cli: Option<CliInfo>,
@@ -920,7 +923,7 @@ pub struct PluginInfo {
 pub struct CliInfo {
     pub installed: bool,
     /// A version probe is running now: `version` is empty until it answers, so a client says
-    /// "asking" rather than "unknown" (docs/DESIGN.md §9.3).
+    /// "asking" rather than "unknown".
     #[serde(default)]
     pub probing: bool,
     /// The file that was found: the CLI's own entry point, even when it is run through
@@ -946,7 +949,7 @@ pub struct CliInfo {
     #[ts(optional)]
     pub docs: Option<String>,
     /// The install method that put it here (`native`, `npm`), when its path says which one
-    /// did (docs/DESIGN.md §9.3).
+    /// did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub installed_via: Option<String>,
@@ -965,7 +968,7 @@ pub struct CliInfo {
     pub can_upgrade: bool,
     /// `install` or `upgrade` while one is running for this plugin now; absent when nothing
     /// is. The hub keeps it in memory only: after a restart nothing is running, so it is
-    /// empty again (docs/DESIGN.md §9.3).
+    /// empty again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub installing: Option<String>,
@@ -974,7 +977,6 @@ pub struct CliInfo {
     #[ts(optional)]
     pub described_by: Option<String>,
     /// The oldest CLI the description accepts; absent when it names none
-    /// (docs/research/multica.md §2.9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub min_version: Option<String>,
@@ -983,7 +985,7 @@ pub struct CliInfo {
     #[serde(default)]
     pub below_minimum: bool,
     /// The upstream version series the driver was checked against (`"2.1"`); absent when
-    /// the description names none (docs/DESIGN.md §9.4).
+    /// the description names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub verified: Option<Vec<String>>,
@@ -1061,7 +1063,7 @@ pub struct SetPluginModelsRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Extensions (docs/EXTENSIONS.md)
+// Extensions
 // ---------------------------------------------------------------------------
 
 /// The extension interface version a description file declares (`api = 1`).
@@ -1069,7 +1071,7 @@ pub const EXTENSION_API: u32 = 1;
 
 /// How long `<extension>__<tool>` may be. An MCP client prefixes its own server name
 /// (`mcp__crossagents__`, 18 characters) and several cap a tool name at 64, so the hub
-/// keeps the part it controls within what is left (docs/EXTENSIONS.md §3).
+/// keeps the part it controls within what is left.
 pub const EXTENSION_TOOL_NAME_MAX: usize = 46;
 
 /// Separates the extension from the tool in a qualified tool name.
@@ -1135,7 +1137,7 @@ pub fn extension_tool_name(extension: &str, tool: &str) -> Result<String, String
 }
 
 /// What an extension's own hub token may do. Never admin: the level only guards against
-/// mistakes, not against malicious code (docs/EXTENSIONS.md §6).
+/// mistakes, not against malicious code.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
@@ -1163,7 +1165,7 @@ pub struct ExtensionToolInfo {
     pub timeout_secs: u32,
 }
 
-/// One block of extra instructions a snapshot declares (docs/EXTENSIONS.md §4).
+/// One block of extra instructions a snapshot declares.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ExtensionPromptInfo {
@@ -1176,7 +1178,6 @@ pub struct ExtensionPromptInfo {
 }
 
 /// One `[[on]]` block in a snapshot: a process started for every new event of this type
-/// (docs/EXTENSIONS.md §3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ExtensionHookInfo {
@@ -1231,7 +1232,7 @@ pub struct ExtensionVersion {
     pub taken_at: DateTime<Utc>,
 }
 
-/// A snapshot waiting for a person to approve it (docs/EXTENSIONS.md §6). The hub notices a
+/// A snapshot waiting for a person to approve it. The hub notices a
 /// changed source directory by polling and records one; `extension_request_enable` records
 /// one at once. It never times out and has no default answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1246,7 +1247,7 @@ pub struct ExtensionPending {
     pub requested_by: Option<AgentId>,
 }
 
-/// What the resident process of one extension is doing (docs/EXTENSIONS.md §3).
+/// What the resident process of one extension is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
@@ -1288,7 +1289,7 @@ pub struct ExtensionInfo {
     /// Calls run and the GUI loads only when this is true.
     pub enabled: bool,
     /// A changed source directory is snapshotted and switched to without asking. Only a
-    /// person can turn this on; no agent tool reaches it (docs/EXTENSIONS.md §6).
+    /// person can turn this on; no agent tool reaches it.
     pub auto_trust: bool,
     /// The snapshot calls run against; `None` until a version has been approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1365,8 +1366,7 @@ pub struct ExtensionFileChange {
 }
 
 /// `GET /v1/extensions/{name}/pending/diff`: the snapshot waiting for approval against the
-/// version running now, so the approval screen can show what changes (docs/EXTENSIONS.md
-/// §3, §6). 404 when nothing is pending.
+/// version running now, so the approval screen can show what changes. 404 when nothing is pending.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ExtensionDiffResponse {
@@ -1395,7 +1395,7 @@ pub struct ExtensionDiffResponse {
 }
 
 /// `POST /v1/extensions/{name}/tools/{tool}`: only the input. `caller` is not accepted
-/// here — the hub works it out from the credential (docs/EXTENSIONS.md §3).
+/// here — the hub works it out from the credential.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ExtensionCallRequest {
@@ -1495,19 +1495,14 @@ pub struct CreateRunRequest {
     pub fresh: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restore: bool,
-    /// Template for workers. Omitted: the lead's own model, cloned (docs/tasks/W1.md).
+    /// Template for workers. Omitted: the lead's own model, cloned.
     #[serde(default)]
     #[ts(optional)]
     pub worker: Option<String>,
     #[serde(default)]
-    pub escalate: Option<String>,
-    #[serde(default)]
     pub reviewer: Option<String>,
     #[serde(default)]
     pub auto_approve: bool,
-    /// Ignored: the team's size is the limit (each teammate does one task at a time).
-    #[serde(default)]
-    pub max_parallel: Option<u32>,
     #[serde(default)]
     pub max_attempts: Option<u32>,
     /// The team, by name; exactly these (plus the worker and reviewer). Omitted: just the
@@ -1519,7 +1514,7 @@ pub struct CreateRunRequest {
     #[serde(default)]
     #[ts(optional)]
     pub policy: Option<crossagents_core::RunPolicy>,
-    /// Where the lead works (docs/tasks/LEAD.md §2): in the person's own directory
+    /// Where the lead works: in the person's own directory
     /// (`in_place`), or in a checkout the hub makes (the default). A directory outside
     /// version control gets one in place whatever this says.
     #[serde(default)]
@@ -1571,16 +1566,7 @@ pub struct StartChatRequest {
     pub attachments: Option<Vec<AttachmentUpload>>,
 }
 
-/// `POST /v1/repos/init`: put a directory under version control (`git init` and a first
-/// commit), so runs there get worktrees instead of working in place. Answered with itself.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct InitRepoRequest {
-    pub path: String,
-}
-
-/// `GET /v1/runs/{key}/tasks/{task}/diff` and `GET /v1/runs/{key}/diff`: a unified diff
-/// and what it compares (docs/tasks/DOGFOOD.md §2).
+/// `GET /v1/runs/{key}/diff`: a unified diff and what it compares.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ChangesResponse {
@@ -1591,45 +1577,6 @@ pub struct ChangesResponse {
     pub diff: String,
     /// The diff was longer than the hub hands out at once and was cut.
     pub truncated: bool,
-}
-
-/// Which side of a diff a line number counts on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum DiffSide {
-    #[default]
-    New,
-    Old,
-}
-
-/// One remark on a task's changes: a line of a file, or the whole file without `line`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ReviewComment {
-    pub path: String,
-    #[serde(default)]
-    #[ts(optional)]
-    pub line: Option<u32>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub side: Option<DiffSide>,
-    pub text: String,
-}
-
-/// `POST /v1/runs/{key}/tasks/{task}/review`: the person's comments, delivered to the task's
-/// worker as its next turn; with `rework`, the task also goes back to running.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct TaskReviewRequest {
-    #[serde(default)]
-    pub comments: Vec<ReviewComment>,
-    /// A general remark, put before the line comments.
-    #[serde(default)]
-    #[ts(optional)]
-    pub note: Option<String>,
-    #[serde(default)]
-    pub rework: bool,
 }
 
 /// What a path in a workspace is.
@@ -1745,16 +1692,6 @@ pub enum TerminalTier {
     Agent,
     /// Hidden infrastructure/driver host terminal.
     System,
-}
-
-/// The user's own chat profile stored on the hub (`GET /v1/profile`, `POST /v1/profile`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UserProfile {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub avatar: Option<String>,
 }
 
 /// A terminal on the hub's machine (`GET /v1/terminals`).
@@ -2111,7 +2048,7 @@ pub struct GitGraph {
     pub truncated: bool,
 }
 
-/// `GET /v1/runs/{key}/trace` (docs/tasks/DOGFOOD.md §8): what happened in a run, by task,
+/// `GET /v1/runs/{key}/trace`: what happened in a run, by task,
 /// folded from the events (so it outlives the workers).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2137,7 +2074,7 @@ pub struct Spent {
 }
 
 /// One dispatch of a task's worker: the accounts weighed for it, best first, and the one it
-/// got (magpie-lancer §2.8).
+/// got.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DispatchTrace {
@@ -2188,7 +2125,7 @@ pub struct StatusTrace {
     pub agent: Option<AgentId>,
 }
 
-/// Something that happened to a lane's session rather than its task (magpie-lancer §2.3).
+/// Something that happened to a lane's session rather than its task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -2273,7 +2210,7 @@ pub struct LandRequest {
 }
 
 /// `POST /v1/runs/{key}/policy`: a person changes how an already started run continues by
-/// itself, hands its allowance out again, or sets phase-based lead models. Absent fields keep
+/// itself, or hands its allowance out again. Absent fields keep
 /// what the run has.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2287,14 +2224,6 @@ pub struct UpdateRunPolicyRequest {
     /// false.
     #[serde(default)]
     pub reset_attempts: bool,
-    /// Absent: keep the run's current `lead_models`. `null`: clear phase model switching.
-    #[serde(
-        default,
-        deserialize_with = "stated",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional, type = "import('./LeadPhaseModels').LeadPhaseModels | null")]
-    pub lead_models: Option<Option<crossagents_core::LeadPhaseModels>>,
     /// Absent: keep it. Whether a plan (the next one, and a re-plan of this run) waits for the
     /// person; `auto` also lets questions fall back to their default after the ask timeout,
     /// `required` lets them wait. A plan already waiting stays waiting. The next round of a
@@ -2317,32 +2246,6 @@ pub struct SearchSessionsResponse {
     pub hits: Vec<crossagents_core::SessionSearchHit>,
 }
 
-/// `POST /v1/council`: consult 2..=5 models or teammates in parallel on one question.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StartCouncilRequest {
-    pub question: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub context: Option<String>,
-    #[serde(default)]
-    pub mode: crossagents_core::CouncilMode,
-    pub members: Vec<crossagents_core::CouncilMemberSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cwd: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub requested_by: Option<AgentId>,
-}
-
-/// `GET /v1/council`: recent council records, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListCouncilsResponse {
-    pub councils: Vec<crossagents_core::CouncilRecord>,
-}
-
 /// Automatic continuation for a run that is already going: on or off, and its limits. The
 /// cap is for the whole run, not per task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2358,18 +2261,6 @@ pub struct ContinuationUpdate {
     #[serde(default)]
     #[ts(optional)]
     pub interval_seconds: Option<u32>,
-    /// Report a run that waits on a busy agent once its own records go quiet for this many
-    /// minutes. Absent keeps what the run had; `null` turns the report off again, which is
-    /// the default. The report only ever asks the lead to decide — nothing is interrupted.
-    // Skipped when it is not stated, so the value round-trips: serialising `None` as `null`
-    // would come back as "the request said null", which means the opposite.
-    #[serde(
-        default,
-        deserialize_with = "stated",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional, type = "number | null")]
-    pub stuck_minutes: Option<Option<u32>>,
 }
 
 /// Tells "the request did not mention this" (`None`) from "the request said null"
@@ -2391,12 +2282,12 @@ pub struct FinishRequest {
     pub summary: Option<String>,
 }
 
-/// `DELETE /v1/runs/{key}?branches=&force=` (docs/tasks/R1.md §3.3): what the delete cleaned
+/// `DELETE /v1/runs/{key}?branches=&force=`: what the delete cleaned
 /// up, and what it could not. The run itself is gone either way.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DeleteRunResponse {
-    /// The sessions the run still held, by name. None is deleted (docs/tasks/S1.md §3.4).
+    /// The sessions the run still held, by name. None is deleted.
     pub agents: DeletedRunAgents,
     /// The directories that went: the run's checkout, its tasks', and the build directory
     /// they shared.
@@ -2406,8 +2297,7 @@ pub struct DeleteRunResponse {
     pub warnings: Vec<String>,
 }
 
-/// `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything
-/// (docs/tasks/S1.md §3.3). `POST …/execution/interrupt` stops it.
+/// `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything. `POST …/execution/interrupt` stops it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AgentExecutionResponse {
@@ -2428,7 +2318,7 @@ pub struct AgentExecution {
     pub since: DateTime<Utc>,
 }
 
-/// `GET /v1/agents/{key}/resume-command` (docs/TODO.md §十五): the command that carries the
+/// `GET /v1/agents/{key}/resume-command`: the command that carries the
 /// session on in its own CLI, in a terminal, by the same session id. Read-only: the hub runs
 /// nothing. `command` is `None` when it cannot be done, and `unavailable` says why.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -2479,21 +2369,6 @@ pub struct DeletedRunAgents {
     /// Execution sessions it started (a lead copied for it, say), archived; they can be
     /// restored.
     pub archived: Vec<String>,
-}
-
-/// `POST /v1/agents/{key}/connect`: how an external agent reaches the hub.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConnectInfo {
-    pub agent: String,
-    /// Valid until the hub restarts or the agent connects again.
-    pub token: String,
-    /// For clients configured with `mcpServers` JSON (Claude Code, Cursor, …).
-    pub json_config: String,
-    /// For Codex's `config.toml`.
-    pub toml_config: String,
-    /// The role's way of working, to give the agent as instructions.
-    pub instructions: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2570,14 +2445,6 @@ pub struct ListQuestionsResponse {
     pub items: Vec<crossagents_core::HumanItem>,
 }
 
-/// `POST /v1/works`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct CreateWorkRequest {
-    pub title: String,
-    pub lead: String,
-}
-
 /// `POST /v1/works/{id}/title`: the group's new title, trimmed by the hub.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2597,18 +2464,6 @@ pub struct UpdateWorkTeamRequest {
     #[serde(default)]
     #[ts(optional)]
     pub worker: Option<String>,
-}
-
-/// `POST /v1/works/{id}/runs`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct CreateWorkRunRequest {
-    pub request: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    // Start from the baseline instead of carrying the previous round's changes.
-    #[serde(default)]
-    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2648,7 +2503,7 @@ pub struct RunDetail {
     pub tasks: Vec<crossagents_core::Task>,
 }
 
-/// What the person settles with the approval (docs/tasks/W1.md §5.2). Every field is
+/// What the person settles with the approval. Every field is
 /// optional; an empty body approves the plan as it is.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -2656,14 +2511,30 @@ pub struct ApproveRunRequest {
     /// Replaces the run's policy from here on (how much it does without you, its caps).
     #[serde(default)]
     pub policy: Option<crossagents_core::RunPolicy>,
-    /// Ignored: the team's size is the limit (each teammate does one task at a time).
-    #[serde(default)]
-    pub max_parallel: Option<u32>,
     /// Who works on each task, by task key: a worker's name or id, or `null` for the run's
     /// default worker. Tasks left out keep the plan's choice.
     #[serde(default)]
     #[ts(type = "Record<string, string | null> | null")]
     pub assignees: Option<std::collections::BTreeMap<String, Option<String>>>,
+    /// The model and reasoning effort picked for single tasks, by task key. They are written
+    /// on the task and apply to the teammate's segment on it only: when the task ends the
+    /// teammate is back on its own model and effort. Nobody is created for a pick; a task's
+    /// assignee is a teammate of the work group's team (or its Leader).
+    #[serde(default)]
+    pub overrides: Option<std::collections::BTreeMap<String, TaskModelPick>>,
+}
+
+/// What the person picked for one task at approval ([`ApproveRunRequest::overrides`]); an
+/// empty field leaves the teammate's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TaskModelPick {
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2754,25 +2625,50 @@ pub struct UsageResponse {
     pub total_cost_usd: f64,
 }
 
-/// Adds an account. Without `home`, a fresh home under the CrossAgents directory is used;
-/// with `import_default`, the provider's existing default home (e.g. `~/.codex`).
+/// Adds an account. Without `home`, a fresh home under the CrossAgents directory is used
+/// (`<data>/accounts/<id>/`); the CLI's own directory (`~/.codex`, `~/.claude`, …) is never
+/// accepted. With `api`, the account is a relay (Claude and Codex only): it is logged in once
+/// its key is set, and has no plan or quota.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateAccountRequest {
-    #[serde(default)]
-    pub codebuddy_site: Option<crossagents_core::CodebuddySite>,
     pub id: String,
     pub provider: String,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub home: Option<String>,
+    /// A relay / API account. The key is stored on the hub machine only and is never
+    /// returned.
     #[serde(default)]
-    pub import_default: bool,
+    #[ts(optional)]
+    pub api: Option<CreateAccountApi>,
 }
 
-/// `POST /v1/accounts/{id}/update`: edits an account's display label and/or renames its id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// The relay of a new API account.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateAccountApi {
+    pub base_url: String,
+    pub key: String,
+    /// The models agents on this account are offered; empty means the plugin's own list.
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+impl std::fmt::Debug for CreateAccountApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateAccountApi")
+            .field("base_url", &self.base_url)
+            .field("key", &"<redacted>")
+            .field("models", &self.models)
+            .finish()
+    }
+}
+
+/// `POST /v1/accounts/{id}/update`: edits an account's display label and/or renames its id,
+/// and for an API account its relay. A key that is left out stays unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateAccountRequest {
     #[serde(default)]
@@ -2781,6 +2677,36 @@ pub struct UpdateAccountRequest {
     #[serde(default)]
     #[ts(optional)]
     pub label: Option<String>,
+    /// Changes of an API account's relay; each part that is left out stays as it is.
+    #[serde(default)]
+    #[ts(optional)]
+    pub api: Option<UpdateAccountApi>,
+}
+
+/// What may change of an API account's relay.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateAccountApi {
+    #[serde(default)]
+    #[ts(optional)]
+    pub base_url: Option<String>,
+    /// A new key replaces the stored one; leave it out to keep the stored key.
+    #[serde(default)]
+    #[ts(optional)]
+    pub key: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub models: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for UpdateAccountApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateAccountApi")
+            .field("base_url", &self.base_url)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -2789,102 +2715,12 @@ pub struct ListAccountsResponse {
     pub accounts: Vec<crossagents_core::Account>,
 }
 
-/// A login already on this machine that can be copied into an account of its own
-/// (docs/research/magpie-lancer.md §2.11). Importing reads the file and never changes it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportableAccount {
-    pub provider: String,
-    /// The file the login is read from, as the person would look for it.
-    pub source: String,
-    /// What refreshing the copied token does to the tool the login came from.
-    pub warning: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportAccountsResponse {
-    /// The logins found; empty when the machine has none.
-    pub candidates: Vec<ImportableAccount>,
-}
-
-/// Copies a login already on this machine into a new account's own home. `confirm` must be
-/// true: the person has been told that refreshing the copied token may sign the original
-/// tool out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportAccountRequest {
-    pub provider: String,
-    pub id: String,
-    #[serde(default)]
-    pub label: Option<String>,
-    pub confirm: bool,
-}
-
-/// An external CLI session found on this machine that can be imported into CrossAgents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportableSession {
-    pub plugin: String,
-    pub session_id: String,
-    pub cwd: String,
-    pub title: String,
-    pub updated_at: DateTime<Utc>,
-    pub turns: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub account: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub existing_agent_id: Option<AgentId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub existing_agent_name: Option<String>,
-}
-
-/// `GET /v1/sessions/import`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportSessionsResponse {
-    pub candidates: Vec<ImportableSession>,
-}
-
 /// `POST /v1/agents/{key}/cwd`: moves a session to another working directory (rehoming a
 /// standalone chat into a project, or moving between projects).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetCwdRequest {
     pub cwd: String,
-}
-
-/// `POST /v1/sessions/import`: imports an external CLI session as a CrossAgents agent so the
-/// conversation can continue here via the driver's `resume` capability.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportSessionRequest {
-    pub plugin: String,
-    pub session_id: String,
-    #[serde(default)]
-    #[ts(optional)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub account: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub name: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub model: Option<String>,
-    #[serde(default)]
-    #[ts(optional)]
-    pub permission: Option<String>,
 }
 
 /// Outcome of the most recent explicit self-check run for an account.
@@ -2922,12 +2758,12 @@ pub struct AccountQuota {
     #[ts(optional)]
     pub egress: Option<EgressFingerprint>,
     /// Why the risk breaker paused this account, when it did; the person reads it in the
-    /// GUI and only a person re-arms the account (docs/ACCOUNT-RISK.md「风控熔断」).
+    /// GUI and only a person re-arms the account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub at_risk: Option<String>,
     /// Why a session on this account is held until a person confirms the exit country
-    /// change, when one is pending (docs/ACCOUNT-RISK.md「出口指纹」). Written by the hub,
+    /// change, when one is pending. Written by the hub,
     /// not read off the notice text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -3157,202 +2993,6 @@ pub struct AccountUsageResponse {
     pub total_cache_hit_rate: f64,
 }
 
-/// `GET /v1/usage/series?range=`: the window counted, today included.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub enum UsageSeriesRange {
-    #[serde(rename = "7d")]
-    Days7,
-    #[default]
-    #[serde(rename = "30d")]
-    Days30,
-    #[serde(rename = "90d")]
-    Days90,
-    /// Everything the logs hold.
-    #[serde(rename = "all")]
-    All,
-}
-
-impl UsageSeriesRange {
-    /// How many days the window holds, today included (`all` counts whatever there is).
-    pub fn days(self) -> i64 {
-        match self {
-            Self::Days7 => 7,
-            Self::Days30 => 30,
-            Self::Days90 => 90,
-            Self::All => 0,
-        }
-    }
-}
-
-/// How a usage series is split besides its days.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageSeriesGroup {
-    /// One total, no rows: `groups` is empty.
-    #[default]
-    Total,
-    Model,
-    /// CrossAgents sessions vs. the vendor's own tools.
-    Origin,
-    Agent,
-    Run,
-}
-
-/// What the days count. `request`: each model call at the time it was made, so `turns` and
-/// `max_request` are known. `session`: each session on the day it started, when not every
-/// source times its calls; `turns` and `max_request` are then null.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageGranularity {
-    Request,
-    Session,
-}
-
-/// One day of the series; days without use are present with zeros.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UsageSeriesDay {
-    /// `YYYY-MM-DD`, in the machine's local time zone.
-    pub date: String,
-    /// Input tokens served from the prompt cache.
-    #[ts(type = "number")]
-    pub cached_input: u64,
-    /// Input tokens not from the cache (`input - cached_input`).
-    #[ts(type = "number")]
-    pub new_input: u64,
-    #[ts(type = "number")]
-    pub output: u64,
-    /// Part of `output` spent on reasoning.
-    #[ts(type = "number")]
-    pub reasoning: u64,
-    /// What the priced part of the day costs, in USD; `null` when nothing used that day has
-    /// a known price (see `unpriced_models`).
-    pub cost_usd: Option<f64>,
-}
-
-/// One key's use over the whole window (`group=total` has none of these).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UsageSeriesGroupRow {
-    pub key: String,
-    /// For people: the model id, "CrossAgents", an agent's name, a run id…
-    pub label: String,
-    #[ts(type = "number")]
-    pub cached_input: u64,
-    #[ts(type = "number")]
-    pub new_input: u64,
-    #[ts(type = "number")]
-    pub output: u64,
-    pub cost_usd: Option<f64>,
-}
-
-/// The window's totals.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UsageSeriesTotal {
-    #[ts(type = "number")]
-    pub cached_input: u64,
-    #[ts(type = "number")]
-    pub new_input: u64,
-    #[ts(type = "number")]
-    pub output: u64,
-    #[ts(type = "number")]
-    pub reasoning: u64,
-    /// Sessions with use in the window.
-    pub sessions: u32,
-    /// Model calls in the window; `null` at `granularity: session`.
-    #[ts(type = "number | null")]
-    pub turns: Option<u64>,
-    /// input + output of the biggest single call; `null` at `granularity: session`.
-    #[ts(type = "number | null")]
-    pub max_request: Option<u64>,
-    pub cost_usd: Option<f64>,
-}
-
-/// One account the series was read from. A source that could not be read says why and does
-/// not spoil the rest.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UsageSeriesSource {
-    pub id: String,
-    pub label: String,
-    /// e.g. `claude`, `codex`, `codebuddy`.
-    pub provider: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub error: Option<String>,
-}
-
-/// `GET /v1/usage/series?range=7d|30d|90d|all&group=total|model|origin|agent|run&source=all|<account id>`:
-/// token use and cost, day by day, across accounts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UsageSeriesResponse {
-    pub range: UsageSeriesRange,
-    pub group: UsageSeriesGroup,
-    /// `all`, or the account id asked for.
-    pub source: String,
-    /// Whether the days count each request or each session (see [`UsageGranularity`]).
-    pub granularity: UsageGranularity,
-    /// The earliest day with use in the logs (outside the window too), or `null` when there
-    /// is none.
-    pub first_day: Option<String>,
-    /// Every day of the window, oldest first, zeros for days without use.
-    pub days: Vec<UsageSeriesDay>,
-    /// One row per key over the window, busiest first; empty for `group=total`.
-    pub groups: Vec<UsageSeriesGroupRow>,
-    pub total: UsageSeriesTotal,
-    /// Tokens of the window just before this one, the same length; `null` for `range=all`.
-    #[ts(type = "number | null")]
-    pub previous_total: Option<u64>,
-    /// Models with use in the window that have no known price, so `cost_usd` leaves them out.
-    pub unpriced_models: Vec<String>,
-    /// The accounts read, and why any of them was not.
-    pub sources: Vec<UsageSeriesSource>,
-    /// In plain words: the granularity, and what cannot be known (why `turns` or
-    /// `max_request` are missing), and how cost is counted.
-    pub notes: Vec<String>,
-}
-
-/// One agent's spend on one model within a run: a segment of the run's cost bar
-/// (docs/research/multica.md §十三).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RunCostSlice {
-    pub agent: AgentId,
-    /// The agent's name as it reported, so the segment still reads after a rename.
-    pub name: String,
-    /// The model it ran on; `default` when it never said.
-    pub model: String,
-    #[ts(type = "number")]
-    pub cached_input: u64,
-    #[ts(type = "number")]
-    pub new_input: u64,
-    #[ts(type = "number")]
-    pub output: u64,
-    /// What the agent reported for this stretch; `null` when it reported tokens but no cost.
-    pub cost_usd: Option<f64>,
-}
-
-/// `GET /v1/runs/{key}/cost`: what a run spent, split by agent and model — the run's cost
-/// bar. An agent that switched models has one slice per model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RunCostResponse {
-    pub run_id: RunId,
-    /// Biggest spender first; one agent's slices next to each other, its largest first.
-    pub slices: Vec<RunCostSlice>,
-    #[ts(type = "number")]
-    pub tokens: u64,
-    /// Sum of the costs the agents reported; `null` when none did.
-    pub cost_usd: Option<f64>,
-    /// In plain words: how the figures are counted, and what is missing.
-    pub notes: Vec<String>,
-}
-
 /// A login was started; the human finishes it in the browser.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -3374,361 +3014,13 @@ pub struct ListToolsResponse {
     pub tools: Vec<crossagents_core::ToolInfo>,
 }
 
-// ---------------------------------------------------------------------------------------
-// Projects (docs/tasks/LESSONS.md §4.2)
-
-/// One checkout of a project on a node (paths are strings, for clients that cannot read
-/// `PathBuf`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ProjectPathInfo {
-    pub node: String,
-    pub path: String,
-}
-
-/// A project as clients see it: its stable id, and the checkouts and remotes that identify
-/// it. A project's expertise profile is keyed by [`ProjectInfo::id`], which is what a client
-/// finds here from the directory it works in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ProjectInfo {
-    pub id: String,
-    pub name: String,
-    /// Normalised `host/owner/repo` remotes.
-    pub remotes: Vec<String>,
-    pub paths: Vec<ProjectPathInfo>,
-    /// A remote seen at one of the project's checkouts that is not one of its own: the
-    /// directory may hold another repository now, so the person decides (LESSONS §4.2).
-    /// Nothing is bound automatically until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub unconfirmed_remote: Option<String>,
-}
-
-/// `POST /v1/projects/{id}/bind`: the person says a remote or a checkout belongs to this
-/// project. A remote becomes an alias; a checkout moves to it from wherever it was bound.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct BindProjectRequest {
-    /// A remote URL, written any way git writes it (`git@host:owner/repo`,
-    /// `https://host/owner/repo.git`); normalised before storing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub remote: Option<String>,
-    /// A checkout on this node (canonicalised before storing).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub path: Option<String>,
-    /// With `path`: that checkout is another project, not this one. It is taken out of this
-    /// project into a new one, which takes the remote that was waiting to be confirmed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub split: Option<bool>,
-}
-
-/// `POST /v1/projects/merge`: the person says two projects are one. `from` keeps its id but
-/// loses its checkouts, remotes and records; `into` gains them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MergeProjectsRequest {
-    /// The project whose records move.
-    pub from: String,
-    /// The project that keeps them.
-    pub into: String,
-}
-
-/// `GET /v1/projects`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListProjectsResponse {
-    pub projects: Vec<ProjectInfo>,
-}
-
-// ---------------------------------------------------------------------------------------
-// Troubleshooting records (docs/tasks/LESSONS.md L2)
-
-pub use crossagents_core::{
-    Evidence, IssueRef, Lesson, LessonOutcome, LessonStatus, RelatedLesson, Triage, TriageRecord,
-};
-
-/// `GET /v1/projects/{id}/lessons`: newest first, narrowed by `q` and `status`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListLessonsResponse {
-    pub lessons: Vec<Lesson>,
-    /// Review clues (LESSONS §4.4): by lesson id, the record's files changed after its last
-    /// check. A clue, not a verdict — the record may still hold.
-    #[serde(default)]
-    pub changed: std::collections::BTreeMap<String, Vec<String>>,
-}
-
-/// `PATCH /v1/lessons/{id}`: the fields given replace the stored ones; the rest is kept.
-/// Evidence and sources are never set this way.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct UpdateLessonRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub symptom: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub keywords: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub conditions: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub resolution: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub outcome: Option<LessonOutcome>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub status: Option<LessonStatus>,
-    /// With `status: "superseded"`: the lesson that replaces it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub superseded_by: Option<String>,
-}
-
-/// A problem recorded in a run (a run note under `issue/`) and, once sorted, what became
-/// of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct RunIssue {
-    pub key: String,
-    pub author: AgentId,
-    pub text: String,
-    pub updated_at: DateTime<Utc>,
-    /// Absent while nobody has sorted it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub triage: Option<TriageRecord>,
-}
-
-/// `GET /v1/runs/{key}/issues`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListRunIssuesResponse {
-    pub run_id: RunId,
-    pub issues: Vec<RunIssue>,
-    /// How many of `issues` nobody has sorted yet.
-    pub unsorted: u32,
-}
-
-// ---------------------------------------------------------------------------------------
-// Expertise profiles (docs/tasks/EXPERTISE.md)
-
-pub use crossagents_core::{
-    Candidate, CandidateOrigin, CandidateStatus, EntryKind, EntryStats, EntryStatus, Example,
-    ExpertiseEntry, OwnerKind, SourceRef,
-};
-
-/// `POST /v1/expertise`: writes an entry, replacing the one with the same `id` when there is
-/// one. Fields the request leaves out keep what the stored entry had (evidence, stats,
-/// sources, creation time).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct SaveExpertiseRequest {
-    /// The entry to replace; a new entry is made when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub id: Option<String>,
-    pub owner_kind: OwnerKind,
-    pub owner_id: String,
-    /// The area it belongs to (`rust`, `gui`, …); the judgement budget is counted per domain.
-    pub domain: String,
-    pub kind: EntryKind,
-    /// One line: the judgement, the case, or the limit.
-    pub title: String,
-    #[serde(default)]
-    pub text: String,
-    /// The worked example, for `kind: "example"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub example: Option<Example>,
-    /// Where it applies; empty means anywhere.
-    #[serde(default)]
-    pub applies_when: String,
-    /// Defaults to `active`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub status: Option<EntryStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub superseded_by: Option<String>,
-}
-
-/// `GET /v1/expertise`, `GET /v1/expertise/search`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListExpertiseResponse {
-    pub entries: Vec<ExpertiseEntry>,
-}
-
-/// `GET /v1/expertise/candidates`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ListCandidatesResponse {
-    pub candidates: Vec<Candidate>,
-}
-
-/// What the person decided about one entry a candidate conflicts with (§4.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum ConflictVerdict {
-    /// The old entry stays as it is.
-    KeepOld,
-    /// The old entry is superseded by the accepted one.
-    Replace,
-    /// The accepted entry takes the old one's text over, and supersedes it.
-    Merge,
-    /// Both apply; the old entry stays active.
-    Both,
-}
-
-/// One verdict of an accept request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConflictDecision {
-    /// The conflicting entry's id (one of the candidate's `conflicts_with`).
-    pub entry_id: String,
-    pub verdict: ConflictVerdict,
-}
-
-/// `POST /v1/expertise/candidates/{id}/accept`: every id in `conflicts_with` needs a verdict,
-/// or the call is refused with 400 and nothing changes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct AcceptCandidateRequest {
-    #[serde(default)]
-    pub decisions: Vec<ConflictDecision>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct AcceptCandidateResponse {
-    pub candidate: Candidate,
-    /// The entry the acceptance added.
-    pub entry: ExpertiseEntry,
-}
-
-/// Two judgements in one domain that read alike, so they could be one entry
-/// (`crossagents_orchestrator::expertise::maintain::MergeSuggestion`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MergeSuggestion {
-    /// The two entry ids, in the order they appeared in the profile.
-    pub a: String,
-    pub b: String,
-    /// Why they could be one entry.
-    pub reason: String,
-}
-
-/// One domain's judgement budget (EXPERTISE §4.3). The fields are the ones
-/// `maintain::budget_report` produces, narrowed to what the wire needs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct DomainBudget {
-    pub domain: String,
-    /// Sum of `estimate_tokens` over the domain's non-superseded judgements.
-    pub judgment_tokens: u32,
-    pub budget: u32,
-    pub over: bool,
-    /// By how much the domain is over, `0` when it is not.
-    pub over_by: u32,
-    pub judgment_count: u32,
-    /// Pairs worth merging; only filled when the domain is over budget.
-    pub merge_suggestions: Vec<MergeSuggestion>,
-}
-
-/// A suggestion to re-flag an entry (EXPERTISE §4.4). Nothing is changed by it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct StaleHint {
-    pub entry_id: String,
-    pub domain: String,
-    pub title: String,
-    /// What the scan would set it to: `stale` or `review`.
-    pub suggested: EntryStatus,
-    pub reason: String,
-    /// Days since it was last used, confirmed or created.
-    pub days_unused: i32,
-    /// `stats.reworked / stats.used`, `null` when it was never used.
-    pub rework_rate: Option<f64>,
-}
-
-/// A pending candidate and one existing entry it may contradict (EXPERTISE §4.4): one pair
-/// per conflicting entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ConflictPair {
-    pub candidate_id: String,
-    /// The existing entry the candidate may conflict with.
-    pub entry_id: String,
-    pub domain: String,
-    /// The proposed entry's title, so the pair can be shown side by side.
-    pub title: String,
-    pub note: String,
-}
-
-/// The card (EXPERTISE §4.8): how the profile is doing, not how an agent is doing. Computed
-/// from decided usage, so a task that pushed three entries counts three times.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ExpertiseCard {
-    /// `merged_first_try / (merged_first_try + reworked + dropped)`, 0–1; `null` without a
-    /// decided usage yet.
-    pub first_try_rate: Option<f64>,
-    /// The same figure over usages decided before 30 days ago.
-    pub first_try_rate_30d_ago: Option<f64>,
-    /// The two rates in percentage points, when both exist.
-    pub delta_points: Option<f64>,
-    /// Decided usages behind `first_try_rate`.
-    pub sample: u32,
-    /// The sample is under ten: the rate is shown, but not to be trusted yet.
-    pub small_sample: bool,
-    pub merged_first_try: u32,
-    pub reworked: u32,
-    pub dropped: u32,
-    /// All entries, by kind.
-    pub entries: u32,
-    pub judgments: u32,
-    pub examples: u32,
-    pub limits: u32,
-    /// Entries by status.
-    pub active: u32,
-    pub stale: u32,
-    pub review: u32,
-    pub superseded: u32,
-    /// Judgement tokens over the whole profile, and the per-domain budget.
-    pub judgment_tokens: u32,
-    pub judgment_budget: u32,
-    /// Domains whose judgements are over budget (shown red).
-    pub over_budget_domains: u32,
-}
-
-/// `GET /v1/expertise/maintenance`: the three views of `maintain` in one answer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ExpertiseMaintenance {
-    pub budgets: Vec<DomainBudget>,
-    /// Suggested status changes; the person (or the GUI) applies them.
-    pub stale: Vec<StaleHint>,
-    pub conflicts: Vec<ConflictPair>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     BadRequest,
     Unauthorized,
-    /// The credential is valid but its level is too low (docs/API-AUTH.md §3).
+    /// The credential is valid but its level is too low.
     Forbidden,
     NotFound,
     Conflict,
@@ -3736,7 +3028,7 @@ pub enum ErrorCode {
     AgentError,
     /// A request reached the hub but its outcome with the agent is unknown: a write timed
     /// out with no answer, so it may or may not have arrived. Clients must not offer to
-    /// resend it blindly (docs/tasks/DELIVERY-AUDIT.md §3, §4).
+    /// resend it blindly.
     OutcomeUnknown,
     Internal,
 }
@@ -3747,12 +3039,11 @@ pub struct ApiErrorBody {
     pub code: ErrorCode,
     pub message: String,
     /// The files in the way, when the conflict is about a directory's changes (deleting a
-    /// run whose checkout has uncommitted work, docs/tasks/R1.md §3.2).
+    /// run whose checkout has uncommitted work).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub files: Option<Vec<String>>,
     /// Why a message was refused, when the error is about delivering one
-    /// (docs/tasks/DELIVERY-AUDIT.md §3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<QueuedReason>,
@@ -3784,7 +3075,7 @@ impl ApiError {
 }
 
 // ---------------------------------------------------------------------------------------
-// The built-in browser (docs/BROWSER.md, run note `browser/contract` §2)
+// The built-in browser
 
 /// `POST /v1/browser/requests/{id}/claim`: the first 200 takes the request, any later one
 /// is a 409. The caller is the GUI's connection, read from its credential.
@@ -4107,15 +3398,6 @@ mod tests {
                 }),
                 None,
             ],
-            session_of: vec![
-                None,
-                Some(crossagents_core::SessionOf {
-                    id: crossagents_core::AgentId::new(),
-                    name: "Ada".into(),
-                    task_key: None,
-                }),
-            ],
-            strengths: vec![vec!["rust".into(), "gui".into()], Vec::new()],
         };
         let value = serde_json::to_value(&response).unwrap();
         assert_eq!(value["agents"][0]["unusable"], "unavailable");
@@ -4123,19 +3405,11 @@ mod tests {
         assert_eq!(value["agents"][0]["now"]["kind"], "reviewing");
         assert_eq!(value["agents"][0]["now"]["task_key"], "auth");
         assert!(value["agents"][1]["now"].is_null());
-        assert!(value["agents"][0]["session_of"].is_null());
-        assert_eq!(value["agents"][1]["session_of"]["name"], "Ada");
-        assert!(value["agents"][1]["session_of"]["task_key"].is_null());
-        assert_eq!(
-            value["agents"][0]["strengths"],
-            serde_json::json!(["rust", "gui"])
-        );
-        assert_eq!(value["agents"][1]["strengths"], serde_json::json!([]));
         let restored: ListAgentsResponse = serde_json::from_value(value).unwrap();
         assert_eq!(restored, response);
     }
 
-    /// Role is deprecated: requests and records without it still read, as a worker.
+    /// Role is deprecated: a request without it reads as a worker.
     #[test]
     fn role_may_be_left_out() {
         let request: CreateAgentRequest =
@@ -4145,24 +3419,6 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "plugin": "claude", "role": "reviewer" }))
                 .unwrap();
         assert_eq!(request.role, Some(Role::Reviewer));
-        let old = serde_json::json!({
-            "id": crossagents_core::AgentId::new(),
-            "name": "Ada",
-            "plugin": "claude",
-            "driver": null,
-            "model": null,
-            "cwd": "/tmp",
-            "config": {},
-            "status": "idle",
-            "created_at": "2026-01-01T00:00:00Z",
-        });
-        let agent: Agent = serde_json::from_value(old).unwrap();
-        assert_eq!(agent.role, Role::Worker);
-        // An old record with its role reads it too.
-        let mut with = serde_json::to_value(&agent).unwrap();
-        with["role"] = "planner".into();
-        let agent: Agent = serde_json::from_value(with).unwrap();
-        assert_eq!(agent.role, Role::Planner);
     }
 
     /// Core types are not `#[ts(export)]` themselves; export them (and everything they
@@ -4178,20 +3434,13 @@ mod tests {
         crossagents_core::Task::export_all(&cfg).unwrap();
         crossagents_core::Run::export_all(&cfg).unwrap();
         crossagents_core::RunHistory::export_all(&cfg).unwrap();
-        crossagents_core::ExpertiseEntry::export_all(&cfg).unwrap();
-        crossagents_core::Candidate::export_all(&cfg).unwrap();
         crossagents_core::PermissionPolicy::export_all(&cfg).unwrap();
-        crossagents_core::TaskBudget::export_all(&cfg).unwrap();
-        crossagents_core::LeadPhaseModels::export_all(&cfg).unwrap();
         crossagents_core::SessionSearchHit::export_all(&cfg).unwrap();
-        crossagents_core::CouncilRecord::export_all(&cfg).unwrap();
-        crossagents_core::CouncilMemberSpec::export_all(&cfg).unwrap();
     }
 
-    /// The list `/v1/info` carries: a hub that predates the field omits it, and the GUI hides
-    /// these entries rather than guessing (docs/TODO.md §二).
+    /// The list `/v1/info` carries.
     #[test]
-    fn hub_info_lists_the_entries_older_hubs_lacked() {
+    fn hub_info_lists_its_entries() {
         let info = HubInfo {
             version: "0.2.6".into(),
             commit: None,
@@ -4205,6 +3454,7 @@ mod tests {
                 os: DeviceOs::Macos,
                 hostname: "mini".into(),
             }),
+            fresh_start: None,
         };
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["api"], "v2");
@@ -4214,18 +3464,8 @@ mod tests {
         );
         assert_eq!(
             json["features"],
-            serde_json::json!(["git", "lessons", "work", "apply", "devices", "link"])
+            serde_json::json!(["git", "work", "apply", "devices", "link"])
         );
-        // An older hub's `/v1/info`, without the field, still parses (that is the whole point).
-        let old: HubInfo = serde_json::from_value(serde_json::json!({
-            "version": "0.2.5",
-            "api": "v1",
-            "pid": 1,
-            "home": "/tmp",
-            "started_at": Utc::now(),
-        }))
-        .unwrap();
-        assert!(old.features.is_empty());
     }
 
     #[test]
@@ -4328,13 +3568,11 @@ mod tests {
 
     /// Every reason code reads as its snake_case name in the API and is exported for
     /// clients: a client maps each one to its own sentence, and shows an unknown one raw
-    /// (docs/tasks/DELIVERY-AUDIT.md §3).
     #[test]
     fn queued_reasons_are_enumerated_everywhere() {
         let all = [
             (QueuedReason::TurnRunning, "turn_running"),
             (QueuedReason::OwnerQueueAhead, "owner_queue_ahead"),
-            (QueuedReason::ExternalAgent, "external_agent"),
             (QueuedReason::RuntimeNoSteer, "runtime_no_steer"),
             (QueuedReason::NoActiveTurn, "no_active_turn"),
             (QueuedReason::SteerWriteFailed, "steer_write_failed"),

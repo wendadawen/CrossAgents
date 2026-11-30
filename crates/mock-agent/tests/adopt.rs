@@ -1,4 +1,4 @@
-//! Agents outlive the hub (docs/PROCESS-SUPERVISION.md): a restarted hub takes over the
+//! Agents outlive the hub: a restarted hub takes over the
 //! codex app-server left running in its runtime host, the turn that was running finishes,
 //! and the same process serves the next turn. A host that died meanwhile is not taken
 //! over: its turn is closed as `interrupted`.
@@ -58,6 +58,7 @@ async fn start(home: tempfile::TempDir, builtin_node: bool) -> TestHub {
     let hub = crossagents_hub::start(config(&paths, builtin_node))
         .await
         .unwrap();
+    common::seed_accounts(&hub, home.path(), &["claude", "codex", "qoder"]).await;
     let base = format!("http://{}", hub.addr);
     TestHub {
         hub,

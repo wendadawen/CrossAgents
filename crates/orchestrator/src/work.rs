@@ -1,9 +1,9 @@
-//! A conversation turning into a Work (docs/tasks/W1.md §6): the agent proposes it with
+//! A conversation turning into a Work: the agent proposes it with
 //! `work_start`, the person starts it or declines with the card that puts in front of them.
 //! Opening a branch and a worktree is something the person sees, so the agent never does it
 //! on its own.
 //! `run_next` continues an existing work group immediately from the person's new request;
-//! a run that has no group yet (from before groups existed) gets the one that carries it on.
+//! a run that has no group yet gets the one that carries it on.
 
 use chrono::Utc;
 use crossagents_core::{
@@ -36,7 +36,7 @@ impl Drop for ScheduledRoundGuard {
 const START: &str = "开始";
 const DECLINE: &str = "不用";
 
-/// Added to a Work card when the run its lead ended never landed (docs/tasks/R1.md §2.2).
+/// Added to a Work card when the run its lead ended never landed.
 const UNLANDED: &str = "上一个 run 还没落地，新 Work 从 ";
 
 /// The person's request as the card shows it: the detail without what the card says about
@@ -61,7 +61,7 @@ impl Orchestrator {
         id: WorkId,
         members: Vec<AgentId>,
         worker: Option<AgentId>,
-    ) -> Result<Run, CoreError> {
+    ) -> Result<Work, CoreError> {
         let work = self.store().get_work(id).await?;
         let mut team: Vec<AgentId> = Vec::new();
         for member in members {
@@ -87,13 +87,23 @@ impl Orchestrator {
                 )));
             }
         }
-        let latest = self
+        let mut work = self.store().get_work(id).await?;
+        work.team = team.clone();
+        work.updated_at = Utc::now();
+        self.store().update_work(&work).await?;
+        self.publish(EventKind::WorkUpdated { work: work.clone() })
+            .await;
+        // A group with no round yet has only this team; one with rounds hands it to the
+        // latest, which an open round uses at once and the next one copies.
+        let Some(latest) = self
             .store()
             .list_runs()
             .await?
             .into_iter()
             .find(|r| r.work_id == Some(id))
-            .ok_or_else(|| CoreError::Conflict("this work group has no round yet".into()))?;
+        else {
+            return Ok(work);
+        };
         let _guard = self.lock(latest.id).await;
         let mut run = self.store().get_run(latest.id).await?;
         run.config.worker = match worker {
@@ -129,7 +139,67 @@ impl Orchestrator {
                 self.schedule(&mut run).await?;
             }
         }
-        Ok(run)
+        Ok(work)
+    }
+
+    /// The group an agent leads, if any (the latest, when it has led several).
+    pub async fn work_led_by(&self, lead: AgentId) -> Result<Option<Work>, CoreError> {
+        Ok(self
+            .store()
+            .list_works()
+            .await?
+            .into_iter()
+            .find(|w| w.lead == lead))
+    }
+
+    /// Whether the agent is on some group's team (and so a teammate, not a conversation of
+    /// its own).
+    pub async fn is_teammate(&self, agent: AgentId) -> bool {
+        self.store()
+            .list_works()
+            .await
+            .is_ok_and(|works| works.iter().any(|w| w.team.contains(&agent)))
+    }
+
+    /// Puts `agent` on the group's team (and the latest round's, when there is one).
+    pub(crate) async fn add_to_work_team(
+        &self,
+        id: WorkId,
+        agent: AgentId,
+    ) -> Result<(), CoreError> {
+        let mut work = self.store().get_work(id).await?;
+        if !work.team.contains(&agent) {
+            work.team.push(agent);
+            work.updated_at = Utc::now();
+            self.store().update_work(&work).await?;
+            self.publish(EventKind::WorkUpdated { work: work.clone() })
+                .await;
+        }
+        if let Some(latest) = self
+            .store()
+            .list_runs()
+            .await?
+            .into_iter()
+            .find(|r| r.work_id == Some(id))
+        {
+            let _guard = self.lock(latest.id).await;
+            let mut run = self.store().get_run(latest.id).await?;
+            if !run.config.team.contains(&agent) {
+                if run.config.team.is_empty()
+                    && let Ok(worker) = self
+                        .store()
+                        .get_agent(&AgentKey::Id(run.config.worker))
+                        .await
+                    && worker.role != crossagents_core::Role::Planner
+                {
+                    run.config.team.push(worker.id);
+                }
+                run.config.team.push(agent);
+                run.updated_at = Utc::now();
+                self.store().update_run(&run).await?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
@@ -172,7 +242,7 @@ impl Orchestrator {
                 "run_next requires a terminal run; this run is still in progress".into(),
             ));
         }
-        // Every run belongs to a work group. One without (from before groups existed) gets
+        // Every run belongs to a work group. One without gets
         // the group that carries it on, so the next round reuses its checkout and branch.
         let work = self.work_of_run(&mut run).await?.id;
         let checkout = self.integration_path(&run);
@@ -313,6 +383,7 @@ impl Orchestrator {
             title: title.to_owned(),
             repo,
             lead,
+            team: Vec::new(),
             created_at: now,
             updated_at: now,
         };
@@ -322,8 +393,8 @@ impl Orchestrator {
         Ok(work)
     }
 
-    /// The group `run` is in, made for it when it has none (a run from before groups
-    /// existed, or one whose lead carries on from it): the round that follows then reuses
+    /// The group `run` is in, made for it when it has none (a run whose lead carries on
+    /// from it): the round that follows then reuses
     /// its checkout and branch instead of starting over from the base branch.
     /// `run` is left as the stored one, so recording the group never writes the fields a
     /// caller read earlier over what the run has become since (its status, its lead).
@@ -336,6 +407,13 @@ impl Orchestrator {
                 let work = self
                     .create_work_group(&latest.title, latest.repo.clone(), latest.planner)
                     .await?;
+                let mut work = work;
+                if !latest.config.team.is_empty() {
+                    work.team = latest.config.team.clone();
+                    self.store().update_work(&work).await?;
+                    self.publish(EventKind::WorkUpdated { work: work.clone() })
+                        .await;
+                }
                 latest.work_id = Some(work.id);
                 latest.updated_at = Utc::now();
                 self.store().update_run(&latest).await?;
@@ -376,19 +454,21 @@ impl Orchestrator {
             .await?
             .into_iter()
             .find(|r| r.work_id == Some(id));
-        let config = previous
+        let mut config = previous
             .as_ref()
             .map(|r| r.config.clone())
             .unwrap_or(RunConfig {
                 worker: work.lead,
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
                 max_attempts: RunConfig::DEFAULT_MAX_ATTEMPTS,
                 team: Vec::new(),
                 policy: RunPolicy::default(),
             });
+        // The group's team, which a conversation's recruits may have joined since.
+        if !work.team.is_empty() {
+            config.team = work.team.clone();
+        }
         self.create_run_for_work_from_checked(
             NewRun {
                 origin_chat_id: None,
@@ -398,7 +478,7 @@ impl Orchestrator {
                 config,
                 repo: Some(work.repo),
                 base_branch: None,
-                // A group whose lead works in place keeps doing so (docs/tasks/LEAD.md §9).
+                // A group whose lead works in place keeps doing so.
                 lead_place: previous
                     .as_ref()
                     .map(|r| r.mode().lead)
@@ -475,7 +555,7 @@ impl Orchestrator {
         }
         // A lead whose round ended keeps `work_start`, but has to say it means a Work of its
         // own: the next round of the group it is in belongs to `run_next`. The hub does not
-        // judge which one the person's words are (docs/tasks/G1.md §3.6) — it only makes the
+        // judge which one the person's words are — it only makes the
         // choice explicit, and `separate` is how the caller states it.
         if !a.separate
             && let Some((run, _)) = self.run_of(caller.id).await?
@@ -570,7 +650,7 @@ impl Orchestrator {
     ) -> Result<(), CoreError> {
         if answer != Some(START) {
             // A fact for its next message, not an instruction: declining a branch neither
-            // cancels the request nor asks for it to be done here now (docs/USAGE-TRIM.md §3.2).
+            // cancels the request nor asks for it to be done here now.
             let line = format!(
                 "The person did not accept your proposed Work \"{}\", so no run was created. What to do next is up to the person's next message.",
                 first_line(&item.text, 90)
@@ -626,15 +706,13 @@ impl Orchestrator {
                     attachments: Vec::new(),
                     config: RunConfig {
                         worker: proposer,
-                        escalate: None,
                         reviewer: None,
                         auto_approve: false,
-                        max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
                         max_attempts: RunConfig::DEFAULT_MAX_ATTEMPTS,
                         team: Vec::new(),
                         // The person said go on doing it, not on how: the lead writes what each
                         // session must do, and the person approves that plan and picks the model
-                        // for every task before anything starts (AGENT-WORKSPACE §6.1). Landing
+                        // for every task before anything starts. Landing
                         // stays automatic unless they pick 我审批 on the plan.
                         policy: RunPolicy {
                             plan_approval: PlanApproval::Required,
@@ -659,7 +737,6 @@ impl Orchestrator {
     /// its own just to acknowledge it. It shares the run's topic with the closing result, so
     /// the newest state is what it reads; a run that already ended gets its result written
     /// again after this, since that one is written only once the run is saved as ended
-    /// (docs/USAGE-TRIM.md §3.3).
     pub(crate) async fn tell_origin_started(&self, run: &Run) {
         let Some(parent) = run.origin_chat_id.filter(|id| *id != run.planner) else {
             return;

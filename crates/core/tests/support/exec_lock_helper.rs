@@ -6,7 +6,7 @@
 //!
 //! Takes the lock, prints `ready <exec-id>`, and holds it until its stdin closes (or the test
 //! kills it). The test uses it to prove that the locks are file locks and exclude across
-//! processes, with no hub anywhere in the picture (`docs/tasks/LOCKS.md` §7 item 9).
+//! processes, with no hub anywhere in the picture.
 
 use std::io::BufRead;
 use std::path::PathBuf;

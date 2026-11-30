@@ -1,5 +1,5 @@
 /* The new-conversation box (Home.tsx). Its bottom line holds every choice a start is set up
-   with, as Cursor's box does: 单人 / 工作组, the model and its reasoning, the workspace and the
+   with, as Cursor's box does: 单人 / 团队, the model and its reasoning, the workspace and the
    machine. The selectors repeat the box's own classes so they win over the older
    `.home-composer .bar-chips …` rules in styles.css. */
 
@@ -14,7 +14,7 @@
 /* A phone's row is short: the chips wrap onto a second line rather than hide off the edge. */
 .composer .bar .chips.narrow { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
 
-/* 单人 / 工作组: a compact two-way switch the height of the chips beside it. */
+/* 单人 / 团队: a compact two-way switch the height of the chips beside it. */
 .composer .bar .mode { flex: none; }
 .composer .bar .mode > button {
   height: 26px;
@@ -32,7 +32,3 @@
 /* The model chip now carries its reasoning too: room for both before the name gives way. */
 .composer .bar .chips:not(.narrow) > :global(.chip-model) { max-width: min(17rem, 55%); }
 
-/* "Sonnet 5.5 · 高": the name takes the ellipsis, the reasoning keeps its words. */
-.modelLabel { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; max-width: 100%; }
-.modelName { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.modelEffort { flex: none; white-space: nowrap; color: var(--ink-3); }

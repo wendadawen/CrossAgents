@@ -197,7 +197,7 @@ impl Fold {
             EventKind::AgentInputWithdrawn { message_id, .. } => {
                 // Kept, marked — not deleted: the live view leaves the row where it was
                 // sent and says "已撤回", and a reloaded transcript must say the same
-                // (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). One that already started
+                //. One that already started
                 // cannot be withdrawn (the hub refuses), so it stays a started turn.
                 if let Some(turn) = self.turn_mut(*message_id)
                     && turn.started_at.is_none()
@@ -531,7 +531,7 @@ impl FoldCache {
     }
 }
 
-/// A usage report folded into the last one (docs/design/v4 第 16 点). A driver that does not
+/// A usage report folded into the last one. A driver that does not
 /// know the context window yet says `size` 0 (Claude learns it only from the turn's result):
 /// that keeps the window already known instead of emptying the ring until the turn ends. A
 /// report with neither figure only carries tokens and cost. The breakdown (`parts`) arrives
@@ -745,7 +745,6 @@ mod tests {
 
     /// The snapshot carries what the live events said: why a waiting message waits, and
     /// that one taken back stays as a marked row instead of vanishing on a reload
-    /// (docs/TODO.md §二十五「2 的尾巴」).
     #[test]
     fn a_reload_keeps_the_queued_reason_and_the_withdrawal() {
         let id = AgentId::new();

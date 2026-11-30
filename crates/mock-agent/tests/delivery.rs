@@ -1,5 +1,5 @@
 //! Delivering a person's message: why it waits, retries that do not repeat, and "send
-//! now" that promotes a waiting message in place (docs/tasks/DELIVERY-AUDIT.md §2–§4).
+//! now" that promotes a waiting message in place.
 
 mod common;
 
@@ -50,7 +50,6 @@ async fn a_queued_send_says_what_it_waits_for() {
 
 /// Reloading the transcript keeps what the live events said: why a waiting message waits,
 /// and one taken back is still there, marked, instead of vanishing
-/// (docs/TODO.md §二十五「2 的尾巴」).
 #[tokio::test]
 async fn a_reloaded_transcript_keeps_the_queue_reason_and_the_withdrawal() {
     let t = TestHub::start().await;

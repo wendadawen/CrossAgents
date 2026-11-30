@@ -1,4 +1,4 @@
-// The list itself (docs/design/v5 README §2.2): 置顶, one group per project, 其他, and 已归档
+// The list itself: 置顶, one group per project, 其他, and 已归档
 // folded at the bottom; with a search, what the hub found inside conversations. It takes the
 // view-model and callbacks and fetches nothing. Rows are dragged to reorder them or to move them
 // into another project (useRowGestures).

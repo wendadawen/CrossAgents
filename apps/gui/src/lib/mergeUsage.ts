@@ -1,4 +1,4 @@
-// A usage report folded into the last one (docs/design/v4 第 16 点), the same rule the hub
+// A usage report folded into the last one, the same rule the hub
 // keeps (crates/hub/src/transcript.rs merge_usage). A driver that does not know the context
 // window yet reports `size` 0 — Claude learns it only from the turn's result — and replacing
 // the last report with it emptied the ring until the turn ended. So a 0 window keeps the one

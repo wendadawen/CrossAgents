@@ -1,4 +1,4 @@
-//! Runs and their tasks (docs/tasks/H1.md): the hub keeps the mechanics — plans, worktrees,
+//! Runs and their tasks: the hub keeps the mechanics — plans, worktrees,
 //! dispatch once dependencies are merged, state, records — and the agents decide. A task's
 //! issuer checks, accepts, reworks or drops it with the task tools (`tasks.rs`).
 //!
@@ -13,10 +13,10 @@ use std::sync::Arc;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, Attachment, ClaimRole, CoreError, Envelope, EventBus,
-    EventKind, HandoffKind, HumanItemKind, ISSUE_PREFIX, LeadPhase, LeadPlace, MessageId,
+    EventKind, HandoffKind, HumanItemKind, LeadPlace, MessageId,
     MessageSource, NoteScope, NoticeClass, PlannedTask, Role, Run, RunConfig, RunId, RunMode,
-    RunPolicy, RunStatus, StopReason, Store, Task, TaskId, TaskReport, TaskRunOutcome, TaskStatus,
-    WorkspaceVcs,
+    RunPolicy, RunStatus, SegmentPlan, SegmentSession, StopReason, Store, Task, TaskId, TaskReport,
+    TaskRunOutcome, TaskStatus, WorkspaceVcs,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -29,7 +29,7 @@ use crate::workspace::{InPlaceWorkspaces, WorkspaceProvider, worktree_path};
 pub struct OrchestratorConfig {
     /// Root for run and task worktrees.
     pub worktrees: PathBuf,
-    /// Where the executor's lock files live, `<home>/locks` (docs/tasks/LOCKS.md §4.1): the
+    /// Where the executor's lock files live, `<home>/locks`: the
     /// checks the hub runs in a worktree hold its resources before they start (§6).
     pub locks: PathBuf,
     /// `<home>/shims/<version>`, where the hub put its shims: a run worktree's `PATH` starts
@@ -39,8 +39,6 @@ pub struct OrchestratorConfig {
     /// hub's `PATH` lacks. Appended, when they exist, to the `PATH` the checks and setup run
     /// with, after the shims and the hub's own `PATH` (`workspace::worktree_env`).
     pub tool_dirs: Vec<PathBuf>,
-    /// No longer used: the hub does not nudge (H1). Kept so configurations still load.
-    pub max_nudges: u32,
     /// Soft budget for all build output under `worktrees` (`workspace::build_cache_size`):
     /// what nothing uses is reclaimed; what is in use is kept and only warned about.
     pub build_cache_limit: u64,
@@ -48,8 +46,8 @@ pub struct OrchestratorConfig {
 
 /// `build_cache_limit` unless the hub's configuration says otherwise.
 ///
-/// Each worktree builds into its own directory (`<run>/targets/<tree>`), so a run at the
-/// default parallelism of three holds up to four of them, where a repository used to share one.
+/// Each worktree builds into its own directory (`<run>/targets/<tree>`), so a run with a team
+/// of three holds up to four of them.
 /// Measured on this workspace with an empty target: `cargo check --workspace` takes 32s and
 /// 646 MB, a full `cargo test --workspace --no-run` 68s and 10 GB (debug info and every test
 /// binary). Four trees of a run are therefore up to ~40 GB, so 120 GB leaves about three runs
@@ -69,7 +67,7 @@ pub struct NewRun {
     /// The branch the run's branch starts from and lands on; `None` is the repository's
     /// current branch.
     pub base_branch: Option<String>,
-    /// Where the lead works (docs/tasks/LEAD.md §2). A directory outside version control
+    /// Where the lead works. A directory outside version control
     /// gets one in place whatever this says: there is no checkout to make.
     pub lead_place: LeadPlace,
     /// Files that came with the request, already stored; they go with the lead's kickoff.
@@ -120,13 +118,26 @@ impl SessionCandidate {
     }
 }
 
-/// What the person settles when approving a plan (docs/tasks/W1.md §5.2); absent fields
+/// What the person settles when approving a plan; absent fields
 /// keep what the run started with.
 #[derive(Debug, Clone, Default)]
 pub struct Approval {
     pub policy: Option<RunPolicy>,
-    /// Who works on each task, by task key: a worker, or `None` for the run's default.
+    /// Who works on each task, by task key: a worker of the run's team, or `None` for the
+    /// run's default. Nobody is created for it.
     pub assignees: Vec<(String, Option<AgentId>)>,
+    /// The model and reasoning effort the person picked for single tasks, by task key. They
+    /// are written on the task and apply to its segment only: the teammate goes back to its
+    /// own model and effort when the task ends.
+    pub overrides: Vec<(String, TaskOverride)>,
+}
+
+/// What the person picked for one task when approving: the model and the reasoning effort its
+/// worker runs on during the task's segment. `None`: the teammate's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskOverride {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Locks by human card id. A plain mutex around the table, so a guard can clean up on drop.
@@ -173,12 +184,10 @@ pub struct Orchestrator {
     #[cfg(test)]
     relay_tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     pub(crate) messaging: Mutex<crate::messaging::MessagingState>,
-    /// Approvals waiting for the person, by question id (docs/tasks/DOGFOOD.md §7).
+    /// Approvals waiting for the person, by question id.
     pub(crate) approvals: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     /// Context tokens each agent last reported in use, for handoff cards.
     pub(crate) contexts: std::sync::Mutex<HashMap<AgentId, u64>>,
-    /// Held while a directory is looked up among projects ([`Self::project_for`]).
-    pub(crate) projects_lock: Mutex<()>,
     /// Leads copied for a run, to be archived once the turn that closed it ends; their
     /// checkout goes when they are (`lead_left`).
     pub(crate) leaving: std::sync::Mutex<std::collections::HashSet<AgentId>>,
@@ -188,11 +197,11 @@ pub struct Orchestrator {
     /// Commands agents are running now (`crate::running`).
     pub(crate) running: std::sync::Mutex<crate::running::RunningCommands>,
     /// Stages whose batch has ended and whose wakeup the lead already got, by run
-    /// (`crate::stage`, docs/research/multica.md §2.2). In memory: after a restart a stage
+    /// (`crate::stage`). In memory: after a restart a stage
     /// that ended meanwhile is reported once more, never lost.
     pub(crate) stage_wakeups: std::sync::Mutex<HashMap<RunId, std::collections::HashSet<u32>>>,
     /// How often one task's work has gone back to the same step or teammate, by (task, where
-    /// it went) (`crate::handoff`, docs/research/multica.md §2.12): a bounce that would go
+    /// it went) (`crate::handoff`): a bounce that would go
     /// on for ever stops at [`crate::handoff::MAX_BOUNCES`]. In memory, like stage wakes.
     pub(crate) bounces: std::sync::Mutex<HashMap<(TaskId, String), u32>>,
     /// What an agent's current turn failed with, until the turn ends: the stalled notice
@@ -202,14 +211,14 @@ pub struct Orchestrator {
     /// task, the reviewer and the review attempt. Their next empty turn goes to the lead.
     pub(crate) review_reminders:
         std::sync::Mutex<std::collections::HashSet<(TaskId, AgentId, u32)>>,
-    /// Runs extension tools (docs/EXTENSIONS.md §3); set once by the hub, after both exist.
+    /// Runs extension tools; set once by the hub, after both exist.
     pub(crate) extensions: std::sync::OnceLock<Arc<dyn crate::host::ExtensionHost>>,
-    /// The built-in browser's waiting requests (docs/BROWSER.md). The GUI's live event
+    /// The built-in browser's waiting requests. The GUI's live event
     /// streams are counted here, so a tool call knows at once whether a window is open.
     pub(crate) browser: crate::browser::Browser,
 }
 
-/// What a run says about a lead copied for it (docs/tasks/S1.md §3.2).
+/// What a run says about a lead copied for it.
 pub const COPIED_LEAD_NOTE: &str = "主导是复制出来的，没带上原会话的上下文";
 
 pub(crate) fn short(id: impl ToString) -> String {
@@ -285,7 +294,6 @@ impl Orchestrator {
             messaging: Mutex::default(),
             approvals: std::sync::Mutex::default(),
             contexts: std::sync::Mutex::default(),
-            projects_lock: Mutex::default(),
             leaving: std::sync::Mutex::default(),
             land_cleanup: std::sync::Mutex::default(),
             running: std::sync::Mutex::default(),
@@ -309,7 +317,7 @@ impl Orchestrator {
     }
 
     /// The browser's live viewers: the hub's event route counts each stream here, so the
-    /// browser tools can answer at once that a window is needed (docs/BROWSER.md).
+    /// browser tools can answer at once that a window is needed.
     pub fn viewers(&self) -> &Arc<crossagents_core::Viewers> {
         self.browser.viewers()
     }
@@ -391,7 +399,7 @@ impl Orchestrator {
             )));
         }
         // A lead in place gathers results in the hub's integration worktree, never in the
-        // person's own directory (docs/tasks/LEAD.md §5, §6).
+        // person's own directory.
         if run.leads_in_place() {
             let Some((branch, dir)) = self.inplace_base(run).await? else {
                 return Err(CoreError::Conflict(format!(
@@ -457,7 +465,7 @@ impl Orchestrator {
 
     /// Where `run`'s tasks work: git worktrees, or the directory itself. By what the
     /// workspace is, not where the lead works: a lead in place in a repository still needs
-    /// git to read the content its checks ran on (docs/tasks/LEAD.md §11).
+    /// git to read the content its checks ran on.
     pub(crate) fn ws_for(&self, run: &Run) -> &dyn WorkspaceProvider {
         if run.versioned() {
             self.workspaces.as_ref()
@@ -499,7 +507,11 @@ impl Orchestrator {
     /// agent can take minutes.
     pub(crate) fn send_in_background(&self, to: AgentId, envelope: Envelope) {
         let host = self.host.clone();
+        let store = self.store.clone();
         let handle = tokio::spawn(async move {
+            // A teammate on a task is put back in the task's session before the message
+            // reaches it.
+            crate::claims::rejoin_segment(store.as_ref(), host.as_ref(), to).await;
             if let Err(err) = host.send_envelope(to, envelope, false).await {
                 tracing::warn!(agent = %to, error = %err, "cannot deliver message");
             }
@@ -701,11 +713,8 @@ impl Orchestrator {
         self.store
             .get_agent(&AgentKey::Id(new.config.worker))
             .await?;
-        for extra in [new.config.escalate, new.config.reviewer]
-            .into_iter()
-            .flatten()
-        {
-            self.store.get_agent(&AgentKey::Id(extra)).await?;
+        if let Some(reviewer) = new.config.reviewer {
+            self.store.get_agent(&AgentKey::Id(reviewer)).await?;
         }
         if new.request.trim().is_empty() {
             return Err(CoreError::Conflict("the request is empty".into()));
@@ -718,10 +727,9 @@ impl Orchestrator {
         let mut new = new;
         let team = self.gather_team(&new.config).await?;
         new.config.team = team.iter().map(|a| a.id).collect();
-        // The layers one flag used to carry (docs/tasks/LEAD.md §11): a directory outside
-        // version control has its lead and its work in it; a repository follows the
-        // person's choice. `in_place` stays the flag runs were recorded with: a directory
-        // with no branch of the hub's at all.
+        // A directory outside version control has its lead and its work in it; a repository
+        // follows the person's choice. `in_place` marks a directory with no branch of the
+        // hub's at all.
         let versioned = self.workspaces.versioned(&repo).await;
         let mode = if versioned {
             match new.lead_place {
@@ -781,7 +789,7 @@ impl Orchestrator {
                 format!("crossagents/{}", short(id))
             },
             in_place,
-            mode: Some(mode),
+            mode,
             note: None,
             plan: Vec::new(),
             lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
@@ -799,15 +807,6 @@ impl Orchestrator {
                 suffix += 1;
             }
         }
-        // A directory without version control is one place, so one task at a time there. A
-        // lead in place in a repository dispatches workers into worktrees of their own (P3),
-        // so its tasks may run side by side as any run's do.
-        run.config.max_parallel =
-            if mode.lead == LeadPlace::InPlace && mode.vcs == WorkspaceVcs::None {
-                1
-            } else {
-                run.config.max_parallel.max(1)
-            };
         run.config.max_attempts = run.config.max_attempts.max(1);
         let reused = previous
             .as_ref()
@@ -840,9 +839,9 @@ impl Orchestrator {
                 .await?;
         }
         // What the project says a fresh checkout needs before anyone works in it
-        // (dependencies, docs/tasks/TOOLCHAIN.md §7). A reused checkout and a run whose lead
+        // (dependencies). A reused checkout and a run whose lead
         // works in the person's own directory are not fresh: nothing to prepare, and nothing
-        // of the hub's to run there (docs/tasks/LEAD.md §4).
+        // of the hub's to run there.
         let setup = if mode.lead == LeadPlace::InPlace || reused {
             None
         } else {
@@ -858,8 +857,8 @@ impl Orchestrator {
             )
         };
         // The lead works in the run's own checkout: what it changes stays on the run branch
-        // until it is landed (docs/tasks/W1.md §4.1). In place, it works where it is: the
-        // agent itself, claimed as it is, no copy and no move (docs/tasks/LEAD.md §4).
+        // until it is landed. In place, it works where it is: the
+        // agent itself, claimed as it is, no copy and no move.
         let _dir_guard = if mode.lead == LeadPlace::InPlace {
             // Read the directory's occupancy and record this run in it as one step, so that
             // a second run for the same checkout cannot find it free meanwhile.
@@ -877,7 +876,7 @@ impl Orchestrator {
             self.lead_self(&run, &planner, restore, source.is_some())
                 .await
         } else if fresh == Some(true) {
-            self.copy_lead(&planner, run.id, &self.integration_path(&run))
+            self.fresh_lead(&planner, run.id, &self.integration_path(&run))
                 .await
         } else {
             self.lead_in(&planner, run.id, &self.integration_path(&run))
@@ -938,13 +937,8 @@ impl Orchestrator {
         } else {
             MessageSource::Human
         };
-        // What each teammate did well, by its own and its sessions' merged tasks.
-        let strengths = match self.store.list_agents().await {
-            Ok(all) => crate::relations::strengths(self.store.as_ref(), &all)
-                .await
-                .unwrap_or_default(),
-            Err(_) => Default::default(),
-        };
+        // Who is on a task now, so the lead sees who is idle.
+        let busy = self.current_tasks().await.unwrap_or_default();
         let mut kickoff_text = brief::kickoff(
             &run,
             &team,
@@ -952,7 +946,7 @@ impl Orchestrator {
             &crate::project::run_checks(&checkout),
             env.as_ref(),
             &sessions,
-            &strengths,
+            &busy,
         );
         // A round the lead asked for starts from its previous round's handoff: the facts a new
         // session starts from, read from the hub's records (brief::handoff).
@@ -966,7 +960,6 @@ impl Orchestrator {
             kickoff_text.push_str(&handoff);
         }
         // A checkout the hub could not prepare says so in the kickoff, not only in a log
-        // (docs/tasks/TOOLCHAIN.md §7).
         if let Some(note) = setup.as_ref().and_then(crate::setup::Prepared::note) {
             kickoff_text.push_str("\n\n");
             kickoff_text.push_str(&note);
@@ -975,9 +968,6 @@ impl Orchestrator {
             attachments: new.attachments,
             ..Envelope::new(kickoff_from, kickoff_text)
         };
-        // If the run configures automatic phase model switching, put the lead on its planning
-        // model before delivering the kickoff turn.
-        self.apply_lead_phase_model(&run, LeadPhase::Plan).await;
         let host = self.host.clone();
         let lead = run.planner;
         // A round the lead asked for opens a new session. The lead is idle when the round
@@ -1007,15 +997,6 @@ impl Orchestrator {
             .get_note(NoteScope::Team, None, brief::CONSTRAINTS_NOTE)
             .await?
             .map(|note| note.text);
-        let sorted = self.store.list_triage(previous.id).await?;
-        let issues = self
-            .store
-            .list_notes(NoteScope::Run, Some(previous.id), ISSUE_PREFIX)
-            .await?
-            .into_iter()
-            .filter(|note| !sorted.iter().any(|t| t.issue.key == note.key))
-            .map(|note| (note.key, note.text))
-            .collect();
         // Open questions only: a notice is for reading, and nothing waits on it.
         let waiting = self
             .store
@@ -1028,7 +1009,6 @@ impl Orchestrator {
         Ok(brief::Carryover {
             previous,
             constraints,
-            issues,
             waiting,
         })
     }
@@ -1103,12 +1083,12 @@ impl Orchestrator {
         Ok(result)
     }
 
-    /// The run's lead, working in `dir` (docs/tasks/S1.md §3.2): `planner` itself, held for
-    /// the run and moved in with its conversation, when its driver resumes a session in
-    /// another directory (or it never started one). Else a copy, which starts without that
-    /// conversation: `true` then. Busy when `planner` works for another run or is answering
-    /// a person.
-    async fn lead_in(
+    /// The run's lead, working in `dir`: `planner` itself, held for the run. Moved in with
+    /// its conversation when its driver resumes a session in another directory (or it never
+    /// started one); else in a new CLI session of its own (a segment), and `send_home` brings
+    /// it back to its conversation. Busy when `planner` works for another run, is in a turn
+    /// or is answering a person.
+    pub(crate) async fn lead_in(
         &self,
         planner: &Agent,
         run: RunId,
@@ -1126,7 +1106,26 @@ impl Orchestrator {
             let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
             return Ok((lead, false));
         }
-        self.copy_lead(planner, run, dir).await
+        // Its driver cannot resume a session in another directory: like a teammate on a task,
+        // the lead itself opens a new CLI session in the run's checkout (a segment of its
+        // life) and goes home, to its own conversation, when the run lets go of it. Busy only
+        // while a person waits on it or something holds it.
+        if self.host.serving_person(planner.id).await {
+            return Err(CoreError::Busy(format!(
+                "{} is answering a person, or a person's message waits for it: try again later",
+                planner.name
+            )));
+        }
+        self.claim(planner, run, None, ClaimRole::Lead, false)
+            .await?;
+        let plan = SegmentPlan::new(SegmentSession::New);
+        if let Err(err) = self.host.begin_segment(planner.id, dir, &plan).await {
+            let _ = self.store.release_agent(planner.id, run).await;
+            let _ = self.host.send_home(planner.id).await;
+            return Err(err);
+        }
+        let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
+        Ok((lead, false))
     }
 
     async fn lead_self(
@@ -1180,17 +1179,17 @@ impl Orchestrator {
         ))
     }
 
-    async fn copy_lead(
+    /// A lead of its own for a run proposed from a conversation: an independent session with
+    /// `planner`'s model and settings, archived when the run lets go. Starts without that
+    /// conversation: `true` then.
+    async fn fresh_lead(
         &self,
         planner: &Agent,
         run: RunId,
         dir: &Path,
     ) -> Result<(Agent, bool), CoreError> {
         let mut config = planner.config.clone();
-        // Its own execution identity, not a standalone conversation or the parent's recruit.
-        if let Some(map) = config.as_object_mut() {
-            map.remove("spawned_by_agent");
-        }
+        // Its own execution identity, not a standalone conversation.
         if !config.is_object() {
             config = serde_json::json!({});
         }
@@ -1241,8 +1240,7 @@ impl Orchestrator {
         Ok(team)
     }
 
-    /// The run's teammates. Runs created before teams existed have just their worker and
-    /// reviewer.
+    /// The run's teammates; a run with no team listed has just its worker and reviewer.
     pub(crate) async fn team_of(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
         let ids: Vec<AgentId> = if run.config.team.is_empty() {
             [Some(run.config.worker), run.config.reviewer]
@@ -1264,15 +1262,21 @@ impl Orchestrator {
 
     /// Resolves each planned task's `assignee` and `reviewer` to sessions: for a new execution
     /// session (`fresh`, the default) a teammate or any other session to copy, or, with
-    /// `fresh: false`, any session of the run's workspace that may work on it itself
-    /// (docs/tasks/S1.md §3.3). A session's role is how it was made, not what it may do: a
+    /// `fresh: false`, any session of the run's workspace that may work on it itself. A session's role is how it was made, not what it may do: a
     /// chat session (a `planner`) can review or take a task like anyone.
     pub(crate) async fn resolve_assignments(
         &self,
         run: &Run,
         tasks: &[PlannedTask],
     ) -> Result<Vec<(Option<AgentId>, Option<AgentId>)>, CoreError> {
-        let team = self.team_of(run).await?;
+        let mut team = self.team_of(run).await?;
+        // The run's own reviewer reviews though it does no tasks of its own.
+        if let Some(reviewer) = run.config.reviewer
+            && !team.iter().any(|a| a.id == reviewer)
+            && let Ok(agent) = self.store.get_agent(&AgentKey::Id(reviewer)).await
+        {
+            team.push(agent);
+        }
         let mut problems = Vec::new();
         let mut resolved = Vec::new();
         for t in tasks {
@@ -1351,17 +1355,19 @@ impl Orchestrator {
             }
             return None;
         };
-        if fresh {
-            if let Some(agent) = team.iter().find(|a| a.name == name) {
-                return Some(agent.id);
-            }
-            // A new execution session copies the named one's model and login: any session will do.
-            if let Ok(agent) = self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
-                return Some(agent.id);
-            }
+        // Only teammates of this work group do its tasks (and the lead itself): nobody is
+        // copied for a task, so a name that is not on the team has no one behind it.
+        let mate = match team.iter().find(|a| a.name == name) {
+            Some(agent) => Some(agent.clone()),
+            None => match self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
+                Ok(agent) if agent.id == run.planner => Some(agent),
+                _ => None,
+            },
+        };
+        let Some(agent) = mate else {
             let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
             problems.push(format!(
-                "task {task:?}: no session named {name:?} for {field} (team: {}; agent_list lists the rest)",
+                "task {task:?}: no teammate named {name:?} for {field} (team: {}; only the work group's teammates take tasks)",
                 if known.is_empty() {
                     "none".to_owned()
                 } else {
@@ -1369,24 +1375,16 @@ impl Orchestrator {
                 }
             ));
             return None;
+        };
+        if fresh {
+            // A new session of the teammate itself: nothing more to check until it starts.
+            return Some(agent.id);
         }
-        // The session itself: any of the workspace's, archived ones too.
-        match self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
-            Ok(agent) => match self.may_take_self(run, &agent, restore).await {
-                Ok(()) => Some(agent.id),
-                Err(CoreError::Conflict(why)) => {
-                    problems.push(format!("task {task:?}: {why}"));
-                    None
-                }
-                Err(err) => {
-                    problems.push(format!("task {task:?}: {err}"));
-                    None
-                }
-            },
-            Err(_) => {
-                problems.push(format!(
-                    "task {task:?}: no session named {name:?} (agent_list lists them)"
-                ));
+        // The conversation it has now goes into the task: that needs its driver to move it.
+        match self.may_take_self(run, &agent, restore).await {
+            Ok(()) => Some(agent.id),
+            Err(err) => {
+                problems.push(format!("task {task:?}: {err}"));
                 None
             }
         }
@@ -1432,7 +1430,7 @@ impl Orchestrator {
         plan::validate(&tasks)
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
         // A handoff that names nothing, or a step the stage gate could never release, is
-        // refused here, before anything of it takes effect (multica §2.12).
+        // refused here, before anything of it takes effect.
         self.check_routes(&tasks)
             .await
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
@@ -1448,7 +1446,7 @@ impl Orchestrator {
         })
         .await;
         if run.config.auto_approves() {
-            self.approve_locked(&mut run, &[]).await?;
+            self.approve_locked(&mut run, &[], &[]).await?;
         }
         Ok(run)
     }
@@ -1462,15 +1460,20 @@ impl Orchestrator {
                 run.status
             )));
         }
-        let changes = self.settle(&mut run, approval).await?;
-        self.approve_locked(&mut run, &changes).await?;
+        let (changes, overrides) = self.settle(&mut run, approval).await?;
+        self.approve_locked(&mut run, &changes, &overrides).await?;
         Ok(run)
     }
 
     /// Applies the person's choices to the run before its tasks are created; returns what
-    /// differs from the plan and the run's settings, for the lead. A worker picked for a task
-    /// joins the team, so it is assignable like the plan's own picks.
-    async fn settle(&self, run: &mut Run, approval: Approval) -> Result<Vec<String>, CoreError> {
+    /// differs from the plan and the run's settings, for the lead, and the model and effort
+    /// picked for single tasks. A worker picked for a task is one of the run's team (or the
+    /// lead itself): nobody is added to the team or created for the pick.
+    async fn settle(
+        &self,
+        run: &mut Run,
+        approval: Approval,
+    ) -> Result<(Vec<String>, Vec<(String, TaskOverride)>), CoreError> {
         let mut changes = Vec::new();
         if let Some(policy) = approval.policy {
             changes.extend(policy_changes(&run.config.policy, &policy));
@@ -1484,22 +1487,7 @@ impl Orchestrator {
                 None => None,
                 Some(id) => {
                     let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
-                    if run.config.team.is_empty() {
-                        // Runs created before teams existed: make the implicit team explicit
-                        // (a lead standing in as the default worker is no teammate).
-                        for id in [Some(run.config.worker), run.config.reviewer]
-                            .into_iter()
-                            .flatten()
-                        {
-                            let mate = self.store.get_agent(&AgentKey::Id(id)).await;
-                            if mate.is_ok_and(|m| m.role != Role::Planner) {
-                                run.config.team.push(id);
-                            }
-                        }
-                    }
-                    if !run.config.team.contains(&agent.id) {
-                        run.config.team.push(agent.id);
-                    }
+                    self.require_teammate(run, &agent).await?;
                     Some(agent.name)
                 }
             };
@@ -1514,12 +1502,43 @@ impl Orchestrator {
             }
             run.plan[index].assignee = name;
         }
-        Ok(changes)
+        let mut overrides = Vec::new();
+        for (key, pick) in approval.overrides {
+            if !run.plan.iter().any(|t| t.key == key) {
+                return Err(CoreError::Conflict(format!("the plan has no task {key:?}")));
+            }
+            let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+            let pick = TaskOverride {
+                model: clean(pick.model),
+                effort: clean(pick.effort).map(|e| e.to_lowercase()),
+            };
+            if pick == TaskOverride::default() {
+                continue;
+            }
+            let mut parts = Vec::new();
+            if let Some(model) = &pick.model {
+                parts.push(format!("model {model}"));
+            }
+            if let Some(effort) = &pick.effort {
+                parts.push(format!("reasoning effort {effort}"));
+            }
+            changes.push(format!(
+                "#{key} runs on {} for this task only",
+                parts.join(" and ")
+            ));
+            overrides.push((key, pick));
+        }
+        Ok((changes, overrides))
     }
 
     /// Creates the plan's tasks and starts them. The lead hears who does each task, and
     /// `changes`: what the person changed when approving.
-    async fn approve_locked(&self, run: &mut Run, changes: &[String]) -> Result<(), CoreError> {
+    async fn approve_locked(
+        &self,
+        run: &mut Run,
+        changes: &[String],
+        overrides: &[(String, TaskOverride)],
+    ) -> Result<(), CoreError> {
         if run.status != RunStatus::AwaitingApproval {
             return Err(CoreError::Conflict(format!(
                 "run is {:?}, not awaiting approval",
@@ -1539,18 +1558,19 @@ impl Orchestrator {
                 ),
                 Err(_) => "the default worker".into(),
             };
-            // A new execution session of the template does it, unless the plan names the
-            // session itself; the session's name comes when the task is handed out.
+            // The teammate itself does it: in a new session of its own, or (`fresh: false`)
+            // in the conversation it has.
             if planned.fresh {
+                who.push(format!("#{} 交给 {name}（新会话）", planned.key));
+            } else {
                 who.push(format!(
-                    "#{} 由模板 {name} 派生的新执行会话执行",
+                    "#{} 交给 {name}（接着它当前的对话）",
                     planned.key
                 ));
-            } else {
-                who.push(format!("#{} 由 {name} 本人执行", planned.key));
             }
         }
         for (planned, (worker_template, reviewer_template)) in run.plan.iter().zip(assignments) {
+            let pick = overrides.iter().find(|(key, _)| *key == planned.key);
             let task = Task {
                 id: TaskId::new(),
                 run_id: run.id,
@@ -1564,11 +1584,14 @@ impl Orchestrator {
                 reviewer_template,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
+                worker_session: None,
+                reviewer_session: None,
+                model: pick.and_then(|(_, p)| p.model.clone()),
+                effort: pick.and_then(|(_, p)| p.effort.clone()),
                 reviewer_fresh: planned.reviewer_fresh,
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -1582,16 +1605,14 @@ impl Orchestrator {
             };
             self.store.insert_task(&task).await?;
         }
-        // `spec.next` says which step follows which (multica §2.12): the step it names waits
+        // `spec.next` says which step follows which: the step it names waits
         // for the task that names it, so the plan writes the workflow once.
         self.link_next(run).await?;
         self.set_run_status(run, RunStatus::Running, None).await?;
-        self.apply_lead_phase_model(run, LeadPhase::Coordinate)
-            .await;
         let mut text = format!(
             "The plan of run {} was approved: {} task(s) start as their dependencies allow.
 Who does each task: {}
-The name of each execution session (the one to message) comes in a notice when its task is handed out.",
+Each task is done by its teammate itself, in a segment of its own on it; to reach whoever has a task, message that teammate by name (agent_send).",
             run.id,
             run.plan.len(),
             who.join(", ")
@@ -1625,7 +1646,6 @@ The person changed: {}",
         run.plan.clear();
         self.set_run_status(&mut run, RunStatus::Planning, Some(reason.clone()))
             .await?;
-        self.apply_lead_phase_model(&run, LeadPhase::Plan).await;
         // The person's words, as they wrote them.
         self.deliver(
             run.planner,
@@ -1642,7 +1662,7 @@ The person changed: {}",
 
     pub async fn cancel(&self, id: RunId) -> Result<Run, CoreError> {
         // A verification still running is using its checkout, and cancelling would pull it out
-        // from under the checks (docs/TODO.md §九 ①). Read before the run's lock and return:
+        // from under the checks. Read before the run's lock and return:
         // waiting for the verification to end while holding that lock would deadlock with the
         // result being written back, which needs the same lock.
         let verifying: Vec<String> = self
@@ -1676,7 +1696,9 @@ The person changed: {}",
                 task.assignee,
                 crossagents_core::HandoffOutcome::Cancelled,
             );
-            let released = self.release_agents(&mut task).await;
+            let released = self
+                .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
+                .await;
             self.cleanup_worktree(&run, &task, false, released.is_empty())
                 .await;
             task.report.failure = Some("run cancelled".into());
@@ -1711,75 +1733,6 @@ The person changed: {}",
         Ok(run)
     }
 
-    /// Switches the run's lead to the model configured for `phase` in `run.config.policy.lead_models`,
-    /// when set and different from the lead's current model. Failures are logged and noted without
-    /// blocking the run transition.
-    pub(crate) async fn apply_lead_phase_model(&self, run: &Run, phase: LeadPhase) {
-        let Some(target) = run
-            .config
-            .policy
-            .lead_models
-            .as_ref()
-            .and_then(|m| m.model_for(phase))
-        else {
-            return;
-        };
-        let current = match self.store.get_agent(&AgentKey::Id(run.planner)).await {
-            Ok(agent) => agent.model,
-            Err(err) => {
-                tracing::warn!(run = %run.id, lead = %run.planner, error = %err, "cannot read lead before phase model switch");
-                return;
-            }
-        };
-        if current.as_deref() == Some(target) {
-            return;
-        }
-        let phase_name = match phase {
-            LeadPhase::Plan => "planning",
-            LeadPhase::Coordinate => "coordination",
-            LeadPhase::Verify => "verification & landing",
-        };
-        match self.host.set_model(run.planner, Some(target.to_owned())).await {
-            Ok(_) => {
-                tracing::info!(
-                    run = %run.id,
-                    lead = %run.planner,
-                    phase = phase_name,
-                    model = target,
-                    "switched lead model for run phase"
-                );
-                let _ = self
-                    .host
-                    .tell_later(
-                        run.planner,
-                        &format!("run:{}:phase_model", run.id),
-                        &format!("Lead model switched to `{target}` for {phase_name}."),
-                    )
-                    .await;
-            }
-            Err(err) => {
-                tracing::warn!(
-                    run = %run.id,
-                    lead = %run.planner,
-                    phase = phase_name,
-                    model = target,
-                    error = %err,
-                    "phase model switch failed; keeping current lead model"
-                );
-                let _ = self
-                    .host
-                    .tell_later(
-                        run.planner,
-                        &format!("run:{}:phase_model", run.id),
-                        &format!(
-                            "Could not switch lead model to `{target}` for {phase_name} ({err}); staying on current model."
-                        ),
-                    )
-                    .await;
-            }
-        }
-    }
-
     // -----------------------------------------------------------------------------------
     // Scheduling
 
@@ -1804,10 +1757,10 @@ The person changed: {}",
         }
         let tasks = self.store.list_tasks(run.id).await?;
         // A stage whose tasks have all ended wakes the lead, before the next one is
-        // released (docs/research/multica.md §2.2, `crate::stage`).
+        // released.
         self.wake_stages(run, &tasks).await?;
         // Each teammate does one task at a time; a directory outside version control is one
-        // place, so one task at a time there whoever does it (docs: the team is the limit).
+        // place, so one task at a time there whoever does it.
         let roster = plan::Roster {
             default: run.config.worker,
             team: run.config.team.clone(),
@@ -1825,19 +1778,20 @@ The person changed: {}",
             })
             .collect();
         for mut task in ready {
-            let itself = !task.worker_fresh && !task.escalated;
             let mut tries = 0u32;
             loop {
                 let Err(err) = self.dispatch(run, &mut task).await else {
                     break;
                 };
-                if itself && task.status == TaskStatus::Pending {
+                // The teammate it is for cannot take it now (busy, out of quota, a driver that
+                // cannot move): the task waits where it is, and its issuer hears why.
+                if matches!(err, CoreError::Busy(_)) && task.status == TaskStatus::Pending {
                     refused.push(self.not_started(run, &mut task, err).await?);
                     break;
                 }
                 let why = format!("cannot start the task: {err}");
                 // Offline, a timeout, a directory that could not be prepared: the platform's,
-                // and worth another try at once (multica §2.5). Nothing was handed over yet.
+                // and worth another try at once. Nothing was handed over yet.
                 if tries < crate::attempts::MAX_INFRA_RETRIES
                     && task.assignee.is_none()
                     && crate::attempts::start_is_retryable(&why)
@@ -1852,10 +1806,11 @@ The person changed: {}",
                 return Ok(refused);
             }
         }
+        // Reviews that waited for a busy reviewer open now that the run moved on.
+        self.retry_waiting_reviews(run).await;
         // Every task ended: the lead lands and closes the run (run_land, run_finish).
         let tasks = self.store.list_tasks(run.id).await?;
         if !tasks.is_empty() && tasks.iter().all(|t| t.status.is_terminal()) {
-            self.apply_lead_phase_model(run, LeadPhase::Verify).await;
             let merged = tasks
                 .iter()
                 .filter(|t| t.status == TaskStatus::Merged)
@@ -1876,8 +1831,8 @@ The person changed: {}",
         Ok(refused)
     }
 
-    /// `task` names a session to work on it itself and that session would not take it now
-    /// (docs/tasks/S1.md §3.3): the task stays pending, says why, and its issuer hears it.
+    /// The teammate `task` is for would not take it now: the task
+    /// stays pending, says why, and its issuer hears it.
     async fn not_started(
         &self,
         run: &Run,
@@ -1888,7 +1843,7 @@ The person changed: {}",
             CoreError::Conflict(why) | CoreError::Busy(why) | CoreError::Agent(why) => why,
             other => other.to_string(),
         };
-        task.progress = Some(format!("not started: {why}"));
+        task.progress = Some(format!("{}{why}", crate::segments::NOT_STARTED));
         task.updated_at = Utc::now();
         // Keeps the worktree made for it, for the next try.
         self.store.update_task(task).await?;
@@ -1896,7 +1851,7 @@ The person changed: {}",
             task.issuer_or(run.planner),
             &format!("task:{}", task.id),
             &format!(
-                "Task {} did not start: {why}. It stays pending and is tried again when the run next moves on; or task_assign it (a new execution session by default, or someone else).",
+                "Task {} did not start: {why}. It stays pending and is tried again when the run next moves on (or when its teammate is free); or task_assign it to someone else.",
                 brief::task_ref(task)
             ),
             NoticeClass::Silent,
@@ -1907,7 +1862,7 @@ The person changed: {}",
 
     pub(crate) async fn dispatch(&self, run: &Run, task: &mut Task) -> Result<(), CoreError> {
         // A lead in the person's directory gives work out from a snapshot and a hub-owned
-        // integration worktree: the worker never writes where the lead works (LEAD §5).
+        // integration worktree: the worker never writes where the lead works.
         if run.leads_in_place() {
             if !run.versioned() {
                 return Err(CoreError::Conflict(
@@ -1945,7 +1900,7 @@ The person changed: {}",
                 .create(&run.repo, &branch, &base, &path)
                 .await?;
             // What the project says a fresh worktree needs, before anyone works in it
-            // (dependencies, docs/tasks/TOOLCHAIN.md §7).
+            // (dependencies).
             setup = Some(
                 crate::setup::prepare(
                     &path,
@@ -1959,25 +1914,34 @@ The person changed: {}",
             task.worktree = Some(path);
             task.branch = Some(branch);
         }
-        // The teammate the planner picked, else the run's worker; escalation overrides both.
-        let assigned = task.worker_template.unwrap_or(run.config.worker);
-        let template = if task.escalated {
-            run.config.escalate.unwrap_or(assigned)
-        } else {
-            assigned
-        };
-        let name = worker_name(run, task, template);
+        // The teammate the planner picked, else the run's worker.
+        let template = task.worker_template.unwrap_or(run.config.worker);
         let left = self.left_by_issuer(run, task).await;
-        let (worker, cloned, rerouted) = if !task.worker_fresh && !task.escalated {
-            // The session itself, with its conversation (docs/tasks/S1.md §3.3).
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            if let Err(err) = self
-                .take_self(run, task, &me, ClaimRole::Worker, task.worker_restore)
-                .await
-            {
+        // The teammate itself does the task, in a segment of its own life on it: a new CLI
+        // session with a clean context (the default), or the conversation it has now
+        // (`fresh: false`). On an account with quota left, else
+        // another teammate; else the task waits and says why.
+        let session = worker_session(task);
+        let seated = self
+            .routed_worker(
+                run,
+                task,
+                template,
+                ClaimRole::Worker,
+                session.clone(),
+                task.worker_restore,
+                None,
+            )
+            .await;
+        let (worker, cloned, rerouted) = match seated {
+            Ok(seated) => seated,
+            Err(err) => {
                 // It could not take its conversation there: that execution failed, and the
-                // card says why (docs/tasks/S1.md §3.1).
-                if let CoreError::Agent(why) = &err {
+                // card says why.
+                if session == SegmentSession::Keep
+                    && let CoreError::Agent(why) = &err
+                    && let Ok(me) = self.store.get_agent(&AgentKey::Id(template)).await
+                {
                     self.hand_off(
                         run,
                         task,
@@ -1994,32 +1958,30 @@ The person changed: {}",
                     }
                     self.store.update_task(task).await?;
                 }
-                return Err(err);
+                // A teammate that cannot take it now is a wait, not a failure of the task.
+                return Err(match err {
+                    CoreError::Conflict(why) | CoreError::Agent(why) => CoreError::Busy(why),
+                    other => other,
+                });
             }
-            task.progress = None;
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            (me, template, None)
-        } else {
-            // On an account with quota left (docs/tasks/DOGFOOD.md §5).
-            self.routed_worker(run, task, template, &name, None).await?
         };
+        if rerouted.is_none() {
+            task.progress = None;
+        }
+        // A new segment, so no session yet: it is recorded when the session starts.
+        task.worker_session = None;
         task.assignee = Some(worker.id);
         task.attempts = 1;
         task.nudges = 0;
         // A worktree the hub could not prepare is written on the task itself, not only in a
-        // log line, and goes to the worker with the card (docs/tasks/TOOLCHAIN.md §7).
+        // log line, and goes to the worker with the card.
         let setup_note = setup.as_ref().and_then(crate::setup::Prepared::note);
         if let Some(note) = &setup_note {
             task.progress = Some(first_line(note, 200));
         }
         self.transition(task, TaskStatus::Running).await?;
-        let (kind, reason) = if task.escalated {
-            let why = rerouted.unwrap_or_else(|| "moved to the run's escalation teammate".into());
-            (HandoffKind::Escalate, Some(why))
-        } else {
-            (HandoffKind::Assign, rerouted)
-        };
-        // A session started for the task names the teammate it came from.
+        let (kind, reason) = (HandoffKind::Assign, rerouted);
+        // Moved to another teammate than the one it was for, the card says who that was.
         let template_name = if cloned == worker.id {
             None
         } else {
@@ -2035,11 +1997,8 @@ The person changed: {}",
         if let Some(note) = setup_note {
             opening = format!("{opening}\n\n{note}");
         }
-        if let Some(pushed) = self.expertise_brief(&worker, task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
         // The run this dispatch starts: the opening message is its turn, and a run that ends
-        // without a report is not the task ending (multica §2.4).
+        // without a report is not the task ending.
         let envelope = self.relay_envelope(issuer, opening);
         crate::attempts::begin(task, Some(worker.id), Some(envelope.id));
         task.updated_at = Utc::now();
@@ -2048,22 +2007,25 @@ The person changed: {}",
         Ok(())
     }
 
-    /// Tells `to` (the task's issuer) who has the task now, by the name to message it by.
+    /// Tells `to` (the task's issuer) who has the task now: `#key 交给 Lyra`. The name is the
+    /// teammate's own: a message to it reaches it, whatever task it is on.
     pub(crate) async fn notify_dispatched(
         &self,
         to: AgentId,
         task: &Task,
         card: &crossagents_core::Handoff,
     ) {
+        let how = if card.fresh {
+            "在它身上开新的一段"
+        } else {
+            "接着它当前的对话"
+        };
         let line = match &card.template {
-            Some(template) => format!(
-                "#{} 已派给 {}（来自模板 {template}），给它发消息用这个名字",
+            Some(planned) => format!(
+                "#{} 交给 {}（{how}；原定 {planned}）",
                 task.key, card.to_name
             ),
-            None => format!(
-                "#{} 已派给 {}（它本人，带着自己的对话），给它发消息用这个名字",
-                task.key, card.to_name
-            ),
+            None => format!("#{} 交给 {}（{how}）", task.key, card.to_name),
         };
         let line = match &card.reason {
             Some(reason) => format!("{line}（{reason}）"),
@@ -2078,107 +2040,33 @@ The person changed: {}",
         .await;
     }
 
-    /// An execution session cloned from a teammate is nobody's recruit: the clone copies the
-    /// template's config, recruiting marks included, and those would count it among the
-    /// run's or a conversation's recruits. It remembers instead the teammate it came from
-    /// (the root template: a clone of a clone points past the session in between) and the
-    /// task it was started for.
-    pub(crate) async fn unmark_recruit(
-        &self,
-        mut agent: Agent,
-        template: AgentId,
-        task_key: &str,
-    ) -> Result<Agent, CoreError> {
-        use crossagents_core::model::{CLONED_FOR, CLONED_FROM};
-        let root = match agent.cloned_from() {
-            Some(root) => root,
-            None => match self.store.get_agent(&AgentKey::Id(template)).await {
-                Ok(t) => t.cloned_from().unwrap_or(t.id),
-                Err(_) => template,
-            },
-        };
-        if !agent.config.is_object() {
-            agent.config = serde_json::json!({});
-        }
-        let Some(map) = agent.config.as_object_mut() else {
-            return Ok(agent);
-        };
-        map.remove(crossagents_core::model::SPAWNED_BY_AGENT);
-        map.remove("spawned_by_run");
-        map.insert(CLONED_FROM.into(), root.to_string().into());
-        map.insert(CLONED_FOR.into(), task_key.into());
-        self.store
-            .update_agent_config(agent.id, &agent.config)
-            .await?;
-        self.publish(EventKind::AgentUpdated {
-            agent: agent.clone(),
-        })
-        .await;
-        Ok(agent)
-    }
-
-    /// A new execution session of `template` for `task`, working in `cwd` and held for it
-    /// (docs/tasks/S1.md §3.3). Named `name`, or `name-2`… when an earlier one (archived)
-    /// has that name.
-    pub(crate) async fn fresh_agent(
-        &self,
-        task: &Task,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-    ) -> Result<Agent, CoreError> {
-        let name = self.free_name(name).await?;
-        let agent = self.host.clone_agent(template, &name, role, cwd).await?;
-        let agent = self.unmark_recruit(agent, template, &task.key).await?;
-        let claim = if role == Role::Reviewer {
-            ClaimRole::Reviewer
-        } else {
-            ClaimRole::Worker
-        };
-        self.claim(&agent, task.run_id, Some(task.id), claim, true)
-            .await?;
-        Ok(agent)
-    }
-
-    /// `name`, or `name-2`, `name-3`… when an agent has it: execution sessions are archived,
-    /// not deleted, and keep their names.
-    pub(crate) async fn free_name(&self, name: &str) -> Result<String, CoreError> {
-        let mut candidate = name.to_owned();
-        for n in 2..1000 {
-            match self
-                .store
-                .get_agent(&AgentKey::Name(candidate.clone()))
-                .await
-            {
-                Err(CoreError::NotFound { .. }) => return Ok(candidate),
-                Err(err) => return Err(err),
-                Ok(_) => {
-                    let suffix = format!("-{n}");
-                    let mut base = name.to_owned();
-                    base.truncate(32 - suffix.len());
-                    candidate = format!("{}{suffix}", base.trim_end_matches('-'));
-                }
-            }
-        }
-        Err(CoreError::Conflict(format!("no free name like {name:?}")))
-    }
-
     /// The task's worker and reviewer are done with it: what the run holds for the task is
-    /// let go (docs/tasks/S1.md §3.4). Execution sessions are archived, agents working on it
+    /// let go. Execution sessions are archived, agents working on it
     /// themselves go back to their workspace; nothing is deleted. What could not be confirmed
     /// stopped is returned, by words; whoever would delete its checkout must not.
+    #[cfg(test)]
     pub(crate) async fn release_agents(&self, task: &mut Task) -> Vec<String> {
+        self.release_agents_for(task, None).await
+    }
+
+    /// [`Self::release_agents`] for a task about to be `ending`: the segments it ends say so.
+    pub(crate) async fn release_agents_for(
+        &self,
+        task: &mut Task,
+        ending: Option<TaskStatus>,
+    ) -> Vec<String> {
         task.assignee = None;
         task.reviewer = None;
-        let (_gone, problems) = self.let_go_task(task.run_id, task.id, None).await;
+        let (_gone, problems) = self
+            .let_go_task_ending(task.run_id, task.id, None, ending)
+            .await;
         problems
     }
 
     /// Removes the task's checkout and branch, and then what it built in. `released` says its
     /// agents are confirmed gone: when they are not, the checkout stays (with a warning),
     /// because deleting the directory an agent still works in breaks it and any check still
-    /// running there (docs/TODO.md §九 ①); its build directory stays with it.
+    /// running there; its build directory stays with it.
     pub(crate) async fn cleanup_worktree(
         &self,
         run: &Run,
@@ -2397,10 +2285,7 @@ The person changed: {}",
         tokio::spawn(async move {
             let keep = targets_in_use(store.as_ref()).await;
             let pruned = tokio::task::spawn_blocking(move || {
-                let mut gone = crate::workspace::prune_all_targets(&root, &keep);
-                // The old layout: `<root>/targets/<repo>-<hash>` and `<run>/target`.
-                gone.extend(crate::workspace::prune_shared_targets(&root, 0));
-                gone.extend(crate::workspace::prune_legacy_run_targets(&root));
+                let gone = crate::workspace::prune_all_targets(&root, &keep);
                 let used = crate::workspace::build_cache_size(&root);
                 (gone, used)
             })
@@ -2422,7 +2307,7 @@ The person changed: {}",
 
     /// Completed when every task merged, or when some did not but the run branch changes
     /// something and the project's checks passed on it: the lead took over what the tasks
-    /// left (DOGFOOD.md §10). Otherwise failed. `changed` is `has_changes`.
+    /// left. Otherwise failed. `changed` is `has_changes`.
     pub(crate) async fn finish_run(
         &self,
         run: &mut Run,
@@ -2462,7 +2347,7 @@ The person changed: {}",
     /// Commits what the lead left uncommitted in the run's checkout, so that branching off
     /// the run branch, merging into it and landing it see the lead's work. `false` when there
     /// was nothing (or no checkout) — and never in the person's own directory, which the hub
-    /// neither commits nor stages (docs/tasks/LEAD.md §4).
+    /// neither commits nor stages.
     pub(crate) async fn commit_lead(&self, run: &Run, message: &str) -> Result<bool, CoreError> {
         let dir = self.integration_path(run);
         if !run.works_in_checkout()
@@ -2516,7 +2401,9 @@ The person changed: {}",
             task.assignee,
             crossagents_core::HandoffOutcome::Failed,
         );
-        let released = self.release_agents(task).await;
+        let released = self
+            .release_agents_for(task, Some(TaskStatus::Failed))
+            .await;
         // Keep the branch so the issuer or a person can inspect what was done.
         self.cleanup_worktree(run, task, false, released.is_empty())
             .await;
@@ -2591,6 +2478,11 @@ The person changed: {}",
                             });
                         }
                         EventKind::AgentUsage { id, used, .. } => this.record_context(id, used),
+                        // The CLI session a teammate works in on a task is the task's segment.
+                        EventKind::AgentSessionStarted { id, session_id } => {
+                            let this = this.clone();
+                            tokio::spawn(async move { this.note_session(id, session_id).await });
+                        }
                         // Idle is set after the turn's end is published, and only when nothing
                         // is queued: the lead is really between turns here, so its run's
                         // checkpoint is rewritten now rather than by the next clock tick.
@@ -2603,6 +2495,8 @@ The person changed: {}",
                         } => {
                             let this = this.clone();
                             tokio::spawn(async move {
+                                // What waited for this teammate (a task, a review) starts now.
+                                this.retry_waiting(id).await;
                                 this.settle_continuation(id).await;
                                 // A landing waited for this turn to end to remove its checkout.
                                 let landed = this.land_cleanup.lock().unwrap().remove(&id);
@@ -2669,7 +2563,7 @@ The person changed: {}",
     /// An agent's turn ended (or it crashed) while its task still waits for its report. The
     /// run is recorded; a platform fault is retried where trying again may help, and one that
     /// a retry cannot fix (`agent_error`) stops the task and says why. The task itself never
-    /// counts as done because a run ended (multica §2.4–2.5).
+    /// counts as done because a run ended.
     async fn on_idle(
         &self,
         agent: AgentId,
@@ -2804,29 +2698,13 @@ The person changed: {}",
     }
 }
 
-/// What a new worker's name starts with: `e` on the run's escalation teammate, `w` on any
-/// other worker.
-pub(crate) fn worker_prefix(run: &Run, task: &Task, template: AgentId) -> &'static str {
-    if task.escalated || run.config.escalate == Some(template) {
-        "e"
+/// How `task`'s worker takes it: in a new CLI session of its own (`fresh: true`), or in the conversation it has now (`fresh: false`).
+pub(crate) fn worker_session(task: &Task) -> SegmentSession {
+    if task.worker_fresh {
+        SegmentSession::New
     } else {
-        "w"
+        SegmentSession::Keep
     }
-}
-
-/// `w-<run>-<task key>`, within the 32-character agent name limit.
-pub(crate) fn agent_name(prefix: &str, run: &Run, task: &Task) -> String {
-    let mut name = format!("{prefix}-{}-{}", &short(run.id)[..6], task.key);
-    name.truncate(32);
-    name.trim_end_matches('-').to_owned()
-}
-
-/// The name of the session of `template` that works on `task`: `e-…` on an escalated task or
-/// the run's escalation teammate (`worker_prefix`), `w-…` otherwise, so the name says what the
-/// session is. Every place that names a worker goes through this, or the prefix drifts apart
-/// between them.
-pub(crate) fn worker_name(run: &Run, task: &Task, template: AgentId) -> String {
-    agent_name(worker_prefix(run, task, template), run, task)
 }
 
 /// What a person's new policy changes, in words the lead acts on.
@@ -2851,22 +2729,6 @@ fn policy_changes(old: &RunPolicy, new: &RunPolicy) -> Vec<String> {
                 new.ask_timeout_minutes
             ),
             AskPolicy::Deny => "do not ask the person; decide yourself".to_owned(),
-        });
-    }
-    if old.budget != new.budget {
-        let b = &new.budget;
-        let caps: Vec<String> = [
-            b.max_usd.map(|v| format!("${v}")),
-            b.max_tokens.map(|v| format!("{v} tokens")),
-            b.max_minutes.map(|v| format!("{v} minutes")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        out.push(if caps.is_empty() {
-            "the run has no budget cap".to_owned()
-        } else {
-            format!("budget: {}", caps.join(", "))
         });
     }
     out

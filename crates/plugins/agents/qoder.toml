@@ -1,4 +1,4 @@
-# Qoder CLI (`qodercli`), the built-in agent (docs/DESIGN.md §9.3).
+# Qoder CLI (`qodercli`), the built-in agent.
 #
 # It speaks the stream-json control protocol (`initialize`, `can_use_tool`, `set_model`,
 # `apply_flag_settings`, `get_context_usage`, `get_usage_info`, `--strict-mcp-config`,
@@ -9,7 +9,7 @@
 name = "qoder"
 driver = "qoder-native"
 command = ["qodercli", "--acp"]
-# The upstream series the driver was checked against (docs/DESIGN.md §9.4); outside them
+# The upstream series the driver was checked against; outside them
 # the CLI still runs, marked unverified.
 verified = ["1.1"]
 

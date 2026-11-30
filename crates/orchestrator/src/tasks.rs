@@ -1,4 +1,4 @@
-//! The task tools (docs/tasks/H1.md §5.7–5.11): the issuer creates, checks, accepts, reworks
+//! The task tools: the issuer creates, checks, accepts, reworks
 //! and drops tasks; the assignee reports; a reviewer gives a verdict. The hub carries out
 //! each decision and relays what each side wrote — it decides nothing itself.
 
@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, FindingAnswer, HandoffKind,
-    HandoffOutcome, PlannedTask, Role, Run, RunStatus, Task, TaskId, TaskReport, TaskRunOutcome,
-    TaskSpec, TaskStatus, UsageOutcome,
+    HandoffOutcome, PlannedTask, Run, RunStatus, SegmentPlan, SegmentSession, Task, TaskId,
+    TaskReport, TaskRunOutcome, TaskSpec, TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::brief;
-use crate::engine::{Orchestrator, agent_name, worker_name};
+use crate::engine::Orchestrator;
 use crate::plan;
 use crate::tools::args;
 use crate::verify::{all_passed, run_command};
@@ -287,7 +287,6 @@ impl Orchestrator {
         value["reviewer"] = json!(task.reviewer);
         value["runs"] = json!(task.runs);
         // Where the workflow goes next and back, and the words it would be started with
-        // (docs/research/multica.md §2.12).
         value["handoff"] = self.handoff_preview(&run, &task).await?;
         Ok(value)
     }
@@ -310,24 +309,13 @@ impl Orchestrator {
         let Some((run, existing)) = self.run_of(caller.id).await? else {
             return Err(CoreError::Conflict("you are in no run".into()));
         };
-        // The lead adds tasks to the run; with the delegate policy an assignee splits off
-        // parts of its own task, which branch from it and merge back into it.
-        let parent = if run.planner == caller.id {
-            None
-        } else if !run.config.policy.delegate {
+        // Only the lead adds tasks to the run.
+        if run.planner != caller.id {
             return Err(CoreError::Conflict(
-                "only the run's lead creates tasks (this run does not let workers delegate)".into(),
+                "only the run's lead creates tasks".into(),
             ));
-        } else {
-            let own = existing
-                .iter()
-                .find(|t| t.assignee == Some(caller.id) && !t.status.is_terminal())
-                .ok_or_else(|| CoreError::Conflict("you have no open task to split".into()))?;
-            if own.worktree.is_none() {
-                return Err(CoreError::Conflict("your task has not started".into()));
-            }
-            Some(own.id)
-        };
+        }
+        let parent = None;
         if run.status != RunStatus::Running {
             return Err(CoreError::Conflict(format!(
                 "the run is {:?}; before it runs, put tasks in the plan (plan_submit)",
@@ -364,7 +352,7 @@ impl Orchestrator {
             plan::validate(&check)
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
             // A `next` or `on_reject` that names nothing, itself, or a step the stage gate
-            // could never release is refused before the task exists (multica §2.12).
+            // could never release is refused before the task exists.
             self.check_routes(&check)
                 .await
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
@@ -388,11 +376,14 @@ impl Orchestrator {
                 reviewer_template,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
+                worker_session: None,
+                reviewer_session: None,
+                model: None,
+                effort: None,
                 reviewer_fresh: planned.reviewer_fresh,
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -414,7 +405,7 @@ impl Orchestrator {
             .await;
             created.push(task.id);
         }
-        // A new task's `spec.next` says which step follows which (multica §2.12).
+        // A new task's `spec.next` says which step follows which.
         self.link_next(&run).await?;
         let not_started = self.schedule_reporting(&mut run).await?;
         // As scheduling left them: a task that started has its worker and is running. The
@@ -451,7 +442,7 @@ impl Orchestrator {
         if task.status.is_terminal() {
             return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
-        // Where it sends its work, checked before the change takes effect (multica §2.12).
+        // Where it sends its work, checked before the change takes effect.
         let mut check: Vec<PlannedTask> = self
             .store
             .list_tasks(run.id)
@@ -492,7 +483,7 @@ impl Orchestrator {
             );
         }
         // New dependencies (or a narrower scope) may let it, or another pending task, start
-        // now rather than when some other task next ends (docs/TODO.md §十六).
+        // now rather than when some other task next ends.
         self.schedule(&mut run).await?;
         let task = self.store.get_task(task.id).await?;
         Ok(task_json(&task))
@@ -511,19 +502,24 @@ impl Orchestrator {
             /// Why it changes hands, for the handoff card.
             #[serde(default)]
             reason: Option<String>,
-            /// `false`: `to` itself, with its conversation (docs/tasks/S1.md §3.3).
-            #[serde(default = "yes")]
-            fresh: bool,
+            /// `true` (the default for a teammate that does not have the task yet): `to`
+            /// opens a new segment, in a new CLI session. `false`: in the conversation it has
+            /// now. Left out for a teammate that already has the
+            /// task, it goes on where it is, in its own session (waking a stalled task);
+            /// `true` starts it over in a new one.
+            #[serde(default)]
+            fresh: Option<bool>,
             #[serde(default)]
             restore: bool,
-        }
-        fn yes() -> bool {
-            true
         }
         let (run, task) = self.task_arg(caller, &input).await?;
         Self::require_issuer(&run, &task, caller)?;
         let a: A = args(input)?;
+        let fresh = a.fresh.unwrap_or(true);
+        // A teammate that has the task already goes on where it is unless told to start over.
+        let carries_on = a.fresh != Some(true);
         let to = self.store.get_agent(&AgentKey::parse(&a.to)).await?;
+        self.require_teammate(&run, &to).await?;
         if let Some(reason) =
             crate::approval::unusable_for(self.store.as_ref(), &to, Some(&run.config.policy))
                 .await?
@@ -532,7 +528,7 @@ impl Orchestrator {
         }
         // The session already on the task is not moving anywhere: waking it needs none of
         // the checks for taking a task over (re-checked under the lock).
-        if !a.fresh && task.assignee != Some(to.id) {
+        if !fresh && task.assignee != Some(to.id) {
             self.may_take_self(&run, &to, a.restore).await?;
         }
         let _guard = self.lock(run.id).await;
@@ -543,8 +539,13 @@ impl Orchestrator {
         }
         if task.status == TaskStatus::Pending {
             // Its first worker gets the card when it starts, if it can start now.
+            if task.worker_template != Some(to.id) {
+                // The pick of the approval was for the teammate it was for.
+                task.model = None;
+                task.effort = None;
+            }
             task.worker_template = Some(to.id);
-            task.worker_fresh = a.fresh;
+            task.worker_fresh = fresh;
             task.worker_restore = a.restore;
             task.progress = None;
             self.store_task(&mut task).await?;
@@ -552,7 +553,7 @@ impl Orchestrator {
             let task = self.store.get_task(task.id).await?;
             return Ok(json!({ "task": task_json(&task), "not_started": not_started }));
         }
-        if !a.fresh && task.assignee == Some(to.id) {
+        if carries_on && task.assignee == Some(to.id) {
             // A stopped task (hub restart, a turn that ended without a report) goes back to
             // the session that still holds it: wake it rather than refuse.
             if task.status != TaskStatus::Stalled {
@@ -584,46 +585,70 @@ impl Orchestrator {
             .map(|r| r.trim().to_owned())
             .filter(|r| !r.is_empty())
             .or_else(|| task.report.failure.clone());
-        let (kind, reason) = if run.config.escalate == Some(to.id) {
-            let why = reason.unwrap_or_else(|| {
-                format!("{} moved it to the run's escalation teammate", caller.name)
-            });
-            (HandoffKind::Escalate, Some(why))
+        let kind = HandoffKind::Reassign;
+        // Worktree first: a task that never started has none, and nobody can take it there.
+        Self::worktree(&task)?;
+        let session = if fresh {
+            SegmentSession::New
         } else {
-            (HandoffKind::Reassign, reason)
+            SegmentSession::Keep
         };
-        let cwd = Self::worktree(&task)?;
-        // `to` itself is checked and moved in before the worker before goes: a refusal leaves
-        // the task as it was.
-        if !a.fresh {
-            self.take_self(&run, &task, &to, ClaimRole::Worker, a.restore)
-                .await?;
+        // What the person picked for the task fits the teammate it was for.
+        let own = task.worker_template == Some(to.id);
+        let plan = SegmentPlan {
+            session,
+            model: task.model.clone().filter(|_| own),
+            effort: task.effort.clone().filter(|_| own),
+            account: None,
+        };
+        let before = task.assignee;
+        // The same teammate again, in a new session (or its own conversation): it leaves its
+        // segment first, once its turn is over.
+        if before == Some(to.id) {
+            let _ = self.host.interrupt(to.id).await;
+            self.wait_idle(to.id).await;
+            crossagents_core::Handoff::end(
+                &mut task.handoffs,
+                before,
+                HandoffOutcome::Reassigned,
+            );
+            task.assignee = None;
+            if let Err(err) = self.let_go(run.id, to.id).await {
+                tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
+            }
         }
-        // The worker before: archived, or home (docs/tasks/S1.md §3.4).
-        crossagents_core::Handoff::end(
-            &mut task.handoffs,
-            task.assignee,
-            HandoffOutcome::Reassigned,
-        );
-        if let Some(old) = task.assignee.take()
-            && let Err(err) = self.let_go(run.id, old).await
+        // `to` is checked and moved in before the worker before goes: a refusal leaves the
+        // task as it was.
+        if let Err(err) = self
+            .take_self(&run, &task, &to, ClaimRole::Worker, a.restore, &plan)
+            .await
         {
-            tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
+            if before == Some(to.id) && task.status == TaskStatus::Running {
+                // It had left already: the task is nobody's until it is given again.
+                self.transition(&mut task, TaskStatus::Stalled).await?;
+            }
+            return Err(err);
         }
-        let worker = if a.fresh {
-            self.fresh_agent(
-                &task,
-                to.id,
-                &worker_name(&run, &task, to.id),
-                Role::Worker,
-                &cwd,
-            )
-            .await?
-        } else {
-            self.store.get_agent(&AgentKey::Id(to.id)).await?
-        };
+        // The worker before goes home.
+        if before != Some(to.id) {
+            crossagents_core::Handoff::end(
+                &mut task.handoffs,
+                task.assignee,
+                HandoffOutcome::Reassigned,
+            );
+            if let Some(old) = task.assignee.take()
+                && let Err(err) = self.let_go(run.id, old).await
+            {
+                tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
+            }
+            // The pick of the approval was for the teammate it was for.
+            task.model = None;
+            task.effort = None;
+        }
+        let worker = self.store.get_agent(&AgentKey::Id(to.id)).await?;
+        task.worker_session = None;
         task.worker_template = Some(to.id);
-        task.worker_fresh = a.fresh;
+        task.worker_fresh = fresh;
         task.worker_restore = a.restore;
         task.assignee = Some(worker.id);
         task.report.question = None;
@@ -639,16 +664,13 @@ impl Orchestrator {
                 kind,
                 left,
                 &worker,
-                a.fresh.then(|| to.name.clone()),
+                None,
                 reason,
             )
             .await?;
         self.notify_dispatched(caller.id, &task, &card).await;
-        let mut opening = brief::handover(&task, &card);
-        if let Some(pushed) = self.expertise_brief(&worker, &task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
-        // Handing the task over starts the new worker's run (multica §2.4).
+        let opening = brief::handover(&task, &card);
+        // Handing the task over starts the new worker's run.
         let envelope = self.relay_envelope(caller.id, opening);
         crate::attempts::begin(&mut task, Some(worker.id), Some(envelope.id));
         self.store_task(&mut task).await?;
@@ -689,7 +711,9 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Cancelled,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(&mut task, Some(TaskStatus::Cancelled))
+            .await;
         self.cleanup_worktree(&run, &task, !a.keep_branch, released.is_empty())
             .await;
         task.report.failure = Some(format!("cancelled by {}", caller.name));
@@ -734,7 +758,7 @@ impl Orchestrator {
             text: a.text.clone(),
         })
         .await;
-        // The Planner's wake table (multica §2.3): a progress note that addresses nobody wakes
+        // The Planner's wake table: a progress note that addresses nobody wakes
         // the lead to evaluate it; one that addresses another teammate does not, and the lead's
         // own note never wakes it.
         self.wake_lead_on_progress(&run, &task, caller, &a.text)
@@ -745,7 +769,7 @@ impl Orchestrator {
     /// The assignee says it is done: the task goes into `Verifying` (a fresh verification id
     /// on it) and the hub commits, runs any checks, records the verified commit and only then
     /// makes it `Passed` and relays the worker's summary. Nothing the issuer sees as done has
-    /// been unchecked (docs/TODO.md §九 ①).
+    /// been unchecked.
     ///
     /// A task already `Passed` and not yet accepted can be reported again: the worker kept
     /// working, so the new report is a new round, checked like the first one. Only a call
@@ -821,7 +845,6 @@ impl Orchestrator {
             task.report.diff_stat = None;
             task.report.verified_sha = None;
             task.report.unchecked = false;
-            task.report.related_lessons.clear();
         } else if !matches!(task.status, TaskStatus::Running | TaskStatus::Stalled) {
             return Err(CoreError::Conflict(format!(
                 "#{} is {:?}; only a task being worked on can be completed",
@@ -834,7 +857,7 @@ impl Orchestrator {
         task.report.failure = None;
         task.report.forced = None;
         task.report.interrupted = false;
-        // The run ends here, with a report; the task does not (multica §2.4).
+        // The run ends here, with a report; the task does not.
         crate::attempts::close(&mut task, TaskRunOutcome::Reported, None, false);
         let token = uuid::Uuid::new_v4().to_string();
         task.report.verification = Some(token.clone());
@@ -894,7 +917,7 @@ impl Orchestrator {
     /// the checks' own bookkeeping - the task still leaves `Verifying`: the error is written
     /// into its report as the failure and the report goes to its issuer as an unverified one.
     /// A verification that never lands would leave the task stuck, refused to accept, rework
-    /// or drop at once (docs/TODO.md §九 ①).
+    /// or drop at once.
     async fn report_done(
         self: &Arc<Self>,
         id: TaskId,
@@ -963,7 +986,6 @@ impl Orchestrator {
             None => rerun.clone(),
         };
         let check_ms = started.elapsed().as_millis() as u64;
-        let related = self.related_to_checks(&run.repo, &rerun).await;
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(id).await?;
         if !Self::still_verifying(&task, token) {
@@ -984,7 +1006,6 @@ impl Orchestrator {
         task.report.verified_sha = sha;
         task.report.unchecked = unchecked;
         task.report.verification = None;
-        task.report.related_lessons = related;
         self.transition(&mut task, TaskStatus::Passed).await?;
         if !checks.is_empty() {
             self.publish(EventKind::TaskCheckTimed {
@@ -1007,23 +1028,6 @@ impl Orchestrator {
         // (review.rs, `after_verified`).
         self.after_verified(&run, &mut task, worker).await;
         Ok(())
-    }
-
-    /// Lessons related to the output of the checks that failed; none when all passed.
-    async fn related_to_checks(
-        &self,
-        repo: &std::path::Path,
-        checks: &[crossagents_core::CheckResult],
-    ) -> Vec<crossagents_core::RelatedLesson> {
-        let output: Vec<&str> = checks
-            .iter()
-            .filter(|c| !c.passed)
-            .map(|c| c.output.as_str())
-            .collect();
-        if output.is_empty() {
-            return Vec::new();
-        }
-        self.related_lessons(repo, &output.join("\n")).await
     }
 
     /// A verification that failed on the way: the task is `Passed` at once, with the error as
@@ -1139,7 +1143,6 @@ impl Orchestrator {
         task.report.checks.clear();
         // Asked to check again: run them, whatever passed on this commit before.
         task.report.passed_on = None;
-        task.report.related_lessons.clear();
         let token = uuid::Uuid::new_v4().to_string();
         task.report.verification = Some(token.clone());
         self.transition(&mut task, TaskStatus::Verifying).await?;
@@ -1158,16 +1161,13 @@ impl Orchestrator {
         }))
     }
 
-    /// The assignee cannot finish: the task stalls and its issuer reads why, with the lessons
-    /// that may bear on it (also on its report, and returned).
+    /// The assignee cannot finish: the task stalls and its issuer reads why, 
     pub(crate) async fn give_up(
         &self,
         caller: &Agent,
         id: TaskId,
         reason: String,
-    ) -> Result<Vec<crossagents_core::RelatedLesson>, CoreError> {
-        // Looked up before the run's lock: a slow lookup holds up nobody else.
-        let related = self.related_lessons(&caller.cwd, &reason).await;
+    ) -> Result<(), CoreError> {
         let (run, _) = self.task_of(id).await?;
         let _guard = self.lock(run.id).await;
         let mut task = self.store.get_task(id).await?;
@@ -1176,7 +1176,6 @@ impl Orchestrator {
             return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
         task.report.failure = Some(reason.clone());
-        task.report.related_lessons = related.clone();
         crate::attempts::close(
             &mut task,
             TaskRunOutcome::GaveUp,
@@ -1188,20 +1187,17 @@ impl Orchestrator {
         } else {
             self.store_task(&mut task).await?;
         }
-        let hint = crate::lessons::related_text(&related)
-            .map(|t| format!("\n\n{t}"))
-            .unwrap_or_default();
         self.relay(
             task.issuer_or(run.planner),
             caller.id,
             format!(
-                "I cannot finish this: {}\n\n{}{hint}",
+                "I cannot finish this: {}\n\n{}",
                 reason.trim(),
                 brief::facts(&task)
             ),
             None,
         );
-        Ok(related)
+        Ok(())
     }
 
     pub(crate) async fn ask(
@@ -1237,7 +1233,7 @@ impl Orchestrator {
         );
         task.report.question = Some(question);
         task.report.question_message = Some(message);
-        // The turn ended with a question; the answer starts the next run (multica §2.4).
+        // The turn ended with a question; the answer starts the next run.
         crate::attempts::close(&mut task, TaskRunOutcome::Asked, None, false);
         if replaces.is_some() {
             self.store_task(&mut task).await?;
@@ -1278,7 +1274,7 @@ impl Orchestrator {
         let mut queued = false;
         if let Some(worker) = task.assignee {
             queued = self.host.is_busy(worker).await;
-            // The answer starts the worker's next run (multica §2.4).
+            // The answer starts the worker's next run.
             let envelope = self.relay_envelope(
                 caller.id,
                 format!(
@@ -1505,7 +1501,7 @@ impl Orchestrator {
             #[serde(default)]
             focus: Option<String>,
             /// `false`: the reviewer itself, with its conversation; unset, the task's plan
-            /// decides for its own reviewer and a named one is a new execution session.
+            /// decides for its own reviewer and a named one is a new segment too.
             #[serde(default)]
             fresh: Option<bool>,
             #[serde(default)]
@@ -1573,21 +1569,28 @@ impl Orchestrator {
         self.ws_for(run)
             .commit_all(&cwd, &format!("{}: {}", task.key, task.title))
             .await?;
-        let reviewer = if fresh {
-            self.fresh_agent(
-                task,
-                template,
-                &agent_name("r", run, task),
-                Role::Reviewer,
-                &cwd,
-            )
-            .await?
+        // The reviewer is a teammate too: it moves into the worktree for a segment of its
+        // own (a new CLI session by default, or its own conversation), and goes home when
+        // the task ends. Nobody is cloned for it.
+        let me = self.store.get_agent(&AgentKey::Id(template)).await?;
+        let session = if fresh {
+            SegmentSession::New
         } else {
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
-            self.take_self(run, task, &me, ClaimRole::Reviewer, restore)
-                .await?;
-            self.store.get_agent(&AgentKey::Id(template)).await?
+            SegmentSession::Keep
         };
+        self.take_self(
+            run,
+            task,
+            &me,
+            ClaimRole::Reviewer,
+            restore,
+            &SegmentPlan::new(session),
+        )
+        .await?;
+        let reviewer = self.store.get_agent(&AgentKey::Id(template)).await?;
+        task.reviewer_session = None;
+        // A review that waited for its reviewer is open: what it said while waiting is stale.
+        task.progress = None;
         task.reviewer = Some(reviewer.id);
         self.publish(EventKind::TaskReviewer {
             run_id: run.id,
@@ -1604,34 +1607,27 @@ impl Orchestrator {
         // A task that waited to be accepted is in review now: its notice no longer says so.
         self.settle_accept_notice(from, task, &format!("#{} is in review.", task.key))
             .await;
-        let text = self.review_message(run, task, &reviewer, focus).await;
+        let text = self.review_message(run, task, focus).await;
         self.relay(reviewer.id, from, text, None);
         Ok(reviewer)
     }
 
-    /// The brief of a review round of `task` for `reviewer`: the commit it reads (`reviewed_sha`),
-    /// the round (`attempt`), the last round's findings with the worker's answers, the checklist,
+    /// The brief of a review round of `task`: the commit it reads (`reviewed_sha`),
+    /// the round (`attempt`), the last round's findings with the worker's answers,
     /// and the task with its facts. Sent when the round opens, and again after a hub restart.
     pub(crate) async fn review_message(
         &self,
         run: &Run,
         task: &Task,
-        reviewer: &Agent,
         focus: Option<&str>,
     ) -> String {
         let focus = focus
             .map(|f| format!("{}\n\n", f.trim()))
             .unwrap_or_default();
-        // The judgements the reviewer is asked to answer pass/fail/na (EXPERTISE §6.3).
-        let checklist = self
-            .checklist_for(reviewer, task)
-            .await
-            .map(|text| format!("\n\n{text}"))
-            .unwrap_or_default();
         let before = crate::review::previous_round(&task.report);
         let sha = task.report.reviewed_sha.clone().unwrap_or_default();
         format!(
-            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{checklist}{}\n\n{}",
+            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{}\n\n{}",
             task.branch.as_deref().unwrap_or("?"),
             run.branch,
             task.report.review_attempt,
@@ -1651,7 +1647,7 @@ impl Orchestrator {
     /// Merges the task's verified commit into the run branch. A conflict leaves everything as
     /// it was and returns the conflicting hunks.
     ///
-    /// The gate (docs/TODO.md §九 ①): a task being verified is refused, `force` or not. A
+    /// The gate: a task being verified is refused, `force` or not. A
     /// plain accept needs every check to have passed and nothing to have changed since the
     /// checks; it merges the verified commit and nothing else. Failed or missing checks, a
     /// task with none, an interrupted verification, a stalled task and work done after the
@@ -1821,11 +1817,12 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Delivered,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(&mut task, Some(TaskStatus::Merged))
+            .await;
         self.cleanup_worktree(&run, &task, true, released.is_empty())
             .await;
         task.report.failure = None;
-        task.report.related_lessons.clear();
         // Accepting a stalled task stands in for the report its worker never sent.
         if task.status == TaskStatus::Stalled {
             self.transition(&mut task, TaskStatus::Passed).await?;
@@ -1840,7 +1837,7 @@ impl Orchestrator {
             &format!("#{} was accepted and merged.", task.key),
         )
         .await;
-        // Where the workflow goes next (multica §2.12): the step `spec.next` names is
+        // Where the workflow goes next: the step `spec.next` names is
         // released, or opened for the teammate it names, before the schedule pass starts it.
         let next = self.after_accept(&run, &task).await?;
         self.schedule(&mut run).await?;
@@ -1849,24 +1846,6 @@ impl Orchestrator {
         } else {
             json!("forced")
         };
-        // How this task ended lands on the expertise entries it used (EXPERTISE §4.6). The
-        // merge is done: a profile that cannot be updated must not make an accepted task look
-        // refused to its issuer.
-        let outcome = if crate::expertise::tools::was_reworked(&task) {
-            UsageOutcome::Reworked
-        } else {
-            UsageOutcome::MergedFirstTry
-        };
-        if let Err(err) = self.settle_usage(&task, outcome).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot settle expertise usage");
-        }
-        // What it did right is worth keeping: an example for the person (EXPERTISE §6.4). The
-        // merge stands even when the profile cannot hold the candidate.
-        if outcome == UsageOutcome::MergedFirstTry
-            && let Err(err) = self.candidate_from_first_try(&task).await
-        {
-            tracing::warn!(task = %task.key, error = %err, "cannot propose an expertise candidate");
-        }
         Ok(json!({
             "merged": true,
             "task": task_json(&task),
@@ -1944,7 +1923,7 @@ impl Orchestrator {
             )));
         };
         // Work that keeps going back and forth stops here, before anything changes: the tool
-        // says so and the lead has been told (multica §2.12).
+        // says so and the lead has been told.
         if self.reject_stopped(&run, &task).await? {
             return Ok(json!({
                 "task": task_json(&task),
@@ -1965,7 +1944,6 @@ impl Orchestrator {
         crossagents_core::Handoff::end(&mut task.handoffs, Some(worker), HandoffOutcome::Reworked);
         task.attempts += 1;
         task.report.failure = None;
-        task.report.related_lessons.clear();
         task.report.rework.push(a.notes.trim().to_owned());
         self.transition(&mut task, TaskStatus::Running).await?;
         self.settle_accept_notice(
@@ -1974,7 +1952,7 @@ impl Orchestrator {
             &format!("#{} went back to its worker.", task.key),
         )
         .await;
-        // Where it goes back to (multica §2.12): `spec.on_reject` names a step or a teammate
+        // Where it goes back to: `spec.on_reject` names a step or a teammate
         // whose fresh session takes it over; unset, or naming its own worker, it goes back to
         // its worker here, exactly as before.
         if let Some(name) = self
@@ -1983,7 +1961,7 @@ impl Orchestrator {
         {
             return Ok(json!({ "task": task_json(&task), "sent_back_to": name }));
         }
-        // The rework is the worker's next run (multica §2.4).
+        // The rework is the worker's next run.
         let envelope = self.relay_envelope(
             caller.id,
             format!(
@@ -1997,12 +1975,6 @@ impl Orchestrator {
         crate::attempts::begin(&mut task, Some(worker), Some(envelope.id));
         self.store_task(&mut task).await?;
         self.send_rework(&run, &task, worker, envelope, true).await;
-        // What went wrong, in the issuer's words, becomes a draft for the person (EXPERTISE
-        // §6.4). The task is already back with its worker: a profile that cannot hold the
-        // candidate only warns.
-        if let Err(err) = self.candidate_from_rework(&task, a.notes.trim()).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot propose an expertise candidate");
-        }
         Ok(json!({ "task": task_json(&task) }))
     }
 
@@ -2037,7 +2009,16 @@ impl Orchestrator {
             task.assignee,
             HandoffOutcome::Cancelled,
         );
-        let released = self.release_agents(&mut task).await;
+        let released = self
+            .release_agents_for(
+                &mut task,
+                Some(if a.requeue {
+                    TaskStatus::Pending
+                } else {
+                    TaskStatus::Cancelled
+                }),
+            )
+            .await;
         self.cleanup_worktree(&run, &task, true, released.is_empty())
             .await;
         task.worktree = None;
@@ -2060,11 +2041,6 @@ impl Orchestrator {
             &format!("#{} was dropped.", task.key),
         )
         .await;
-        // What it used counts as dropped, requeued or not (EXPERTISE §4.6), and the drop
-        // itself stands even when the profile cannot be updated.
-        if let Err(err) = self.settle_usage(&task, UsageOutcome::Dropped).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot settle expertise usage");
-        }
         self.schedule(&mut run).await?;
         Ok(json!({ "task": task_json(&task) }))
     }

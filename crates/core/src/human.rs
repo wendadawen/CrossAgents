@@ -1,4 +1,4 @@
-//! What agents put in front of the person (docs/tasks/H1.md §5.4): questions to answer and
+//! What agents put in front of the person: questions to answer and
 //! notes to read. They show in the GUI's 需要你 strip.
 
 use chrono::{DateTime, Utc};
@@ -33,13 +33,10 @@ pub enum HumanItemStatus {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum HumanAction {
-    /// The run hit its budget: the first option raises it by half and resumes, the second
-    /// cancels the run.
-    Budget,
-    /// An agent asks to do something dangerous (docs/tasks/DOGFOOD.md §7): the first option
+    /// An agent asks to do something dangerous: the first option
     /// allows it, anything else declines.
     Approval,
-    /// A conversation proposes doing the work on a branch of its own (docs/tasks/W1.md §6):
+    /// A conversation proposes doing the work on a branch of its own:
     /// the first option starts a Work with `detail` as its request and `text` as its title.
     Work,
 }

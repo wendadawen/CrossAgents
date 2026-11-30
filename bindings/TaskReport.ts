@@ -3,7 +3,6 @@ import type { CheckResult } from "./CheckResult";
 import type { FindingAnswer } from "./FindingAnswer";
 import type { MessageId } from "./MessageId";
 import type { PassedChecks } from "./PassedChecks";
-import type { RelatedLesson } from "./RelatedLesson";
 import type { ReviewFinding } from "./ReviewFinding";
 import type { ReviewVerdict } from "./ReviewVerdict";
 
@@ -48,7 +47,7 @@ review: string | null,
  */
 findings?: Array<ReviewFinding>, 
 /**
- * The reviewer's conclusion; absent in reports written before verdicts existed.
+ * The reviewer's conclusion; absent until the reviewer concludes.
  */
 verdict?: ReviewVerdict | null, 
 /**
@@ -58,7 +57,7 @@ rework: Array<string>,
 /**
  * The verification this report answers: a fresh id each time the task enters
  * `Verifying`. A report written for another one (a rework, or a later verification that
- * started meanwhile) is dropped instead of overwriting it (docs/TODO.md §九 ①).
+ * started meanwhile) is dropped instead of overwriting it.
  */
 verification: string | null, 
 /**
@@ -85,13 +84,8 @@ unchecked: boolean,
  */
 forced: string | null, 
 /**
- * Troubleshooting records whose words the failed checks' output contains: possibly
- * related, not confirmed to apply (docs/tasks/LESSONS.md §4.5).
- */
-related_lessons?: Array<RelatedLesson>, 
-/**
  * The commit the open review reads: the verified commit it was opened on. A verdict for
- * another commit, or a second one for the same round, is refused (docs/TODO.md §九 ①).
+ * another commit, or a second one for the same round, is refused.
  */
 reviewed_sha?: string, 
 /**
@@ -110,9 +104,4 @@ finding_seq?: number,
 /**
  * The worker's answers to the findings of the last review, as its last report gave them.
  */
-answers?: Array<FindingAnswer>, 
-/**
- * The first cap of the task's budget it went over, in words (`task.budget`). While it is set,
- * the hub does not send the task back, or continue it, on its own: the lead decides.
- */
-budget_over?: string | null, };
+answers?: Array<FindingAnswer>, };

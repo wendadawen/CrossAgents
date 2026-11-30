@@ -1,4 +1,4 @@
-//! What a project declares for the hub (docs/tasks/DOGFOOD.md §9): `crossagents.toml` at the
+//! What a project declares for the hub: `crossagents.toml` at the
 //! root of the checkout.
 //!
 //! ```toml
@@ -14,22 +14,22 @@
 //! # Toolchain defaults (`presets.rs`): left out, every preset whose marker file is at the
 //! # root; listed, only those; `[]`, none.
 //! presets = ["rust"]
-//! # Programs the run worktree's PATH sends through the executor (docs/tasks/LOCKS.md §4.6);
+//! # Programs the run worktree's PATH sends through the executor;
 //! # left out, those the enabled presets carry (Rust: `cargo`); `[]`, none.
 //! shims = ["cargo"]
-//! # Run by the hub in a fresh worktree before an agent gets it, for dependencies
-//! # (docs/tasks/TOOLCHAIN.md §7). `dir` is relative to the checkout; `paths` are what the
+//! # Run by the hub in a fresh worktree before an agent gets it, for dependencies.
+//! # `dir` is relative to the checkout; `paths` are what the
 //! # worktree has to have for the command to be worth running (left out: every worktree).
 //! setup = [{ command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] }]
 //!
 //! [run.env]
-//! # For agents and checks in the run's worktrees (docs/tasks/TOOLCHAIN.md §3), over a
+//! # For agents and checks in the run's worktrees, over a
 //! # preset's; `false` drops a preset's. `{build}` is the worktree's own build directory,
 //! # `{checkout}` the worktree.
 //! CARGO_TARGET_DIR = "{build}/cargo"
 //!
 //! [resources]
-//! # What a build in a run worktree holds while it runs (docs/tasks/LOCKS.md §3): the name an
+//! # What a build in a run worktree holds while it runs: the name an
 //! # executor command asks for, where it is (the same placeholders as in [run.env]), and
 //! # `access = "exclusive"` (the default) or `"shared"`. A `scope` other than `local` is not
 //! # supported yet (§1). A resource named here replaces the preset's of that name.
@@ -47,7 +47,7 @@ use crate::presets::{self, Preset};
 pub const FILE: &str = "crossagents.toml";
 
 /// The environment variable agents and checks in a run worktree get the resources in: a JSON
-/// array of `{"name", "path", "access"}` (docs/tasks/LOCKS.md §3).
+/// array of `{"name", "path", "access"}`.
 pub const RESOURCES_ENV: &str = "CROSSAGENTS_RESOURCES";
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -89,7 +89,7 @@ impl CheckLevel {
     }
 }
 
-/// What a check is told about the change it checks (docs/tasks/DOGFOOD.md §9), so that a
+/// What a check is told about the change it checks, so that a
 /// project can test only what the change touches: the files it changed, newline-separated
 /// and relative to the checkout, against [`BASE_ENV`]. Unset when that is not known (the
 /// list could not be read, or it is too long for the environment): test everything then.
@@ -184,7 +184,7 @@ struct Run {
     shims: Option<Vec<String>>,
     #[serde(default)]
     env: BTreeMap<String, EnvValue>,
-    /// Worktree setup commands (`setup.rs`, docs/tasks/TOOLCHAIN.md §7).
+    /// Worktree setup commands (`setup.rs`).
     #[serde(default)]
     setup: Vec<crate::setup::SetupDecl>,
 }
@@ -202,7 +202,6 @@ struct ResourceDecl {
 }
 
 /// How a command holds a resource: alone, or alongside others that only read it
-/// (docs/tasks/LOCKS.md §3).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum ResourceAccess {
@@ -383,7 +382,7 @@ pub fn preset_env(dir: &Path) -> RunEnv {
 }
 
 /// The resources agents and checks hold in a run worktree: the presets', then the project's
-/// over them by name, sorted by name (docs/tasks/LOCKS.md §3).
+/// over them by name, sorted by name.
 pub fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
@@ -391,7 +390,6 @@ pub fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
 }
 
 /// `dir`'s `[run] shims`: what it lists; left out, those the presets it turns on carry
-/// (LOCKS §4.6).
 pub fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
@@ -399,7 +397,7 @@ pub fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
 }
 
 /// `dir`'s `[run] setup`, as written: the commands the hub runs in a fresh worktree before an
-/// agent gets it (`setup.rs`, docs/tasks/TOOLCHAIN.md §7).
+/// agent gets it (`setup.rs`).
 pub fn run_setup(dir: &Path) -> Result<Vec<crate::setup::SetupDecl>, String> {
     Ok(read(dir)?.run.setup)
 }
@@ -463,7 +461,7 @@ fn check_resource(name: &str, decl: &ResourceDecl) -> Result<(), String> {
             return Err(format!(
                 "{FILE} is not valid: [resources] {name} has scope = \"{scope}\"; this version \
                  has only local resources (a `shared` one would need several machines and a hub \
-                 to coordinate them, docs/tasks/LOCKS.md §1)"
+                 to coordinate them)"
             ));
         }
     }
@@ -878,14 +876,14 @@ ui = { path = "{build}/ui", access = "shared" }
     fn a_resource_that_makes_no_sense_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(FILE);
-        // A resource several machines share is not this version's (LOCKS §1, §7 item 10).
+        // A resource several machines share is not this version's.
         std::fs::write(
             &file,
             "[resources]\ndb = { path = \"//nas/db\", scope = \"shared\" }\n",
         )
         .unwrap();
         let err = run_resources(dir.path()).unwrap_err();
-        assert!(err.contains("scope") && err.contains("LOCKS.md"), "{err}");
+        assert!(err.contains("scope"), "{err}");
         // So is anything else but `local`.
         std::fs::write(
             &file,
@@ -927,7 +925,7 @@ ui = { path = "{build}/ui", access = "shared" }
         )
         .unwrap();
         assert_eq!(run_shims(dir.path()).unwrap(), ["cargo", "cc"]);
-        // `[]` turns them all off (LOCKS §4.6).
+        // `[]` turns them all off.
         std::fs::write(&file, "[run]\nshims = []\n").unwrap();
         assert!(run_shims(dir.path()).unwrap().is_empty());
     }

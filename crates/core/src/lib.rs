@@ -7,41 +7,39 @@ pub mod attachment;
 pub mod bus;
 pub mod claim;
 pub mod cli;
-pub mod council;
 pub mod device;
 pub mod driver;
 pub use device::{Device, DeviceKind, DeviceLevel, DeviceOs};
 pub mod error;
 pub mod event;
 pub mod exec;
-pub mod expertise;
 pub mod handoff;
 pub mod human;
 pub mod ids;
-pub mod lesson;
 pub mod model;
 pub mod names;
 pub mod note;
 pub mod notify;
 pub mod policy;
 pub mod process;
+pub mod segment;
 pub mod state;
 pub mod store;
 pub mod tool;
 
 pub use account::{
-    Account, AccountProvider, AccountStatus, CodebuddySite, Credits, DataSource, EGRESS_ENV,
-    EgressPolicy, EgressRecord, LimitGroup, LoginCommand, ModelInfo, RateWindow, RequestUsage,
-    ResetCredit, SessionUsage, TokenTotals, mask_email,
+    ACCOUNT_ENV_NAMES, API_KEY_FILE, Account, AccountApi, AccountProvider, AccountStatus, Credits,
+    DataSource, EGRESS_ENV, EgressPolicy, EgressRecord, LimitGroup, LoginCommand,
+    MACHINE_LOGIN_LABEL, ModelInfo, ModelSpeed, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, RateWindow, RequestUsage,
+    ResetCredit, SessionUsage, TokenTotals, account_env_keys_among, api_key_hint,
+    inherited_account_env_keys, is_inherited_account_env_key, machine_login_only_message,
+    mask_email, read_api_key, remove_api_key, terminal_unset_names, write_api_key,
 };
 pub use attachment::{Attachment, AttachmentKind, AttachmentSupport, Prompt};
 pub use bus::EventBus;
 pub use bus::{ViewerGuard, Viewers};
-pub use claim::{AgentClaim, AgentNow, ClaimRole, NowKind, SessionOf};
+pub use claim::{AgentClaim, AgentNow, ClaimRole, NowKind};
 pub use cli::{CliSource, CliStatus, Located};
-pub use council::{
-    CouncilMemberResponse, CouncilMemberSpec, CouncilMode, CouncilRecord, CouncilStatus,
-};
 pub use driver::{
     AgentCommand, AgentCommandKind, Capabilities, ContextPart, Driver, DriverKind, DriverSession,
     ExitCause, FileChange, McpServerSpec, OutputStream, PermissionDecision, PermissionHandler,
@@ -54,18 +52,9 @@ pub use event::{
     EVENT_SCHEMA_VERSION, Envelope, Event, EventKind, EventSink, MessageSource, QueuedReason,
     RoundNotice, RoundSource,
 };
-pub use expertise::{
-    Candidate, CandidateOrigin, CandidateStatus, EntryKind, EntryStats, EntryStatus, Example,
-    ExpertiseEntry, OwnerKind, PERSON_OWNER_ID, SourceRef, UsageOutcome, UsageRecord, UsageSource,
-    estimate_tokens,
-};
 pub use handoff::{Handoff, HandoffKind, HandoffOutcome};
 pub use human::{HumanAction, HumanItem, HumanItemKind, HumanItemStatus};
 pub use ids::{AgentId, HandoffId, MessageId, RunId, SessionId, TaskId, WorkId};
-pub use lesson::{
-    Evidence, ISSUE_PREFIX, IssueRef, Lesson, LessonOutcome, LessonStatus, Project, ProjectPath,
-    RelatedLesson, Triage, TriageRecord, TriageStep,
-};
 pub use model::{
     Agent, AgentProfile, AgentStatus, CONTEXT_LOST, CheckResult, ChecksState, ContinuationState,
     FindingAnswer, FindingStatus, Health, HistoryTask, LandMode, Landing, LeadPlace, NameSource,
@@ -74,11 +63,14 @@ pub use model::{
     WorkspaceVcs,
     validate_agent_name, validate_slug,
 };
-pub use note::{EXTERNAL_PLUGIN, Note, NoteScope};
+pub use note::{Note, NoteScope};
 pub use notify::{NoticeClass, PendingNotice, Reminder, Watch, WatchOn, WatchTarget};
 pub use policy::{
-    ApprovalPolicy, AskPolicy, Budget, ContinuationPolicy, DEFAULT_REWORK_NEW_SESSION_TOKENS,
-    LandPolicy, LeadPhase, LeadPhaseModels, PlanApproval, RunPolicy, TaskBudget,
+    ApprovalPolicy, AskPolicy, ContinuationPolicy, DEFAULT_REWORK_NEW_SESSION_TOKENS,
+    LandPolicy, PlanApproval, RunPolicy,
+};
+pub use segment::{
+    NEW_SESSION, RESUME_SESSION, SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession,
 };
 pub use state::TaskStatus;
 pub use store::{AgentKey, SessionSearchHit, SessionSearchQuery, Store};

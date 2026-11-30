@@ -1,5 +1,5 @@
 //! Shims: a program name that is really this executable, so that a command a person or an
-//! agent types goes through the executor (`docs/tasks/LOCKS.md` §4.6).
+//! agent types goes through the executor.
 //!
 //! ```text
 //! <home>/shims/<version>/cargo(.exe)  a hard link to the crossagents executable (a copy

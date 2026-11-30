@@ -1,6 +1,6 @@
 //! Claude Code's stream-json protocol: launch arguments, the messages we send, and the
 //! translation of what it prints into hub events. Pure functions, so the protocol is tested
-//! without a `claude` process. Shapes: docs/research/claude-stream-json.md.
+//! without a `claude` process.
 
 use std::collections::{HashMap, HashSet};
 
@@ -79,16 +79,6 @@ const CODEBUDDY_KEPT_ENV: [&str; 3] = [
     "CODEBUDDY_INTERNET_ENVIRONMENT",
 ];
 
-/// `QODER_*` variables a session keeps when started from inside another Qoder session:
-/// credentials and region selection, never the enclosing session's id or runtime role.
-const QODER_KEPT_ENV: [&str; 5] = [
-    "QODER_PERSONAL_ACCESS_TOKEN",
-    "QODER_SERVICE_ACCOUNT_KEY",
-    "QODERCN_SERVICE_ACCOUNT_KEY",
-    "QODER_SDK_ACCESS_TOKEN",
-    "QODER_REGION",
-];
-
 impl Flavor {
     /// The CLI's name, for messages.
     pub fn program(self) -> &'static str {
@@ -112,25 +102,20 @@ impl Flavor {
                         .iter()
                         .any(|kept| kept.eq_ignore_ascii_case(key))
             }
-            Self::Qoder => {
-                let upper = key.to_ascii_uppercase();
-                (upper.starts_with("QODER_")
-                    || upper.starts_with("QODERCLI_")
-                    || upper.starts_with("QODERCN_"))
-                    && !QODER_KEPT_ENV
-                        .iter()
-                        .any(|kept| kept.eq_ignore_ascii_case(key))
-            }
-            Self::Claude => false,
+            // Qoder's own variables and everything else that routes or signs in a CLI of the
+            // person's own (`crossagents_core::is_inherited_account_env_key`): only the
+            // account's environment, applied after this, reaches the CLI.
+            Self::Qoder => crossagents_core::is_inherited_account_env_key(key),
+            Self::Claude => crossagents_core::is_inherited_account_env_key(key),
         }
     }
 
     /// The host this CLI reaches through the proxy, which
     /// [`crate::process::check_proxy`] checks before a session starts.
     ///
-    /// `ANTHROPIC_BASE_URL` wins when the agent's environment sets it: a Profile may point
-    /// Claude Code at a gateway instead (see `docs/DESIGN.md`), and the CLI then never
-    /// calls the vendor at all. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
+    /// `ANTHROPIC_BASE_URL` wins when the agent's environment sets it: a relay account points
+    /// Claude Code at a gateway, and the CLI then never calls the vendor at all. Only the
+    /// agent's own environment counts, never the hub's: a CLI does not inherit that. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
     /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`, and Qoder CLI talks to
     /// `api.qoder.sh` (or `gateway.qoder.com.cn` for the mainland site).
     pub fn api_host(self, env: &[(String, String)]) -> String {
@@ -159,8 +144,7 @@ impl Flavor {
                     .iter()
                     .rev()
                     .find(|(key, _)| key.eq_ignore_ascii_case("QODER_REGION"))
-                    .map(|(_, value)| value.clone())
-                    .or_else(|| std::env::var("QODER_REGION").ok());
+                    .map(|(_, value)| value.clone());
                 if region
                     .as_deref()
                     .is_some_and(|r| r.eq_ignore_ascii_case("cn"))
@@ -174,15 +158,14 @@ impl Flavor {
     }
 }
 
-/// The host of `ANTHROPIC_BASE_URL`, taken from the agent's own environment first and the
-/// hub's second: a child inherits both.
+/// The host of `ANTHROPIC_BASE_URL` in the agent's own environment: the hub's is not
+/// inherited by the child, so it is not read.
 fn base_url_host(env: &[(String, String)]) -> Option<String> {
     let value = env
         .iter()
         .rev()
         .find(|(key, _)| key.eq_ignore_ascii_case("ANTHROPIC_BASE_URL"))
-        .map(|(_, value)| value.clone())
-        .or_else(|| std::env::var("ANTHROPIC_BASE_URL").ok())?;
+        .map(|(_, value)| value.clone())?;
     let rest = value.trim();
     let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -238,7 +221,7 @@ pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     }
     // Only `--mcp-config` counts, so nothing from the CLI's own settings arrives with the
     // session. Claude Code and Qoder need that; CodeBuddy reads its own `mcp.json` and loading
-    // it twice would start those servers twice (docs/research/multica.md §2.10).
+    // it twice would start those servers twice.
     // NOTE: `qodercli >= 1.1.101` rejects `--permission-prompt-tool stdio` when combined with
     // `--input-format stream-json`, so only Claude Code receives that flag.
     if matches!(flavor, Flavor::Claude | Flavor::Qoder) {
@@ -321,7 +304,7 @@ pub fn user_message(session_id: &str, uuid: &str, content: Value) -> Value {
     })
 }
 
-/// A message with its files as Anthropic content blocks (docs/tasks/DOGFOOD.md §3): images
+/// A message with its files as Anthropic content blocks: images
 /// and PDFs as base64 blocks, small text files as text, the rest by path. Just the text when
 /// there are no files.
 pub fn user_content(prompt: &crossagents_core::Prompt) -> Value {
@@ -761,7 +744,7 @@ fn model_key(name: &str) -> String {
 }
 
 /// CodeBuddy's usage, which is not Claude Code's although the frames look alike (verified
-/// against codebuddy 2.173.0 and its transcripts, docs/USAGE-TRIM.md §7):
+/// against codebuddy 2.173.0 and its transcripts):
 /// - `input_tokens` is the whole prompt; `cache_read_input_tokens` is the part served from
 ///   the cache and `cache_creation_input_tokens` the rest (the cache misses), both already
 ///   inside `input_tokens`. Claude Code's `input_tokens` leaves both out.
@@ -863,7 +846,6 @@ impl Translator {
         };
         known(self.model.as_deref())
             .or_else(|| known(self.launch_model.as_deref()))
-            .or_else(|| crate::context_window::context_window_for(self.model.as_deref()))
             .unwrap_or(0)
     }
 
@@ -2198,8 +2180,13 @@ mod tests {
         assert!(Flavor::Qoder.withholds("QODER_CONFIG_DIR"));
         assert!(Flavor::Qoder.withholds("QODERCLI_SESSION_ID"));
         assert!(Flavor::Qoder.withholds("QODERCN_RUNTIME"));
-        assert!(!Flavor::Qoder.withholds("QODER_PERSONAL_ACCESS_TOKEN"));
-        assert!(!Flavor::Qoder.withholds("QODER_REGION"));
+        // The person's own credentials and routing are withheld too: only the account's own
+        // environment, applied after this, reaches the CLI.
+        assert!(Flavor::Qoder.withholds("QODER_PERSONAL_ACCESS_TOKEN"));
+        assert!(Flavor::Qoder.withholds("QODER_REGION"));
+        assert!(Flavor::Qoder.withholds("ANTHROPIC_BASE_URL"));
+        assert!(Flavor::Claude.withholds("ANTHROPIC_AUTH_TOKEN"));
+        assert!(Flavor::Claude.withholds("CLAUDE_CONFIG_DIR"));
         assert!(!Flavor::Qoder.withholds("HTTPS_PROXY"));
 
         let unset = vec![
@@ -2484,8 +2471,8 @@ mod tests {
     }
 
     /// A new process does not know its window until the first turn's `result`: the deltas
-    /// before it say the model's best-known one, so the context ring is there from the first
-    /// request (docs/design/v4 第 16 点), and the window the result says wins after it.
+    /// before it say 0 (never a guess from the name), and the window the result says wins
+    /// after it.
     #[test]
     fn a_new_translator_reports_the_model_s_window_before_the_result() {
         let delta = json!({ "type": "stream_event", "event": { "type": "message_delta",
@@ -2496,14 +2483,14 @@ mod tests {
         };
 
         let mut t = Translator::with_model(Flavor::Claude, Some("claude-opus-5-5".into()));
-        assert_eq!(size_of(&t.translate(&delta)), 200_000);
+        assert_eq!(size_of(&t.translate(&delta)), 0);
 
         // The launch named no model: `system/init` says it.
         let mut t = Translator::new(Flavor::Claude);
         t.translate(
             &json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5[1m]" }),
         );
-        assert_eq!(size_of(&t.translate(&delta)), 1_000_000);
+        assert_eq!(size_of(&t.translate(&delta)), 0);
 
         // The result's window wins from then on.
         let (_, end) = t.turn_end(
@@ -2582,8 +2569,8 @@ mod tests {
         let known = HashMap::from([("claude-opus-5-5".to_owned(), 1_000_000)]);
         let mut t =
             Translator::with_known_windows(Flavor::Claude, Some("opus".into()), known.clone());
-        // Before init: the launch name is not known, so the guess.
-        assert_eq!(window_size(&t.translate(&window_delta(10))), 200_000);
+        // Before init: the launch name is not known, so no window.
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 0);
         // After init: the CLI's id is in the record.
         t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
         assert_eq!(window_size(&t.translate(&window_delta(20))), 1_000_000);
@@ -2607,7 +2594,7 @@ mod tests {
             &json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-sonnet-5-5" } } }),
         );
-        assert_eq!(window_size(&t.translate(&window_delta(40))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(40))), 0);
     }
 
     #[test]
@@ -2621,7 +2608,7 @@ mod tests {
         assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
         t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
-        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
 
         // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
         let mut t = Translator::with_known_windows(
@@ -2633,10 +2620,10 @@ mod tests {
         t.model_switched("sonnet");
         assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
         t.model_switched("haiku");
-        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
         t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
-        assert_eq!(window_size(&t.translate(&window_delta(30))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(30))), 0);
     }
 
     /// The GUI reads the turn's output rate from usage events: the deltas of a streaming turn
@@ -3090,7 +3077,7 @@ mod tests {
 
     #[test]
     fn quota_from_rate_limit_events_and_get_usage() {
-        // As seen live on a Pro account (docs/research/claude-stream-json.md).
+        // As seen live on a Pro account.
         let event = rate_limit_event(
             &json!({ "status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.65,
             "unifiedWindows": { "seven_day": { "utilization": 0.65, "resetsAt": 1793084400 }, "five_hour": { "utilization": 0.19, "resetsAt": 1792656600 } } }),

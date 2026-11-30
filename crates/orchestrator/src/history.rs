@@ -1,7 +1,7 @@
-//! What a run leaves behind in its workspace (docs/tasks/R1.md §3): runs are hard-deleted
+//! What a run leaves behind in its workspace: runs are hard-deleted
 //! (`delete.rs`), so the record of what a run did is kept apart from it. It is written when the
 //! run reaches a terminal state, again when it lands (the landing is part of what it did), and
-//! once more just before a delete, so a run that ended before this record existed is kept too.
+//! once more just before a delete.
 //! `delete_run` never deletes it: the workspace's history outlives the runs in it.
 
 use chrono::Utc;

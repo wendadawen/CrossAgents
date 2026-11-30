@@ -1,4 +1,4 @@
-//! How relayed content is laid out (docs/tasks/H1.md §2: relay, do not speak). Everything
+//! How relayed content is laid out. Everything
 //! here formats what someone else wrote — the person's request, a task's spec, a worker's
 //! summary — plus the facts the hub knows (ids, branches, diff stats, check results).
 //! How to act on it is in each role's guide (`protocol.rs`), not in these messages.
@@ -17,7 +17,7 @@ const KICKOFF_SEPARATOR: &str = "\n\n---\nrun: ";
 
 /// A run whose plan waits for the person: the lead writes the tasks, the person staffs them.
 /// Without this the lead reads its guide's "do it yourself" as permission to skip the plan,
-/// and no plan ever reaches the person (docs/AGENT-WORKSPACE.md §6.1).
+/// and no plan ever reaches the person.
 const PLAN_WAITS: &str = "\nplan: the person approves it and picks who runs each task. Before you \
      change anything, call `plan_submit` with every task and what its session must do — write \
      each spec.goal so a worker who sees only it and the repository can do the work. Do not \
@@ -26,7 +26,7 @@ const PLAN_WAITS: &str = "\nplan: the person approves it and picks who runs each
 
 /// The dispatch protocol, appended to the lead's kickoff as a fixed section: the lead runs the
 /// work by delegating, and each time it is woken to evaluate it leaves one line saying what it
-/// decided (docs/research/multica.md §2.3). The person cannot edit it away.
+/// decided. The person cannot edit it away.
 pub const DISPATCH: &str = "\ndispatch: you run the work by delegating it, not by doing a \
      member's task yourself. Hand a task over with `task_create` or `task_assign` and stop \
      there: the member works it and reports back, and you check the report. Whenever you are \
@@ -69,8 +69,6 @@ pub struct Carryover {
     pub previous: Run,
     /// The team note [`CONSTRAINTS_NOTE`], verbatim.
     pub constraints: Option<String>,
-    /// Problems the previous round recorded that nobody has sorted: (key, text).
-    pub issues: Vec<(String, String)>,
     /// What the previous round left waiting for the person.
     pub waiting: Vec<String>,
 }
@@ -109,13 +107,6 @@ pub fn handoff(request: &str, carry: &Carryover) -> String {
     }
     out.push_str("\n\n4. Open items:");
     let before = out.len();
-    for (key, text) in &carry.issues {
-        let _ = write!(
-            out,
-            "\n- a problem recorded and not sorted yet ({key}): {}",
-            crate::engine::first_line(text, 240)
-        );
-    }
     for text in &carry.waiting {
         let _ = write!(
             out,
@@ -149,7 +140,7 @@ pub fn kickoff(
     checks: &Result<RunChecks, String>,
     env: Option<&RunEnv>,
     sessions: &str,
-    strengths: &Strengths,
+    busy: &Busy,
 ) -> String {
     kickoff_with(
         run,
@@ -158,12 +149,12 @@ pub fn kickoff(
         checks,
         env,
         sessions,
-        strengths,
+        busy,
         &crate::machine::current(),
     )
 }
 
-/// [`kickoff`] with the machine its toolchain line describes (docs/tasks/SELF.md B4): a test
+/// [`kickoff`] with the machine its toolchain line describes: a test
 /// gives a fake one, and the hub gives what it probed.
 #[allow(clippy::too_many_arguments)]
 pub fn kickoff_with(
@@ -173,14 +164,14 @@ pub fn kickoff_with(
     checks: &Result<RunChecks, String>,
     env: Option<&RunEnv>,
     sessions: &str,
-    strengths: &Strengths,
+    busy: &Busy,
     machine: &crate::machine::Machine,
 ) -> String {
     let mut out = run.request.trim().to_owned();
     out.push_str(KICKOFF_SEPARATOR);
     if run.leads_in_place() {
         if run.versioned() {
-            // The lead's own directory, which the hub leaves alone (docs/tasks/LEAD.md §4).
+            // The lead's own directory, which the hub leaves alone.
             let _ = write!(
                 out,
                 "{} (run_id: {}) · you work in {} itself, on branch {}: the hub keeps no branch \
@@ -235,19 +226,19 @@ pub fn kickoff_with(
         }
     }
     // What the machine the session runs on offers: a fact, so that a turn is not spent finding
-    // out that `python` here is Windows' Store placeholder (docs/tasks/SELF.md B4).
+    // out that `python` here is Windows' Store placeholder.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n{line}");
     }
     out.push_str(DISPATCH);
-    out.push_str(&roster(team, default_worker, strengths));
+    out.push_str(&roster(team, default_worker, busy));
     if !team.iter().any(|a| a.id == default_worker) {
         // No worker was picked: tasks, if any, run on the lead's model.
         out.push_str(
             "\nno default worker on the team: a task you assign to nobody goes to a copy of you",
         );
     }
-    // The workspace's sessions, for working with one of them itself (docs/tasks/S1.md §3.6).
+    // The workspace's sessions, for working with one of them itself.
     out.push_str(sessions);
     out
 }
@@ -347,39 +338,23 @@ pub fn verification(run: &Run) -> Option<String> {
     })
 }
 
-/// Titles that only repeat the deprecated role (or the old lead word): no title at all.
-const ROLE_WORDS: &[&str] = &["worker", "planner", "reviewer", "lead", "coder", "主导"];
+/// Task keys each teammate holds now (as worker or reviewer), across active runs.
+pub type Busy = std::collections::HashMap<AgentId, Vec<String>>;
 
-/// The agent's title, unless it is just a legacy role word.
-fn real_title(title: Option<&str>) -> Option<&str> {
-    let title = title?.trim();
-    let role_word = ROLE_WORDS.iter().any(|w| title.eq_ignore_ascii_case(w));
-    (!title.is_empty() && !role_word).then_some(title)
-}
-
-/// Expertise domains per agent (see [`crate::relations::strengths`]).
-pub type Strengths = std::collections::HashMap<AgentId, Vec<String>>;
-
-/// The team: who is good at what, for picking assignees.
-pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths) -> String {
+/// The team, for picking assignees: name · model (reasoning effort) · idle or what it is on.
+pub fn roster(team: &[Agent], default_worker: AgentId, busy: &Busy) -> String {
     let line = |a: &Agent| {
-        let title = real_title(a.profile.title.as_deref());
-        let who = match (&a.profile.display_name, title) {
-            (Some(name), Some(title)) => Some(format!("{name}, {title}")),
-            (Some(name), None) => Some(name.clone()),
-            (None, Some(title)) => Some(title.to_owned()),
-            (None, None) => None,
-        };
         let model = a.model.as_deref().unwrap_or(&a.plugin);
-        let mut s = match who {
-            Some(who) => format!("- {} — {who} · {model}", a.name),
-            None => format!("- {} — {model}", a.name),
-        };
-        if let Some(good) = strengths.get(&a.id).filter(|g| !g.is_empty()) {
-            let _ = write!(s, " · good at: {}", good.join(", "));
+        let mut s = format!("- {} — {model}", a.name);
+        if let Some(effort) = a.config.get("effort").and_then(|v| v.as_str()) {
+            let _ = write!(s, " (effort {effort})");
         }
-        if let Some(persona) = &a.profile.persona {
-            let _ = write!(s, ". {}", first_sentence(persona, 160));
+        match busy.get(&a.id).filter(|keys| !keys.is_empty()) {
+            Some(keys) => {
+                let keys: Vec<String> = keys.iter().map(|k| format!("#{k}")).collect();
+                let _ = write!(s, " · busy on {}", keys.join(", "));
+            }
+            None => s.push_str(" · idle"),
         }
         if a.id == default_worker {
             s.push_str(" (default)");
@@ -465,7 +440,7 @@ pub fn assignment(task: &Task) -> String {
     assignment_with(task, &crate::machine::current())
 }
 
-/// [`assignment`] with the machine its toolchain line describes (docs/tasks/SELF.md B4): a
+/// [`assignment`] with the machine its toolchain line describes: a
 /// test gives a fake one, and the hub gives what it probed.
 pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String {
     let mut out = format!(
@@ -473,7 +448,7 @@ pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String
          ends without a report leaves the task stalled.",
         self::task(task)
     );
-    // What the machine the worker runs on offers (docs/tasks/SELF.md B4).
+    // What the machine the worker runs on offers.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n\n{line}");
     }
@@ -487,7 +462,7 @@ pub fn handover(task: &Task, card: &Handoff) -> String {
     handover_with(task, card, &crate::machine::current())
 }
 
-/// [`handover`] with the machine its toolchain line describes (docs/tasks/SELF.md B4).
+/// [`handover`] with the machine its toolchain line describes.
 pub fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Machine) -> String {
     let mut out = assignment_with(task, machine);
     if card.kind == HandoffKind::Assign && card.reason.is_none() {
@@ -497,7 +472,6 @@ pub fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Mach
         HandoffKind::Assign => "assigned",
         HandoffKind::Reassign => "reassigned",
         HandoffKind::Reroute => "rerouted",
-        HandoffKind::Escalate => "escalated",
     };
     let _ = write!(
         out,
@@ -577,7 +551,7 @@ pub struct ReworkFacts {
 }
 
 /// The first message of a new model session of the same worker, when its work came back and
-/// the session it had was over the context threshold (docs/USAGE-TRIM.md §8): the
+/// the session it had was over the context threshold: the
 /// assignment, the work so far as the hub's records have it (not a summary a model wrote),
 /// then `returned` — what the worker would have been sent in its old session: the failed
 /// checks or the review's findings, and the rework footer.
@@ -659,22 +633,6 @@ pub fn checks(checks: &[CheckResult]) -> String {
     }
 }
 
-/// Up to the first sentence of `text`, at most `max` characters.
-fn first_sentence(text: &str, max: usize) -> String {
-    let text = text.trim();
-    let end = text
-        .char_indices()
-        .find(|&(_, c)| matches!(c, '.' | '。' | '\n'))
-        .map_or(text.len(), |(i, c)| i + c.len_utf8());
-    let sentence = text[..end].trim_end_matches('\n');
-    if sentence.chars().count() > max {
-        let cut: String = sentence.chars().take(max).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        sentence.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -702,11 +660,14 @@ mod tests {
             reviewer_template: None,
             worker_fresh: true,
             worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
             reviewer_fresh: true,
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -736,46 +697,37 @@ mod tests {
             config: serde_json::Value::Null,
             status: crossagents_core::AgentStatus::Stopped,
             created_at: Utc::now(),
-            profile: crossagents_core::AgentProfile {
-                display_name: Some(name.into()),
-                title: Some("builds things".into()),
-                ..crossagents_core::AgentProfile::default()
-            },
+            profile: crossagents_core::AgentProfile::default(),
         }
     }
 
     #[test]
-    fn roster_lines_drop_role_titles_and_say_strengths() {
+    fn roster_lines_say_model_effort_and_whether_it_is_idle() {
         let rex = agent("Rex");
-        let mut bare = agent("pal");
-        bare.profile = crossagents_core::AgentProfile::default();
-        bare.model = Some("haiku".into());
-        let mut legacy = agent("leo");
-        legacy.profile.display_name = None;
-        legacy.profile.title = Some("Reviewer".into());
-        legacy.profile.persona = Some("Careful with migrations. Also other things.".into());
-        let mut lead = agent("max");
-        lead.profile.display_name = None;
-        lead.profile.title = Some("主导".into());
-        let mut strengths = Strengths::new();
-        strengths.insert(rex.id, vec!["rust".into(), "sqlite".into()]);
-        strengths.insert(bare.id, Vec::new());
+        let mut pal = agent("pal");
+        pal.model = Some("haiku".into());
+        let mut ada = agent("ada");
+        ada.model = Some("gpt-6-luna".into());
+        ada.config = serde_json::json!({ "effort": "high" });
+        let mut busy = Busy::new();
+        busy.insert(ada.id, vec!["a".into(), "b".into()]);
+        busy.insert(pal.id, Vec::new());
         let text = roster(
-            &[rex.clone(), bare.clone(), legacy, lead],
-            bare.id,
-            &strengths,
+            &[rex.clone(), pal.clone(), ada],
+            pal.id,
+            &busy,
         );
         assert!(
-            text.contains("\n- Rex — Rex, builds things · claude · good at: rust, sqlite\n"),
+            text.contains("\n- Rex — claude · idle\n"),
             "{text}"
         );
-        assert!(text.contains("\n- pal — haiku (default)\n"), "{text}");
+        assert!(text.contains("\n- pal — haiku · idle (default)\n"), "{text}");
         assert!(
-            text.contains("\n- leo — claude. Careful with migrations.\n"),
+            text.ends_with("\n- ada — gpt-6-luna (effort high) · busy on #a, #b"),
             "{text}"
         );
-        assert!(text.ends_with("\n- max — claude"), "{text}");
-        assert!(!text.contains("no title"), "{text}");
+        // Nothing but the name and the facts: no title, no persona, no display name.
+        assert!(!text.contains("builds things"), "{text}");
     }
 
     fn card(kind: HandoffKind) -> Handoff {
@@ -819,10 +771,8 @@ mod tests {
             status: RunStatus::Planning,
             config: RunConfig {
                 worker,
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![],
                 policy: RunPolicy::default(),
@@ -831,7 +781,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             lead_note: None,
@@ -847,6 +797,11 @@ mod tests {
         };
         for in_place in [false, true] {
             run.in_place = in_place;
+            run.mode = if in_place {
+                crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::None)
+            } else {
+                crossagents_core::RunMode::worktree()
+            };
             let text = kickoff(
                 &run,
                 &[],
@@ -854,7 +809,7 @@ mod tests {
                 &Err("test".into()),
                 None,
                 "\nsessions: test",
-                &Strengths::new(),
+                &Busy::new(),
             );
             assert!(
                 text.starts_with("hello\nworld\n\n---\nrun: title (run_id: "),
@@ -876,13 +831,13 @@ mod tests {
                 &Err("test".into()),
                 None,
                 "",
-                &Strengths::new(),
+                &Busy::new(),
             );
             assert!(!auto.contains("plan_submit"), "{auto}");
             run.config.policy.plan_approval = PlanApproval::Required;
         }
         // The dispatch protocol and the roster are fixed sections, in that order, whatever the
-        // team is (multica §2.3).
+        // team is.
         let team = vec![agent("Rex")];
         let text = kickoff(
             &run,
@@ -891,7 +846,7 @@ mod tests {
             &Err("test".into()),
             None,
             "",
-            &Strengths::new(),
+            &Busy::new(),
         );
         let dispatch = text
             .find("dispatch: you run the work by delegating")
@@ -903,7 +858,7 @@ mod tests {
             dispatch < roster,
             "the roster must follow the protocol:\n{text}"
         );
-        assert!(text.contains("- Rex — Rex, builds things"), "{text}");
+        assert!(text.contains("\n- Rex — claude · idle"), "{text}");
         // A run with nobody on the team still gets the protocol.
         let alone = kickoff(
             &run,
@@ -912,7 +867,7 @@ mod tests {
             &Err("test".into()),
             None,
             "",
-            &Strengths::new(),
+            &Busy::new(),
         );
         assert!(alone.contains("dispatch: you run the work"), "{alone}");
     }
@@ -932,10 +887,8 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![],
                 policy: RunPolicy::default(),
@@ -944,7 +897,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "run-first".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             lead_note: None,
@@ -961,7 +914,6 @@ mod tests {
         let carry = Carryover {
             previous: previous.clone(),
             constraints: Some("- Keep the public API\n  unchanged.".into()),
-            issues: vec![("issue/1".into(), "The lexer drops tabs.".into())],
             waiting: vec!["Which branch should land?".into()],
         };
         let text = handoff("  Add the printer.  ", &carry);
@@ -984,7 +936,6 @@ mod tests {
         );
         assert!(text.contains("Wrote the parser.\nTests pass."), "{text}");
         assert!(text.contains("4. Open items:"), "{text}");
-        assert!(text.contains("(issue/1): The lexer drops tabs."), "{text}");
         assert!(
             text.contains("waiting for the person: Which branch should land?"),
             "{text}"
@@ -1000,7 +951,6 @@ mod tests {
         let bare = Carryover {
             previous,
             constraints: None,
-            issues: vec![],
             waiting: vec![],
         };
         let text = handoff("next", &bare);
@@ -1019,7 +969,6 @@ mod tests {
         let failed = Carryover {
             previous: failed,
             constraints: None,
-            issues: vec![],
             waiting: vec![],
         };
         let text = handoff("next", &failed);

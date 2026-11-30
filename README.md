@@ -14,9 +14,9 @@
 ## 能做什么
 
 - **多台机器统一调度**：以 1 台主机为中心，纳管你的 Mac、Windows 和 Linux，本地或远程机器上的 AI 工具和代码仓库都能在同一个界面里直接操作。
-- **主流 AI 工具一站式接入**：支持 Claude Code、Codex、Gemini CLI、Cursor CLI、Antigravity、Qoder、CodeBuddy、With 等多种工具，支持多账号切换与额度查看。
+- **主流 AI 工具一站式接入**：支持 Claude Code、Codex、Gemini CLI、Cursor CLI、Antigravity、Qoder、CodeBuddy、With 等多种工具，支持额度查看。Claude、Codex、Qoder 的账号直接在 CrossAgents 里登录，可多账号切换，也可以加中转 / API 账号；Antigravity、Cursor、CodeBuddy 只使用本机登录。
 - **多 Agent 分工协作**：可以单独对话，也可以派发协同任务——强模型拆解与代码评审，其他模型并行实现，通过检查后再由你确认合并。
-- **五端界面与功能一致**：macOS、Windows、Android、iOS、浏览器共用同一套界面，对话、协同工作、文件浏览、Git 差异、额度统计和经验库全部可用。
+- **五端界面与功能一致**：macOS、Windows、Android、iOS、浏览器共用同一套界面，对话、协同工作、文件浏览、Git 差异和额度统计全部可用。
 - **开箱直连**：不需要公网 IP，也不需要额外安装组网软件，用配对码或扫码即可跨网络连回自己的设备。
 
 ## 下载与入口

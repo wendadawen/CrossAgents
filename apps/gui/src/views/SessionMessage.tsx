@@ -2,9 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { Copy, Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
-import { ChatAvatar } from "../ChatAvatar";
 import { CopyButton, Prose, time } from "../components";
-import { DEFAULT_CHAT_PROFILE } from "../lib/chatProfile";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../lib/messageText";
 import { typedByPerson } from "../lib/conversation";
 import { writeClipboard } from "../lib/clipboard";
@@ -20,26 +18,19 @@ import "./sessionmessage.css";
  */
 export const fromPerson = (turn: TranscriptTurn) => typedByPerson(turn.from);
 
-export const MessageAppearance = createContext(DEFAULT_CHAT_PROFILE);
-
 /** Inserts selected assistant text as a markdown quote into the session composer. */
 export const CiteContext = createContext<((text: string) => void) | undefined>(undefined);
 
 export function PersonMessage({ children }: { children: ReactNode }) {
-  const { name, avatar, showAvatars } = useContext(MessageAppearance);
   return (
-    <div className={showAvatars ? "person-message with-avatar" : "person-message"}>
-      <div className="person-message-content">
-        {showAvatars && <span className="person-message-name">{name.trim() || "我"}</span>}
-        {children}
-      </div>
-      {showAvatars && <ChatAvatar image={avatar} />}
+    <div className="person-message">
+      <div className="person-message-content">{children}</div>
     </div>
   );
 }
 
 /**
- * What a long press on a message opens on a touch screen (docs/design/v4 §6.3): the copy and
+ * What a long press on a message opens on a touch screen: the copy and
  * quote a mouse finds by hovering, which a finger cannot.
  */
 function MessageSheet({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
@@ -105,7 +96,7 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
       <div className="bubble-foot">
         {request !== undefined && (
           <button className="tools-more" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? "收起 run 上下文 ▾" : "已附上 run 上下文（成员、校验、会话）▸"}
+            {open ? "收起这一轮的上下文 ▾" : "已附上这一轮的上下文（成员、校验、会话）▸"}
           </button>
         )}
         {long && (

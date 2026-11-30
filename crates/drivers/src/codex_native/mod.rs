@@ -4,7 +4,7 @@
 //! account's `CODEX_HOME`, so accounts never share a process); every session is a thread in
 //! that process. The process ends when its last session is closed or suspended. Threads
 //! persist in Codex's own rollout files, so a suspended session resumes by thread id in a
-//! fresh process. Protocol notes: docs/research/codex-app-server.md.
+//! fresh process.
 
 pub mod wire;
 
@@ -18,7 +18,8 @@ use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
     EgressPolicy, MessageId, PermissionDecision, PermissionHandler, PermissionPolicy, Prompt,
-    SessionEvent, SessionEventKind, SessionSpec, TokenUsage, TurnOutcome,
+    RELAY_BASE_URL_ENV, RELAY_KEY_ENV, SessionEvent, SessionEventKind, SessionSpec, TokenUsage,
+    TurnOutcome,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -44,17 +45,28 @@ pub struct CodexNativeDriver {
     command: Vec<String>,
     models: Vec<String>,
     pool: tokio::sync::Mutex<HashMap<ProcessKey, Weak<AppServer>>>,
-    /// The CLI the description names, found whenever a process starts (docs/DESIGN.md §9.3).
+    /// The CLI the description names, found whenever a process starts.
     cli: Cli,
 }
 
 /// Sessions with the same launch command, environment, and resolved effective proxy share a
 /// process (so system-proxy switches start a fresh `app-server` instead of reusing stale routes).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ProcessKey {
     command: Vec<String>,
     env: Vec<(String, String)>,
     resolved_proxy: Option<String>,
+}
+
+impl std::fmt::Debug for ProcessKey {
+    /// The environment can carry a relay key: only its names are ever printed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessKey")
+            .field("command", &self.command)
+            .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("resolved_proxy", &self.resolved_proxy)
+            .finish()
+    }
 }
 
 impl CodexNativeDriver {
@@ -170,7 +182,19 @@ fn settings_for(spec: &SessionSpec) -> ThreadSettings {
         approval_policy,
         sandbox,
         mcp_servers: spec.mcp_servers.clone(),
+        service_tier: speed_of(&spec.agent.config),
     }
+}
+
+/// The speed tier the agent's `config.speed` asks for (`priority`, `ultrafast`); `None` is the
+/// standard speed.
+fn speed_of(config: &Value) -> Option<String> {
+    config
+        .get("speed")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 #[async_trait]
@@ -188,7 +212,7 @@ impl Driver for CodexNativeDriver {
             streaming: true,
             interrupt: true,
             // `turn/steer` with the running turn's id (verified against codex-cli
-            // 0.166.0-alpha.5.1, see docs/research/codex-app-server.md §3.1).
+            // 0.166.0-alpha.5.1).
             steer: true,
             mcp: true,
             multi_session: true,
@@ -196,7 +220,7 @@ impl Driver for CodexNativeDriver {
             move_cwd: true,
             fork: true,
             rollback: true,
-            // thread/revert only rewrites history (docs/research/codex-app-server.md §4).
+            // thread/revert only rewrites history.
             revert_files: false,
             set_model: true,
             structured_diff: true,
@@ -214,18 +238,10 @@ impl Driver for CodexNativeDriver {
         }
     }
 
-    /// The configured models, else the ones Codex lists for the default login.
+    /// The configured models. What Codex lists for an account comes from that account's own
+    /// home (`cached_models`); the person's own `~/.codex` is never read.
     fn models(&self) -> Vec<String> {
-        if self.models.is_empty() {
-            return default_codex_home()
-                .map(|home| cached_models(&home))
-                .unwrap_or_default();
-        }
         self.models.clone()
-    }
-
-    fn model_efforts(&self, model: &str) -> Option<Vec<String>> {
-        default_codex_home().and_then(|home| cached_model_efforts(&home, model))
     }
 
     fn installed(&self) -> bool {
@@ -323,36 +339,97 @@ struct AppServer {
     router: Arc<Router>,
 }
 
-fn codex_api_host(env: &[(String, String)]) -> String {
-    let base_url = env
-        .iter()
-        .rev()
-        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_BASE_URL"))
-        .map(|(_, v)| v.clone())
-        .or_else(|| std::env::var("OPENAI_BASE_URL").ok());
-    if let Some(raw) = base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        let authority = authority.rsplit('@').next().unwrap_or(authority);
-        let host = match authority.strip_prefix('[') {
-            Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
-            None => authority.split(':').next().unwrap_or(authority),
-        };
-        if !host.is_empty() {
-            return host.to_owned();
+/// The arguments `codex app-server` is started with: the configured ones, no update check,
+/// and for a relay account the custom model provider that points Codex at its endpoint. The
+/// environment's key is never part of them.
+fn app_server_args(args: &[String], env: &[(String, String)]) -> Vec<String> {
+    let mut launch_args = args.to_vec();
+    if launch_args.first().map(String::as_str) == Some("app-server") {
+        if !launch_args
+            .iter()
+            .any(|a| a.contains("check_for_update_on_startup"))
+        {
+            launch_args.push("-c".into());
+            launch_args.push("check_for_update_on_startup=false".into());
+        }
+        if let Some(base_url) = session_env(env, RELAY_BASE_URL_ENV) {
+            launch_args.extend(relay_overrides(base_url));
         }
     }
-    let has_api_key = env
-        .iter()
+    launch_args
+}
+
+/// The name of the model provider a relay account defines for Codex.
+const RELAY_PROVIDER: &str = "crossagents_relay";
+
+/// A value of the session's own environment (the last one set wins, as for the process).
+fn session_env<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    env.iter()
         .rev()
-        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_API_KEY"))
-        .map(|(_, v)| !v.trim().is_empty())
-        .unwrap_or_else(|| std::env::var("OPENAI_API_KEY").is_ok_and(|v| !v.trim().is_empty()));
-    if has_api_key {
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// The host of a base URL: no scheme, credentials, port or path.
+fn url_host(raw: &str) -> Option<String> {
+    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = match authority.strip_prefix('[') {
+        Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
+        None => authority.split(':').next().unwrap_or(authority),
+    };
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+/// The host Codex reaches, which [`check_proxy`] checks first. Only the session's own
+/// environment counts: the CLI does not inherit the hub's `OPENAI_*`.
+fn codex_api_host(env: &[(String, String)]) -> String {
+    if let Some(host) = session_env(env, RELAY_BASE_URL_ENV)
+        .or_else(|| session_env(env, "OPENAI_BASE_URL"))
+        .and_then(url_host)
+    {
+        return host;
+    }
+    if session_env(env, "OPENAI_API_KEY").is_some() {
         "api.openai.com".to_owned()
     } else {
         "chatgpt.com".to_owned()
     }
+}
+
+/// A TOML basic string, for a `-c key=value` override.
+fn toml_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The `-c` overrides that make a relay account's custom model provider the one Codex uses:
+/// its endpoint is in the argument, its key is not: Codex reads the key from the environment
+/// variable named by `env_key`, which the account's environment sets.
+pub fn relay_overrides(base_url: &str) -> Vec<String> {
+    let provider = |field: &str, value: String| {
+        ["-c".to_owned(), format!("model_providers.{RELAY_PROVIDER}.{field}={value}")]
+    };
+    let mut args = vec!["-c".to_owned(), format!("model_provider={}", toml_string(RELAY_PROVIDER))];
+    args.extend(provider("name", toml_string("Relay")));
+    args.extend(provider("base_url", toml_string(base_url)));
+    args.extend(provider("env_key", toml_string(RELAY_KEY_ENV)));
+    args.extend(provider("wire_api", toml_string("responses")));
+    args
 }
 
 impl AppServer {
@@ -374,17 +451,16 @@ impl AppServer {
         let reach_host = codex_api_host(&key.env);
         let extra = check_proxy(&key.env, Some(&reach_host), egress).await?;
         let mut launch_env = system_proxy_env_for(&key.env);
-        launch_env.extend(key.env.iter().cloned());
-        launch_env.extend(extra);
-        let mut launch_args = args.to_vec();
-        if launch_args.first().map(String::as_str) == Some("app-server")
-            && !launch_args
+        // The endpoint is the driver's own marker and goes in an argument below; the key stays
+        // in the environment, where Codex reads it by name.
+        launch_env.extend(
+            key.env
                 .iter()
-                .any(|a| a.contains("check_for_update_on_startup"))
-        {
-            launch_args.push("-c".into());
-            launch_args.push("check_for_update_on_startup=false".into());
-        }
+                .filter(|(k, _)| !k.eq_ignore_ascii_case(RELAY_BASE_URL_ENV))
+                .cloned(),
+        );
+        launch_env.extend(extra);
+        let launch_args = app_server_args(args, &key.env);
         let launched = launch::launch(LaunchSpec {
             program: PathBuf::from(program),
             args: launch_args,
@@ -858,13 +934,23 @@ pub struct CodexSession {
     thread_id: String,
     sink: Arc<ThreadSink>,
     settings: ThreadSettings,
-    /// Model and effort for the next turns, from `set_model` (and `config.effort`).
-    next: Mutex<(Option<String>, Option<String>)>,
+    /// Model, effort and speed for the next turns, from `set_model` and `set_speed` (and
+    /// `config.effort`, `config.speed`).
+    next: Mutex<NextTurn>,
     closed: AtomicBool,
     /// The turn a previous hub started, taken over with the process.
     adopted: Mutex<Option<oneshot::Receiver<TurnEnd>>>,
     /// `adopted_turn` is waiting for that turn.
     adopted_waiting: AtomicBool,
+}
+
+/// What the next `turn/start` asks for beyond the prompt.
+struct NextTurn {
+    model: Option<String>,
+    effort: Option<String>,
+    /// `None`: the thread never had a speed tier, nothing is sent. `Some(None)`: it had one
+    /// and the person went back to the standard speed, which `turn/start` must say once.
+    speed: Option<Option<String>>,
 }
 
 impl CodexSession {
@@ -934,7 +1020,11 @@ impl CodexSession {
             thread_id,
             sink,
             settings,
-            next: Mutex::new((None, effort)),
+            next: Mutex::new(NextTurn {
+                model: None,
+                effort,
+                speed: speed_of(&spec.agent.config).map(Some),
+            }),
             closed: AtomicBool::new(false),
             adopted: Mutex::new(None),
             adopted_waiting: AtomicBool::new(false),
@@ -1003,7 +1093,7 @@ impl DriverSession for CodexSession {
         self.prompt_with(&Prompt::text(text)).await
     }
 
-    /// Images go as `localImage` input items (docs/tasks/DOGFOOD.md §3).
+    /// Images go as `localImage` input items.
     async fn prompt_with(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
         self.check_open()?;
         let (tx, rx) = oneshot::channel();
@@ -1018,8 +1108,16 @@ impl DriverSession for CodexSession {
                 ..TurnState::default()
             };
         }
-        let (model, effort) = self.next.lock().expect("next lock").clone();
-        let params = wire::turn_start(&self.thread_id, prompt, model.as_deref(), effort.as_deref());
+        let params = {
+            let next = self.next.lock().expect("next lock");
+            wire::turn_start(
+                &self.thread_id,
+                prompt,
+                next.model.as_deref(),
+                next.effort.as_deref(),
+                next.speed.as_ref().map(Option::as_deref),
+            )
+        };
         let response = match self.server.request(method::TURN_START, params).await {
             Ok(response) => response,
             Err(err) => {
@@ -1069,7 +1167,7 @@ impl DriverSession for CodexSession {
         let params = wire::turn_steer(&self.thread_id, prompt, &turn_id);
         // A timeout here is not a refusal: the write may have reached Codex, and if it did a
         // resend would make the model read the message twice. Only an answer from Codex
-        // proves the steer is not in (docs/TODO.md §二十五「2 的尾巴」).
+        // proves the steer is not in.
         match steer_write(
             REQUEST_TIMEOUT,
             self.server
@@ -1176,11 +1274,23 @@ impl DriverSession for CodexSession {
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
         let mut next = self.next.lock().expect("next lock");
         if let Some(model) = model {
-            next.0 = Some(model.to_owned()).filter(|m| !m.is_empty());
+            next.model = Some(model.to_owned()).filter(|m| !m.is_empty());
         }
         if let Some(effort) = effort {
-            next.1 = Some(effort.to_owned()).filter(|e| !e.is_empty());
+            next.effort = Some(effort.to_owned()).filter(|e| !e.is_empty());
         }
+        Ok(())
+    }
+
+    async fn set_speed(&self, speed: Option<&str>) -> Result<(), CoreError> {
+        let mut next = self.next.lock().expect("next lock");
+        let speed = speed.map(str::trim).filter(|s| !s.is_empty());
+        next.speed = match (speed, &next.speed) {
+            (Some(tier), _) => Some(Some(tier.to_owned())),
+            // Back to the standard speed: only a thread that had a tier needs to be told.
+            (None, Some(_)) => Some(None),
+            (None, None) => None,
+        };
         Ok(())
     }
 
@@ -1243,15 +1353,6 @@ impl CodexSession {
     }
 }
 
-/// `$CODEX_HOME`, else `~/.codex`.
-fn default_codex_home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("CODEX_HOME") {
-        return Some(PathBuf::from(home));
-    }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(PathBuf::from(home).join(".codex"))
-}
-
 /// The models Codex offers in its picker, from the `models_cache.json` it keeps in `home`,
 /// in its priority order.
 pub fn cached_models(home: &Path) -> Vec<String> {
@@ -1298,6 +1399,41 @@ pub fn parse_model_efforts(entry: &serde_json::Value) -> Option<Vec<String>> {
     Some(levels)
 }
 
+/// Speed tiers from one `models_cache.json` entry's `service_tiers` (Codex's Fast and
+/// Ultrafast); empty when the model has none. The standard speed is not among them.
+pub fn parse_model_speeds(entry: &serde_json::Value) -> Vec<crossagents_core::ModelSpeed> {
+    let mut speeds: Vec<crossagents_core::ModelSpeed> = Vec::new();
+    for item in entry
+        .get("service_tiers")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = item
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if speeds.iter().any(|s| s.id == id) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        speeds.push(crossagents_core::ModelSpeed {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    speeds
+}
+
 /// Reasoning effort levels `model` takes from `home/models_cache.json`, or `None` when
 /// the cache does not declare them for `model`.
 pub fn cached_model_efforts(home: &Path, model: &str) -> Option<Vec<String>> {
@@ -1313,6 +1449,52 @@ pub fn cached_model_efforts(home: &Path, model: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_account_becomes_a_custom_model_provider_and_its_key_never_an_argument() {
+        let key = "sk-relay-test-0123456789abcdef";
+        let env = vec![
+            ("CODEX_HOME".to_owned(), "/accounts/relay".to_owned()),
+            (RELAY_BASE_URL_ENV.to_owned(), "https://relay.example.com/v1".to_owned()),
+            (RELAY_KEY_ENV.to_owned(), key.to_owned()),
+        ];
+        let args = app_server_args(&["app-server".to_owned()], &env);
+        let joined = args.join(" ");
+        assert!(!joined.contains(key), "the key is in argv: {joined}");
+        assert!(!joined.contains("0123456789"), "{joined}");
+        assert!(args.contains(&"model_provider=\"crossagents_relay\"".to_owned()), "{args:?}");
+        assert!(
+            args.contains(
+                &"model_providers.crossagents_relay.base_url=\"https://relay.example.com/v1\"".to_owned()
+            ),
+            "{args:?}"
+        );
+        // Codex is told which variable holds the key, not the key.
+        assert!(
+            args.contains(&format!("model_providers.crossagents_relay.env_key=\"{RELAY_KEY_ENV}\"")),
+            "{args:?}"
+        );
+        // The proxy check goes to the relay's host.
+        assert_eq!(codex_api_host(&env), "relay.example.com");
+        // Without a relay nothing is added, and the hub's own OPENAI_* is not looked at.
+        let plain = app_server_args(&["app-server".to_owned()], &[]);
+        assert_eq!(plain, ["app-server", "-c", "check_for_update_on_startup=false"]);
+        assert_eq!(codex_api_host(&[]), "chatgpt.com");
+        // A quote in the endpoint cannot break out of its TOML string.
+        assert_eq!(toml_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn a_process_key_never_prints_its_environment_values() {
+        let key = ProcessKey {
+            command: vec!["codex".into(), "app-server".into()],
+            env: vec![(RELAY_KEY_ENV.to_owned(), "sk-secret-value".to_owned())],
+            resolved_proxy: None,
+        };
+        let shown = format!("{key:?}");
+        assert!(!shown.contains("sk-secret-value"), "{shown}");
+        assert!(shown.contains(RELAY_KEY_ENV), "{shown}");
+    }
 
     fn sink() -> (ThreadSink, mpsc::UnboundedReceiver<SessionEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
@@ -1511,5 +1693,28 @@ mod tests {
         assert_eq!(cached_model_efforts(home.path(), "fixed"), Some(Vec::new()));
         assert_eq!(cached_model_efforts(home.path(), "legacy"), None);
         assert_eq!(cached_model_efforts(home.path(), "missing"), None);
+    }
+
+    #[test]
+    fn model_speeds_come_from_service_tiers() {
+        let both = serde_json::json!({
+            "slug": "gpt-6.2-sol",
+            "service_tiers": [
+                { "id": "priority", "name": "Fast", "description": "2x speed" },
+                { "id": "ultrafast", "name": "Ultrafast", "description": "" },
+                { "id": "priority", "name": "Again" },
+                { "name": "no id" },
+            ],
+        });
+        let speeds = parse_model_speeds(&both);
+        let pairs: Vec<(&str, &str)> = speeds
+            .iter()
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
+        assert_eq!(pairs, [("priority", "Fast"), ("ultrafast", "Ultrafast")]);
+        // A tier without a name is shown by its id; a model without tiers has none.
+        let bare = serde_json::json!({ "service_tiers": [{ "id": "priority" }] });
+        assert_eq!(parse_model_speeds(&bare)[0].name, "priority");
+        assert!(parse_model_speeds(&serde_json::json!({ "slug": "x" })).is_empty());
     }
 }

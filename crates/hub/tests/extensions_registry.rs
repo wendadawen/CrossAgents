@@ -143,7 +143,7 @@ fn extensions_reject_invalid_manifests_and_oversize() {
     assert!(r.get("demo").unwrap().error.unwrap().contains("50 MB"));
 }
 /// `[[on]]` and `[service]` are part of the fingerprint, so both are validated as strictly
-/// as tools and both show up in the version a person approves (docs/EXTENSIONS.md §3).
+/// as tools and both show up in the version a person approves.
 #[test]
 fn extensions_hooks_and_service_are_validated_and_reported() {
     let home = tempfile::tempdir().unwrap();

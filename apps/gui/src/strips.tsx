@@ -2,6 +2,7 @@
 // you), then the run strip in a planner's session (its run's tasks).
 
 import { useEffect, useRef, useState } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { AgentExit } from "@bindings/AgentExit";
 import type { RunDetail } from "@bindings/RunDetail";
@@ -237,9 +238,9 @@ export function RunStrip({ runs, agents }: { runs: RunDetail[]; agents: Agent[] 
               </button>
               <StateWord state={runState(run.status)} />
               {run.continuation?.phase === "exhausted" && (
-                <a className="warn-text" href={`#/runs/${run.id}`} title={run.continuation.next_step}>{t("strip.continuationExhausted")}</a>
+                <a className="warn-text" href={runHash(run)} title={run.continuation.next_step}>{t("strip.continuationExhausted")}</a>
               )}
-              <a className="rs-link" href={`#/runs/${run.id}`}>
+              <a className="rs-link" href={runHash(run)}>
                 {t("strip.openRun")}
               </a>
             </div>

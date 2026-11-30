@@ -1,4 +1,4 @@
-//! The review loop (docs/TODO.md §九 ①, §二十五). A report that passed its checks is reviewed by
+//! The review loop. A report that passed its checks is reviewed by
 //! the hub itself when its task has a reviewer. Changes the reviewer asks for go straight back to
 //! the worker that made the work, as numbered findings its answers name, and the lead hears one
 //! quiet line. What needs a decision (a limit reached, a dispute) comes to the lead as a notice.
@@ -7,7 +7,7 @@
 mod common;
 
 use common::{TestHub, git_repo};
-use crossagents_api_types::{Event, EventKind, MessageSource, TaskStatus};
+use crossagents_api_types::{Event, EventKind, TaskStatus};
 use crossagents_core::NoticeClass;
 use serde_json::{Value, json};
 
@@ -215,7 +215,7 @@ async fn changes_asked_for_go_back_to_the_same_worker_and_the_lead_hears_one_lin
             .collect::<Vec<_>>()
     );
     assert!(
-        class_of(&w.seen, &boss, "it went back to w-").is_some(),
+        class_of(&w.seen, &boss, "it went back to coder").is_some(),
         "the line names the worker it went back to"
     );
     assert!(
@@ -375,7 +375,7 @@ async fn a_worker_that_disputes_a_finding_hands_it_to_the_lead() {
 }
 
 #[tokio::test]
-async fn the_person_comments_on_a_task_and_sends_it_back() {
+async fn the_lead_sends_a_task_back_with_its_notes() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     let boss = t.agent("boss").await.id.to_string();
@@ -417,31 +417,15 @@ async fn the_person_comments_on_a_task_and_sends_it_back() {
     )
     .await;
 
-    let diff: Value = t
-        .get(&format!("/v1/runs/{id}/tasks/a/diff"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(diff["diff"].as_str().unwrap().contains("+alpha"), "{diff}");
-    assert_eq!(diff["base"], run["branch"]);
-    assert_eq!(diff["truncated"], false);
-
-    // A line comment, and the person's own words: the task goes back to its worker.
-    let resp = t
-        .post(
-            &format!("/v1/runs/{id}/tasks/%23a/review"),
-            json!({
-                "comments": [{ "path": "a.txt", "line": 1, "text": "say beta instead" }],
-                "note": "close, one change",
-                "rework": true,
-            }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let task: Value = resp.json().await.unwrap();
-    assert_eq!(task["status"], "running");
-    assert_eq!(task["attempts"], 2);
+    // The lead sends the task back to its worker.
+    t.send(
+        "boss",
+        &call(
+            "task_rework",
+            json!({ "task": "a", "notes": "say beta instead" }),
+        ),
+    )
+    .await;
 
     // The worker's second report, and the lead accepts it by hand.
     w.until("a reported again", task_is("a", TaskStatus::Passed))
@@ -458,28 +442,13 @@ async fn the_person_comments_on_a_task_and_sends_it_back() {
     t.send("boss", &accept).await;
     w.until("merged", task_is("a", TaskStatus::Merged)).await;
 
-    let delivered = w
-        .seen
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::AgentInput {
-                text,
-                from: Some(MessageSource::Human),
-                ..
-            } if text.contains("Review comments on #a") => Some(text.clone()),
-            _ => None,
-        })
-        .expect("the comments reached the worker");
-    assert!(delivered.starts_with("close, one change"), "{delivered}");
     assert!(
-        delivered.contains("- a.txt:1 — say beta instead"),
-        "{delivered}"
+        w.seen.iter().any(|e| matches!(&e.kind,
+            EventKind::AgentInput { text, .. } if text.contains("say beta instead"))),
+        "the notes reached the worker"
     );
-    assert!(delivered.contains("rework of task #a"), "{delivered}");
 
     // Merged: the task's worktree is gone, the run's diff has it all.
-    let resp = t.get(&format!("/v1/runs/{id}/tasks/a/diff")).await;
-    assert_eq!(resp.status(), 409);
     let total: Value = t
         .get(&format!("/v1/runs/{id}/diff"))
         .await
@@ -489,13 +458,4 @@ async fn the_person_comments_on_a_task_and_sends_it_back() {
     assert_eq!(total["base"], "main");
     let text = total["diff"].as_str().unwrap();
     assert!(text.contains("+beta") && !text.contains("+alpha"), "{text}");
-
-    // An ended task takes no more comments.
-    let resp = t
-        .post(
-            &format!("/v1/runs/{id}/tasks/a/review"),
-            json!({ "comments": [{ "path": "a.txt", "text": "late" }] }),
-        )
-        .await;
-    assert_eq!(resp.status(), 409);
 }

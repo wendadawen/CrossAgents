@@ -1,6 +1,7 @@
-// Model and reasoning effort in a conversation's composer: switch either between turns,
-// with favorite models hoisted to the top and reasoning effort docked inside the model popup
-// (plus Ctrl+Shift+M / Cmd+Shift+M to open the picker from anywhere in the session).
+// Model, reasoning effort and speed in a conversation's composer: switch any of them between
+// turns, with favorite models hoisted to the top and the Effort and Speed rows docked inside the
+// model popup, one chip (plus Ctrl+Shift+M / Cmd+Shift+M to open the picker from anywhere in
+// the session).
 
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
@@ -8,10 +9,11 @@ import { api, errorText } from "./api";
 import { VendorMark } from "./components";
 import { useNodePlugins } from "./nodes";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "./lib/modelFavorites";
-import { accountOf, effortLabel, effortLevels, effortOf, prettyModel } from "./lib/models";
+import { accountOf, effortOf, prettyModel, speedKept, speedOf, speedsOf } from "./lib/models";
 import { modelDisplay } from "./lib/modelDisplay";
-import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
-import { ReasoningPicks } from "./reasoningPicks";
+import { cursorMode, reasoningChoices, reasoningModels, reasoningText, usesVariantReasoning } from "./lib/reasoning";
+import { reasoningFooter } from "./reasoningRows";
+import { ModelChipLabel } from "./modelChipLabel";
 import { useQuota } from "./lib/quotaStore";
 import { ChipMenu, type MenuItem } from "./menu";
 
@@ -27,11 +29,12 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
   const models = info?.models ?? [];
   const variantPlugin = usesVariantReasoning(agent.plugin);
   // A model the CLI reports levels for takes exactly those, which may be none at all; one it
-  // does not name takes the plugin's list.
-  const levels = effortLevels(info?.efforts_by_model?.[agent.model ?? ""] ?? info?.efforts);
+  // does not name takes the plugin's list. Speed tiers come the same way, per model.
+  const choices = reasoningChoices(info, agent.model);
   const effort = effortOf(agent.config);
-  const activeEffort = effort && levels.some((l) => l.value === effort) ? effort : undefined;
-  const label = activeEffort ? effortLabel(activeEffort) : undefined;
+  const activeEffort = effort && choices.levels.some((l) => l.value === effort) ? effort : "";
+  const speed = speedKept(choices.speeds, speedOf(agent.config));
+  const reasoning = reasoningText(choices, { model: agent.model, effort: activeEffort, speed });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -44,15 +47,17 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const apply = (model: string | null, next?: string) =>
-    api.setModel(agent.id, model, next).then(
+  const apply = (model: string | null, nextEffort?: string, nextSpeed?: string) =>
+    api.setModel(agent.id, model, nextEffort, nextSpeed).then(
       () => setError(undefined),
       (err) => setError(errorText(err)),
     );
+  // Another model keeps the effort and the speed only when it takes them too.
   const pickModel = (m: string | null) => {
-    const nextLevels = info?.efforts_by_model?.[m ?? ""] ?? info?.efforts ?? [];
-    const clearEffort = effort && !nextLevels.includes(effort) ? "" : undefined;
-    void apply(m, clearEffort);
+    const next = reasoningChoices(info, m);
+    const clearEffort = effort && !next.levels.some((l) => l.value === effort) ? "" : undefined;
+    const clearSpeed = speedOf(agent.config) && !speedsOf(info, m).some((s) => s.id === speedOf(agent.config)) ? "" : undefined;
+    void apply(m, clearEffort, clearSpeed);
   };
 
   const list = reasoningModels(agent.plugin, (agent.model && !models.includes(agent.model) ? [agent.model] : []).concat(models), agent.model);
@@ -79,27 +84,14 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
     { kind: "item", key: "", label: "插件默认", sub: "由 CLI 自己决定", on: !agent.model, onPick: () => pickModel(null) },
   ];
 
-  const effortFooter =
-    levels.length > 0 ? (
-      <>
-        <span className="menu-footer-label">推理强度</span>
-        <div className="effort-pills">
-          <button type="button" className={`effort-pill ${!activeEffort ? "on" : ""}`} onClick={() => void apply(agent.model, "")}>
-            默认
-          </button>
-          {levels.map((l) => (
-            <button
-              key={l.value}
-              type="button"
-              className={`effort-pill ${activeEffort === l.value ? "on" : ""}`}
-              onClick={() => void apply(agent.model, l.value)}
-            >
-              {l.label}
-            </button>
-          ))}
-        </div>
-      </>
-    ) : undefined;
+  const footer = reasoningFooter(choices, {
+    model: agent.model,
+    effort: activeEffort,
+    speed,
+    onEffort: (e) => void apply(agent.model, e),
+    onSpeed: (v) => void apply(agent.model, undefined, v),
+    onVariant: (m) => void apply(m, ""),
+  });
 
   const modelLabel = agent.model
     ? variantPlugin
@@ -112,15 +104,14 @@ export function ModelEffortPicks({ agent }: { agent: Agent }) {
       <ChipMenu
         className="chip-model"
         icon={<VendorMark plugin={agent.plugin} size={13} />}
-        label={modelLabel}
-        title={`模型：${agent.model ?? "插件默认"}${label ? ` · 推理 ${label}` : ""} · 下一轮起生效（Ctrl+Shift+M）`}
+        label={<ModelChipLabel name={modelLabel} reasoning={reasoning} />}
+        title={`模型：${agent.model ?? "插件默认"}${reasoning ? ` · ${reasoning}` : ""} · 下一轮起生效（Ctrl+Shift+M）`}
         items={modelItems}
         searchable
-        footer={effortFooter}
+        footer={footer}
         openSignal={openSignal}
         up
       />
-      <ReasoningPicks plugin={info} model={agent.model} effort={activeEffort ?? ""} onChange={(model, next) => void apply(model, next)} />
       {error && (
         <span className="chip danger" title={error}>
           切换失败

@@ -1,20 +1,18 @@
 // The scenarios `preview:mock` can show (docs/tasks/V6-GUI.md §3). Each builds a fresh state,
 // an event script to replay, and the page to open.
-import type { Agent } from "@bindings/Agent";
-import type { AgentRelations } from "../lib/relations";
 
 import { emptyHub } from "../views/Home.mock";
 import { extensionScene } from "./extensions.mock";
 import { approvalRun, deleteRun, graphRun, handoffRun, inPlaceRun, landingRun, longResultsRun, oauthRun, pausedRun, rerouteRun, reuseRun, reviewRun, syncRun } from "../views/Run.mock";
 import { relayScene } from "../views/RunRelay.mock";
-import { workPhone, workRounds } from "../views/Work.mock";
+import { memberSegments, workPhone, workRounds } from "../views/Work.mock";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { attachmentSession, chatWithRecruit, contextUsageScene, crashedSession, failedEditSession, liveRun, liveSession, liveTaskSession, longNameScene, moderationSession, slashScene, soloSession, diagramSession, toolImagePathsSession, toolImagesSession } from "../views/Session.mock";
 import { codeLost, contextLost, resumeScene } from "../views/Continuity.mock";
-import { accountsRiskScene, usageScene } from "../views/Usage.mock";
-import { expertiseScene } from "../views/Expertise.mock";
-import { lessonsScene } from "../views/Lessons/Lessons.mock";
-import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
+import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.mock";
+import { notesScene } from "./notes.mock";
+import { hubScene } from "./hub.mock";
+import { task, agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
 import { setBottomHeight } from "../lib/widths";
@@ -39,6 +37,19 @@ export type Scenario = {
 };
 
 /** Fills a React-controlled input as a person would, so its `onChange` runs. */
+/** A Codex whose login lists three models, the first two with Fast and Ultrafast (`service_tiers`). */
+function withCodexSpeeds(plugins: PluginInfo[]): void {
+  const codex = plugins.find((p) => p.name === "codex")!;
+  const levels = ["low", "medium", "high", "xhigh", "max", "ultra"];
+  const fast = { id: "priority", name: "Fast" };
+  const ultrafast = { id: "ultrafast", name: "Ultrafast" };
+  codex.models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"];
+  codex.all_models = codex.models;
+  codex.efforts = ["low", "medium", "high"];
+  codex.efforts_by_model = Object.fromEntries(codex.models.map((m) => [m, levels]));
+  codex.speeds_by_model = { "gpt-6.2-sol": [fast, ultrafast], "gpt-6.2-astra": [fast, ultrafast], "gpt-6.1-terra": [fast] };
+}
+
 function typeInto(selector: string, value: string) {
   const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
   if (!input) throw new Error(`scenario: no ${selector}`);
@@ -131,10 +142,12 @@ export const SCENARIOS: Scenario[] = [
           all_models: ["gpt-5.3-codex", "gpt-5.3-codex-mini"],
           shown: null,
           models_pinned: false,
+          multi_account: true,
           driver: "codex-native",
           capabilities: capabilitiesOf("codex-native"),
           efforts: ["low", "medium", "high"],
           efforts_by_model: { "gpt-5.3-codex": ["low", "medium", "high", "xhigh"] },
+          speeds_by_model: {},
           cli: { installed: true, probing: false, version: "0.172.0", below_minimum: false, unverified: false, can_upgrade: false, self_checking: false } as PluginInfo["cli"],
         },
         {
@@ -143,10 +156,12 @@ export const SCENARIOS: Scenario[] = [
           all_models: ["claude-sonnet-4-6", "claude-opus-4-6"],
           shown: null,
           models_pinned: false,
+          multi_account: true,
           driver: "claude-native",
           capabilities: capabilitiesOf("claude-native"),
           efforts: ["low", "medium", "high"],
           efforts_by_model: {},
+          speeds_by_model: {},
           cli: { installed: true, probing: false, version: "2.1.80", below_minimum: false, unverified: false, can_upgrade: false, self_checking: false } as PluginInfo["cli"],
         },
       ];
@@ -230,8 +245,22 @@ export const SCENARIOS: Scenario[] = [
       return { state, script: [], route: "#/" };
     },
   },
-  { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
-  { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接（docs/design/v4/phone-real）", build: () => workPhone() },
+  { key: "work-rounds", label: "团队：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里团队落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
+  { key: "member-segments", label: "队员对话按任务分段", hint: "Rex 就是一个对话：先是他自己的聊天，再是他做过的两个任务，每段前一条「#a 标题 · 状态」；左栏里单人对话用主题（没主题是「新对话」），老的 w- 执行会话不出现", build: () => memberSegments() },
+  { key: "member-segment-focus", label: "定位到队员的一段", hint: "从「这一轮」点任务进来：打开 Rex 的对话，滚到第二轮那一段", build: () => memberSegments(true) },
+  { key: "work-phone", label: "团队：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
+  { key: "task-pane", label: "任务面板：真实任务列表", hint: "右侧「任务」：这一轮的八个任务各取自己的状态；后加的、改过名的任务也在，依赖写在行里", build: () => {
+    const scene = workPhone();
+    const current = scene.state.runs[2];
+    const [rex, mia] = ["rex", "mia"].map((n) => scene.state.agents.find((a) => a.name.toLowerCase() === n)!);
+    const st = ["merged", "merged", "running", "verifying", "passed", "pending"] as const;
+    current.tasks.forEach((t, i) => { t.status = st[i]; if (i === 4) t.report.checks = [{ command: "npm test", passed: false, output: "", duration_ms: 1 } as never]; });
+    current.tasks[2].title = "usage：改过的标题";
+    const late = (key: string, title: string, status: "failed" | "pending", who: typeof rex, deps: string[], min: number) =>
+      task(current.run, { ...planned(key, title, "后加的。", "rex", deps, []) }, { status, template: who, minutesAgo: min });
+    current.tasks.push(late("hotfix", "hotfix：后加的紧急修复", "failed", rex, [], 8), late("docs", "docs：补文档", "pending", mia, ["hotfix", "mobile"], 5));
+    return { ...scene, script: [{ at: 600, act: () => openTool("task", { agent: scene.state.works![0].lead, run: current.run.id }) }] };
+  } },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {
     const scene = relayScene();
@@ -311,7 +340,7 @@ export const SCENARIOS: Scenario[] = [
       { at: 400, act: () => document.querySelector<HTMLButtonElement>('[data-task="a"] button[title^="Cursor 思考模式"]')?.click() },
       { at: 650, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "Thinking")?.click() },
       { at: 900, act: () => document.querySelector<HTMLButtonElement>('[data-task="b"] button[title="推理强度"]')?.click() },
-      { at: 1150, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "高")?.click() },
+      { at: 1150, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "High")?.click() },
       { at: 2100, act: () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("批准并开工"))?.click() },
       { at: 2600, act: () => {
         const made = state.agents.filter((a) => !originalIds.has(a.id));
@@ -330,9 +359,9 @@ export const SCENARIOS: Scenario[] = [
     const account = state.quota.accounts.find((a) => a.account.provider === "claude")!;
     state.quota.accounts = state.quota.accounts.filter((a) => a.account.provider !== "claude" || a === account);
     account.models = [
-      { id: "opus", name: "Opus 5.5", description: "For complex work", context_window: null },
-      { id: "sonnet", name: "Sonnet 5.5", description: null, context_window: null },
-      { id: "claude-opus-5", name: "Opus 5", description: null, context_window: null },
+      { id: "opus", name: "Opus 5.5", description: "For complex work", context_window: null, speeds: [] },
+      { id: "sonnet", name: "Sonnet 5.5", description: null, context_window: null, speeds: [] },
+      { id: "claude-opus-5", name: "Opus 5", description: null, context_window: null, speeds: [] },
     ];
     return { state, route: "#/", script: [
       { at: 200, act: () => {
@@ -356,21 +385,6 @@ export const SCENARIOS: Scenario[] = [
       { at: 1300, act: () => {
         if (document.querySelector(".menu-item.cursor .menu-label")?.textContent !== "Opus 5") throw new Error("arrow navigation did not move to the filtered option");
       } },
-    ] };
-  } },
-  { key: "codebuddy-sites", label: "CodeBuddy 双站点账号", hint: "独立账号和国内/国际站选择", build: () => {
-    const state = usageScene();
-    const template = state.quota.accounts.find((a) => a.account.provider === "codebuddy")!;
-    state.quota.providers = ["codebuddy"];
-    state.quota.accounts = (["china", "international"] as const).map((site) => ({
-      ...template,
-      account: { ...template.account, id: `codebuddy-${site}`, codebuddy_site: site, label: site === "china" ? "CodeBuddy 国内站" : "CodeBuddy 国际站" },
-      status: { ...template.status, logged_in: false, rate_limits: [], plan: null, note: "请完成对应站点的本人登录" },
-      agents: [],
-    }));
-    return { state, route: "#/settings/services", script: [
-      { at: 400, act: () => [...document.querySelectorAll("button")].find((b) => b.textContent === "添加账号")?.click() },
-      { at: 800, act: () => document.querySelector(".card.form")?.scrollIntoView({ block: "start" }) },
     ] };
   } },
   { key: "network-long", label: "网络：长名字的代理", hint: "设置 → 网络：三个自建代理，名字很长、地址带用户名；选项、按钮和账号出口都只占一行，只写地区、名称和延迟，地址、IP、用户名一律不出现", build: () => {
@@ -397,6 +411,33 @@ export const SCENARIOS: Scenario[] = [
     const scene = SCENARIOS.find((x) => x.key === "network-long")!.build();
     return { ...scene, script: [...scene.script, { at: 1000, act: () => document.querySelector<HTMLButtonElement>(".net-pick")?.click() }] };
   } },
+  { key: "accounts", label: "账号：登录、要重登、中转", hint: "设置 → AI 服务，点开 Claude：一个已登录的账号，一个从 ~/.claude 搬走后要重新登录的（登录按钮悬停说明），一个本机中转（只显示「本机中转」，没有套餐）", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [{ at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Claude")?.click() }],
+  }) },
+  { key: "accounts-machine", label: "账号：本机登录", hint: "设置 → AI 服务，点开 Cursor：只有「本机登录」一张卡，没有「添加账号」，⋯ 里没有编辑和移除", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [{ at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Cursor")?.click() }],
+  }) },
+  { key: "accounts-add-relay", label: "账号：添加中转", hint: "设置 → AI 服务 → Claude →「添加账号」，选「中转 / API」：名称、地址、Key（密码框）、可用模型", build: () => ({
+    state: accountsScene(),
+    route: "#/settings/services",
+    script: [
+      { at: 400, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "Claude")?.click() },
+      { at: 700, act: () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "添加账号")?.click() },
+      { at: 900, act: () => [...document.querySelectorAll<HTMLButtonElement>(".account-form [role=radio]")].find((b) => b.textContent === "中转 / API")?.click() },
+      { at: 1100, act: () => {
+        typeInto(".account-form input[placeholder='公司中转']", "备用中转");
+        typeInto(".account-form input[inputmode='url']", "https://relay.example.com/v1");
+        typeInto(".account-form input[type='password']", "sk-demo-not-a-real-key");
+        typeInto(".account-form textarea", "claude-sonnet-4-5\nclaude-opus-4-1");
+        document.querySelector(".account-form")?.scrollIntoView({ block: "start" });
+      } },
+    ],
+  }) },
+  { key: "accounts-usage", label: "用量：中转账号", hint: "用量页：中转账号只写厂商和主机，没有额度条；要重登的账号写「未登录」", build: () => ({ state: accountsScene(), route: "#/settings/usage", script: [] }) },
   { key: "services-cards", label: "AI 服务：精简的账号与 CLI 卡片", hint: "设置 → AI 服务，点开 CodeBuddy：CLI 一行名称 + 版本 + 状态点，自检结果一行；账号一行名称 + 状态点，一行账号 · 套餐，其余操作在 ⋯ 里", build: () => {
     const state = usageScene();
     const plugin = state.plugins.find((p) => p.name === "codebuddy");
@@ -411,13 +452,6 @@ export const SCENARIOS: Scenario[] = [
     if (template) {
       template.status = { ...template.status, logged_in: true, email: "dev-team-lead-with-a-long-name@corp.example.test", plan: "enterprise", note: "企业版统一配额，无个人积分包" };
       template.self_check = { status: "ok", message: "模型响应正常", latency_ms: 2100, checking: false, checked_at: new Date().toISOString() } as typeof template.self_check;
-      state.quota.accounts.push({
-        ...template,
-        account: { ...template.account, id: "codebuddy-intl", label: "国际站备用账号（个人）", codebuddy_site: "international" },
-        status: { ...template.status, logged_in: false, email: "backup@example.test", plan: null, note: null },
-        self_check: undefined as typeof template.self_check,
-        agents: [],
-      });
     }
     return { state, route: "#/settings/services", script: [
       { at: 500, act: () => [...document.querySelectorAll<HTMLButtonElement>(".ca-svc-open")].find((b) => b.textContent === "CodeBuddy")?.click() },
@@ -470,7 +504,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "leader-stopped", label: "Leader 停下了", hint: "自动唤醒次数用完：右侧「等你」里出现「Leader 停下了」和「继续」，没有别的设置", build: () => {
     const scene = oauthRun("running");
     const run = scene.state.runs[0].run;
-    run.config.policy.continuation = { max_attempts: 3, interval_seconds: 60, stuck_minutes: null };
+    run.config.policy.continuation = { max_attempts: 3, interval_seconds: 60 };
     run.continuation = { owner: run.planner, phase: "exhausted", next_step: "已达到自动唤醒次数上限。请检查任务状态，或给 Leader 发进一步指示。", attempts: 3, next_at: null, last_attempt_at: new Date().toISOString(), delivery_error: null };
     return { ...scene, script: [], route: `#/runs/${run.id}` };
   } },
@@ -523,10 +557,12 @@ export const SCENARIOS: Scenario[] = [
       all_models: ["kimi-k3", "kimi-k2.7-code"],
       shown: null,
       models_pinned: false,
+      multi_account: false,
       driver: "acp-generic",
       capabilities: capabilitiesOf("kimi"),
       efforts: [],
       efforts_by_model: {},
+      speeds_by_model: {},
     };
     scene.state.plugins = [...scene.state.plugins, kimi];
     scene.state.quota.accounts = [...scene.state.quota.accounts, signedOutKimi()];
@@ -568,7 +604,7 @@ export const SCENARIOS: Scenario[] = [
     const lead = state.agents.find((a) => a.name === "Ada")!;
     // A Cursor teammate with no permission of its own: the run's approvals decide, as on a
     // real hub — this machine (Windows) cannot give it a guarded session.
-    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
+    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", color: "teal" } });
     state.agents.push(cursor);
     const detail = state.runs[0];
     detail.run.config.team = [...detail.run.config.team, cursor.id];
@@ -633,7 +669,40 @@ export const SCENARIOS: Scenario[] = [
       ],
     };
   } },
-  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/工作组、模型 · 推理、工作区都在输入框底栏一行；推理选「高」，芯片写「模型 · 高」", build: () => {
+  { key: "codex-speed-home", label: "新对话 · Codex 速度档", hint: "首页单人：Codex 模型芯片，菜单底部 Effort / Speed 两行（Standard / Fast / Ultrafast），芯片写「gpt-6.2-sol · High · Fast」；点芯片展开", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    withCodexSpeeds(state.plugins);
+    localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.setItem("crossagents.chatModel", JSON.stringify({ plugin: "codex", model: "gpt-6.2-sol" }));
+    localStorage.setItem("crossagents.chatEffort", JSON.stringify("high"));
+    localStorage.setItem("crossagents.chatSpeed", JSON.stringify("priority"));
+    return { state, route: "#/", script: [] };
+  } },
+  { key: "codex-speed-session", label: "会话 · Codex 速度档", hint: "会话里的模型芯片：Codex 的 Effort / Speed 两行，选中 High 和 Fast；点芯片展开", build: () => {
+    const scene = soloSession();
+    const [agent] = scene.state.agents;
+    agent.plugin = "codex";
+    agent.model = "gpt-6.2-sol";
+    agent.config = { effort: "high", speed: "priority" };
+    withCodexSpeeds(scene.state.plugins);
+    return scene;
+  } },
+  { key: "codex-speed-team", label: "队员 · Codex 速度档", hint: "首页团队的选项：队员的推理芯片里 Effort / Speed 分两组；点队员的推理芯片展开", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    withCodexSpeeds(state.plugins);
+    localStorage.setItem("crossagents.mode", JSON.stringify("run"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.removeItem("crossagents.lead");
+    localStorage.setItem("crossagents.team", JSON.stringify([
+      { plugin: "codex", model: "gpt-6.2-sol", effort: "high", speed: "priority" },
+      { plugin: "codex", model: "gpt-6.1-terra", effort: "medium" },
+    ]));
+    return { state, route: "#/", script: [{ at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() }] };
+  } },
+  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/团队、模型 · 推理、工作区都在输入框底栏一行；推理选「High」，芯片写「模型 · High」", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
@@ -641,7 +710,7 @@ export const SCENARIOS: Scenario[] = [
     localStorage.setItem("crossagents.chatEffort", JSON.stringify("high"));
     return { state, route: "#/", script: [] };
   } },
-  { key: "home-work", label: "新对话 · 工作组", hint: "首页工作组：Leader 的模型 · 推理、工作区在输入框底栏同一行，下面没有另一行选项", build: () => {
+  { key: "home-work", label: "新对话 · 团队", hint: "首页团队：Leader 的模型 · 推理、工作区在输入框底栏同一行，下面没有另一行选项", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
@@ -649,7 +718,7 @@ export const SCENARIOS: Scenario[] = [
     localStorage.removeItem("crossagents.lead");
     return { state, route: "#/", script: [] };
   } },
-  { key: "home-work-options", label: "新工作组的选项", hint: "首页工作组的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）；说明都在悬停提示里", build: () => {
+  { key: "home-work-options", label: "新团队的选项", hint: "首页团队的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）；说明都在悬停提示里", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
@@ -754,7 +823,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "plan-permission-guard", label: "计划里 Cursor 不能选「要我确认」", hint: "计划面板：执行者是 Windows 上的 Cursor 时，这一行的「要我确认」置灰，旁边写明原因——和 Agents 页同一条规则", build: () => {
     const scene = oauthRun("plan");
     const state = scene.state;
-    const pia = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
+    const pia = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", color: "teal" } });
     state.agents.push(pia);
     const detail = state.runs[0];
     detail.run.config.team = [...detail.run.config.team, pia.id];
@@ -817,7 +886,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "unusable-model", label: "账号不再提供的模型", hint: "模型已经不在账号的名单里：在会话里 @ 它置灰、点不了，tooltip 写原因", build: () => {
     const scene = soloSession();
     const state = scene.state;
-    const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", title: "后端", color: "amber" } });
+    const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", color: "amber" } });
     state.agents.push(hazel);
     const why = "the account no longer offers deepseek-v4.1-flash-sg: the gateway answers 400 service info not found. Pick another model or another account.";
     state.unusable = { [hazel.id]: why };
@@ -951,7 +1020,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "ctx-menu", label: "上下文菜单（20%）", hint: "点顶栏（或右侧栏「上下文」）的用量：明细和「压缩上下文」，不必等到 50%", build: () => contextUsageScene() },
   { key: "slash-menu", label: "输入框 / 指令", hint: "Agent 空闲时打 /：CrossAgents 的指令在上，↑↓ 选，Enter 执行，Esc 关闭", build: () => slashScene("idle") },
   { key: "slash-unknown", label: "自带指令未知", hint: "驱动不报告自带指令", build: () => slashScene("unknown") },
-  { key: "slash-blocked", label: "/compact 运行中不可用", hint: "Nova 正在工作：菜单里的 /compact 写明本轮结束后才能压缩", build: () => slashScene("running") },
+  { key: "slash-blocked", label: "/compact 运行中不可用", hint: "Nova 正在工作：菜单里的 /compact 写明回复完才能压缩", build: () => slashScene("running") },
   { key: "long-name", label: "长名字的顶栏", hint: "名字很长、正在执行、上下文 65%：顶栏先把终端恢复/提交图收成图标、Meter 只留百分比，名字仍认得出来", build: () => longNameScene() },
   { key: "live-stream", label: "运行中：输出还在来", hint: "正在跑的命令，实时输出只在工具那一行里（一次，不重复）；约 6 秒后出现推理流，LiveLine 显示推理的最后一行", build: () => liveSession("stream") },
   { key: "live-quiet", label: "运行中：45 秒没有新输出", hint: "同一处写明「已 N 秒没有新输出」（要等页面静置 30 秒以上；截图请用 wait≈46s）", build: () => liveSession("quiet") },
@@ -962,7 +1031,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "attach", label: "消息带附件", hint: "人发的消息带了截图和日志（点缩略图看大图）；输入框可粘贴截图、拖文件或点回形针，发送前能删", build: () => attachmentSession() },
   { key: "settings-src", label: "Claude 设置源", hint: "设置 → 智能体：点 Nova 编辑，「读取 Claude 设置」三档预设（缺省 / 全部 / 都不读）；点 Vega（CodeBuddy）编辑，标签说明它不读 CLAUDE.md", build: settingSources },
   { key: "hooks", label: "hooks 默认关闭", hint: "设置 → 智能体：点 Nova 编辑，设置源下面的「允许 hooks（默认关闭）」没勾；勾上才会跑设置文件里的 hooks（仓库 .claude/settings.json 也算）", build: settingSources },
-  { key: "recruit", label: "对话招队友", hint: "对话里招人：一次因为用模型名当名字被拒绝（一行写明对象和理由第一句，点 ✕ 看完整理由），一次招到 Iris，挂在对话下面", build: () => chatWithRecruit() },
+  { key: "recruit", label: "对话加人进团队", hint: "对话里加人进团队：一次因为用模型名当名字被拒绝（一行写明对象和理由第一句，点 ✕ 看完整理由），一次加到 Iris，进了对话的团队，侧栏显示团队", build: () => chatWithRecruit() },
   { key: "crash", label: "进程崩溃", hint: "单聊里 Claude CLI 崩溃退出：错误条和「需要你」写明怎么退出的", build: () => crashedSession() },
   { key: "moderation", label: "上下文被内容审查拦下", hint: "网关拒绝整段上下文：错误行写「上下文已被污染」，输入框上方给「新开会话」「压缩上下文」「仍要发送」", build: () => moderationSession() },
   { key: "context-lost", label: "上下文没延续（手动）", hint: "Pia 已归档、带 context_lost：自己点「恢复对话」，再发一条消息；顶部提示条要手动关", build: () => contextLost() },
@@ -978,12 +1047,15 @@ export const SCENARIOS: Scenario[] = [
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
   { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/settings/usage" }; } },
   { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/settings/usage" }) },
-  { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/settings/expertise" }) },
-  { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/settings/lessons" }; } },
-  { key: "lessons-run", label: "运行里的问题", hint: "run 页：记下的问题及其整理结果、未整理的「交给…整理」，失败任务附「可能相关」的排障记录；脚本：又记下一条问题", build: () => { const { state, script, runId } = lessonsScene(); return { state, script, route: `#/runs/${runId}` }; } },
-  { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
-  { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
-  { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
+  { key: "hub", label: "Hub：在运行", hint: "设置 → Hub：在运行、两个 agent 在干活；点「最近日志」展开", build: () => ({ state: hubScene("running"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-logs", label: "Hub：日志展开", hint: "最近日志：等宽字体，凭据已遮掉", build: () => ({ state: hubScene("running"), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/hub" }) },
+  { key: "hub-update", label: "Hub：有新版本", hint: "设置 → Hub：在跑的比安装包里的旧，出现「重启换新」", build: () => ({ state: hubScene("update"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-stopped", label: "Hub：已停止", hint: "设置 → Hub：用户手动停了，只有「启动」", build: () => ({ state: hubScene("stopped"), script: [], route: "#/settings/hub" }) },
+  { key: "hub-down", label: "Hub 没在运行（主区域）", hint: "hub 停了：主区域一句「Hub 没在运行」和「启动」，不转圈也不自己拉起", build: () => ({ state: hubScene("stopped"), script: [], route: "#/" }) },
+  { key: "hub-stale", label: "Hub 比界面旧（横幅）", hint: "界面上方「后台 Hub 是旧版本 0.3.70，部分功能用不了」和「重启换新」", build: () => ({ state: hubScene("stale"), script: [], route: "#/settings/hub" }) },
+  { key: "notes", label: "团队笔记", hint: "设置 → 团队笔记：三条笔记，新的在上", build: () => ({ state: notesScene(), script: [], route: "#/settings/notes" }) },
+  { key: "notes-open", label: "团队笔记：展开", hint: "展开 ui-v5：按 Markdown 显示全文", build: () => ({ state: notesScene(), script: [{ at: 600, act: () => document.querySelector<HTMLElement>(".settings button[aria-expanded]")?.click() }], route: "#/settings/notes" }) },
+  { key: "notes-empty", label: "团队笔记：空", hint: "还没有团队笔记", build: () => ({ state: notesScene(true), script: [], route: "#/settings/notes" }) },
   { key: "cli-install-ok", label: "安装 CLI 成功", hint: "设置 → 智能体：CodeBuddy 没装，点「安装」先看确认框里的命令和来源；执行后输出滚动，装完提示去登录账号", build: () => cliScene("ok") },
   { key: "cli-install-fail", label: "安装 CLI 失败", hint: "安装命令以非 0 退出：滚动的输出和写明退出码的原因", build: () => cliScene("fail") },
   { key: "cli-install-missing", label: "装完但找不到", hint: "命令成功，但这台机器上找不到装好的程序：原因里列出找过的位置", build: () => cliScene("missing") },
@@ -991,12 +1063,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "cli-bundled", label: "桌面版自带不可升级", hint: "Claude 来自桌面版：显示「随桌面版更新」，没有升级按钮", build: () => cliScene("ok", "install", false) },
   { key: "cli-versions", label: "CLI 版本过低与未验证", hint: "设置 → 智能体：Codex 低于描述文件的最低版本（不注册、不提供模型），With 的版本不在验证过的范围内（仍可运行），Claude 在范围内", build: () => ({ state: emptyHub(), script: [], route: "#/agents" }) },
   { key: "agent-workspace-sidebar", label: "项目侧栏：成员与待办", hint: "项目 → 成员（Lin 已归档），独立会话，「需要你」两条（都是 Mia 的）；Rex 既是 #a 的执行者又是 #b 的评审，只出现一行", build: () => ({ state: workspaceState(), script: [], route: "#/" }) },
-  { key: "agent-workspace-overview", label: "项目总览", hint: "点项目名进入总览：待审批、进行中、旧的已落地 run 各一个；Nova-c 是用 Nova 的配置新建的执行会话，#a 是 Rex 本人", build: () => ({ state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(REPO))}` }) },
-  { key: "agent-workspace-edges", label: "边界 run", hint: "NOTES_REPO：失败的 run 和完成但未落地的 run（不能显示成完成）；REPO 里还有没提交 plan 的登录限流和来源已归档的多租户隔离", build: () => ({ state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(NOTES_REPO))}` }) },
-  { key: "agent-workspace-history", label: "项目历史：删掉的 run", hint: "工作区「历史」：删掉的两轮标「已删除」、只读，摘要和任务仍在；没删的已结束 run 从这里也能打开", build: () => {
-    localStorage.setItem("crossagents.workspace.tab", "history");
-    return { state: workspaceState(), script: [], route: `#/w/${encodeURIComponent(wsKey(REPO))}` };
-  } },
   { key: "split-close", label: "分屏：两栏都能关", hint: "Atlas 与 Lin 并排，右侧工具列打开：两栏标题栏都有「关闭这一栏」且没被挤掉；把中间的分隔线拖到边上松手，被挤的那一栏关掉（工具列、底部、侧栏同理）", build: () => ({ state: workspaceState(), script: [{ at: 0, act: () => { openBeside("lin"); openTool("changes"); } }], route: "#/s/Atlas" }) },
   { key: "agent-workspace-narrow", label: "窄窗口与长标题", hint: "Atlas 的长话题和 #b 的长中文标题：226px 侧栏下名字、状态和摘要仍可辨认，截断不挤坏布局；窄窗口请用截图调整宽度", build: () => ({ state: workspaceState(), script: [], route: "#/s/Atlas" }) },
   { key: "agent-workspace-auto", label: "自动审批：不出现待批卡片", hint: "三个 run 都在 awaiting_approval：登录页改版是我审批（进「需要你」），另两个是半托管与 auto_approve 的旧记录，都不该开审批卡片；Atlas 的会话里还该有一个完成未读（与待办分开计数）", build: () => {
@@ -1122,19 +1188,20 @@ export const SCENARIOS: Scenario[] = [
     script: [],
     route: "#/settings/extensions",
   }) },
-  { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、排障记录、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
+  { key: "fresh-start", label: "干净重来后", hint: "hub 发现旧版数据，整个挪到备份目录：顶部横幅「旧版数据已移到 …，账号要重新登录」，「去登录」进 AI 服务，× 关掉后不再提示", build: () => ({ state: { ...emptyHub(), freshStart: "旧版数据已移到 /Users/demo/.crossagents-backup-20261130-0912，账号要重新登录" }, script: [], route: "#/" }) },
+  { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.5" } };
   } },
-  { key: "hub-old-0.2.6", label: "旧 hub 0.2.6：只藏较晚的功能", hint: "0.2.6 的 /v1/info 不带 features，但 0.2.6 已有 Git 页和排障记录：只隐藏工作组、应用到原目录，提示写明是按版本推断的", build: () => {
+  { key: "hub-old-0.2.6", label: "旧 hub 0.2.6：只藏较晚的功能", hint: "0.2.6 的 /v1/info 不带 features，但 0.2.6 已有 Git 页：只隐藏工作组、应用到原目录，提示写明是按版本推断的", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.6" } };
   } },
-  { key: "hub-new", label: "新 hub：功能清单", hint: "新 hub 列出 features：Git、排障记录、工作组入口都在，工作组照常列出", build: () => {
+  { key: "hub-new", label: "新 hub：功能清单", hint: "新 hub 列出 features：Git、工作组入口都在，工作组照常列出", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: [...FEATURES] } };
   } },
-  { key: "hub-old-apply", label: "旧 hub：没有「应用到原目录」", hint: "0.2.6 的 hub 不带功能清单，应用到原目录在 0.2.6 之后才有、从不按版本推断，所以仍隐藏；Git 和排障记录照常", build: () => {
+  { key: "hub-old-apply", label: "旧 hub：没有「应用到原目录」", hint: "0.2.6 的 hub 不带功能清单，应用到原目录在 0.2.6 之后才有、从不按版本推断，所以仍隐藏；Git 照常", build: () => {
     const scene = inPlaceRun();
     // The apply control also needs a git working copy in place (LEAD.md §11): the mock's
     // in-place run is a plain folder, so say it is a repository to put the button on screen.
@@ -1305,7 +1372,7 @@ SCENARIOS.push({
   build: () => SCENARIOS[0].build(),
 });
 
-/** The shell's banners: the link to the hub is down and an update is waiting (docs/design/v5 README §5 Banner). */
+/** The shell's banners: the link to the hub is down and an update is waiting. */
 SCENARIOS.push({
   key: "v5-offline",
   label: "v5 断开和有更新",
@@ -1323,7 +1390,7 @@ SCENARIOS.push({
   },
 });
 
-/** The conversation list with 「等你」 on top (docs/design/v5 ARCHITECTURE §4.4). */
+/** The conversation list with 「等你」 on top. */
 SCENARIOS.push(
   {
     key: "v5-list",
@@ -1378,7 +1445,7 @@ export const DEFAULT_SCENARIO = "running";
 /** A Kimi login that has never signed in: its plugin's models stay listed, disabled. */
 function signedOutKimi(): AccountQuota {
   return {
-    account: { id: "kimi-work", provider: "kimi", label: "Kimi 工作号", codebuddy_site: null, home: "C:/Users/me/.crossagents/accounts/kimi-work", created_at: ago(60 * 24 * 9) },
+    account: { id: "kimi-work", provider: "kimi", label: "Kimi 工作号", home: "C:/Users/me/.crossagents/accounts/kimi-work", created_at: ago(60 * 24 * 9) },
     status: {
       logged_in: false,
       auth_mode: null,
@@ -1585,7 +1652,7 @@ function filesPaneOutline() {
   };
 }
 
-/** The v3 conversation (docs/design/v3 v3-d-chat): what each part of the page looks like now. */
+/** The v3 conversation: what each part of the page looks like now. */
 function chatV3(used = 76_000) {
   const solo = soloSession();
   const jasper = agent({ name: "jasper", plugin: "claude", model: "claude-opus-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: "评测分数排查", profile: { display_name: "Jasper", color: "amber" } });
@@ -1701,26 +1768,6 @@ function cliScene(install: "ok" | "fail" | "missing", action: "install" | "upgra
 /** A Claude agent and a CodeBuddy one: the setting-sources switch reads differently for each. */
 function settingSources() {
   const solo = soloSession();
-  const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", title: "后端", color: "teal" } });
+  const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", color: "teal" } });
   return { ...solo, state: { ...solo.state, agents: [...solo.state.agents, vega] }, script: [], route: "#/agents" };
 }
-
-/**
- * 执行会话顶栏的返回按钮：Mia 是 Ada 为 #a 开的执行会话（带 session_of），任务已交付、claim 已释放
- * （executions 里没有她）。点任务 → 执行 → Mia 的会话，顶栏左侧「回到团队对话」回到这一轮并选中这个任务。
- */
-SCENARIOS.push({
-  key: "task-page",
-  label: "任务页与执行会话返回",
-  hint: "工作组里点任务进详情（没有「审查」和指向自己的链接）；点「执行」进 Mia 的执行会话（任务已交付，没有 claim），顶栏左侧「回到团队对话」回到这一轮并选中这个任务",
-  build: () => {
-    const scene = workRounds();
-    const { state } = scene;
-    const run = state.runs.find((r) => r.tasks.some((t) => t.status === "running"))!;
-    const task = run.tasks.find((t) => t.status === "running")!;
-    task.status = "passed";
-    const mia = state.agents.find((a) => a.id === task.assignee) as Agent & AgentRelations;
-    mia.session_of = { id: run.run.planner, name: "Ada", task_key: task.key };
-    return scene;
-  },
-});

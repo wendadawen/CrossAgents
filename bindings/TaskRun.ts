@@ -6,7 +6,7 @@ import type { TaskRunOutcome } from "./TaskRunOutcome";
 /**
  * One run (attempt) of a task, oldest first on [`Task::runs`]: when it started, when it
  * ended and how. A task may have several (a rework, a retry after a platform fault) and
- * ends when its issuer says so, not when a run does (multica §2.4).
+ * ends when its issuer says so, not when a run does.
  */
 export type TaskRun = { 
 /**

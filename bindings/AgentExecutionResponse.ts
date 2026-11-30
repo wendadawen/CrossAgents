@@ -2,7 +2,6 @@
 import type { AgentExecution } from "./AgentExecution";
 
 /**
- * `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything
- * (docs/tasks/S1.md §3.3). `POST …/execution/interrupt` stops it.
+ * `GET /v1/agents/{key}/execution`: what the session works on for a run now, if anything. `POST …/execution/interrupt` stops it.
  */
 export type AgentExecutionResponse = { execution: AgentExecution | null, };

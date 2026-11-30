@@ -1,4 +1,4 @@
-//! A run's trace (docs/tasks/DOGFOOD.md §8): which task failed where, from the events, by
+//! A run's trace: which task failed where, from the events, by
 //! the API and from the event log on disk.
 
 mod common;
@@ -36,8 +36,8 @@ fn plan(tasks: Value) -> String {
     )
 }
 
-/// A worker that got stuck: a new execution session wrote in its first turn, then a second
-/// turn failed the way a model its account cannot run does.
+/// A worker that got stuck: the teammate, in a new session of its own, wrote in its first
+/// turn, then a second turn failed the way a model its account cannot run does.
 struct Stuck {
     run: String,
     worker: AgentId,
@@ -61,8 +61,7 @@ async fn a_worker_gets_stuck(t: &TestHub, w: &mut Watcher) -> Stuck {
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let run: Value = resp.json().await.unwrap();
     let run = run["id"].as_str().unwrap().to_owned();
-    // The task goes to a new execution session: the clone whose removal used to lose the
-    // story of where it got stuck (SELF §十一 A3).
+    // The task goes to the teammate itself.
     let started = w
         .until("the task started", |e| {
             matches!(&e.kind,
@@ -82,7 +81,7 @@ async fn a_worker_gets_stuck(t: &TestHub, w: &mut Watcher) -> Stuck {
         |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == worker),
     )
     .await;
-    // A turn that ends without a report gets one reminder from the hub (docs/TODO.md §28.9);
+    // A turn that ends without a report gets one reminder from the hub;
     // the mock ends that turn empty-handed too, and only then does the task stall.
     w.until("the reminder's turn stalls the task", |e| {
         matches!(&e.kind,
@@ -135,31 +134,24 @@ async fn task_trace(t: &TestHub, run: &str) -> Value {
         .clone()
 }
 
-/// The worker was archived rather than deleted: it can still be read, its conversation with
-/// it, and it is still listed among the archived sessions.
-async fn archived_not_deleted(t: &TestHub, worker: AgentId) {
+/// The worker is the teammate itself, home again and not archived: it can still be read, its
+/// conversation with it, and it is one agent among the others, not an extra session.
+async fn kept_with_its_turns(t: &TestHub, worker: AgentId) {
     let resp = t.get(&format!("/v1/agents/{worker}")).await;
-    assert_eq!(
-        resp.status(),
-        200,
-        "the worker was deleted, so nothing is left to look back at"
-    );
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     let agent: Value = resp.json().await.unwrap();
-    assert!(agent["archived_at"].is_string(), "{agent}");
-    let id = worker.to_string();
+    assert_eq!(agent["name"], "coder", "the teammate itself: {agent}");
+    assert!(agent["archived_at"].is_null(), "{agent}");
     let all: Value = t
-        .get("/v1/agents?archived=true")
+        .get("/v1/agents")
         .await
         .json()
         .await
         .unwrap();
-    assert!(
-        all["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|a| a["id"].as_str() == Some(&id)),
-        "not among the archived sessions: {all}"
+    assert_eq!(
+        all["agents"].as_array().unwrap().len(),
+        2,
+        "boss and coder only: {all}"
     );
     let transcript: Value = t
         .get(&format!("/v1/agents/{worker}/transcript"))
@@ -268,8 +260,8 @@ async fn a_failed_check_is_traced_to_its_task() {
     );
 }
 
-/// SELF §十一 A3 (DOGFOOD §10 第 3 条): a worker's clone is archived, not deleted, when its
-/// task is merged, and the run's trace still has its last turns and what it failed with.
+/// the worker is home again, not archived or deleted,
+/// when its task is merged, and the run's trace still has its last turns and what it failed with.
 #[tokio::test]
 async fn a_merged_task_keeps_its_workers_last_turns_and_error_in_the_trace() {
     let repo = git_repo();
@@ -299,11 +291,11 @@ async fn a_merged_task_keeps_its_workers_last_turns_and_error_in_the_trace() {
     let a = task_trace(&t, &stuck.run).await;
     assert_eq!(a["status"], "merged", "{a}");
     assert_the_worker_is_hosted(&a, stuck.worker);
-    archived_not_deleted(&t, stuck.worker).await;
+    kept_with_its_turns(&t, stuck.worker).await;
 }
 
-/// The same once the task is cancelled: the worker is archived rather than deleted, and the
-/// trace keeps its last turn and error.
+/// The same once the task is cancelled: the worker is home again, and the trace keeps its
+/// last turn and error.
 #[tokio::test]
 async fn a_cancelled_task_keeps_its_workers_last_turns_and_error_in_the_trace() {
     let repo = git_repo();
@@ -329,5 +321,5 @@ async fn a_cancelled_task_keeps_its_workers_last_turns_and_error_in_the_trace() 
     let a = task_trace(&t, &stuck.run).await;
     assert_eq!(a["status"], "cancelled", "{a}");
     assert_the_worker_is_hosted(&a, stuck.worker);
-    archived_not_deleted(&t, stuck.worker).await;
+    kept_with_its_turns(&t, stuck.worker).await;
 }

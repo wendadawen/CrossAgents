@@ -13,25 +13,17 @@ import type { GitStatusResponse } from "@bindings/GitStatusResponse";
 import type { CliInstallAccepted } from "@bindings/CliInstallAccepted";
 import type { AttachmentContent } from "@bindings/AttachmentContent";
 import type { ListAvatarsResponse } from "@bindings/ListAvatarsResponse";
-import type { ListCouncilsResponse } from "@bindings/ListCouncilsResponse";
 import type { SearchSessionsResponse } from "@bindings/SearchSessionsResponse";
-import type { StartCouncilRequest } from "@bindings/StartCouncilRequest";
 import type { UploadAvatarsRequest } from "@bindings/UploadAvatarsRequest";
 import type { UploadAvatarsResponse } from "@bindings/UploadAvatarsResponse";
 import type { ImageContent } from "@bindings/ImageContent";
 import type { MediaContent } from "@bindings/MediaContent";
 import type { Task } from "@bindings/Task";
-import type { TaskReviewRequest } from "@bindings/TaskReviewRequest";
 import type { Agent } from "@bindings/Agent";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
-import type { ConnectInfo } from "@bindings/ConnectInfo";
-import type { CouncilRecord } from "@bindings/CouncilRecord";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
-import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
-import type { ImportAccountsResponse } from "@bindings/ImportAccountsResponse";
 import type { HumanItem } from "@bindings/HumanItem";
-import type { InitRepoRequest } from "@bindings/InitRepoRequest";
 import type { LandMode } from "@bindings/LandMode";
 import type { ListNotesResponse } from "@bindings/ListNotesResponse";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
@@ -77,34 +69,17 @@ import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
 import type { RenameWorkRequest } from "@bindings/RenameWorkRequest";
 import type { WorkDetail } from "@bindings/WorkDetail";
-import type { ListHistoryResponse } from "@bindings/ListHistoryResponse";
-import type { ListProjectsResponse } from "@bindings/ListProjectsResponse";
 import type { ListSessionCandidatesResponse } from "@bindings/ListSessionCandidatesResponse";
-import type { StartChatRequest } from "@bindings/StartChatRequest";
 import type { ApproveRunRequest } from "@bindings/ApproveRunRequest";
 import type { RejectRunRequest } from "@bindings/RejectRunRequest";
 import type { Run } from "@bindings/Run";
-import type { RunCostResponse } from "@bindings/RunCostResponse";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { RunTrace } from "@bindings/RunTrace";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { SendMessageResponse } from "@bindings/SendMessageResponse";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { Transcript } from "@bindings/Transcript";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
-import type { UsageGroup } from "@bindings/UsageGroup";
-import type { AcceptCandidateResponse } from "@bindings/AcceptCandidateResponse";
-import type { ListCandidatesResponse } from "@bindings/ListCandidatesResponse";
-import type { ListExpertiseResponse } from "@bindings/ListExpertiseResponse";
-import type { Lesson } from "@bindings/Lesson";
-import type { LessonStatus } from "@bindings/LessonStatus";
-import type { ListLessonsResponse } from "@bindings/ListLessonsResponse";
-import type { BindProjectRequest } from "@bindings/BindProjectRequest";
-import type { MergeProjectsRequest } from "@bindings/MergeProjectsRequest";
-import type { ListRunIssuesResponse } from "@bindings/ListRunIssuesResponse";
-import type { AcceptRequest, Candidate, CandidateStatus, ConflictDecision, ExpertiseCard, ExpertiseEntry, Maintenance, OwnerKind, ProjectInfo } from "./lib/expertise";
-import type { UsageResponse } from "@bindings/UsageResponse";
 import type { FileTreeResponse } from "@bindings/FileTreeResponse";
 import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileStatusResponse } from "@bindings/FileStatusResponse";
@@ -227,7 +202,7 @@ export function refuseRequests(reason: string | undefined) {
   refusal = reason;
 }
 
-async function request<T>(method: Method, path: string, body?: unknown, opts: { text?: boolean } = {}): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   if (refusal && path !== "/v1/info") throw new ApiError(0, "version_mismatch", refusal);
   const response = await send(method, path, body);
   if (response.status >= 400) {
@@ -237,7 +212,6 @@ async function request<T>(method: Method, path: string, body?: unknown, opts: { 
     if (response.status === 403) noteForbidden(method, path, error.message);
     throw error;
   }
-  if (opts.text) return response.body as T;
   return (response.body ? JSON.parse(response.body) : undefined) as T;
 }
 
@@ -250,10 +224,6 @@ const enc = encodeURIComponent;
  */
 export function hubRequest<T = unknown>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   return request<T>(method, path, body);
-}
-
-function expertiseQuery(owner_kind: OwnerKind, owner_id: string): string {
-  return `owner_kind=${owner_kind}&owner_id=${enc(owner_id)}`;
 }
 
 function treeQuery(path: string, all: boolean, ref?: string): string {
@@ -328,16 +298,16 @@ function filesSearch(scope: FileScope, q: string, all = false): Promise<FileSear
 }
 
 export const api = {
-  /** Also what the hub has beyond older ones (`features`, docs/TODO.md §二): every caller of
-   * `/v1/info` is a fresh connection check, so this is where the page learns it. A hub without
-   * the list is read by version (`lib/features.ts` `WITHOUT_LIST`). */
+  /** Every caller of `/v1/info` is a fresh connection check, so this is where the page learns
+   * the hub's feature list (`features`, docs/TODO.md §二). */
   info: async () => {
     const info = await request<HubInfo>("GET", "/v1/info");
-    noteHub(info.features, info.version);
+    noteHub(info.features);
     return info;
   },
 
-  listAgents: () => request<ListAgentsResponse>("GET", "/v1/agents"),
+  /** `executions`: also the execution sessions cloned for a task before teammates did the work themselves. */
+  listAgents: (executions = false) => request<ListAgentsResponse>("GET", executions ? "/v1/agents?executions=true" : "/v1/agents"),
   listAvatars: () => request<ListAvatarsResponse>("GET", "/v1/avatars"),
   avatar: (id: string) => request<AttachmentContent>("GET", `/v1/avatars/${enc(id)}`),
   uploadAvatars: (req: UploadAvatarsRequest) => request<UploadAvatarsResponse>("POST", "/v1/avatars", req),
@@ -351,8 +321,6 @@ export const api = {
     const query = [repo && `repo=${enc(repo)}`, run && `run=${enc(run)}`].filter(Boolean).join("&");
     return request<ListSessionCandidatesResponse>("GET", `/v1/session-candidates${query ? `?${query}` : ""}`);
   },
-  /** Continues an existing conversation; `restore` brings an archived session back first. */
-  chat: (key: string, req: StartChatRequest) => request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/chat`, req),
   sendMessage: (key: string, req: SendMessageRequest) =>
     request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/messages`, req),
   withdrawMessage: (key: string, messageId: string) =>
@@ -367,7 +335,8 @@ export const api = {
    * reports them (a session has started). */
   agentCommands: (key: string) => request<AgentCommandsResponse>("GET", `/v1/agents/${enc(key)}/commands`),
   stopAgent: (key: string) => request<void>("POST", `/v1/agents/${enc(key)}/stop`),
-  setModel: (key: string, model: string | null, effort?: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/model`, { model, effort }),
+  /** `effort` and `speed`: absent keeps the agent's, empty goes back to the model's default / Standard. */
+  setModel: (key: string, model: string | null, effort?: string, speed?: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/model`, { model, effort, speed }),
   renameAgent: (key: string, name: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/name`, { name }),
   setTopic: (key: string, topic: string | null) => request<Agent>("POST", `/v1/agents/${enc(key)}/topic`, { topic }),
   setAgentCwd: (key: string, cwd: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/cwd`, { cwd }),
@@ -378,7 +347,6 @@ export const api = {
   /** The command that carries the session on in its own CLI (docs/TODO.md §十五); read-only. */
   resumeCommand: (key: string) => request<ResumeCommandResponse>("GET", `/v1/agents/${enc(key)}/resume-command`),
   deleteAgent: (key: string) => request<void>("DELETE", `/v1/agents/${enc(key)}`),
-  connectAgent: (key: string) => request<ConnectInfo>("POST", `/v1/agents/${enc(key)}/connect`),
   notes: (scope: "run" | "team", run?: string) =>
     request<ListNotesResponse>("GET", `/v1/notes?scope=${scope}${run ? `&run=${enc(run)}` : ""}`),
   /** Full-text search across user inputs, assistant replies and conversation topics. */
@@ -393,13 +361,6 @@ export const api = {
     if (opts?.limit !== undefined) p.set("limit", String(opts.limit));
     return request<SearchSessionsResponse>("GET", `/v1/search/sessions?${p}`);
   },
-  /** Lists recent multi-model council consultations, newest first. */
-  listCouncils: (limit = 25) => request<ListCouncilsResponse>("GET", `/v1/council?limit=${limit}`),
-  /** Fetches one multi-model council record (including live per-seat progress). */
-  getCouncil: (id: string) => request<CouncilRecord>("GET", `/v1/council/${enc(id)}`),
-  /** Starts a multi-model council consultation (wait=false returns immediately for live polling). */
-  startCouncil: (body: StartCouncilRequest, wait = false) =>
-    request<CouncilRecord>("POST", `/v1/council?wait=${wait ? "true" : "false"}`, body),
   /** The agents' reminders and watches, and the tasks being verified now (the 后台 tab). */
   background: () => request<BackgroundResponse>("GET", "/v1/background"),
   /** Cancels an agent's reminder, as `remind_cancel` does. */
@@ -473,20 +434,14 @@ export const api = {
   renameWork: (id: string, title: string) =>
     request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
   /** Sets a work group's team (its latest round and the rounds after it): the members, and the
-   * worker tasks start from (omitted: the first member). Answers with the updated round. */
+   * worker tasks start from (omitted: the first member). Answers with the group. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
-    request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
-  /** What runs left in a workspace, including the ones since deleted; every workspace's
-   * without `repo`. Read-only: a deleted run's record never goes away. */
-  history: (repo?: string) => request<ListHistoryResponse>("GET", `/v1/history${repo ? `?repo=${enc(repo)}` : ""}`),
-  /** The projects the hub knows, with the checkouts that identify them: a project's
-   * expertise profile is keyed by its id, and the page works from a directory. */
-  projects: async (): Promise<ProjectInfo[]> => (await request<ListProjectsResponse>("GET", "/v1/projects")).projects,
+    request<Work>("PUT", `/v1/works/${enc(id)}/team`, req),
   getIntegration: (key: string) => request<IntegrationStatus>("GET", `/v1/runs/${enc(key)}/integration`),
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),
   createRun: (req: CreateRunRequest) => request<Run>("POST", "/v1/runs", req),
-  approveRun: (key: string, req: ApproveRunRequest = { policy: null, max_parallel: null, assignees: null }) =>
+  approveRun: (key: string, req: ApproveRunRequest = { policy: null, assignees: null, overrides: null }) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/approve`, req),
   rejectRun: (key: string, req: RejectRunRequest) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/reject`, req),
@@ -500,8 +455,6 @@ export const api = {
   updateRunPolicy: (key: string, req: UpdateRunPolicyRequest) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/policy`, req),
   finishRun: (key: string) => request<RunDetail>("POST", `/v1/runs/${enc(key)}/finish`, {}),
-  /** Everything a task changed (its worktree against its base), for review. */
-  taskDiff: (run: string, task: string) => request<ChangesResponse>("GET", `/v1/runs/${enc(run)}/tasks/${enc(task)}/diff`),
   /** What landing the run would bring into its base branch. */
   runDiff: (run: string) => request<ChangesResponse>("GET", `/v1/runs/${enc(run)}/diff`),
   /** The commit graph of the run's branches (base, run branch, tasks), newest first in topo order. */
@@ -524,69 +477,12 @@ export const api = {
   gitCommit: (path: string, sha: string) => request<GitCommitResponse>("GET", `/v1/git/commits/${enc(sha)}?path=${enc(path)}`),
   gitCommitDiff: (path: string, sha: string) =>
     request<ChangesResponse>("GET", `/v1/git/commits/${enc(sha)}/diff?path=${enc(path)}`),
-  /** What happened in a run, by task, from its events. */
-  runTrace: (run: string) => request<RunTrace>("GET", `/v1/runs/${enc(run)}/trace`),
-  /** What the run spent, split by agent and model: its cost bar (docs/research/multica.md §十三). */
-  runCost: (run: string) => request<RunCostResponse>("GET", `/v1/runs/${enc(run)}/cost`),
-  /** The person's comments, to the task's worker as its next turn; `rework` sends the task back. */
-  reviewTask: (run: string, task: string, req: TaskReviewRequest) => request<Task>("POST", `/v1/runs/${enc(run)}/tasks/${enc(task)}/review`, req),
-  /** `git init` and a first commit in `path`, so later runs there get worktrees. */
-  initRepo: (path: string) => request<InitRepoRequest>("POST", "/v1/repos/init", { path } satisfies InitRepoRequest),
-
-  usage: (by: UsageGroup) => request<UsageResponse>("GET", `/v1/usage?by=${by}`),
-  /** One owner's expertise profile (person: owner_id "me"; project: the repo key). */
-  expertise: async (owner_kind: OwnerKind, owner_id: string): Promise<ExpertiseEntry[]> =>
-    (await request<ListExpertiseResponse>("GET", `/v1/expertise?${expertiseQuery(owner_kind, owner_id)}`)).entries,
-  /** Candidates by status; with an owner, only that owner's. */
-  expertiseCandidates: async (status: CandidateStatus = "pending", owner?: { kind: OwnerKind; id: string }): Promise<Candidate[]> =>
-    (
-      await request<ListCandidatesResponse>(
-        "GET",
-        `/v1/expertise/candidates?status=${status}${owner ? `&${expertiseQuery(owner.kind, owner.id)}` : ""}`,
-      )
-    ).candidates,
-  /** Every conflict of the candidate needs a verdict, else 400 and nothing changes; always adds
-   * a new entry (keep_old too), replace/merge supersede the old one. */
-  acceptCandidate: (id: string, decisions: ConflictDecision[]) =>
-    request<AcceptCandidateResponse>("POST", `/v1/expertise/candidates/${enc(id)}/accept`, { decisions } satisfies AcceptRequest),
-  rejectCandidate: (id: string) => request<Candidate>("POST", `/v1/expertise/candidates/${enc(id)}/reject`),
-  expertiseCard: (owner_kind: OwnerKind, owner_id: string) =>
-    request<ExpertiseCard>("GET", `/v1/expertise/card?${expertiseQuery(owner_kind, owner_id)}`),
-  expertiseMaintenance: (owner_kind: OwnerKind, owner_id: string) =>
-    request<Maintenance>("GET", `/v1/expertise/maintenance?${expertiseQuery(owner_kind, owner_id)}`),
-  /** The profile as Markdown (text/markdown); empty when it has no entries. */
-  expertiseExport: (owner_kind: OwnerKind, owner_id: string) =>
-    request<string>("GET", `/v1/expertise/export?${expertiseQuery(owner_kind, owner_id)}`, undefined, { text: true }),
-
-  /** A project's troubleshooting records, newest first; `q` searches them, `status` narrows.
-   * `changed` holds the review clues: by record id, the files that moved on after its last
-   * check (docs/tasks/LESSONS.md §4.4). */
-  lessons: async (project: string, q = "", status?: LessonStatus): Promise<ListLessonsResponse> =>
-    await request<ListLessonsResponse>(
-      "GET",
-      `/v1/projects/${enc(project)}/lessons?q=${enc(q)}${status ? `&status=${status}` : ""}`,
-    ),
-  /** The person settles what a project is: a remote it has, or the checkout bound to it. */
-  bindProject: (id: string, req: BindProjectRequest) =>
-    request<ProjectInfo>("POST", `/v1/projects/${enc(id)}/bind`, req),
-  /** Two projects are one: `from`'s records, checkouts and remotes join `into`. */
-  mergeProjects: (req: MergeProjectsRequest) =>
-    request<ProjectInfo>("POST", "/v1/projects/merge", req),
-  lesson: (id: string) => request<Lesson>("GET", `/v1/lessons/${enc(id)}`),
-  /** The project's records as Markdown. */
-  lessonsExport: (project: string) =>
-    request<string>("GET", `/v1/projects/${enc(project)}/lessons/export`, undefined, { text: true }),
-  /** The problems a run recorded (run notes under issue/) and how each was sorted. */
-  runIssues: (run: string) => request<ListRunIssuesResponse>("GET", `/v1/runs/${enc(run)}/issues`),
 
   questions: (all = false) => request<ListQuestionsResponse>("GET", `/v1/questions${all ? "?all=true" : ""}`),
   answer: (id: string, answer: string) => request<HumanItem>("POST", `/v1/questions/${enc(id)}/answer`, { answer }),
   dismiss: (id: string) => request<void>("POST", `/v1/questions/${enc(id)}/dismiss`),
 
   listTerminals: () => request<ListTerminalsResponse>("GET", "/v1/terminals"),
-  profile: () => request<{ name: string; avatar: string | null }>("GET", "/v1/profile"),
-  setProfile: (profile: { name: string; avatar: string | null }) =>
-    request<{ name: string; avatar: string | null }>("POST", "/v1/profile", profile),
   createTerminal: (req: CreateTerminalRequest) => request<TerminalInfo>("POST", "/v1/terminals", req),
   closeTerminal: (id: string) => request<void>("DELETE", `/v1/terminals/${enc(id)}`),
   terminalInput: (id: string, req: TerminalInputRequest) => request<TerminalInputResponse>("POST", `/v1/terminals/${enc(id)}/input`, req),
@@ -631,8 +527,6 @@ export const api = {
     request<Account>("POST", `/v1/accounts/${enc(id)}/update`, req),
   selfCheckAccount: (id: string) =>
     request<void>("POST", `/v1/accounts/${enc(id)}/self-check`),
-  importCandidates: () => request<ImportAccountsResponse>("GET", "/v1/accounts/import"),
-  importAccount: (req: ImportAccountRequest) => request<Account>("POST", "/v1/accounts/import", req),
   deleteAccount: (id: string) => request<void>("DELETE", `/v1/accounts/${enc(id)}`),
   login: (id: string) => request<LoginStarted>("POST", `/v1/accounts/${enc(id)}/login`),
   /** Turns an account paused for risk back on (the person dealt with it, or it was a false alarm). */

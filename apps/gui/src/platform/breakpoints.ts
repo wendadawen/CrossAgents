@@ -1,4 +1,4 @@
-// The only two widths the layout switches at (docs/design/v5 ARCHITECTURE §2.4). They are measured
+// The only two widths the layout switches at. They are measured
 // on the app shell's own width, not the window's. CSS writes them as the literals 719/720 and
 // 1179/1180 inside `@container app`; ui-metrics.test.ts keeps these constants and tokens.css equal.
 

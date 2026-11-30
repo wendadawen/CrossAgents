@@ -1,6 +1,6 @@
 //! Signing in to Antigravity CLI: its own login mode, plus a page for the pasted code.
 //!
-//! `agy acp --login` is the CLI's non-interactive sign-in (docs/research/antigravity-cli.md).
+//! `agy acp --login` is the CLI's non-interactive sign-in.
 //! It prints the Google sign-in URL on stdout, then reads the authorization code — or the
 //! whole URL of the page it lands on — from stdin and exits. It waits there for as long as
 //! stdin stays open, with no timeout of its own (measured: still waiting after 200 s), so a

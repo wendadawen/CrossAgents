@@ -19,10 +19,9 @@ import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn } from "./ToolColumn";
 import { BOTTOM, COLLAPSE, dragBottom, setBottomHeight, useBottomHeight } from "./lib/widths";
 import { HomeView } from "./views/Home";
-import { RunView } from "./views/Run";
+import { RunRedirect } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
-import { WorkspaceView } from "./views/Workspace";
 import { WorkView } from "./views/Work";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { useFeatureSupport } from "./lib/features";
@@ -30,8 +29,9 @@ import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, UpdateBanner } from "./app/BannersPage";
-import { ListFoot } from "./app/ListFoot";
+import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
+import { HubDown } from "./features/settings";
+import { startHub, useHubControl } from "./lib/hubControl";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 
 export { navigate };
@@ -61,13 +61,13 @@ export function useRunsLedBy(agent: string | undefined) {
 const SPLIT_COLLAPSE = 180;
 
 /** The routed session, and a second one beside it when one is open (single pane in mobile shell). */
-function Sessions({ primary, question, messageId, mobileShell }: { primary: string; question?: string; messageId?: string; mobileShell: boolean }) {
+function Sessions({ primary, question, messageId, segment, mobileShell }: { primary: string; question?: string; messageId?: string; segment?: string; mobileShell: boolean }) {
   const { beside, ratio } = usePanes();
   const { focus } = useLayout();
   const ref = useRef<HTMLDivElement>(null);
   const [doomed, setDoomed] = useState<"primary" | "beside" | null>(null);
-  useEffect(() => { if (question || messageId) focusSession(primary); }, [primary, question, messageId]);
-  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} />;
+  useEffect(() => { if (question || messageId || segment) focusSession(primary); }, [primary, question, messageId, segment]);
+  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} />;
 
   /** The left half goes: the one beside becomes the routed session. */
   const closePrimary = () => {
@@ -110,7 +110,7 @@ function Sessions({ primary, question, messageId, mobileShell }: { primary: stri
 
   return (
     <div className={`split ${focusedOf(primary, beside, focus) === beside ? "split-focus-beside" : "split-focus-primary"}`} ref={ref} style={{ gridTemplateColumns: `minmax(0, ${ratio}fr) 6px minmax(0, ${1 - ratio}fr)` }}>
-      <div className={`split-session split-primary ${doomed === "primary" ? "doomed" : ""}`}><SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} onClosePane={closePrimary} /><button className="split-switch" onClick={() => focusSession(beside)}>切换到另一会话</button></div>
+      <div className={`split-session split-primary ${doomed === "primary" ? "doomed" : ""}`}><SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} onClosePane={closePrimary} /><button className="split-switch" onClick={() => focusSession(beside)}>切换到另一会话</button></div>
       <div className="divider" onPointerDown={drag} onDoubleClick={() => setRatio(0.5)} title="拖动调整宽度，双击平分；拖到边上关闭那一栏" role="separator" aria-orientation="vertical" />
       <div className={`split-session split-beside ${doomed === "beside" ? "doomed" : ""}`}><SessionView key={beside} name={beside} onClose={closeBeside} /><button className="split-switch" onClick={() => focusSession(primary)}>切换到另一会话</button></div>
     </div>
@@ -152,34 +152,28 @@ export function App() {
   const workHere = workRoute && workInfo.data?.work.id === workRoute ? workInfo.data : undefined;
   const workRun = b ?? workHere?.runs.slice().sort((x, y) => x.created_at.localeCompare(y.created_at)).pop()?.id;
 
-  // A run's page follows its Leader too (the planner).
-  const runRoute = section === "runs" ? a : undefined;
-  const runInfo = useHubData(
-    () => (runRoute ? api.getRun(runRoute) : Promise.resolve(null)),
-    [runRoute],
-    (e) => e.type.startsWith("run."),
-  );
-  const runLead = runRoute && runInfo.data?.run.id === runRoute ? runInfo.data.run.planner : undefined;
-
-  // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
-  const graphRoute = section === "runs" && b === "graph" ? a : undefined;
+  // `#/work/<id>/<round>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
+  const graphRoute = section === "work" && c === "graph" ? a : undefined;
   useEffect(() => {
     if (graphRoute) openTool("graph");
   }, [graphRoute]);
-  // `#/runs/<id>/tasks/<task>` shows the 任务 tab; leaving the route puts the right dock back.
-  const routeTask = section === "runs" && a && b === "tasks" ? c : undefined;
+  // `#/work/<id>/<round>/<task>` shows the 任务 tab; leaving the route puts the right dock back.
+  const routeTask = section === "work" && a && c && c !== "graph" && c !== "delete" ? c : undefined;
   useEffect(() => {
     if (routeTask) routeTool("task");
   }, [routeTask]);
   const mismatch = useVersionMismatch();
+  // The person stopped the local hub, or it died: say so and offer the way back, instead of
+  // spinning or starting it behind their back. Settings → Hub stays reachable (its logs).
+  const hub = useHubControl();
+  const hubDown = hub.local && hub.status?.running === false && !(route[0] === "settings" && route[1] === "hub");
 
-  // Pages an older hub does not have, and pages whose request it refused, have no entry points;
-  // an old link to one (or to #/todos) lands on the list (app/routes.ts).
+  // Pages the hub does not have, and pages whose request it refused, have no entry points;
+  // a link to one lands on the list (app/routes.ts).
   const git = useFeatureSupport("git");
-  const lessons = useFeatureSupport("lessons");
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
-  const redirect = redirectOf(route, { git: has(git), lessons: has(lessons), work: has(work) });
+  const redirect = redirectOf(route, { git: has(git), work: has(work) });
   useEffect(() => {
     if (redirect) replaceNavigate(...redirect);
   }, [redirect?.join("/")]);
@@ -237,40 +231,33 @@ export function App() {
     case "new":
       main = <HomeView />;
       break;
+    // An old `#/runs/<id>` link: it goes to the conversation the run belongs to.
     case "runs":
-      main = a ? <RunView runId={a} selectedTask={b === "tasks" ? c : undefined} confirmDelete={b === "delete"} /> : <HomeView />;
-      if (a && routeTask)
-        tools = {
-          task: { run: a, task: routeTask },
-          follow: runLead,
-          run: a,
-          onClose: () => {
-            closeTools();
-            replaceNavigate("runs", a);
-          },
-          onCloseTask: () => replaceNavigate("runs", a),
-        };
-      else if (a) tools = { follow: runLead, run: a, onClose: closeTools };
+      main = a ? <RunRedirect runId={a} tail={route.slice(2)} /> : <HomeView />;
       break;
     case "s":
       main = a ? (
-        <Sessions primary={a} question={b === "questions" ? c : undefined} messageId={b === "m" ? c : undefined} mobileShell={narrow} />
+        <Sessions primary={a} question={b === "questions" ? c : undefined} messageId={b === "m" ? c : undefined} segment={b === "segment" ? c : undefined} mobileShell={narrow} />
       ) : (
         <HomeView />
       );
       if (a) tools = { follow: focusedOf(a, state.beside, focus), onClose: closeTools };
       break;
-    case "w":
-      main = a ? <WorkspaceView key={a} wsKey={a} /> : <HomeView />;
-      break;
     // 一个工作组：主导的对话连续不断，各轮是其中的分隔（docs/tasks/G1.md §3.5）。
     case "work":
-      main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={c} /> : <HomeView />;
-      if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
-      break;
-    case "agents":
-      // Legacy #/agents links now route to 设置 → AI 服务.
-      main = <SettingsView page="services" />;
+      main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={routeTask} confirmDelete={c === "delete"} /> : <HomeView />;
+      if (a && routeTask && workRun)
+        tools = {
+          task: { run: workRun, task: routeTask },
+          follow: workHere?.work.lead,
+          run: workRun,
+          onClose: () => {
+            closeTools();
+            replaceNavigate("work", a, ...(b ? [b] : []));
+          },
+          onCloseTask: () => replaceNavigate("work", a, ...(b ? [b] : [])),
+        };
+      else if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
     case "settings":
       main = <SettingsView page={a} rest={route.slice(2)} />;
@@ -299,8 +286,7 @@ export function App() {
 
   const mainCol = (
     <div className="ca-main-col">
-      {/* The same header as every page pushed on the list: the back icon, then the page's name
-          (docs/design/v4 §6.1). */}
+      {/* The same header as every page pushed on the list: the back icon, then the page's name. */}
       {shellHeader && (
         <div className="topbar ca-pg-phhead">
           <NarrowBackButton onClick={() => stepBack(route)} />
@@ -308,7 +294,13 @@ export function App() {
         </div>
       )}
       <main className="main">
-        {mismatch ? <VersionMismatchView {...mismatch} /> : main}
+        {hubDown ? (
+          <HubDown stopped={hub.status?.manually_stopped === true} busy={hub.busy === "start"} error={hub.error} onStart={() => void startHub()} />
+        ) : mismatch ? (
+          <VersionMismatchView {...mismatch} />
+        ) : (
+          main
+        )}
       </main>
       {below && tools && (
         <>
@@ -342,16 +334,15 @@ export function App() {
       banners={
         <>
           <ConnectionBanner />
+          <HubStaleBanner />
+          <FreshStartBanner />
           <UpdateBanner />
         </>
       }
       list={
-        <>
-          <div className="ca-master">
-            <ConversationListPage />
-          </div>
-          <ListFoot current={section === "settings"} />
-        </>
+        <div className="ca-master">
+          <ConversationListPage />
+        </div>
       }
       main={mainCol}
       panel={

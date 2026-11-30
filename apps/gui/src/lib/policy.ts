@@ -17,11 +17,9 @@ export const DEFAULT_POLICY: RunPolicy = {
   land: "manual",
   human_ask: "allow",
   ask_timeout_minutes: 30,
-  budget: { max_tokens: null, max_usd: null, max_minutes: null },
   spawn: true,
   max_agents: 8,
   spawn_models: null,
-  delegate: false,
   // Workers ask before pushing, publishing or changing CI (docs/tasks/DOGFOOD.md §7).
   approvals: "guard",
 };
@@ -53,18 +51,6 @@ export function presetOf(policy: RunPolicy): Preset | undefined {
 export function planWaitsForPerson(run: { config: { auto_approve: boolean; policy?: RunPolicy | null } }): boolean {
   const policy = run.config.policy ?? DEFAULT_POLICY;
   return policy.plan_approval === "required" && !run.config.auto_approve;
-}
-
-/** "$5 · 2 小时" for the caps that are set; empty when none is. */
-export function budgetText(budget: RunPolicy["budget"]): string {
-  const parts: string[] = [];
-  if (budget.max_usd != null) parts.push(`$${budget.max_usd}`);
-  if (budget.max_tokens != null) parts.push(`${Math.round(budget.max_tokens / 1000)}k tokens`);
-  if (budget.max_minutes != null) {
-    const m = budget.max_minutes;
-    parts.push(m >= 60 && m % 60 === 0 ? `${m / 60} 小时` : `${m} 分钟`);
-  }
-  return parts.join(" · ");
 }
 
 /** "还剩 12 分钟", "即将", for a question's timeout. */

@@ -2,7 +2,7 @@
 //! display: what is going on in a checkout right now.
 //!
 //! This is not a lock. The hub's checks and `workspace_run` hold the checkout's resources
-//! through the executor and wait for whoever holds them (docs/tasks/LOCKS.md §6), and an
+//! through the executor and wait for whoever holds them, and an
 //! event cannot prove that a command bypassed the executor — so what is recorded here never
 //! decides whether a check may start. Kept in memory only; after a restart nothing is known
 //! to be running.
@@ -224,9 +224,7 @@ impl RunningCommands {
         }
     }
 
-    /// What `agent` is running now, for display (LOCKS.md §6: the hub no longer refuses its
-    /// checks on this record; waiting for the executor's locks is what keeps two builds
-    /// apart).
+    /// What `agent` is running now, for display.
     pub fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Vec<Running> {
         self.by_agent
             .get(&agent)
@@ -242,7 +240,7 @@ impl RunningCommands {
 
 /// Whether a failed check's output has the system saying a file was in use by another
 /// process, rather than the code being wrong: what a build running at the same time causes.
-/// Only what the operating system says, in any language's tools (docs/tasks/TOOLCHAIN.md §6).
+/// Only what the operating system says, in any language's tools.
 pub fn in_use_failure(output: &str) -> bool {
     const SIGNS: [&str; 8] = [
         // Windows: ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.

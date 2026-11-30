@@ -1,4 +1,4 @@
-//! A node: the machine that runs agents (docs/tasks/B1-NODE.md).
+//! A node: the machine that runs agents.
 //!
 //! One execution path serves both a node on another machine and the hub's built-in node:
 //!

@@ -1,4 +1,4 @@
-//! A lead at work in the person's own directory (docs/tasks/LEAD.md §4, §7).
+//! A lead at work in the person's own directory.
 //!
 //! Nothing there is committed for it, so its checks have no commit to stand on. What they
 //! ran on is the content itself: [`snapshot`] is a fingerprint of the files the person's
@@ -8,7 +8,7 @@
 //!
 //! What the run changed is read the same way — [`diff`] and [`diff_stat`] — because the
 //! index is the person's: the hub never stages there, not even "intent to add" to make new
-//! files show up in a diff (docs/tasks/LEAD.md §4).
+//! files show up in a diff.
 
 use std::path::Path;
 
@@ -70,8 +70,7 @@ pub async fn unchanged(dir: &Path, recorded: &str) -> bool {
     matches!(snapshot(dir).await, Ok(now) if now == recorded)
 }
 
-/// What `dir` changed since `base`, read-only: nothing is staged, not even an intent to add
-/// (docs/tasks/LEAD.md §4). Tracked files are diffed from where `base` and the commit
+/// What `dir` changed since `base`, read-only: nothing is staged, not even an intent to add. Tracked files are diffed from where `base` and the commit
 /// checked out part, so committed and uncommitted work both show; every untracked file is
 /// handed in as a new file, ignored ones left out as git leaves them out.
 pub async fn diff(dir: &Path, base: &str) -> Result<String, CoreError> {

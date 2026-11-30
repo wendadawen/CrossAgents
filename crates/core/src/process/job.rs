@@ -73,7 +73,7 @@ mod imp {
         /// (`JobObjectBasicAccountingInformation.ActiveProcesses`).
         ///
         /// The job is unnamed on purpose: it dies with its last handle, so it cannot be used to
-        /// find a predecessor (`docs/tasks/LOCKS.md` §5, conclusion 3). This is only for
+        /// find a predecessor. This is only for
         /// waiting until the job is empty before releasing the locks.
         pub fn active_processes(&self) -> io::Result<u32> {
             // SAFETY: `info` is a live out-param of exactly the size the call is given.

@@ -3,17 +3,14 @@ import type { AgentId } from "./AgentId";
 import type { RunPolicy } from "./RunPolicy";
 
 /**
- * How a run is carried out. See docs/DESIGN.md §8.
+ * How a run is carried out.
  */
 export type RunConfig = { 
 /**
- * Template for worker agents: each task gets a fresh clone of it.
+ * The default worker: the teammate a task goes to when the plan names nobody. It does
+ * the task itself, in a segment of its own life.
  */
 worker: AgentId, 
-/**
- * Stronger template a task moves to after `max_attempts` failures.
- */
-escalate: AgentId | null, 
 /**
  * Reviews each verified diff before it is merged.
  */
@@ -21,17 +18,17 @@ reviewer: AgentId | null,
 /**
  * Dispatch without waiting for a human to approve the plan.
  */
-auto_approve: boolean, max_parallel: number, 
+auto_approve: boolean, 
 /**
- * Attempts per worker before escalating.
+ * Attempts a task gets before it stalls for its issuer to decide.
  */
 max_attempts: number, 
 /**
  * Teammates the planner may assign tasks to (workers) or have them reviewed by
- * (reviewers), by specialty. Always includes `worker` and `reviewer`.
+ * (reviewers), by model and who is idle. Always includes `worker` and `reviewer`.
  */
 team: Array<AgentId>, 
 /**
- * How much the run may do without a person (docs/tasks/H1.md §4).
+ * How much the run may do without a person.
  */
 policy: RunPolicy, };

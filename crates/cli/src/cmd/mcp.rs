@@ -75,7 +75,7 @@ impl McpProxy {
 }
 
 /// A tool's result as MCP content: the JSON as text, and its `images` (`{ mime, data }`,
-/// base64) as image blocks the model sees (docs/tasks/DOGFOOD.md §3).
+/// base64) as image blocks the model sees.
 fn tool_content(mut value: Value) -> Vec<Value> {
     let images = value
         .as_object_mut()

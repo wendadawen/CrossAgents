@@ -2,6 +2,6 @@
 
 /**
  * How one run (attempt) of a task ended. A run ends when the worker's turn does; the task
- * does not (multica §2.4): its issuer still decides what happens to it.
+ * does not: its issuer still decides what happens to it.
  */
 export type TaskRunOutcome = "running" | "reported" | "asked" | "gave_up" | "no_report" | "infrastructure" | "agent_error" | "session_lost" | "cancelled";

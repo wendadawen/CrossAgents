@@ -1,5 +1,4 @@
-// The v5 conversation list scenes (docs/design/v5 ARCHITECTURE §4.4): `v5-list` is prototype.html
-// screen=list — three 「等你」 cards, 置顶, two projects, 不在项目里, a folded 已归档, one row each of
+// The v5 conversation list scenes: `v5-list` — three 「等你」 cards, 置顶, two projects, 不在项目里, a folded 已归档, one row each of
 // 在做 / 等你 / 失败 / 空闲 and a very long title; `v5-list-calm` has nothing waiting.
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
@@ -56,7 +55,7 @@ export function listScene(): Scene {
   const linRun = clone(lin, "qr", "running", CROSS);
   state.agents.push(theo, mira, lin, linRun);
 
-  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, created_at: ago(2 * DAY), updated_at: ago(3) };
+  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [lin.id], created_at: ago(2 * DAY), updated_at: ago(3) };
   state.works = [work];
   const team = run({ title: "扫码配对", request: "登录改成扫码配对", planner: theo, worker: lin, team: [lin], status: "running", plan: [planned("qr", "生成二维码", "生成配对二维码", "lin")], minutesAgo: 60 });
   team.work_id = work.id;

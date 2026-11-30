@@ -1,4 +1,4 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): each time a task changes hands, what
+//! Handoff cards: each time a task changes hands, what
 //! went with it — who gave it to whom and why, the files already changed, the last word of
 //! the one before, the decisions to keep and the questions still open. Facts the hub has;
 //! it writes no summary of its own.
@@ -19,11 +19,9 @@ pub enum HandoffKind {
     Reassign,
     /// Quota: the worker's account ran out and the task went to another account or teammate.
     Reroute,
-    /// It moved to the run's stronger escalation teammate.
-    Escalate,
 }
 
-/// How an execution (one hand on the task, docs/DESIGN.md §4.7) ended.
+/// How an execution (one hand on the task) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -55,10 +53,6 @@ impl HandoffOutcome {
     }
 }
 
-fn yes() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Handoff {
@@ -76,17 +70,15 @@ pub struct Handoff {
     pub from_name: Option<String>,
     /// The worker that has the task now.
     pub to: AgentId,
-    /// The name of `to` itself: the execution session that works on the task (the name to
-    /// message it by), or the agent itself when it took the task with its conversation.
-    /// Cards from before kept the teammate it was cloned from here.
+    /// The name of `to`: the teammate that works on the task, the name to message it by.
     #[serde(default)]
     pub to_name: String,
-    /// The teammate `to` was cloned from, when it is an execution session started for the
-    /// task; `None` when the agent took the task itself (or on cards from before).
+    /// The teammate the task was for, when quota gave it to `to` instead; `None` when `to` is
+    /// who it was for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub template: Option<String>,
-    /// Why it changed hands; always given for `reroute` and `escalate`.
+    /// Why it changed hands; always given for `reroute`.
     #[serde(default)]
     pub reason: Option<String>,
     /// The task's goal, from its spec.
@@ -109,9 +101,7 @@ pub struct Handoff {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_tokens: Option<u64>,
-    /// `to` is an execution session started for the task (`true`; every card from before
-    /// S1), or the agent itself with its conversation (docs/tasks/S1.md §3.5).
-    #[serde(default = "yes")]
+    /// `to` took the task in a new CLI session (`true`), or in the conversation it has.
     pub fresh: bool,
     /// How this execution ended; `None` while it goes on.
     #[serde(default)]
@@ -135,8 +125,8 @@ impl Handoff {
         }
     }
 
-    /// Who has the task, as the person reads it: `w-abc123-a（来自模板 Rex）` for an execution
-    /// session, the agent's own name otherwise.
+    /// Who has the task, as the person reads it: the teammate's name, with who the task was
+    /// for when it was moved (`Lyra（原定 Rex）`).
     pub fn to_label(&self) -> String {
         let to = if self.to_name.is_empty() {
             "?"
@@ -144,7 +134,7 @@ impl Handoff {
             &self.to_name
         };
         match &self.template {
-            Some(template) if template != to => format!("{to}（来自模板 {template}）"),
+            Some(template) if template != to => format!("{to}（原定 {template}）"),
             _ => to.to_owned(),
         }
     }
@@ -156,8 +146,7 @@ impl Handoff {
             HandoffKind::Assign => "assign",
             HandoffKind::Reassign => "reassign",
             HandoffKind::Reroute => "reroute",
-            HandoffKind::Escalate => "escalate",
-        };
+            };
         match &self.reason {
             Some(reason) => format!("{to} ({kind}: {reason})"),
             None => format!("{to} ({kind})"),
@@ -220,12 +209,6 @@ mod tests {
         assert_eq!(cards[1].outcome, None, "Mia's goes on");
         Handoff::end(&mut cards, None, HandoffOutcome::Delivered);
         assert_eq!(cards[1].outcome, Some(HandoffOutcome::Delivered));
-        // Cards from before S1 read as execution sessions, still open.
-        let mut old = serde_json::to_value(&cards[0]).unwrap();
-        old.as_object_mut().unwrap().remove("fresh");
-        old.as_object_mut().unwrap().remove("outcome");
-        let old: Handoff = serde_json::from_value(old).unwrap();
-        assert!(old.fresh && old.outcome.is_none());
     }
 
     #[test]
@@ -241,7 +224,7 @@ mod tests {
         assert!(value.get("template").is_none(), "no template, no key");
         let mut session = card(HandoffKind::Assign, "w-abc123-a", None);
         session.template = Some("Dara".into());
-        assert_eq!(session.link(), "w-abc123-a（来自模板 Dara） (assign)");
+        assert_eq!(session.link(), "w-abc123-a（原定 Dara） (assign)");
         let value = serde_json::to_value(&session).unwrap();
         assert_eq!(value["template"], "Dara");
     }

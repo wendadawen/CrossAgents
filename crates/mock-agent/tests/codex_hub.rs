@@ -109,12 +109,12 @@ async fn extra_mcp_servers_ride_along_with_the_collaboration_one() {
             },
         );
         config.mcp_servers = vec![McpServerSpec {
-            name: "doubao".into(),
+            name: "imagegen".into(),
             command: std::path::PathBuf::from("node"),
             args: vec!["server.mjs".into()],
             env: std::collections::BTreeMap::from([(
-                "DOUBAO_PAINTER_HOME".to_owned(),
-                "D:/tools/dsh-doubao-painter".to_owned(),
+                "IMAGEGEN_HOME".to_owned(),
+                "D:/tools/imagegen".to_owned(),
             )]),
         }];
     })
@@ -138,6 +138,6 @@ async fn extra_mcp_servers_ride_along_with_the_collaboration_one() {
     let output = w.output();
     // The hub's own tools keep their URL and token; the extra one carries its own env.
     assert!(output.contains("crossagents:approve:2"), "{output}");
-    assert!(output.contains("doubao:approve:1"), "{output}");
+    assert!(output.contains("imagegen:approve:1"), "{output}");
     t.hub.shutdown();
 }

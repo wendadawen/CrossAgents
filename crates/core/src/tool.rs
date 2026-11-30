@@ -1,4 +1,4 @@
-//! Collaboration tools as agents see them (docs/DESIGN.md §9).
+//! Collaboration tools as agents see them.
 
 use serde::{Deserialize, Serialize};
 

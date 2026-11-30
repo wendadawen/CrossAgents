@@ -2,7 +2,7 @@
 import type { LinkState } from "./LinkState";
 
 /**
- * `GET /v1/link`: the hub's built-in hole-punching entrance (docs/MULTI-NODE.md §14「内置打洞」).
+ * `GET /v1/link`: the hub's built-in hole-punching entrance.
  */
 export type LinkStatus = { 
 /**

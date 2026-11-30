@@ -1,4 +1,4 @@
-//! The sessions of a workspace, for whoever assigns work there (docs/tasks/S1.md §3.6): who
+//! The sessions of a workspace, for whoever assigns work there: who
 //! is idle, who is busy and where, who is archived, and what each one last did.
 
 use std::fmt::Write as _;
@@ -100,7 +100,7 @@ impl Orchestrator {
             return String::new();
         }
         let mut out = String::from(
-            "\nsessions in this workspace (any of them can be named as a task's assignee or reviewer: by default a new execution session starts from its settings, fresh: true; to have it work on the task itself, with its conversation, add fresh: false, and restore: true for an archived one):",
+            "\nsessions in this workspace (the teammates of your team can be named as a task's assignee or reviewer: by default it opens a new segment on the task, in a new CLI session, fresh: true; to have it work on the task in the conversation it has now, add fresh: false, and restore: true for an archived one):",
         );
         for s in sessions.iter().take(KICKOFF_SESSIONS) {
             let model = s.agent.model.as_deref().unwrap_or(&s.agent.plugin);

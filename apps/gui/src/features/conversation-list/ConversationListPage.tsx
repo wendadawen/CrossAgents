@@ -1,4 +1,4 @@
-// The conversation list column (docs/design/v5 README §2.2, §3.3): 「等你 N」 on top, then the
+// The conversation list column: 「等你 N」 on top, then the
 // conversations. This is the one place of the feature that reads hub data and calls the hub:
 // answering, allowing, merging, renaming, moving to a project, pinning, archiving, ordering.
 // What is shown comes from model.ts (here and in features/wait); the components only draw it.
@@ -326,6 +326,8 @@ export function ConversationListPage() {
           selectWorkspace("");
           navigate("new");
         }}
+        onSettings={() => navigate("settings")}
+        settingsOn={route[0] === "settings"}
         searchRef={searchRef}
       />
       <div className={styles.scroll} data-scroll>

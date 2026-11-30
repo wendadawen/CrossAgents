@@ -7,8 +7,7 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
-import { DeleteRunDialog } from "../deleteRun";
-import { HandoffChain, isEscalated } from "../handoff";
+import { HandoffChain } from "../handoff";
 import { TaskRuns } from "../attempts";
 import {
   Avatar,
@@ -19,12 +18,12 @@ import {
   StatusChip,
   agentLine,
   agentName,
-  agentTitle,
+  displayName,
+  agentModel,
   ago,
   firstSentence,
   isAgent,
   relationText,
-  sessionLabel,
   sessionHref,
   taskTone,
   time,
@@ -33,26 +32,20 @@ import {
 } from "../components";
 import { ChipMenu, type MenuItem } from "../menu";
 import { sessionStateKey } from "../lib/sessionChoice";
-import { onHubEvent, useHubData, type HubEvent, usePlugins } from "../hub";
-import { accountOf, effortOf, prettyModel, vendorLabel } from "../lib/models";
-import { modelPickValue, parseModelPick, reasoningWorkerRequest, workerAgentRequest, workerModelGroups, workerModelLabel, workerTarget, type ReasoningChoice } from "../lib/workerModels";
+import { useHubData, type HubEvent, usePlugins } from "../hub";
+import { effortOf, prettyModel, vendorLabel } from "../lib/models";
+/** A model and reasoning effort picked for one task. */
+type ReasoningChoice = { model: string | null; effort: string };
+import type { PluginInfo } from "@bindings/PluginInfo";
+import type { TaskModelPick } from "@bindings/TaskModelPick";
+import { useModelChoices } from "../modelChoices";
 import { ReasoningPicks } from "../reasoningPicks";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
-import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
-import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
+import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { refusedTasks, unusableOf } from "../lib/unusable";
 import { TaskChanges } from "../parts";
 import { RunChanges } from "../review";
-import { useQuestions } from "../questions";
-import { waitingInRun } from "../notices";
 import { t } from "../lib/i18n";
-import { wsKey } from "../workspace";
-import { openTool } from "../panes";
-import { RelatedLessons } from "../lessons/RunIssues";
-import { useQuota } from "../lib/quotaStore";
-import { SessionView, type HeaderMenuItem } from "./Session";
-import { ProgressStrip, RunNeeds, RunSide, headWord } from "./RunSide";
-import { WorkView } from "./Work";
 
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
@@ -78,103 +71,29 @@ export function useRun(runId: string) {
 
 
 /**
- * A run is its Leader's conversation (docs/design/v4 §2.1). A round of a work group is shown as
- * that work group's page, on this round, so the two never differ; the route stays, so a task
- * opened from it still opens beside it. A run on its own gets the same page without the round
- * picker: the Leader's header with the run's title, the round's side, 设置 / 看改动 / 删除 in ⋯.
+ * An old `#/runs/<id>[/tasks/<task>|/graph|/delete]` link goes to the conversation the run
+ * belongs to: its work group's page on this round. A run with no group (one from before work
+ * groups) has no page of its own any more; it opens its Leader's conversation.
  */
-export function RunView({
-  runId,
-  selectedTask,
-  confirmDelete,
-}: {
-  runId: string;
-  selectedTask?: string;
-  confirmDelete?: boolean;
-}) {
+export function RunRedirect({ runId, tail }: { runId: string; tail: string[] }) {
   const detail = useRun(runId);
-  const agents = useAgents();
-  const [deleting, setDeleting] = useState(false);
-  // What waits on the person here, like the strip above the composer: it also stands where it
-  // happened, in the timeline (docs/research/magpie-lancer.md §2.6).
-  const questions = useQuestions();
-
-  // `#/runs/<id>/delete` opens the confirmation (a link the person can be sent; also how the
-  // mock previews show the dialog).
+  const run = detail.data?.run;
+  const rest = tail[0] === "tasks" ? tail.slice(1, 2) : tail.slice(0, 1);
   useEffect(() => {
-    if (confirmDelete) setDeleting(true);
-  }, [confirmDelete]);
-  // The run this page shows was deleted (here or from another window): there is nothing left
-  // to look at.
-  useEffect(() => {
-    const off = onHubEvent((e) => {
-      if (e.type === "run.deleted" && e.data.run_id === runId) replaceNavigate();
-    });
-    return off;
-  }, [runId]);
-
-  if (!detail.data) {
-    return (
-      <>
-        <div className="topbar">
-          <NarrowBackButton />
-          <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
-        </div>
-        <div className="page">
-          <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
-        </div>
-      </>
-    );
-  }
-  const { run, tasks } = detail.data;
-  if (run.work_id && !deleting) return <WorkView workId={run.work_id} roundId={run.id} selectedTask={selectedTask} />;
-  // What this run waits on the person for, and no other run's (docs/tasks/SELF.md B3).
-  const asks = waitingInRun(questions.data?.items ?? [], run);
-  const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-
-  const menu: HeaderMenuItem[] = [
-    ...(!run.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
-  ];
-  const title = (
-    <span className="title ca-chat-title" title={run.request}>
-      {run.title}
-    </span>
-  );
-
-  // Without the side beside the conversation, what needs the person stands above it.
-  const top = (
-    <div className="run-head">
-      <RunNeeds run={run} asks={asks} agents={agents.data} place="top" />
-      <ErrorBox error={detail.error} />
-    </div>
-  );
-
-  const bottom =
-    run.status === "completed" || (run.status === "running" && allEnded) ? <Ending run={run} closing={run.status === "running"} onDone={detail.reload} /> : undefined;
-
-  const side = <RunSide run={run} tasks={tasks} agents={agents.data} asks={asks} selectedTask={selectedTask} />;
-
+    if (!run) return;
+    if (run.work_id) replaceNavigate("work", run.work_id, run.id, ...rest);
+    else replaceNavigate("s", run.planner);
+  }, [run?.id, run?.work_id, run?.planner, rest.join("/")]);
   return (
-    <FileScopeProvider value={{ kind: "run", run: run.id }}>
-      <SessionView
-        key={run.planner}
-        name={run.planner}
-        head={{ title, loadingTitle: run.title, state: headWord(run, tasks), menu, below: <ProgressStrip run={run} tasks={tasks} agents={agents.data} /> }}
-        top={top}
-        bottom={bottom}
-        side={side}
-        sideLabel="这一轮"
-      />
-      {deleting && (
-        <DeleteRunDialog
-          detail={detail.data}
-          onClose={() => {
-            setDeleting(false);
-            if (confirmDelete) replaceNavigate("runs", runId);
-          }}
-        />
-      )}
-    </FileScopeProvider>
+    <>
+      <div className="topbar">
+        <NarrowBackButton />
+        <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
+      </div>
+      <div className="page">
+        <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
+      </div>
+    </>
   );
 }
 
@@ -311,9 +230,9 @@ export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) 
               ) : worker ? (
                 <Who agent={worker} />
               ) : (
-                <span className="who-chip default" title="未指定，交给默认执行会话">
+                <span className="who-chip default" title="未指定，交给默认队员">
                   {fallback ? <Avatar agent={fallback} size={18} /> : null}
-                  {fallback ? sessionLabel(fallback) : (task.assignee ?? "默认")}
+                  {fallback ? fallback.name : (task.assignee ?? "默认")}
                   <span className="muted">· 默认</span>
                 </span>
               )}
@@ -333,135 +252,98 @@ export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) 
 /** A teammate as a small chip: avatar, name, what it is doing now (else its note or model). */
 function Who({ agent, label }: { agent: Agent; label?: string }) {
   return (
-    <a className="who-chip" href={sessionHref(agent)} title={[agentLine(agent), agent.profile?.title].filter(Boolean).join(" · ")}>
+    <a className="who-chip" href={sessionHref(agent)} title={agentLine(agent)}>
       {label && <span className="who-label">{label}</span>}
       <Avatar agent={agent} size={18} />
-      {sessionLabel(agent)}
-      <span className="muted">{relationText(agent) || agentTitle(agent)}</span>
+      {agent.name}
+      <span className="muted">{relationText(agent) || agentModel(agent)}</span>
     </a>
   );
 }
 
 /**
- * What the person settles when approving a plan: who does each task, on which model
- * (docs/design/v4 §2.1). Shared by the dock in the Leader's conversation. The run's policy is
- * kept as it is: 计划 and 合并 are changed in the work group's 设置, nothing else is asked.
+ * What the person settles when approving a plan: which teammate of the work group's team does
+ * each task, and the model and reasoning effort it does that task on. Nobody is made here: a
+ * pick of model or effort is the task's own override (`overrides`), for the teammate's segment
+ * on that task only; when the task ends the teammate is back on its own. The run's policy is
+ * kept as it is: 计划 and 合并 are changed in the work group's 设置.
  */
 export function usePlanApproval(run: Run, busy: boolean) {
   const agents = useAgents();
   const plugins = usePlugins();
-  const quota = useQuota();
-  // What each workspace session is doing and did last, so the person can pick by it. The run
-  // names the plan being settled: `unusable` follows its approvals policy, and a session this
-  // machine cannot hand work to is greyed out with the hub's reason (approval.rs).
+  // What each teammate is doing and did last, so the person can pick by it; one this machine
+  // cannot hand work to is greyed out with the hub's reason (approval.rs).
   const candidates = useHubData(
     () => api.sessionCandidates(run.repo, run.id).then((r) => r.sessions),
     [run.repo, run.id],
     (e) => e.type.startsWith("agent.") || e.type === "run.status_changed" || e.type === "task.handed_off",
   );
   const policy = run.config.policy;
-  // Per task: "" is the run's default worker, `agent:<id>` a teammate, `model:<plugin>/<model>`
-  // a new worker on the model's own plugin and a login of it.
+  /** Per task: the teammate's id, or "" for the run's default teammate. */
   const [picks, setPicks] = useState<Record<string, string>>({});
   /** The hub's refusal of the approval, by task key: shown on the task's own row. */
   const [refused, setRefused] = useState<Record<string, string>>({});
+  /** Per task: the model and effort picked for it; absent, the teammate's own. */
   const [reasoning, setReasoning] = useState<Record<string, ReasoningChoice>>({});
-  /** Per task: 危险操作怎么处理, as chosen here. Absent: the assignee's own setting (a new
-   * worker on a model follows the run / the default). */
+  /** Per task: 危险操作怎么处理, as chosen here. Absent: the teammate's own setting. */
   const [perms, setPerms] = useState<Record<string, PermissionChoice>>({});
 
   const everyone = agents.data ?? [];
-  const lead = everyone.find((a) => a.id === run.planner);
   const fallback = everyone.find((a) => a.id === run.config.worker);
-  // The run's team and the workspace's other sessions, chats included: any session may take a
-  // task (docs/AGENT-WORKSPACE.md §2.1). Not its lead, nor the conversation that started it.
-  const teammates = everyone.filter(
-    (a) => a.id !== run.planner && a.id !== run.origin_chat_id && !a.archived_at && (run.config.team.includes(a.id) || wsKey(a.cwd) === wsKey(run.repo)),
-  );
-  const accounts = quota.data?.accounts ?? [];
-  const leadRef = lead ? { plugin: lead.plugin, account: accountOf(lead) } : undefined;
-  // Every installed plugin's models, by family; a plugin with no signed-in login stays listed
-  // but disabled, with the reason.
-  const workerGroups = workerModelGroups(plugins.data ?? [], accounts, leadRef);
-  const workerOptions = workerGroups.flatMap((g) => g.options);
+  // The work group's team; a round from before teams were kept has its worker and reviewer.
+  const teamIds = run.config.team.length ? run.config.team : [run.config.worker, run.config.reviewer].filter((id): id is string => !!id);
+  const teammates = teamIds.map((id) => everyone.find((a) => a.id === id)).filter((a): a is Agent => !!a && a.id !== run.planner && !a.archived_at);
   const planned = (task: PlannedTask) => {
     const agent = task.assignee ? everyone.find((a) => isAgent(a, task.assignee!)) : undefined;
-    return agent ? `agent:${agent.id}` : "";
+    return agent ? agent.id : "";
   };
   const pickOf = (task: PlannedTask) => picks[task.key] ?? planned(task);
-  /** The agent a pick stands for: a teammate, the run's default worker, or none for a new one. */
+  /** The teammate a row stands for: the one picked, else the run's default. */
   const assigneeOf = (task: PlannedTask): Agent | undefined => {
     const pick = pickOf(task);
-    if (pick.startsWith("agent:")) return everyone.find((a) => a.id === pick.slice("agent:".length));
-    return pick ? undefined : fallback;
+    return pick ? everyone.find((a) => a.id === pick) : fallback;
   };
-  /** The permission in force for this row: the choice made here, else its assignee's own. */
+  /** The model and effort in force for this row: the ones picked here, else the teammate's own. */
+  const settingOf = (task: PlannedTask): ReasoningChoice => {
+    const who = assigneeOf(task);
+    return reasoning[task.key] ?? { model: who?.model ?? null, effort: who ? (effortOf(who.config) ?? "") : "" };
+  };
+  /** The permission in force for this row: the choice made here, else its teammate's own. */
   const permOf = (task: PlannedTask): PermissionChoice => {
     if (Object.prototype.hasOwnProperty.call(perms, task.key)) return perms[task.key];
     return permissionOf(assigneeOf(task) ?? {});
   };
-  /** The plugin that choice applies to: the assignee's, or the one a new worker would run on. */
-  const permPluginOf = (task: PlannedTask): string | undefined =>
-    assigneeOf(task)?.plugin ?? parseModelPick(pickOf(task))?.plugin ?? fallback?.plugin;
-  // A guard run with a worker set to bypass: it acts without asking (approval.rs `unguarded`).
+  // A guard run with a teammate set to bypass: it acts without asking (approval.rs `unguarded`).
   const guardRun = policy.approvals === "guard";
 
-  /** The worker a pick stands for: a teammate, or a new agent on the model's own plugin.
-   * A new agent is made with the permission chosen for the row; `created` keeps it so a later
-   * task on the same new worker can still correct the permission. */
-  async function workerOf(task: PlannedTask, made: Map<string, string>, created: Map<string, Agent>, permission: PermissionChoice): Promise<string | null> {
-    const pick = pickOf(task);
-    const override = task.fresh || parseModelPick(pick) ? reasoning[task.key] : undefined;
-    if (override) {
-      const parsed = parseModelPick(pick);
-      const template = pick.startsWith("agent:") ? everyone.find((a) => a.id === pick.slice(6)) : !pick ? fallback : undefined;
-      const base = template ?? (parsed ? workerAgentRequest(workerTarget(parsed.plugin, parsed.model, accounts, leadRef), run.repo) : undefined);
-      if (!base) throw new Error("无法确定任务执行者，请重新选择");
-      const built = reasoningWorkerRequest(base, run.repo, override);
-      const body = { ...built, config: configWithPermission(built.config, permission) };
-      const key = JSON.stringify([pick, body]);
-      const known = made.get(key);
-      if (known) return known;
-      const agent = await api.createAgent(body);
-      created.set(agent.id, agent);
-      made.set(key, agent.id);
-      return agent.id;
-    }
-    if (!pick) return null;
-    if (pick.startsWith("agent:")) return pick.slice("agent:".length);
-    const parsed = parseModelPick(pick);
-    if (!parsed) throw new Error(t("worker.unknownPick", { pick }));
-    const known = made.get(pick);
-    if (known) return known;
-    // The model's plugin decides, not the lead's: a DeepSeek model belongs to the plugin that
-    // offers it, and only a same-plugin worker may use the lead's login.
-    const target = workerTarget(parsed.plugin, parsed.model, accounts, leadRef);
-    const found = everyone.find(
-      (a) => a.id !== run.planner && a.plugin === target.plugin && a.model === target.model && accountOf(a) === target.account && wsKey(a.cwd) === wsKey(run.repo),
-    );
-    const request = workerAgentRequest(target, run.repo);
-    const agent = found ?? (await api.createAgent({ ...request, config: configWithPermission(request.config, permission) }));
-    if (!found) created.set(agent.id, agent);
-    made.set(pick, agent.id);
-    return agent.id;
+  /** What the row changes for its task's segment: only what differs from the teammate's own. */
+  function overrideOf(task: PlannedTask): TaskModelPick | undefined {
+    const choice = reasoning[task.key];
+    const who = assigneeOf(task);
+    if (!choice || !who || !task.fresh) return undefined;
+    const pick: TaskModelPick = {};
+    if (choice.model && choice.model !== who.model) pick.model = choice.model;
+    if (choice.effort && choice.effort !== (effortOf(who.config) ?? "")) pick.effort = choice.effort;
+    return Object.keys(pick).length ? pick : undefined;
   }
 
   async function approve(): Promise<RunDetail> {
     setRefused({});
-    const made = new Map<string, string>();
-    const created = new Map<string, Agent>();
     const assignees: Record<string, string | null> = {};
+    const overrides: Record<string, TaskModelPick> = {};
     try {
-      for (const task of run.plan) assignees[task.key] = await workerOf(task, made, created, permOf(task));
-      // The row's choice has to reach the agent itself before the run starts; a new worker
-      // already carries it in its create body, so only a difference is written here.
       for (const task of run.plan) {
-        const id = assignees[task.key];
-        const agent = id ? everyone.find((a) => a.id === id) ?? created.get(id) : undefined;
+        assignees[task.key] = pickOf(task) || null;
+        const override = overrideOf(task);
+        if (override) overrides[task.key] = override;
+      }
+      // The row's permission is the teammate's own setting: written before the run starts.
+      for (const task of run.plan) {
+        const agent = assigneeOf(task);
         if (agent && permissionOf(agent) !== permOf(task)) await applyPermission(agent, permOf(task));
       }
-      // null keeps what the run has: its policy and the hub's parallelism.
-      return await api.approveRun(run.id, { policy: null, max_parallel: null, assignees });
+      // null keeps what the run has: its policy.
+      return await api.approveRun(run.id, { policy: null, assignees, overrides: Object.keys(overrides).length ? overrides : null });
     } catch (err) {
       // A task the hub will not assign (`task "a": Cursor: ...`): its reason goes on that row.
       setRefused(refusedTasks(errorText(err), run.plan.map((t) => t.key)));
@@ -469,58 +351,48 @@ export function usePlanApproval(run: Run, busy: boolean) {
     }
   }
 
-  /** "Glm 5.3 Flash · 空闲 · run "…" #a (done)"; only the model when the hub says nothing. */
+  /** The teammate's model and what it is doing now, for the menu. */
   const teammateSub = (a: Agent) => {
     const parts = [prettyModel(a.model ?? a.plugin)];
     const c = candidates.data?.find((s) => s.agent?.id === a.id);
-    if (c) {
-      parts.push(t(sessionStateKey(c.state)));
-      if (c.last_execution) parts.push(c.last_execution);
-    } else if (relationText(a)) parts.push(relationText(a));
-    return parts.join(" · ");
+    if (c) parts.push(t(sessionStateKey(c.state)));
+    else if (relationText(a)) parts.push(relationText(a));
+    return parts.join("，");
   };
-  const autoLabel = `自动${fallback ? ` · ${sessionLabel(fallback)}` : ""}`;
-  /** Why the hub says this session cannot take work in this run, if it says so. */
+  /** Why the hub says this teammate cannot take work in this run, if it says so. */
   const whyOf = (a: Agent | undefined) => (a ? unusableOf(candidates.data?.find((s) => s.agent.id === a.id)) : undefined);
   /** `SessionCandidate.unguarded`: it was set to bypass, so this guard run lets it act unchecked. */
   const unguardedOf = (a: Agent | undefined) => !!a && !!candidates.data?.find((s) => s.agent.id === a.id)?.unguarded;
   const unguardedMark = (
-    <span className="chip small warn" title="在这次 run 里不经确认：危险操作直接执行，不会先问你">
+    <span className="chip small warn" title="在这一轮里不经确认：危险操作直接执行，不会先问你">
       不经确认
     </span>
   );
 
   const pick = (task: PlannedTask) => {
     const value = pickOf(task);
-    const selectedModel = parseModelPick(value);
-    const offered = new Set((plugins.data ?? []).flatMap((p) => reasoningModels(p.name, p.models, selectedModel?.plugin === p.name ? selectedModel.model : undefined).map((m) => modelPickValue(p.name, m))));
+    const forget = <T,>(prev: Record<string, T>) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, task.key)) return prev;
+      const next = { ...prev };
+      delete next[task.key];
+      return next;
+    };
     const set = (v: string) => {
       setPicks({ ...picks, [task.key]: v });
-      setReasoning((prev) => { const next = { ...prev }; delete next[task.key]; return next; });
-      // Another assignee means its own permission, not the one just picked for the last one.
-      setPerms((prev) => {
-        if (!Object.prototype.hasOwnProperty.call(prev, task.key)) return prev;
-        const next = { ...prev };
-        delete next[task.key];
-        return next;
-      });
+      // Another teammate means its own model, effort and permission, not the last one's.
+      setReasoning(forget);
+      setPerms(forget);
       // Choosing again is the fix: the hub's refusal of the old pick has nothing left to say.
-      setRefused((prev) => {
-        if (!(task.key in prev)) return prev;
-        const next = { ...prev };
-        delete next[task.key];
-        return next;
-      });
+      setRefused(forget);
     };
-    const autoWhy = whyOf(fallback);
-    const teammateItems = teammates.map((a): MenuItem => {
+    const item = (a: Agent, key: string, on: boolean, onPick: () => void, label = displayName(a)): MenuItem => {
       const why = whyOf(a);
       return {
         kind: "item",
-        key: `agent:${a.id}`,
+        key,
         label: (
           <span title={why}>
-            {sessionLabel(a)}
+            {label}
             {unguardedOf(a) && <> {unguardedMark}</>}
           </span>
         ),
@@ -528,66 +400,21 @@ export function usePlanApproval(run: Run, busy: boolean) {
         sub: why ? <span title={why}>{why}</span> : teammateSub(a),
         subDir: "ltr",
         icon: <Avatar agent={a} size={18} />,
-        on: value === `agent:${a.id}`,
+        on,
         disabled: !!why,
-        onPick: () => set(`agent:${a.id}`),
+        onPick,
       };
-    });
+    };
     const items: MenuItem[] = [
-      {
-        kind: "item",
-        key: "auto",
-        label: (
-          <span title={autoWhy}>
-            {autoLabel}
-            {unguardedOf(fallback) && <> {unguardedMark}</>}
-          </span>
-        ),
-        sub: autoWhy ? <span title={autoWhy}>{autoWhy}</span> : "默认 worker",
-        subDir: "ltr",
-        icon: fallback ? <Avatar agent={fallback} size={18} /> : undefined,
-        on: value === "",
-        disabled: !!autoWhy,
-        onPick: () => set(""),
-      },
-      ...(teammates.length ? [{ kind: "header", key: "h-team", label: "队友" } satisfies MenuItem] : []),
-      ...teammateItems,
-      ...workerGroups.flatMap((group): MenuItem[] => [
-        { kind: "header", key: `h-${group.key}`, label: t("plan.newWorkerFamily", { family: group.label }) },
-        ...group.options.filter((o) => offered.has(modelPickValue(o.plugin, o.model))).map((option): MenuItem => {
-          const v = modelPickValue(option.plugin, option.model);
-          return {
-            kind: "item",
-            key: v,
-            label: usesVariantReasoning(option.plugin) ? `${prettyModel(cursorMode(option.model).base)} · ${vendorLabel(option.plugin)}` : workerModelLabel(option, workerOptions, accounts),
-            sub: option.blocked ? t(option.blocked.key) : option.model,
-            ...(option.blocked ? { subDir: "ltr" as const } : {}),
-            icon: <VendorMark plugin={option.plugin} size={14} />,
-            on: value === v,
-            disabled: !!option.blocked,
-            onPick: () => set(v),
-          };
-        }),
-      ]),
+      ...(fallback && !teammates.some((a) => a.id === fallback.id) ? [item(fallback, "auto", value === "", () => set(""))] : []),
+      ...teammates.map((a) => item(a, a.id, value === a.id || (value === "" && a.id === fallback?.id), () => set(a.id))),
     ];
-    // The trigger shows the pick: a teammate's face and name, a new model's vendor and model.
-    const chosen = value.startsWith("agent:") ? everyone.find((a) => a.id === value.slice("agent:".length)) : undefined;
-    const model = parseModelPick(value);
-    const option = model && workerOptions.find((o) => o.plugin === model.plugin && o.model === model.model);
-    const template = chosen ?? (!value ? fallback : undefined);
-    const plugin = plugins.data?.find((p) => p.name === (model?.plugin ?? template?.plugin));
-    const setting = reasoning[task.key] ?? { model: model?.model ?? template?.model ?? null, effort: template ? effortOf(template.config) ?? "" : "" };
-    const icon = chosen ? (
-      <Avatar agent={chosen} size={16} />
-    ) : model ? (
-      <VendorMark plugin={model.plugin} size={14} />
-    ) : fallback ? (
-      <Avatar agent={fallback} size={16} />
-    ) : undefined;
-    const label = chosen ? sessionLabel(chosen) : model ? usesVariantReasoning(model.plugin) ? `${prettyModel(cursorMode(model.model).base)} · ${vendorLabel(model.plugin)}` : (option ? workerModelLabel(option, workerOptions, accounts) : prettyModel(model.model)) : autoLabel;
-    const chosenWhy = whyOf(template);
-    // The hub's reason for refusing this task, read off the failed approval's message.
+    const who = assigneeOf(task);
+    const plugin = plugins.data?.find((p) => p.name === who?.plugin);
+    const setting = settingOf(task);
     const refusal = refused[task.key];
+    const label = who ? displayName(who) : t("plan.defaultTeammate");
+    const icon = who ? <Avatar agent={who} size={16} /> : undefined;
     if (busy)
       return (
         <span className="who-pick">
@@ -599,14 +426,22 @@ export function usePlanApproval(run: Run, busy: boolean) {
       );
     return (
       <span className="who-pick" data-task={task.key}>
-        <ChipMenu icon={icon} label={label} title={chosenWhy ?? "执行者"} items={items} align="right" searchable menuClassName="who-pick-menu" />
-        {/* 危险操作怎么处理, for this task's assignee; a guard run with bypass says so here. */}
+        <ChipMenu icon={icon} label={label} title={whyOf(who) ?? "谁做这个任务"} items={items} align="right" searchable={items.length > 6} menuClassName="who-pick-menu" />
+        {/* A new segment can run on another model or effort, for this task only. */}
+        {task.fresh && plugin ? (
+          <TaskModelPicks plugin={plugin} value={setting} onChange={(choice) => setReasoning({ ...reasoning, [task.key]: choice })} />
+        ) : (
+          <span className="small muted" title={t("plan.keepConversationTip")}>
+            {t("plan.keepConversation")}
+          </span>
+        )}
+        {/* 危险操作怎么处理, for this task's teammate; a guard run with bypass says so here. */}
         <PermissionPicks
           variant="compact"
-          label="这个任务执行者的权限"
+          label="这个队员的权限"
           value={permOf(task)}
           onChange={(choice) => setPerms({ ...perms, [task.key]: choice })}
-          plugin={permPluginOf(task)}
+          plugin={who?.plugin}
           disabled={busy}
         />
         {guardRun && permOf(task) === "bypass" && unguardedMark}
@@ -616,12 +451,35 @@ export function usePlanApproval(run: Run, busy: boolean) {
             <span className="plan-refused-text">{refusal}</span>
           </span>
         )}
-        {task.fresh || model ? <ReasoningPicks plugin={plugin} model={setting.model} effort={setting.effort} onChange={(model, effort) => setReasoning({ ...reasoning, [task.key]: { model, effort } })} />
-          : <span className="small muted" title="该任务复用原会话及其推理设置，可在原会话的输入框旁调整">沿用会话推理设置</span>}
       </span>
     );
   };
   return { pick, approve, ready: !!agents.data };
+}
+
+/**
+ * The model and effort a task's segment runs on: the teammate's own vendor's models (another
+ * vendor would be another teammate), then its reasoning levels.
+ */
+function TaskModelPicks({ plugin, value, onChange }: { plugin: PluginInfo; value: ReasoningChoice; onChange: (choice: ReasoningChoice) => void }) {
+  const { modelMenu, chipLabel, choiceLabel } = useModelChoices([plugin]);
+  const current = { plugin: plugin.name, model: value.model ?? "" };
+  return (
+    <>
+      <ChipMenu
+        className="chip-model"
+        icon={<VendorMark plugin={plugin.name} size={14} />}
+        label={value.model ? chipLabel(current) : vendorLabel(plugin.name)}
+        title={value.model ? `这个任务用 ${choiceLabel(current)}` : "这个任务用的模型"}
+        items={modelMenu(
+          (c) => c.model === value.model,
+          (c) => onChange({ model: c.model, effort: value.effort }),
+        )}
+        searchable
+      />
+      <ReasoningPicks plugin={plugin} model={value.model} effort={value.effort} onChange={(model, effort) => onChange({ model, effort })} />
+    </>
+  );
 }
 
 export function SpecView({ spec }: { spec: TaskSpec }) {
@@ -674,7 +532,7 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
   return (
     <div className="task-detail">
       {!detail.data && (detail.error ? <ErrorBox error={detail.error} /> : <p className="muted">加载中…</p>)}
-      {detail.data && !task && <ErrorBox error={`这个 run 里没有任务 ${taskId}`} />}
+      {detail.data && !task && <ErrorBox error={`这一轮里没有任务 ${taskId}`} />}
       {task && (
         // Paths in the task's words are its worktree's; once that is gone, the run's branch has them.
         <FileScopeProvider value={task.worktree ? { kind: "task", run: detail.data!.run.id, task: task.id } : { kind: "run", run: detail.data!.run.id }}>
@@ -688,7 +546,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <dt>执行</dt>
             <dd>
               {task.assignee ? <a href={sessionHref(task.assignee)}>{agentName(agents.data, task.assignee)}</a> : "—"}
-              {isEscalated(task) && <span className="chip warn" style={{ marginLeft: 6 }}>已升级</span>}
             </dd>
             {task.reviewer && (
               <>
@@ -718,11 +575,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             </Section>
           )}
           {task.report.failure && <Section title="失败原因">{<div className="item-error">{task.report.failure}</div>}</Section>}
-          {!!task.report.related_lessons?.length && (
-            <Section title="可能相关的排障记录">
-              <RelatedLessons list={task.report.related_lessons} />
-            </Section>
-          )}
           {task.report.question && (
             <Section title="Worker 的问题">
               <div className="msg-card">

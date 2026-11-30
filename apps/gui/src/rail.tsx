@@ -4,19 +4,22 @@
 // Ctrl+I); a card folds by its title. Both are remembered on this device.
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { Avatar, Dot, Icon, VendorMark, agentTone, displayName, sessionHref, statusLabel } from "./components";
 import { ContextUsageButton } from "./contextusage";
+import { hasContextUsage } from "./features/context/contextView";
 import { InfoTip } from "./InfoTip";
-import { effortLabel, effortOf } from "./lib/models";
+import { DEFAULT_EFFORT_LABEL, effortLabel, effortOf, speedLabel, speedOf, speedsOf } from "./lib/models";
+import { useNodePlugins } from "./nodes";
 import { taskState } from "./lib/taskState";
 import { openTool } from "./panes";
 import { StateWord } from "./parts";
 import type { TranscriptTurn } from "./session";
-import { isChat, wsHref, wsKey, wsName } from "./workspace";
+import { isChat, wsKey, wsName } from "./workspace";
 
 // ---- Shown / hidden, and which cards are folded. ---------------------------------------------
 
@@ -110,8 +113,6 @@ export function InfoRail({
   tasks,
   led,
   agents,
-  recruits = [],
-  spend,
 }: {
   agent: Agent;
   usage: TranscriptUsage | null;
@@ -120,13 +121,12 @@ export function InfoRail({
   /** Runs this agent plans. */
   led: RunDetail[];
   agents: Agent[];
-  /** Teammates this conversation recruited (chat mode). */
-  recruits?: Agent[];
-  /** What the conversation spent, its recruits included. */
-  spend?: number | null;
 }) {
   const effort = effortOf(agent.config);
   const effortName = effort ? effortLabel(effort) : undefined;
+  const speed = speedOf(agent.config);
+  const plugins = useNodePlugins(agent.node);
+  const speedName = speed ? speedLabel(speedsOf(plugins.data?.find((p) => p.name === agent.plugin), agent.model), speed) : undefined;
   const account = (agent.config as Record<string, unknown> | null)?.account;
 
   // Everything the session changed, over all its turns.
@@ -159,11 +159,11 @@ export function InfoRail({
         {isChat(agent) ? (
           <Line icon={<Icon name="chat" size={14} />}>对话（其他）</Line>
         ) : (
-          <a className="rail-line link" href={wsHref(wsKey(agent.cwd))} title={agent.cwd}>
+          <div className="rail-line" title={agent.cwd}>
             <Icon name="folder" size={14} />
             <span className="rail-main">{wsName(agent.cwd)}</span>
             <span className="rail-dim">{parentOf(agent.cwd)}</span>
-          </a>
+          </div>
         )}
         {!isChat(agent) && (
           <button className="rail-line link" onClick={() => openTool("files", { agent: agent.name })} title="在工具列里浏览工作目录的文件">
@@ -177,18 +177,15 @@ export function InfoRail({
           </Line>
         )}
         <Line icon={<VendorMark plugin={agent.plugin} size={14} />}>{agent.model ?? "插件默认模型"}</Line>
-        <Line icon={<Icon name="brain" size={14} />}>推理：{effortName ?? "默认"}</Line>
+        <Line icon={<Icon name="brain" size={14} />}>
+          推理：{effortName ?? DEFAULT_EFFORT_LABEL}
+          {speedName && ` · ${speedName}`}
+        </Line>
         {typeof account === "string" && account && <Line icon={<Icon name="account" size={14} />}>{account}</Line>}
       </Card>
 
       <Card id="context" title="上下文">
-        {usage && usage.size > 0 ? <Context usage={usage} agent={agent} /> : <ContextUsageButton agent={agent} usage={null} variant="rail" />}
-        {recruits.length > 0 && spend != null && (
-          <div className="rail-spend" title="这个对话和它招来的队友一共花了多少（各自报告的费用之和）">
-            <span>对话花费（含 {recruits.length} 位队友）</span>
-            <span className="rail-spend-v">${spend.toFixed(2)}</span>
-          </div>
-        )}
+        {hasContextUsage(usage) ? <Context usage={usage} agent={agent} /> : <ContextUsageButton agent={agent} usage={null} variant="rail" />}
       </Card>
 
       <Card id="changes" title="改动">
@@ -207,24 +204,10 @@ export function InfoRail({
       {tasks.length > 0 && (
         <Card id="tasks" title="任务">
           {tasks.map(({ run, task }) => (
-            <a key={task.id} className="rail-line link" href={`#/runs/${run.id}/tasks/${task.id}`} title={`${task.title} · ${run.title}`}>
+            <a key={task.id} className="rail-line link" href={runHash(run, task.id)} title={`${task.title} · ${run.title}`}>
               <code className="bare">#{task.key}</code>
               <span className="rail-main">{task.title}</span>
               <StateWord state={taskState(task)} />
-            </a>
-          ))}
-        </Card>
-      )}
-
-      {recruits.length > 0 && (
-        <Card id="recruits" title="队友">
-          {recruits.map((a) => (
-            <a key={a.id} className="rail-line link" href={sessionHref(a)} title={`${displayName(a)} · ${a.plugin}${a.model ? " · " + a.model : ""} · ${statusLabel(a.status)}`}>
-              <Avatar agent={a} size={16} />
-              <span className="rail-main">
-                {displayName(a)} <span className="rail-dim">{a.model ?? a.plugin}</span>
-              </span>
-              <Dot tone={agentTone(a.status)} title={statusLabel(a.status)} />
             </a>
           ))}
         </Card>
@@ -332,7 +315,9 @@ const partTone = (id: string, kind: string) =>
  * the agent's breakdown (Claude Code), what fills it, by kind, as /context shows. Its first
  * row is the meter button: usage in words and 压缩上下文. */
 function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
-  const pct = Math.min(100, Math.round((usage.used / usage.size) * 100));
+  // No window reported: the used tokens and their split, with no bar to fill.
+  const known = usage.size > 0;
+  const pct = known ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : 0;
   const tone = pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok";
   const t = usage.tokens;
   const rows: [string, string][] = t
@@ -344,7 +329,7 @@ function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
       ]
     : [];
   if (usage.cost_usd != null) rows.push(["花费", `$${usage.cost_usd.toFixed(2)}`]);
-  const parts = usage.parts ?? [];
+  const parts = known ? (usage.parts ?? []) : [];
   const inWindow = parts
     .filter((x) => x.kind !== "deferred")
     .sort((a, b) => (a.kind === b.kind ? b.tokens - a.tokens : order(a.kind) - order(b.kind)));
@@ -377,11 +362,11 @@ function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
             ))}
           </dl>
         </>
-      ) : (
+      ) : known ? (
         <div className={`quota-bar rail-bar ${tone}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
           <span style={{ width: `${pct}%` }} />
         </div>
-      )}
+      ) : null}
       {rows.length > 0 && (
         <dl className="rail-rows">
           {rows.map(([k, v]) => (

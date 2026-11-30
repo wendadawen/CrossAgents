@@ -1,0 +1,25 @@
+{
+  "_comment": "UI metrics ceiling. Ratchet: numbers may only go down; when they do, change them here in the same task. newDirs lists only non-zero entries (app/ features/ ui/ styles/ platform/ are otherwise 0); ui/ still holds the old MoreMenu, ProxyPicker and SettingRow until they are replaced. Measure: cd apps/gui && node scripts/ui-metrics.mjs",
+  "total": {
+    "legacyCssLines": 6524,
+    "overlayLines": 877,
+    "hardColorsCss": 209,
+    "hardColorsTsx": 9,
+    "fontSizePx": 433,
+    "spacingPx": 1132,
+    "widthMediaRules": 29,
+    "widthDistinctValues": 15,
+    "width1180OutsideFrame": 0,
+    "duplicateSelectors": 56,
+    "dataImportComponents": 46,
+    "apiCallsOutsidePages": 140,
+    "platformChecks": 63,
+    "inlineStyles": 70
+  },
+  "newDirs": {
+    "ui": {
+      "spacingPx": 5,
+      "platformChecks": 1
+    }
+  }
+}

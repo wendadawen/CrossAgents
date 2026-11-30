@@ -9,9 +9,11 @@ const zhCN = {
   "common.less": "收起",
   "common.none": "无",
 
+  "plan.defaultTeammate": "默认队员",
+  "plan.keepConversation": "接着聊",
+  "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
+
   "nav.usage": "用量",
-  "nav.expertise": "专长",
-  "nav.lessons": "排障记录",
   "nav.settings": "设置",
 
   "state.awaitingApproval": "待审批",
@@ -33,7 +35,6 @@ const zhCN = {
   "hub.offline": "未连接：{reason}",
   "hub.dev": "正在用开发构建的 hub，不是自带的 v{shipped}",
   "hub.devTitle": "{exe}\n换成自带的会重启 hub，正在跑的 agent 不受影响",
-  "hub.useShipped": "换成自带的",
   "build.page": "界面 {tag}{dev}",
   "build.hub": "hub {tag}{dev}",
   "build.dev": "（开发构建）",
@@ -45,19 +46,20 @@ const zhCN = {
   "strip.clearAll": "全部清除",
   "strip.dismiss": "不再提示 {name}",
   "strip.noTasks": "还没有任务",
-  "strip.openRun": "run",
+  "strip.openRun": "这一轮",
   "strip.continuationExhausted": "Leader 停下了",
 
   "continuation.forbidden": "需要写入权限才能改这一轮的设置。",
 
   "home.placeholder": "描述要做的事，比如：把登录页改成 OAuth，旧的密码登录保留",
   "home.chatHint": "单会话直接处理，可随时用 @ 协作；无需先选项目",
-  "home.run": "工作组",
+  "home.run": "团队",
   "home.chatPlaceholder": "有什么可以帮你？输入 @ 点名协作者或模型",
   "home.model": "模型",
-  "home.effort": "推理强度",
-  "home.effortDefault": "默认",
-  "home.defaultLogin": "默认登录",
+  "home.effort": "Effort",
+  "home.effortDefault": "Default",
+  "home.speed": "Speed",
+  "home.speedStandard": "Standard",
   "home.noProject": "不选项目",
   "home.noProjectHint": "为本次对话创建独立目录",
   "home.send": "发送",
@@ -65,7 +67,6 @@ const zhCN = {
   "home.chooseWorkspace": "选工作区",
   "home.pickFolder": "选择文件夹…",
   "home.lead": "Leader",
-  "home.existing": "已有的",
   "home.noModels": "暂无可用模型，请检查智能体与账号。",
   "home.options": "选项",
   "home.permission": "权限",
@@ -79,10 +80,6 @@ const zhCN = {
   "session.state.archived": "已归档",
   "session.state.other": "状态未知",
 
-  "plan.newWorkerFamily": "新建 · {family}",
-  "worker.notLoggedIn": "未登录",
-  "worker.notInstalled": "CLI 未安装",
-  "worker.unknownPick": "认不出这个人选：{pick}",
 
 } as const;
 

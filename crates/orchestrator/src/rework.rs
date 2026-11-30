@@ -1,5 +1,5 @@
 //! Work that comes back to its own worker (a failed check or review, `task_rework`, the
-//! person's send-back) after that worker's session has grown large (docs/USAGE-TRIM.md §8).
+//! person's send-back) after that worker's session has grown large.
 //!
 //! Every request of a rework turn sends the whole session again, and a worker that delivered
 //! often has 200k–300k tokens of it. Over the run's threshold

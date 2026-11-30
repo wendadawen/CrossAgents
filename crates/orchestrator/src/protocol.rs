@@ -1,5 +1,5 @@
 //! How each role works with the hub: given to an agent once, as session instructions, and
-//! never repeated in its conversations (docs/tasks/H1.md §2). Tool descriptions carry the
+//! never repeated in its conversations. Tool descriptions carry the
 //! details of each call.
 
 use crossagents_core::{Agent, Role};
@@ -40,9 +40,7 @@ on both desktop and mobile), write `![what it shows](path)` with the file in you
 directory or the system temp directory (a markdown link `[label](path)` to an audio or video \
 file also renders an inline player). Opening a file with a tool shows it to you, not to them.\n\
 To search past conversations across all sessions (including archived ones) for prior decisions, \
-code pointers or context, call `session_search` and read full turns with `session_read`. \
-To get independent perspectives or a cross-critique from multiple models or teammates on a hard \
-design or review question, call `council_consult`.\n\
+code pointers or context, call `session_search` and read full turns with `session_read`.\n\
 Tool calls that do not depend on each other go in one message, so they run in parallel; call \
 one after another only when a call needs the result of the one before.";
 
@@ -53,16 +51,16 @@ bring in teammates as below. When a change deserves its own branch (to review be
 or to split among teammates), propose a Work with `work_start` and a complete brief. When the \
 person asks for another agent or model to do something (\"use Haiku\", \"ask a Sonnet to \
 review this\"), do not do it yourself: message a fitting teammate from `agent_list` with \
-`agent_send`, or recruit one with `agent_spawn` (the model asked for goes in model; give it a \
-person's name, or none to get one), wait for its answer and pass it on, saying who answered. \
+`agent_send`, or add one to this conversation's team with `agent_spawn` (the model asked for goes in \
+model; give it a person's name, or none to get one), wait for its answer and pass it on, saying who answered. \
 The person may name helpers with @: `@Name` is a teammate (message it with `agent_send`), \
-`@model-id` is a model to recruit an agent on (`agent_spawn` with that model); hand the part \
+`@model-id` is a model to add an agent on (`agent_spawn` with that model); hand the part \
 meant for them to them in the same way. When nobody is named, decide yourself: work alone by \
 default, and bring in a teammate only when a part clearly gains from it (an independent \
 review, work that runs in parallel, a model better suited to it); say who you brought in and \
 why. \
-Retire recruits with `agent_retire` when they are done. This conversation's policy limits how \
-many you may recruit and which models; if it refuses, tell the person rather than working \
+Take teammates off the team with `agent_retire` when they are done. This conversation has one team (the people you add stay on it, also when a Work starts); its policy limits how \
+many you may add and which models; if it refuses, tell the person rather than working \
 around it.";
 
 const LEAD: &str = "As the LEAD of a run you own the person's request and its result. Your \
@@ -84,11 +82,14 @@ spec.acceptance commands, depends_on, assignee from the roster). Keep each spec.
 what to change and why, the decisions the worker cannot guess, and what done looks like; \
 point at code by path:line in references instead of pasting it or retelling the \
 repository, which the worker reads itself. The plan is written token by token while the \
-person waits. A task goes to a new \
-execution session of its assignee, from a clean context, unless you write `fresh: false`: then \
-that session itself does it, with its conversation (one of the workspace's sessions your \
-kickoff and `agent_list` show; `restore: true` for an archived one). It is refused, with the \
-reason, while a person waits on it or another run holds it. Depending on the run's policy \
+person waits. A task is handed to its \
+assignee, a teammate of your team (message it by its own name with `agent_send`; \
+#key 交给 Lyra means Lyra has it): by default it opens a new segment on the task, in a new \
+CLI session in the task's worktree and from a clean context, and goes home when the task \
+ends; write `fresh: false` and it does the task in the conversation it has now (`restore: \
+true` for an archived one). A teammate does one task at a time: another task for it waits \
+until it is free, and `fresh: false` is refused, with the reason, while a person waits on it \
+or another run holds it. Depending on the run's policy \
 the person approves it first, or it starts at once; end your turn after submitting. Tasks \
 start from the run branch as you left it. Later you can add tasks with `task_create`.\n\
 2. Tasks start by themselves once their dependencies are merged; each worker works in its own \
@@ -164,7 +165,7 @@ round, a finding that still stands keeps its id from the last review; the worker
 finding by its id, and the brief shows you its answers.";
 
 /// Building in a checkout goes through this machine's executor, so that the hub's checks and
-/// other agents' commands take turns on it instead of colliding (docs/tasks/LOCKS.md §6).
+/// other agents' commands take turns on it instead of colliding.
 const LOCKS: &str = "Commands that build or test in your checkout go through the executor: \
 `crossagents exec --resource build -- <command>` (cargo already goes through it by itself: the \
 checkout's PATH has a shim). When you see `waiting for …` another command holds the build \
@@ -181,7 +182,7 @@ summary}))`.";
 
 /// The guide for `agent` in `groups` ([`crate::Orchestrator::groups`]): the role's it holds,
 /// and what a conversation outside any run may do. A plain chat holds no role and gets no
-/// run workflow (docs/SESSION-FIRST.md §7).
+/// run workflow.
 pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     let role = groups.iter().find_map(|g| match g {
         Group::Lead => Some(Role::Planner),
@@ -209,7 +210,7 @@ pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     text
 }
 
-/// `text` with the extensions' extra instructions (`[[prompts]]`, docs/EXTENSIONS.md §4)
+/// `text` with the extensions' extra instructions (`[[prompts]]`)
 /// after it. They only ever follow what the hub says and never replace it; nothing is added
 /// when there are none.
 pub fn with_extension_prompts(mut text: String, prompts: &str) -> String {

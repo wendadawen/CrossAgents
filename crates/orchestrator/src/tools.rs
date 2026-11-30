@@ -1,4 +1,4 @@
-//! Collaboration tools (docs/DESIGN.md §9, docs/tasks/H1.md §5): definitions by permission
+//! Collaboration tools: definitions by permission
 //! group and dispatch.
 
 use std::sync::Arc;
@@ -9,7 +9,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
-use crate::lessons::outcome_schema;
 use crate::messaging::Group;
 use crate::plan;
 
@@ -68,11 +67,11 @@ fn planned_task_schema() -> Value {
             "title": { "type": "string" },
             "spec": spec_schema(),
             "depends_on": { "type": "array", "items": { "type": "string" } },
-            "assignee": { "type": "string", "description": "Name of a teammate whose specialty fits this task, or of any session (a new execution session copies its model); omit for the default worker. With fresh: false, any session of this workspace (see agent_list or your kickoff's sessions)" },
-            "fresh": { "type": "boolean", "description": "Default true: a new execution session of the assignee takes the task, from a clean context. false: the assignee itself does it, with its conversation; refused (with the reason) when it is busy with a person or another run, archived, or cannot move" },
+            "assignee": { "type": "string", "description": "Name of the teammate who does this task: a member of this run's team (see your kickoff's roster and agent_list), or you yourself; omit for the default worker. The task is handed to that teammate itself, not to a copy of it" },
+            "fresh": { "type": "boolean", "description": "Default true: the assignee opens a new segment of its own on this task — it moves into the task's worktree in a new CLI session, from a clean context, and goes home when the task ends. false: it works on the task in the conversation it has now; refused (with the reason) when it is busy with a person or another run, archived, or cannot move. A teammate does one task at a time: while it is busy the task waits" },
             "restore": { "type": "boolean", "description": "With fresh: false, restore the assignee first if it is archived" },
-            "reviewer": { "type": "string", "description": "Name of a session to review it: a reviewer on your team (e.g. a security reviewer) or any other session" },
-            "reviewer_fresh": { "type": "boolean", "description": "Like fresh, for the reviewer (default true)" }
+            "reviewer": { "type": "string", "description": "Name of the teammate to review it (e.g. a security reviewer on your team)" },
+            "reviewer_fresh": { "type": "boolean", "description": "Like fresh, for the reviewer: true (default) a new segment in a new session, false its own conversation" }
         },
         "required": ["key", "title", "spec"]
     })
@@ -110,13 +109,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "agent_list",
-        description: "Your teammates and the sessions of your workspace: name, title, specialty, role, status, model, current tasks, state (idle, busy with which run's task, archived) and last execution. Archived sessions of your workspace are listed too.",
+        description: "Your teammates and the sessions of your workspace: name, role, status, model, current tasks, state (idle, busy with which run's task, archived) and last execution. Archived sessions of your workspace are listed too.",
         groups: ALL,
         schema: || object(json!({}), &[]),
     },
     ToolDef {
         name: "agent_get",
-        description: "One teammate in detail: full persona, model, working directory, status and current tasks.",
+        description: "One teammate in detail: model, working directory, status and current tasks.",
         groups: ALL,
         schema: || object(json!({ "name": { "type": "string" } }), &["name"]),
     },
@@ -178,39 +177,6 @@ const TOOLS: &[ToolDef] = &[
                     "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Number of turns to return (default 8)." }
                 }),
                 &["agent"],
-            )
-        },
-    },
-    ToolDef {
-        name: "council_consult",
-        description: "Consult 2 to 5 models or teammates in parallel on the same question. In `independent` mode each seat answers without seeing the others; in `debate` mode a second round shares anonymized Round 1 answers so each seat critiques blind spots and refines its stance. Fails clearly per seat if a requested model is unavailable—never silently substitutes another model.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "question": { "type": "string", "description": "The core question, decision, or review prompt for every council seat." },
-                    "context": { "type": "string", "description": "Optional shared background context, constraints, or code excerpts." },
-                    "mode": { "type": "string", "enum": ["independent", "debate"], "description": "independent (1 round, default) or debate (2 rounds with anonymized cross-critique)." },
-                    "members": {
-                        "type": "array",
-                        "minItems": 2,
-                        "maxItems": 5,
-                        "description": "2 to 5 council seats (specify model + optional plugin, or an existing teammate name in agent).",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "label": { "type": "string" },
-                                "plugin": { "type": "string", "description": "Plugin name (e.g. claude-native, codex-native, cursor-native, antigravity-native). Optional if model or agent identifies it." },
-                                "model": { "type": "string", "description": "Exact model id to run." },
-                                "agent": { "type": "string", "description": "Existing teammate/session name or id to clone cleanly for this seat." },
-                                "effort": { "type": "string", "description": "Optional reasoning effort override." },
-                                "perspective": { "type": "string", "description": "Optional framing/angle for this seat (e.g. security reviewer, performance focus)." }
-                            }
-                        }
-                    },
-                    "cwd": { "type": "string", "description": "Optional working directory for council sessions (defaults to yours)." }
-                }),
-                &["question", "members"],
             )
         },
     },
@@ -287,7 +253,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "note_write",
-        description: "Write a shared note under a key (replacing what was there): conventions, decisions, interfaces, pitfalls. scope \"run\" (default, this run) or \"team\" (lasts across runs). text null deletes it (author or a lead only). When you hit a problem and got past it (or did not), record it in the run under issue/<task_id>/<a new uuid>, as it happens: 问题 (the symptom, with the error text), 环境 (what matters: system, tool versions), 尝试 (what did not work), 处理 (what you did), 结果 (已解决, 临时绕过 or 未解决), 相关文件. Teammates in the run read them with note_list prefix issue/; the run's issues are sorted into the project's troubleshooting records when it ends.",
+        description: "Write a shared note under a key (replacing what was there): conventions, decisions, interfaces, pitfalls. scope \"run\" (default, this run) or \"team\" (lasts across runs). text null deletes it (author or a lead only).",
         groups: ALL,
         schema: || {
             object(
@@ -323,162 +289,8 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
-        name: "issue_pending",
-        description: "The problems recorded in a run (run notes under issue/) that nobody has sorted yet, with their text. Defaults to your run; name another run of this project to sort one that already ended, failed or was cancelled. Sort each with lesson_create, lesson_merge or issue_keep.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({ "run": { "type": "string", "description": "Run id, or 4+ characters of it. Default: yours." } }),
-                &[],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_create",
-        description: "Turn recorded problems into one troubleshooting record of this project, for later agents to find with lesson_search when they hit the same thing. Write what someone with the error in front of them needs: the symptom with the exact error text, keywords (error codes, tool names), when it applies, what to do. A record is reference for later agents, not a rule. Issues already sorted are left as they were, so repeating a call is safe.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" }, "description": "Issue note keys (issue/<task>/<id>)." },
-                    "title": { "type": "string", "description": "One line." },
-                    "symptom": { "type": "string" },
-                    "keywords": { "type": "array", "items": { "type": "string" } },
-                    "conditions": { "type": "string", "description": "Where it applies: system, tool versions, node, files." },
-                    "files": { "type": "array", "items": { "type": "string" }, "description": "The files the problem is about, repository-relative (crates/hub/src/api.rs). Later searches mark the record when one of them changed after its last check; a clue only, nothing is invalidated." },
-                    "resolution": { "type": "string" },
-                    "outcome": outcome_schema()
-                }),
-                &["issues", "title", "symptom", "resolution", "outcome"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_merge",
-        description: "Sort recorded problems into an existing troubleshooting record (find it with lesson_search): adds them as evidence, optionally with a better resolution or a new outcome.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" } },
-                    "lesson": { "type": "string", "description": "The record's id." },
-                    "resolution": { "type": "string" },
-                    "outcome": outcome_schema(),
-                    "note": { "type": "string" }
-                }),
-                &["issues", "lesson"],
-            )
-        },
-    },
-    ToolDef {
-        name: "issue_keep",
-        description: "Mark recorded problems as sorted without a record: nothing in them is worth reusing. They stay in the run.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" } },
-                    "why": { "type": "string" }
-                }),
-                &["issues"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_search",
-        description: "Search this project's troubleshooting records: problems earlier agents hit here and what they did. Paste the error or a few keywords. A match is a lead, not proof it applies: check its conditions and evidence.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "query": { "type": "string" },
-                    "limit": { "type": "integer", "description": "1-10, default 5." },
-                    "include_superseded": { "type": "boolean" }
-                }),
-                &["query"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_get",
-        description: "A troubleshooting record in full: conditions, resolution, how often it was tried and with what outcome, the latest tries, the latest failure, and the runs it came from.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "id": { "type": "string" },
-                    "evidence_offset": { "type": "integer", "description": "Skip this many of the newest tries, to page back. Default 0." },
-                    "evidence_limit": { "type": "integer", "description": "1-50, default 5." }
-                }),
-                &["id"],
-            )
-        },
-    },
-    ToolDef {
-        name: "expertise_search",
-        description: "Search what this project and the person consider good work: judgements, worked examples and limits, by keyword. A match is a lead, not a rule: check its status and applies_when before going by it.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "query": { "type": "string" },
-                    "domain": { "type": "string", "description": "Only this area (rust, gui, windows, testing, …)." },
-                    "kind": { "type": "string", "enum": ["judgment", "example", "limit"] },
-                    "limit": { "type": "integer", "description": "1-10, default 5." }
-                }),
-                &["query"],
-            )
-        },
-    },
-    ToolDef {
-        name: "expertise_get",
-        description: "One expertise entry in full: its text, and for an example the situation, what was rejected and why, and what was chosen. Give its id or the short tag a brief showed (the id's first 8 characters).",
-        groups: ALL,
-        schema: || object(json!({ "id": { "type": "string" } }), &["id"]),
-    },
-    ToolDef {
-        name: "expertise_pending",
-        description: "The expertise candidates waiting for the person in this project and in the person's profile: what a rework, a first-try merge or a reviewer's fail proposed, with the entries each may conflict with. Only the person accepts or rejects one; a lead may flag one with expertise_triage.",
-        groups: PLANNER,
-        schema: || object(json!({}), &[]),
-    },
-    ToolDef {
-        name: "expertise_triage",
-        description: "Flag one pending expertise candidate for the person: sets suggested_by_lead and adds your reason to its note. That is all a lead can do — accept and reject belong to the person alone, and asking for either is refused.",
-        groups: PLANNER,
-        schema: || {
-            object(
-                json!({
-                    "candidate": { "type": "string", "description": "The candidate's id, or the start of it." },
-                    "reason": { "type": "string", "description": "Why the person should look at it." }
-                }),
-                &["candidate", "reason"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_report",
-        description: "Say how a troubleshooting record went when you used it. One that did not work is put up for review; its history stays.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({ "id": { "type": "string" }, "worked": { "type": "boolean" }, "note": { "type": "string" } }),
-                &["id", "worked"],
-            )
-        },
-    },
-    ToolDef {
         name: "usage_get",
-        description: "What your run has spent (cost, sessions, by agent), its budget and time used, and each account's quota windows.",
-        groups: ALL,
-        schema: || object(json!({}), &[]),
-    },
-    ToolDef {
-        name: "inbox_read",
-        description: "For agents running outside the hub: take the messages waiting for you (teammates' messages, task briefs, notices). Call it at the start of each turn of work.",
+        description: "What your run has spent (cost, sessions, by agent), time used, and each account's quota windows.",
         groups: ALL,
         schema: || object(json!({}), &[]),
     },
@@ -526,7 +338,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "plan_submit",
-        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task goes to a new execution session of its assignee by default (fresh: true); write fresh: false to have that session itself, with its conversation, do it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
+        description: "Submit the plan for your current run: the full list of tasks for workers. A task spec may include result_schema, a JSON Schema the worker must satisfy in task_complete.result. Each task is handed to its assignee, a teammate of your team: by default it opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); write fresh: false to have it do the task in the conversation it has now. A teammate does one task at a time, so another task for the same teammate waits for it. Depending on the run's policy the person approves it first, or it starts at once. Write spec.scope.allow (the files each task will touch) for tasks that should run in parallel: a task with an empty allow may touch anything, so it runs one after another with every other task.",
         groups: PLANNER,
         schema: || {
             json!({
@@ -540,7 +352,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_create",
-        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. If the run lets workers delegate, a worker can split parts off its own task this way: they branch from it and merge back into it, and the worker accepts them. Like plan_submit, each task goes to a new execution session unless it says fresh: false; tasks that could not start are listed in not_started with the reason.",
+        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. Like plan_submit, each task is handed to its assignee, in a new segment unless it says fresh: false; tasks that could not start (their teammate is busy, or out of quota) are listed in not_started with the reason, and start when it is free.",
         groups: RUN,
         schema: || {
             object(
@@ -584,13 +396,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_assign",
-        description: "Give a task you issued to another session (by name). By default a new execution session of `to` takes it (fresh: true); fresh: false gives it to `to` itself, with its conversation (a session of this workspace; restore: true brings back an archived one), and is refused with the reason when it cannot take it now. A started task keeps its worktree; the new worker continues from it and gets a handoff card (files changed, last word, rework notes, open questions). reason says why it changes hands.",
+        description: "Give a task you issued to a teammate of your team (by name). By default `to` opens a new segment on it (fresh: true: a new CLI session in the task's worktree, a clean context); fresh: false has it do the task in the conversation it has now (restore: true brings back an archived one), and is refused with the reason when it cannot take it now. A started task keeps its worktree; the new worker continues from it and gets a handoff card (files changed, last word, rework notes, open questions). reason says why it changes hands.",
         groups: RUN,
         schema: || {
             task_schema(json!({
                 "to": { "type": "string" },
                 "reason": { "type": "string" },
-                "fresh": { "type": "boolean", "description": "Default true: a new execution session. false: `to` itself, with its conversation" },
+                "fresh": { "type": "boolean", "description": "Default true: `to` opens a new segment in a new CLI session. false: `to` works on it in the conversation it has now. Left out for a teammate that already has the task, it goes on where it is, in the session it had (this wakes a stalled task); true starts it over in a new session" },
                 "restore": { "type": "boolean", "description": "With fresh: false, restore `to` first if it is archived" }
             }))
         },
@@ -664,13 +476,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "review_request",
-        description: "Ask a reviewer (any session by name, else the task's or run's reviewer) for a verdict on a task reported done; its verdict comes back to you. A new execution session of the reviewer reviews by default; fresh: false has the reviewer itself do it, with its conversation.",
+        description: "Ask a reviewer (a teammate by name, else the task's or run's reviewer) for a verdict on a task reported done; its verdict comes back to you. The reviewer opens a new segment on the review by default (a new CLI session in the task's worktree); fresh: false has it do it in the conversation it has now. A reviewer that is busy with another task reviews when it is free.",
         groups: RUN,
         schema: || {
             task_schema(json!({
                 "reviewer": { "type": "string" },
                 "focus": { "type": "string" },
-                "fresh": { "type": "boolean", "description": "false: the reviewer itself, with its conversation (default: a new execution session)" },
+                "fresh": { "type": "boolean", "description": "false: the reviewer works in the conversation it has now (default: a new segment in a new session)" },
                 "restore": { "type": "boolean", "description": "With fresh: false, restore the reviewer first if it is archived" }
             }))
         },
@@ -733,7 +545,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "agent_spawn",
-        description: "Recruit a teammate: a new agent you can then give work. As a run's lead, for the run (default plugin and model: the run's default worker's); in a conversation outside any run, for this conversation (default: your own plugin and model; it works in your folder and is archived with the conversation). Give a model (as agent_list or the person names it: haiku, sonnet, gpt-6-luna) to choose what it runs on; the plugin follows from the model, whichever vendor it is; name is what it is called (a person's name, not a model's; leave it out to get one). Optional: role (a label for the record: planner, worker or reviewer; it does not decide what the recruit may do), title, persona. The policy caps how many you may recruit and which models; when it refuses, the error says why: tell the person, do not substitute another agent and report it as done.",
+        description: "Recruit a teammate: a new agent you can then give work. As a run's lead, for the run (default plugin and model: the run's default worker's); in a conversation outside any run, add a teammate to this conversation's team (one team per conversation; default: your own plugin and model; it works in your folder and is archived with the conversation). Give a model (as agent_list or the person names it: haiku, sonnet, gpt-6-luna) to choose what it runs on; the plugin follows from the model, whichever vendor it is; name is what it is called (a person's name, not a model's; leave it out to get one). Optional: role (a label for the record: planner, worker or reviewer; it does not decide what the recruit may do). The policy caps how many you may recruit and which models; when it refuses, the error says why: tell the person, do not substitute another agent and report it as done.",
         groups: RECRUITERS,
         schema: || {
             object(
@@ -741,10 +553,7 @@ const TOOLS: &[ToolDef] = &[
                     "name": { "type": "string" },
                     "role": { "type": "string", "enum": ["planner", "worker", "reviewer"] },
                     "plugin": { "type": "string" },
-                    "model": { "type": "string" },
-                    "display_name": { "type": "string" },
-                    "title": { "type": "string" },
-                    "persona": { "type": "string" }
+                    "model": { "type": "string" }
                 }),
                 &[],
             )
@@ -752,7 +561,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "agent_retire",
-        description: "Retire a teammate you recruited (its conversation stays on record). In a run it must have no open tasks; in a conversation it is archived.",
+        description: "Retire a teammate you added (its conversation stays on record). In a run it must have no open tasks; in a conversation it is archived and leaves the team.",
         groups: RECRUITERS,
         schema: || object(json!({ "name": { "type": "string" } }), &["name"]),
     },
@@ -789,7 +598,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "run_finish",
-        description: "Close your run with a summary for the person. What you changed yourself and did not commit is committed on the run branch with message (written the way the project's rules ask; default: the summary's first line). Tasks still open are refused unless cancel_open. A run that changed something must first pass the project's checks (crossagents.toml), run by the hub in your checkout; a failure is refused with their output. The person also sees every decision taken by default. A run that changed something can then be landed (`run_land`). Before closing, sort the problems recorded in the run (issue_pending, then lesson_create, lesson_merge or issue_keep); closing does not wait for it, and the answer says how many are left.",
+        description: "Close your run with a summary for the person. What you changed yourself and did not commit is committed on the run branch with message (written the way the project's rules ask; default: the summary's first line). Tasks still open are refused unless cancel_open. A run that changed something must first pass the project's checks (crossagents.toml), run by the hub in your checkout; a failure is refused with their output. The person also sees every decision taken by default. A run that changed something can then be landed (`run_land`).",
         groups: PLANNER,
         schema: || {
             object(
@@ -809,20 +618,6 @@ const TOOLS: &[ToolDef] = &[
         schema: || object(json!({}), &[]),
     },
     ToolDef {
-        name: "run_retro",
-        description: "Write the retro of a finished run (yours unless `run` names another of your project): read its trace and its `issue/` notes, and write docs/tasks/RETRO-<run>.md in your own checkout — a 现象 / 影响 / 方向 table in the shape of docs/tasks/DOGFOOD.md §9, plus the project's troubleshooting records this run's problems became or look like and the ones nobody sorted yet. It writes that document only, never code, and does not commit. The run must have ended; an existing document is kept unless force.",
-        groups: PLANNER,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string", "description": "Run id, or the start or end of one; default: your own." },
-                    "force": { "type": "boolean", "description": "Write again over a retro that is already there." }
-                }),
-                &[],
-            )
-        },
-    },
-    ToolDef {
         name: "task_progress",
         description: "One line on how your task is going; shown on the task card. Unless it addresses a teammate with @name, it also wakes the run's lead to look at it, so say what changed and what comes next.",
         groups: WORKER,
@@ -830,19 +625,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_complete",
-        description: "Report your task done with a summary of what you changed. The hub commits your work, runs the task's checks and passes your summary to the task's issuer only once they are done, so the issuer sees checked work. Name the expertise entries you went by in `used`; the result of this task is counted on them.",
+        description: "Report your task done with a summary of what you changed. The hub commits your work, runs the task's checks and passes your summary to the task's issuer only once they are done, so the issuer sees checked work.",
         groups: WORKER,
         schema: || {
             let mut schema = task_id_schema(
                 json!({ "summary": { "type": "string", "description": "What you changed." } }),
             );
             schema["properties"]["result"] = json!({ "description": "Structured JSON result; required when the task has a result_schema." });
-            // Optional, unlike the fields `task_id_schema` lists as required.
-            schema["properties"]["used"] = json!({
-                "type": "array",
-                "items": { "type": "string" },
-                "description": "The expertise entries you went by: their ids, or the short tag a brief showed (the id's first 8 characters, e.g. 01a19b48). A tag that names no entry, or several, is skipped and comes back in unrecognized_used."
-            });
             // When the last review sent the task back: where you stand on each of its findings.
             schema["properties"]["answers"] = json!({
                 "type": "array",
@@ -874,7 +663,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "review_submit",
-        description: "Give your verdict on the change you are reviewing; it goes to whoever asked for the review. Grade each finding P0-P3 with a confidence and give a merge verdict: P0 blocks the merge and must be fixed, P1 should be fixed before it, P2 can follow, P3 is a suggestion. Answer the numbered checklist too when your brief has one: a fail proposes a replacement to the person.",
+        description: "Give your verdict on the change you are reviewing; it goes to whoever asked for the review. Grade each finding P0-P3 with a confidence and give a merge verdict: P0 blocks the merge and must be fixed, P1 should be fixed before it, P2 can follow, P3 is a suggestion.",
         groups: REVIEWER,
         schema: || {
             let mut schema = task_id_schema(json!({
@@ -910,19 +699,6 @@ const TOOLS: &[ToolDef] = &[
                 "type": "string",
                 "enum": ["merge", "merge_after_fixes", "do_not_merge"],
                 "description": "Whether the change can merge. It must agree with approve (true is merge, false is do_not_merge) and with the findings (a P0 cannot merge). Omit it and approve decides."
-            });
-            schema["properties"]["checklist"] = json!({
-                "type": "array",
-                "description": "One verdict per numbered item of the reviewer checklist.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "entry_id": { "type": "string", "description": "The item's tag or entry id." },
-                        "verdict": { "type": "string", "enum": ["pass", "fail", "na"] },
-                        "note": { "type": "string", "description": "Why it failed, or anything to add." }
-                    },
-                    "required": ["entry_id", "verdict"]
-                }
             });
             schema
         },
@@ -1150,7 +926,7 @@ impl Orchestrator {
                 input_schema: (t.schema)(),
             })
             .collect();
-        // The enabled extensions' tools, by the groups each declares (docs/EXTENSIONS.md §3).
+        // The enabled extensions' tools, by the groups each declares.
         tools.extend(
             self.extension_tools_for(&groups)
                 .into_iter()
@@ -1283,19 +1059,7 @@ impl Orchestrator {
             "note_write" => self.note_write(caller, input).await,
             "note_read" => self.note_read(caller, input).await,
             "note_list" => self.note_list(caller, input).await,
-            "issue_pending" => self.issue_pending(caller, input).await,
-            "lesson_create" | "lesson_merge" | "issue_keep" => {
-                self.issue_sort(caller, name, input).await
-            }
-            "lesson_search" => self.lesson_search(caller, input).await,
-            "lesson_get" => self.lesson_get(caller, input).await,
-            "expertise_search" => self.expertise_search(caller, input).await,
-            "expertise_get" => self.expertise_get(caller, input).await,
-            "expertise_pending" => self.expertise_pending(caller).await,
-            "expertise_triage" => self.expertise_triage(caller, input).await,
-            "lesson_report" => self.lesson_report(caller, input).await,
             "usage_get" => self.usage_get(caller).await,
-            "inbox_read" => self.inbox_read(caller).await,
             "human_ask" => self.human_ask(caller, input).await,
             "human_notify" => self.human_notify(caller, input).await,
             "work_start" => self.work_start(caller, input).await,
@@ -1370,15 +1134,11 @@ impl Orchestrator {
             "agent_interrupt" => self.agent_interrupt(caller, input).await,
             "run_finish" => self.run_finish_tool(caller, input).await,
             "run_apply" => self.run_apply_tool(caller, input).await,
-            "run_retro" => self.run_retro(caller, input).await,
             "task_complete" => {
                 #[derive(Deserialize)]
                 struct A {
                     #[serde(default)]
                     summary: String,
-                    /// The expertise entries the worker went by (EXPERTISE §4.5).
-                    #[serde(default)]
-                    used: Vec<String>,
                     /// Where the worker stands on each finding of the last review.
                     #[serde(default)]
                     answers: Vec<crossagents_core::FindingAnswer>,
@@ -1388,21 +1148,8 @@ impl Orchestrator {
                 let a: A = args(input)?;
                 self.complete_with_result(caller, task, a.summary, result, a.answers)
                     .await?;
-                // Tags that named no entry of this project or the person come back, so the
-                // worker can name them again properly. The report is already in: a store that
-                // cannot record them must not make task_complete fail and be retried, so they
-                // all count as unplaced.
-                let (used, unrecognized) = match self.declare_used(caller, task, &a.used).await {
-                    Ok(placed) => placed,
-                    Err(err) => {
-                        tracing::warn!(task = %task, error = %err, "cannot record declared expertise usage");
-                        (0, a.used.clone())
-                    }
-                };
                 Ok(json!({
                     "status": "verifying",
-                    "used": used,
-                    "unrecognized_used": unrecognized,
                     "next": "The hub commits your work and runs the task's checks; your summary reaches the task's issuer once they are done. End your turn; if it comes back with notes, continue and report again."
                 }))
             }
@@ -1413,13 +1160,8 @@ impl Orchestrator {
                 }
                 let task = self.task_ref(caller, &input).await?;
                 let a: A = args(input)?;
-                let related = self.give_up(caller, task, a.reason).await?;
-                let mut out = json!({ "status": "stalled", "next": "End your turn." });
-                if !related.is_empty() {
-                    out["related_lessons"] = json!(related);
-                    out["related_note"] = json!(crate::lessons::RELATED_NOTE);
-                }
-                Ok(out)
+                self.give_up(caller, task, a.reason).await?;
+                Ok(json!({ "status": "stalled", "next": "End your turn." }))
             }
             "task_ask" => {
                 #[derive(Deserialize)]
@@ -1442,8 +1184,6 @@ impl Orchestrator {
                     verdict: Option<crossagents_core::model::ReviewVerdict>,
                     #[serde(default)]
                     reviewed_sha: Option<String>,
-                    #[serde(default)]
-                    checklist: Vec<crate::expertise::review::ChecklistItem>,
                 }
                 let id = self.task_ref(caller, &input).await?;
                 let a: A = args(input)?;
@@ -1462,25 +1202,8 @@ impl Orchestrator {
                     },
                 )
                 .await?;
-                // A failed item proposes a replacement to the person (EXPERTISE §6.3). The
-                // review is already in, so a store that cannot keep candidates must not make
-                // this call fail and be retried.
-                let candidates = match self.store.get_task(id).await {
-                    Ok(task) => match self.review_candidates(caller, &task, &a.checklist).await {
-                        Ok(candidates) => candidates.len(),
-                        Err(err) => {
-                            tracing::warn!(task = %id, error = %err, "cannot propose expertise candidates");
-                            0
-                        }
-                    },
-                    Err(err) => {
-                        tracing::warn!(task = %id, error = %err, "cannot read the reviewed task");
-                        0
-                    }
-                };
                 Ok(json!({
                     "recorded": true,
-                    "candidates": candidates,
                     "next": "End your turn."
                 }))
             }
@@ -1519,7 +1242,6 @@ impl Orchestrator {
             }
             "session_search" => self.session_search_tool(caller, input).await,
             "session_read" => self.session_read_tool(input).await,
-            "council_consult" => self.council_consult_tool(caller, input).await,
             browser if crate::browser::is_browser_tool(browser) => {
                 self.browser_tool(caller, browser, input).await
             }
@@ -1719,38 +1441,6 @@ impl Orchestrator {
             "turns": out_turns,
         }))
     }
-
-    async fn council_consult_tool(&self, caller: &Agent, input: Value) -> Result<Value, CoreError> {
-        #[derive(Deserialize)]
-        struct A {
-            question: String,
-            #[serde(default)]
-            context: Option<String>,
-            #[serde(default)]
-            mode: crossagents_core::CouncilMode,
-            members: Vec<crossagents_core::CouncilMemberSpec>,
-            #[serde(default)]
-            cwd: Option<String>,
-        }
-        let a: A = args(input)?;
-        if a.question.trim().is_empty() {
-            return Err(CoreError::InvalidName("question cannot be empty".into()));
-        }
-        if !(2..=5).contains(&a.members.len()) {
-            return Err(CoreError::InvalidName(
-                "council requires between 2 and 5 members".into(),
-            ));
-        }
-        let cwd = a
-            .cwd
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| Some(caller.cwd.to_string_lossy().into_owned()));
-        let record = self
-            .host
-            .run_council(caller.id, a.question, a.context, a.mode, a.members, cwd)
-            .await?;
-        serde_json::to_value(record).map_err(|e| CoreError::Storage(e.to_string()))
-    }
 }
 
 #[cfg(test)]
@@ -1776,7 +1466,7 @@ mod tests {
         assert!(continuation.contains(&"run_next"));
         assert!(!continuation.contains(&"plan_submit"));
         assert!(!continuation.contains(&"agent_spawn"));
-        // The built-in browser is for every agent (docs/BROWSER.md).
+        // The built-in browser is for every agent.
         for name in crate::browser::TOOLS {
             assert!(names(Group::Assignee).contains(name), "{name}");
             assert!(names(Group::Lead).contains(name), "{name}");

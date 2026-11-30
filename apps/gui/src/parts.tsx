@@ -2,6 +2,7 @@
 // words, task cards, compact orchestration / agent message rows, two-click confirm.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Run } from "@bindings/Run";
@@ -9,7 +10,7 @@ import type { Task } from "@bindings/Task";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { useActivity } from "./activity";
 import { api } from "./api";
-import { Avatar, CopyButton, DiffStat, FileScopeProvider, Prose, agentTitle, ago, displayName, sessionHref } from "./components";
+import { Avatar, CopyButton, DiffStat, FileScopeProvider, Prose, agentModel, ago, displayName, sessionHref } from "./components";
 import { ChangeStat } from "./diffview";
 import { useHubData } from "./hub";
 import { sumStats } from "./lib/diff";
@@ -19,7 +20,6 @@ import { taskState, type State } from "./lib/taskState";
 import { clock } from "./lib/time";
 import { duration } from "./lib/workGroups";
 import { openBeside, openTool } from "./panes";
-import { isEscalated } from "./handoff";
 
 /** A state as glyph + word; a moving one breathes. */
 export function StateWord({ state, children }: { state: State; children?: ReactNode }) {
@@ -181,9 +181,8 @@ function TaskBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: 
             </button>
           </>
         )}
-        <a href={`#/runs/${run.id}/tasks/${task.id}`}>任务详情</a>
+        <a href={runHash(run, task.id)}>任务详情</a>
         {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
-        {isEscalated(task) && <span className="muted">已交给升级队友</span>}
       </div>
     </div>
     </FileScopeProvider>
@@ -202,7 +201,7 @@ function TcSection({ title, tone, children }: { title: string; tone?: "warn" | "
 /**
  * What a task changed: every turn of its worker that changed files, summed, each one opening
  * its diff in the tool column; then the task's diff stat against the integration branch.
- * Worker clones are removed once a task ends, and with them their turns: only the stat stays.
+ * An old execution session's turns are not listed (it is not among the agents): only the stat stays.
  */
 export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent[]; title: (children: ReactNode) => ReactNode }) {
   const worker = task.assignee ? agents.find((a) => a.id === task.assignee) : undefined;
@@ -211,7 +210,13 @@ export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent
     [worker?.name],
     (e) => !!worker && (e.type === "agent.turn_diff" || e.type === "agent.turn_completed") && e.data.id === worker.id,
   );
-  const turns = (transcript.data?.turns ?? []).filter((t) => !!t.started_at).map((turn, i) => ({ turn, n: i + 1 }));
+  // The worker is a teammate whose conversation holds its other tasks too: only the turns of
+  // this task's segment, from its first run on it to its last one's end, are this task's.
+  const own = (task.runs ?? []).filter((r) => r.agent === worker?.id);
+  const from = own[0]?.started_at;
+  const to = own.length && own[own.length - 1].ended_at ? own[own.length - 1].ended_at! : undefined;
+  const inSegment = (sent: string) => (!from || sent >= from) && (!to || sent <= to);
+  const turns = (transcript.data?.turns ?? []).filter((t) => !!t.started_at && inSegment(t.sent_at)).map((turn, i) => ({ turn, n: i + 1 }));
   const changed = turns.filter((x) => x.turn.diff);
   const diffStat = task.report.diff_stat;
   if (!changed.length && !diffStat) return null;
@@ -261,7 +266,7 @@ function preview(text: string): string {
  * `↙ 编排 · #a 已合并  first line ›`, or `↙ 来自 [avatar] Rex  first line ›`. Only a person's own
  * messages are bubbles on the right.
  */
-export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[]; showAvatars: boolean }) {
+export function PeerMessage({ turn, agents, tree }: { turn: TranscriptTurn; agents: Agent[]; tree?: RunDetail[] }) {
   const [open, setOpen] = useState(false);
   const from = turn.from!;
   // A system notice goes to the agent, not onto the page.
@@ -284,7 +289,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
         {asked ? (
           <>
             <span className="peer-from">
-              {showAvatars && sender && <Avatar agent={sender} size={16} />}
+              {sender && <Avatar agent={sender} size={16} />}
               {sender ? displayName(sender) : "另一个 agent"} 问 Leader
             </span>
             <span className="peer-task">
@@ -297,7 +302,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           </>
         ) : from.kind === "agent" ? (
           <span className="peer-from">
-            来自 {showAvatars && sender && <Avatar agent={sender} size={16} />}
+            来自 {sender && <Avatar agent={sender} size={16} />}
             {sender ? displayName(sender) : "另一个 agent"}
           </span>
         ) : (
@@ -329,7 +334,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           </div>
           {sender && (
             <div className="small muted">
-              {displayName(sender)} · {agentTitle(sender)} · <a href={sessionHref(sender)}>打开</a>
+              {displayName(sender)} · {agentModel(sender)} · <a href={sessionHref(sender)}>打开</a>
             </div>
           )}
         </div>

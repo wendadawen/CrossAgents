@@ -1,4 +1,4 @@
-//! Antigravity CLI accounts (docs/research/antigravity-cli.md). The CLI signs in with a
+//! Antigravity CLI accounts. The CLI signs in with a
 //! Google account and keeps the credential in the OS keyring — not under `~/.gemini` — so a
 //! machine has one Antigravity login: another account's home does not change who is signed
 //! in, and `HOME` isolation cannot separate two of them.
@@ -236,13 +236,12 @@ impl AntigravityAccounts {
         let models: Vec<ModelInfo> = parse_models(&stdout)
             .into_iter()
             .map(|id| ModelInfo {
-                context_window: crossagents_drivers::antigravity_native::context_window_for(Some(
-                    &id,
-                )),
+                context_window: None,
                 name: id.clone(),
                 id,
                 description: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
             })
             .collect();
@@ -285,6 +284,10 @@ impl AntigravityAccounts {
 impl AccountProvider for AntigravityAccounts {
     fn name(&self) -> &str {
         "antigravity"
+    }
+
+    fn multi_account(&self) -> bool {
+        false
     }
 
     fn default_home(&self) -> Option<PathBuf> {
@@ -372,6 +375,7 @@ impl AccountProvider for AntigravityAccounts {
                 description: None,
                 context_window: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
             })
             .collect::<Vec<_>>();
@@ -665,7 +669,7 @@ else {{ await new Promise(r => setTimeout(r, 800)); console.log('{{}}'); }}
 
     fn account(home: &std::path::Path) -> Account {
         Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "antigravity-main".into(),

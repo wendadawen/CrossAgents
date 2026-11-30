@@ -39,8 +39,7 @@ pub struct AddArgs {
     /// Model, e.g. `opus` or `haiku`.
     #[arg(long)]
     pub model: Option<String>,
-    /// Deprecated: a label kept on the record for old clients (absent: worker); it decides
-    /// nothing.
+    /// Deprecated: a label on the record (absent: worker); it decides nothing.
     #[arg(long, value_enum)]
     pub role: Option<RoleArg>,
     /// Working directory; defaults to the current directory (or the node's default when `--node` is set).
@@ -52,21 +51,12 @@ pub struct AddArgs {
     /// Account the agent runs under (see `crossagents account ls`).
     #[arg(long)]
     pub account: Option<String>,
-    /// Name shown instead of `name`, e.g. "Ada".
-    #[arg(long)]
-    pub display_name: Option<String>,
-    /// What it does, e.g. "设计师" or "Security reviewer".
-    #[arg(long)]
-    pub title: Option<String>,
     /// An emoji or up to two letters.
     #[arg(long)]
     pub avatar: Option<String>,
     /// Avatar colour: indigo, violet, rose, amber, emerald, teal, sky or slate.
     #[arg(long)]
     pub color: Option<String>,
-    /// Expertise and working style, added to its opening instructions.
-    #[arg(long)]
-    pub persona: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -112,12 +102,9 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                     None => serde_json::Value::Null,
                 },
                 profile: AgentProfile {
-                    display_name: args.display_name,
-                    title: args.title,
                     avatar: args.avatar,
                     avatar_image: None,
                     color: args.color,
-                    persona: args.persona,
                 },
                 worktree: None,
                 node: args.node,

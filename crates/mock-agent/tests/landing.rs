@@ -1,4 +1,4 @@
-//! Landing after the base branch moved (docs/tasks/DOGFOOD.md §4): what main gained is
+//! Landing after the base branch moved: what main gained is
 //! merged into the run branch first; a conflict becomes a task for the run's worker instead
 //! of a failed landing.
 

@@ -1,9 +1,9 @@
-// A work group (docs/design/v4 §2.1): the conversation with its Leader, plus one column for
+// A work group: the conversation with its Leader, plus one column for
 // 「这一轮做到哪了」. The header is the Leader's own (SessionView's Header: the Leader's name and
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
 // round's state word only while it is 在做 / 等你 / 失败, and in ⋯ only 看改动 beside the Leader's
-// 中断 / 停止 (no 名片 / 终端恢复 / Council / 提交图: those are the Leader's own, on its session page;
-// the Leader's name under the title opens that page). 设置 lives in the side; no delete here. Beside the conversation sits the selected round's side
+// 中断 / 停止 (no 名片 / 终端恢复 / 提交图: those are the Leader's own, on its session page;
+// the Leader's name under the title opens that page). 设置 lives in the side; delete is only the `/delete` route. Beside the conversation sits the selected round's side
 // (RunSide.tsx); a phone gets the progress under the title, in the header, and it opens the same side.
 
 import { useEffect, useMemo, useState } from "react";
@@ -16,6 +16,8 @@ import { openTool } from "../panes";
 import { useQuestions } from "../questions";
 import { ChipMenu, type MenuItem } from "../menu";
 import { navigate } from "../App";
+import { DeleteRunDialog } from "../deleteRun";
+import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { WORK_RENAMED_TOAST } from "../lib/workTitle";
@@ -81,13 +83,13 @@ function RoundPicker({ workId, rounds, selected, deleted }: { workId: string; ro
           {rounds.length > 1 && <span className="ca-round-of"> / {rounds.length}</span>}
         </>
       }
-      title="这个工作组的每一轮"
+      title="这个团队的每一轮"
       items={items}
     />
   );
 }
 
-export function WorkView({ workId, roundId, selectedTask }: { workId: string; roundId?: string; selectedTask?: string }) {
+export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { workId: string; roundId?: string; selectedTask?: string; confirmDelete?: boolean }) {
   const detail = useHubData(
     () => api.getWork(workId),
     [workId],
@@ -96,6 +98,11 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   const agents = useAgents();
   const questions = useQuestions();
   const [renaming, setRenaming] = useState(false);
+  // `#/work/<id>/<round>/delete` opens the confirmation for the round (a link the person can be sent).
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    if (confirmDelete) setDeleting(true);
+  }, [confirmDelete]);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -125,7 +132,7 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
       <>
         <div className="topbar">
           <NarrowBackButton />
-          <span className="title">{detail.error ? "工作组加载失败" : "工作组"}</span>
+          <span className="title">{detail.error ? "团队加载失败" : "团队"}</span>
         </div>
         <div className="page">
           <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
@@ -155,7 +162,7 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   const title = renaming ? (
     <WorkTitleEditor
       className="ca-work-title-input"
-      label="工作组名称"
+      label="团队名称"
       value={work.title}
       onCancel={() => setRenaming(false)}
       onSave={(next) => {
@@ -232,6 +239,15 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   return (
     <FileScopeProvider value={{ kind: "run", run: currentRun.id }}>
       {page}
+      {deleting && runDetail.data && (
+        <DeleteRunDialog
+          detail={runDetail.data}
+          onClose={() => {
+            setDeleting(false);
+            if (confirmDelete) replaceNavigate("work", workId, currentRun.id);
+          }}
+        />
+      )}
     </FileScopeProvider>
   );
 }

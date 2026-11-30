@@ -1,4 +1,4 @@
-//! The commit graph (docs/DESIGN.md §11): the commits of a run's base, run and task
+//! The commit graph: the commits of a run's base, run and task
 //! branches, the ones of an agent's repository, and what one commit changed. Read-only: it
 //! runs `git log`, `rev-parse` and `diff` and changes nothing.
 

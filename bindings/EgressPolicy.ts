@@ -2,7 +2,7 @@
 
 /**
  * How far a session on an account may go to reach its vendor's API, in particular
- * whether a dead proxy may fall back to a direct connection (docs/ACCOUNT-RISK.md).
+ * whether a dead proxy may fall back to a direct connection.
  *
  * A direct connection carries no proxy node: the vendor sees this machine's own address,
  * and the login is the one thing CrossAgents exists to keep out of that position. Overseas

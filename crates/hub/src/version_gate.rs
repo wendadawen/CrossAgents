@@ -1,4 +1,4 @@
-//! The CLI version gate (docs/research/multica.md §2.9).
+//! The CLI version gate.
 //!
 //! A description file names the oldest CLI it runs on (`min_version`). `POST /v1/agents`
 //! refuses to register an agent for a CLI below that floor (api.rs `create_agent`); this is
@@ -7,7 +7,7 @@
 //! person has since moved to an older CLI.
 //!
 //! Unknown is never too old: a CLI that has not answered its version yet (the probe runs in
-//! the background, docs/DESIGN.md §9.3) and an agent whose driver reports no version at all
+//! the background) and an agent whose driver reports no version at all
 //! start as before.
 
 use crossagents_core::{Agent, CoreError};
@@ -16,10 +16,6 @@ use crossagents_plugins::{PluginConfig, PluginRegistry};
 /// The error that stops `agent`'s session: its CLI is older than the description's floor.
 /// `Ok(())` when the session may open.
 pub async fn check(agent: &Agent, plugins: &PluginRegistry) -> Result<(), CoreError> {
-    // An agent that runs outside the hub launches no CLI here.
-    if agent.plugin == crossagents_core::EXTERNAL_PLUGIN {
-        return Ok(());
-    }
     let Some(config) = plugins.config(&agent.plugin) else {
         return Ok(());
     };

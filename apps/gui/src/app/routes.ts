@@ -1,16 +1,14 @@
-// What the shell decides from the route alone (pure; docs/design/v5 ARCHITECTURE §4.1 第 1 轮).
+// What the shell decides from the route alone (pure).
 import { isDetailRoute, isSettingsRoot } from "../lib/routes.ts";
 
-/** The features whose pages an older (or refusing) hub does not have. */
-export type PageFeature = "git" | "lessons" | "work";
+/** The features whose pages a hub may not have. */
+export type PageFeature = "git" | "work";
 
 export function featureOf(route: readonly string[]): PageFeature | null {
   const section = route[0] === "settings" ? route[1] : route[0];
   switch (section) {
     case "git":
       return "git";
-    case "lessons":
-      return "lessons";
     case "work":
       return "work";
     default:
@@ -19,20 +17,14 @@ export function featureOf(route: readonly string[]): PageFeature | null {
 }
 
 /**
- * Where an old link goes instead of showing a page: `#/todos` (now 「等你」 at the top of the list)
- * and the pages this hub does not have (no entry points to them; an old link lands on the list).
+ * Where a route goes instead of showing a page: a page this hub does not have lands on the list.
  * `available` says whether the hub has each page. `null`: show the route as it is.
  */
 export function redirectOf(route: readonly string[], available: Record<PageFeature, boolean>): string[] | null {
-  if (route[0] === "todos") return [];
   const feature = featureOf(route);
   if (feature && !available[feature]) return [];
-  if (route[0] && MOVED_TO_SETTINGS.includes(route[0])) return ["settings", ...route];
   return null;
 }
-
-/** Pages that were their own routes before they moved into 设置 (`#/git` is now `#/settings/git`). */
-const MOVED_TO_SETTINGS = ["usage", "git", "expertise", "lessons", "extensions", "nodes"];
 
 /** On a narrow container: the list is the root page, every other route is pushed on it. */
 export function screenOf(route: readonly string[]): "list" | "main" {

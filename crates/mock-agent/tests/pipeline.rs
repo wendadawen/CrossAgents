@@ -1,4 +1,4 @@
-//! Runs driven by their agents (docs/tasks/H1.md H1-3), with mock agents driven by
+//! Runs driven by their agents, with mock agents driven by
 //! directives: plan → approve → dispatch → the issuer checks → accept / rework / drop.
 //!
 //! Mock agents act only on directives in what they receive, so each test writes the next
@@ -19,7 +19,7 @@ fn call(tool: &str, args: Value) -> String {
 }
 
 /// The planner's step after a task is reported: accept it. Most tasks here have no checks, so
-/// the accept is a forced one (docs/TODO.md §九 ①): it says why it takes the work unverified.
+/// the accept is a forced one: it says why it takes the work unverified.
 fn accept(key: &str) -> String {
     call(
         "task_accept",
@@ -143,8 +143,6 @@ async fn the_planner_accepts_what_workers_report() {
     assert_eq!(boss["now"]["run_id"], id.as_str());
     assert!(boss["now"]["run_title"].is_string(), "{boss}");
     assert!(boss["now"]["task_key"].is_null(), "{boss}");
-    assert!(boss["session_of"].is_null(), "{boss}");
-    assert_eq!(boss["strengths"], json!([]));
     assert!(by_name(&agents, "coder")["now"].is_null());
     let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -194,35 +192,29 @@ async fn the_planner_accepts_what_workers_report() {
         .expect("a's acceptance notice");
     assert!(said.contains("checks passed"), "{said}");
 
-    // The tasks' execution sessions are archived, not deleted (docs/tasks/S1.md §3.4): only
-    // the two teammates are left in the lists, and each task's worker can still be read.
-    let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
-    let (archived, listed): (Vec<&Value>, Vec<&Value>) = agents["agents"]
+    // Each task was done by the teammate itself, in a segment of its own: nobody was made
+    // for a task, nobody is archived, and nobody is still busy.
+    let agents: Value = t
+        .get("/v1/agents")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = agents["agents"]
         .as_array()
         .unwrap()
         .iter()
-        .partition(|a| !a["archived_at"].is_null());
-    let names = |v: &[&Value]| -> Vec<String> {
-        v.iter()
-            .map(|a| a["name"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    assert_eq!(names(&listed), ["boss", "coder"]);
-    // Each session remembers the teammate it was cloned from and its task; none is busy.
-    let mut tasks: Vec<String> = archived
-        .iter()
-        .map(|a| {
-            assert_eq!(a["session_of"]["name"], "coder", "{a}");
-            assert!(a["now"].is_null(), "{a}");
-            a["session_of"]["task_key"].as_str().unwrap().to_owned()
-        })
+        .map(|a| a["name"].as_str().unwrap())
         .collect();
-    tasks.sort();
-    assert_eq!(tasks, ["a", "b"]);
-    assert!(listed.iter().all(|a| a["now"].is_null()), "{listed:?}");
-    let archived = names(&archived);
-    assert_eq!(archived.len(), 2, "{archived:?}");
-    assert!(archived.iter().all(|n| n.starts_with("w-")), "{archived:?}");
+    assert_eq!(names, ["boss", "coder"], "{agents}");
+    for a in agents["agents"].as_array().unwrap() {
+        assert!(a["archived_at"].is_null(), "{a}");
+        assert!(a["now"].is_null(), "{a}");
+    }
+    for task in detail["tasks"].as_array().unwrap() {
+        assert_eq!(task["handoffs"][0]["to_name"], "coder", "{task}");
+        assert!(task["worker_session"].is_string(), "{task}");
+    }
 }
 
 #[tokio::test]
@@ -424,12 +416,19 @@ async fn a_conflict_is_reported_and_nothing_merges() {
     let mut w = t.watch().await;
 
     // Both tasks rewrite README although their scopes say otherwise, so they run side by
-    // side and the second accept conflicts.
+    // side (two teammates, one task each) and the second accept conflicts.
+    t.add_agent_in("aide", Some("haiku"), "worker", repo.path())
+        .await;
     let mut x = task("x", goal("[write README=one]", "x"), &[]);
     x["spec"]["scope"] = json!({ "allow": ["x/**"] });
     let mut y = task("y", goal("[write README=two]", "y"), &[]);
     y["spec"]["scope"] = json!({ "allow": ["y/**"] });
-    let id = start_run(&t, request(json!([x, y])), json!({ "auto_approve": true })).await;
+    let id = start_run(
+        &t,
+        request(json!([x, y])),
+        json!({ "auto_approve": true, "team": ["aide"] }),
+    )
+    .await;
     // The lead is not handed the reports: it tries both accepts once each waits.
     common::lead_accepts_when_waiting(&t, &mut w, "boss", "x", &accept("x")).await;
     common::lead_accepts_when_waiting(&t, &mut w, "boss", "y", &accept("y")).await;
@@ -506,7 +505,7 @@ async fn tools_are_scoped_by_token_and_role() {
     assert_eq!(resp.status(), 401);
 }
 
-/// docs/tasks/LEAD.md §10 item 4: a directory outside version control has nothing to
+/// a directory outside version control has nothing to
 /// snapshot, so a run whose lead works there gives no task out. The refusal is readable and
 /// leaves the directory as it was.
 #[tokio::test]
@@ -525,13 +524,9 @@ async fn a_run_outside_git_refuses_to_hand_work_to_a_worker() {
         goal("[write b.txt=beta]", &format!("wrote b {}", accept("b"))),
         &[],
     );
-    let id = start_run(&t, request(json!([a, b])), json!({ "max_parallel": 3 })).await;
+    let id = start_run(&t, request(json!([a, b])), json!({})).await;
     let run = detail(&t, &id).await["run"].clone();
     assert_eq!(run["in_place"], true, "{run}");
-    assert_eq!(
-        run["config"]["max_parallel"], 1,
-        "one directory still means one task at a time: {run}"
-    );
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -563,35 +558,18 @@ async fn a_run_outside_git_refuses_to_hand_work_to_a_worker() {
     assert!(!dir.path().join(".git").exists());
 }
 
-/// Models of the worker clones created for each task key.
-fn clone_models(seen: &[crossagents_api_types::Event]) -> Vec<(String, Option<String>)> {
-    let mut out: Vec<(String, Option<String>)> = seen
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EventKind::AgentCreated { agent } if agent.name.starts_with("w-") => {
-                let key = agent.name.rsplit('-').next().unwrap().to_owned();
-                Some((key, agent.model.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    out.sort();
-    out
-}
-
 #[tokio::test]
-async fn planner_assigns_tasks_by_specialty() {
+async fn planner_assigns_a_task_to_the_teammate_it_names() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
-    // Registered in the same repository, so it joins the run's team.
+    // Registered in the same repository; the run's team names it.
     let resp = t
         .post(
             "/v1/agents",
             json!({
                 "name": "sec", "plugin": "mock", "model": "opus", "role": "worker",
                 "cwd": repo.path().display().to_string(),
-                "profile": { "display_name": "Rex", "title": "Security engineer",
-                             "persona": "You harden code. Nothing else matters." },
+                "profile": { "avatar": "R" },
             }),
         )
         .await;
@@ -601,7 +579,7 @@ async fn planner_assigns_tasks_by_specialty() {
     let mut a = task("a", goal("[write a.txt=alpha]", "a done"), &[]);
     a["assignee"] = json!("sec");
     let b = task("b", goal("[write b.txt=beta]", "b done"), &[]);
-    let id = start_run(&t, request(json!([a, b])), json!({})).await;
+    let id = start_run(&t, request(json!([a, b])), json!({ "team": ["sec"] })).await;
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -620,10 +598,10 @@ async fn planner_assigns_tasks_by_specialty() {
     let kickoff = first["input"].as_str().unwrap();
     assert!(kickoff.starts_with("Build it."), "{kickoff}");
     assert!(
-        kickoff.contains("- sec — Rex, Security engineer · opus. You harden code."),
+        kickoff.contains("\n- sec — opus · idle\n"),
         "{kickoff}"
     );
-    assert!(kickoff.contains("- coder — haiku (default)"), "{kickoff}");
+    assert!(kickoff.contains("\n- coder — haiku · idle (default)"), "{kickoff}");
     assert!(
         !kickoff.contains("- boss"),
         "planners are not teammates: {kickoff}"
@@ -637,14 +615,26 @@ async fn planner_assigns_tasks_by_specialty() {
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
 
-    // Task a went to the specialist (cloned with its model), b to the default worker.
-    assert_eq!(
-        clone_models(&w.seen),
-        [
-            ("a".into(), Some("opus".into())),
-            ("b".into(), Some("haiku".into()))
-        ]
-    );
+    // Task a went to the teammate it names, b to the default worker: nobody was made for them.
+    let d = detail(&t, &id).await;
+    let who = |key: &str| {
+        let task = d["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["key"] == key)
+            .unwrap();
+        task["handoffs"][0]["to_name"].clone()
+    };
+    assert_eq!((who("a"), who("b")), (json!("sec"), json!("coder")));
+    let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
+    let names: Vec<&str> = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["boss", "coder", "sec"], "{agents}");
     // Each worker got its task from the planner, as the planner wrote it.
     let planner_id = planner["agent"]["id"].as_str().unwrap().to_owned();
     let briefs = w
@@ -1129,13 +1119,14 @@ async fn a_manual_run_leaves_landing_to_the_person() {
 async fn the_approval_settles_policy_caps_and_who_does_each_task() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
-    // Not in the repository, so not on the run's team until the person picks it.
-    let helper = t.add_agent("helper", Some("sonnet")).await;
+    // A teammate of the work group, and somebody who is not.
+    let helper = t.add_agent_in("helper", Some("sonnet"), "worker", repo.path()).await;
+    let stranger = t.add_agent("stranger", Some("sonnet")).await;
     let mut w = t.watch().await;
 
     let a = task("a", goal("[write a.txt=alpha]", "wrote a"), &[]);
     let b = task("b", goal("[write b.txt=beta]", "wrote b"), &[]);
-    let id = start_run(&t, request(json!([a, b])), json!({})).await;
+    let id = start_run(&t, request(json!([a, b])), json!({ "team": ["helper"] })).await;
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -1150,13 +1141,22 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
         .await;
     assert_eq!(resp.status(), 409, "{}", resp.text().await.unwrap());
 
-    let mut policy = detail(&t, &id).await["run"]["config"]["policy"].clone();
-    policy["land"] = json!("auto");
-    policy["budget"]["max_usd"] = json!(5.0);
+    // Nobody outside the team is picked, and nobody is created for a pick.
     let resp = t
         .post(
             &format!("/v1/runs/{id}/approve"),
-            json!({ "policy": policy, "max_parallel": 1, "assignees": { "a": "helper", "b": null } }),
+            json!({ "assignees": { "a": "stranger" } }),
+        )
+        .await;
+    assert_eq!(resp.status(), 409, "{}", resp.text().await.unwrap());
+    let _ = &stranger;
+
+    let mut policy = detail(&t, &id).await["run"]["config"]["policy"].clone();
+    policy["land"] = json!("auto");
+    let resp = t
+        .post(
+            &format!("/v1/runs/{id}/approve"),
+            json!({ "policy": policy, "assignees": { "a": "helper", "b": null } }),
         )
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -1170,23 +1170,16 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
     let EventKind::AgentInput { text, .. } = &told.kind else {
         unreachable!()
     };
-    assert!(
-        text.contains("#a 由模板 helper (sonnet) 派生的新执行会话执行"),
-        "{text}"
-    );
+    assert!(text.contains("#a 交给 helper (sonnet)（新会话）"), "{text}");
     assert!(
         text.contains("#a goes to helper (your plan said the default worker)"),
         "{text}"
     );
     assert!(text.contains("you may land the result yourself"), "{text}");
-    assert!(text.contains("budget: $5"), "{text}");
-    assert!(text.contains("at most 1 task(s)"), "{text}");
 
     let d = detail(&t, &id).await;
     let config = &d["run"]["config"];
-    assert_eq!(config["max_parallel"], 1);
     assert_eq!(config["policy"]["land"], "auto");
-    assert_eq!(config["policy"]["budget"]["max_usd"], 5.0);
     assert!(
         config["team"]
             .as_array()
@@ -1199,7 +1192,7 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
         |key: &str| tasks.iter().find(|t| t["key"] == key).unwrap()["worker_template"].clone();
     assert_eq!(template("a"), json!(helper.id));
     assert_eq!(template("b"), Value::Null);
-    // One at a time: b waits while a runs.
+    // Neither task says which files it touches, so b waits while a runs, whoever has it.
     let running = tasks.iter().filter(|t| t["status"] == "running").count();
     assert_eq!(running, 1, "{tasks:?}");
 }
@@ -1321,7 +1314,6 @@ async fn a_task_starts_beside_a_branch_a_dropped_attempt_left() {
 
 /// Tasks in `spec.stage` are a batch: no task of the next stage starts before the batch has
 /// ended, and the lead is woken with the batch's results when it does
-/// (docs/research/multica.md §2.2).
 #[tokio::test]
 async fn a_stage_wakes_the_lead_and_holds_the_next_one_back() {
     let repo = git_repo();
