@@ -68,7 +68,7 @@ import { openFile } from "./FileViewer";
 import { useResolved } from "./fileResolve";
 import { prettyModel } from "./lib/models";
 import { relationText, sessionLabel, sessionOfOf } from "./lib/relations";
-export { relationText, sessionLabel, strengthsOf, relationKind } from "./lib/relations";
+export { relationText, sessionLabel, relationKind } from "./lib/relations";
 import { full, when } from "./lib/time";
 
 /** How a status reads at a glance: a colour, and whether it is still moving. */

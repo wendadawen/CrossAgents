@@ -12,6 +12,15 @@ export function parseHash(hash: string): string[] {
     });
 }
 
+/**
+ * Where a round (and one of its tasks) is shown: its work group's page on that round. A round
+ * with no group (from before work groups) has only its Leader's conversation.
+ */
+export function runHash(run: { id: string; work_id?: string | null; planner: string }, task?: string): string {
+  if (run.work_id) return "#" + buildHash("work", run.work_id, run.id, ...(task ? [task] : []));
+  return "#" + buildHash("s", run.planner);
+}
+
 export function buildHash(...parts: string[]): string {
   return "/" + parts.map(encodeURIComponent).join("/");
 }

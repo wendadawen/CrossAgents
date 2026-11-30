@@ -7,6 +7,7 @@
 // would squeeze the conversation, both docks are one row in a drawer over the page.
 
 import { useEffect, useMemo, useState } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
@@ -119,7 +120,7 @@ function PaneBody({ kind, follow, target, routeTask, routeRun }: { kind: PaneKin
         ) : agent ? (
           <FilesPane key={agent} scope={{ kind: "agent", agent }} />
         ) : (
-          <Blank text="打开一个会话或 run，这里显示它工作目录里的文件。" />
+          <Blank text="打开一个对话，这里显示它工作目录里的文件。" />
         ))}
       {kind === "task" && <TaskPane key={follow} follow={follow} target={safeTarget} routeTask={routeTask} />}
       {kind === "events" && (agent ? <EventsPane key={agent} agent={agent} /> : <Blank text="打开一个会话，这里显示它的原始 hub 事件。" />)}
@@ -129,7 +130,7 @@ function PaneBody({ kind, follow, target, routeTask, routeRun }: { kind: PaneKin
         ) : agent ? (
           <CommitGraphView key={agent} scope={{ kind: "agent", agent }} />
         ) : (
-          <Blank text="打开一个会话或 run，这里显示它的提交图。" />
+          <Blank text="打开一个对话，这里显示它的提交图。" />
         ))}
       {kind === "background" && <BackgroundPane follow={agent} routeRun={routeRun ?? routeTask?.run} />}
     </div>
@@ -225,7 +226,7 @@ function TaskPane({ follow, target, routeTask }: { follow?: string; target: Targ
   const task = routeTask?.task ?? target?.task ?? (target?.run ? undefined : x?.task_id);
   const detail = useHubData(() => run ? api.getRun(run) : Promise.resolve(null), [run], (e) => e.type.startsWith("run.") || e.type === "task.status_changed");
   if (run && task) return <TaskDetail key={task} runId={run} taskId={task} />;
-  if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={`#/runs/${encodeURIComponent(detail.data.run.id)}`}>{detail.data.run.title}</a><PaneTasks run={detail.data.run} tasks={detail.data.tasks} /></div>;
+  if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={runHash(detail.data.run)}>{detail.data.run.title}</a><PaneTasks run={detail.data.run} tasks={detail.data.tasks} /></div>;
   if (detail.error) return <ErrorBox error={detail.error} />;
   if (run) return <Blank text="正在读取任务。" />;
   return <Blank text="当前没有执行中的任务。" />;
@@ -234,7 +235,7 @@ function TaskPane({ follow, target, routeTask }: { follow?: string; target: Targ
 /** The round's real tasks, one row each: key, title, who does it, the task's own state word. */
 function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
   const agents = useAgents();
-  const rows = paneRows(run, tasks);
+  const rows = paneRows(run, tasks, agents.data);
   const fallback = agents.data?.find((a) => a.id === run.config.worker);
   return (
     <ul className="ca-work-tasks" aria-label="任务">
@@ -246,7 +247,7 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
             <span className="ca-work-task-n">{r.title}</span>
             {r.after.length > 0 && <span className="chip">等 {r.after.join(", ")}</span>}
             {who && (
-              <span className="ca-work-task-who">
+              <span className="ca-work-task-who" title={r.doerNote}>
                 <Avatar agent={who} size={16} />
                 <span className="ca-work-task-who-n">{displayName(who)}</span>
               </span>
@@ -256,7 +257,7 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
         );
         return (
           <li key={r.id ?? r.key}>
-            {r.id ? <a className="ca-work-task" href={`#/runs/${encodeURIComponent(run.id)}/tasks/${encodeURIComponent(r.id)}`} title={r.title}>{body}</a> : <span className="ca-work-task" title={r.title}>{body}</span>}
+            {r.id ? <a className="ca-work-task" href={runHash(run, r.id)} title={r.title}>{body}</a> : <span className="ca-work-task" title={r.title}>{body}</span>}
           </li>
         );
       })}
@@ -341,10 +342,10 @@ function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun?: stri
   return (
     <div className="bg-pane">
       {failed && <ErrorBox error={failed} />}
-      {others === total ? <p className="muted small">当前对话和 run 没有后台条目。</p> : <BgSections board={split} pick="near" now={now} onCancel={cancel} />}
+      {others === total ? <p className="muted small">当前对话没有后台条目。</p> : <BgSections board={split} pick="near" now={now} onCancel={cancel} />}
       {others > 0 && (
         <details className="bg-others">
-          <summary className="small muted">其他会话和 run 的 {others} 项</summary>
+          <summary className="small muted">其他对话的 {others} 项</summary>
           <BgSections board={split} pick="other" now={now} onCancel={cancel} />
         </details>
       )}

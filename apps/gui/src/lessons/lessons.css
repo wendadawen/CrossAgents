@@ -1,4 +1,4 @@
-/* Troubleshooting records (views/Lessons/Lessons.tsx) and the run's issue card (views/Run.tsx). */
+/* Troubleshooting records (views/Lessons/Lessons.tsx) and the 可能相关 card (lessons/RelatedLessons.tsx). */
 .lessons-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .lessons-filter input[type="search"] { flex: 1 1 180px; min-width: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
 .exp-entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -11,12 +11,6 @@
 .lesson-evidence li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lesson-note { color: var(--text-2); }
 
-.run-issues { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-.run-issue { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
-.run-issue.unsorted { border-left: 3px solid var(--warn); }
-.run-issue-head { display: flex; align-items: center; gap: 6px; }
-.run-issue-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.run-issue-actions { display: flex; align-items: center; gap: 8px; }
 .related-lessons { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .related-lessons li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 

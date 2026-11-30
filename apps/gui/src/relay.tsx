@@ -3,6 +3,7 @@
 // person read at a glance. Pure data in lib/relay.ts.
 
 import type { Agent } from "@bindings/Agent";
+import { runHash } from "./lib/routes";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { Avatar } from "./components";
@@ -22,7 +23,7 @@ export function RelayBanner({ run, tasks, agents }: { run: Run; tasks: Task[]; a
             key={task.id}
             role="listitem"
             className={`relay-line ${relay.needsYou ? "waits-you" : ""}`}
-            href={`#/runs/${run.id}/tasks/${task.id}`}
+            href={runHash(run, task.id)}
             title={`#${task.key} ${task.title}\n${relayText(relay)}`}
           >
             <code className="relay-key">#{task.key}</code>
@@ -35,7 +36,7 @@ export function RelayBanner({ run, tasks, agents }: { run: Run; tasks: Task[]; a
                       →
                     </span>
                   )}
-                  <span className={`relay-leg ${leg.state}`}>
+                  <span className={`relay-leg ${leg.state}`} title={leg.note}>
                     {leg.agent && <Avatar agent={leg.agent} size={15} />}
                     <span className="relay-name">{leg.name}</span>
                     <span className="relay-glyph" aria-hidden="true">

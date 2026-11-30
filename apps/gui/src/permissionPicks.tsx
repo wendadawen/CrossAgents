@@ -115,12 +115,7 @@ export function PermissionPicks({
               disabled={cursorOff || off}
               onChange={() => onChange(option.value)}
             />
-            <span style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              <span>{option.label}</span>
-              <span className="setting-hint" style={{ marginTop: 0 }}>
-                {why}
-              </span>
-            </span>
+            <span>{option.label}</span>
           </label>
         );
       })}

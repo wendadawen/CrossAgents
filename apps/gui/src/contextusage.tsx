@@ -13,7 +13,7 @@ import { contextLevel } from "./lib/conversation";
 
 /** Why 压缩上下文 cannot start now, in the words on screen; undefined when it can. */
 export function compactBlocked(agent: Agent): string | undefined {
-  if (agent.status === "running") return "本轮结束后才能压缩";
+  if (agent.status === "running") return "回复完才能压缩";
   if (agent.status === "starting") return "正在启动，稍后再压缩";
   return undefined;
 }

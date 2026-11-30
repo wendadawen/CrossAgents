@@ -96,3 +96,16 @@ test("a running task asks nothing of the person", () => {
   assert.equal(awaitsAnswer(task({ status: "running" })), false);
   assert.equal(awaitsAnswer(task({ status: "running", question: "?" })), true);
 });
+
+test("a reassigned task shows who holds it, not the teammate the plan named", () => {
+  const orion = agent("Orion");
+  const suki = agent("Suki");
+  const session = { id: "id-orion-a", name: "w-123-a", session_of: { id: orion.id, name: "Orion", task_key: "a" } } as unknown as Agent;
+  const t = task({ status: "running", assignee: session.id, worker_template: suki.id });
+  const relay = relayOf(t, run, [orion, suki, session]);
+  assert.equal(relayText(relay), "Orion");
+  assert.equal(relay.legs[0].agent?.id, orion.id);
+  assert.equal(relay.legs[0].note, "原定 Suki，改派给 Orion");
+  // Not sent out yet: the planned teammate.
+  assert.equal(relayText(relayOf(task({ status: "pending", worker_template: suki.id }), run, [orion, suki])), "Suki");
+});

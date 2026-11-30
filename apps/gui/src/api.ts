@@ -19,14 +19,11 @@ import type { UploadAvatarsResponse } from "@bindings/UploadAvatarsResponse";
 import type { ImageContent } from "@bindings/ImageContent";
 import type { MediaContent } from "@bindings/MediaContent";
 import type { Task } from "@bindings/Task";
-import type { TaskReviewRequest } from "@bindings/TaskReviewRequest";
 import type { Agent } from "@bindings/Agent";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
-import type { ConnectInfo } from "@bindings/ConnectInfo";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { HumanItem } from "@bindings/HumanItem";
-import type { InitRepoRequest } from "@bindings/InitRepoRequest";
 import type { LandMode } from "@bindings/LandMode";
 import type { ListNotesResponse } from "@bindings/ListNotesResponse";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
@@ -72,34 +69,23 @@ import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
 import type { RenameWorkRequest } from "@bindings/RenameWorkRequest";
 import type { WorkDetail } from "@bindings/WorkDetail";
-import type { ListHistoryResponse } from "@bindings/ListHistoryResponse";
 import type { ListProjectsResponse } from "@bindings/ListProjectsResponse";
+import type { ProjectInfo } from "@bindings/ProjectInfo";
 import type { ListSessionCandidatesResponse } from "@bindings/ListSessionCandidatesResponse";
-import type { StartChatRequest } from "@bindings/StartChatRequest";
 import type { ApproveRunRequest } from "@bindings/ApproveRunRequest";
 import type { RejectRunRequest } from "@bindings/RejectRunRequest";
 import type { Run } from "@bindings/Run";
-import type { RunCostResponse } from "@bindings/RunCostResponse";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { RunTrace } from "@bindings/RunTrace";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { SendMessageResponse } from "@bindings/SendMessageResponse";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { Transcript } from "@bindings/Transcript";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { UpdateRunPolicyRequest } from "@bindings/UpdateRunPolicyRequest";
-import type { UsageGroup } from "@bindings/UsageGroup";
-import type { AcceptCandidateResponse } from "@bindings/AcceptCandidateResponse";
-import type { ListCandidatesResponse } from "@bindings/ListCandidatesResponse";
-import type { ListExpertiseResponse } from "@bindings/ListExpertiseResponse";
-import type { Lesson } from "@bindings/Lesson";
 import type { LessonStatus } from "@bindings/LessonStatus";
 import type { ListLessonsResponse } from "@bindings/ListLessonsResponse";
 import type { BindProjectRequest } from "@bindings/BindProjectRequest";
 import type { MergeProjectsRequest } from "@bindings/MergeProjectsRequest";
-import type { ListRunIssuesResponse } from "@bindings/ListRunIssuesResponse";
-import type { AcceptRequest, Candidate, CandidateStatus, ConflictDecision, ExpertiseCard, ExpertiseEntry, Maintenance, OwnerKind, ProjectInfo } from "./lib/expertise";
-import type { UsageResponse } from "@bindings/UsageResponse";
 import type { FileTreeResponse } from "@bindings/FileTreeResponse";
 import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileStatusResponse } from "@bindings/FileStatusResponse";
@@ -247,10 +233,6 @@ export function hubRequest<T = unknown>(method: "GET" | "POST" | "PUT" | "DELETE
   return request<T>(method, path, body);
 }
 
-function expertiseQuery(owner_kind: OwnerKind, owner_id: string): string {
-  return `owner_kind=${owner_kind}&owner_id=${enc(owner_id)}`;
-}
-
 function treeQuery(path: string, all: boolean, ref?: string): string {
   return `path=${enc(path)}${all ? "&all=true" : ""}${ref ? `&ref=${enc(ref)}` : ""}`;
 }
@@ -347,8 +329,6 @@ export const api = {
     const query = [repo && `repo=${enc(repo)}`, run && `run=${enc(run)}`].filter(Boolean).join("&");
     return request<ListSessionCandidatesResponse>("GET", `/v1/session-candidates${query ? `?${query}` : ""}`);
   },
-  /** Continues an existing conversation; `restore` brings an archived session back first. */
-  chat: (key: string, req: StartChatRequest) => request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/chat`, req),
   sendMessage: (key: string, req: SendMessageRequest) =>
     request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/messages`, req),
   withdrawMessage: (key: string, messageId: string) =>
@@ -375,7 +355,6 @@ export const api = {
   /** The command that carries the session on in its own CLI (docs/TODO.md §十五); read-only. */
   resumeCommand: (key: string) => request<ResumeCommandResponse>("GET", `/v1/agents/${enc(key)}/resume-command`),
   deleteAgent: (key: string) => request<void>("DELETE", `/v1/agents/${enc(key)}`),
-  connectAgent: (key: string) => request<ConnectInfo>("POST", `/v1/agents/${enc(key)}/connect`),
   notes: (scope: "run" | "team", run?: string) =>
     request<ListNotesResponse>("GET", `/v1/notes?scope=${scope}${run ? `&run=${enc(run)}` : ""}`),
   /** Full-text search across user inputs, assistant replies and conversation topics. */
@@ -466,9 +445,6 @@ export const api = {
    * worker tasks start from (omitted: the first member). Answers with the updated round. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
     request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
-  /** What runs left in a workspace, including the ones since deleted; every workspace's
-   * without `repo`. Read-only: a deleted run's record never goes away. */
-  history: (repo?: string) => request<ListHistoryResponse>("GET", `/v1/history${repo ? `?repo=${enc(repo)}` : ""}`),
   /** The projects the hub knows, with the checkouts that identify them: a project's
    * expertise profile is keyed by its id, and the page works from a directory. */
   projects: async (): Promise<ProjectInfo[]> => (await request<ListProjectsResponse>("GET", "/v1/projects")).projects,
@@ -490,8 +466,6 @@ export const api = {
   updateRunPolicy: (key: string, req: UpdateRunPolicyRequest) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/policy`, req),
   finishRun: (key: string) => request<RunDetail>("POST", `/v1/runs/${enc(key)}/finish`, {}),
-  /** Everything a task changed (its worktree against its base), for review. */
-  taskDiff: (run: string, task: string) => request<ChangesResponse>("GET", `/v1/runs/${enc(run)}/tasks/${enc(task)}/diff`),
   /** What landing the run would bring into its base branch. */
   runDiff: (run: string) => request<ChangesResponse>("GET", `/v1/runs/${enc(run)}/diff`),
   /** The commit graph of the run's branches (base, run branch, tasks), newest first in topo order. */
@@ -514,39 +488,7 @@ export const api = {
   gitCommit: (path: string, sha: string) => request<GitCommitResponse>("GET", `/v1/git/commits/${enc(sha)}?path=${enc(path)}`),
   gitCommitDiff: (path: string, sha: string) =>
     request<ChangesResponse>("GET", `/v1/git/commits/${enc(sha)}/diff?path=${enc(path)}`),
-  /** What happened in a run, by task, from its events. */
-  runTrace: (run: string) => request<RunTrace>("GET", `/v1/runs/${enc(run)}/trace`),
-  /** What the run spent, split by agent and model: its cost bar (docs/research/multica.md §十三). */
-  runCost: (run: string) => request<RunCostResponse>("GET", `/v1/runs/${enc(run)}/cost`),
-  /** The person's comments, to the task's worker as its next turn; `rework` sends the task back. */
-  reviewTask: (run: string, task: string, req: TaskReviewRequest) => request<Task>("POST", `/v1/runs/${enc(run)}/tasks/${enc(task)}/review`, req),
-  /** `git init` and a first commit in `path`, so later runs there get worktrees. */
-  initRepo: (path: string) => request<InitRepoRequest>("POST", "/v1/repos/init", { path } satisfies InitRepoRequest),
 
-  usage: (by: UsageGroup) => request<UsageResponse>("GET", `/v1/usage?by=${by}`),
-  /** One owner's expertise profile (person: owner_id "me"; project: the repo key). */
-  expertise: async (owner_kind: OwnerKind, owner_id: string): Promise<ExpertiseEntry[]> =>
-    (await request<ListExpertiseResponse>("GET", `/v1/expertise?${expertiseQuery(owner_kind, owner_id)}`)).entries,
-  /** Candidates by status; with an owner, only that owner's. */
-  expertiseCandidates: async (status: CandidateStatus = "pending", owner?: { kind: OwnerKind; id: string }): Promise<Candidate[]> =>
-    (
-      await request<ListCandidatesResponse>(
-        "GET",
-        `/v1/expertise/candidates?status=${status}${owner ? `&${expertiseQuery(owner.kind, owner.id)}` : ""}`,
-      )
-    ).candidates,
-  /** Every conflict of the candidate needs a verdict, else 400 and nothing changes; always adds
-   * a new entry (keep_old too), replace/merge supersede the old one. */
-  acceptCandidate: (id: string, decisions: ConflictDecision[]) =>
-    request<AcceptCandidateResponse>("POST", `/v1/expertise/candidates/${enc(id)}/accept`, { decisions } satisfies AcceptRequest),
-  rejectCandidate: (id: string) => request<Candidate>("POST", `/v1/expertise/candidates/${enc(id)}/reject`),
-  expertiseCard: (owner_kind: OwnerKind, owner_id: string) =>
-    request<ExpertiseCard>("GET", `/v1/expertise/card?${expertiseQuery(owner_kind, owner_id)}`),
-  expertiseMaintenance: (owner_kind: OwnerKind, owner_id: string) =>
-    request<Maintenance>("GET", `/v1/expertise/maintenance?${expertiseQuery(owner_kind, owner_id)}`),
-  /** The profile as Markdown (text/markdown); empty when it has no entries. */
-  expertiseExport: (owner_kind: OwnerKind, owner_id: string) =>
-    request<string>("GET", `/v1/expertise/export?${expertiseQuery(owner_kind, owner_id)}`, undefined, { text: true }),
 
   /** A project's troubleshooting records, newest first; `q` searches them, `status` narrows.
    * `changed` holds the review clues: by record id, the files that moved on after its last
@@ -562,12 +504,9 @@ export const api = {
   /** Two projects are one: `from`'s records, checkouts and remotes join `into`. */
   mergeProjects: (req: MergeProjectsRequest) =>
     request<ProjectInfo>("POST", "/v1/projects/merge", req),
-  lesson: (id: string) => request<Lesson>("GET", `/v1/lessons/${enc(id)}`),
   /** The project's records as Markdown. */
   lessonsExport: (project: string) =>
     request<string>("GET", `/v1/projects/${enc(project)}/lessons/export`, undefined, { text: true }),
-  /** The problems a run recorded (run notes under issue/) and how each was sorted. */
-  runIssues: (run: string) => request<ListRunIssuesResponse>("GET", `/v1/runs/${enc(run)}/issues`),
 
   questions: (all = false) => request<ListQuestionsResponse>("GET", `/v1/questions${all ? "?all=true" : ""}`),
   answer: (id: string, answer: string) => request<HumanItem>("POST", `/v1/questions/${enc(id)}/answer`, { answer }),

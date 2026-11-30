@@ -361,7 +361,7 @@ export function MakePlugin({ want, onWant, onMake }: { want: string; onWant: (va
         value=${want}
         onChange=${(e: { target: { value: string } }) => onWant(e.target.value)}
         onKeyDown=${(e: { key: string }) => e.key === "Enter" && onMake()}
-        placeholder="想让它做什么，例如：把今天的 run 汇总成一段话"
+        placeholder="想让它做什么，例如：把今天的进展汇总成一段话"
         aria-label="想让插件做什么"
       />
       <button className="primary" data-action="make-plugin" onClick=${onMake}>写进新对话</button>

@@ -2,6 +2,7 @@
 // words, task cards, compact orchestration / agent message rows, two-click confirm.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { runHash } from "./lib/routes";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Run } from "@bindings/Run";
@@ -181,7 +182,7 @@ function TaskBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: 
             </button>
           </>
         )}
-        <a href={`#/runs/${run.id}/tasks/${task.id}`}>任务详情</a>
+        <a href={runHash(run, task.id)}>任务详情</a>
         {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
         {isEscalated(task) && <span className="muted">已交给升级队友</span>}
       </div>

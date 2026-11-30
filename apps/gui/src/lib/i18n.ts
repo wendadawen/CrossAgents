@@ -14,7 +14,6 @@ const zhCN = {
   "plan.keepConversationTip": "接着队员现在的对话做，用它现在的模型和推理强度",
 
   "nav.usage": "用量",
-  "nav.expertise": "专长",
   "nav.lessons": "排障记录",
   "nav.settings": "设置",
 
@@ -49,7 +48,7 @@ const zhCN = {
   "strip.clearAll": "全部清除",
   "strip.dismiss": "不再提示 {name}",
   "strip.noTasks": "还没有任务",
-  "strip.openRun": "run",
+  "strip.openRun": "这一轮",
   "strip.continuationExhausted": "Leader 停下了",
 
   "continuation.forbidden": "需要写入权限才能改这一轮的设置。",

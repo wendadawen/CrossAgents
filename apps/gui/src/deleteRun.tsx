@@ -1,4 +1,4 @@
-// Deleting a run (docs/tasks/R1.md §3): a hard delete, so the person sees what goes before it
+// Deleting a round (docs/tasks/R1.md §3): a hard delete, so the person sees what goes before it
 // does. A run that has not ended is cancelled first. A checkout with work that never landed
 // answers 409 with the files; the dialog lists them and offers to go ahead anyway.
 
@@ -35,7 +35,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         setCancelled(true);
       }
       await api.deleteRun(run.id, { branches, force });
-      const here = window.location.hash.startsWith(`#/runs/${run.id}`);
+      const here = window.location.hash.startsWith(`#/work/${run.work_id}`);
       onClose();
       if (here) navigate("");
     } catch (err) {
@@ -47,17 +47,17 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="删除 run" onMouseDown={(e) => e.stopPropagation()}>
-        <h2>{live ? "取消并删除这个 run？" : "删除这个 run？"}</h2>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="删除这一轮" onMouseDown={(e) => e.stopPropagation()}>
+        <h2>{live ? "取消并删除这一轮？" : "删除这一轮？"}</h2>
         <p className="setting-hint">
-          删除是彻底的：这一轮的记录、任务和它的工作目录都会消失。队员和它们的对话不删。事件日志保留，可以按 run id 查。
+          删除是彻底的：这一轮的记录、任务和它的工作目录都会消失。队员和它们的对话不删。事件日志保留。
         </p>
         <dl className="kv small">
           <dt>Leader</dt>
           <dd>
             {lead}
             {copiedLead ? (
-              <span className="muted"> · 为这一轮复制出来的 Leader，这一轮结束时已归档，对话保留、可以恢复</span>
+              <span className="muted"> · 这一轮专用的 Leader 副本，结束时已归档，对话保留、可以恢复</span>
             ) : (
               <span className="muted"> · 在工作区里，不受影响</span>
             )}

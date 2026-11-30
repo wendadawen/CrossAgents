@@ -6,6 +6,7 @@ import type { Agent } from "@bindings/Agent";
 import type { HandoffOutcome } from "@bindings/HandoffOutcome";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import { doerOf } from "./doer.ts";
 
 export type LegState = "done" | "failed" | "current" | "next" | "waiting";
 
@@ -16,6 +17,8 @@ export type RelayLeg = {
   agent?: Agent;
   state: LegState;
   glyph: "✓" | "✕" | "↩" | "●" | "○";
+  /** 「原定 Suki，改派给 Orion」: set on the hand that took a task over from the teammate it was planned for. */
+  note?: string;
 };
 
 export type Relay = {
@@ -70,8 +73,11 @@ export function relayOf(task: Task, run: Run, agents?: Agent[]): Relay {
   }
   if (!task.handoffs.length) {
     // Nothing handed out yet: the teammate it is planned for is the first hand.
-    const planned = teammate(agents, task.assignee) ?? teammate(agents, task.worker_template) ?? teammate(agents, run.config.worker);
-    push(planned?.name ?? "worker", planned, "○", task.status === "pending" ? "next" : "current");
+    // Whoever holds it now (the teammate behind its session) comes before the one the plan named.
+    const doer = doerOf(task, agents);
+    const planned = doer?.agent ?? teammate(agents, task.worker_template) ?? teammate(agents, run.config.worker);
+    push(doer?.name ?? planned?.name ?? "worker", planned, "○", task.status === "pending" ? "next" : "current");
+    if (doer?.note) legs[legs.length - 1].note = doer.note;
   }
 
   const last = legs[legs.length - 1];

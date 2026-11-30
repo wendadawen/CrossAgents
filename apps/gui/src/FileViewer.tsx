@@ -67,7 +67,7 @@ function scopeLabel(scope: FileScope): string {
     case "agent":
       return "会话工作目录";
     case "run":
-      return "run 集成分支";
+      return "这一轮的集成分支";
     case "task":
       return "任务工作树";
   }

@@ -5,7 +5,7 @@
 
 import { emptyState, type MockState, type Step } from "../../dev/MockBridge";
 import { ago, planned, REPO, run, task, team } from "../../dev/fixtures";
-import type { Lesson, RunIssue } from "../../lessons/lessons";
+import type { Lesson } from "../../lessons/lessons";
 import { selectWorkspace, wsKey } from "../../workspace";
 import { quota } from "../Usage.mock";
 
@@ -103,7 +103,7 @@ function lessons(runId: string): Lesson[] {
   ];
 }
 
-/** The lessons page, and a run with its recorded problems and a failed task. */
+/** The lessons page, and a run with a failed task. */
 export function lessonsScene(): { state: MockState; script: Step[]; runId: string; failedTask: string } {
   const { ada, rex, mia, sam } = team();
   const plan = [
@@ -120,24 +120,6 @@ export function lessonsScene(): { state: MockState; script: Step[]; runId: strin
   });
   failed.report.related_lessons = [{ id: list[0].id, title: list[0].title, matched: ["LNK1104", "link.exe"] }];
   const done = task(r, plan[1], { status: "merged", assignee: mia, minutesAgo: 50, summary: "升级了 vite 与 typescript" });
-  const issue = (key: string, author: string, text: string, min: number, triage?: RunIssue["triage"]): RunIssue => ({ key, author, text, updated_at: ago(min), ...(triage ? { triage } : {}) });
-  const issues: RunIssue[] = [
-    issue(`issue/${failed.id}/a1`, rex.id, "问题：cargo 链接报 LNK1104\n环境：Windows 11\n处理：停掉 hub 后重编\n结果：已解决", 55, {
-      issue: { run_id: r.id, key: `issue/${failed.id}/a1` },
-      by: ada.id,
-      at: ago(40),
-      result: "lesson",
-      lesson_id: list[0].id,
-    }),
-    issue(`issue/${done.id}/b2`, mia.id, "问题：npm 镜像超时一次\n处理：重试\n结果：已解决", 45, {
-      issue: { run_id: r.id, key: `issue/${done.id}/b2` },
-      by: ada.id,
-      at: ago(30),
-      result: "kept",
-      why: "网络抖动，重试即可，不值得记",
-    }),
-    issue(`issue/${done.id}/c3`, mia.id, "问题：npm ci 报 EPERM: operation not permitted, unlink\n环境：Windows，vite 在跑\n尝试：直接重试\n处理：关掉 vite 后通过\n结果：临时绕过", 20),
-  ];
   const state: MockState = {
     ...emptyState(),
     agents: [ada, rex, mia, sam],
@@ -145,7 +127,6 @@ export function lessonsScene(): { state: MockState; script: Step[]; runId: strin
     runs: [{ run: r, tasks: [failed, done] }],
     lessons: {
       lessons: list,
-      issues: { [r.id]: issues },
       // Review clues: the files moved on after the record's last check (LESSONS §4.4).
       changed: {
         [list[1].id]: ["apps/gui/package-lock.json"],
@@ -164,15 +145,5 @@ export function lessonsScene(): { state: MockState; script: Step[]; runId: strin
     },
   };
   selectWorkspace(PROJECT);
-  const key = `issue/${failed.id}/d4`;
-  const script: Step[] = [
-    {
-      at: 2500,
-      act: (s) => {
-        s.lessons!.issues[r.id].push(issue(key, rex.id, "问题：release 构建 SQLITE_BUSY: database is locked\n处理：设 busy_timeout\n结果：未解决", 0));
-      },
-      event: { type: "issue.recorded", data: { run_id: r.id, key, author: rex.id } },
-    },
-  ];
-  return { state, script, runId: r.id, failedTask: failed.id };
+  return { state, script: [] as Step[], runId: r.id, failedTask: failed.id };
 }
