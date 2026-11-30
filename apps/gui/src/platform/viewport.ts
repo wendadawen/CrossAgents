@@ -12,7 +12,7 @@
 // `ca-keyboard` on <html> says the keyboard is up, for what should step aside then (the tab bar,
 // the home-indicator padding under the composer).
 
-import { isCoarsePointer } from "./inputMode";
+import { getInputMode } from "./input.ts";
 
 /** Shorter than this share of the tallest height seen in this orientation: the keyboard is up. */
 const KEYBOARD_SHARE = 0.8;
@@ -27,7 +27,7 @@ export function startPhoneViewport(): () => void {
   const apply = () => {
     frame = 0;
     // Pinch zoom also shrinks the visual viewport; that is not the keyboard, leave the page be.
-    if (!isCoarsePointer() || Math.abs(vv.scale - 1) > 0.01) {
+    if (getInputMode() !== "touch" || Math.abs(vv.scale - 1) > 0.01) {
       root.style.removeProperty("--app-height");
       root.classList.remove("ca-keyboard");
       return;
