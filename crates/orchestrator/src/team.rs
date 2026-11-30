@@ -3,8 +3,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run,
-    RunPolicy,
+    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run, RunPolicy,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +13,10 @@ use crate::tools::args;
 
 /// `config` key marking an agent recruited by a run.
 const SPAWNED_BY: &str = "spawned_by_run";
+
+/// `config` key naming the work group (by id) an agent was recruited for; teammates picked
+/// from existing conversations do not carry it.
+pub const RECRUITED_FOR: &str = "recruited_for";
 
 fn spawned_by(agent: &Agent) -> Option<String> {
     agent
@@ -105,7 +108,11 @@ impl Orchestrator {
 
     /// Puts `agent` on the run's team if it is not there. An empty team stood for the default
     /// worker alone, so that worker is written down first.
-    async fn join_team(&self, run_id: crossagents_core::RunId, agent: &Agent) -> Result<(), CoreError> {
+    async fn join_team(
+        &self,
+        run_id: crossagents_core::RunId,
+        agent: &Agent,
+    ) -> Result<(), CoreError> {
         let work_id = {
             let _guard = self.lock(run_id).await;
             let mut run = self.store.get_run(run_id).await?;
@@ -178,6 +185,9 @@ impl Orchestrator {
         let (plugin, model) = self.recruit_target(&default, &a).await?;
         let mut config = serde_json::Map::new();
         config.insert(SPAWNED_BY.into(), json!(run.id));
+        if let Some(work_id) = run.work_id {
+            config.insert(RECRUITED_FOR.into(), json!(work_id));
+        }
         let agent = Agent {
             node: None,
             id: AgentId::new(),
@@ -365,6 +375,13 @@ impl Orchestrator {
                     .await?
             }
         };
+        let mut agent = agent;
+        if let Value::Object(config) = &mut agent.config {
+            config.insert(RECRUITED_FOR.into(), json!(work.id));
+            self.store
+                .update_agent_config(agent.id, &agent.config)
+                .await?;
+        }
         self.add_to_work_team(work.id, agent.id).await?;
         Ok(json!({
             "agent": agent.name,

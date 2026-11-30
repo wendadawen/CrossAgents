@@ -314,7 +314,10 @@ async fn a_conversation_recruits_within_its_policy() {
     let recruit = recruits[0];
     // That group is led by the conversation, has no round yet, and holds the recruit.
     let work: Value = t
-        .get(&format!("/v1/works/{}", transcript["work_id"].as_str().unwrap()))
+        .get(&format!(
+            "/v1/works/{}",
+            transcript["work_id"].as_str().unwrap()
+        ))
         .await
         .json()
         .await
@@ -385,7 +388,10 @@ async fn a_work_groups_lead_recruits_into_the_groups_team() {
     let mut w = t.watch().await;
     t.send(
         "Boss",
-        &call("agent_spawn", json!({ "model": "mock-opus", "name": "Ann" })),
+        &call(
+            "agent_spawn",
+            json!({ "model": "mock-opus", "name": "Ann" }),
+        ),
     )
     .await;
     w.until("turn completed", |e| {
@@ -404,4 +410,72 @@ async fn a_work_groups_lead_recruits_into_the_groups_team() {
     assert_eq!(transcript["team"], json!([ann["id"]]), "{transcript}");
     let works: Value = t.get("/v1/works").await.json().await.unwrap();
     assert_eq!(works["works"].as_array().unwrap().len(), 1, "{works}");
+}
+
+#[tokio::test]
+async fn archiving_a_conversation_takes_only_the_teammates_it_recruited() {
+    let t = TestHub::start().await;
+    for name in ["Boss", "Pal"] {
+        let resp = t
+            .post(
+                "/v1/agents",
+                json!({
+                    "name": name, "plugin": "mock", "role": "worker",
+                    "cwd": t.home.path().display().to_string(),
+                }),
+            )
+            .await;
+        assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    }
+    let work: Value = t
+        .post("/v1/works", json!({ "title": "group", "lead": "Boss" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let work_id = work["id"].as_str().unwrap().to_owned();
+    let mut w = t.watch().await;
+    t.send(
+        "Boss",
+        &call(
+            "agent_spawn",
+            json!({ "model": "mock-opus", "name": "Ann" }),
+        ),
+    )
+    .await;
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+    // An existing conversation picked into the team.
+    let resp = t
+        .client
+        .put(format!("{}/v1/works/{work_id}/team", t.base))
+        .bearer_auth(&t.hub.token)
+        .json(&json!({ "members": ["Ann", "Pal"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+
+    let archived = |key: &'static str| {
+        let t = &t;
+        async move {
+            !t.get(&format!("/v1/agents/{key}"))
+                .await
+                .json::<Value>()
+                .await
+                .unwrap()["archived_at"]
+                .is_null()
+        }
+    };
+    for (flag, expect) in [(true, true), (false, false)] {
+        let resp = t
+            .post("/v1/agents/Boss/archive", json!({ "archived": flag }))
+            .await;
+        assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
+        assert_eq!(archived("Boss").await, expect);
+        assert_eq!(archived("Ann").await, expect, "recruit follows");
+        assert!(!archived("Pal").await, "picked-in conversation stays");
+    }
 }
