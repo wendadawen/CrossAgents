@@ -15,7 +15,7 @@ import { accountsRiskScene, accountsScene, usageScene } from "../views/Usage.moc
 import { expertiseScene } from "../views/Expertise.mock";
 import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { notesScene } from "./notes.mock";
-import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
+import { task, agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
 import { setBottomHeight } from "../lib/widths";
@@ -252,6 +252,18 @@ export const SCENARIOS: Scenario[] = [
   { key: "member-segments", label: "队员对话按任务分段", hint: "Rex 就是一个对话：先是他自己的聊天，再是他做过的两个任务，每段前一条「#a 标题 · 状态」；左栏里单人对话用主题（没主题是「新对话」），老的 w- 执行会话不出现", build: () => memberSegments() },
   { key: "member-segment-focus", label: "定位到队员的一段", hint: "从「这一轮」点任务进来：打开 Rex 的对话，滚到第二轮那一段", build: () => memberSegments(true) },
   { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接", build: () => workPhone() },
+  { key: "task-pane", label: "任务面板：真实任务列表", hint: "右侧「任务」：这一轮的八个任务各取自己的状态；后加的、改过名的任务也在，依赖写在行里", build: () => {
+    const scene = workPhone();
+    const current = scene.state.runs[2];
+    const [rex, mia] = ["rex", "mia"].map((n) => scene.state.agents.find((a) => a.name.toLowerCase() === n)!);
+    const st = ["merged", "merged", "running", "verifying", "passed", "pending"] as const;
+    current.tasks.forEach((t, i) => { t.status = st[i]; if (i === 4) t.report.checks = [{ command: "npm test", passed: false, output: "", duration_ms: 1 } as never]; });
+    current.tasks[2].title = "usage：改过的标题";
+    const late = (key: string, title: string, status: "failed" | "pending", who: typeof rex, deps: string[], min: number) =>
+      task(current.run, { ...planned(key, title, "后加的。", "rex", deps, []) }, { status, template: who, minutesAgo: min });
+    current.tasks.push(late("hotfix", "hotfix：后加的紧急修复", "failed", rex, [], 8), late("docs", "docs：补文档", "pending", mia, ["hotfix", "mobile"], 5));
+    return { ...scene, script: [{ at: 600, act: () => openTool("task", { agent: scene.state.works![0].lead, run: current.run.id }) }] };
+  } },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {
     const scene = relayScene();
