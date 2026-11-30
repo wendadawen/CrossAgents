@@ -28,6 +28,8 @@ struct Args {
     #[serde(default)]
     height: Option<u32>,
     #[serde(default)]
+    mobile: Option<bool>,
+    #[serde(default)]
     theme: Option<String>,
     #[serde(default)]
     wait_ms: Option<u32>,
@@ -67,6 +69,9 @@ fn script_args(a: &Args, out: &Path) -> Result<Vec<String>, CoreError> {
             return Err(CoreError::Conflict("theme is \"light\" or \"dark\"".into()));
         }
         args.extend(["--theme".to_owned(), theme.clone()]);
+    }
+    if a.mobile == Some(true) {
+        args.extend(["--mobile".to_owned(), "1".to_owned()]);
     }
     if let Some(route) = a.route.as_deref().filter(|r| !r.is_empty()) {
         args.extend(["--route".to_owned(), route.to_owned()]);
@@ -141,10 +146,14 @@ mod tests {
     fn arguments_are_checked_and_bounded() {
         let out = Path::new("shot.png");
         let list = script_args(
-            &args(json!({ "scenario": "review", "width": 99999, "theme": "dark" })),
+            &args(json!({ "scenario": "review", "width": 99999, "theme": "dark", "height": 99999, "mobile": true })),
             out,
         )
         .unwrap();
+        assert!(list.windows(2).any(|w| w == ["--height", "1600"]));
+        assert!(list.windows(2).any(|w| w == ["--mobile", "1"]));
+        let desktop = script_args(&args(json!({})), out).unwrap();
+        assert!(!desktop.iter().any(|a| a == "--mobile"));
         assert!(list.windows(2).any(|w| w == ["--width", "2560"]));
         assert!(list.windows(2).any(|w| w == ["--theme", "dark"]));
         assert!(script_args(&args(json!({ "scenario": "a; rm -rf /" })), out).is_err());
