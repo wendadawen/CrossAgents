@@ -813,6 +813,28 @@ fn kind_of(abs: &Path) -> Option<Kind> {
     Some(if meta.is_dir() { Kind::Dir } else { Kind::File })
 }
 
+/// `dir`, or `fallback` when `dir` is gone and `fallback` names somewhere (an empty one does
+/// not: then the error names `dir`).
+fn present_or(dir: PathBuf, fallback: &Path) -> PathBuf {
+    if dir.is_dir() || fallback.as_os_str().is_empty() {
+        dir
+    } else {
+        fallback.to_path_buf()
+    }
+}
+
+/// What an agent's files are: where it works now, or its home once that is gone (the worktree
+/// of a task that ended and was removed, before the agent moved back).
+fn agent_files_dir(agent: &Agent) -> PathBuf {
+    present_or(agent.cwd.clone(), &agent.home)
+}
+
+/// What a run's files are: its integration checkout, or the repository once that is gone (a
+/// round that landed: the hub removed the checkout, and what it merged is in the repository).
+fn run_files_dir(integration: PathBuf, repo: &Path) -> PathBuf {
+    present_or(integration, repo)
+}
+
 /// Whose files a request reads.
 #[derive(Debug, Clone, Copy)]
 pub enum FilesScope<'a> {
@@ -826,13 +848,15 @@ pub enum FilesScope<'a> {
 
 impl Orchestrator {
     /// The directory whose files `scope` offers, as the file system names it. A task
-    /// without a worktree (not started, or ended) has nothing to read.
+    /// without a worktree (not started, or ended) has nothing to read. A run whose
+    /// integration checkout is gone (it landed) offers its repository, an agent whose
+    /// workspace is gone its home.
     pub async fn files_root(&self, scope: FilesScope<'_>) -> Result<PathBuf, FileError> {
         let dir = match scope {
-            FilesScope::Agent(agent) => agent.cwd.clone(),
+            FilesScope::Agent(agent) => agent_files_dir(agent),
             FilesScope::Run(run) => {
                 let run = self.store.get_run(run).await?;
-                self.integration_path(&run)
+                run_files_dir(self.integration_path(&run), &run.repo)
             }
             FilesScope::Task { run, task } => {
                 let task = self.store.get_task(task).await?;
@@ -1234,6 +1258,50 @@ mod tests {
             rel_at(&root, &outside.path().display().to_string()),
             Err(FileError::Outside(_))
         ));
+    }
+
+    #[test]
+    fn a_run_whose_integration_is_gone_offers_its_repository() {
+        let repo = temp();
+        let worktrees = temp();
+        let integration = worktrees.path().join("run-1").join("integration");
+        // Landed: the checkout was removed, the merge is in the repository.
+        assert_eq!(run_files_dir(integration.clone(), repo.path()), repo.path());
+        // While it is there, it is what the run offers.
+        std::fs::create_dir_all(&integration).unwrap();
+        assert_eq!(run_files_dir(integration.clone(), repo.path()), integration);
+    }
+
+    #[test]
+    fn an_agent_whose_workspace_is_gone_offers_its_home() {
+        let home = temp();
+        let worktrees = temp();
+        let cwd = worktrees.path().join("task-1");
+        let mut agent = crossagents_core::Agent {
+            node: None,
+            id: crossagents_core::AgentId::new(),
+            name: "ada".into(),
+            name_source: Default::default(),
+            plugin: "mock".into(),
+            driver: None,
+            model: None,
+            role: crossagents_core::Role::Worker,
+            home: home.path().to_path_buf(),
+            cwd: cwd.clone(),
+            config: serde_json::json!({}),
+            status: crossagents_core::AgentStatus::Idle,
+            created_at: chrono::Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+        };
+        assert_eq!(agent_files_dir(&agent), home.path());
+        std::fs::create_dir_all(&cwd).unwrap();
+        assert_eq!(agent_files_dir(&agent), cwd);
+        // A record from before homes has none: the error keeps naming where it worked.
+        std::fs::remove_dir_all(&cwd).unwrap();
+        agent.home = PathBuf::new();
+        assert_eq!(agent_files_dir(&agent), cwd);
     }
 
     #[tokio::test]

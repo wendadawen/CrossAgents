@@ -611,14 +611,12 @@ export const SCENARIOS: Scenario[] = [
   { key: "home-chat-permission", label: "新 Chat 的权限", hint: "首页新 Chat：⚙ 里选「自动执行」，发送时写进新 agent 的 config.permission；这台 Windows 上的 Cursor 不能选「要我确认」", build: () => {
     const state = emptyHub();
     localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
-    // The pick is a radio list in the options panel, as in the agent editor.
-    const control = (text: string) =>
-      [...document.querySelectorAll<HTMLInputElement>('.home-options input[type="radio"]')].find((i) => i.closest("label")?.textContent?.includes(text));
+    // The pick is a select in the options panel; what each choice means is its tooltip.
+    const pick = () => document.querySelector<HTMLSelectElement>(".home-options .permission-compact select");
     const verify = () => {
       const made = state.agents[0];
       if (!made) throw new Error("the chat did not create an agent");
       if ((made.config as Record<string, unknown> | null)?.permission !== "bypass") throw new Error("the chosen permission did not reach the new agent");
-      if (!control("自动执行")?.checked) throw new Error("the pick does not show the choice");
       console.info("new chat: bypass written into config.permission");
     };
     return {
@@ -626,14 +624,32 @@ export const SCENARIOS: Scenario[] = [
       route: "#/",
       script: [
         { at: 300, act: () => document.querySelector<HTMLButtonElement>(".home-composer .options-btn")?.click() },
-        { at: 500, act: () => control("自动执行")?.click() },
+        { at: 500, act: () => setSelect(pick(), "bypass") },
+        // Checked before sending: the page leaves for the new chat once it is sent.
+        { at: 600, act: () => { if (pick()?.value !== "bypass") throw new Error("the pick does not show the choice"); } },
         { at: 700, act: () => typeText(".home-composer textarea", "给登录页加一个错误提示") },
         { at: 900, act: () => document.querySelector<HTMLButtonElement>(".home-composer .send")?.click() },
         { at: 2000, act: verify },
       ],
     };
   } },
-  { key: "home-work-options", label: "新工作组的选项", hint: "首页工作组的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）、预算上限", build: () => {
+  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/工作组、模型 · 推理、工作区都在输入框底栏一行；推理选「高」，芯片写「模型 · 高」", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.setItem("crossagents.chatEffort", JSON.stringify("high"));
+    return { state, route: "#/", script: [] };
+  } },
+  { key: "home-work", label: "新对话 · 工作组", hint: "首页工作组：Leader 的模型 · 推理、工作区在输入框底栏同一行，下面没有另一行选项", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    localStorage.setItem("crossagents.mode", JSON.stringify("run"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.removeItem("crossagents.lead");
+    return { state, route: "#/", script: [] };
+  } },
+  { key: "home-work-options", label: "新工作组的选项", hint: "首页工作组的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）；说明都在悬停提示里", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
@@ -665,7 +681,7 @@ export const SCENARIOS: Scenario[] = [
       route: "#/",
       script: [
         { at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() },
-        { at: 700, act: () => [...document.querySelectorAll<HTMLInputElement>('.home-options input[type="radio"]')].find((i) => i.closest("label")?.textContent?.includes("拒绝"))?.click() },
+        { at: 700, act: () => setSelect(document.querySelector<HTMLSelectElement>(".home-options .permission-compact select"), "deny") },
         { at: 900, act: () => [...document.querySelectorAll<HTMLButtonElement>(".home-options button")].find((b) => b.textContent?.includes("添加队员"))?.click() },
         { at: 1100, act: () => typeText(".home-composer textarea", "把登录页的错误提示改成人话") },
         { at: 1300, act: () => document.querySelector<HTMLButtonElement>(".home-composer .send")?.click() },
@@ -703,6 +719,8 @@ export const SCENARIOS: Scenario[] = [
         { at: 400, act: verifyChat },
         { at: 700, act: () => document.querySelectorAll<HTMLButtonElement>(".mode-pick button")[1]?.click() },
         { at: 1000, act: verifyWork },
+        // Back to 单人 so the picture shows the long name on its chip.
+        { at: 1200, act: () => document.querySelectorAll<HTMLButtonElement>(".mode-pick button")[0]?.click() },
       ],
     };
   } },

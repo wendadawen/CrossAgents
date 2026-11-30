@@ -14,7 +14,7 @@ import { hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { t } from "../lib/i18n";
 import { isImeEvent } from "../lib/ime";
-import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
+import { cursorMode, cursorModeLabel, cursorVariantsOrdered, usesVariantReasoning } from "../lib/reasoning";
 import { effortLabel, effortLevels, effortOf, accountOf } from "../lib/models";
 import { newChatRequest } from "../lib/sessionChoice";
 import { configWithPermission, type PermissionChoice } from "../lib/permission";
@@ -22,10 +22,10 @@ import { PermissionPicks } from "../permissionPicks";
 import { createAgentOn } from "../teamAgents";
 import * as draft from "../lib/draft";
 import { presetPolicy, type Preset } from "../lib/policy";
-import { budgetOf, defaultTeam, parseTeam, teamOffered, type Choice, type Member } from "../lib/team";
+import { defaultTeam, parseTeam, teamOffered, type Choice, type Member } from "../lib/team";
 import { sameChoice, useModelChoices } from "../modelChoices";
-import { HomeWorkOptions, type Caps } from "./HomeWorkOptions";
-import { ReasoningPicks } from "../reasoningPicks";
+import { HomeWorkOptions } from "./HomeWorkOptions";
+import styles from "./Home.module.css";
 import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MAX_ATTEMPTS } from "../lib/continuation";
 import { ChipMenu, type MenuItem } from "../menu";
 import { mentionsFor, useMention } from "../mention";
@@ -158,7 +158,7 @@ export function HomeView() {
   // chat follows the default).
   const [chatPerm, setChatPerm] = useState<PermissionChoice>();
   // A work group's options: how far it goes alone (remembered here), what its teammates may
-  // do, the team, and the caps.
+  // do, and the team.
   const [preset, setPresetState] = useState<Preset>(() => load<Preset>(PRESET_KEY, "manual", (v) => v === "manual" || v === "semi" || v === "full"));
   const setPreset = (p: Preset) => {
     setPresetState(p);
@@ -166,7 +166,6 @@ export function HomeView() {
   };
   const [workPerm, setWorkPerm] = useState<PermissionChoice>();
   const [teamPick, setTeamPick] = useState<Member[] | undefined>(() => parseTeam(load<unknown>(TEAM_KEY, undefined, () => true)));
-  const [caps, setCaps] = useState<Caps>({ usd: "", minutes: "", kTokens: "" });
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -410,7 +409,6 @@ export function HomeView() {
         policy: {
           ...presetPolicy(preset),
           continuation: { max_attempts: DEFAULT_MAX_ATTEMPTS, interval_seconds: DEFAULT_INTERVAL_SECONDS, stuck_minutes: null },
-          budget: budgetOf(caps.usd, caps.minutes, caps.kTokens),
         },
       });
       sent();
@@ -607,15 +605,46 @@ export function HomeView() {
       save(CHAT_MODEL_KEY, c);
     },
   );
+  // Reasoning sits in the model chip's menu: a vendor that names it in the model ID (Cursor,
+  // Antigravity) offers the IDs its CLI has; any other its effort levels.
+  const variants = activeChoice && activePlugin && usesVariantReasoning(activePlugin.name) ? cursorVariantsOrdered(activePlugin.models, activeChoice.model) : [];
+  const nativeLevels = usesVariantReasoning(activePlugin?.name) && (variants.length > 1 || activePlugin?.name === "cursor") ? [] : levels;
+  const pickVariant = (model: string) => {
+    if (!activeChoice) return;
+    const next = { ...activeChoice, model };
+    if (mode === "chat") {
+      setChatPick(next);
+      save(CHAT_MODEL_KEY, next);
+    } else choose({ kind: "model", ...next });
+  };
+  const reasoningText =
+    variants.length > 1 && activeChoice
+      ? cursorModeLabel(activeChoice.model) === "默认"
+        ? ""
+        : cursorModeLabel(activeChoice.model)
+      : effortOn
+        ? effortLabel(effortOn)
+        : "";
   const effortFooter =
-    levels.length > 0 ? (
+    variants.length > 1 && activeChoice ? (
+      <>
+        <span className="menu-footer-label">{t("home.effort")}</span>
+        <div className="effort-pills">
+          {variants.map((v) => (
+            <button key={v} type="button" className={`effort-pill ${v === activeChoice.model ? "on" : ""}`} title={v} onClick={() => pickVariant(v)}>
+              {cursorModeLabel(v)}
+            </button>
+          ))}
+        </div>
+      </>
+    ) : nativeLevels.length > 0 ? (
       <>
         <span className="menu-footer-label">{t("home.effort")}</span>
         <div className="effort-pills">
           <button type="button" className={`effort-pill ${!effortOn ? "on" : ""}`} onClick={() => setEffort("")}>
             {t("home.effortDefault")}
           </button>
-          {levels.map((l) => (
+          {nativeLevels.map((l) => (
             <button
               key={l.value}
               type="button"
@@ -628,6 +657,14 @@ export function HomeView() {
         </div>
       </>
     ) : undefined;
+  /** "Sonnet 5.5 · 高": the name gives way when room is short, the reasoning keeps its words. */
+  const modelLabel = (name: string) => (
+    <span className={styles.modelLabel}>
+      <span className={styles.modelName}>{name}</span>
+      {reasoningText && <span className={styles.modelEffort}>· {reasoningText}</span>}
+    </span>
+  );
+  const reasoningTitle = reasoningText ? ` · ${t("home.effort")} ${reasoningText}` : "";
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
   // @ names a helper: an agent already in this project, or a model to recruit one on.
   const mention = useMention(ref, setRequest, mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered));
@@ -642,16 +679,15 @@ export function HomeView() {
             : t("home.noModels")
           : undefined;
 
-  // The model and its reasoning: inside the box on a desktop; on a phone in the row of choices
-  // under it, which scrolls, so the box keeps only attach and send (docs/design/v4 §6.7).
+  // The model and its reasoning, one chip: the menu lists the models, its footer the reasoning.
   const setup = (
     <>
       {mode === "chat" && chatModel && (
         <ChipMenu
           className="chip-model"
           icon={<VendorMark plugin={chatModel.plugin} size={14} />}
-          label={chipLabel(chatModel)}
-          title={`${t("home.model")} · ${choiceLabel(chatModel)}${effortOn ? ` · ${effortLabel(effortOn)}` : ""}（Ctrl+Shift+M）`}
+          label={modelLabel(chipLabel(chatModel))}
+          title={`${t("home.model")} · ${choiceLabel(chatModel)}${reasoningTitle}（Ctrl+Shift+M）`}
           items={chatItems}
           searchable
           footer={effortFooter}
@@ -663,32 +699,13 @@ export function HomeView() {
         <ChipMenu
           className="chip-model"
           icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
-          label={leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : ""}
-          title={leadAgent ? t("home.lead") : lead.kind === "model" ? `${t("home.lead")} · ${choiceLabel(lead)}（Ctrl+Shift+M）` : t("home.lead")}
+          label={modelLabel(leadAgent ? displayName(leadAgent) : lead.kind === "model" ? chipLabel(lead) : "")}
+          title={`${t("home.lead")}${lead.kind === "model" ? ` · ${choiceLabel(lead)}` : ""}${reasoningTitle}（Ctrl+Shift+M）`}
           items={leadItems}
           searchable
           footer={effortFooter}
           openSignal={modelOpenSignal}
           up
-        />
-      )}
-      {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
-      {activeChoice && (
-        <ReasoningPicks
-          plugin={activePlugin}
-          model={activeChoice.model}
-          effort={effortOn}
-          onChange={(nextModel, nextEffort) => {
-            if (usesVariantReasoning(activePlugin?.name) && nextModel && nextModel !== activeChoice.model) {
-              const next = { ...activeChoice, model: nextModel };
-              if (mode === "chat") {
-                setChatPick(next);
-                save(CHAT_MODEL_KEY, next);
-              } else choose({ kind: "model", ...next });
-            } else {
-              setEffort(nextEffort);
-            }
-          }}
         />
       )}
     </>
@@ -711,7 +728,7 @@ export function HomeView() {
       <div className="page-inner home ca-home">
         <h1 className="ca-home-title">新对话</h1>
 
-        <div className="composer home-composer" onDrop={files.onDrop} onDragOver={files.onDragOver}>
+        <div className={`composer home-composer ${styles.composer}`} onDrop={files.onDrop} onDragOver={files.onDragOver}>
           {mention.menu}
           <HeldFiles files={files.held} onRemove={files.remove} />
           {draftNote && <div className="small dim">{draftNote}</div>}
@@ -772,18 +789,52 @@ export function HomeView() {
             />
           )}
           {/* Two parts that keep their place in both modes: the chips a start is set up with
-              wrap among themselves on the left, the actions stay pinned to the bottom right.
-              As one wrapping row with a spacer, the send button dropped into the middle of a
-              second row as soon as the chips needed one, so Chat and Work looked different. */}
-          <div className="bar">
-            <div className="bar-chips">
+              (as in Cursor's box: 单人 / 工作组, the model and its reasoning, where, which
+              machine) on the left, scrolling sideways when there is no room; the actions stay
+              pinned to the bottom right. */}
+          <div className={`bar ${styles.bar}`}>
+            <div className={`bar-chips ${styles.chips} ${narrow ? styles.narrow : ""}`}>
               {files.picker}
-              {!narrow && setup}
+              <div className={`v3-seg mode-pick ${styles.mode}`} role="radiogroup" aria-label="方式">
+                <button type="button" className={mode === "chat" ? "on" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => setMode("chat")} title={t("home.chatHint")}>
+                  单人
+                </button>
+                <button
+                  type="button"
+                  className={mode === "run" ? "on" : ""}
+                  role="radio"
+                  aria-checked={mode === "run"}
+                  disabled={isRemoteNode}
+                  onClick={() => setMode("run")}
+                  title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
+                >
+                  工作组
+                </button>
+              </div>
+              {setup}
+              <ChipMenu
+                className={styles.shrink}
+                icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
+                label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
+                title={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "工作组在这个项目里做")}
+                items={wsItems}
+                up
+              />
+              {nodeItems.length > 0 && (
+                <ChipMenu
+                  className={styles.shrink}
+                  icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}
+                  label={isRemoteNode ? activeRemote.name : centreLabel}
+                  title={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（中心）`}`}
+                  items={nodeItems}
+                  up
+                />
+              )}
             </div>
             <div className="bar-actions">
               {/* Both modes keep their options behind this button: a chat's permission and
-                  worktree, a work group's 托管, team and caps. */}
-              {!narrow && optionsButton}
+                  worktree, a work group's 托管 and team. */}
+              {optionsButton}
               <button
                 className="primary send"
                 disabled={!ready}
@@ -795,42 +846,6 @@ export function HomeView() {
               </button>
             </div>
           </div>
-        </div>
-
-        {/* Where the conversation runs and how: project, 单人 / 工作组, machine and session. */}
-        <div className="ca-home-opts">
-          <ChipMenu
-            icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
-            label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
-            title={folder ?? current?.path}
-            items={wsItems}
-          />
-          <div className="v3-seg" role="radiogroup" aria-label="方式">
-            <button type="button" className={mode === "chat" ? "on" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => setMode("chat")} title={t("home.chatHint")}>
-              单人
-            </button>
-            <button
-              type="button"
-              className={mode === "run" ? "on" : ""}
-              role="radio"
-              aria-checked={mode === "run"}
-              disabled={isRemoteNode}
-              onClick={() => setMode("run")}
-              title={isRemoteNode ? "远程节点只能单人对话，工作组请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
-            >
-              工作组
-            </button>
-          </div>
-          {narrow && setup}
-          {narrow && optionsButton}
-          {nodeItems.length > 0 && (
-            <ChipMenu
-              icon={<OsIcon os={normalizeNodeOs(isRemoteNode ? activeRemote.os : localNode?.os)} size={14} />}
-              label={isRemoteNode ? activeRemote.name : centreLabel}
-              title={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（中心）`}`}
-              items={nodeItems}
-            />
-          )}
         </div>
 
         {/* The line under the box keeps its place in both modes: turning Chat into Work must
@@ -847,6 +862,7 @@ export function HomeView() {
           <div className="card form home-options">
             <Field label={t("home.permission")}>
               <PermissionPicks
+                variant="compact"
                 label={t("home.permission")}
                 value={chatPermission}
                 onChange={setChatPerm}
@@ -856,9 +872,9 @@ export function HomeView() {
             {!isRemoteNode && cwd && (
               <div className="field">
                 <span>分支隔离</span>
-                <label className="field-check">
+                <label className="field-check" title="在独立 Git worktree 中开启，不改动当前分支">
                   <input type="checkbox" checked={chatWorktree} onChange={(e) => setChatWorktree(e.target.checked)} />
-                  在独立 Git worktree 中开启（不改动当前分支）
+                  独立 worktree
                 </label>
               </div>
             )}
@@ -874,8 +890,6 @@ export function HomeView() {
             team={team}
             fallback={defaults[0]}
             onTeam={setTeam}
-            caps={caps}
-            onCaps={setCaps}
           />
         )}
         {error && (
