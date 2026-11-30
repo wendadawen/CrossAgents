@@ -8,6 +8,7 @@ import { dismissTopOverlay } from "../lib/backStack";
 import { useBackHandler } from "../lib/useBackHandler";
 import type { RouteDirection } from "../lib/routes";
 import { useSwipeBack } from "./useSwipeBack";
+import { useColumnResize } from "./useColumnResize";
 import styles from "./AppShell.module.css";
 
 export type AppShellProps = {
@@ -40,6 +41,8 @@ export function AppShell(p: AppShellProps) {
   const wide = layout === "wide";
   const covering = !wide && p.panelOpen;
   const panelRef = useRef<HTMLElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const resize = useColumnResize(frameRef, wide);
 
   // The covering panel (medium) and the panel page (narrow): Esc and the system Back close it.
   useEffect(() => {
@@ -65,6 +68,7 @@ export function AppShell(p: AppShellProps) {
     <div className={`ca-shell frame-host ${p.detail ? "ca-is-detail" : ""}`} ref={registerShellRoot}>
       {p.banners}
       <div
+        ref={frameRef}
         className={`frame ${p.listHidden ? "ca-chats-collapsed" : ""} ${p.panelOpen && wide ? "with-drawer" : ""}`.trim()}
         data-screen={p.screen}
         data-list={p.listHidden ? "hidden" : "shown"}
@@ -76,6 +80,9 @@ export function AppShell(p: AppShellProps) {
         >
           {p.list}
         </div>
+        {wide && !p.listHidden && (
+          <div className="frame-resize frame-resize-list" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
+        )}
         <div key={p.pageKey} ref={swipe.ref} className={`frame-main ${motion}`.trim()} {...swipe.handlers}>
           {p.main}
         </div>
@@ -85,6 +92,9 @@ export function AppShell(p: AppShellProps) {
             {p.panel}
           </aside>
         ) : null}
+        {wide && p.panel && p.panelOpen && (
+          <div className="frame-resize frame-resize-panel" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
+        )}
       </div>
       {p.children}
     </div>
