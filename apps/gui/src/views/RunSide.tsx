@@ -10,7 +10,7 @@
 // rows (RoundSettings), saved at once. Everything else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
 // and is not on the page (docs/design/v4 §1.3).
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -190,7 +190,7 @@ function Progress({ lines, picker, collapse }: { lines: Line[]; picker?: ReactNo
       <div className="ca-work-prog-top">
         <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
         {collapse && (
-          <button type="button" className="ghost icon" onClick={toggleRail} title="收起" aria-label="收起这一轮">
+          <button type="button" className="ghost icon" onClick={toggleRail} title="收起这一轮" aria-label="收起这一轮">
             <Icon name="panel" size={15} />
           </button>
         )}
@@ -352,7 +352,7 @@ function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: 
       ) : (
         <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
       )}
-      {picker && <RoundSettings run={run} />}
+      <RoundSettings run={run} />
     </div>
   );
 }
@@ -385,7 +385,7 @@ export function RunSide({
       <Progress lines={lines} picker={picker} collapse />
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
-      {picker && <RoundSettings run={run} />}
+      <RoundSettings run={run} />
     </div>
   );
 }
@@ -432,7 +432,9 @@ const MANUAL_AUTO = [
  * this round (the rounds after it start from it); a failure says so right there.
  */
 function RoundSettings({ run }: { run: Run }) {
-  const policy = run.config.policy;
+  // What was last saved shows at once; it follows the run again when the run itself changes.
+  const [policy, setPolicy] = useState(run.config.policy);
+  useEffect(() => setPolicy(run.config.policy), [run.id, run.config.policy]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const plan: "manual" | "auto" = policy.plan_approval === "auto" ? "auto" : "manual";
@@ -442,7 +444,8 @@ function RoundSettings({ run }: { run: Run }) {
     setBusy(true);
     setError(undefined);
     try {
-      await api.updateRunPolicy(run.id, { reset_attempts: false, ...body });
+      const res = await api.updateRunPolicy(run.id, { reset_attempts: false, ...body });
+      setPolicy(res.run.config.policy);
     } catch (err) {
       setError(failureText(err instanceof ApiError ? err.status : 0, errorText(err)));
     } finally {
