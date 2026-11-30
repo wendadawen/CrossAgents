@@ -13,7 +13,6 @@ pub use device::{Device, DeviceKind, DeviceLevel, DeviceOs};
 pub mod error;
 pub mod event;
 pub mod exec;
-pub mod expertise;
 pub mod handoff;
 pub mod human;
 pub mod ids;
@@ -53,11 +52,6 @@ pub use event::{
     AccountCandidate, BrowserAgent, CarriedNotice, DeliveryState, DeliveryStatus, DiffSource,
     EVENT_SCHEMA_VERSION, Envelope, Event, EventKind, EventSink, MessageSource, QueuedReason,
     RoundNotice, RoundSource,
-};
-pub use expertise::{
-    Candidate, CandidateOrigin, CandidateStatus, EntryKind, EntryStats, EntryStatus, Example,
-    ExpertiseEntry, OwnerKind, PERSON_OWNER_ID, SourceRef, UsageOutcome, UsageRecord, UsageSource,
-    estimate_tokens,
 };
 pub use handoff::{Handoff, HandoffKind, HandoffOutcome};
 pub use human::{HumanAction, HumanItem, HumanItemKind, HumanItemStatus};

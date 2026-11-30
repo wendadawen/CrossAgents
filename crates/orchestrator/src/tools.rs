@@ -9,7 +9,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::engine::Orchestrator;
-use crate::lessons::outcome_schema;
 use crate::messaging::Group;
 use crate::plan;
 
@@ -254,7 +253,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "note_write",
-        description: "Write a shared note under a key (replacing what was there): conventions, decisions, interfaces, pitfalls. scope \"run\" (default, this run) or \"team\" (lasts across runs). text null deletes it (author or a lead only). When you hit a problem and got past it (or did not), record it in the run under issue/<task_id>/<a new uuid>, as it happens: 问题 (the symptom, with the error text), 环境 (what matters: system, tool versions), 尝试 (what did not work), 处理 (what you did), 结果 (已解决, 临时绕过 or 未解决), 相关文件. Teammates in the run read them with note_list prefix issue/; the run's issues are sorted into the project's troubleshooting records when it ends.",
+        description: "Write a shared note under a key (replacing what was there): conventions, decisions, interfaces, pitfalls. scope \"run\" (default, this run) or \"team\" (lasts across runs). text null deletes it (author or a lead only).",
         groups: ALL,
         schema: || {
             object(
@@ -290,71 +289,6 @@ const TOOLS: &[ToolDef] = &[
         },
     },
     ToolDef {
-        name: "issue_pending",
-        description: "The problems recorded in a run (run notes under issue/) that nobody has sorted yet, with their text. Defaults to your run; name another run of this project to sort one that already ended, failed or was cancelled. Sort each with lesson_create, lesson_merge or issue_keep.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({ "run": { "type": "string", "description": "Run id, or 4+ characters of it. Default: yours." } }),
-                &[],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_create",
-        description: "Turn recorded problems into one troubleshooting record of this project, for later agents to find with lesson_search when they hit the same thing. Write what someone with the error in front of them needs: the symptom with the exact error text, keywords (error codes, tool names), when it applies, what to do. A record is reference for later agents, not a rule. Issues already sorted are left as they were, so repeating a call is safe.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" }, "description": "Issue note keys (issue/<task>/<id>)." },
-                    "title": { "type": "string", "description": "One line." },
-                    "symptom": { "type": "string" },
-                    "keywords": { "type": "array", "items": { "type": "string" } },
-                    "conditions": { "type": "string", "description": "Where it applies: system, tool versions, node, files." },
-                    "files": { "type": "array", "items": { "type": "string" }, "description": "The files the problem is about, repository-relative (crates/hub/src/api.rs). Later searches mark the record when one of them changed after its last check; a clue only, nothing is invalidated." },
-                    "resolution": { "type": "string" },
-                    "outcome": outcome_schema()
-                }),
-                &["issues", "title", "symptom", "resolution", "outcome"],
-            )
-        },
-    },
-    ToolDef {
-        name: "lesson_merge",
-        description: "Sort recorded problems into an existing troubleshooting record (find it with lesson_search): adds them as evidence, optionally with a better resolution or a new outcome.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" } },
-                    "lesson": { "type": "string", "description": "The record's id." },
-                    "resolution": { "type": "string" },
-                    "outcome": outcome_schema(),
-                    "note": { "type": "string" }
-                }),
-                &["issues", "lesson"],
-            )
-        },
-    },
-    ToolDef {
-        name: "issue_keep",
-        description: "Mark recorded problems as sorted without a record: nothing in them is worth reusing. They stay in the run.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string" },
-                    "issues": { "type": "array", "items": { "type": "string" } },
-                    "why": { "type": "string" }
-                }),
-                &["issues"],
-            )
-        },
-    },
-    ToolDef {
         name: "lesson_search",
         description: "Search this project's troubleshooting records: problems earlier agents hit here and what they did. Paste the error or a few keywords. A match is a lead, not proof it applies: check its conditions and evidence.",
         groups: ALL,
@@ -381,48 +315,6 @@ const TOOLS: &[ToolDef] = &[
                     "evidence_limit": { "type": "integer", "description": "1-50, default 5." }
                 }),
                 &["id"],
-            )
-        },
-    },
-    ToolDef {
-        name: "expertise_search",
-        description: "Search what this project and the person consider good work: judgements, worked examples and limits, by keyword. A match is a lead, not a rule: check its status and applies_when before going by it.",
-        groups: ALL,
-        schema: || {
-            object(
-                json!({
-                    "query": { "type": "string" },
-                    "domain": { "type": "string", "description": "Only this area (rust, gui, windows, testing, …)." },
-                    "kind": { "type": "string", "enum": ["judgment", "example", "limit"] },
-                    "limit": { "type": "integer", "description": "1-10, default 5." }
-                }),
-                &["query"],
-            )
-        },
-    },
-    ToolDef {
-        name: "expertise_get",
-        description: "One expertise entry in full: its text, and for an example the situation, what was rejected and why, and what was chosen. Give its id or the short tag a brief showed (the id's first 8 characters).",
-        groups: ALL,
-        schema: || object(json!({ "id": { "type": "string" } }), &["id"]),
-    },
-    ToolDef {
-        name: "expertise_pending",
-        description: "The expertise candidates waiting for the person in this project and in the person's profile: what a rework, a first-try merge or a reviewer's fail proposed, with the entries each may conflict with. Only the person accepts or rejects one; a lead may flag one with expertise_triage.",
-        groups: PLANNER,
-        schema: || object(json!({}), &[]),
-    },
-    ToolDef {
-        name: "expertise_triage",
-        description: "Flag one pending expertise candidate for the person: sets suggested_by_lead and adds your reason to its note. That is all a lead can do — accept and reject belong to the person alone, and asking for either is refused.",
-        groups: PLANNER,
-        schema: || {
-            object(
-                json!({
-                    "candidate": { "type": "string", "description": "The candidate's id, or the start of it." },
-                    "reason": { "type": "string", "description": "Why the person should look at it." }
-                }),
-                &["candidate", "reason"],
             )
         },
     },
@@ -754,7 +646,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "run_finish",
-        description: "Close your run with a summary for the person. What you changed yourself and did not commit is committed on the run branch with message (written the way the project's rules ask; default: the summary's first line). Tasks still open are refused unless cancel_open. A run that changed something must first pass the project's checks (crossagents.toml), run by the hub in your checkout; a failure is refused with their output. The person also sees every decision taken by default. A run that changed something can then be landed (`run_land`). Before closing, sort the problems recorded in the run (issue_pending, then lesson_create, lesson_merge or issue_keep); closing does not wait for it, and the answer says how many are left.",
+        description: "Close your run with a summary for the person. What you changed yourself and did not commit is committed on the run branch with message (written the way the project's rules ask; default: the summary's first line). Tasks still open are refused unless cancel_open. A run that changed something must first pass the project's checks (crossagents.toml), run by the hub in your checkout; a failure is refused with their output. The person also sees every decision taken by default. A run that changed something can then be landed (`run_land`).",
         groups: PLANNER,
         schema: || {
             object(
@@ -774,20 +666,6 @@ const TOOLS: &[ToolDef] = &[
         schema: || object(json!({}), &[]),
     },
     ToolDef {
-        name: "run_retro",
-        description: "Write the retro of a finished run (yours unless `run` names another of your project): read its trace and its `issue/` notes, and write docs/tasks/RETRO-<run>.md in your own checkout — a 现象 / 影响 / 方向 table in the shape of docs/tasks/DOGFOOD.md §9, plus the project's troubleshooting records this run's problems became or look like and the ones nobody sorted yet. It writes that document only, never code, and does not commit. The run must have ended; an existing document is kept unless force.",
-        groups: PLANNER,
-        schema: || {
-            object(
-                json!({
-                    "run": { "type": "string", "description": "Run id, or the start or end of one; default: your own." },
-                    "force": { "type": "boolean", "description": "Write again over a retro that is already there." }
-                }),
-                &[],
-            )
-        },
-    },
-    ToolDef {
         name: "task_progress",
         description: "One line on how your task is going; shown on the task card. Unless it addresses a teammate with @name, it also wakes the run's lead to look at it, so say what changed and what comes next.",
         groups: WORKER,
@@ -795,19 +673,13 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_complete",
-        description: "Report your task done with a summary of what you changed. The hub commits your work, runs the task's checks and passes your summary to the task's issuer only once they are done, so the issuer sees checked work. Name the expertise entries you went by in `used`; the result of this task is counted on them.",
+        description: "Report your task done with a summary of what you changed. The hub commits your work, runs the task's checks and passes your summary to the task's issuer only once they are done, so the issuer sees checked work.",
         groups: WORKER,
         schema: || {
             let mut schema = task_id_schema(
                 json!({ "summary": { "type": "string", "description": "What you changed." } }),
             );
             schema["properties"]["result"] = json!({ "description": "Structured JSON result; required when the task has a result_schema." });
-            // Optional, unlike the fields `task_id_schema` lists as required.
-            schema["properties"]["used"] = json!({
-                "type": "array",
-                "items": { "type": "string" },
-                "description": "The expertise entries you went by: their ids, or the short tag a brief showed (the id's first 8 characters, e.g. 01a19b48). A tag that names no entry, or several, is skipped and comes back in unrecognized_used."
-            });
             // When the last review sent the task back: where you stand on each of its findings.
             schema["properties"]["answers"] = json!({
                 "type": "array",
@@ -839,7 +711,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "review_submit",
-        description: "Give your verdict on the change you are reviewing; it goes to whoever asked for the review. Grade each finding P0-P3 with a confidence and give a merge verdict: P0 blocks the merge and must be fixed, P1 should be fixed before it, P2 can follow, P3 is a suggestion. Answer the numbered checklist too when your brief has one: a fail proposes a replacement to the person.",
+        description: "Give your verdict on the change you are reviewing; it goes to whoever asked for the review. Grade each finding P0-P3 with a confidence and give a merge verdict: P0 blocks the merge and must be fixed, P1 should be fixed before it, P2 can follow, P3 is a suggestion.",
         groups: REVIEWER,
         schema: || {
             let mut schema = task_id_schema(json!({
@@ -875,19 +747,6 @@ const TOOLS: &[ToolDef] = &[
                 "type": "string",
                 "enum": ["merge", "merge_after_fixes", "do_not_merge"],
                 "description": "Whether the change can merge. It must agree with approve (true is merge, false is do_not_merge) and with the findings (a P0 cannot merge). Omit it and approve decides."
-            });
-            schema["properties"]["checklist"] = json!({
-                "type": "array",
-                "description": "One verdict per numbered item of the reviewer checklist.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "entry_id": { "type": "string", "description": "The item's tag or entry id." },
-                        "verdict": { "type": "string", "enum": ["pass", "fail", "na"] },
-                        "note": { "type": "string", "description": "Why it failed, or anything to add." }
-                    },
-                    "required": ["entry_id", "verdict"]
-                }
             });
             schema
         },
@@ -1248,16 +1107,8 @@ impl Orchestrator {
             "note_write" => self.note_write(caller, input).await,
             "note_read" => self.note_read(caller, input).await,
             "note_list" => self.note_list(caller, input).await,
-            "issue_pending" => self.issue_pending(caller, input).await,
-            "lesson_create" | "lesson_merge" | "issue_keep" => {
-                self.issue_sort(caller, name, input).await
-            }
             "lesson_search" => self.lesson_search(caller, input).await,
             "lesson_get" => self.lesson_get(caller, input).await,
-            "expertise_search" => self.expertise_search(caller, input).await,
-            "expertise_get" => self.expertise_get(caller, input).await,
-            "expertise_pending" => self.expertise_pending(caller).await,
-            "expertise_triage" => self.expertise_triage(caller, input).await,
             "lesson_report" => self.lesson_report(caller, input).await,
             "usage_get" => self.usage_get(caller).await,
             "inbox_read" => self.inbox_read(caller).await,
@@ -1335,15 +1186,11 @@ impl Orchestrator {
             "agent_interrupt" => self.agent_interrupt(caller, input).await,
             "run_finish" => self.run_finish_tool(caller, input).await,
             "run_apply" => self.run_apply_tool(caller, input).await,
-            "run_retro" => self.run_retro(caller, input).await,
             "task_complete" => {
                 #[derive(Deserialize)]
                 struct A {
                     #[serde(default)]
                     summary: String,
-                    /// The expertise entries the worker went by (EXPERTISE §4.5).
-                    #[serde(default)]
-                    used: Vec<String>,
                     /// Where the worker stands on each finding of the last review.
                     #[serde(default)]
                     answers: Vec<crossagents_core::FindingAnswer>,
@@ -1353,21 +1200,8 @@ impl Orchestrator {
                 let a: A = args(input)?;
                 self.complete_with_result(caller, task, a.summary, result, a.answers)
                     .await?;
-                // Tags that named no entry of this project or the person come back, so the
-                // worker can name them again properly. The report is already in: a store that
-                // cannot record them must not make task_complete fail and be retried, so they
-                // all count as unplaced.
-                let (used, unrecognized) = match self.declare_used(caller, task, &a.used).await {
-                    Ok(placed) => placed,
-                    Err(err) => {
-                        tracing::warn!(task = %task, error = %err, "cannot record declared expertise usage");
-                        (0, a.used.clone())
-                    }
-                };
                 Ok(json!({
                     "status": "verifying",
-                    "used": used,
-                    "unrecognized_used": unrecognized,
                     "next": "The hub commits your work and runs the task's checks; your summary reaches the task's issuer once they are done. End your turn; if it comes back with notes, continue and report again."
                 }))
             }
@@ -1407,8 +1241,6 @@ impl Orchestrator {
                     verdict: Option<crossagents_core::model::ReviewVerdict>,
                     #[serde(default)]
                     reviewed_sha: Option<String>,
-                    #[serde(default)]
-                    checklist: Vec<crate::expertise::review::ChecklistItem>,
                 }
                 let id = self.task_ref(caller, &input).await?;
                 let a: A = args(input)?;
@@ -1427,25 +1259,8 @@ impl Orchestrator {
                     },
                 )
                 .await?;
-                // A failed item proposes a replacement to the person (EXPERTISE §6.3). The
-                // review is already in, so a store that cannot keep candidates must not make
-                // this call fail and be retried.
-                let candidates = match self.store.get_task(id).await {
-                    Ok(task) => match self.review_candidates(caller, &task, &a.checklist).await {
-                        Ok(candidates) => candidates.len(),
-                        Err(err) => {
-                            tracing::warn!(task = %id, error = %err, "cannot propose expertise candidates");
-                            0
-                        }
-                    },
-                    Err(err) => {
-                        tracing::warn!(task = %id, error = %err, "cannot read the reviewed task");
-                        0
-                    }
-                };
                 Ok(json!({
                     "recorded": true,
-                    "candidates": candidates,
                     "next": "End your turn."
                 }))
             }

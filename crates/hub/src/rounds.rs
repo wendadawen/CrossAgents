@@ -58,8 +58,6 @@ pub fn decides(tool: &str) -> bool {
             | "task_answer"
             // Shared notes and lessons, and branch sync.
             | "note_write"
-            | "lesson_create"
-            | "lesson_merge"
             | "lesson_report"
             | "branch_sync"
             // Reminders and watches the agent sets for itself.
@@ -74,7 +72,6 @@ pub fn decides(tool: &str) -> bool {
             | "run_land"
             | "run_finish"
             | "run_apply"
-            | "run_retro"
             // Task state.
             | "task_create"
             | "task_update"
@@ -93,8 +90,6 @@ pub fn decides(tool: &str) -> bool {
             | "agent_retire"
             | "agent_set_model"
             | "agent_interrupt"
-            | "issue_keep"
-            | "expertise_triage"
             | "extension_request_enable"
     )
 }
@@ -593,8 +588,6 @@ mod tests {
             "run_land",
             "task_complete",
             "note_write",
-            "lesson_create",
-            "lesson_merge",
             "lesson_report",
             "branch_sync",
         ] {

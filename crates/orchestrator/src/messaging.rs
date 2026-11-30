@@ -238,7 +238,6 @@ impl Orchestrator {
             "tasks_issued": issued,
             "now": mine["now"],
             "session_of": mine["session_of"],
-            "strengths": mine["strengths"],
             "tools": tools,
         }))
     }
@@ -302,7 +301,6 @@ impl Orchestrator {
                     "last_execution": session.and_then(|s| s["last_execution"].as_str().map(str::to_owned)),
                     "now": rel["now"],
                     "session_of": rel["session_of"],
-                    "strengths": rel["strengths"],
                 })
             });
         }
@@ -328,7 +326,6 @@ impl Orchestrator {
             ));
             let rel = relations.json(s.agent.id);
             entry["session_of"] = rel["session_of"].clone();
-            entry["strengths"] = rel["strengths"].clone();
             entry["note"] = json!("archived: assign with fresh: false and restore: true to use it");
             agents.push(entry);
         }

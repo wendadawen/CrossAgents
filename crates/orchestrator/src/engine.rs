@@ -13,7 +13,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, Attachment, ClaimRole, CoreError, Envelope, EventBus,
-    EventKind, HandoffKind, HumanItemKind, ISSUE_PREFIX, LeadPhase, LeadPlace, MessageId,
+    EventKind, HandoffKind, HumanItemKind, LeadPhase, LeadPlace, MessageId,
     MessageSource, NoteScope, NoticeClass, PlannedTask, Role, Run, RunConfig, RunId, RunMode,
     RunPolicy, RunStatus, SegmentSession, StopReason, Store, Task, TaskId, TaskReport,
     TaskRunOutcome, TaskStatus, WorkspaceVcs,
@@ -955,13 +955,6 @@ impl Orchestrator {
         } else {
             MessageSource::Human
         };
-        // What each teammate did well, by its own and its sessions' merged tasks.
-        let strengths = match self.store.list_agents().await {
-            Ok(all) => crate::relations::strengths(self.store.as_ref(), &all)
-                .await
-                .unwrap_or_default(),
-            Err(_) => Default::default(),
-        };
         // Who is on a task now, so the lead sees who is idle.
         let busy = self.current_tasks().await.unwrap_or_default();
         let mut kickoff_text = brief::kickoff(
@@ -971,7 +964,6 @@ impl Orchestrator {
             &crate::project::run_checks(&checkout),
             env.as_ref(),
             &sessions,
-            &strengths,
             &busy,
         );
         // A round the lead asked for starts from its previous round's handoff: the facts a new
@@ -1027,15 +1019,6 @@ impl Orchestrator {
             .get_note(NoteScope::Team, None, brief::CONSTRAINTS_NOTE)
             .await?
             .map(|note| note.text);
-        let sorted = self.store.list_triage(previous.id).await?;
-        let issues = self
-            .store
-            .list_notes(NoteScope::Run, Some(previous.id), ISSUE_PREFIX)
-            .await?
-            .into_iter()
-            .filter(|note| !sorted.iter().any(|t| t.issue.key == note.key))
-            .map(|note| (note.key, note.text))
-            .collect();
         // Open questions only: a notice is for reading, and nothing waits on it.
         let waiting = self
             .store
@@ -1048,7 +1031,6 @@ impl Orchestrator {
         Ok(brief::Carryover {
             previous,
             constraints,
-            issues,
             waiting,
         })
     }
@@ -2103,9 +2085,6 @@ The person changed: {}",
         let mut opening = brief::handover(task, &card);
         if let Some(note) = setup_note {
             opening = format!("{opening}\n\n{note}");
-        }
-        if let Some(pushed) = self.expertise_brief(&worker, task).await {
-            opening = format!("{opening}\n\n{pushed}");
         }
         // The run this dispatch starts: the opening message is its turn, and a run that ends
         // without a report is not the task ending (multica §2.4).

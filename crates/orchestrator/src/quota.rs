@@ -236,10 +236,7 @@ impl Orchestrator {
             .await?;
         let issuer = task.issuer_or(run.planner);
         self.notify_dispatched(issuer, &task, &card).await;
-        let mut opening = brief::handover(&task, &card);
-        if let Some(pushed) = self.expertise_brief(&worker, &task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
+        let opening = brief::handover(&task, &card);
         self.relay(worker.id, issuer, opening, None);
         Ok(())
     }

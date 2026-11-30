@@ -12,7 +12,7 @@ use crate::ids::{AgentId, RunId, TaskId};
 use crate::state::TaskStatus;
 
 /// Deprecated as an identity: how a session was made, kept for old records and clients.
-/// What an agent is now is shown by its current relation (a claim) and its strengths.
+/// What an agent is now is shown by its current relation (a claim).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -53,7 +53,7 @@ pub struct Agent {
     /// Deprecated: how the agent was made (a chat, a worker or a reviewer session). Old
     /// records still read (absent: worker); nothing new should show it, and nothing decides who
     /// may do what by it — the run's claims do (docs/AGENT-WORKSPACE.md §6). Who an agent is
-    /// shows by its current relation and strengths (`GET /v1/agents`).
+    /// shows by its current relation (`GET /v1/agents`).
     #[serde(default)]
     pub role: Role,
     /// The workspace the agent belongs to (docs/DESIGN.md §4.7): where it lives between
