@@ -530,7 +530,9 @@ impl Orchestrator {
         {
             return Err(CoreError::Conflict(reason));
         }
-        if !a.fresh {
+        // The session already on the task is not moving anywhere: waking it needs none of
+        // the checks for taking a task over (re-checked under the lock).
+        if !a.fresh && task.assignee != Some(to.id) {
             self.may_take_self(&run, &to, a.restore).await?;
         }
         let _guard = self.lock(run.id).await;
@@ -551,10 +553,30 @@ impl Orchestrator {
             return Ok(json!({ "task": task_json(&task), "not_started": not_started }));
         }
         if !a.fresh && task.assignee == Some(to.id) {
-            return Err(CoreError::Conflict(format!(
-                "{} already works on #{}",
-                to.name, task.key
-            )));
+            // A stopped task (hub restart, a turn that ended without a report) goes back to
+            // the session that still holds it: wake it rather than refuse.
+            if task.status != TaskStatus::Stalled {
+                return Err(CoreError::Conflict(format!(
+                    "{} already works on #{}",
+                    to.name, task.key
+                )));
+            }
+            self.transition(&mut task, TaskStatus::Running).await?;
+            let envelope = self.relay_envelope(
+                caller.id,
+                format!(
+                    "{}\n\n---\ncarry on with task #{}\ntask_id: {}\nThe task stopped before you reported \
+                     (for example the hub restarted). Your work is still in your working directory: \
+                     continue it where you left off, and report with `task_complete` when done.",
+                    reason_text(a.reason.as_deref()),
+                    task.key,
+                    task.id
+                ),
+            );
+            crate::attempts::begin(&mut task, Some(to.id), Some(envelope.id));
+            self.store_task(&mut task).await?;
+            self.send_in_background(to.id, envelope);
+            return Ok(task_json(&task));
         }
         let left = self.left_by_worker(&run, &task, task.assignee).await;
         let reason = a
@@ -2145,5 +2167,13 @@ mod tests {
         assert!(inside(root, "../x").is_err());
         assert!(inside(root, "/etc/passwd").is_err());
         assert_eq!(clip("abcdef".into(), 3).lines().next(), Some("abc"));
+    }
+}
+
+/// The lead's reason for waking a session, or a plain line when it gave none.
+fn reason_text(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => r.to_owned(),
+        None => "The lead asks you to carry on with this task.".to_owned(),
     }
 }
