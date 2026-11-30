@@ -66,6 +66,8 @@ async function main() {
       // The app keeps its theme in localStorage (src/lib/theme.ts); set it and load again.
       const choice = JSON.stringify({ mode: opts.theme, paper: process.env.CA_SHOT_PAPER || "plain" });
       await page.evaluate(`localStorage.setItem("crossagents.theme", ${JSON.stringify(choice)})`);
+      // Away first: the same address again (a route is a #fragment) is no load, and waits forever.
+      await page.navigate("about:blank");
       await page.navigate(url);
     }
     // The scenario panel is the preview's own, not the app's.

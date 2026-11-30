@@ -30,8 +30,6 @@ import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
 import type { ImportAccountsResponse } from "@bindings/ImportAccountsResponse";
-import type { ImportSessionRequest } from "@bindings/ImportSessionRequest";
-import type { ImportSessionsResponse } from "@bindings/ImportSessionsResponse";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { InitRepoRequest } from "@bindings/InitRepoRequest";
 import type { LandMode } from "@bindings/LandMode";
@@ -173,7 +171,7 @@ export class ApiError extends Error {
   }
 }
 
-type Method = "GET" | "POST" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 /** A transport failure the main process answered with: `status` 0 and an API error body. */
 const TRANSPORT_STATUS = 0;
@@ -250,7 +248,7 @@ const enc = encodeURIComponent;
  * desktop route allowlist (shared/hub-routes.json) still decides what a page may reach, and the
  * hub still checks the token's level.
  */
-export function hubRequest<T = unknown>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+export function hubRequest<T = unknown>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   return request<T>(method, path, body);
 }
 
@@ -353,12 +351,6 @@ export const api = {
     const query = [repo && `repo=${enc(repo)}`, run && `run=${enc(run)}`].filter(Boolean).join("&");
     return request<ListSessionCandidatesResponse>("GET", `/v1/session-candidates${query ? `?${query}` : ""}`);
   },
-  /** Local external CLI sessions (Codex) found on this machine, newest first. */
-  importableSessions: (cwd?: string) =>
-    request<ImportSessionsResponse>("GET", `/v1/sessions/import${cwd ? `?cwd=${enc(cwd)}` : ""}`),
-  /** Imports a local external CLI session as a CrossAgents agent. */
-  importSession: (req: ImportSessionRequest) =>
-    request<Agent>("POST", "/v1/sessions/import", req),
   /** Continues an existing conversation; `restore` brings an archived session back first. */
   chat: (key: string, req: StartChatRequest) => request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/chat`, req),
   sendMessage: (key: string, req: SendMessageRequest) =>
@@ -480,6 +472,10 @@ export const api = {
   /** Renames a work group; the hub trims the title and refuses a blank one. */
   renameWork: (id: string, title: string) =>
     request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
+  /** Sets a work group's team (its latest round and the rounds after it): the members, and the
+   * worker tasks start from (omitted: the first member). Answers with the updated round. */
+  setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
+    request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
   /** What runs left in a workspace, including the ones since deleted; every workspace's
    * without `repo`. Read-only: a deleted run's record never goes away. */
   history: (repo?: string) => request<ListHistoryResponse>("GET", `/v1/history${repo ? `?repo=${enc(repo)}` : ""}`),

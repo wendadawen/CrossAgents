@@ -452,10 +452,10 @@ export const SCENARIOS: Scenario[] = [
       row?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 1, button: 0, clientX: 40, clientY: 40 }));
     } }],
   }) },
-  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/usage", script: [] }) },
+  { key: "cursor-account", label: "Cursor 账号", hint: "登录后读状态和档位；额度留空，显示暂无额度数据", build: () => ({ state: usageScene(), route: "#/settings/usage", script: [] }) },
   { key: "accounts-risk", label: "账号：出口待确认与风控暂停", hint: "卡片标出出口待确认与风控暂停，各有一句话提示，悬停看原因。", build: () => {
     const state = accountsRiskScene();
-    return { state, route: "#/usage", script: [
+    return { state, route: "#/settings/usage", script: [
       { at: 600, act: () => {
         if (!document.querySelector(".account-row.is-blocked .health")) throw new Error("exit held badge missing");
         if (!document.querySelector(".account-row.is-blocked .account-alert-line.warn")) throw new Error("exit held line missing");
@@ -633,27 +633,43 @@ export const SCENARIOS: Scenario[] = [
       ],
     };
   } },
-  { key: "home-work-permission", label: "Work 默认 Worker 的权限", hint: "首页 Work 的 ⚙：默认 Worker 旁选「拒绝」，发起前落到这个 worker 自己身上（mock 里 run 建不出来，权限设置已经写出）", build: () => {
+  { key: "home-work-options", label: "新工作组的选项", hint: "首页工作组的选项展开：托管、队员权限、团队（默认 2 人，每行厂商+模型和思考强度，可添加、删除）、预算上限", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("run"));
     localStorage.setItem("crossagents.workspace", wsKey(REPO));
     localStorage.removeItem("crossagents.lead");
-    const worker = () => document.querySelectorAll<HTMLSelectElement>(".home-options select")[1];
+    localStorage.removeItem("crossagents.team");
+    return {
+      state,
+      route: "#/",
+      script: [{ at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() }],
+    };
+  } },
+  { key: "home-work-permission", label: "Work 队员的权限与团队", hint: "首页 Work 的选项：队员权限选「拒绝」、再添加一名队员，发起时给每个队员各新建一个 agent，权限写进它们的 config（mock 里 run 建不出来，agent 已经建好）", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    const before = state.agents.length;
+    localStorage.setItem("crossagents.mode", JSON.stringify("run"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.removeItem("crossagents.lead");
+    localStorage.removeItem("crossagents.team");
     const verify = () => {
-      if ((rex.config as Record<string, unknown> | null)?.permission !== "deny") throw new Error("the default worker's permission did not reach the agent");
-      console.info("work: the default worker's permission reached the agent");
+      const made = state.agents.slice(before).filter((a) => a.role === "worker");
+      if (made.length !== 3) throw new Error(`expected 3 new teammates, got ${made.length}`);
+      for (const a of made) if ((a.config as Record<string, unknown> | null)?.permission !== "deny") throw new Error("a teammate's permission did not reach the agent");
+      console.info("work: three new teammates, each with its own permission");
     };
     return {
       state,
       route: "#/",
       script: [
         { at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() },
-        { at: 700, act: () => setSelect(worker(), "Rex") },
-        { at: 900, act: () => setSelect(document.querySelector<HTMLSelectElement>(".home-options .permission-compact select"), "deny") },
+        { at: 700, act: () => [...document.querySelectorAll<HTMLInputElement>('.home-options input[type="radio"]')].find((i) => i.closest("label")?.textContent?.includes("拒绝"))?.click() },
+        { at: 900, act: () => [...document.querySelectorAll<HTMLButtonElement>(".home-options button")].find((b) => b.textContent?.includes("添加队员"))?.click() },
         { at: 1100, act: () => typeText(".home-composer textarea", "把登录页的错误提示改成人话") },
         { at: 1300, act: () => document.querySelector<HTMLButtonElement>(".home-composer .send")?.click() },
-        { at: 2300, act: verify },
+        { at: 2500, act: verify },
       ],
     };
   } },
@@ -932,64 +948,6 @@ export const SCENARIOS: Scenario[] = [
   { key: "crash", label: "进程崩溃", hint: "单聊里 Claude CLI 崩溃退出：错误条和「需要你」写明怎么退出的", build: () => crashedSession() },
   { key: "moderation", label: "上下文被内容审查拦下", hint: "网关拒绝整段上下文：错误行写「上下文已被污染」，输入框上方给「新开会话」「压缩上下文」「仍要发送」", build: () => moderationSession() },
   { key: "context-lost", label: "上下文没延续（手动）", hint: "Pia 已归档、带 context_lost：自己点「恢复对话」，再发一条消息；顶部提示条要手动关", build: () => contextLost() },
-  {
-    key: "codex-import",
-    label: "导入本地 Codex 会话",
-    hint: "首页会话选择器里列出当前项目下的本地 Codex 会话，点选后可直接导入查看历史或继续发消息",
-    build: () => {
-      const solo = soloSession();
-      const repo = solo.state.agents[0]?.cwd ?? "C:/work/CrossAgents";
-      const now = Date.now();
-      return {
-        ...solo,
-        state: {
-          ...solo.state,
-          sessions: solo.state.agents.map((a) => ({
-            agent: a,
-            state: "idle" as const,
-            busy_with: null,
-            can_use: true,
-            reason: null,
-            last_execution: null,
-            unguarded: false,
-          })),
-          importableSessions: [
-            {
-              plugin: "codex",
-              session_id: "01a1e44f-e35c-7bd0-9dd2-1b32a1f0a1ac",
-              cwd: repo,
-              title: "帮我排查一下 Windows 代理在 Codex 里的回退逻辑",
-              updated_at: new Date(now - 12 * 60_000).toISOString(),
-              turns: 8,
-              model: "gpt-5.4",
-              effort: "medium",
-            },
-            {
-              plugin: "codex",
-              session_id: "01a1e0a5-cb75-7143-8bbe-2f98d872770f",
-              cwd: repo,
-              title: "把 session_import 的 rollout 去重和历史回填单元测试补全",
-              updated_at: new Date(now - 3 * 3600_000).toISOString(),
-              turns: 5,
-              model: "gpt-5.4-mini",
-              effort: "high",
-            },
-            {
-              plugin: "codex",
-              session_id: "01a1dac1-356c-75b3-91be-819039d41be1",
-              cwd: repo,
-              title: "分析一下前端 ChipMenu 在窄屏下的换行和滚动表现",
-              updated_at: new Date(now - 26 * 3600_000).toISOString(),
-              turns: 3,
-              model: "gpt-5.4",
-            },
-          ],
-        },
-        script: [],
-        route: "#/",
-      };
-    },
-  },
   { key: "context-lost-restored", label: "恢复后：上下文带不回来", hint: "自动恢复 Pia：顶部提示「对话记录恢复了，但……下一条消息会开新会话」", build: () => contextLost([]) },
   { key: "context-lost-new", label: "发消息：这是新会话", hint: "恢复后发一条消息：再提示「这是新会话，没有带上之前的上下文」，标记随之清掉", build: () => contextLost(["接着把回调页的错误处理补上"]) },
   { key: "context-lost-cleared", label: "标记清掉后不再提示", hint: "第二条消息不再提示；点「终端恢复」可以复制命令了", build: () => contextLost(["接着把回调页的错误处理补上", "再加一个重试按钮"]) },
@@ -1000,14 +958,14 @@ export const SCENARIOS: Scenario[] = [
   { key: "resume-cmd-none", label: "恢复命令：没开过会话", hint: "Iris 从没开过会话：复制按钮置灰，写明原因", build: () => resumeScene("never") },
   { key: "resume-cmd-acp", label: "恢复命令：驱动不能恢复", hint: "ACP 队友：驱动不能恢复会话，复制按钮置灰", build: () => resumeScene("acp") },
   { key: "mismatch", label: "版本不匹配", hint: "hub 的接口是 v1：GUI 拒绝连接并说明原因", build: () => ({ state: { ...emptyHub(), api: "v1" }, script: [], route: "#/" }) },
-  { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/usage" }; } },
-  { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/usage" }) },
-  { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/expertise" }) },
-  { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/lessons" }; } },
+  { key: "usage-empty", label: "用量：没有账号", hint: "一句「还没有账号」和去「设置 → AI 服务」的链接", build: () => { const state = usageScene(); state.quota.accounts = []; return { state, script: [], route: "#/settings/usage" }; } },
+  { key: "usage", label: "用量", hint: "两个账号，一个快到 5 小时限额，一个每周限额用完", build: () => ({ state: usageScene(), script: [], route: "#/settings/usage" }) },
+  { key: "expertise", label: "专长档案", hint: "个人/项目档案、超预算与黄红标记、带冲突的候选；脚本：派活推送 → 交活填结果 → 返工出候选 → 接受 → 专长卡变化", build: () => ({ ...expertiseScene(), route: "#/settings/expertise" }) },
+  { key: "lessons", label: "排障记录", hint: "项目的排障记录：搜索、按状态筛选、展开看试用记录与来源；含待复核与已被替换的记录", build: () => { const { state, script } = lessonsScene(); return { state, script, route: "#/settings/lessons" }; } },
   { key: "lessons-run", label: "运行里的问题", hint: "run 页：记下的问题及其整理结果、未整理的「交给…整理」，失败任务附「可能相关」的排障记录；脚本：又记下一条问题", build: () => { const { state, script, runId } = lessonsScene(); return { state, script, route: `#/runs/${runId}` }; } },
   { key: "lessons-task", label: "失败任务的相关记录", hint: "失败任务详情：附「可能相关」的排障记录与命中的词", build: () => { const { state, runId, failedTask } = lessonsScene(); return { state, script: [], route: `#/runs/${runId}/tasks/${failedTask}` }; } },
-  { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
-  { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
+  { key: "lessons-open", label: "排障记录：展开", hint: "展开待复核的一条：现象、条件、处理、每次试用的结果与来源", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 800, act: () => document.querySelectorAll<HTMLElement>(".lesson-head")[3]?.click() }] }; } },
+  { key: "lessons-projects", label: "项目绑定与合并", hint: "排障记录页底部：项目列表、身份待确认的一条、按 remote 或目录绑定、把两个项目合并", build: () => { const { state } = lessonsScene(); return { state, route: "#/settings/lessons", script: [{ at: 600, act: () => document.querySelector(".project-panel")?.scrollIntoView({ block: "center" }) }] }; } },
   { key: "cli-install-ok", label: "安装 CLI 成功", hint: "设置 → 智能体：CodeBuddy 没装，点「安装」先看确认框里的命令和来源；执行后输出滚动，装完提示去登录账号", build: () => cliScene("ok") },
   { key: "cli-install-fail", label: "安装 CLI 失败", hint: "安装命令以非 0 退出：滚动的输出和写明退出码的原因", build: () => cliScene("fail") },
   { key: "cli-install-missing", label: "装完但找不到", hint: "命令成功，但这台机器上找不到装好的程序：原因里列出找过的位置", build: () => cliScene("missing") },
@@ -1072,20 +1030,20 @@ export const SCENARIOS: Scenario[] = [
         requested_at: "2026-11-05T10:05:03Z",
       };
     }
-    return { state, script: [], route: "#/extensions" };
+    return { state, script: [], route: "#/settings/extensions" };
   } },
-  { key: "extensions-approve", label: "扩展：批准界面", hint: "待批准的一版：工具、说明、面板、access 变化和与正在运行版本的差异，按钮提交的是卡片上印出的指纹", build: () => ({ state: { ...emptyHub(), ...extensionScene() }, script: [], route: "#/extensions/standup" }) },
+  { key: "extensions-approve", label: "扩展：批准界面", hint: "待批准的一版：工具、说明、面板、access 变化和与正在运行版本的差异，按钮提交的是卡片上印出的指纹", build: () => ({ state: { ...emptyHub(), ...extensionScene() }, script: [], route: "#/settings/extensions/standup" }) },
   { key: "extensions-diff", label: "扩展：差异与批准按钮", hint: "滚到待批准的一版下半：逐条文件改动、unified diff，以及写着「批准并启用」的那一行", build: () => ({
     state: { ...emptyHub(), ...extensionScene() },
     script: [{ at: 900, act: () => document.querySelector('[data-approval="ready"] .ext-approve-actions')?.scrollIntoView({ block: "center" }) }],
-    route: "#/extensions/standup",
+    route: "#/settings/extensions/standup",
   }) },
   { key: "extensions-approved", label: "扩展：批准之后", hint: "脚本点「批准并启用」：changelog 从「待批准」变成「已启用」，跑的就是刚才那一版（它没有面板，所以预览里不会去导入一个不存在的入口）", build: () => {
     const state: MockState = { ...emptyHub(), ...extensionScene() };
     const expected = state.extensions?.find((x) => x.name === "changelog")?.pending?.version.fingerprint;
     return {
       state,
-      route: "#/extensions/changelog",
+      route: "#/settings/extensions/changelog",
       script: [
         { at: 800, act: () => document.querySelector<HTMLButtonElement>('[data-action="approve"]')?.click() },
         {
@@ -1103,7 +1061,7 @@ export const SCENARIOS: Scenario[] = [
   } },
   { key: "extensions-stale", label: "扩展：待批准的一版被顶掉", hint: "看批准界面时源目录又变了：卡片改口说这一版已经不在待批准里、不再给按钮，只给「看新的一版」", build: () => ({
     state: { ...emptyHub(), ...extensionScene() },
-    route: "#/extensions/standup",
+    route: "#/settings/extensions/standup",
     script: [
       {
         at: 900,
@@ -1127,7 +1085,7 @@ export const SCENARIOS: Scenario[] = [
   }) },
   { key: "extensions-make-plugin", label: "扩展：让 agent 做一个插件", hint: "点「写进新对话」：开一个新对话，请求已经填进草稿（带 extension_api / extension_check / extension_request_enable），没有自动发送", build: () => ({
     state: { ...emptyHub(), ...extensionScene() },
-    route: "#/extensions",
+    route: "#/settings/extensions",
     script: [
       { at: 900, act: () => document.querySelector<HTMLButtonElement>('[data-action="make-plugin"]')?.click() },
       {
@@ -1144,7 +1102,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "extensions-safe", label: "扩展：安全模式", hint: "横幅写明为什么没加载扩展、怎么退出；列表里照样标出谁已启用、谁在等批准", build: () => ({
     state: { ...emptyHub(), ...extensionScene(), safeMode: { enabled: true, reason: "上次启动在加载扩展时未能就绪，已自动进入安全模式并跳过所有扩展。" } },
     script: [],
-    route: "#/extensions",
+    route: "#/settings/extensions",
   }) },
   { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、排障记录、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
     const scene = workRounds();
@@ -1181,7 +1139,7 @@ export const SCENARIOS: Scenario[] = [
     const scene = workRounds();
     return {
       ...scene,
-      route: "#/git",
+      route: "#/settings/git",
       state: {
         ...scene.state,
         features: [...FEATURES],
@@ -1316,7 +1274,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "git", label: "Git 页", hint: "一个项目的分支（本地/远程）、带泳道的提交图（HEAD、分支、tag）、选中提交的详情和 diff，顶部是未提交改动数", build: () => ({
     state: { ...emptyHub(), agents: [agent({ name: "Ada", plugin: "claude", role: "worker", cwd: REPO })] },
     script: [],
-    route: "#/git",
+    route: "#/settings/git",
   }) },
 ];
 

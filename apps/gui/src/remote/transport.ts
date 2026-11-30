@@ -51,7 +51,7 @@ export interface HubTransport {
   retryP2p?(): Promise<void>;
   pingP2p?(timeoutMs?: number): Promise<number | null>;
   wakeCheck?(): Promise<"alive" | "dead">;
-  request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply>;
+  request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply>;
   subscribeEvents(
     since: number | undefined,
     onEvent: (rawJson: string) => void,
@@ -698,7 +698,7 @@ export class IrohWasmTransport implements HubTransport {
     }
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
     try {
       const jsonBody = body === undefined ? undefined : JSON.stringify(body);
       const raw = await this.session.request(method, path, jsonBody);
@@ -764,7 +764,7 @@ export class DirectHttpTransport implements HubTransport {
     this.token = record.token;
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
@@ -1164,7 +1164,7 @@ export class HybridTransport implements HubTransport {
       });
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
     const rtc = this.webrtc;
     if (rtc && !rtc.isClosed()) {
       try {

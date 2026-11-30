@@ -9,29 +9,36 @@ test("#/todos goes to the list; pages the hub lacks go to the list too", () => {
   assert.deepEqual(redirectOf(["git"], { ...all, git: false }), []);
   assert.deepEqual(redirectOf(["work", "w1"], { ...all, work: false }), []);
   assert.deepEqual(redirectOf(["lessons"], { ...all, lessons: false }), []);
-  assert.equal(redirectOf(["git"], all), null);
-  assert.equal(redirectOf(["usage"], { git: false, lessons: false, work: false }), null);
+  assert.deepEqual(redirectOf(["settings", "git"], { ...all, git: false }), []);
+  assert.equal(redirectOf(["settings", "git"], all), null);
   assert.equal(featureOf(["s", "a"]), null);
+});
+
+test("the pages that moved into 设置 redirect there, keeping what follows", () => {
+  const none = { git: false, lessons: false, work: false };
+  for (const page of ["usage", "expertise", "extensions", "nodes"]) assert.deepEqual(redirectOf([page], none), ["settings", page]);
+  assert.deepEqual(redirectOf(["git", "/repo"], all), ["settings", "git", "/repo"]);
+  assert.deepEqual(redirectOf(["extensions", "standup"], all), ["settings", "extensions", "standup"]);
+  assert.equal(redirectOf(["settings", "usage"], all), null);
 });
 
 test("narrow: the list is the root, everything else is a pushed screen", () => {
   assert.equal(screenOf([]), "list");
   assert.equal(screenOf(["todos"]), "list");
   assert.equal(screenOf(["s", "a1"]), "main");
-  assert.equal(screenOf(["usage"]), "main");
+  assert.equal(screenOf(["settings", "usage"]), "main");
   assert.equal(screenOf(["settings"]), "main");
 });
 
 test("the settings root keeps the settings list; a sub-page is the detail", () => {
   assert.equal(showsDetail(["settings"]), false);
   assert.equal(showsDetail(["settings", "about"]), true);
-  assert.equal(showsDetail(["usage"]), true);
+  assert.equal(showsDetail(["settings", "git"]), true);
 });
 
 test("pages without a header of their own get the shell's", () => {
-  assert.deepEqual(needsShellHeader(["usage"]), { title: "用量" });
-  assert.deepEqual(needsShellHeader(["git"]), { title: "工具" });
-  assert.equal(needsShellHeader(["expertise"]), null);
+  assert.deepEqual(needsShellHeader(["new"]), { title: "新对话" });
+  assert.equal(needsShellHeader(["settings", "git"]), null);
   assert.equal(needsShellHeader(["s", "a"]), null);
-  assert.equal(needsShellHeader(["extensions", "x"]), null);
+  assert.equal(needsShellHeader(["ext", "x", "y"]), null);
 });

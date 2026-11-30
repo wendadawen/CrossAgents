@@ -42,14 +42,13 @@ export function ExtensionPageView({ extension, id }: { extension: string; id: st
   const snapshot = useExtensions();
   const registration = snapshot.pages.get(`${extension}/${id}`);
   return (
-    <div className="page">
-      <div className="page-inner ext-host">
+    <div className="ext-host">
         <section className="ext-panel" data-ext-panel={extension}>
           <header className="ext-panel-head">
             <span className="ext-panel-title">{registration?.label ?? id}</span>
             <span className="muted small">扩展 {extension}</span>
             <span className="spacer" />
-            <a className="ext-link small" href="#/extensions">
+            <a className="ext-link small" href="#/settings/extensions">
               管理扩展
             </a>
           </header>
@@ -61,7 +60,6 @@ export function ExtensionPageView({ extension, id }: { extension: string; id: st
             )}
           </div>
         </section>
-      </div>
     </div>
   );
 }

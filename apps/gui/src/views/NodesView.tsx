@@ -1,10 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { BookOpen, FolderOpen, GitBranch, Lightbulb, Plug } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import { ApiError, api, errorText } from "../api";
 import { ErrorBox } from "../components";
 import { useHubInfo } from "../hub";
-import type { FeatureSupport } from "../lib/features";
 import { normalizeNodeOs, selectNode, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
 import { RemoteDirPicker } from "../RemoteDirPicker";
@@ -59,13 +58,7 @@ function InlineRenameForm({
   );
 }
 
-export function NodesView({
-  git,
-  lessons,
-}: {
-  git: FeatureSupport;
-  lessons: FeatureSupport;
-}) {
+export function NodesView() {
   const hubInfo = useHubInfo();
   const nodes = useNodes();
   const [error, setError] = useState<string>();
@@ -105,34 +98,14 @@ export function NodesView({
     }
   }
 
-  const tools = [
-    {
-      href: "#/git",
-      label: "Git 仓库",
-      icon: <GitBranch size={15} />,
-      disabled: git.known && (!git.show || git.disabled),
-    },
-    { href: "#/expertise", label: "个人偏好", icon: <Lightbulb size={15} />, disabled: false },
-    {
-      href: "#/lessons",
-      label: "排障经验",
-      icon: <BookOpen size={15} />,
-      disabled: lessons.known && (!lessons.show || lessons.disabled),
-    },
-    { href: "#/extensions", label: "扩展", icon: <Plug size={15} />, disabled: false },
-  ];
-
   return (
-    <div className="ca-detail-main">
-      <div className="ca-root-head">
-        <h2>节点与目录</h2>
+    <div className="ca-nodes">
+      <div className="ca-nodes-bar">
+        <span className="muted small">中心电脑和已接入的节点；浏览目录后可在那里开新对话。</span>
         <a className="ghost small button" href="#/settings/connection">
           接入新节点
         </a>
       </div>
-
-      <div className="ca-root-scroll">
-        <div className="ca-root-inner">
           <ErrorBox error={error || nodes.error || hubInfo.error} />
 
           <div className="ca-nodes-grid">
@@ -243,24 +216,6 @@ export function NodesView({
               </article>
             ))}
           </div>
-
-          <section className="ca-tools-strip">
-            <h3>常用工具</h3>
-            <div className="ca-tools-links">
-              {tools.map((t) => (
-                <a
-                  key={t.href}
-                  href={t.href}
-                  className={`ca-tool-link ${t.disabled ? "off" : ""}`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                </a>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
 
       {pickerTarget && (
         <RemoteDirPicker

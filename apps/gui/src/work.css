@@ -520,6 +520,7 @@ a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2
 .ca-work-set { flex: none; padding: var(--sp-2) var(--sp-3) var(--sp-3) 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); }
 .ca-work-set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--ink-2); }
 .ca-work-set .v3-seg > button { height: 22px; padding: 0 10px; font-size: var(--fs-sm); }
+.ca-work-team { gap: var(--sp-2); }
 .ca-work-foot-err { margin: 0; font-size: var(--fs-sm); color: var(--back); overflow-wrap: anywhere; }
 
 /* ---- The round's end, in the conversation ----------------------------------------------- */

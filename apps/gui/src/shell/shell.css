@@ -134,39 +134,19 @@
   border-radius: 0;
 }
 
-/* ---- Nodes page scroll --------------------------------------------------------------- */
+/* ---- 设置 → 节点 ---------------------------------------------------------------------- */
 
-.ca-root-scroll {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.ca-root-inner {
-  max-width: 920px;
-  margin: 0 auto;
-  padding: 18px 18px 28px;
+.ca-nodes {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 
-.ca-root-head {
+.ca-nodes-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-  flex: none;
-}
-
-.ca-root-head h1,
-.ca-root-head h2 {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
+  gap: var(--sp-3);
 }
 
 .ca-node-card {
@@ -225,51 +205,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.ca-tools-strip {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ca-tools-strip h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.ca-tools-links {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 8px;
-}
-
-.ca-tool-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: var(--page);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.ca-tool-link:hover {
-  background: var(--hover);
-}
-
-.ca-tool-link.off {
-  opacity: 0.5;
 }
 
 /* ---- AdaptiveSheet (Modal on Wide Screens, Bottom Sheet on Narrow Screens) --------- */
@@ -454,10 +389,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .ca-root-inner {
-    padding: 12px 12px 24px;
-  }
-
   .ca-sheet-backdrop {
     align-items: flex-end;
     padding: 0;
@@ -597,8 +528,7 @@ button {
   }
 }
 
-/* The line between 设置 's own list and the links to the pages the icon bar used to lead to
-   (用量, Git, 偏好, 经验, 扩展, 节点); goes with round 5. */
+/* The line between 设置's own sections and the tool pages (用量, Git, 偏好, 经验, 扩展, 节点). */
 .ca-set-nav-sep {
   height: 1px;
   margin: 6px 4px;

@@ -10,7 +10,7 @@ import { BrowserHost } from "./browser";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
-import { buildHash, isToolRoot } from "./lib/routes";
+import { buildHash } from "./lib/routes";
 import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPage } from "./features/conversation-list";
 import { useRunTree } from "./runTree";
@@ -22,16 +22,8 @@ import { HomeView } from "./views/Home";
 import { RunView } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
-import { NodesView } from "./views/NodesView";
-import { UsageView } from "./views/Usage";
-import { ToolTabs } from "./views/ToolTabs";
-import { ExpertiseView } from "./views/Expertise";
-import { LessonsView } from "./views/Lessons/Lessons";
 import { WorkspaceView } from "./views/Workspace";
 import { WorkView } from "./views/Work";
-import { GitView } from "./views/Git";
-import { ExtensionDetail } from "./extensions/page/Detail";
-import { ExtensionsView } from "./extensions/page/Extensions";
 import { ExtensionPageView } from "./extensions/page/Host";
 import { useFeatureSupport } from "./lib/features";
 import { TitleTipLayer } from "./TitleTip";
@@ -242,9 +234,6 @@ export function App() {
   /** What the tabs follow here; pages with neither conversation nor run have no docks. */
   let tools: Pick<Parameters<typeof ToolColumn>[0], "follow" | "task" | "run" | "onClose" | "onCloseTask"> | null = null;
   switch (redirect ? "" : section) {
-    case "nodes":
-      main = <NodesView git={git} lessons={lessons} />;
-      break;
     case "new":
       main = <HomeView />;
       break;
@@ -283,27 +272,12 @@ export function App() {
       // Legacy #/agents links now route to 设置 → AI 服务.
       main = <SettingsView page="services" />;
       break;
-    case "usage":
-      main = <UsageView />;
-      break;
-    case "expertise":
-      main = <ExpertiseView />;
-      break;
-    case "lessons":
-      main = <LessonsView />;
-      break;
     case "settings":
-      main = <SettingsView page={a} />;
+      main = <SettingsView page={a} rest={route.slice(2)} />;
       break;
-    // 扩展: the list, one extension's approval screen, and pages an extension registered.
-    case "extensions":
-      main = a ? <ExtensionDetail name={a} /> : <ExtensionsView />;
-      break;
+    // A page an extension registered, laid out like 设置 → 扩展.
     case "ext":
-      main = a && b ? <ExtensionPageView extension={a} id={b} /> : <ExtensionsView />;
-      break;
-    case "git":
-      main = <GitView path={a} />;
+      main = <SettingsView page="extensions">{a && b ? <ExtensionPageView extension={a} id={b} /> : undefined}</SettingsView>;
       break;
     default:
       main = <HomeView />;
@@ -334,7 +308,6 @@ export function App() {
         </div>
       )}
       <main className="main">
-        {!mismatch && isToolRoot(route) && <ToolTabs section={section} />}
         {mismatch ? <VersionMismatchView {...mismatch} /> : main}
       </main>
       {below && tools && (

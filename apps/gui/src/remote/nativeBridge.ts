@@ -241,7 +241,7 @@ export class TauriNativeIrohTransport implements HubTransport {
     }
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
     const tauri = getTauriCore();
     if (!tauri || this.closed) {
       throw new TransportError("hub_offline", "连接已断开");

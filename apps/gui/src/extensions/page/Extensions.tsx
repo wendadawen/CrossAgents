@@ -59,12 +59,7 @@ export function ExtensionsView() {
   };
 
   return (
-    <>
-      <div className="topbar">
-        <span className="title">扩展</span>
-      </div>
-      <div className="page">
-        <div className="page-inner ext-page">
+    <div className="ext-page">
           <SafeModeBanner state={safe} />
           <MakePlugin want={want} onWant={setWant} onMake={makePlugin} />
           {error && <ErrorBox error={error} />}
@@ -95,9 +90,7 @@ export function ExtensionsView() {
             {!rows.length && !list.loading && !list.error && <Empty />}
           </section>
           <SettingsBlocks blocks={blocks} handlersFor={handlersFor} />
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
