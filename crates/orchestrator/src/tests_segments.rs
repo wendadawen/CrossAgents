@@ -41,6 +41,8 @@ struct RecordingHost {
     notices: Mutex<Vec<String>>,
     clones: std::sync::atomic::AtomicUsize,
     busy: std::sync::atomic::AtomicBool,
+    /// A driver that cannot resume a session in another directory (`move_cwd: false`).
+    pinned: std::sync::atomic::AtomicBool,
     /// What routing says to every dispatch (quota): as planned unless a test says otherwise.
     route: std::sync::Mutex<crate::host::RouteDecision>,
 }
@@ -149,7 +151,7 @@ impl AgentHost for RecordingHost {
         self.busy.load(std::sync::atomic::Ordering::SeqCst)
     }
     async fn can_move(&self, _: &Agent) -> bool {
-        true
+        !self.pinned.load(std::sync::atomic::Ordering::SeqCst)
     }
     async fn route(
         &self,
@@ -278,6 +280,7 @@ impl Fixture {
             notices: Mutex::default(),
             clones: Default::default(),
             busy: Default::default(),
+            pinned: Default::default(),
             route: Default::default(),
         });
         let orchestrator = Orchestrator::new(
@@ -1353,4 +1356,60 @@ async fn a_worker_that_hits_its_limit_goes_on_in_a_new_session_on_the_other_acco
         after.handoffs.last().unwrap().kind,
         crossagents_core::HandoffKind::Reroute
     );
+}
+
+#[tokio::test]
+async fn a_lead_that_cannot_move_opens_a_new_session_in_the_run_checkout_and_goes_home() {
+    let f = Fixture::new().await;
+    f.host
+        .pinned
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // A planner with a conversation of its own (not a new one): Max, free.
+    let dir = f.orchestrator.integration_path(&f.run);
+    let (lead, copied) = f
+        .orchestrator
+        .lead_in(&f.max, f.run.id, &dir)
+        .await
+        .expect("the lead opens a segment instead of waiting");
+    assert!(!copied, "no copy of it is made");
+    assert_eq!(lead.id, f.max.id);
+    assert_eq!(f.agents().await, 4, "no agent was added");
+    assert_eq!(f.host.clones.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let segments = f.host.segments().await;
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].0, f.max.id);
+    assert_eq!(segments[0].1, dir);
+    assert_eq!(segments[0].2.session, SegmentSession::New);
+    let claim = f.claim_of(f.max.id).await.expect("held for the run");
+    assert_eq!(claim.run_id, f.run.id);
+    assert_eq!(claim.role, ClaimRole::Lead);
+    assert!(!claim.fresh);
+    // The run lets go: back to its own conversation.
+    f.orchestrator.let_go(f.run.id, f.max.id).await.unwrap();
+    assert!(f.claim_of(f.max.id).await.is_none());
+    assert_eq!(
+        f.host.moves.lock().await.last(),
+        Some(&Move::Home(f.max.id))
+    );
+    let record = f.store.get_agent(&AgentKey::Id(f.max.id)).await.unwrap();
+    assert_eq!(record.cwd, record.home());
+}
+
+#[tokio::test]
+async fn a_lead_that_cannot_move_and_is_held_elsewhere_is_busy() {
+    let f = Fixture::new().await;
+    f.host
+        .pinned
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let dir = f.orchestrator.integration_path(&f.run);
+    f.orchestrator
+        .claim(&f.max, f.run.id, None, ClaimRole::Lead, false)
+        .await
+        .unwrap();
+    let err = f
+        .orchestrator
+        .lead_in(&f.max, RunId::new(), &dir)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Busy(_)), "{err:?}");
 }
