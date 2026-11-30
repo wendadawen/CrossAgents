@@ -208,6 +208,73 @@ body,
   background: var(--you);
 }
 
+/* The round's side opened over the conversation (RunSide NarrowSide): where the round stands
+   in one line, the ticks, then the tasks; the round picker is a small control at the end. */
+.ca-work-side.narrow .ca-work-now {
+  flex: none;
+  padding: var(--sp-1) 18px var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.ca-work-now-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ca-work-now-n {
+  color: var(--ink-2);
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.ca-work-now-pick {
+  margin-left: auto;
+  min-width: 0;
+}
+
+.ca-work-now-say {
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--fs-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ca-work-mini.wide {
+  max-width: 100%;
+  margin-top: var(--sp-2);
+}
+
+.ca-work-side.narrow .ca-work-tasks {
+  flex: 0 1 auto;
+}
+
+.ca-work-side.narrow .ca-work-task {
+  min-height: 44px;
+}
+
+.ca-work-more {
+  flex: none;
+  align-self: flex-start;
+  min-height: 44px;
+  margin: 0 6px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--act);
+  font-size: var(--fs-ui);
+}
+
+.ca-work-empty {
+  margin: 0;
+  padding: var(--sp-3) 18px;
+  color: var(--ink-3);
+  font-size: var(--fs-ui);
+}
+
 /* ---- The conversation -------------------------------------------------------------------- */
 
 @media (max-width: 759px) {
