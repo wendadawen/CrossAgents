@@ -4,7 +4,7 @@ import type { HumanItem } from "@bindings/HumanItem";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { DEFAULT_POLICY, presetPolicy } from "./policy.ts";
-import { todoCount, todoItems, visibleTodos, type TodoRun } from "./todos.ts";
+import { dismissTodo, dismissedTodoKeys, todoCount, todoItems, visibleTodos, type TodoItem, type TodoRun } from "./todos.ts";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const at = (hour: number) => `2026-11-01T${String(hour).padStart(2, "0")}:00:00Z`;
@@ -160,4 +160,79 @@ test("todos stay until the hub records an answer, however often they are derived
   assert.equal(visibleTodos(todos, { expanded: true }).items.length, 4);
   assert.deepEqual(derive(items), todos);
   assert.equal(derive(items.map((i) => (i.id === "1" ? { ...i, status: "answered" } : i))).length, 3);
+});
+
+const landing = { mode: "merge", by: "lead", reference: "abc123", at: at(9) } as NonNullable<Run["landed"]>;
+
+test("a failed run that already landed is no longer a todo; an unlanded failure still is", () => {
+  const landed = run({ id: "landed", status: "failed", landed: landing, note: "1 of 9 tasks did not merge" });
+  assert.deepEqual(derive([], [{ run: landed, tasks: [] }]), []);
+  const unlanded = run({ id: "unlanded", status: "failed", landed: null, note: "1 of 9 tasks did not merge" });
+  assert.equal(derive([], [{ run: unlanded, tasks: [] }]).length, 1);
+  // Only a failed run is exempt by landing; a paused one still needs the person.
+  const paused = run({ id: "paused", status: "paused", landed: landing });
+  assert.equal(derive([], [{ run: paused, tasks: [] }]).length, 1);
+});
+
+test("a failed run superseded by a later round of the same work is no longer a todo", () => {
+  const first = run({ id: "round-1", work_id: "w1", status: "failed", created_at: at(1), note: "first" });
+  const second = run({ id: "round-2", work_id: "w1", status: "running", created_at: at(5) });
+  const other = run({ id: "other-work", work_id: "w2", status: "failed", created_at: at(2), note: "other" });
+  const standalone = run({ id: "standalone", work_id: null, status: "failed", created_at: at(1), note: "standalone" });
+  const result = derive([], [{ run: first, tasks: [] }, { run: second, tasks: [] }, { run: other, tasks: [] }, { run: standalone, tasks: [] }]);
+  assert.deepEqual(result.map((item) => item.id).sort(), ["other-work", "standalone"]);
+  // The newest round of a failed work is what the person must look at.
+  const latest = run({ id: "round-3", work_id: "w1", status: "failed", created_at: at(7), note: "latest" });
+  const after = derive([], [{ run: first, tasks: [] }, { run: second, tasks: [] }, { run: latest, tasks: [] }]);
+  assert.deepEqual(after.map((item) => item.id), ["round-3"]);
+  // With the newest round failed, only it remains; the older failed round is superseded.
+  assert.equal(derive([], [{ run: first, tasks: [] }, { run: latest, tasks: [] }]).length, 1);
+});
+
+test("a dismissed failure stays hidden for that wait and shows again after a new wait", () => {
+  const failed = { ...run({ id: "dismiss-me", status: "failed", note: "boom", created_at: at(1) }), pending_since: at(3) };
+  const details = [{ run: failed, tasks: [] }];
+  const [shown] = derive([], details);
+  assert.equal(shown.since, at(3));
+  assert.equal(todoItems({ items: [], runs: details, now, dismissed: new Set([`failure:dismiss-me\u0000${at(3)}`]) }).length, 0);
+  // A later wait (new pending_since) is a new fact.
+  const again = [{ run: { ...failed, pending_since: at(8) }, tasks: [] }];
+  assert.equal(todoItems({ items: [], runs: again, now, dismissed: new Set([`failure:dismiss-me\u0000${at(3)}`]) }).length, 1);
+});
+
+test("知道了 removes a failure, persists it on this device, and leaves other kinds alone", () => {
+  const writes = new Map<string, string>();
+  const fake = {
+    getItem: (key: string) => writes.get(key) ?? null,
+    setItem: (key: string, value: string) => writes.set(key, value),
+  };
+  Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true });
+  try {
+    const failed = run({ id: "ack-run", status: "failed", note: "x", created_at: at(1) });
+    const details = [{ run: failed, tasks: [] }];
+    const [item] = derive([], details);
+    dismissTodo(item);
+    assert.equal(derive([], details).length, 0);
+    assert.ok(dismissedTodoKeys().size >= 1);
+    assert.ok([...writes.values()].some((value) => value.includes("ack-run")));
+    // Non-failure kinds are never dismissed by this path.
+    const question: TodoItem = { id: "q", agent: "leo", kind: "question", summary: "q", action: "answer", href: undefined, since: at(1) };
+    dismissTodo(question);
+    assert.equal(derive([human("q")]).length, 1);
+  } finally {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("when storage is unavailable, the dismissal still holds for this session", () => {
+  const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+  Object.defineProperty(globalThis, "localStorage", { value: broken, configurable: true });
+  try {
+    const failed = run({ id: "blocked-run", status: "failed", note: "x", created_at: at(1) });
+    const details = [{ run: failed, tasks: [] }];
+    dismissTodo(derive([], details)[0]);
+    assert.equal(derive([], details).length, 0);
+  } finally {
+    Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });
