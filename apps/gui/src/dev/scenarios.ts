@@ -435,6 +435,9 @@ export const SCENARIOS: Scenario[] = [
       "- [unblock] Run polish: #e is unblocked now that #d landed on the run branch",
       "- [silent] Watch (w3): the nightly checks of the desktop build passed on all three platforms",
     ]), from: { kind: "notice" }, minutesAgo: 0.1, queued: true, items: [] });
+    // A person's message that carried notices along: nothing about them under its bubble.
+    const own = t.turns.find((x) => !x.from || x.from.kind === "human");
+    if (own) own.notices = ["Reminder r1 fired: check the release build"];
     t.turns.splice(1, 0, read.turn);
     t.turns.push(waiting.turn);
     return scene;
