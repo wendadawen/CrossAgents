@@ -237,6 +237,15 @@ export function App() {
   const workHere = workRoute && workInfo.data?.work.id === workRoute ? workInfo.data : undefined;
   const workRun = b ?? workHere?.runs.slice().sort((x, y) => x.created_at.localeCompare(y.created_at)).pop()?.id;
 
+  // A run's page follows its Leader too (the planner).
+  const runRoute = section === "runs" ? a : undefined;
+  const runInfo = useHubData(
+    () => (runRoute ? api.getRun(runRoute) : Promise.resolve(null)),
+    [runRoute],
+    (e) => e.type.startsWith("run."),
+  );
+  const runLead = runRoute && runInfo.data?.run.id === runRoute ? runInfo.data.run.planner : undefined;
+
   // `#/runs/<id>/graph` (a link the person can be sent; the mock previews too) opens 提交图.
   const graphRoute = section === "runs" && b === "graph" ? a : undefined;
   useEffect(() => {
@@ -319,6 +328,7 @@ export function App() {
       if (a && routeTask)
         tools = {
           task: { run: a, task: routeTask },
+          follow: runLead,
           run: a,
           onClose: () => {
             closeTools();
@@ -326,7 +336,7 @@ export function App() {
           },
           onCloseTask: () => replaceNavigate("runs", a),
         };
-      else if (a) tools = { run: a, onClose: closeTools };
+      else if (a) tools = { follow: runLead, run: a, onClose: closeTools };
       break;
     case "s":
       main = a ? (

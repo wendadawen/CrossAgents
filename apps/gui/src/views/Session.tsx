@@ -101,10 +101,11 @@ function rankTask(status: RunDetail["tasks"][number]["status"]): number {
  * that carries the run's facts uses this for its 面板 button; nothing is moved back into the
  * conversation when the rail does not fit.
  */
-const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void }>({
+const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void; canShowRail: boolean }>({
   narrow: false,
   open: false,
   toggle: () => {},
+  canShowRail: false,
 });
 
 export const useSideSlot = () => useContext(SideSlot);
@@ -344,7 +345,7 @@ export function SessionView({
 
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
-    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d) }}>
+    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d), canShowRail: railOff && !toolsOpen && width >= (side ? SIDE_ROOM : RAIL_ROOM) }}>
       <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side ca-work-pane" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
         <Header
           agent={agent}
@@ -1723,10 +1724,10 @@ function ToolsToggle() {
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);
   const below = shownTab({ ...bottom, tabs: bottom.tabs.filter(shows) });
   const { hidden: railHidden } = useRail();
-  const phone = useIsNarrow();
+  const { canShowRail } = useSideSlot();
   return (
     <>
-      {railHidden && !phone && (
+      {railHidden && canShowRail && (
         <button className="v3-ib ca-chat-tool" onClick={toggleRail} title="打开侧栏" aria-label="打开侧栏">
           <PanelRight size={16} aria-hidden="true" />
         </button>
