@@ -5,7 +5,8 @@ import { RefreshCw } from "lucide-react";
 import { api, errorText } from "./api";
 import { onHubReset } from "./hub";
 import { isImeEvent } from "./lib/ime";
-import { egressScanTitle, formatEgressLabel, type HubPerspective } from "./lib/perspective";
+import { egressScanTitle, type HubPerspective } from "./lib/perspective";
+import { formatProxyOptionLabel, proxyValueName } from "./lib/network";
 import { useHubPerspective } from "./lib/usePerspective";
 
 /** `config.proxy` on an agent: `"direct"`, a proxy URL, or `null` (follow account/system). */
@@ -21,17 +22,12 @@ export function shortProxyLabel(proxy: string | null | undefined): string {
   return proxy.replace(/^https?:\/\//i, "");
 }
 
+/** One picker line: region, a name with no address in it, latency (lib/network.ts). */
 export function formatCandidateOption(
   c: EgressCandidate,
   perspective: HubPerspective = { remote: false },
 ): string {
-  const label = formatEgressLabel(c.label, c.source, perspective);
-  if (c.ip) {
-    const region = c.country ? `[${c.country}] ` : "";
-    const rtt = c.latency_ms != null ? ` (${c.latency_ms}ms)` : "";
-    return `${region}${c.ip} · ${label}${rtt}`;
-  }
-  return `${label}（无法探测出口 IP）`;
+  return formatProxyOptionLabel(c, perspective);
 }
 
 let cachedCandidates: EgressCandidate[] | undefined;
@@ -175,7 +171,7 @@ export function EgressPicker({
           onChange={(e) => onChange(e.target.value ? e.target.value : null)}
         >
           <option value="">{defaultLabel}</option>
-          {!hasCurrent && <option value={current}>{current}（当前已配）</option>}
+          {!hasCurrent && <option value={current}>{proxyValueName(current)}（当前已配）</option>}
           {candidates.map((c) => (
             <option key={c.value} value={c.value}>
               {formatCandidateOption(c, perspective)}

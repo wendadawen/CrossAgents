@@ -150,7 +150,8 @@ export function SessionView({
   sideLabel?: string;
   rounds?: RoundMark[];
 }) {
-  const { transcript, error, reload } = useSession(name);
+  // A long conversation opens on its last turns; the earlier ones come as it is scrolled up.
+  const { transcript, error, reload, loadEarlier: fetchEarlier } = useSession(name, { page: HISTORY_PAGE });
   const tree = useRunTree();
   const agents = useAgents();
   const [draft, setDraft] = useState("");
@@ -362,7 +363,7 @@ export function SessionView({
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
         <LeadStateContext.Provider value={{ working: !!runningTurn, personSentAt: lastPersonSentAt(turns) }}>
-        <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} focusMessageId={focusMessageId}>
+        <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} hasMore={!!transcript.has_more} olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)} fetchEarlier={fetchEarlier} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} focusMessageId={focusMessageId}>
           {outgoing.map((m) => (
             <Sending key={m.key} message={m} agent={agent} />
           ))}
@@ -1040,10 +1041,18 @@ function Conversation({
   top,
   rounds,
   focusMessageId,
+  hasMore = false,
+  olderCount = 0,
+  fetchEarlier,
   children,
 }: {
   agent: Agent;
   turns: TranscriptTurn[];
+  /** The hub has turns before the first of `turns` (a paged session): `fetchEarlier` brings them. */
+  hasMore?: boolean;
+  /** How many turns the hub has before the loaded ones. */
+  olderCount?: number;
+  fetchEarlier?: (all?: boolean) => Promise<TranscriptTurn[]>;
   switches: ModelSwitch[];
   /** The handoffs of the tasks in every run this agent leads. */
   handoffs: Handoff[];
@@ -1076,15 +1085,48 @@ function Conversation({
   const entries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [key]);
   const notes = [...switches, ...handoffs, ...works, ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id }))];
 
-  function loadEarlier() {
+  const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
+  const fetchingRef = useRef(false);
+
+  /** `asked`: the person pressed the button (a failed fetch is retried only then, not on every scroll). */
+  function loadEarlier(asked = false) {
     const el = ref.current;
-    if (!el || first === 0 || pendingScroll.current) return;
+    if (!el || pendingScroll.current || fetchingRef.current) return;
+    if (first === 0) {
+      if (hasMore && fetchEarlier && (asked || fetching !== "failed")) fetchOlder();
+      return;
+    }
     const id = turns[first].message_id;
     const anchor = findTurn(el, id);
     if (!anchor) return;
     stick.current = false;
     pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
     setFirstTurn(turns[Math.max(0, first - HISTORY_PAGE)].message_id);
+  }
+
+  /** Every turn loaded is shown: ask the hub for the page before them, and keep the view where it was. */
+  function fetchOlder() {
+    const id = turns[0]?.message_id;
+    if (!id || !fetchEarlier) return;
+    fetchingRef.current = true;
+    setFetching("loading");
+    stick.current = false;
+    fetchEarlier().then(
+      (older) => {
+        fetchingRef.current = false;
+        setFetching("idle");
+        const shown = older.find(inConversation);
+        const el = ref.current;
+        const anchor = el && findTurn(el, id);
+        if (!shown || !el || !anchor) return;
+        pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
+        setFirstTurn(shown.message_id);
+      },
+      () => {
+        fetchingRef.current = false;
+        setFetching("failed");
+      },
+    );
   }
 
   function jumpTo(id: string) {
@@ -1106,9 +1148,17 @@ function Conversation({
   }
 
   const jumpedRef = useRef<string | undefined>(undefined);
+  const askedAllFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!focusMessageId || jumpedRef.current === focusMessageId) return;
-    if (!turns.some((t) => t.message_id === focusMessageId)) return;
+    if (!turns.some((t) => t.message_id === focusMessageId)) {
+      // A search result older than the loaded pages: bring the rest of the conversation once.
+      if (hasMore && fetchEarlier && askedAllFor.current !== focusMessageId) {
+        askedAllFor.current = focusMessageId;
+        void fetchEarlier(true).catch(() => {});
+      }
+      return;
+    }
     jumpedRef.current = focusMessageId;
     jumpTo(focusMessageId);
   }, [focusMessageId, turns]);
@@ -1146,9 +1196,13 @@ function Conversation({
       >
         <div className="convo-inner">
           {top}
-          {first > 0 && (
-            <button type="button" className="ghost small conversation-earlier" onClick={loadEarlier}>
-              加载更早的消息（还有 {first} 回合）
+          {(first > 0 || hasMore) && (
+            <button type="button" className="ghost small conversation-earlier" onClick={() => loadEarlier(true)} disabled={fetching === "loading"}>
+              {fetching === "loading"
+                ? "正在加载更早的消息…"
+                : fetching === "failed"
+                  ? "没能加载更早的消息，点这里重试"
+                  : `加载更早的消息（还有 ${first + olderCount} 回合）`}
             </button>
           )}
           {turns.length === 0 && !top && (

@@ -16,6 +16,8 @@ import { supportNote } from "../lib/attachments";
 import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
 import { queueSourceLabel } from "../lib/queueSource";
+import { inQueue, waitingNotice } from "../lib/conversation";
+import { NoticeStrip } from "./NoticeStrip";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
 import { useIsTouch } from "../lib/useInputMode";
@@ -39,7 +41,19 @@ const QUEUE_OPEN = "crossagents.queueOpen";
  * 排队中 · 原因 on the bubble itself (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). These are shown
  * as they are; the hub owns when they go out.
  */
-export function QueuePanel({ agent, agents, queued, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
+export function QueuePanel({ agent, agents, queued: waiting, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
+  // System notices never wait in 排队: they have their own line, gone once delivered.
+  const notices = waiting.filter(waitingNotice);
+  const queued = waiting.filter(inQueue);
+  return (
+    <>
+      <NoticeStrip waiting={notices} />
+      <Queue agent={agent} agents={agents} queued={queued} delivery={delivery} compact={compact} />
+    </>
+  );
+}
+
+function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact: boolean }) {
   const [remembered, setRemembered] = useState(() => {
     try {
       return localStorage.getItem(QUEUE_OPEN) !== "0";

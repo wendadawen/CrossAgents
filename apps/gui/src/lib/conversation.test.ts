@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, withoutWithdrawn } from "./conversation.ts";
+import { agentStateWord, answerOf, contextLevel, inConversation, inNextUp, inQueue, isNotice, isPerson, questionsFrom, sentByPerson, tokenCount, typedByPerson, waitingNotice, keepEarlier, withEarlier, withoutWithdrawn } from "./conversation.ts";
 
 const turn = (id: string, from: { kind: string } | null, started = false) => ({
   message_id: id,
@@ -48,6 +48,24 @@ test("an orchestration message waits in 接下来 until it starts", () => {
   assert.equal(inNextUp(waiting), true);
   assert.equal(inConversation({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), true);
   assert.equal(inNextUp({ ...waiting, started_at: "2026-11-29T10:00:00Z" }), false);
+  assert.equal(inQueue(waiting), true);
+  assert.equal(waitingNotice(waiting), false);
+});
+
+test("a system notice never waits in 排队: it is the notice line until it starts, then the conversation's", () => {
+  const notice = turn("n", { kind: "notice" });
+  assert.equal(isNotice(notice.from), true);
+  assert.equal(inQueue(notice), false);
+  assert.equal(waitingNotice(notice), true);
+  assert.equal(inConversation(notice), false);
+  const read = { ...notice, started_at: "2026-11-29T10:00:00Z" };
+  assert.equal(waitingNotice(read), false);
+  assert.equal(inQueue(read), false);
+  assert.equal(inConversation(read), true);
+  // The person's own messages are not notices, and neither is a teammate's.
+  assert.equal(isNotice({ kind: "human" }), false);
+  assert.equal(isNotice({ kind: "agent" }), false);
+  assert.equal(isNotice(null), false);
 });
 
 test("an answer is the person's, but not words they typed", () => {
@@ -107,4 +125,34 @@ test("isPerson: the person's words and their answers, and old messages without a
   assert.equal(isPerson({ kind: "agent" }), false);
   assert.equal(isPerson({ kind: "orchestrator" }), false);
   assert.equal(isPerson({ kind: "notice" }), false);
+});
+
+const ids = (turns: { message_id: string }[]) => turns.map((t) => t.message_id).join(",");
+const t = (message_id: string) => ({ message_id });
+
+test("an earlier page goes in front of the turns, without repeating one already there", () => {
+  assert.equal(ids(withEarlier([t("c"), t("d")], [t("a"), t("b"), t("c")])), "a,b,c,d");
+  const turns = [t("c")];
+  assert.equal(withEarlier(turns, []), turns, "nothing earlier: the same array");
+  assert.equal(withEarlier(turns, [t("c")]), turns);
+});
+
+test("a reloaded last page keeps the earlier turns the person scrolled up to", () => {
+  const current = { turns: [t("a"), t("b"), t("c"), t("d")], has_more: false };
+  const incoming = { turns: [t("c"), t("d"), t("e")], has_more: true, total_turns: 5 };
+  const kept = keepEarlier(current, incoming);
+  assert.equal(ids(kept.turns), "a,b,c,d,e");
+  assert.equal(kept.has_more, false, "what is still earlier is what the kept turns say");
+  assert.equal(kept.total_turns, 5);
+});
+
+test("a reloaded page that does not meet the turns, or holds them all, is taken as it is", () => {
+  const current = { turns: [t("a"), t("b")], has_more: true };
+  const gap = { turns: [t("x"), t("y")], has_more: true };
+  assert.equal(keepEarlier(current, gap), gap);
+  const all = { turns: [t("a"), t("b"), t("c")], has_more: false };
+  assert.equal(keepEarlier(current, all), all);
+  assert.equal(keepEarlier(undefined, gap), gap);
+  const same = { turns: [t("a"), t("b"), t("c")], has_more: true };
+  assert.equal(keepEarlier(current, same), same, "it starts where the turns start: nothing to keep");
 });

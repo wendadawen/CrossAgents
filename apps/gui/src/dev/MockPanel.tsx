@@ -20,7 +20,7 @@ export function MockPanel({ current, narrow, go }: { current: string; narrow: bo
     return (
       <button className="mock-pill" onClick={() => setOpen(true)} title="mock 预览：切换场景">
         <span className="mock-dot" /> Mock · {scenario?.label ?? current}
-        {narrow ? " · 900px" : ""}
+        {narrow ? ` · ${new URLSearchParams(window.location.search).get("w") ?? 900}px` : ""}
       </button>
     );
   }

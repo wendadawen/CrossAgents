@@ -355,6 +355,60 @@ export function RunNeeds({ run, asks, agents, place }: { run: Run; asks: HumanIt
   );
 }
 
+/** How many task rows the phone's sheet shows before 「还有 N 个」. */
+const NARROW_TASKS = 6;
+
+/**
+ * The same side where it opens over the conversation (a phone, a narrow window): the count done
+ * as the one big number, one line that says where the round stands, the ticks, then the first tasks, each opening its task. The round
+ * picker is a small control beside the state; what waits on the person stands above the
+ * conversation already (RunNeeds place="top").
+ */
+function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: Task[]; lines: Line[]; picker?: ReactNode; selected?: string }) {
+  const [all, setAll] = useState(false);
+  const word = runWord(run, tasks);
+  const done = lines.filter((l) => l.word.tone === "ok").length;
+  const shown = all ? lines : lines.slice(0, NARROW_TASKS);
+  return (
+    <div className="ca-work-side narrow">
+      <div className="ca-work-now">
+        <div className="ca-work-now-top">
+          {lines.length > 0 && (
+            <span className="ca-work-now-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
+              <b>{done}</b>
+              <span>/ {lines.length}</span>
+            </span>
+          )}
+          <span className="ca-work-now-pick">{picker}</span>
+        </div>
+        <p className="ca-work-now-say" title={word.detail}>
+          <StateWordV3 word={word} />
+          <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
+        </p>
+        {lines.length > 0 && (
+          <div className="ca-work-mini wide" aria-hidden="true">
+            {lines.map((l) => (
+              <i key={l.key} className={l.word.tone} />
+            ))}
+          </div>
+        )}
+      </div>
+      {lines.length > 0 ? (
+        <>
+          <TaskLines lines={shown} selected={selected} />
+          {lines.length > shown.length && (
+            <button type="button" className="ca-work-more" onClick={() => setAll(true)}>
+              还有 {lines.length - shown.length} 个任务
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
+      )}
+    </div>
+  );
+}
+
 /**
  * The round's side: progress, what waits on the person, the tasks. `picker` is the work
  * group's round picker (第 N 轮 ⌄); a run's own page has none.
@@ -374,8 +428,10 @@ export function RunSide({
   picker?: ReactNode;
   selectedTask?: string;
 }) {
+  const { narrow } = useSideSlot();
   const lines = linesOf(run, tasks, agents);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
+  if (narrow) return <NarrowSide run={run} tasks={tasks} lines={lines} picker={picker} selected={selected} />;
   return (
     <div className="ca-work-side">
       <Progress lines={lines} picker={picker} />

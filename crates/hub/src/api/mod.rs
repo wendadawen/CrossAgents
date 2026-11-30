@@ -125,6 +125,8 @@ pub struct AppState {
     pub web_push: Arc<crate::web_push::WebPushService>,
     /// Pure-Rust WebRTC DataChannel P2P gateway (`POST /v1/link/webrtc/offer`).
     pub webrtc: Arc<crate::webrtc::WebRtcService>,
+    /// Each agent's conversation as last folded: a request reads only the events after it.
+    pub folds: crate::transcript::FoldCache,
 }
 
 impl AppState {
@@ -1382,19 +1384,39 @@ async fn agent_settings(
 }
 
 /// Folds every stored event of `agent` up to now.
-async fn fold_agent(state: &AppState, agent: AgentId) -> Result<crate::transcript::Fold, AppError> {
-    let mut fold = crate::transcript::Fold::default();
+/// The agent's conversation folded from its stored events, brought up to date: the cached fold
+/// (`AppState::folds`) plus the events after the seq it had read. The slot stays locked while
+/// the guard lives, so callers read it and let it go.
+async fn fold_agent(
+    state: &AppState,
+    agent: AgentId,
+) -> Result<tokio::sync::OwnedMutexGuard<crate::transcript::FoldSlot>, AppError> {
+    let mut slot = state.folds.lock(agent).await;
+    // Every event committed by now has a seq up to `head`: once those are folded, the next
+    // request starts after it (events are committed in seq order).
+    let head = state.store().latest_event_seq().await?;
+    let before = slot.fold.last_seq;
+    let fresh = slot.scanned == 0;
     loop {
-        let page = state
-            .store()
-            .agent_events(agent, fold.last_seq, EVENT_PAGE)
-            .await?;
+        let after = slot.scanned.max(slot.fold.last_seq);
+        let page = match state.store().agent_events(agent, after, EVENT_PAGE).await {
+            Ok(page) => page,
+            Err(err) => {
+                // A fold read halfway is still whole up to its `last_seq`, but start clean.
+                *slot = Default::default();
+                return Err(err.into());
+            }
+        };
         if page.is_empty() {
             break;
         }
-        page.iter().for_each(|e| fold.push(e));
+        page.iter().for_each(|e| slot.fold.push(e));
     }
-    Ok(fold)
+    slot.scanned = head.max(slot.fold.last_seq).max(slot.scanned);
+    if fresh || slot.fold.last_seq != before {
+        state.folds.sized(agent, slot.fold.approx_bytes());
+    }
+    Ok(slot)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1420,14 +1442,15 @@ async fn transcript(
     // Clients follow the global stream from `last_seq`. Read the head first: every event
     // of this agent up to it is then folded in, and later ones arrive on the stream.
     let head = state.store().latest_event_seq().await?;
-    let mut fold = fold_agent(&state, agent.id).await?;
+    let slot = fold_agent(&state, agent.id).await?;
+    let fold = &slot.fold;
     let slim = query.slim.unwrap_or(false);
     let paginated = query.limit.is_some() || query.before.is_some() || slim;
-    let (total_turns, has_more) = if paginated {
-        let (total, more) = fold.slice_turns(query.limit, query.before, slim);
-        (Some(total), Some(more))
+    let (turns, total_turns, has_more) = if paginated {
+        let (turns, total, more) = fold.page(query.limit, query.before, slim);
+        (turns, Some(total), Some(more))
     } else {
-        (None, None)
+        (fold.turns.clone(), None, None)
     };
     // The conversation's spend includes its recruits': nothing is spent out of sight.
     // Skip scanning recruits on `slim=true` progressive mobile requests to keep latency minimal.
@@ -1437,12 +1460,8 @@ async fn transcript(
         let mut costs = vec![fold.usage.as_ref().and_then(|u| u.cost_usd)];
         for recruit in state.store().list_agents().await? {
             if recruit.recruiter() == Some(agent.id) {
-                costs.push(
-                    fold_agent(&state, recruit.id)
-                        .await?
-                        .usage
-                        .and_then(|u| u.cost_usd),
-                );
+                let recruit = fold_agent(&state, recruit.id).await?;
+                costs.push(recruit.fold.usage.as_ref().and_then(|u| u.cost_usd));
             }
         }
         costs
@@ -1451,8 +1470,8 @@ async fn transcript(
             .then(|| costs.iter().flatten().sum())
     };
     let in_error = agent.status == crossagents_core::AgentStatus::Error;
-    let error = in_error.then_some(fold.last_error).flatten();
-    let exit = in_error.then_some(fold.last_exit).flatten();
+    let error = in_error.then(|| fold.last_error.clone()).flatten();
+    let exit = in_error.then(|| fold.last_exit.clone()).flatten();
     let capabilities = state.runtime.capabilities(&agent).await;
     // What the session does with messages, from the hub's inbox: one answer for "busy" and
     // "next" (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
@@ -1462,9 +1481,9 @@ async fn transcript(
         driver: driver_kind,
         capabilities,
         delivery,
-        turns: fold.turns,
-        usage: fold.usage,
-        switches: fold.switches,
+        turns,
+        usage: fold.usage.clone(),
+        switches: fold.switches.clone(),
         conversation_cost_usd,
         error,
         exit,
@@ -1480,8 +1499,8 @@ async fn tool_call_detail(
     Path((key, tool_call_id)): Path<(String, String)>,
 ) -> ApiResult<Json<ToolCallDetailResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    let mut fold = fold_agent(&state, agent.id).await?;
-    let (output, detail) = fold.take_tool_call(&tool_call_id).ok_or_else(|| {
+    let slot = fold_agent(&state, agent.id).await?;
+    let (output, detail) = slot.fold.tool_call(&tool_call_id).ok_or_else(|| {
         AppError::new(
             StatusCode::NOT_FOUND,
             ErrorCode::NotFound,
@@ -1504,7 +1523,8 @@ async fn turn_diff(
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
-    let mut fold = fold_agent(&state, agent.id).await?;
+    let slot = fold_agent(&state, agent.id).await?;
+    let fold = &slot.fold;
     let not_found = || {
         AppError::new(
             StatusCode::NOT_FOUND,
@@ -1518,7 +1538,7 @@ async fn turn_diff(
         .find(|t| t.message_id == message_id)
         .and_then(|t| t.diff.clone())
         .ok_or_else(not_found)?;
-    let diff = fold.diffs.remove(&message_id).ok_or_else(not_found)?;
+    let diff = fold.diffs.get(&message_id).cloned().ok_or_else(not_found)?;
     Ok(Json(TurnDiffResponse {
         message_id,
         diff,
@@ -1537,6 +1557,7 @@ async fn delete_agent(
         tracing::warn!(agent = %agent.name, error = %err, "cannot remove the run checkout");
     }
     state.store().delete_agent(agent.id).await?;
+    state.folds.forget(agent.id);
     if let Err(err) = crate::attachments::remove(&state.home, agent.id) {
         tracing::warn!(agent = %agent.name, error = %err, "cannot remove the agent's attachments");
     }

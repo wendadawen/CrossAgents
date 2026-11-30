@@ -10,7 +10,7 @@ import { useRunTree } from "../App";
 import { ErrorBox, ago, displayName, useAgents } from "../components";
 import { remaining } from "../lib/policy";
 import { useIsNarrow } from "../lib/layout";
-import { todoItems, type TodoItem } from "../lib/todos";
+import { dismissTodo, todoItems, type TodoItem } from "../lib/todos";
 import { useQuestions } from "../questions";
 import { navigate } from "../router";
 import "../usage.css";
@@ -25,7 +25,7 @@ function stateWord(item: TodoItem, human?: HumanItem): { word: string; tone: "yo
   return { word: "待回答", tone: "you" };
 }
 
-function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who: string }) {
+function TodoRow({ item, human, who, onDismiss }: { item: TodoItem; human?: HumanItem; who: string; onDismiss: () => void }) {
   const [reply, setReply] = useState("");
   const [replying, setReplying] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +69,12 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
   const primaryOpt = human?.default && options.includes(human.default) ? human.default : options.length <= 2 ? options[0] : undefined;
   const answerPrimary = freeAnswer && !options.length;
   const openPrimary = !primaryOpt && !answerPrimary && human?.kind !== "notice";
+  // A failure has no HumanItem to dismiss on the hub: 「知道了」 is this device's own memory (lib/todos).
+  const dismissable = item.kind === "failure";
+  const dismiss = () => {
+    dismissTodo(item);
+    onDismiss();
+  };
 
   return (
     <li className="ca-pg-item">
@@ -83,10 +89,15 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
         // A phone (docs/design/v4 §6.5): the answers in one row that scrolls rather than wraps,
         // the default one filled; under it, two plain links. At most one filled button a card.
         <>
-          {(options.length > 0 || human?.kind === "notice") && (
+          {(options.length > 0 || human?.kind === "notice" || dismissable) && (
             <div className="ca-pg-item-opts">
               {human?.kind === "notice" && (
                 <button type="button" className="v3-btn" disabled={busy} onClick={() => void run(() => api.dismiss(human.id))}>
+                  知道了
+                </button>
+              )}
+              {dismissable && (
+                <button type="button" className="v3-btn" onClick={dismiss}>
                   知道了
                 </button>
               )}
@@ -122,6 +133,11 @@ function TodoRow({ item, human, who }: { item: TodoItem; human?: HumanItem; who:
       <div className="ca-pg-item-acts">
         {human?.kind === "notice" && (
           <button type="button" className="v3-btn" disabled={busy} onClick={() => void run(() => api.dismiss(human.id))}>
+            知道了
+          </button>
+        )}
+        {dismissable && (
+          <button type="button" className="v3-btn" onClick={dismiss}>
             知道了
           </button>
         )}
@@ -177,6 +193,9 @@ export function TodosView() {
   const runs = useRunTree();
   const agents = useAgents();
   const allAgents = agents.data ?? [];
+  // 「知道了」 changes only the device's dismissals, not the data: re-derive the list on it.
+  const [, setDismissals] = useState(0);
+  const onDismiss = () => setDismissals((n) => n + 1);
   const humans = new Map((questions.data?.items ?? []).map((q) => [q.id, q]));
   // The same call, with the same inputs, as the rail's and the tabbar's count (App.tsx).
   const items = todoItems({ items: questions.data?.items ?? [], runs: runs.data ?? [], now: Date.now() });
@@ -191,7 +210,7 @@ export function TodosView() {
             {items.map((item) => {
               const human = humans.get(item.id);
               const agent = allAgents.find((a) => a.id === item.agent);
-              return <TodoRow key={item.id} item={item} human={human} who={agent ? displayName(agent) : item.agent} />;
+              return <TodoRow key={item.id} item={item} human={human} who={agent ? displayName(agent) : item.agent} onDismiss={onDismiss} />;
             })}
           </ul>
         )}

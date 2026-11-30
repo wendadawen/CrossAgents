@@ -783,11 +783,21 @@
 .ca-row-sheet-list {
   display: flex;
   flex-direction: column;
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .ca-row-sheet-list .ca-row-menu-item {
   min-height: 48px;
+  padding: 0 var(--sp-3);
   font-size: var(--fs-body);
+}
+
+/* A hairline between touch rows, so the sheet reads as a list rather than loose words. */
+.ca-row-sheet-list .ca-row-menu-item + .ca-row-menu-item {
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-radius: 0;
 }
 
 /* Touch screens have no hover: no buttons on the row (a long press opens its menu), and the

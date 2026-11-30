@@ -31,8 +31,21 @@ const started = (turn: TurnLike) => !!turn.started_at || !!turn.completed_at;
 /** Whether a turn is drawn in the conversation: it started, or the person sent it. */
 export const inConversation = (turn: TurnLike) => started(turn) || sentByPerson(turn.from);
 
-/** What 接下来 lists: orchestration and teammates' messages that have not started. */
+/** A system notice (the hub's digest of what the agent asked to hear about): never a queued message. */
+export const isNotice = (from: Sender) => !!from && from.kind === "notice";
+
+/**
+ * What waits over the input: messages that have not started and that the person did not send.
+ * The composer splits them (views/SessionComposer.tsx): notices go to their own line
+ * (`waitingNotice`), the rest to 排队 (`inQueue`).
+ */
 export const inNextUp = (turn: TurnLike) => !started(turn) && !sentByPerson(turn.from);
+
+/** What 排队 lists: orchestration and teammates' messages that have not started. Never a notice. */
+export const inQueue = (turn: TurnLike) => inNextUp(turn) && !isNotice(turn.from);
+
+/** A notice not yet read by the agent: the 系统通知 line over the input, gone once it starts. */
+export const waitingNotice = (turn: TurnLike) => inNextUp(turn) && isNotice(turn.from);
 
 /**
  * The turns after a message was withdrawn: it is gone from the conversation. One that already
@@ -81,4 +94,31 @@ export function agentStateWord(status: string): { word: string; tone: "act" | "b
   if (status === "running" || status === "starting") return { word: "在做", tone: "act" };
   if (status === "error") return { word: "出错", tone: "back" };
   return undefined;
+}
+
+/**
+ * `turns` with the `earlier` page fetched before them in front (a long conversation is fetched
+ * a page at a time, views/Session.tsx). A turn already there is not repeated.
+ */
+export function withEarlier<T extends { message_id: string }>(turns: T[], earlier: readonly T[]): T[] {
+  if (!earlier.length) return turns;
+  const have = new Set(turns.map((turn) => turn.message_id));
+  const before = earlier.filter((turn) => !have.has(turn.message_id));
+  return before.length ? [...before, ...turns] : turns;
+}
+
+type Paged<T> = { turns: T[]; has_more?: boolean; total_turns?: number };
+
+/**
+ * A reloaded last page (`incoming`), with the earlier turns the conversation already had
+ * (`current`) kept in front of it, so a reconnect does not throw away what the person scrolled
+ * up to. When the two do not meet (the page starts at a turn `current` does not have), it is
+ * the page alone.
+ */
+export function keepEarlier<T extends { message_id: string }, P extends Paged<T>>(current: Paged<T> | undefined, incoming: P): P {
+  const head = incoming.turns[0]?.message_id;
+  if (!current || !head || !incoming.has_more) return incoming;
+  const at = current.turns.findIndex((turn) => turn.message_id === head);
+  if (at <= 0) return incoming;
+  return { ...incoming, turns: [...current.turns.slice(0, at), ...incoming.turns], has_more: current.has_more ?? incoming.has_more };
 }

@@ -15,9 +15,8 @@ import { openFile } from "../FileViewer";
 import { GitGraphView } from "../gitgraph";
 import { useSharedHubResource, type HubEvent } from "../hub";
 import { parseDiff } from "../lib/diff";
+import { pickProject, projectRepos, repoOptions, samePath } from "../lib/gitRepos";
 import "../git.css";
-
-const same = (a: string, b: string) => a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 /** Work in the repository may have moved it on: a turn ended, a task changed state. */
 const relevant = (e: HubEvent) => e.type === "agent.turn_completed" || e.type === "task.status_changed" || e.type === "run.status_changed";
@@ -36,33 +35,33 @@ async function gitRequest<T>(request: Promise<T>): Promise<T> {
 
 type Projects = { paths: string[]; agents: Agent[] };
 
+/** The hub's directories (agents' working directories, runs' repositories) minus CrossAgents' internal ones. */
 async function loadProjects(): Promise<Projects> {
   const [agents, runs] = await Promise.all([api.listAgents(), api.listRuns()]);
-  const paths: string[] = [];
-  for (const p of [...agents.agents.map((a) => a.cwd), ...runs.runs.map((r) => r.repo)]) {
-    if (p && !paths.some((q) => same(p, q))) paths.push(p);
-  }
+  const paths = projectRepos([...agents.agents.map((a) => a.cwd), ...runs.runs.map((r) => r.repo)]);
   return { paths, agents: agents.agents };
 }
 
 export function GitView({ path }: { path?: string }) {
   const projects = useSharedHubResource("gitProjects", loadProjects, (e) => e.type === "agent.created" || e.type === "run.created");
-  const current = path || projects.data?.paths[0];
+  const repos = projects.data?.paths ?? [];
+  const current = pickProject(path, repos);
+  const options = repoOptions(repos);
 
   return (
     <div className="page git-page">
       <div className="git-top">
         <h2 className="git-title">Git</h2>
-        {projects.data && projects.data.paths.length > 0 && (
+        {projects.data && repos.length > 0 && (
           <select aria-label="项目" className="git-project" value={current ?? ""} onChange={(e) => navigate("git", e.target.value)}>
-            {current && !projects.data.paths.some((p) => same(p, current)) && <option value={current}>{current}</option>}
-            {projects.data.paths.map((p) => <option key={p} value={p}>{p}</option>)}
+            {current && !repos.some((p) => samePath(p, current)) && <option value={current} title={current}>{repoOptions([current])[0].label}</option>}
+            {options.map((o) => <option key={o.path} value={o.path} title={o.path}>{o.label}</option>)}
           </select>
         )}
         {current && <StatusBar path={current} />}
       </div>
       {projects.error && !projects.data && <ErrorBox error={projects.error} />}
-      {!current && projects.data && <p className="muted git-empty">还没有项目：会话的工作目录和 run 的仓库会出现在这里。</p>}
+      {!current && projects.data && <p className="muted git-empty">还没有项目</p>}
       {!current && !projects.data && !projects.error && <p className="muted small git-empty">加载项目…</p>}
       {current && <Repository key={current} path={current} agents={projects.data?.agents ?? []} />}
     </div>
@@ -120,7 +119,7 @@ function Repository({ path, agents }: { path: string; agents: Agent[] }) {
   const [picked, setPicked] = useState<string>();
   // Until something is picked, the commit HEAD is at.
   const shown = picked ?? branches.data?.head_sha ?? graph.data?.commits[0]?.sha;
-  const owner = agents.find((a) => same(a.cwd, path));
+  const owner = agents.find((a) => samePath(a.cwd, path));
   const fileScope: FileScope | undefined = owner ? { kind: "agent", agent: owner.id } : undefined;
   const known = useMemo(() => new Set(graph.data?.commits.map((c) => c.sha) ?? []), [graph.data]);
 
