@@ -1,5 +1,5 @@
 //! The built-in browser's GUI side: the routes the CrossAgents window uses to take an
-//! agent's request and answer it (docs/BROWSER.md, run note `browser/contract` §2).
+//! agent's request and answer it.
 //!
 //! The requests themselves, their timeout and what the model sees are the orchestrator's
 //! (`crossagents_orchestrator::browser`); these routes only move a claim and an answer into

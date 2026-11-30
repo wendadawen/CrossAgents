@@ -1,4 +1,4 @@
-//! The hub's built-in hole-punching entrance (docs/MULTI-NODE.md §14「内置打洞」): an iroh
+//! The hub's built-in hole-punching entrance: an iroh
 //! endpoint that carries a paired client's streams to the hub's loopback port, and the
 //! one-time pairing codes that pair such a client.
 //!

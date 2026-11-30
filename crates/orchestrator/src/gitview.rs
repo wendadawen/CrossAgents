@@ -1,4 +1,4 @@
-//! The read-only Git view of a project (docs/TODO.md §14): its local and remote branches,
+//! The read-only Git view of a project: its local and remote branches,
 //! the working copy's status, one commit's details, and the repository's whole graph.
 //!
 //! Every command only reads (`for-each-ref`, `rev-parse`, `status`, `log`, `show`); nothing

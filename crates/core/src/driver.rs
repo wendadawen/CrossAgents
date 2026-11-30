@@ -1,4 +1,4 @@
-//! Drivers: how the hub talks to agents (docs/DESIGN.md §9).
+//! Drivers: how the hub talks to agents.
 //!
 //! A [`Driver`] runs one Profile's sessions through one vendor interface (Codex
 //! app-server, an ACP agent, ...). It reports what it can do in [`Capabilities`] and
@@ -94,7 +94,7 @@ impl FromStr for DriverKind {
     }
 }
 
-/// What a driver can do (docs/DESIGN.md §9.2). Clients show an operation only when its
+/// What a driver can do. Clients show an operation only when its
 /// flag is set; a missing capability degrades the feature instead of failing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -113,7 +113,7 @@ pub struct Capabilities {
     /// [`DriverSession::suspend`] and [`Driver::resume`]: the session outlives its process.
     pub resume: bool,
     /// A suspended session resumes in another working directory with its conversation:
-    /// the hub can move the agent into a task's worktree and back (docs/tasks/S1.md §3.1).
+    /// the hub can move the agent into a task's worktree and back.
     pub move_cwd: bool,
     /// [`DriverSession::fork`].
     pub fork: bool,
@@ -133,7 +133,7 @@ pub struct Capabilities {
     pub permission_callback: bool,
     /// [`DriverSession::compact`].
     pub compaction: bool,
-    /// Which kinds of file the agent takes with a message (docs/TODO.md §7). `None` while
+    /// Which kinds of file the agent takes with a message. `None` while
     /// it has not said: ACP agents declare this when their session starts, so a client
     /// allows the entries it knows nothing about and lets the hub decide.
     pub attachments: Option<AttachmentSupport>,
@@ -144,13 +144,13 @@ pub struct Capabilities {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionPolicy {
-    /// Approve everything; isolation comes from the workspace (docs/DESIGN.md §4.4).
+    /// Approve everything; isolation comes from the workspace.
     #[default]
     Bypass,
     /// Reject everything that asks.
     Deny,
     /// Ask about everything, and let a [`PermissionHandler`] pass what is safe and put the
-    /// dangerous to the person (docs/tasks/DOGFOOD.md §7). Without a handler: allow.
+    /// dangerous to the person. Without a handler: allow.
     Guard,
 }
 
@@ -675,7 +675,7 @@ pub trait DriverSession: Send + Sync {
     }
 }
 
-/// One Profile's way of running sessions (docs/DESIGN.md §9).
+/// One Profile's way of running sessions.
 #[async_trait]
 pub trait Driver: Send + Sync {
     /// The Profile's name, e.g. `codex`.
@@ -697,7 +697,7 @@ pub trait Driver: Send + Sync {
         true
     }
     /// Where that program was found, and how to install it when it was not: what
-    /// `PluginInfo::cli` reports (docs/DESIGN.md §9.3). `None` for drivers that launch
+    /// `PluginInfo::cli` reports. `None` for drivers that launch
     /// whatever they are configured with (ACP).
     async fn cli_status(&self) -> Option<crate::CliStatus> {
         None
@@ -708,7 +708,7 @@ pub trait Driver: Send + Sync {
     async fn probe_cli(&self) {}
     /// Forgets what the last lookup and the version probe remembered, so that the next
     /// [`Self::cli_status`] looks again: called after an install or an upgrade, which may
-    /// have put a new file where the old one was (docs/DESIGN.md §9.3).
+    /// have put a new file where the old one was.
     fn refresh_cli(&self) {}
     /// Everywhere the description looks for its CLI on this machine, for a failure report
     /// ("the command succeeded, but nothing was found: it looked in ...").

@@ -1,4 +1,4 @@
-//! Guarded agents (docs/tasks/DOGFOOD.md §7): safe commands go ahead, dangerous ones wait
+//! Guarded agents: safe commands go ahead, dangerous ones wait
 //! for the person's answer in 需要你. Codex here is the mock app-server; `[tool CMD]` makes it
 //! ask about CMD.
 

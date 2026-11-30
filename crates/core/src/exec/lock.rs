@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use super::Access;
 
 /// The raw OS object behind a held lock (a `HANDLE` or a file descriptor), for `exec-run`
-/// to hand on to the process tree (`docs/tasks/LOCKS.md` §4.5).
+/// to hand on to the process tree.
 #[cfg(windows)]
 pub type RawLock = isize;
 #[cfg(unix)]
@@ -24,7 +24,7 @@ pub type RawLock = usize;
 /// A name is not enough. A lock file can be deleted and created again under the same name, and
 /// then an old handle locks a file nobody can see while a newcomer locks the new one. Comparing
 /// this value across the two is how that is noticed — here, and in the nesting check of
-/// `docs/tasks/LOCKS.md` §4.5.
+///
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId {
     /// Volume serial number (Windows) or device number (Unix).
@@ -48,7 +48,7 @@ pub fn path_id(path: &Path) -> io::Result<FileId> {
 }
 
 /// The identity of the file behind a raw handle or descriptor inherited through
-/// `CROSSAGENTS_HELD` (`docs/tasks/LOCKS.md` §4.5).
+/// `CROSSAGENTS_HELD`.
 ///
 /// Fails for a handle that is closed, not inherited into this process, or not a file at all;
 /// the caller treats every failure as "this is not the lock file".
@@ -109,7 +109,7 @@ impl LockFile {
     }
 
     /// Makes the lock handle or descriptor inheritable by the next child process, so a
-    /// nested `exec` can prove the lock is still held (`docs/tasks/LOCKS.md` §4.5).
+    /// nested `exec` can prove the lock is still held.
     ///
     /// This is for the nesting check only. A lock belongs to the process that took it, not to
     /// the file handle, so inheriting it does not keep the lock alive (`§5`, conclusion 2).

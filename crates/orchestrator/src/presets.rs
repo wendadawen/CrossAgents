@@ -1,4 +1,4 @@
-//! The little the hub knows about toolchains (docs/tasks/TOOLCHAIN.md §4): what a project
+//! The little the hub knows about toolchains: what a project
 //! whose checkout has a marker file at its root gets in its run worktrees' environment, and
 //! which lines in a failed check's output may come from a build running at the same time. The
 //! rest of the hub knows no language; a project overrides or turns these off in
@@ -17,10 +17,10 @@ pub struct Preset {
     /// Variables for agents and checks in a run worktree; values may hold placeholders
     /// (`project::PLACEHOLDERS`).
     pub env: &'static [(&'static str, &'static str)],
-    /// Local resources a build there holds (docs/tasks/LOCKS.md §3): name, path template
+    /// Local resources a build there holds: name, path template
     /// (placeholders as in `env`), access. The project replaces one by name.
     pub resources: &'static [(&'static str, &'static str, ResourceAccess)],
-    /// Programs the run worktree's `PATH` sends through the executor (LOCKS §4.6); the
+    /// Programs the run worktree's `PATH` sends through the executor; the
     /// project's `[run] shims` replaces the list.
     pub shims: &'static [&'static str],
     /// Signs in a failed check's output that the failure may come from another build at
@@ -32,12 +32,12 @@ pub const PRESETS: &[Preset] = &[Preset {
     name: "rust",
     markers: &["Cargo.toml"],
     // Each worktree builds apart: workspace members have the same names and versions in
-    // every worktree, so their artefacts would overwrite each other (docs/TODO.md §十六).
+    // every worktree, so their artefacts would overwrite each other.
     env: &[("CARGO_TARGET_DIR", "{build}/cargo")],
     // The same directory as `CARGO_TARGET_DIR`: two cargos on it must not run at once
-    // (LOCKS §3).
+    //.
     resources: &[("build", "{build}/cargo", ResourceAccess::Exclusive)],
-    // `cargo` in a run worktree holds `build` without the agent asking (LOCKS §4.6).
+    // `cargo` in a run worktree holds `build` without the agent asking.
     shims: &["cargo"],
     // MSVC cannot open an output file (one a test still runs, or anything else); cargo
     // waits for another cargo's lock, and may well succeed after.

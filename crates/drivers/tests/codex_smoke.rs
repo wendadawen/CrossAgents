@@ -1,4 +1,4 @@
-//! Smoke tests of `codex-native` against the real `codex app-server` (docs/DESIGN.md §9.4).
+//! Smoke tests of `codex-native` against the real `codex app-server`.
 //! Ignored by default: they need a logged-in Codex and spend a little quota.
 //!
 //! ```text

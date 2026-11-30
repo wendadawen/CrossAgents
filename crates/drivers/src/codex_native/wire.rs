@@ -1,6 +1,6 @@
 //! The part of the `codex app-server` protocol CrossAgents speaks, and its translation into
 //! the hub's events. Verified against codex-cli 0.158.0, see
-//! docs/research/codex-app-server.md. Everything here is JSON in, JSON or events out, so
+//!. Everything here is JSON in, JSON or events out, so
 //! unknown fields and notifications are simply ignored.
 
 use std::collections::BTreeMap;
@@ -209,7 +209,7 @@ pub fn turn_steer(
     })
 }
 
-/// `turn/start` input items (docs/tasks/DOGFOOD.md §3): the text, images by path
+/// `turn/start` input items: the text, images by path
 /// (`localImage`, which Codex reads itself), small text files inline, the rest by path.
 pub fn user_input(prompt: &crossagents_core::Prompt) -> Value {
     let text = |text: String| json!({ "type": "text", "text": text, "text_elements": [] });
@@ -769,7 +769,7 @@ pub fn permission_response(
 
 /// Sandbox and approval policy from the session's `config` (`sandbox`, `approval`) or, by
 /// default, from its permission policy: bypass runs unrestricted (isolation comes from
-/// the worktree, docs/DESIGN.md §4.4), deny keeps Codex's workspace sandbox and asks.
+/// the worktree), deny keeps Codex's workspace sandbox and asks.
 pub fn policies(
     config: &Value,
     permission: crossagents_core::PermissionPolicy,

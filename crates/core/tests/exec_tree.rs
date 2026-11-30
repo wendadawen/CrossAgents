@@ -1,5 +1,4 @@
 //! L1b: the executor's process tree, predecessor check and nesting
-//! (`docs/tasks/LOCKS.md` §4.3, §4.4, §4.5, §5 conclusion 3, §7 items 3, 4, 8).
 //!
 //! Every test name starts with `exec_`, so `cargo test -p crossagents-core exec` runs them.
 

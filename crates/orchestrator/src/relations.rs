@@ -90,27 +90,6 @@ pub async fn session_of(store: &dyn Store, agents: &[Agent]) -> HashMap<AgentId,
     out
 }
 
-/// `config` for a new execution session of `template` started for `task_key`: it names the
-/// root template (a clone of a clone points past the session in between) and the task, and
-/// drops what the template's own session marks would otherwise carry over.
-pub fn mark_session(config: &mut serde_json::Value, template: &Agent, task_key: Option<&str>) {
-    use crossagents_core::model::{CLONED_FOR, CLONED_FROM};
-    if !config.is_object() {
-        *config = serde_json::json!({});
-    }
-    let root = template.cloned_from().unwrap_or(template.id);
-    let map = config.as_object_mut().expect("an object");
-    map.insert(CLONED_FROM.into(), root.to_string().into());
-    match task_key {
-        Some(key) => {
-            map.insert(CLONED_FOR.into(), key.into());
-        }
-        None => {
-            map.remove(CLONED_FOR);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,10 +125,10 @@ mod tests {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let ada = agent("Ada");
         let mut first = agent("w-1");
-        mark_session(&mut first.config, &ada, Some("auth"));
+        first.config = serde_json::json!({ "cloned_from": ada.id.to_string(), "cloned_for": "auth" });
         // A clone of the session still points at Ada.
         let mut second = agent("w-2");
-        mark_session(&mut second.config, &first, None);
+        second.config = serde_json::json!({ "cloned_from": ada.id.to_string() });
         let bob = agent("Bob");
         let agents = vec![ada.clone(), first.clone(), second.clone(), bob.clone()];
         for a in &agents {

@@ -1,5 +1,4 @@
-//! Reminders that come due and watches that match (docs/tasks/H1.md §5.3, docs/research/multica.md
-//! §2.1). Both end up as a line in the owner's notification digest (`Runtime::notify`); the hub
+//! Reminders that come due and watches that match. Both end up as a line in the owner's notification digest (`Runtime::notify`); the hub
 //! says nothing else.
 //!
 //! A watch is bounded by [`crossagents_orchestrator::watch`]: it never wakes its owner about the
@@ -27,11 +26,10 @@ pub struct Notices {
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<crossagents_orchestrator::Orchestrator>,
-    pub budgets: Arc<crate::budget::Budgets>,
 }
 
-/// Budgets are checked every this many ticks.
-const BUDGET_EVERY: u32 = 5;
+/// Run continuation is checked every this many ticks.
+const CONTINUE_EVERY: u32 = 5;
 
 impl Notices {
     /// Starts the reminder clock and the watch matcher; both end with `shutdown`.
@@ -60,13 +58,8 @@ impl Notices {
                 if let Err(err) = clock.orchestrator.expire_questions().await {
                     tracing::warn!(error = %err, "cannot time out questions");
                 }
-                if ticks.is_multiple_of(BUDGET_EVERY) {
-                    match clock.budgets.check(clock.bus.store().as_ref()).await {
-                        Ok(()) => clock.orchestrator.continue_runs().await,
-                        Err(err) => {
-                            tracing::warn!(error = %err, "cannot check budgets; continuation deferred")
-                        }
-                    }
+                if ticks.is_multiple_of(CONTINUE_EVERY) {
+                    clock.orchestrator.continue_runs().await;
                 }
             }
         });
@@ -80,8 +73,7 @@ impl Notices {
                 };
                 match received {
                     Ok(event) => {
-                        matcher.budgets.apply(&event).await;
-                        // A worker refused for quota hands its task on (docs/tasks/DOGFOOD.md §5).
+                        // A worker refused for quota hands its task on.
                         if let EventKind::AgentRateLimits { id, limits } = &event.kind
                             && let Some(why) = &limits.reached
                         {

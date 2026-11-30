@@ -1,6 +1,6 @@
 //! Claude Code's stream-json protocol: launch arguments, the messages we send, and the
 //! translation of what it prints into hub events. Pure functions, so the protocol is tested
-//! without a `claude` process. Shapes: docs/research/claude-stream-json.md.
+//! without a `claude` process.
 
 use std::collections::{HashMap, HashSet};
 
@@ -221,7 +221,7 @@ pub fn args(launch: &Launch, start: &Start, flavor: Flavor) -> Vec<String> {
     }
     // Only `--mcp-config` counts, so nothing from the CLI's own settings arrives with the
     // session. Claude Code and Qoder need that; CodeBuddy reads its own `mcp.json` and loading
-    // it twice would start those servers twice (docs/research/multica.md §2.10).
+    // it twice would start those servers twice.
     // NOTE: `qodercli >= 1.1.101` rejects `--permission-prompt-tool stdio` when combined with
     // `--input-format stream-json`, so only Claude Code receives that flag.
     if matches!(flavor, Flavor::Claude | Flavor::Qoder) {
@@ -304,7 +304,7 @@ pub fn user_message(session_id: &str, uuid: &str, content: Value) -> Value {
     })
 }
 
-/// A message with its files as Anthropic content blocks (docs/tasks/DOGFOOD.md §3): images
+/// A message with its files as Anthropic content blocks: images
 /// and PDFs as base64 blocks, small text files as text, the rest by path. Just the text when
 /// there are no files.
 pub fn user_content(prompt: &crossagents_core::Prompt) -> Value {
@@ -744,7 +744,7 @@ fn model_key(name: &str) -> String {
 }
 
 /// CodeBuddy's usage, which is not Claude Code's although the frames look alike (verified
-/// against codebuddy 2.173.0 and its transcripts, docs/USAGE-TRIM.md §7):
+/// against codebuddy 2.173.0 and its transcripts):
 /// - `input_tokens` is the whole prompt; `cache_read_input_tokens` is the part served from
 ///   the cache and `cache_creation_input_tokens` the rest (the cache misses), both already
 ///   inside `input_tokens`. Claude Code's `input_tokens` leaves both out.
@@ -3078,7 +3078,7 @@ mod tests {
 
     #[test]
     fn quota_from_rate_limit_events_and_get_usage() {
-        // As seen live on a Pro account (docs/research/claude-stream-json.md).
+        // As seen live on a Pro account.
         let event = rate_limit_event(
             &json!({ "status": "allowed_warning", "rateLimitType": "seven_day", "utilization": 0.65,
             "unifiedWindows": { "seven_day": { "utilization": 0.65, "resetsAt": 1793084400 }, "five_hour": { "utilization": 0.19, "resetsAt": 1792656600 } } }),

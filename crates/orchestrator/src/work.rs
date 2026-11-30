@@ -1,4 +1,4 @@
-//! A conversation turning into a Work (docs/tasks/W1.md §6): the agent proposes it with
+//! A conversation turning into a Work: the agent proposes it with
 //! `work_start`, the person starts it or declines with the card that puts in front of them.
 //! Opening a branch and a worktree is something the person sees, so the agent never does it
 //! on its own.
@@ -36,7 +36,7 @@ impl Drop for ScheduledRoundGuard {
 const START: &str = "开始";
 const DECLINE: &str = "不用";
 
-/// Added to a Work card when the run its lead ended never landed (docs/tasks/R1.md §2.2).
+/// Added to a Work card when the run its lead ended never landed.
 const UNLANDED: &str = "上一个 run 还没落地，新 Work 从 ";
 
 /// The person's request as the card shows it: the detail without what the card says about
@@ -381,7 +381,6 @@ impl Orchestrator {
             .map(|r| r.config.clone())
             .unwrap_or(RunConfig {
                 worker: work.lead,
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
@@ -398,7 +397,7 @@ impl Orchestrator {
                 config,
                 repo: Some(work.repo),
                 base_branch: None,
-                // A group whose lead works in place keeps doing so (docs/tasks/LEAD.md §9).
+                // A group whose lead works in place keeps doing so.
                 lead_place: previous
                     .as_ref()
                     .map(|r| r.mode().lead)
@@ -475,7 +474,7 @@ impl Orchestrator {
         }
         // A lead whose round ended keeps `work_start`, but has to say it means a Work of its
         // own: the next round of the group it is in belongs to `run_next`. The hub does not
-        // judge which one the person's words are (docs/tasks/G1.md §3.6) — it only makes the
+        // judge which one the person's words are — it only makes the
         // choice explicit, and `separate` is how the caller states it.
         if !a.separate
             && let Some((run, _)) = self.run_of(caller.id).await?
@@ -570,7 +569,7 @@ impl Orchestrator {
     ) -> Result<(), CoreError> {
         if answer != Some(START) {
             // A fact for its next message, not an instruction: declining a branch neither
-            // cancels the request nor asks for it to be done here now (docs/USAGE-TRIM.md §3.2).
+            // cancels the request nor asks for it to be done here now.
             let line = format!(
                 "The person did not accept your proposed Work \"{}\", so no run was created. What to do next is up to the person's next message.",
                 first_line(&item.text, 90)
@@ -626,7 +625,6 @@ impl Orchestrator {
                     attachments: Vec::new(),
                     config: RunConfig {
                         worker: proposer,
-                        escalate: None,
                         reviewer: None,
                         auto_approve: false,
                         max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
@@ -659,7 +657,6 @@ impl Orchestrator {
     /// its own just to acknowledge it. It shares the run's topic with the closing result, so
     /// the newest state is what it reads; a run that already ended gets its result written
     /// again after this, since that one is written only once the run is saved as ended
-    /// (docs/USAGE-TRIM.md §3.3).
     pub(crate) async fn tell_origin_started(&self, run: &Run) {
         let Some(parent) = run.origin_chat_id.filter(|id| *id != run.planner) else {
             return;

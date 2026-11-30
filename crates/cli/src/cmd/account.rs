@@ -1,4 +1,4 @@
-//! `crossagents account`: vendor accounts behind agents (docs/tasks/M5.md).
+//! `crossagents account`: vendor accounts behind agents.
 
 use std::time::Duration;
 

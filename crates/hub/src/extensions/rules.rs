@@ -1,9 +1,9 @@
-//! `[[rules]]`: stream rules an enabled extension ships (docs/EXTENSIONS.md §4).
+//! `[[rules]]`: stream rules an enabled extension ships.
 //!
 //! A rule is a file in the approved snapshot, in the same format as the project's
 //! `.crossagents/rules/*.md`; the hub reads it when an agent's session starts. Only the
 //! current (approved) snapshot is read, never the source directory, so an extension's rules
-//! do not take effect before a person approved that version (docs/EXTENSIONS.md §6).
+//! do not take effect before a person approved that version.
 
 use std::path::{Path, PathBuf};
 

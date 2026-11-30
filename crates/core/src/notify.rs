@@ -1,9 +1,8 @@
-//! Reminders and watches an agent sets for itself (docs/tasks/H1.md §5.3). The hub never
+//! Reminders and watches an agent sets for itself. The hub never
 //! nudges anyone on its own: an agent asks to be woken, and what wakes it goes into its
 //! notification digest.
 //!
-//! A rule is bounded so that it cannot wake its owner forever (docs/research/multica.md §2.1,
-//! §2.14): a chain of triggers with nobody in between, a burst within an hour, or a long run of
+//! A rule is bounded so that it cannot wake its owner forever: a chain of triggers with nobody in between, a burst within an hour, or a long run of
 //! failures pauses it, and a waiting rule runs out after a week. The counting lives in the
 //! orchestrator (`crossagents_orchestrator::watch` and `::breaker`); these are its records.
 

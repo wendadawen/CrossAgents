@@ -1,4 +1,4 @@
-//! Hole-punched connections to a hub (docs/MULTI-NODE.md §14「内置打洞」), over iroh: a QUIC
+//! Hole-punched connections to a hub, over iroh: a QUIC
 //! connection dialled by the hub's public key, hole-punched when it can be and relayed when it
 //! cannot.
 //!

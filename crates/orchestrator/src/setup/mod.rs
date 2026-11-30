@@ -1,4 +1,4 @@
-//! Worktree setup commands (docs/tasks/TOOLCHAIN.md §7): what a project itself runs in a
+//! Worktree setup commands: what a project itself runs in a
 //! fresh worktree after the hub creates it and before an agent gets it, so that dependencies
 //! (`node_modules`, `.venv`) are there.
 //!
@@ -51,7 +51,7 @@ pub struct SetupCommand {
     pub paths: Vec<String>,
 }
 
-/// One checkout's `[run] setup` (docs/tasks/TOOLCHAIN.md §7). No file is none; a file that
+/// One checkout's `[run] setup`. No file is none; a file that
 /// does not parse is an error, as it is for the checks.
 pub fn commands(checkout: &Path) -> Result<Vec<SetupCommand>, String> {
     crate::project::run_setup(checkout)?
@@ -406,7 +406,6 @@ setup = [
 
     /// Setup runs the way the hub's checks do: with the worktree's environment, through the
     /// executor, holding the worktree's resources and waiting for whoever holds them
-    /// (docs/tasks/LOCKS.md §6).
     #[tokio::test]
     async fn runs_through_the_executor_with_the_worktrees_resources() {
         use crossagents_core::exec;

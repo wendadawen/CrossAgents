@@ -143,7 +143,7 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
         .map(|turn| turn["input"].as_str().unwrap())
         .collect();
     // Taken back before it started: the row stays where it was sent and says so, instead of
-    // vanishing on a reload (docs/TODO.md §二十五「2 的尾巴」).
+    // vanishing on a reload.
     assert_eq!(inputs, ["[slow] first", "second", "third", "urgent"]);
     assert_eq!(transcript["turns"][1]["withdrawn"], true);
     assert!(transcript["turns"][1]["started_at"].is_null());

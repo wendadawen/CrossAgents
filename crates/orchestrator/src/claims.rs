@@ -1,4 +1,4 @@
-//! Where agents belong and what holds them (docs/tasks/S1.md §3.1): each agent's home is its
+//! Where agents belong and what holds them: each agent's home is its
 //! workspace, and a claim in the store says which run (and task) it works for now.
 
 use std::path::PathBuf;
@@ -160,7 +160,7 @@ pub(crate) enum LetGo {
 
 impl Orchestrator {
     /// Holds `agent` for `run` (and `task`), or says who has it: one atomic insert in the
-    /// store, so two runs cannot both take it (docs/tasks/S1.md §3.1).
+    /// store, so two runs cannot both take it.
     pub(crate) async fn claim(
         &self,
         agent: &Agent,
@@ -199,7 +199,7 @@ impl Orchestrator {
 }
 
 impl Orchestrator {
-    /// Lets go of `agent` if `run` holds it, and puts it away (docs/tasks/S1.md §3.4): the
+    /// Lets go of `agent` if `run` holds it, and puts it away: the
     /// agent itself goes back to its workspace, an execution session is archived. Another
     /// run's claim on it is left alone, and so is the agent. `Ok(None)` when `run` held
     /// nothing. An error means the claim may be gone but the agent was not confirmed stopped:
@@ -378,7 +378,7 @@ impl Orchestrator {
 }
 
 impl Orchestrator {
-    /// The checks a teammate must pass before it takes a task itself (docs/tasks/S1.md §3.3)
+    /// The checks a teammate must pass before it takes a task itself
     /// that do not depend on the moment: it belongs to the run's workspace, it is not the
     /// conversation the run came from, its driver resumes a session elsewhere when the task
     /// is to be done in its own conversation (`Keep`), and it is not archived (unless
@@ -432,7 +432,7 @@ impl Orchestrator {
     /// Puts the teammate `agent` itself on `task`, for a segment of its life: it moves into
     /// the task's worktree in the session `plan` says (a new CLI session by default, or its
     /// own conversation with `fresh: false`), and works there until the task ends, then goes
-    /// home (docs/tasks: 队员就是一个人、一个对话). Checked in order: same workspace, a
+    /// home. Checked in order: same workspace, a
     /// driver that moves when its own conversation goes along, not archived (or restored
     /// now), no person waiting on it, held for nobody else (one atomic claim). On any
     /// refusal nothing is held and the agent is where it was. Failing to resume a
@@ -567,7 +567,7 @@ pub(crate) async fn rejoin_segment(
 }
 
 impl Orchestrator {
-    /// The run's lead works in the person's own directory (docs/tasks/LEAD.md §4): the agent
+    /// The run's lead works in the person's own directory: the agent
     /// itself, held for the run as it is. No copy of it, no checkout, no move: its session,
     /// its branch and its staging area stay where the person left them. It is put back in
     /// its workspace only when it was working somewhere else (`cwd` is a run's checkout),
@@ -610,7 +610,7 @@ impl Orchestrator {
     }
 }
 
-/// What a session is doing for a run, for its page (docs/tasks/S1.md §3.3).
+/// What a session is doing for a run, for its page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Execution {
     pub claim: AgentClaim,
@@ -639,7 +639,7 @@ impl Orchestrator {
         }))
     }
 
-    /// The person stops what `agent` does on a task (docs/tasks/S1.md §3.3): its turn is
+    /// The person stops what `agent` does on a task: its turn is
     /// interrupted, the execution ends as interrupted, the run lets go of it (home, or
     /// archived when it is an execution session), and the task's issuer hears it and decides
     /// who goes on. Messages the person sent it stay in line.

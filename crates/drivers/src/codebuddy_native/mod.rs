@@ -1,5 +1,4 @@
 //! `codebuddy-native`: WorkBuddy's CodeBuddy CLI over its stream-json control protocol
-//! (docs/DESIGN.md §9).
 //!
 //! CodeBuddy Code is a fork of Claude Code and keeps its control protocol: `control_request`
 //! / `control_response`, `can_use_tool` permission requests, `--resume`, `--fork-session`,
@@ -141,7 +140,7 @@ impl Driver for CodebuddyNativeDriver {
     }
 
     /// The wrapper must forward every default-implemented method too, or takeover, refresh
-    /// and the lookup report silently stop working for CodeBuddy (docs/DESIGN.md §9.1).
+    /// and the lookup report silently stop working for CodeBuddy.
     fn refresh_cli(&self) {
         self.inner.refresh_cli();
     }
@@ -413,7 +412,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
     // The CLI cannot answer `initialize` without reaching its API through the proxy.
     let api_host = Flavor::Codebuddy.api_host(env);
     // The hub passes the account's policy in `env`; a CodeBuddy login is domestic and keeps
-    // the direct fallback unless the account says otherwise (docs/ACCOUNT-RISK.md).
+    // the direct fallback unless the account says otherwise.
     let egress = EgressPolicy::from_env(env)
         .unwrap_or_else(|| EgressPolicy::default_for_provider(Flavor::Codebuddy.program()));
     let direct = check_proxy(env, Some(&api_host), egress).await?;

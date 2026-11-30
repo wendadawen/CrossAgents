@@ -1,4 +1,4 @@
-//! Shim mode end to end (`docs/tasks/LOCKS.md` §4.6, §7 L3): a copy of this executable named
+//! Shim mode end to end: a copy of this executable named
 //! `cargo` finds the real program past its own directory, and holds the run's `build` like
 //! `crossagents exec --resource build -- cargo …`.
 //!

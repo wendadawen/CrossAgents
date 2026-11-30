@@ -1,4 +1,4 @@
-//! An agent's home and where it works (docs/tasks/S1.md §3.1): moving a session between
+//! An agent's home and where it works: moving a session between
 //! directories with `place`, refusing while it is busy, never replacing a session that has
 //! to carry its conversation, and giving agents from before homes the workspace they belong
 //! to when the hub starts.

@@ -1,4 +1,4 @@
-//! A run's trace (docs/tasks/DOGFOOD.md §8): which task failed where, from the events, by
+//! A run's trace: which task failed where, from the events, by
 //! the API and from the event log on disk.
 
 mod common;
@@ -61,8 +61,7 @@ async fn a_worker_gets_stuck(t: &TestHub, w: &mut Watcher) -> Stuck {
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let run: Value = resp.json().await.unwrap();
     let run = run["id"].as_str().unwrap().to_owned();
-    // The task goes to the teammate itself (SELF §十一 A3: where it got stuck must outlive
-    // the task).
+    // The task goes to the teammate itself.
     let started = w
         .until("the task started", |e| {
             matches!(&e.kind,
@@ -82,7 +81,7 @@ async fn a_worker_gets_stuck(t: &TestHub, w: &mut Watcher) -> Stuck {
         |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == worker),
     )
     .await;
-    // A turn that ends without a report gets one reminder from the hub (docs/TODO.md §28.9);
+    // A turn that ends without a report gets one reminder from the hub;
     // the mock ends that turn empty-handed too, and only then does the task stall.
     w.until("the reminder's turn stalls the task", |e| {
         matches!(&e.kind,
@@ -261,7 +260,7 @@ async fn a_failed_check_is_traced_to_its_task() {
     );
 }
 
-/// SELF §十一 A3 (DOGFOOD §10 第 3 条): the worker is home again, not archived or deleted,
+/// the worker is home again, not archived or deleted,
 /// when its task is merged, and the run's trace still has its last turns and what it failed with.
 #[tokio::test]
 async fn a_merged_task_keeps_its_workers_last_turns_and_error_in_the_trace() {

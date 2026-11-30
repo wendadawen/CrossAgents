@@ -1,4 +1,4 @@
-//! Reviews (docs/tasks/DOGFOOD.md §2, docs/TODO.md §二十五): a task's diff, a run's total diff,
+//! Reviews: a task's diff, a run's total diff,
 //! and a reviewer's verdict on a verified report. The hub opens a review by itself when the task
 //! has a reviewer, and sends a change request straight back to the worker that made the work,
 //! with the findings numbered (`F1`, `F2`…) so that its answers name the same things. Only what
@@ -8,8 +8,8 @@ use crossagents_core::model::{
     FindingStatus, ReviewFinding, ReviewSeverity, ReviewVerdict, TaskReport,
 };
 use crossagents_core::{
-    Agent, AgentId, AgentKey, ClaimRole, CoreError, Handoff, HandoffOutcome, MessageSource,
-    NoticeClass, Run, RunId, Task, TaskBudget, TaskId, TaskStatus,
+    Agent, AgentId, AgentKey, ClaimRole, CoreError, Handoff, HandoffOutcome,
+    NoticeClass, Run, RunId, Task, TaskId, TaskStatus,
 };
 use serde::Deserialize;
 
@@ -22,7 +22,7 @@ use crate::verify::all_passed;
 /// `approve` implies. Two answers that disagree are refused, so the reviewer fixes the call
 /// instead of leaving the issuer with a contradiction.
 ///
-/// The rule (docs/TODO.md §二十五 第 6 条): `approve=true` cannot carry `do_not_merge`,
+/// The rule: `approve=true` cannot carry `do_not_merge`,
 /// `approve=false` cannot carry `merge`, and a P0 finding cannot carry `merge` — P0 blocks
 /// the merge. Confidence must be a number from 0 to 1.
 pub(crate) fn effective_verdict(
@@ -111,7 +111,7 @@ impl FindingInput {
 
 /// Numbers `findings` for a task: a finding keeps the id it claims when the previous round had
 /// one by that id (and no other finding took it); every other gets the next number, `F<n>`,
-/// from `seq` on. Ids never repeat within a task (docs/TODO.md §二十五).
+/// from `seq` on. Ids never repeat within a task.
 pub(crate) fn number_findings(
     findings: &mut [ReviewFinding],
     previous: &[ReviewFinding],
@@ -320,16 +320,6 @@ pub struct Changes {
     pub truncated: bool,
 }
 
-/// One remark of the person's on a task's changes: a line (`line`, on the new file unless
-/// `old_side`), or the whole file when `line` is `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Remark {
-    pub path: String,
-    pub line: Option<u32>,
-    pub old_side: bool,
-    pub text: String,
-}
-
 impl Changes {
     pub(crate) fn new(base: String, head: String, mut diff: String) -> Self {
         let truncated = diff.len() > DIFF_LIMIT;
@@ -391,27 +381,9 @@ fn same_commit(given: &str, current: &str) -> bool {
 }
 
 impl Orchestrator {
-    /// Everything `task` changed against what it started from, committed or not.
-    pub async fn task_changes(&self, run: RunId, task: TaskId) -> Result<Changes, CoreError> {
-        let (run, task) = self.task_in(run, task).await?;
-        let Some(dir) = task.worktree.clone().filter(|d| d.exists()) else {
-            return Err(CoreError::Conflict(match task.status {
-                TaskStatus::Merged => format!(
-                    "#{} is merged and its worktree is gone; see the run's diff",
-                    task.key
-                ),
-                _ => format!("#{} has no worktree (not started, or ended)", task.key),
-            }));
-        };
-        let (base, _) = self.base_of(&run, &task).await?;
-        let diff = self.ws_for(&run).diff(&dir, &base, &[]).await?;
-        let head = task.branch.clone().unwrap_or_default();
-        Ok(Changes::new(base, head, diff))
-    }
-
     /// What landing the run would bring into its base branch — and, for a lead working in the
     /// person's own directory, what differs there now, since the run has no branch of its own
-    /// (docs/tasks/LEAD.md §9). Read-only: the person's staging area is not the hub's, so the
+    ///. Read-only: the person's staging area is not the hub's, so the
     /// diff never stages an intent to add (`crate::inplace::diff`).
     pub async fn run_changes(&self, run: RunId) -> Result<Changes, CoreError> {
         let run = self.store.get_run(run).await?;
@@ -429,116 +401,8 @@ impl Orchestrator {
         ))
     }
 
-    /// The person's remarks on `task`, sent to its worker as its next turn. With `rework` the
-    /// task goes back to running, as if its issuer had called `task_rework`. The person
-    /// says in words what they want the worker to go by.
-    pub async fn review_task(
-        &self,
-        run: RunId,
-        task: TaskId,
-        remarks: Vec<Remark>,
-        note: Option<String>,
-        rework: bool,
-    ) -> Result<Task, CoreError> {
-        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        if remarks.iter().all(|r| r.text.trim().is_empty()) && note.is_none() && !rework {
-            return Err(CoreError::Conflict("write a comment first".into()));
-        }
-        let _guard = self.lock(run).await;
-        let (run, mut task) = self.task_in(run, task).await?;
-        let Some(worker) = task.assignee else {
-            return Err(CoreError::Conflict(format!(
-                "#{} has no worker any more; comment on the run instead",
-                task.key
-            )));
-        };
-        let reopen = matches!(
-            task.status,
-            TaskStatus::Passed | TaskStatus::Stalled | TaskStatus::Reviewing
-        );
-        match task.status {
-            TaskStatus::Running | TaskStatus::WaitingAnswer => {}
-            _ if reopen => {}
-            status => {
-                return Err(CoreError::Conflict(format!("#{} is {status:?}", task.key)));
-            }
-        }
-        let mut noted = false;
-        if rework && reopen {
-            if task.reviewer.take().is_some() {
-                self.let_go_task(run.id, task.id, Some(crossagents_core::ClaimRole::Reviewer))
-                    .await;
-            }
-            crossagents_core::Handoff::end(
-                &mut task.handoffs,
-                Some(worker),
-                crossagents_core::HandoffOutcome::Reworked,
-            );
-            task.attempts += 1;
-            task.report.failure = None;
-            task.report.related_lessons.clear();
-            let said: Vec<&str> = note
-                .as_deref()
-                .into_iter()
-                .chain(remarks.iter().map(|r| r.text.trim()))
-                .filter(|t| !t.is_empty())
-                .collect();
-            if !said.is_empty() {
-                task.report.rework.push(said.join("\n"));
-                noted = true;
-            }
-            self.transition(&mut task, TaskStatus::Running).await?;
-            // A task that waited to be accepted is back with its worker: the notice says so no more.
-            self.settle_accept_notice(
-                task.issuer_or(run.planner),
-                &task,
-                &format!("#{} was sent back to its worker by the person.", task.key),
-            )
-            .await;
-        }
-        let text = remarks_text(&task, &remarks, note.as_deref(), rework && reopen);
-        if rework && reopen && self.rework_over(&run, worker).is_some() {
-            let envelope = crossagents_core::Envelope::new(MessageSource::Human, text);
-            self.send_rework(&run, &task, worker, envelope, noted).await;
-        } else {
-            self.deliver(worker, MessageSource::Human, text);
-        }
-        let issuer = task.issuer_or(run.planner);
-        let line = if rework && reopen {
-            format!(
-                "The person sent #{} back to its worker with {} comment(s).",
-                task.key,
-                remarks.len()
-            )
-        } else {
-            format!(
-                "The person commented on #{} ({} comment(s)); its worker has them.",
-                task.key,
-                remarks.len()
-            )
-        };
-        self.notice(issuer, "task", &line, crossagents_core::NoticeClass::Silent)
-            .await;
-        Ok(task)
-    }
-
-    async fn task_in(
-        &self,
-        run: RunId,
-        task: TaskId,
-    ) -> Result<(crossagents_core::Run, Task), CoreError> {
-        let (found, task) = self.task_of(task).await?;
-        if found.id != run {
-            return Err(CoreError::NotFound {
-                kind: "task",
-                id: task.id.to_string(),
-            });
-        }
-        Ok((found, task))
-    }
-
     /// A review that says changes are needed, on a task whose spec routes it to another
-    /// teammate (docs/research/multica.md §2.12): `spec.on_reject` sends it to the step or
+    /// teammate: `spec.on_reject` sends it to the step or
     /// teammate it names, with the reviewer's notes as what to fix. `Some(who)` when it went
     /// there. The task's own worker is not this path: [`Self::send_back_to_worker`] takes it.
     pub(crate) async fn review_sent_back(
@@ -578,21 +442,6 @@ impl Orchestrator {
         decide: &str,
     ) -> Result<(), CoreError> {
         let issuer = task.issuer_or(run.planner);
-        let stop = task
-            .report
-            .budget_over
-            .clone()
-            .map(|over| format!("its budget is used up: {over}"))
-            .or_else(|| rework_stop(run, task));
-        if let Some(why) = stop {
-            self.decide(
-                issuer,
-                task,
-                format!("{decide}, and {why}. Decide: task_rework it, task_assign it, or task_accept it with a reason."),
-            )
-            .await;
-            return Ok(());
-        }
         match self.review_return(run, task).await? {
             ReviewReturn::Elsewhere => {
                 // `spec.on_reject` names another teammate: it takes the work, as it always has. The
@@ -982,7 +831,7 @@ impl Orchestrator {
 
     /// The reviewer's verdict on a review of `task` (`review_submit`), under the run's lock.
     /// Refused without changing anything when the review is not open, names another commit
-    /// than the one the round reads, or repeats one that came in (docs/TODO.md §九 ①).
+    /// than the one the round reads, or repeats one that came in.
     pub(crate) async fn review(
         &self,
         caller: &Agent,
@@ -1196,42 +1045,6 @@ impl Orchestrator {
     }
 }
 
-/// The person's words, each placed at its file and line, then the task's facts.
-fn remarks_text(task: &Task, remarks: &[Remark], note: Option<&str>, rework: bool) -> String {
-    let mut out = String::new();
-    if let Some(note) = note {
-        out.push_str(note);
-        out.push_str("\n\n");
-    }
-    let remarks: Vec<&Remark> = remarks
-        .iter()
-        .filter(|r| !r.text.trim().is_empty())
-        .collect();
-    if !remarks.is_empty() {
-        out.push_str(&format!("Review comments on #{}:\n", task.key));
-        for r in remarks {
-            let place = match r.line {
-                Some(line) if r.old_side => format!("{} (old line {line})", r.path),
-                Some(line) => format!("{}:{line}", r.path),
-                None => r.path.clone(),
-            };
-            out.push_str(&format!("- {place} — {}\n", r.text.trim()));
-        }
-        out.push('\n');
-    }
-    out.push_str(&format!(
-        "---\nfrom: the person, reviewing task #{}\ntask_id: {}",
-        task.key, task.id
-    ));
-    if rework {
-        out.push_str(&format!(
-            "\nrework of task #{}\nattempt: {}",
-            task.key, task.attempts
-        ));
-    }
-    out
-}
-
 /// What a reviewer is told when its turn ends without a verdict.
 fn verdict_reminder(task: &Task) -> String {
     format!(
@@ -1264,25 +1077,6 @@ impl Orchestrator {
         self.send_in_background(reviewer, envelope);
         true
     }
-}
-
-/// The caps a task is held to: its own `spec.budget`, field by field, else the run's `task_budget`.
-pub(crate) fn task_caps(run: &Run, task: &Task) -> TaskBudget {
-    task.spec
-        .budget
-        .clone()
-        .unwrap_or_default()
-        .with_default(&run.config.policy.task_budget.clone().unwrap_or_default())
-}
-
-/// Why the hub must not send `task` back for rework on its own: its budget allows no more
-/// rounds (`max_rework`). The lead decides then, as it does past the review limit.
-pub(crate) fn rework_stop(run: &Run, task: &Task) -> Option<String> {
-    let max = task_caps(run, task).max_rework?;
-    let done = task.report.rework.len() as u32;
-    (done >= max).then(|| {
-        format!("it has been sent back for rework {done} times, and its budget allows {max} (max_rework)")
-    })
 }
 
 #[cfg(test)]

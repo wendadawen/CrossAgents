@@ -62,8 +62,7 @@ pub struct Registry {
     home: PathBuf,
     state: Mutex<State>,
     bus: Option<Arc<EventBus>>,
-    /// Told after an extension is disabled, with the lock released (docs/EXTENSIONS.md §3:
-    /// calls already running are ended a few seconds later).
+    /// Told after an extension is disabled, with the lock released.
     disabled: Mutex<Vec<DisabledHook>>,
     /// Told after the extension is enabled, disabled, or switched to another snapshot, with
     /// the lock released. The resident-process supervisor uses it to stop the old process
@@ -613,7 +612,6 @@ impl Registry {
     /// Whether a lease still matches what is enabled now: the same snapshot, and no enable,
     /// disable or version change since it was taken. A hook takes its lease before the runner
     /// registers the command, and a disable in that window must not let the process start
-    /// (docs/EXTENSIONS.md §3).
     pub fn lease_is_current(&self, name: &str, fingerprint: &str, generation: u64) -> bool {
         let s = self.state.lock().unwrap();
         s.generations.get(name).copied().unwrap_or(0) == generation
@@ -671,7 +669,7 @@ fn valid_fingerprint(fp: &str) -> bool {
 ///
 /// Read straight from `extensions.json`, with the same name and fingerprint checks
 /// [`Registry::load`] applies, for callers that run beside a session and have no registry:
-/// the stream rules are read when an agent's session starts (docs/EXTENSIONS.md §4).
+/// the stream rules are read when an agent's session starts.
 pub fn enabled_snapshots(home: &Path) -> Vec<(String, PathBuf)> {
     let records: BTreeMap<String, Record> = fs::read(home.join("extensions.json"))
         .ok()

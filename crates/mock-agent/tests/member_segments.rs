@@ -1,4 +1,4 @@
-//! A teammate is one person with one conversation (docs/tasks: 队员就是一个人、一个对话): a
+//! A teammate is one person with one conversation: a
 //! task is not done by an execution session cloned from the teammate. The teammate itself moves
 //! into the task's worktree in a new CLI session — a segment of its own life — works there until
 //! the task ends, and goes home with its own conversation, model and account as they were.

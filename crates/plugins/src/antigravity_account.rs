@@ -1,4 +1,4 @@
-//! Antigravity CLI accounts (docs/research/antigravity-cli.md). The CLI signs in with a
+//! Antigravity CLI accounts. The CLI signs in with a
 //! Google account and keeps the credential in the OS keyring — not under `~/.gemini` — so a
 //! machine has one Antigravity login: another account's home does not change who is signed
 //! in, and `HOME` isolation cannot separate two of them.

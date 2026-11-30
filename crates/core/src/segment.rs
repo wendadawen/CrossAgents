@@ -24,8 +24,7 @@ pub enum SegmentSession {
     /// A new CLI session with a clean context: what an execution session used to start with.
     #[default]
     New,
-    /// The conversation the teammate has now, moved into the worktree (docs/tasks/S1.md
-    /// §3.3). Failing to resume it there is an error, never a new session.
+    /// The conversation the teammate has now, moved into the worktree. Failing to resume it there is an error, never a new session.
     Keep,
     /// A session this teammate had on the task before (its CLI session id): a rework, an
     /// answer or a reminder rejoins the task's segment. Failing to is an error.

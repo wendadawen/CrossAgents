@@ -1,5 +1,4 @@
 //! A fixed starting point for workers when the lead works in the person's own directory
-//! (docs/tasks/LEAD.md §5).
 //!
 //! A worker cannot start from the directory's `HEAD`: the person's uncommitted work — edited
 //! files, new files, staged files — would be missing, and two workers started at different

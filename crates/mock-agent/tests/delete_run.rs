@@ -1,6 +1,6 @@
-//! Deleting a run (docs/tasks/R1.md §3): a run that ended goes with its tasks, its working
+//! Deleting a run: a run that ended goes with its tasks, its working
 //! copies and — by choice — its branches. A hard delete: nothing comes back, so a run that has
-//! not ended must be cancelled first. Sessions are not the run's (docs/tasks/S1.md §3.4): none
+//! not ended must be cancelled first. Sessions are not the run's: none
 //! is deleted.
 
 mod common;

@@ -1,4 +1,4 @@
-//! Account management (docs/tasks/M5.md): accounts, live status, token usage and login.
+//! Account management: accounts, live status, token usage and login.
 
 mod egress;
 
@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, Utc};
 use crossagents_api_types::{
     AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountApi,
-    CreateAccountRequest, LoginStarted, UpdateAccountApi, UpdateAccountRequest, UsageSeriesGroup,
-    UsageSeriesResponse,
+    CreateAccountRequest, LoginStarted, UpdateAccountApi, UpdateAccountRequest,
 };
 use crossagents_core::{
     Account, AccountApi, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
@@ -68,7 +67,7 @@ fn model_identity(account: &Account) -> String {
 type RiskRecords = std::sync::Mutex<HashMap<String, crossagents_core::Health>>;
 
 /// `[accounts]` egress overrides from `config.toml`, resolved against each account's own
-/// choice and its provider default (docs/ACCOUNT-RISK.md).
+/// choice and its provider default.
 #[derive(Clone, Default)]
 struct EgressSettings {
     default: Option<EgressPolicy>,
@@ -131,11 +130,11 @@ pub struct Accounts {
     /// Per-account risk record (`crossagents_core::Health`): counting and the pause live in
     /// [`crossagents_orchestrator::risk`]. An `Arc` so a background status read can record a
     /// login that fell away without holding `Accounts`. A paused account is excluded from
-    /// routing and only a person re-arms it (docs/ACCOUNT-RISK.md 「风控熔断」).
+    /// routing and only a person re-arms it.
     risk: Arc<RiskRecords>,
     /// Accounts a session may not start on until a person confirms the exit country change:
     /// why, for the GUI. Set where the country change is refused, cleared when it is approved
-    /// or when a later exit passes without one (docs/ACCOUNT-RISK.md「出口指纹」).
+    /// or when a later exit passes without one.
     egress_blocks: std::sync::Mutex<HashMap<String, String>>,
 }
 
@@ -960,7 +959,7 @@ impl Accounts {
         Ok(status)
     }
 
-    /// Whether the account has quota left (docs/tasks/DOGFOOD.md §5), from what is already
+    /// Whether the account has quota left, from what is already
     /// known: the cached status and what agents reported since. Never waits for a provider;
     /// an account read for the first time is `Unknown` and a read starts in the background.
     pub async fn health(&self, id: &str, model: Option<&str>) -> Health {
@@ -1150,7 +1149,7 @@ impl Accounts {
     /// Marks the account at risk: it is paused (only a person can re-arm it) and every agent
     /// bound to it is stopped. Nothing here retries, reconnects or moves the work to another
     /// account: a session that keeps going only deepens the profile the vendor already
-    /// doubts (docs/ACCOUNT-RISK.md 「风控熔断」).
+    /// doubts.
     pub async fn mark_at_risk(&self, id: &str, why: &str) {
         pause_and_stop(&self.bus, &self.risk, id, why).await;
     }
@@ -1607,53 +1606,6 @@ impl Accounts {
             total_cache_hit_rate: total.cache_hit_rate(),
             total,
         })
-    }
-
-    /// `GET /v1/usage/series` (see [`crate::usage_series`]): token use and cost day by day,
-    /// across every account or one. An account whose logs cannot be read is reported in
-    /// `sources` with its reason; the rest of the answer stands.
-    pub(crate) async fn usage_series(
-        &self,
-        query: crate::usage_series::SeriesQuery,
-    ) -> Result<UsageSeriesResponse, CoreError> {
-        let picked: Vec<Account> = if query.source == "all" {
-            self.store().list_accounts().await?
-        } else {
-            vec![self.store().get_account(&query.source).await?]
-        };
-        let owners = if matches!(query.group, UsageSeriesGroup::Agent | UsageSeriesGroup::Run) {
-            session_owners(self.store().as_ref()).await?
-        } else {
-            HashMap::new()
-        };
-        let mut sources = Vec::with_capacity(picked.len());
-        for account in &picked {
-            // Each vendor's own logs, with every request timed where it records them.
-            let sessions = match self.provider(&account.provider) {
-                Ok(provider) => provider
-                    .usage_sessions(account)
-                    .await
-                    .map_err(|err| err.to_string()),
-                Err(err) => Err(err.to_string()),
-            };
-            sources.push(crate::usage_series::SourceData {
-                id: account.id.clone(),
-                label: if account.label.is_empty() {
-                    account.id.clone()
-                } else {
-                    account.label.clone()
-                },
-                provider: account.provider.clone(),
-                sessions,
-            });
-        }
-        Ok(crate::usage_series::build(
-            &query,
-            &sources,
-            &owners,
-            Local::now().date_naive(),
-            &|at| at.with_timezone(&Local).date_naive(),
-        ))
     }
 
     /// Starts the provider's login tool for this account and returns the page to open.
@@ -3222,7 +3174,7 @@ mod login_tests {
         assert!(!accounts.clear_risk(&account.id).await);
     }
 
-    /// An agent bound to `account`, as `clone_agent_on` writes it.
+    /// An agent bound to `account`, as a bound teammate is written.
     async fn worker_on(
         bus: &Arc<EventBus>,
         dir: &tempfile::TempDir,
@@ -3723,7 +3675,7 @@ pub struct Fit {
     /// A window that resets soon with much of it unused.
     pub expiring: Option<Expiring>,
     /// Why the account paused itself on a risk signal, if it did. Such an account is
-    /// excluded from routing, not ranked lower (docs/ACCOUNT-RISK.md 「风控熔断」).
+    /// excluded from routing, not ranked lower.
     pub at_risk: Option<String>,
 }
 

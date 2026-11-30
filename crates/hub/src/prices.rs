@@ -1,4 +1,4 @@
-//! What models cost, for the usage page's dollar figures (docs/DESIGN.md §11, usage series).
+//! What models cost, for the usage page's dollar figures.
 //!
 //! The vendors' public price lists, in USD per million tokens, matched by model id prefix:
 //! the longest row that fits wins, so `claude-sonnet-4-5-20250929` is a Sonnet 4.5 call and

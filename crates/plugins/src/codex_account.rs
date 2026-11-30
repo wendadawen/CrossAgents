@@ -1,4 +1,4 @@
-//! Codex accounts (docs/tasks/M5.md): login state and plan from `auth.json`, live quota from
+//! Codex accounts: login state and plan from `auth.json`, live quota from
 //! the ChatGPT usage endpoint, token use from Codex's own session logs. Every account has a
 //! `CODEX_HOME` of CrossAgents' own; the person's `~/.codex` is never used.
 //!

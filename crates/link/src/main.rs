@@ -1,5 +1,5 @@
 //! `crossagents-link`: the client's side of a hole-punched connection to a hub
-//! (docs/MULTI-NODE.md §14「内置打洞」). The desktop GUI runs it; secrets come on stdin, never
+//!. The desktop GUI runs it; secrets come on stdin, never
 //! on the command line, and what happens goes to stdout as one JSON line per event.
 
 use std::io::{BufRead, Write};

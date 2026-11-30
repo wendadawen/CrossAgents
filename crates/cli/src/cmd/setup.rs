@@ -1,4 +1,4 @@
-//! `crossagents setup codex`: guided onboarding (docs/tasks/M5.md).
+//! `crossagents setup codex`: guided onboarding.
 //!
 //! hub → environment → account → login → status → models → agents → test.
 

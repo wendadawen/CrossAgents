@@ -50,7 +50,7 @@ pub fn validate(tasks: &[PlannedTask]) -> Result<(), String> {
         }
     }
     // A later stage starts only once this one has ended, so waiting for a task in it would
-    // never end (docs/research/multica.md §2.2).
+    // never end.
     let stages: HashMap<&str, Option<u32>> = tasks
         .iter()
         .map(|t| (t.key.as_str(), t.spec.stage))

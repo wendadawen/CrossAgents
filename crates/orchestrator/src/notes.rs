@@ -1,5 +1,4 @@
-//! Shared notes, usage and the inbox of agents outside the hub (docs/tasks/H1.md §5.5,
-//! §5.12, H1-6).
+//! Shared notes, usage and the inbox of agents outside the hub.
 
 use chrono::Utc;
 use crossagents_core::{Agent, CoreError, EventKind, Note, NoteScope, RunId};
@@ -163,17 +162,9 @@ impl Orchestrator {
         let run = self.run_of(caller.id).await?.map(|(run, _)| run);
         let mut report = self.host.usage_report(run.as_ref().map(|r| r.id)).await?;
         if let Some(run) = run {
-            report["budget"] = json!(run.config.policy.budget);
-            report["task_budget"] = json!(run.config.policy.task_budget);
             report["minutes_elapsed"] = json!((Utc::now() - run.created_at).num_minutes());
         }
         Ok(report)
     }
 
-    /// Messages waiting for an agent that runs outside the hub (it has no session to deliver
-    /// them into).
-    pub(crate) async fn inbox_read(&self, caller: &Agent) -> Result<Value, CoreError> {
-        let messages = self.host.take_inbox(caller.id).await?;
-        Ok(json!({ "messages": messages }))
-    }
 }

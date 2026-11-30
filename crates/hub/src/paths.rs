@@ -1,4 +1,4 @@
-//! Runtime files under the CrossAgents home. See docs/tasks/M0.md §3.2.
+//! Runtime files under the CrossAgents home.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -45,7 +45,7 @@ impl Paths {
     pub fn token(&self) -> PathBuf {
         self.home.join("token")
     }
-    /// A token that only reads (docs/API-AUTH.md §3), for dashboards and remote viewers.
+    /// A token that only reads, for dashboards and remote viewers.
     pub fn token_read(&self) -> PathBuf {
         self.home.join("token-read")
     }
@@ -117,7 +117,7 @@ impl Paths {
     }
 }
 
-/// Who named a path the hub is about to read (docs/TODO.md §七, docs/tasks/SELF.md B6).
+/// Who named a path the hub is about to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathSource {
     /// An agent, a tool call or anything else not the person: the path must stay inside the
@@ -503,7 +503,7 @@ struct AccountsSection {
     detect: Option<bool>,
     /// Egress policy for accounts that do not name one, in place of the provider default
     /// (`proxy_only` for `claude` and `codex`, `allow_direct` for the rest). See
-    /// docs/ACCOUNT-RISK.md.
+
     egress_default: Option<EgressPolicy>,
     /// Per-provider overrides: `[accounts.egress_by_provider] claude = "proxy_only"`.
     #[serde(default)]
@@ -549,7 +549,7 @@ pub struct HubConfig {
     /// Command for the collaboration MCP server; defaults to `<this executable> mcp`.
     pub mcp_command: Option<Vec<String>>,
     /// `[mcp.<name>]` entries: further MCP servers every agent session gets, besides the
-    /// collaboration one (docs/DESIGN.md §9.3).
+    /// collaboration one.
     pub mcp_servers: Vec<McpServerSpec>,
     /// Override of the Codex usage endpoint (`[accounts] codex_usage_url`), for tests.
     pub codex_usage_url: Option<String>,
@@ -633,7 +633,7 @@ impl HubConfig {
             Err(e) => return Err(e).context("cannot read config.toml"),
         };
         // Hosts and `mcp` outlive whoever started them: they run from a copy, so a build
-        // can replace the executable meanwhile (docs/tasks/DOGFOOD.md §1).
+        // can replace the executable meanwhile.
         let exe = std::env::current_exe().context("cannot locate the crossagents executable")?;
         let exe = crate::shadow::stable_exe(&paths, &exe).unwrap_or_else(|err| {
             tracing::warn!(error = %err, "cannot copy the executable; running it in place");
@@ -715,7 +715,7 @@ mod tests {
         let defaults = HubConfig::load(paths.clone()).unwrap();
         assert_eq!(defaults.port, DEFAULT_PORT);
         // One build directory per worktree, and a full test build of this workspace is about
-        // 10 GB, so a run at the default parallelism holds ~40 GB (docs/TODO.md §九 ②).
+        // 10 GB, so a run at the default parallelism holds ~40 GB.
         assert_eq!(defaults.build_cache_limit, 120 << 30);
         assert!(defaults.builtin_node);
         assert!(HubConfig::new(paths.clone(), 0).builtin_node);

@@ -1,5 +1,4 @@
 use std::{
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -43,15 +42,6 @@ impl AgentHost for IdleHost {
     ) -> Result<(), CoreError> {
         Ok(())
     }
-    async fn clone_agent(
-        &self,
-        _: AgentId,
-        _: &str,
-        _: Role,
-        _: &Path,
-    ) -> Result<Agent, CoreError> {
-        Err(CoreError::Unsupported("clone".into()))
-    }
     async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
         Err(CoreError::Unsupported("spawn".into()))
     }
@@ -66,9 +56,6 @@ impl AgentHost for IdleHost {
     }
     async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
         Ok(json!({}))
-    }
-    async fn take_inbox(&self, _: AgentId) -> Result<Vec<Value>, CoreError> {
-        Ok(vec![])
     }
     async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
         Ok(())
@@ -112,15 +99,6 @@ impl AgentHost for FailingNotify {
             self.inner.notify(a, topic, line, class).await
         }
     }
-    async fn clone_agent(
-        &self,
-        a: AgentId,
-        n: &str,
-        r: Role,
-        p: &Path,
-    ) -> Result<Agent, CoreError> {
-        self.inner.clone_agent(a, n, r, p).await
-    }
     async fn spawn_agent(&self, a: Agent) -> Result<Agent, CoreError> {
         self.inner.spawn_agent(a).await
     }
@@ -135,9 +113,6 @@ impl AgentHost for FailingNotify {
     }
     async fn usage_report(&self, r: Option<RunId>) -> Result<Value, CoreError> {
         self.inner.usage_report(r).await
-    }
-    async fn take_inbox(&self, a: AgentId) -> Result<Vec<Value>, CoreError> {
-        self.inner.take_inbox(a).await
     }
     async fn archive_agent(&self, a: AgentId) -> Result<(), CoreError> {
         self.inner.archive_agent(a).await
@@ -203,7 +178,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         status: RunStatus::Running,
         config: RunConfig {
             worker: lead.id,
-            escalate: None,
             reviewer: None,
             auto_approve: true,
             max_parallel: 1,
@@ -213,7 +187,6 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
                 continuation: Some(ContinuationPolicy {
                     max_attempts: 10,
                     interval_seconds: 3600,
-                    stuck_minutes: None,
                 }),
                 ..Default::default()
             },

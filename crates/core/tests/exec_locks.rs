@@ -1,4 +1,4 @@
-//! L1: the lock layer of the executor (`docs/tasks/LOCKS.md` §3, §4.1, §4.2, §4.4, §7).
+//! L1: the lock layer of the executor.
 //!
 //! Every test name starts with `exec_`, so `cargo test -p crossagents-core exec` runs them.
 //!

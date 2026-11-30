@@ -127,6 +127,18 @@ async fn setup(t: &TestHub, repo: &std::path::Path) -> String {
         .to_owned()
 }
 
+async fn setup_native(t: &TestHub, repo: &std::path::Path) -> String {
+    t.add_native("Pia", "planner", repo).await;
+    let response = t
+        .post("/v1/works", json!({"title":"rounds", "lead":"Pia"}))
+        .await;
+    assert_eq!(response.status(), 201);
+    response.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 async fn round(t: &TestHub, work: &str, request: String, from: Option<&str>) -> Value {
     let response = t
         .post(
@@ -243,8 +255,8 @@ async fn unlanded_round_stacks_and_lands_ancestors_without_moving_lead() {
 async fn landed_round_and_explicit_base_start_from_current_baseline() {
     for landed in [true, false] {
         let repo = git_repo();
-        let t = TestHub::start().await;
-        let work = setup(&t, repo.path()).await;
+        let t = TestHub::start_with(common::native_plugin).await;
+        let work = setup_native(&t, repo.path()).await;
         let mut w = t.watch().await;
         let first = round(&t, &work, change("first.txt"), None).await;
         completed(&mut w, &first).await;
@@ -425,8 +437,8 @@ async fn run_without_a_work_group_gets_one_and_carries_on() {
 #[tokio::test]
 async fn run_next_after_cleanup_builds_a_new_checkout_from_the_unlanded_branch() {
     let repo = git_repo();
-    let t = TestHub::start().await;
-    let work = setup(&t, repo.path()).await;
+    let t = TestHub::start_with(common::native_plugin).await;
+    let work = setup_native(&t, repo.path()).await;
     let mut w = t.watch().await;
     let first = round(&t, &work, change("first.txt"), None).await;
     completed(&mut w, &first).await;
@@ -464,10 +476,9 @@ async fn run_next_after_cleanup_builds_a_new_checkout_from_the_unlanded_branch()
     );
     completed(&mut w, &second).await;
     // The checkout went with the cleanup, and so did the directory the lead's session lived
-    // in: the round works in a new checkout, led by a copy.
-    assert_eq!(t.agent("Pia").await.cwd, repo.path());
+    // in: the round works in a new checkout, led by Pia herself.
     let lead = t.agent(second["planner"].as_str().unwrap()).await;
-    assert_ne!(lead.id, t.agent("Pia").await.id);
+    assert_eq!(lead.id, t.agent("Pia").await.id);
     assert_eq!(lead.cwd, checkout);
     assert!(checkout.exists(), "the round made itself a checkout");
     assert!(checkout.join("first.txt").exists());
@@ -477,8 +488,8 @@ async fn run_next_after_cleanup_builds_a_new_checkout_from_the_unlanded_branch()
 #[tokio::test]
 async fn after_landing_the_checkout_is_deleted_then_run_next_works() {
     let repo = git_repo();
-    let t = TestHub::start().await;
-    let work = setup(&t, repo.path()).await;
+    let t = TestHub::start_with(common::native_plugin).await;
+    let work = setup_native(&t, repo.path()).await;
     let mut w = t.watch().await;
     let first = round(&t, &work, change("first.txt"), None).await;
     completed(&mut w, &first).await;
@@ -512,11 +523,7 @@ async fn after_landing_the_checkout_is_deleted_then_run_next_works() {
     );
     completed(&mut w, &second).await;
     let lead = t.agent(second["planner"].as_str().unwrap()).await;
-    assert_ne!(
-        lead.id,
-        t.agent("Pia").await.id,
-        "the non-moving mock keeps its copy path"
-    );
+    assert_eq!(lead.id, t.agent("Pia").await.id, "Pia leads the new round herself");
     assert_eq!(lead.cwd, checkout);
     assert!(checkout.exists(), "the round made itself a new checkout");
     assert!(checkout.join("first.txt").exists());
@@ -571,42 +578,6 @@ async fn previous_round_can_land_separately_while_lead_stays_on_next_branch() {
     land(&t, &second).await;
     assert!(repo.path().join("two.txt").exists());
     assert_eq!(detail(&t, &first).await["landed"]["by"], "person");
-}
-
-#[tokio::test]
-async fn a_copied_lead_starts_next_round_without_another_copy_or_move() {
-    let repo = git_repo();
-    let t = TestHub::start().await;
-    let work = setup(&t, repo.path()).await;
-    let mut w = t.watch().await;
-    t.send("Pia", "hello").await;
-    w.until("initial conversation ended", |e| {
-        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
-    })
-    .await;
-    let first = round(&t, &work, change("one.txt"), None).await;
-    completed(&mut w, &first).await;
-    let lead_id = first["planner"].as_str().unwrap();
-    let lead = t.agent(lead_id).await;
-    assert_ne!(lead.id, t.agent("Pia").await.id);
-    t.send(
-        lead_id,
-        &call(
-            "run_next",
-            json!({"title":"copied lead's second", "request":change("two.txt")}),
-        ),
-    )
-    .await;
-    let event = w.until("copied lead continued", |e| matches!(&e.kind, EventKind::RunCreated { run } if run.title == "copied lead's second")).await;
-    let EventKind::RunCreated { run } = event.kind else {
-        unreachable!()
-    };
-    let second = serde_json::to_value(run).unwrap();
-    completed(&mut w, &second).await;
-    assert_eq!(second["planner"], first["planner"]);
-    assert_eq!(t.agent(lead_id).await.cwd, lead.cwd);
-    assert!(lead.cwd.join("one.txt").exists());
-    assert!(lead.cwd.join("two.txt").exists());
 }
 
 #[tokio::test]

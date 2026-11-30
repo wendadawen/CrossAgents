@@ -1,4 +1,4 @@
-//! Where a native driver's CLI was found on this machine (docs/DESIGN.md §9.3).
+//! Where a native driver's CLI was found on this machine.
 //!
 //! A driver looks its program up by a description (an agent description file), not by its own
 //! rules: `native_command` first, then an environment variable, `PATH`, the vendor's own
@@ -70,7 +70,7 @@ pub struct CliStatus {
     /// Where to read more about installing and signing in.
     pub docs: Option<String>,
     /// The install method that put what was found there (`npm`, `native`), when the path
-    /// says which one did (docs/DESIGN.md §9.3).
+    /// says which one did.
     pub installed_via: Option<String>,
     /// The command this machine would run to install it, as argv: what the confirmation
     /// box shows.

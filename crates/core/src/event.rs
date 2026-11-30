@@ -1,4 +1,4 @@
-//! Events: the record of every change in the system. See docs/DESIGN.md §2.
+//! Events: the record of every change in the system.
 //!
 //! Compatibility rule: only ever *add* variants or optional fields. Clients must ignore
 //! event types they do not know.
@@ -21,7 +21,7 @@ use crate::state::TaskStatus;
 
 pub const EVENT_SCHEMA_VERSION: u32 = 1;
 
-/// Who worked out what a turn changed (docs/tasks/V6-GUI.md §5).
+/// Who worked out what a turn changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -34,7 +34,7 @@ pub enum DiffSource {
 }
 
 /// Why a message waits for its turn instead of starting one, or why a steer attempt
-/// delivered nothing (docs/tasks/DELIVERY-AUDIT.md §3). Clients show a sentence per code
+/// delivered nothing. Clients show a sentence per code
 /// and the raw code for one they do not know, so variants are only ever added, never
 /// renamed or removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +56,7 @@ pub enum QueuedReason {
     SteerWriteFailed,
     /// A steer was written but the CLI did not answer in time: it may or may not have
     /// arrived. Nothing is queued and it is not sent again; the sender is told the outcome
-    /// is unknown (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// is unknown.
     OutcomeUnknown,
     /// The conversation is archived.
     Archived,
@@ -68,7 +68,7 @@ pub enum QueuedReason {
     Empty,
 }
 
-/// What a session is doing with messages right now (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
+/// What a session is doing with messages right now.
 /// The hub answers this from the inbox that admits messages, so clients do not work "busy"
 /// out of process status, started turns or a queue count of their own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +156,6 @@ pub enum EventKind {
     },
     /// What the agent's session does with messages now: the same [`DeliveryStatus`] the
     /// transcript carries, so clients need not work it out from other events
-    /// (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
     #[serde(rename = "agent.delivery_changed")]
     AgentDeliveryChanged {
         id: AgentId,
@@ -185,11 +184,11 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         reply_excerpt: Option<String>,
-        /// Files sent with it (docs/tasks/DOGFOOD.md §3).
+        /// Files sent with it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<crate::Attachment>>", optional))]
         attachments: Vec<crate::Attachment>,
-        /// Notices that rode along with it (docs/TODO.md §二十五 第 3 条): they are in what
+        /// Notices that rode along with it: they are in what
         /// the agent reads, after the person's words, but not in `text`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
@@ -201,7 +200,7 @@ pub enum EventKind {
     },
     /// A message was not delivered: a steer asked for could not be written into the CLI.
     /// Nothing waits for it and nothing started; the sender decides whether to send it
-    /// again (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// again.
     #[serde(rename = "agent.input_refused")]
     AgentInputRefused {
         id: AgentId,
@@ -408,7 +407,7 @@ pub enum EventKind {
     /// The run's branch reached its base branch (or a pull request was opened).
     #[serde(rename = "run.landed")]
     RunLanded { id: RunId, landing: Landing },
-    /// The run was deleted (docs/tasks/R1.md §3): its row, its tasks and its agents are gone.
+    /// The run was deleted: its row, its tasks and its agents are gone.
     /// The event stays: the log only grows, and the trace outlives the run.
     #[serde(rename = "run.deleted")]
     RunDeleted { run_id: RunId },
@@ -450,7 +449,7 @@ pub enum EventKind {
     },
     /// Work sent back to its own worker went to a new model session of that same agent,
     /// because the context its session had in use (`context_tokens`, as last reported) was
-    /// over `threshold` (docs/USAGE-TRIM.md §8). A record only: nobody is woken for it.
+    /// over `threshold`. A record only: nobody is woken for it.
     #[serde(rename = "task.rework_session")]
     TaskReworkSession {
         run_id: RunId,
@@ -462,8 +461,7 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         threshold: u64,
     },
-    /// A teammate began a segment: a stretch of its own life spent on one task (docs/tasks:
-    /// 队员就是一个人、一个对话). It moved into the task's worktree, in a new CLI session
+    /// A teammate began a segment: a stretch of its own life spent on one task. It moved into the task's worktree, in a new CLI session
     /// (or its current conversation), and works there until the task ends. In the teammate's
     /// own event stream, so its page can show the stretches as chapters.
     #[serde(rename = "agent.segment_started")]
@@ -497,7 +495,7 @@ pub enum EventKind {
         session_id: Option<String>,
     },
     /// The worktrees' build output is over its soft budget after reclaiming what nothing uses
-    /// (docs/TODO.md §九 ②). A warning, not an action: what is in use is never deleted for it.
+    ///. A warning, not an action: what is in use is never deleted for it.
     #[serde(rename = "hub.build_cache")]
     BuildCache {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -515,7 +513,7 @@ pub enum EventKind {
         text: Option<String>,
     },
     /// A problem was recorded: a run note under `issue/` was written (derived from
-    /// `note.written`, docs/tasks/LESSONS.md §4.6).
+    /// `note.written`).
     #[serde(rename = "issue.recorded")]
     IssueRecorded {
         run_id: RunId,
@@ -616,7 +614,7 @@ pub enum EventKind {
         text: String,
     },
     /// The task went to another account or teammate than planned, because of quota
-    /// (docs/tasks/DOGFOOD.md §5). `to` is the worker that now has it.
+    ///. `to` is the worker that now has it.
     #[serde(rename = "task.rerouted")]
     TaskRerouted {
         run_id: RunId,
@@ -668,7 +666,7 @@ pub enum EventKind {
         checks: Vec<CheckResult>,
     },
     /// A CLI install or upgrade started (`action`: `install` or `upgrade`), with the exact
-    /// argv the hub is about to run (docs/DESIGN.md §9.3). Only the description's commands
+    /// argv the hub is about to run. Only the description's commands
     /// are ever run: the request names a plugin and an action, never a command.
     #[serde(rename = "cli.install.started")]
     CliInstallStarted {
@@ -717,13 +715,12 @@ pub enum EventKind {
     /// An extension changed in a way clients should re-read (`GET /v1/extensions`): its
     /// source directory was found changed by the hub's poll, a snapshot is waiting for
     /// approval, a version was enabled or disabled, or auto-trust was switched
-    /// (docs/EXTENSIONS.md §5, §6). The state itself is not carried: the client reads it, as
+    ///. The state itself is not carried: the client reads it, as
     /// it does after `plugin.changed`.
     #[serde(rename = "extension.changed")]
     ExtensionChanged { name: String },
     /// An extension tool call ended. The result is not carried: it is fetched from
     /// `GET /v1/extensions/calls/{call_id}`, which keeps it for ten minutes
-    /// (docs/EXTENSIONS.md §3).
     #[serde(rename = "extension.call.finished")]
     ExtensionCallFinished {
         /// The id the 202 answered with.
@@ -743,7 +740,7 @@ pub enum EventKind {
         #[cfg_attr(feature = "ts", ts(optional))]
         error: Option<String>,
     },
-    /// An agent asked the built-in browser for something (docs/BROWSER.md): the GUI claims
+    /// An agent asked the built-in browser for something: the GUI claims
     /// the request, does it in a tab and answers it on
     /// `POST /v1/browser/requests/{id}/result`.
     #[serde(rename = "browser.request")]
@@ -1195,7 +1192,7 @@ mod tests {
         }
     }
 
-    /// Extension events are about an extension, not an agent or a run (docs/EXTENSIONS.md §5).
+    /// Extension events are about an extension, not an agent or a run.
     #[test]
     fn extension_events_belong_to_no_run_or_agent() {
         let changed = EventKind::ExtensionChanged {

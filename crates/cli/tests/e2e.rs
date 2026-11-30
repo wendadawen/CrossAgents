@@ -96,7 +96,7 @@ fn hub_and_agent_round_trip() {
     assert_eq!(list["agents"][0]["name"], "alice");
 }
 
-/// docs/tasks/DOGFOOD.md §1: a dev hub beside the one that runs the agent, and the agent
+/// a dev hub beside the one that runs the agent, and the agent
 /// cannot stop its own hub by mistake.
 #[test]
 fn sandbox_hub_runs_beside_the_stable_one() {

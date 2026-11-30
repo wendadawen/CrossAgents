@@ -95,7 +95,7 @@ impl Driver for CursorNativeDriver {
             // The CLI takes no images or documents as such: files go in the prompt as a
             // path the agent reads with its own Read tool, so what it can see is up to the
             // model the turn runs on. Images and PDFs are therefore accepted rather than
-            // refused, and text is inlined or named by path (docs/TODO.md §7).
+            // refused, and text is inlined or named by path.
             attachments: Some(AttachmentSupport::ALL),
             ..Capabilities::default()
         }

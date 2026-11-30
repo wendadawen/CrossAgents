@@ -1,4 +1,4 @@
-//! Changing a running run's tasks starts what can start at once (docs/TODO.md §十六):
+//! Changing a running run's tasks starts what can start at once:
 //! `task_create`, `task_assign` and `task_update` schedule after they write, so a task they
 //! make ready does not sit pending until some other task next ends.
 //!
@@ -75,15 +75,6 @@ impl AgentHost for MovingHost {
         self.notices.lock().await.push(line.to_owned());
         Ok(())
     }
-    async fn clone_agent(
-        &self,
-        _: AgentId,
-        _: &str,
-        _: Role,
-        _: &Path,
-    ) -> Result<Agent, CoreError> {
-        Err(CoreError::Unsupported("nothing is recruited here".into()))
-    }
     async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
         Err(CoreError::Unsupported("nothing is recruited here".into()))
     }
@@ -98,9 +89,6 @@ impl AgentHost for MovingHost {
     }
     async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
         Ok(json!({}))
-    }
-    async fn take_inbox(&self, _: AgentId) -> Result<Vec<Value>, CoreError> {
-        Ok(Vec::new())
     }
     async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
         Ok(())
@@ -254,7 +242,6 @@ impl Fixture {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: rex.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
                 max_parallel: 2,

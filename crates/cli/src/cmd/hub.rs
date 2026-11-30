@@ -40,7 +40,7 @@ pub enum HubCommand {
         force: bool,
     },
     /// A throwaway dev hub with its own home and port, for checking a build of the hub
-    /// without touching the one that runs you (docs/tasks/DOGFOOD.md §1).
+    /// without touching the one that runs you.
     #[command(subcommand)]
     Sandbox(SandboxCommand),
     /// Show whether the hub is running, and the agent processes that outlive it.
@@ -65,7 +65,7 @@ async fn run_foreground(paths: &Paths) -> Result<()> {
     let result = serve(paths).await;
     // `hub start` runs this process with stderr discarded, so a failure here would otherwise
     // leave nothing behind but "hub exited during startup": say why in the log (a database
-    // from a newer version is the case that matters, docs/TODO.md §一).
+    // from a newer version is the case that matters).
     if let Err(err) = &result {
         let text = format!("{err:#}");
         tracing::error!("hub could not start: {}", text.lines().next().unwrap_or(""));
@@ -319,7 +319,7 @@ pub enum SandboxCommand {
         dir: Option<std::path::PathBuf>,
     },
     /// Start a throwaway hub from this build, have a mock agent answer a message, stop it:
-    /// the check a build of the hub has to pass (docs/tasks/SELF.md §C3).
+    /// the check a build of the hub has to pass.
     Smoke(super::smoke::SmokeArgs),
 }
 
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!(tally.stopped, 1);
     }
 
-    /// docs/TODO.md §一: a hub that cannot start says why, in the message the GUI shows.
+    /// a hub that cannot start says why, in the message the GUI shows.
     #[test]
     fn a_failed_start_takes_its_reason_from_the_log() {
         let dir = tempfile::tempdir().unwrap();

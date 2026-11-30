@@ -1,5 +1,4 @@
 //! Resident processes: at most one per enabled extension, supervised
-//! (docs/EXTENSIONS.md §3).
 //!
 //! The process runs in the approved snapshot with the extension's data directory and a
 //! token issued for its lifetime. If it exits, it is started again with a growing backoff

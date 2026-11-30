@@ -1,5 +1,4 @@
-//! Which account or teammate a task's worker runs on, by quota (docs/tasks/DOGFOOD.md §5,
-//! magpie-lancer §2.2).
+//! Which account or teammate a task's worker runs on, by quota.
 //!
 //! Accounts of the same vendor are used in this order: the one whose quota resets soonest
 //! (its leftover disappears at the reset), then ones nothing is known about (read once
@@ -114,7 +113,7 @@ pub async fn route(
     // The same vendor's accounts, each weighed on what is known. One nothing is known about
     // is read once first: routing learns its quota instead of guessing. An account that
     // paused itself on a risk signal is left out entirely — excluded, not ranked lower — and
-    // is never probed or retried (docs/ACCOUNT-RISK.md 「风控熔断」).
+    // is never probed or retried.
     let current = accounts.account_for(&template).await;
     let mut weighed = Vec::new();
     for account in store.list_accounts().await? {

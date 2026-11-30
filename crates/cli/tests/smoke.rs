@@ -1,5 +1,4 @@
-//! `crossagents hub sandbox smoke` against the binary this crate builds (docs/tasks/SELF.md
-//! §C3): the check `crossagents.toml` runs for a change to the hub, run here as a test with
+//! `crossagents hub sandbox smoke` against the binary this crate builds: the check `crossagents.toml` runs for a change to the hub, run here as a test with
 //! the `crossagents` build in `target/debug`.
 //!
 //! The end-to-end ones are `--ignored`: they start a hub and an agent process, and need the mock

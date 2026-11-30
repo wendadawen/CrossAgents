@@ -1,4 +1,4 @@
-//! Which project a directory belongs to (docs/tasks/LESSONS.md §4.2). A project has a stable
+//! Which project a directory belongs to. A project has a stable
 //! id; its remotes recognise it on any node, and each node's checkout is bound to it by path.
 //! A path never moves to another project by itself: a remote seen there that the project does
 //! not have marks it for the person to confirm.
@@ -10,7 +10,7 @@ use crossagents_core::{CoreError, Project, ProjectPath};
 
 use crate::engine::Orchestrator;
 
-/// The node this hub's own checkouts are on, until there are others (docs/MULTI-NODE.md).
+/// The node this hub's own checkouts are on, until there are others.
 pub const LOCAL_NODE: &str = "local";
 
 /// `host/owner/repo` for a remote URL, so the SSH and HTTPS forms of one repository are equal:

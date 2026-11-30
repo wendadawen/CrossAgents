@@ -1,4 +1,4 @@
-//! The task tools (docs/tasks/H1.md §5.7–5.11): the issuer creates, checks, accepts, reworks
+//! The task tools: the issuer creates, checks, accepts, reworks
 //! and drops tasks; the assignee reports; a reviewer gives a verdict. The hub carries out
 //! each decision and relays what each side wrote — it decides nothing itself.
 
@@ -287,7 +287,6 @@ impl Orchestrator {
         value["reviewer"] = json!(task.reviewer);
         value["runs"] = json!(task.runs);
         // Where the workflow goes next and back, and the words it would be started with
-        // (docs/research/multica.md §2.12).
         value["handoff"] = self.handoff_preview(&run, &task).await?;
         Ok(value)
     }
@@ -310,24 +309,13 @@ impl Orchestrator {
         let Some((run, existing)) = self.run_of(caller.id).await? else {
             return Err(CoreError::Conflict("you are in no run".into()));
         };
-        // The lead adds tasks to the run; with the delegate policy an assignee splits off
-        // parts of its own task, which branch from it and merge back into it.
-        let parent = if run.planner == caller.id {
-            None
-        } else if !run.config.policy.delegate {
+        // Only the lead adds tasks to the run.
+        if run.planner != caller.id {
             return Err(CoreError::Conflict(
-                "only the run's lead creates tasks (this run does not let workers delegate)".into(),
+                "only the run's lead creates tasks".into(),
             ));
-        } else {
-            let own = existing
-                .iter()
-                .find(|t| t.assignee == Some(caller.id) && !t.status.is_terminal())
-                .ok_or_else(|| CoreError::Conflict("you have no open task to split".into()))?;
-            if own.worktree.is_none() {
-                return Err(CoreError::Conflict("your task has not started".into()));
-            }
-            Some(own.id)
-        };
+        }
+        let parent = None;
         if run.status != RunStatus::Running {
             return Err(CoreError::Conflict(format!(
                 "the run is {:?}; before it runs, put tasks in the plan (plan_submit)",
@@ -496,7 +484,7 @@ impl Orchestrator {
             );
         }
         // New dependencies (or a narrower scope) may let it, or another pending task, start
-        // now rather than when some other task next ends (docs/TODO.md §十六).
+        // now rather than when some other task next ends.
         self.schedule(&mut run).await?;
         let task = self.store.get_task(task.id).await?;
         Ok(task_json(&task))
@@ -517,7 +505,7 @@ impl Orchestrator {
             reason: Option<String>,
             /// `true` (the default for a teammate that does not have the task yet): `to`
             /// opens a new segment, in a new CLI session. `false`: in the conversation it has
-            /// now (docs/tasks/S1.md §3.3). Left out for a teammate that already has the
+            /// now. Left out for a teammate that already has the
             /// task, it goes on where it is, in its own session (waking a stalled task);
             /// `true` starts it over in a new one.
             #[serde(default)]
@@ -598,14 +586,7 @@ impl Orchestrator {
             .map(|r| r.trim().to_owned())
             .filter(|r| !r.is_empty())
             .or_else(|| task.report.failure.clone());
-        let (kind, reason) = if run.config.escalate == Some(to.id) {
-            let why = reason.unwrap_or_else(|| {
-                format!("{} moved it to the run's escalation teammate", caller.name)
-            });
-            (HandoffKind::Escalate, Some(why))
-        } else {
-            (HandoffKind::Reassign, reason)
-        };
+        let kind = HandoffKind::Reassign;
         // Worktree first: a task that never started has none, and nobody can take it there.
         Self::worktree(&task)?;
         let session = if fresh {
@@ -650,7 +631,7 @@ impl Orchestrator {
             return Err(err);
         }
         // The worker before: home, or archived when it was an execution session cloned for
-        // the task before teammates did the work themselves (docs/tasks/S1.md §3.4).
+        // the task before teammates did the work themselves.
         if before != Some(to.id) {
             crossagents_core::Handoff::end(
                 &mut task.handoffs,
@@ -790,7 +771,7 @@ impl Orchestrator {
     /// The assignee says it is done: the task goes into `Verifying` (a fresh verification id
     /// on it) and the hub commits, runs any checks, records the verified commit and only then
     /// makes it `Passed` and relays the worker's summary. Nothing the issuer sees as done has
-    /// been unchecked (docs/TODO.md §九 ①).
+    /// been unchecked.
     ///
     /// A task already `Passed` and not yet accepted can be reported again: the worker kept
     /// working, so the new report is a new round, checked like the first one. Only a call
@@ -939,7 +920,7 @@ impl Orchestrator {
     /// the checks' own bookkeeping - the task still leaves `Verifying`: the error is written
     /// into its report as the failure and the report goes to its issuer as an unverified one.
     /// A verification that never lands would leave the task stuck, refused to accept, rework
-    /// or drop at once (docs/TODO.md §九 ①).
+    /// or drop at once.
     async fn report_done(
         self: &Arc<Self>,
         id: TaskId,
@@ -1696,7 +1677,7 @@ impl Orchestrator {
     /// Merges the task's verified commit into the run branch. A conflict leaves everything as
     /// it was and returns the conflicting hunks.
     ///
-    /// The gate (docs/TODO.md §九 ①): a task being verified is refused, `force` or not. A
+    /// The gate: a task being verified is refused, `force` or not. A
     /// plain accept needs every check to have passed and nothing to have changed since the
     /// checks; it merges the verified commit and nothing else. Failed or missing checks, a
     /// task with none, an interrupted verification, a stalled task and work done after the

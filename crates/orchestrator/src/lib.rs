@@ -1,5 +1,5 @@
 //! Multi-agent orchestration: the fixed pipeline, collaboration tools, workspaces and
-//! verification (docs/DESIGN.md §7–§9). Depends only on `crossagents-core`; the hub plugs
+//! verification. Depends only on `crossagents-core`; the hub plugs
 //! in agents through [`AgentHost`].
 
 pub mod apply;
@@ -9,7 +9,6 @@ pub mod breaker;
 pub mod brief;
 pub mod browser;
 pub mod claims;
-pub mod coauthor;
 pub mod continuation;
 pub mod delete;
 pub mod dirlock;
@@ -69,6 +68,6 @@ pub use gitview::GitError;
 pub use graph::{Graph, RefEntry, RefKind};
 pub use host::{AgentHost, ExpiringQuota, Route, RouteDecision, RouteMode};
 pub use landing::LandOutcome;
-pub use review::{Changes, Remark};
+pub use review::Changes;
 pub use verify::{ShellVerifier, Verifier};
 pub use workspace::{GitWorkspaces, InPlaceWorkspaces, WorkspaceProvider};

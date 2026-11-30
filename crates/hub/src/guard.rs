@@ -1,4 +1,4 @@
-//! The hub's answer to a guarded agent's permission requests (docs/tasks/DOGFOOD.md §7):
+//! The hub's answer to a guarded agent's permission requests:
 //! what is safe goes ahead at once, what is dangerous waits for the person.
 
 use std::sync::{Arc, OnceLock};

@@ -1,5 +1,5 @@
 //! L0: can a competitor take the lock while the dead executor's task still uses the
-//! resource? (`docs/tasks/LOCKS.md` §5)
+//! resource?
 //!
 //! This is not a unit test of anything in this crate. It starts two real processes
 //! (`tests/support/lock_kill_helper.rs`): one takes the lock like the executor will and runs
@@ -476,7 +476,7 @@ fn kill_does_not_wait_for_the_writers_job() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "100 rounds; for the numbers in docs/tasks/LOCKS.md §5"]
+#[ignore = "100 rounds"]
 fn kill_does_not_wait_for_the_writers_job_100() {
     run_windows(Predecessor::Nothing, rounds(100));
 }
@@ -489,7 +489,7 @@ fn predecessor_job_check_cannot_close_the_window() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "100 rounds; for the numbers in docs/tasks/LOCKS.md §5"]
+#[ignore = "100 rounds"]
 fn predecessor_job_check_cannot_close_the_window_100() {
     run_windows(Predecessor::Job, rounds(100));
 }
@@ -502,7 +502,7 @@ fn predecessor_root_pid_check_closes_the_window() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "100 rounds; for the numbers in docs/tasks/LOCKS.md §5"]
+#[ignore = "100 rounds"]
 fn predecessor_root_pid_check_closes_the_window_100() {
     run_windows(Predecessor::RootPid, rounds(100));
 }
@@ -515,7 +515,7 @@ fn inherited_lock_handle_does_not_outlive_the_executor() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "50 rounds; for the numbers in docs/tasks/LOCKS.md §5"]
+#[ignore = "50 rounds"]
 fn inherited_lock_handle_does_not_outlive_the_executor_50() {
     run_inherited_rounds(rounds(50));
 }
@@ -837,7 +837,7 @@ mod unix_experiment {
     }
 
     #[test]
-    #[ignore = "100 rounds; for the numbers in docs/tasks/LOCKS.md §5"]
+    #[ignore = "100 rounds"]
     fn sigkill_releases_the_flock_100() {
         run("job", false, rounds(100));
     }

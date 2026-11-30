@@ -1,4 +1,4 @@
-//! The two processes the L0 experiment needs (`docs/tasks/LOCKS.md` §5).
+//! The two processes the L0 experiment needs.
 //!
 //! It is a `[[bin]]` target only so that `tests/lock_kill_race.rs` can start a *separate*
 //! process, find it with `CARGO_BIN_EXE_lock_kill_helper`, and kill that process the way an

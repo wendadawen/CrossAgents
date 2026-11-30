@@ -1,4 +1,4 @@
-//! Antigravity CLI's `--output-format stream-json` (docs/research/antigravity-cli.md).
+//! Antigravity CLI's `--output-format stream-json`.
 //!
 //! One JSON object per line: `init` once, then `step_update` per step, then `result` when
 //! the turn ends. `step_update` carries the streamed answer in `text_delta` fragments and

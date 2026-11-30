@@ -1,4 +1,4 @@
-//! Binding and merging projects (docs/tasks/LESSONS.md §4.2, L3): the two decisions a person
+//! Binding and merging projects: the two decisions a person
 //! makes when the hub cannot — a checkout or a remote that belongs to a project it did not
 //! recognise, and two projects that turn out to be one. Both answer with the project that
 //! keeps the records, so a client can redraw without a second call.

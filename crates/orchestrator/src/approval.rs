@@ -1,4 +1,4 @@
-//! Asking the person before dangerous actions (docs/tasks/DOGFOOD.md §7): what counts as
+//! Asking the person before dangerous actions: what counts as
 //! dangerous, and the question that holds the agent's request until they answer.
 
 use chrono::Utc;
@@ -231,12 +231,7 @@ impl Orchestrator {
         let Some((run, task)) = found.filter(|(_, task)| task.assignee == Some(agent.id)) else {
             return agent.name.clone();
         };
-        let assigned = task.worker_template.unwrap_or(run.config.worker);
-        let template = if task.escalated {
-            run.config.escalate.unwrap_or(assigned)
-        } else {
-            assigned
-        };
+        let template = task.worker_template.unwrap_or(run.config.worker);
         match self.store.get_agent(&AgentKey::Id(template)).await {
             Ok(teammate) if teammate.id != agent.id => {
                 format!("{}（任务 #{}）", teammate.name, task.key)

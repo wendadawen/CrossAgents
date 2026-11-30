@@ -1,4 +1,4 @@
-//! Quota-aware workers (docs/tasks/DOGFOOD.md §5): a worker whose account hits its limit
+//! Quota-aware workers: a worker whose account hits its limit
 //! mid-task hands the task to a worker on another account of the same vendor, and the run
 //! says so. Codex here is the mock app-server; `[limit 100]` makes it report the limit.
 

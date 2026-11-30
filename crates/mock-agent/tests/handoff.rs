@@ -1,4 +1,4 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): every time a task changes hands the
+//! Handoff cards: every time a task changes hands the
 //! hub stores a card on the task and publishes `task.handed_off` before the new worker hears
 //! of it, and the new worker's first message carries the card.
 //!
@@ -358,45 +358,6 @@ async fn a_worktree_that_is_gone_hands_over_no_files() {
     assert_eq!(task["handoffs"].as_array().unwrap().len(), 2, "{task}");
 }
 
-#[tokio::test]
-async fn giving_it_to_the_escalation_teammate_is_an_escalation() {
-    let repo = git_repo();
-    let t = setup(repo.path()).await;
-    let mut w = t.watch().await;
-    let plan =
-        json!([{ "key": "a", "title": "task a", "spec": { "goal": "[write a.txt=alpha]" } }]);
-    let request = format!(
-        "Build it. {}",
-        call("plan_submit", json!({ "tasks": plan }))
-    );
-    let resp = t
-        .post(
-            "/v1/runs",
-            json!({ "request": request, "planner": "boss", "worker": "rex", "escalate": "ada",
-                    "team": ["ada"], "policy": { "plan_approval": "auto" } }),
-        )
-        .await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    let run: Value = resp.json().await.unwrap();
-    w.until("stalled", task_is(TaskStatus::Stalled)).await;
-
-    reassign(&t, &run, "ada").await;
-    let card = card(&mut w, HandoffKind::Escalate).await;
-    // The escalation teammate itself takes it, in a new session of its own.
-    assert!(card.template.is_none(), "{card:?}");
-    assert_eq!(card.to_name, "ada");
-    let session: Value = t
-        .get(&format!("/v1/agents/{}", card.to))
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(session["name"], card.to_name, "{session}");
-    let reason = card.reason.expect("an escalation says why");
-    assert!(reason.contains("escalation"), "{reason}");
-    assert!(card.files.contains(&"a.txt".to_owned()), "{:?}", card.files);
-}
-
 /// Two handoffs in a row: each card carries what its own `from` left. rex reports a
 /// summary and gives way to ada; ada only says how far she got and gives way to kai. kai's
 /// card is ada's word, not rex's summary under ada's name.
@@ -592,7 +553,7 @@ async fn a_recruited_teammate_works_the_task_itself_and_keeps_its_marks() {
 }
 
 // -------------------------------------------------------------------------------------
-// Workflow handoffs (docs/research/multica.md §2.12): `spec.next` and `spec.on_reject`.
+// Workflow handoffs: `spec.next` and `spec.on_reject`.
 
 /// The task with `key` in the run's detail.
 async fn task_by_key(t: &TestHub, run: &Value, key: &str) -> Value {

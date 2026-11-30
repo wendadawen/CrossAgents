@@ -1,4 +1,4 @@
-//! Identity, messaging, reminders and watches (docs/tasks/H1.md §5.1–5.3): the tools every
+//! Identity, messaging, reminders and watches: the tools every
 //! agent has. The hub only delivers and records; what a message says is the sender's.
 
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ const DEDUP_WINDOW: Duration = Duration::from_secs(60);
 /// How long idempotency keys and sent-message records are kept.
 const KEEP: Duration = Duration::from_secs(3600);
 
-/// Permission groups (docs/tasks/H1.md §3). Until tasks name their issuers (H1-3) they
+/// Permission groups. Until tasks name their issuers (H1-3) they
 /// follow the role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -50,8 +50,7 @@ impl Group {
 /// The agent's groups; `held` is the role a run holds it in now, if any. A conversation
 /// gets a role's group only while a run holds it in that role, except a planner or reviewer
 /// chat, which keeps its own (a run may take it in place, without a new session that would
-/// list the tools again). A plain chat, a worker, carries no run tools (docs/SESSION-FIRST.md
-/// §7). This function derives execution-session groups from the claim, not the creation role.
+/// list the tools again). A plain chat, a worker, carries no run tools. This function derives execution-session groups from the claim, not the creation role.
 /// `Orchestrator::groups` also grants a finished lead the separate continuation permission.
 pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
@@ -260,7 +259,7 @@ impl Orchestrator {
 
     /// Every agent in the lists, then the archived sessions of the caller's workspace (most
     /// recent first, at most a dozen): each with its state (idle, busy and where, archived)
-    /// and its last execution (docs/tasks/S1.md §3.6).
+    /// and its last execution.
     pub(crate) async fn agent_list(&self, caller: &Agent) -> Result<Value, CoreError> {
         let tasks = self.current_tasks().await?;
         let sessions = self.workspace_sessions(caller.home(), None).await?;

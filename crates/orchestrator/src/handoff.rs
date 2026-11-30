@@ -1,10 +1,10 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): each time a task changes hands — its
+//! Handoff cards: each time a task changes hands — its
 //! first worker, `task_assign`, a quota reroute, an escalation — the hub records what went
 //! with it on the task and in the event stream, before the new worker hears of it. What the
 //! worker before left is read before it goes; a part that cannot be read stays empty and
 //! never holds up the handoff.
 //!
-//! A task may also say where its work goes (docs/research/multica.md §2.12): `spec.next` is
+//! A task may also say where its work goes: `spec.next` is
 //! the step after it — a task key the hub releases once the task is accepted, or a teammate
 //! for whom the hub opens that step — and `spec.on_reject` is where work goes back when it is
 //! sent back: a step, whose worker takes it again, or a teammate. Both are optional and a
@@ -157,7 +157,6 @@ fn free_key(tasks: &[Task], base: &str) -> String {
 
 /// How many times the same work may go back to the same step or teammate before the hub
 /// stops: a bounce that would go on for ever is left with the lead
-/// (docs/research/multica.md §2.12).
 pub const MAX_BOUNCES: u32 = 3;
 
 /// Where a review's change request goes (`Orchestrator::review_return`).
@@ -204,7 +203,7 @@ pub(crate) fn route_names(tasks: &[PlannedTask]) -> Vec<String> {
     names
 }
 
-/// What is wrong with the routing of `tasks` (docs/research/multica.md §2.12), given the
+/// What is wrong with the routing of `tasks`, given the
 /// steps the plan or the run has and the sessions of the workspace that may take work back:
 /// a name that is neither, one that is the task's own key, and a `next` step in an earlier
 /// stage, which the stage gate would never release. Every problem is returned.
@@ -404,7 +403,7 @@ impl Orchestrator {
     }
 
     // -----------------------------------------------------------------------------------
-    // Workflow handoffs (docs/research/multica.md §2.12)
+    // Workflow handoffs
 
     /// Checks the routing a plan or a task sets, before anything it says takes effect: a
     /// `next` or `on_reject` that names no step of the run (or of the plan) and no session of
@@ -530,7 +529,7 @@ impl Orchestrator {
         }
     }
 
-    /// Records the edge `spec.next` promises (docs/research/multica.md §2.12): a step that
+    /// Records the edge `spec.next` promises: a step that
     /// another task names as its next waits for that task, so a plan writes the workflow
     /// once — in `next` — and not again in `depends_on`.
     pub(crate) async fn link_next(&self, run: &Run) -> Result<(), CoreError> {
@@ -975,13 +974,11 @@ impl Orchestrator {
         }
     }
 
-    /// The teammate `name` of the run, if it has one: its worker, reviewer, escalation
-    /// teammate, or a member of its team.
+    /// The teammate `name` of the run, if it has one: its worker, reviewer, or a member of its team.
     async fn teammate(&self, run: &Run, name: &str) -> Option<Agent> {
         let agent = self.store.get_agent(&AgentKey::parse(name)).await.ok()?;
         let in_run = run.config.worker == agent.id
             || run.config.reviewer == Some(agent.id)
-            || run.config.escalate == Some(agent.id)
             || run.config.team.contains(&agent.id);
         in_run.then_some(agent)
     }

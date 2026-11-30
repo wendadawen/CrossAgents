@@ -1,4 +1,4 @@
-//! Where tasks run and how their results are merged: git worktrees (docs/DESIGN.md §8), or,
+//! Where tasks run and how their results are merged: git worktrees, or,
 //! for a directory outside version control, the directory itself.
 
 use std::ffi::OsStr;
@@ -62,7 +62,7 @@ pub trait WorkspaceProvider: Send + Sync {
     async fn checkout(&self, repo: &Path, branch: &str, path: &Path) -> Result<(), CoreError>;
     /// [`Self::land`], in a directory another run's lead is working in (`held`): refused
     /// before anything is written there, so that a merge never starts in a working copy
-    /// someone else is changing (docs/tasks/LEAD.md §7). This is the check
+    /// someone else is changing. This is the check
     /// [`check_checkout`] makes for the person's own uncommitted work, taken first: the
     /// person's directory is held by the hub, which a working copy's git state cannot say.
     async fn land_held(
@@ -80,7 +80,7 @@ pub trait WorkspaceProvider: Send + Sync {
         self.land(repo, base, branch, mode, message).await
     }
     /// Merges what `base` gained into the branch checked out at `into`, before landing
-    /// (docs/tasks/DOGFOOD.md §4). On conflict nothing changes and the conflicts are told.
+    ///. On conflict nothing changes and the conflicts are told.
     async fn sync_base(&self, into: &Path, base: &str) -> Result<Synced, CoreError>;
     /// Removes the working copy at `path`; with `delete_branch`, also `branch`.
     async fn remove(&self, repo: &Path, path: &Path, branch: Option<&str>)
@@ -218,8 +218,6 @@ fn is_ai_attribution(line: &str) -> bool {
     let Some(rest) = lower.strip_prefix("co-authored-by:") else {
         return false;
     };
-    // `agents.crossagents.local` is left alone: those trailers are the opt-in co-authors
-    // (crate::coauthor), there only when the person asked for them.
     const MARKS: [&str; 13] = [
         "anthropic.com",
         "openai.com",
@@ -687,41 +685,6 @@ impl WorkspaceProvider for GitWorkspaces {
     }
 }
 
-impl GitWorkspaces {
-    /// Puts `dir` under version control: `git init` and a first commit of what it holds,
-    /// as the person's git identity when one is set. Refuses a directory already versioned.
-    pub async fn init(&self, dir: &Path) -> Result<(), CoreError> {
-        if !dir.is_dir() {
-            return Err(CoreError::Conflict(format!(
-                "{} is not a directory",
-                dir.display()
-            )));
-        }
-        if self.versioned(dir).await {
-            return Err(CoreError::Conflict(format!(
-                "{} is already a git repository",
-                dir.display()
-            )));
-        }
-        git(dir, &["init", "-q"]).await?;
-        add_changes(dir, &[]).await?;
-        let commit = [
-            "commit",
-            "--no-verify",
-            "--allow-empty",
-            "-q",
-            "-m",
-            "Initial commit",
-        ];
-        if git(dir, &commit).await.is_err() {
-            let mut args: Vec<&str> = FALLBACK_AUTHOR.to_vec();
-            args.extend(commit);
-            git(dir, &args).await?;
-        }
-        Ok(())
-    }
-}
-
 /// [`WorkspaceProvider`] for a directory outside version control: every task works in the
 /// directory itself, so there is nothing to create, commit, merge, land or remove.
 #[derive(Debug, Clone, Default)]
@@ -826,15 +789,14 @@ pub const SHARED_TARGETS: &str = "targets";
 /// `integration`, a task's is its key. The worker and the hub's checks in the same worktree
 /// share it; another worktree never does, because workspace members have the same package
 /// names and versions there, so their artefacts overwrite each other (fake "unresolved import"
-/// errors: docs/TODO.md §十六).
+/// errors:).
 pub fn target_dir(root: &Path, run: &str, tree: &str) -> PathBuf {
     worktree_path(root, run, SHARED_TARGETS).join(tree)
 }
 
 /// The environment agents and the hub's checks get when `cwd` is in one of a run's worktrees
-/// under `root`: what the checkout's presets and `crossagents.toml` declare (docs/tasks/
-/// TOOLCHAIN.md §3), placeholders filled in, its resources in [`project::RESOURCES_ENV`]
-/// (docs/tasks/LOCKS.md §3), and `PATH` (§4.6): `shims` at its front when the project keeps any
+/// under `root`: what the checkout's presets and `crossagents.toml` declare, placeholders filled in, its resources in [`project::RESOURCES_ENV`]
+///, and `PATH` (§4.6): `shims` at its front when the project keeps any
 /// shims, then this process's `PATH`, then `tool_dirs` (the common user-tool directories the hub
 /// was given: a desktop-launched hub's `PATH` lacks them). The same for both, or they would build
 /// into different directories. Empty outside a run worktree.
@@ -971,7 +933,7 @@ pub fn worktree_run_env(root: &Path, cwd: &Path) -> Option<crate::project::RunEn
 }
 
 /// The run worktree `cwd` is in under `root`, and its build directory ([`target_dir`]). The
-/// build directory lies outside every checkout, so nothing commits it (DOGFOOD.md §9), and is
+/// build directory lies outside every checkout, so nothing commits it, and is
 /// absolute: a relative one would follow every `cd`. `None` for a directory that is nobody's
 /// checkout: the build directories themselves, the run's own directory, the old shared ones,
 /// and everything outside.
@@ -1438,7 +1400,7 @@ mod tests {
             without_ai_attribution(message),
             "fix: a thing\n\nWhy it was wrong.\n"
         );
-        // A person's co-author stays, and so do the opt-in agent trailers (crate::coauthor).
+        // A person's co-author stays.
         let kept = "feat: x\n\nCo-authored-by: Ana <ana@example.com>\n\
                     Co-authored-by: Rex <rex@agents.crossagents.local>";
         assert_eq!(without_ai_attribution(kept), kept);
@@ -1895,22 +1857,6 @@ mod tests {
         git(dir.path(), &["init", "-q"]).await.unwrap();
         assert!(!GitWorkspaces.versioned(dir.path()).await);
         assert!(GitWorkspaces.versioned(repo().await.path()).await);
-    }
-
-    #[tokio::test]
-    async fn init_versions_a_plain_directory_once() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("cv.md"),
-            "me
-",
-        )
-        .unwrap();
-        GitWorkspaces.init(dir.path()).await.unwrap();
-        assert!(GitWorkspaces.versioned(dir.path()).await);
-        let files = git(dir.path(), &["ls-files"]).await.unwrap();
-        assert_eq!(files, "cv.md");
-        assert!(GitWorkspaces.init(dir.path()).await.is_err());
     }
 
     #[tokio::test]

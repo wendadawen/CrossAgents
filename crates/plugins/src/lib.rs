@@ -1,5 +1,4 @@
 //! Profiles (still called plugins in the API and config) and the drivers that run them
-//! (docs/DESIGN.md §9).
 //!
 //! A plugin entry names an agent and how to reach it. The built-in agents are description
 //! files under `agents/`, compiled in ([`builtin`]): where their CLI is, how it is installed,
@@ -336,23 +335,23 @@ pub struct PluginConfig {
     /// first; empty when it has none. Composers offer exactly these.
     #[serde(default)]
     pub efforts: Vec<String>,
-    /// Where the CLI is, for the native drivers (docs/DESIGN.md §9.3).
+    /// Where the CLI is, for the native drivers.
     #[serde(default)]
     pub locate: Locator,
     /// What installing it takes; shown, never run.
     #[serde(default)]
     pub install: Install,
-    /// The oldest CLI this description accepts (docs/research/multica.md §2.9). A machine
+    /// The oldest CLI this description accepts. A machine
     /// whose CLI is older does not register the agent: no models, and the GUI says the
     /// version is too low.
     #[serde(default)]
     pub min_version: Option<String>,
     /// The upstream version series the driver was checked against (`"2.1"`), lowest first
-    /// (docs/DESIGN.md §9.4). A CLI outside them still runs, and is marked unverified.
+    ///. A CLI outside them still runs, and is marked unverified.
     #[serde(default)]
     pub verified: Vec<String>,
     /// Overrides the driver's `move_cwd`: `false` for a CLI that resumes a session only in
-    /// the directory it ran in (docs/tasks/S1.md §3.1).
+    /// the directory it ran in.
     #[serde(default)]
     pub move_cwd: Option<bool>,
     /// Where this description came from (`built-in`, a manifest's path, `config.toml`),
@@ -532,7 +531,7 @@ impl Profile {
 }
 
 /// Wraps the drivers a registry hands out, so the hub's built-in node can serve them
-/// (docs/tasks/B1-NODE.md §8 B1.2). This crate does not depend on the node crate: the hub
+///. This crate does not depend on the node crate: the hub
 /// supplies the wrapper.
 pub trait DriverWrap: Send + Sync {
     /// `local` is the plugin's own driver for `kind`; the result is what callers get.

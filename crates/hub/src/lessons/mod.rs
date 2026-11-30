@@ -1,4 +1,4 @@
-//! Troubleshooting record routes (docs/tasks/LESSONS.md L2): a project's lessons, listed,
+//! Troubleshooting record routes: a project's lessons, listed,
 //! searched, read, edited and exported as Markdown, and the problems recorded in a run with
 //! what became of each. Mounted under the authed router in [`crate::api`].
 

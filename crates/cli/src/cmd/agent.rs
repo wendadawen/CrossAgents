@@ -52,9 +52,6 @@ pub struct AddArgs {
     /// Account the agent runs under (see `crossagents account ls`).
     #[arg(long)]
     pub account: Option<String>,
-    /// Name shown instead of `name`, e.g. "Ada".
-    #[arg(long)]
-    pub display_name: Option<String>,
     /// An emoji or up to two letters.
     #[arg(long)]
     pub avatar: Option<String>,
@@ -106,7 +103,7 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                     None => serde_json::Value::Null,
                 },
                 profile: AgentProfile {
-                    display_name: args.display_name,
+                    display_name: None,
                     avatar: args.avatar,
                     avatar_image: None,
                     color: args.color,

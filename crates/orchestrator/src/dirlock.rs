@@ -1,4 +1,4 @@
-//! One run at a time per checkout (docs/tasks/LEAD.md §7; docs/research/multica.md §2.6).
+//! One run at a time per checkout.
 //!
 //! A run whose lead works in the person's own directory writes there: the lead's own shell,
 //! the hub's checks, and (from P3) what workers' results are applied back as. No lock of the

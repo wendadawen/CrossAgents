@@ -1,4 +1,4 @@
-//! Runs driven by their agents (docs/tasks/H1.md H1-3), with mock agents driven by
+//! Runs driven by their agents, with mock agents driven by
 //! directives: plan → approve → dispatch → the issuer checks → accept / rework / drop.
 //!
 //! Mock agents act only on directives in what they receive, so each test writes the next
@@ -19,7 +19,7 @@ fn call(tool: &str, args: Value) -> String {
 }
 
 /// The planner's step after a task is reported: accept it. Most tasks here have no checks, so
-/// the accept is a forced one (docs/TODO.md §九 ①): it says why it takes the work unverified.
+/// the accept is a forced one: it says why it takes the work unverified.
 fn accept(key: &str) -> String {
     call(
         "task_accept",
@@ -507,7 +507,7 @@ async fn tools_are_scoped_by_token_and_role() {
     assert_eq!(resp.status(), 401);
 }
 
-/// docs/tasks/LEAD.md §10 item 4: a directory outside version control has nothing to
+/// a directory outside version control has nothing to
 /// snapshot, so a run whose lead works there gives no task out. The refusal is readable and
 /// leaves the directory as it was.
 #[tokio::test]
@@ -1159,7 +1159,6 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
 
     let mut policy = detail(&t, &id).await["run"]["config"]["policy"].clone();
     policy["land"] = json!("auto");
-    policy["budget"]["max_usd"] = json!(5.0);
     let resp = t
         .post(
             &format!("/v1/runs/{id}/approve"),
@@ -1183,12 +1182,10 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
         "{text}"
     );
     assert!(text.contains("you may land the result yourself"), "{text}");
-    assert!(text.contains("budget: $5"), "{text}");
 
     let d = detail(&t, &id).await;
     let config = &d["run"]["config"];
     assert_eq!(config["policy"]["land"], "auto");
-    assert_eq!(config["policy"]["budget"]["max_usd"], 5.0);
     assert!(
         config["team"]
             .as_array()
@@ -1323,7 +1320,6 @@ async fn a_task_starts_beside_a_branch_a_dropped_attempt_left() {
 
 /// Tasks in `spec.stage` are a batch: no task of the next stage starts before the batch has
 /// ended, and the lead is woken with the batch's results when it does
-/// (docs/research/multica.md §2.2).
 #[tokio::test]
 async fn a_stage_wakes_the_lead_and_holds_the_next_one_back() {
     let repo = git_repo();

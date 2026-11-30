@@ -1,4 +1,4 @@
-//! H1-1 (docs/tasks/H1.md): identity, threads, retries, reminders, watches and the
+//! H1-1: identity, threads, retries, reminders, watches and the
 //! notification digest, driven through the mock agent's `[call …]` directives.
 
 mod common;
@@ -28,7 +28,7 @@ async fn whoami_lists_groups_and_tools() {
     })
     .await;
     let out = w.output();
-    // A plain chat outside any run: no role's group, no run tools (docs/SESSION-FIRST.md §7).
+    // A plain chat outside any run: no role's group, no run tools.
     assert!(
         out.contains(r#""everyone","#) && out.contains(r#""conversation""#),
         "{out}"
@@ -383,7 +383,7 @@ async fn a_namesake_of_the_teammate_talking_to_you_is_refused() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Wake rules (docs/research/multica.md §2.1): the owner's own turn never wakes it, a chain
+// Wake rules: the owner's own turn never wakes it, a chain
 // with nobody in between pauses it, a person's word starts the chain over, a wait lasts at
 // most seven days, and a reminder asking for longer is cut to that.
 

@@ -1,5 +1,4 @@
-//! Versions as agent description files compare them (docs/research/multica.md §2.9,
-//! docs/DESIGN.md §9.4).
+//! Versions as agent description files compare them.
 //!
 //! Two questions are asked of a CLI's version:
 //!

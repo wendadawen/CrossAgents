@@ -1,4 +1,4 @@
-//! How relayed content is laid out (docs/tasks/H1.md §2: relay, do not speak). Everything
+//! How relayed content is laid out. Everything
 //! here formats what someone else wrote — the person's request, a task's spec, a worker's
 //! summary — plus the facts the hub knows (ids, branches, diff stats, check results).
 //! How to act on it is in each role's guide (`protocol.rs`), not in these messages.
@@ -17,7 +17,7 @@ const KICKOFF_SEPARATOR: &str = "\n\n---\nrun: ";
 
 /// A run whose plan waits for the person: the lead writes the tasks, the person staffs them.
 /// Without this the lead reads its guide's "do it yourself" as permission to skip the plan,
-/// and no plan ever reaches the person (docs/AGENT-WORKSPACE.md §6.1).
+/// and no plan ever reaches the person.
 const PLAN_WAITS: &str = "\nplan: the person approves it and picks who runs each task. Before you \
      change anything, call `plan_submit` with every task and what its session must do — write \
      each spec.goal so a worker who sees only it and the repository can do the work. Do not \
@@ -26,7 +26,7 @@ const PLAN_WAITS: &str = "\nplan: the person approves it and picks who runs each
 
 /// The dispatch protocol, appended to the lead's kickoff as a fixed section: the lead runs the
 /// work by delegating, and each time it is woken to evaluate it leaves one line saying what it
-/// decided (docs/research/multica.md §2.3). The person cannot edit it away.
+/// decided. The person cannot edit it away.
 pub const DISPATCH: &str = "\ndispatch: you run the work by delegating it, not by doing a \
      member's task yourself. Hand a task over with `task_create` or `task_assign` and stop \
      there: the member works it and reports back, and you check the report. Whenever you are \
@@ -154,7 +154,7 @@ pub fn kickoff(
     )
 }
 
-/// [`kickoff`] with the machine its toolchain line describes (docs/tasks/SELF.md B4): a test
+/// [`kickoff`] with the machine its toolchain line describes: a test
 /// gives a fake one, and the hub gives what it probed.
 #[allow(clippy::too_many_arguments)]
 pub fn kickoff_with(
@@ -171,7 +171,7 @@ pub fn kickoff_with(
     out.push_str(KICKOFF_SEPARATOR);
     if run.leads_in_place() {
         if run.versioned() {
-            // The lead's own directory, which the hub leaves alone (docs/tasks/LEAD.md §4).
+            // The lead's own directory, which the hub leaves alone.
             let _ = write!(
                 out,
                 "{} (run_id: {}) · you work in {} itself, on branch {}: the hub keeps no branch \
@@ -226,7 +226,7 @@ pub fn kickoff_with(
         }
     }
     // What the machine the session runs on offers: a fact, so that a turn is not spent finding
-    // out that `python` here is Windows' Store placeholder (docs/tasks/SELF.md B4).
+    // out that `python` here is Windows' Store placeholder.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n{line}");
     }
@@ -238,7 +238,7 @@ pub fn kickoff_with(
             "\nno default worker on the team: a task you assign to nobody goes to a copy of you",
         );
     }
-    // The workspace's sessions, for working with one of them itself (docs/tasks/S1.md §3.6).
+    // The workspace's sessions, for working with one of them itself.
     out.push_str(sessions);
     out
 }
@@ -440,7 +440,7 @@ pub fn assignment(task: &Task) -> String {
     assignment_with(task, &crate::machine::current())
 }
 
-/// [`assignment`] with the machine its toolchain line describes (docs/tasks/SELF.md B4): a
+/// [`assignment`] with the machine its toolchain line describes: a
 /// test gives a fake one, and the hub gives what it probed.
 pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String {
     let mut out = format!(
@@ -448,7 +448,7 @@ pub fn assignment_with(task: &Task, machine: &crate::machine::Machine) -> String
          ends without a report leaves the task stalled.",
         self::task(task)
     );
-    // What the machine the worker runs on offers (docs/tasks/SELF.md B4).
+    // What the machine the worker runs on offers.
     if let Some(line) = machine.line() {
         let _ = write!(out, "\n\n{line}");
     }
@@ -462,7 +462,7 @@ pub fn handover(task: &Task, card: &Handoff) -> String {
     handover_with(task, card, &crate::machine::current())
 }
 
-/// [`handover`] with the machine its toolchain line describes (docs/tasks/SELF.md B4).
+/// [`handover`] with the machine its toolchain line describes.
 pub fn handover_with(task: &Task, card: &Handoff, machine: &crate::machine::Machine) -> String {
     let mut out = assignment_with(task, machine);
     if card.kind == HandoffKind::Assign && card.reason.is_none() {
@@ -552,7 +552,7 @@ pub struct ReworkFacts {
 }
 
 /// The first message of a new model session of the same worker, when its work came back and
-/// the session it had was over the context threshold (docs/USAGE-TRIM.md §8): the
+/// the session it had was over the context threshold: the
 /// assignment, the work so far as the hub's records have it (not a summary a model wrote),
 /// then `returned` — what the worker would have been sent in its old session: the failed
 /// checks or the review's findings, and the rework footer.
@@ -776,7 +776,6 @@ mod tests {
             status: RunStatus::Planning,
             config: RunConfig {
                 worker,
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 1,
@@ -889,7 +888,6 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 1,

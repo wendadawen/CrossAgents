@@ -1,6 +1,6 @@
 //! Local resource locks: one path, many processes, shared or exclusive.
 //!
-//! (`docs/tasks/LOCKS.md` §3, §4.1, §4.2, §4.4)
+//!
 //!
 //! A resource is a path — a build directory, a port's runtime directory — and two requests for
 //! the same resource are requests for the same lock, whatever they call it. The lock itself
@@ -50,7 +50,7 @@
 //! # The predecessor check
 //!
 //! A killed executor loses its lock before the processes in its job are gone
-//! (`docs/tasks/LOCKS.md` §5, conclusion 1). So after taking every lock, `acquire` reads the
+//!. So after taking every lock, `acquire` reads the
 //! records of that lock and, if one names a root process that is still running (same PID and
 //! creation time), releases the locks and tries again. The record only ever makes a newcomer
 //! wait longer; a record of a process that is gone is deleted and ignored. This closes the
@@ -216,7 +216,7 @@ pub enum ExecError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// The request cannot run inside the outer `exec` it was started from
-    /// (`docs/tasks/LOCKS.md` §4.5): a resource the outer one does not hold, or an upgrade
+    ///: a resource the outer one does not hold, or an upgrade
     /// from shared to exclusive.
     #[error("{0}")]
     Nesting(String),
@@ -345,7 +345,7 @@ struct HeldLock {
 }
 
 /// A held lock as `exec-run` needs it: the lock file's name, the access it was taken with and
-/// the raw handle or descriptor to pass on (`docs/tasks/LOCKS.md` §4.5).
+/// the raw handle or descriptor to pass on.
 #[derive(Clone, Debug)]
 pub struct LockRef {
     /// The lock file's name, `<hash>.lock`.
@@ -373,7 +373,7 @@ impl Held {
     }
 
     /// Makes every lock handle or descriptor inheritable by the next child, so a nested
-    /// `exec` can verify that it still points at the lock file (`docs/tasks/LOCKS.md` §4.5).
+    /// `exec` can verify that it still points at the lock file.
     ///
     /// [`spawn`] calls this; the inheritance is for the check only and does not extend the
     /// lock (`§5`, conclusion 2).
@@ -493,7 +493,7 @@ enum Attempt {
     /// Somebody else holds one of them.
     Blocked(Blocked),
     /// Every lock could be taken, but a holder record names a root process that is still
-    /// running (`docs/tasks/LOCKS.md` §5, conclusion 3). Back off and look again.
+    /// running. Back off and look again.
     Predecessor(Want),
     /// A lock file was deleted and re-created (by [`cleanup`]) between the open and the lock,
     /// so the lock is on a file nobody will ever look at. Start over.

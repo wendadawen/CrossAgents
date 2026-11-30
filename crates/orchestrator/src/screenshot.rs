@@ -1,4 +1,4 @@
-//! `gui_screenshot` (docs/tasks/DOGFOOD.md §3): an agent working on the GUI sees what its
+//! `gui_screenshot`: an agent working on the GUI sees what its
 //! change looks like. The hub runs `apps/gui/scripts/screenshot.mjs` in the caller's working
 //! directory (the mock preview, no hub involved) and returns the PNG as an image.
 

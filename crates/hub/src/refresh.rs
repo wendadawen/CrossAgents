@@ -1,4 +1,4 @@
-//! Looking for the vendor CLIs again while the hub runs (docs/DESIGN.md §9.3).
+//! Looking for the vendor CLIs again while the hub runs.
 //!
 //! `POST /v1/plugins/refresh` answers at once and does the work in the background: the lookup
 //! and its version probe are forgotten, then each CLI is asked again, in parallel. Every

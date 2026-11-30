@@ -1,4 +1,4 @@
-//! Shared notes (docs/tasks/H1.md §5.5, §8): what a team agreed on, written down where every
+//! Shared notes: what a team agreed on, written down where every
 //! teammate can read it. `run` notes belong to one run and are left behind with it; `team`
 //! notes last across runs. Every write is also an event, so history is never lost.
 
@@ -30,6 +30,3 @@ pub struct Note {
     pub author: AgentId,
     pub updated_at: DateTime<Utc>,
 }
-
-/// The agent plugin of agents that run outside the hub and connect through MCP on their own.
-pub const EXTERNAL_PLUGIN: &str = "external";

@@ -1,4 +1,4 @@
-//! Holder records: who holds a lock right now (`docs/tasks/LOCKS.md` §4.4).
+//! Holder records: who holds a lock right now.
 //!
 //! The lock file carries no information, so each `exec` writes its own record next to it,
 //! `<hash>.holders/<exec-id>.json`. Several shared holders each write their own file and
@@ -91,7 +91,7 @@ pub fn holders(locks_dir: &Path, path: &Path) -> Vec<Holder> {
 /// Whether a record in the lock's directory names a root process that is still the one it
 /// was written for, in a way that conflicts with a request for `access`.
 ///
-/// This is the predecessor check of `docs/tasks/LOCKS.md` §5, conclusion 3: on Windows the
+/// This is the predecessor check of, conclusion 3: on Windows the
 /// lock of a killed executor disappears 7–10 ms before the job's processes do, so after
 /// taking the lock a newcomer looks at the records and, if the previous root process is still
 /// running, releases the lock and tries again. The check only ever makes the newcomer more

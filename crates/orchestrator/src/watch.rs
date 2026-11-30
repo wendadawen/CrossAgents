@@ -1,4 +1,4 @@
-//! Everyone a wakeup may reach, and when it must not (docs/research/multica.md §2.1, §2.3).
+//! Everyone a wakeup may reach, and when it must not.
 //!
 //! The rules here are mechanical: the hub counts and closes, and never decides what a wakeup
 //! means. Four of them keep a wakeup from spinning:

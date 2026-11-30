@@ -1,4 +1,4 @@
-//! Troubleshooting records (docs/tasks/LESSONS.md): problems recorded during a run as run
+//! Troubleshooting records: problems recorded during a run as run
 //! notes under `issue/`, sorted afterwards into lessons of the run's project, which any agent
 //! of that project searches when it runs into trouble. Reference, never rules: nothing here
 //! goes into an agent's instructions beyond one line saying the records exist.

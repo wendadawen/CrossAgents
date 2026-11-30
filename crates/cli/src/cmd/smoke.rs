@@ -1,5 +1,5 @@
 //! `crossagents hub sandbox smoke`: a build of the hub checked end to end on a home of its own
-//! (docs/tasks/SELF.md §C3). A build that cannot start a hub, run an agent or carry a message
+//!. A build that cannot start a hub, run an agent or carry a message
 //! is not one to land changes with, and this says so with a non-zero exit.
 //!
 //! What it does, in the order a person would: `hub sandbox start` (its own home, its own port),
@@ -350,7 +350,7 @@ async fn why(client: &Client, name: &str) -> String {
 /// plugin for the agent above.
 fn config(mock: &Path) -> String {
     format!(
-        "# Written by `crossagents hub sandbox smoke` (docs/tasks/SELF.md §C3).\n\
+        "# Written by `crossagents hub sandbox smoke`.\n\
          [hub]\n\
          port = 0\n\
          runtime_hosts = false\n\n\

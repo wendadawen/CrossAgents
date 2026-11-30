@@ -2,7 +2,7 @@
 //! CrossAgents' own under `<data>/accounts/`; the person's `~/.claude` is never used). Login
 //! state comes from `claude auth status`; plan, quota and models from Claude Code itself
 //! (`initialize` and `get_usage` over its stream-json protocol, see
-//! docs/research/claude-stream-json.md); token use from its transcripts under `projects/`.
+//!); token use from its transcripts under `projects/`.
 //!
 //! A relay account (`Account::api`) has no login to read: Claude Code is pointed at the relay
 //! with `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, "logged in" means the key is set, and

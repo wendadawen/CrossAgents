@@ -1,4 +1,4 @@
-//! Wire-format fixtures for protocol v1 (docs/tasks/B1-NODE.md §4, §8).
+//! Wire-format fixtures for protocol v1.
 //!
 //! Every message of the v1 contract has at least one sample under
 //! `tests/fixtures/v1/`, recorded from this build: domain objects are built, converted to

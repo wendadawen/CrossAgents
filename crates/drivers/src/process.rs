@@ -654,7 +654,7 @@ const CONNECT_ANSWER_LIMIT: usize = 8 * 1024;
 /// names a proxy, that is the one the CLI ends up using.
 ///
 /// `policy` decides what happens when the proxy is up but its route to `reach` is dead
-/// (docs/ACCOUNT-RISK.md):
+///:
 ///
 /// * [`EgressPolicy::ProxyOnly`] fails with an error that names the host and the policy to
 ///   change. No direct connection is attempted, so the vendor never sees this machine's

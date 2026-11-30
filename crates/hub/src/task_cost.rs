@@ -1,6 +1,6 @@
-//! What each task spent, and whether it is over its caps (`TaskBudget`): the task ledger.
+//! What each task spent: the task ledger.
 //!
-//! The ledger is replayed from the event log, as [`crate::run_cost`] and [`crate::usage`] are,
+//! The ledger is replayed from the event log, as [`crate::usage`] is,
 //! so a restart loses nothing. Every `agent.usage` report is put down to the task its agent was
 //! last given work on (a worker by `task.status_changed`, a reviewer by `task.reviewer`), so a
 //! task's spend keeps adding up across hand-overs, session restarts and rework: nothing resets
@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, Event, EventKind, RunId, Store, TaskBudget, TaskId,
+    AgentId, AgentStatus, CoreError, Event, EventKind, RunId, Store, TaskId,
     TaskStatus, TokenUsage,
 };
 
@@ -74,14 +74,6 @@ pub struct TaskSpend {
     pub ended: Option<DateTime<Utc>>,
     /// The last time anything moved on the task.
     pub last_progress: Option<DateTime<Utc>>,
-}
-
-/// One cap a task is over: what, how much it used, and the cap, in that cap's unit.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Breach {
-    pub what: &'static str,
-    pub used: f64,
-    pub max: f64,
 }
 
 /// Who holds a task right now, as the events last said.
@@ -410,70 +402,6 @@ impl TaskLedger {
         Some((now - last).num_milliseconds().max(0) as f64 / 60_000.0)
     }
 
-    /// The caps of `caps` the task is over now. Rework is not among them: the orchestrator
-    /// counts it when it would send the work back. A cap whose figure is unknown is not held
-    /// against the task (see [`Self::hints`]).
-    pub fn breaches(&self, task: TaskId, caps: &TaskBudget, now: DateTime<Utc>) -> Vec<Breach> {
-        let Some(spend) = self.tasks.get(&task) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        let mut check = |what: &'static str, used: Option<f64>, max: Option<f64>| {
-            if let (Some(used), Some(max)) = (used, max)
-                && used >= max
-            {
-                out.push(Breach { what, used, max });
-            }
-        };
-        let usd = (spend.saw_usage && spend.unpriced.is_empty()).then_some(spend.estimated_usd);
-        check("usd", usd, caps.max_usd);
-        check(
-            "tokens",
-            spend.saw_usage.then_some(spend.tokens as f64),
-            caps.max_tokens.map(|m| m as f64),
-        );
-        let requests =
-            (spend.requests_seen && !spend.requests_missing).then_some(spend.requests as f64);
-        check("requests", requests, caps.max_requests.map(|m| m as f64));
-        check(
-            "minutes",
-            self.minutes(task, now),
-            caps.max_minutes.map(|m| m as f64),
-        );
-        check(
-            "idle",
-            self.idle_minutes(task, now),
-            caps.max_idle_minutes.map(|m| m as f64),
-        );
-        out
-    }
-
-    /// What a cap cannot check yet, for the lead to hear once: a dollar cap with an unpriced
-    /// model, a request cap without request counts. Keyed like the breaches (`what`).
-    pub fn hints(&self, task: TaskId, caps: &TaskBudget) -> Vec<(&'static str, String)> {
-        let Some(spend) = self.tasks.get(&task) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if caps.max_usd.is_some() && !spend.unpriced.is_empty() {
-            let models: Vec<&str> = spend.unpriced.iter().map(String::as_str).collect();
-            out.push((
-                "usd_unpriced",
-                format!(
-                    "max_usd 没有生效：{} 没有价格表里的价格，无法估算金额。上限只按估算金额判断，请补价格或改用 max_tokens。",
-                    models.join("、")
-                ),
-            ));
-        }
-        if caps.max_requests.is_some() && !(spend.requests_seen && !spend.requests_missing) {
-            out.push((
-                "requests_unknown",
-                "max_requests 没有生效：agent 没有报告请求次数。".to_owned(),
-            ));
-        }
-        out
-    }
-
     /// The whole run's tasks, replayed from the store's event log.
     pub async fn replay(store: &dyn Store, prices: Prices) -> Result<Self, CoreError> {
         let mut ledger = Self::new(prices);
@@ -672,119 +600,6 @@ mod tests {
         assert!(spend.estimated_usd > 0.0, "priced tokens are estimated");
     }
 
-    #[test]
-    fn unpriced_models_do_not_make_a_usd_cap_fire() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let worker = agent("unlisted");
-        let mut log = Log::new();
-        log.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        log.push(1, assign(run, task, worker.id));
-        log.push(
-            2,
-            usage(worker.id, Some(99.0), Some(counts(5_000_000, Some(9)))),
-        );
-        let mut ledger = TaskLedger::new(prices());
-        for event in &log.events {
-            ledger.apply(event);
-        }
-        let caps = TaskBudget {
-            max_usd: Some(1.0),
-            ..TaskBudget::default()
-        };
-        // The agent's own 99.00 is not what the cap measures: no price, no check, and a hint.
-        assert!(ledger.breaches(task, &caps, at(3)).is_empty());
-        let hints = ledger.hints(task, &caps);
-        assert_eq!(hints.len(), 1);
-        assert_eq!(hints[0].0, "usd_unpriced");
-        assert!(hints[0].1.contains("unlisted"), "{:?}", hints);
-    }
-
-    #[test]
-    fn unknown_request_counts_do_not_fire_the_request_cap() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let worker = agent("priced");
-        let mut log = Log::new();
-        log.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        log.push(1, assign(run, task, worker.id));
-        log.push(2, usage(worker.id, None, Some(counts(100, None))));
-        let mut ledger = TaskLedger::new(prices());
-        for event in &log.events {
-            ledger.apply(event);
-        }
-        let caps = TaskBudget {
-            max_requests: Some(1),
-            ..TaskBudget::default()
-        };
-        assert!(ledger.breaches(task, &caps, at(3)).is_empty());
-        assert_eq!(ledger.hints(task, &caps)[0].0, "requests_unknown");
-    }
-
-    #[test]
-    fn caps_on_tokens_minutes_and_idle_time_are_reported_with_their_figures() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let worker = agent("priced");
-        let mut log = Log::new();
-        log.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        log.push(1, assign(run, task, worker.id));
-        log.push(
-            2,
-            EventKind::AgentStatusChanged {
-                id: worker.id,
-                from: AgentStatus::Stopped,
-                to: AgentStatus::Starting,
-            },
-        );
-        log.push(4, usage(worker.id, Some(0.5), Some(counts(600, Some(3)))));
-        log.push(
-            5,
-            EventKind::TaskCheckTimed {
-                run_id: run,
-                id: task,
-                key: "a".into(),
-                duration_ms: 90_000,
-            },
-        );
-        let mut ledger = TaskLedger::new(prices());
-        for event in &log.events {
-            ledger.apply(event);
-        }
-        let caps = TaskBudget {
-            max_tokens: Some(500),
-            max_minutes: Some(10),
-            max_idle_minutes: Some(20),
-            max_requests: Some(3),
-            ..TaskBudget::default()
-        };
-        // At minute 40 the task is 39 minutes old, 35 minutes since its last report.
-        let breaches = ledger.breaches(task, &caps, at(40));
-        let names: Vec<&str> = breaches.iter().map(|b| b.what).collect();
-        assert_eq!(names, ["tokens", "requests", "minutes", "idle"]);
-        assert_eq!(breaches[0].used, 600.0);
-        assert!(breaches[2].used >= 39.0, "{breaches:?}");
-        assert_eq!(ledger.spend(task).unwrap().check_ms, 90_000);
-        // Under every cap, nothing fires.
-        let loose = TaskBudget {
-            max_tokens: Some(10_000),
-            ..TaskBudget::default()
-        };
-        assert!(ledger.breaches(task, &loose, at(5)).is_empty());
-    }
-
     fn turn_started(id: AgentId) -> EventKind {
         EventKind::AgentTurnStarted {
             id,
@@ -820,116 +635,6 @@ mod tests {
             key: "a".into(),
             reviewer,
         }
-    }
-
-    fn idle_cap(minutes: u64) -> TaskBudget {
-        TaskBudget {
-            max_idle_minutes: Some(minutes),
-            ..TaskBudget::default()
-        }
-    }
-
-    fn ledger_of(log: &Log) -> TaskLedger {
-        let mut ledger = TaskLedger::new(prices());
-        for event in &log.events {
-            ledger.apply(event);
-        }
-        ledger
-    }
-
-    #[test]
-    fn a_long_turn_with_tool_calls_is_not_idle() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let worker = agent("priced");
-        let mut log = Log::new();
-        log.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        log.push(1, assign(run, task, worker.id));
-        log.push(2, turn_started(worker.id));
-        // A 25-minute turn: a tool call every few minutes, its usage only when it ends.
-        for minute in [7, 12, 17, 22, 27] {
-            log.push(minute, tool_call(worker.id));
-        }
-        let ledger = ledger_of(&log);
-        // At 30 the last call was 3 minutes ago: the turn is moving, nothing is over.
-        assert!(ledger.breaches(task, &idle_cap(20), at(30)).is_empty());
-        // At 48 the calls have stopped for 21 minutes: now it is idle.
-        let breaches = ledger.breaches(task, &idle_cap(20), at(48));
-        assert_eq!(
-            breaches.iter().map(|b| b.what).collect::<Vec<_>>(),
-            ["idle"]
-        );
-
-        // The same turn without its tool calls is over the cap already at 30.
-        let mut silent = Log::new();
-        silent.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        silent.push(1, assign(run, task, worker.id));
-        silent.push(2, turn_started(worker.id));
-        let breaches = ledger_of(&silent).breaches(task, &idle_cap(20), at(30));
-        assert_eq!(
-            breaches.iter().map(|b| b.what).collect::<Vec<_>>(),
-            ["idle"]
-        );
-    }
-
-    #[test]
-    fn a_task_with_no_events_is_idle_exactly_at_its_cap() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let worker = agent("priced");
-        let mut log = Log::new();
-        log.push(
-            0,
-            EventKind::AgentCreated {
-                agent: worker.clone(),
-            },
-        );
-        log.push(1, assign(run, task, worker.id));
-        let ledger = ledger_of(&log);
-        assert!(
-            ledger.breaches(task, &idle_cap(20), at(20)).is_empty(),
-            "19 minutes idle"
-        );
-        let breaches = ledger.breaches(task, &idle_cap(20), at(21));
-        assert_eq!(breaches.len(), 1);
-        assert_eq!(breaches[0].what, "idle");
-        assert_eq!(breaches[0].used, 20.0);
-    }
-
-    #[test]
-    fn the_reviewer_counts_only_while_the_task_is_under_review() {
-        let (run, task) = (RunId::new(), TaskId::new());
-        let (worker, judge, stranger) = (agent("priced"), agent("priced"), agent("priced"));
-        let mut log = Log::new();
-        for a in [&worker, &judge, &stranger] {
-            log.push(0, EventKind::AgentCreated { agent: a.clone() });
-        }
-        log.push(1, assign(run, task, worker.id));
-        log.push(5, status(run, task, TaskStatus::Reviewing, Some(worker.id)));
-        log.push(5, reviewer(run, task, judge.id));
-        log.push(20, tool_call(judge.id));
-        // An agent that is on no part of the task does not count, even while it works.
-        log.push(30, tool_call(stranger.id));
-        let ledger = ledger_of(&log);
-        // 39: 19 minutes since the reviewer's call at 20 (the reviewer's start at 5 is 34).
-        assert!(ledger.breaches(task, &idle_cap(20), at(39)).is_empty());
-        // 45: 25 minutes since the reviewer's last call; the stranger's call at 30 did not count.
-        assert_eq!(ledger.breaches(task, &idle_cap(20), at(45))[0].what, "idle");
-
-        // Back to work after the review: the reviewer's calls no longer keep the task moving.
-        log.push(50, status(run, task, TaskStatus::Running, Some(worker.id)));
-        log.push(55, tool_call(judge.id));
-        let breaches = ledger_of(&log).breaches(task, &idle_cap(20), at(75));
-        assert_eq!(breaches[0].what, "idle");
-        assert_eq!(breaches[0].used, 25.0);
     }
 
     #[tokio::test]

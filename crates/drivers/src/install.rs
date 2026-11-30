@@ -1,4 +1,4 @@
-//! Running a description's install or upgrade command (docs/DESIGN.md §9.3).
+//! Running a description's install or upgrade command.
 //!
 //! Exactly one command is run, and it is the description's own argv: nothing is elevated
 //! (no `sudo`, no `runas`; an installer that needs administrator rights fails and says so),

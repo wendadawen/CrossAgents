@@ -28,19 +28,13 @@ async fn settings_and_repo_init_are_admin_but_creating_runs_is_write() {
             .unwrap();
         tokens.push(device.token);
     }
-    // Valid request bodies reach business validation for admin, with no CLI or git writes:
-    // the agent and path intentionally do not exist inside this test's temporary home.
-    let missing_path = home.path().join("missing-parent").join("repo");
+    // Valid request bodies reach business validation for admin, with no CLI writes: the agent
+    // intentionally does not exist inside this test's temporary home.
     for (path, body, expected) in [
         (
             "/v1/agents/missing-agent/settings",
             json!({"permission":"bypass", "allow_hooks":true, "setting_sources":"user,project"}),
             StatusCode::NOT_FOUND,
-        ),
-        (
-            "/v1/repos/init",
-            json!({"path":missing_path}),
-            StatusCode::CONFLICT,
         ),
     ] {
         let denied = client

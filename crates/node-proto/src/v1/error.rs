@@ -21,7 +21,7 @@ pub enum WireError {
 /// `&'static str` cannot be deserialized, so the wire carries the word and this table gives
 /// the literal back. Every literal a driver hands out has to be here, or the hub's message
 /// says "record" instead of what was missing.
-const NOT_FOUND_KINDS: [&str; 34] = [
+const NOT_FOUND_KINDS: [&str; 29] = [
     "account",
     "add",
     "agent",
@@ -31,15 +31,10 @@ const NOT_FOUND_KINDS: [&str; 34] = [
     "codebuddy session",
     "commit",
     "device",
-    "example",
-    "expertise candidate",
-    "expertise entry",
     "extension",
     "git repository",
     "human",
-    "issue",
     "lesson",
-    "login file",
     "message",
     "note",
     "plugin",
@@ -204,7 +199,6 @@ mod tests {
             "codebuddy session",
             "attachment",
             "tool",
-            "login file",
             "git repository",
             "thinking",
             "terminal",

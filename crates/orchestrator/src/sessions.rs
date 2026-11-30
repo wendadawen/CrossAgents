@@ -1,4 +1,4 @@
-//! The sessions of a workspace, for whoever assigns work there (docs/tasks/S1.md §3.6): who
+//! The sessions of a workspace, for whoever assigns work there: who
 //! is idle, who is busy and where, who is archived, and what each one last did.
 
 use std::fmt::Write as _;

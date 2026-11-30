@@ -1,4 +1,4 @@
-//! The command that carries a session on in its own CLI, in a terminal (docs/TODO.md §十五):
+//! The command that carries a session on in its own CLI, in a terminal:
 //! `GET /v1/agents/{key}/resume-command`. The hub keeps each session's native id and resumes
 //! by it; a person can do the same with the vendor's CLI, given the directory, the account's
 //! config directory and the proxy the hub would use. Nothing here runs anything.
@@ -75,8 +75,6 @@ impl Shell {
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
     pub name: String,
-    /// Not a CLI the hub runs (`external`): nothing to resume it with.
-    pub external: bool,
     /// `None`: its plugin has no driver here.
     pub kind: Option<DriverKind>,
     /// The driver's `resume` capability.
@@ -172,11 +170,6 @@ fn command(
     unset: &[String],
 ) -> Result<String, String> {
     let name = &f.name;
-    if f.external {
-        return Err(format!(
-            "{name} 是外部接入的会话，CrossAgents 不知道它的 CLI 怎么恢复"
-        ));
-    }
     let Some(kind) = f.kind else {
         return Err(format!("{name} 的插件在这台机器上没有可用的驱动"));
     };
@@ -668,7 +661,6 @@ mod tests {
         assert!(why(&|f| f.session_id = None).contains("还没开过会话"));
         assert!(why(&|f| f.resumes = false).contains("不能恢复会话"));
         assert!(why(&|f| f.kind = Some(DriverKind::AcpGeneric)).contains("没有在终端里"));
-        assert!(why(&|f| f.external = true).contains("外部接入"));
         assert!(
             why(&|f| f.context_lost = Some("run「x」删除了".into())).contains("run「x」删除了")
         );

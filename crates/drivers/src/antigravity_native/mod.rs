@@ -1,5 +1,4 @@
 //! `antigravity-native`: Google Antigravity CLI's headless stream-json
-//! (docs/research/antigravity-cli.md).
 //!
 //! One process per session: `agy --input-format stream-json --output-format stream-json`
 //! stays up and takes one `user` message per turn on stdin, answering in NDJSON. That is

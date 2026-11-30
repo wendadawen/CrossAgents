@@ -127,7 +127,7 @@ fn known_migration() -> i64 {
 /// (where it changes nothing) and then leaves it alone.
 const DATA_MIGRATIONS: &[&str] = &[HOOKS_ON];
 
-/// Hooks became opt-in in B5 (docs/tasks/SELF.md §B5): a session passes `disableAllHooks`
+/// Hooks became opt-in in B5: a session passes `disableAllHooks`
 /// unless `config.allow_hooks` is `true`. That silently turned off hooks for everyone who
 /// already had them on, so this writes `allow_hooks: true` for the agents that never chose.
 ///
@@ -1572,7 +1572,7 @@ impl Store for SqliteStore {
     }
 
     /// Deletes the run, its tasks, and the human items and notes that name it, in one
-    /// transaction (docs/tasks/R1.md §3.3). Its `run_history` row stays, marked deleted: the
+    /// transaction. Its `run_history` row stays, marked deleted: the
     /// workspace's history outlives the run. `tasks` are deleted explicitly rather than by
     /// `ON DELETE CASCADE`: a connection need not have `foreign_keys` on. Events stay.
     async fn delete_run(&self, id: RunId) -> Result<(), CoreError> {
@@ -2928,7 +2928,6 @@ mod tests {
             status: RunStatus::Planning,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 3,
@@ -3044,7 +3043,7 @@ mod tests {
         assert!(store.get_task(tasks[1].id).await.unwrap().runs.is_empty());
     }
 
-    /// docs/tasks/R1.md §3.4: what the run owned goes with it; the log and other runs' things
+    /// what the run owned goes with it; the log and other runs' things
     /// stay; deleting it again says it is not there.
     #[tokio::test]
     async fn deleting_a_run_takes_its_tasks_items_and_notes() {
@@ -3066,7 +3065,6 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 3,
@@ -3534,7 +3532,7 @@ mod tests {
         store.close().await;
     }
 
-    /// docs/TODO.md §一: a database written by a newer build says so, instead of refusing to
+    /// a database written by a newer build says so, instead of refusing to
     /// open with "migration 11 was previously applied but is missing".
     #[tokio::test]
     async fn a_database_from_a_newer_build_says_so() {
@@ -3609,7 +3607,6 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 3,
@@ -3685,7 +3682,7 @@ mod tests {
     }
 
     /// Sorting is one transaction and safe to repeat: a retry writes nothing new, and only
-    /// the issues not sorted yet go into a step (docs/tasks/LESSONS.md §4.3).
+    /// the issues not sorted yet go into a step.
     #[tokio::test]
     async fn sorting_issues_twice_stores_the_lesson_once() {
         let store = SqliteStore::open_in_memory().await.unwrap();
@@ -3816,7 +3813,6 @@ mod tests {
             status: RunStatus::Completed,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: false,
                 max_parallel: 3,

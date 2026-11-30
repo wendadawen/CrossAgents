@@ -1,4 +1,4 @@
-//! One set of project rules for every vendor (docs/tasks/DOGFOOD.md §6), and the switch of
+//! One set of project rules for every vendor, and the switch of
 //! which Claude settings an agent loads.
 
 mod common;
