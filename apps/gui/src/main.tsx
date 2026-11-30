@@ -8,7 +8,7 @@ import { startExtensionsUi } from "./extensions/wire";
 import { startEvents } from "./hub";
 import { startChatProfileSync } from "./lib/chatProfile";
 import { startTheme } from "./lib/theme";
-import { startPhoneViewport } from "./lib/phoneViewport";
+import { startPhoneViewport } from "./platform/viewport";
 import { installTauriBridge } from "./tauriBridge";
 import "./fonts.css";
 import "./styles.css";

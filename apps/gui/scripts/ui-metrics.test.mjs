@@ -1,0 +1,51 @@
+// Guard for the v5 rebuild: the UI numbers may only go down (ratchet), the new directories stay at 0,
+// and the 720 / 1180 breakpoints agree everywhere (docs/design/v5/ARCHITECTURE.md §2.4, §3.2).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { checkBreakpoints, measure, NEW_DIRS } from "./ui-metrics.mjs";
+
+const limits = JSON.parse(readFileSync(fileURLToPath(new URL("../../../docs/design/v5/metrics.json", import.meta.url)), "utf8"));
+const current = measure();
+
+function ratchet(label, now, limit) {
+  assert.ok(now <= limit, `${label} is ${now}, over the limit ${limit} in docs/design/v5/metrics.json`);
+  assert.ok(now >= limit, `${label} dropped to ${now} (limit ${limit}): lower it in docs/design/v5/metrics.json in this same change`);
+}
+
+test("every UI metric is at its recorded limit (down only)", () => {
+  const keys = new Set([...Object.keys(current.total), ...Object.keys(limits.total)]);
+  for (const key of keys) {
+    assert.ok(key in limits.total, `metrics.json has no limit for ${key}`);
+    assert.ok(key in current.total, `metrics.json has a limit for unknown metric ${key}`);
+    ratchet(key, current.total[key], limits.total[key]);
+  }
+});
+
+test("new directories are at 0 (except what metrics.json records for the old files still in ui/)", () => {
+  for (const dir of NEW_DIRS) {
+    for (const [key, now] of Object.entries(current.newDirs[dir])) {
+      ratchet(`${dir}/ ${key}`, now, limits.newDirs?.[dir]?.[key] ?? 0);
+    }
+  }
+});
+
+test("breakpoints 720 and 1180 agree: breakpoints.ts = tokens.css, frame.css, components", () => {
+  assert.deepEqual(checkBreakpoints(), []);
+});
+
+test("checkBreakpoints catches stray widths and a mismatch with tokens.css", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const src = mkdtempSync(join(tmpdir(), "ui-metrics-"));
+  for (const d of ["styles", "platform", "ui"]) mkdirSync(join(src, d));
+  writeFileSync(join(src, "platform/breakpoints.ts"), "export const BP_NARROW = 720;\nexport const BP_OVERLAY_PANEL = 1180;\n");
+  writeFileSync(join(src, "styles/tokens.css"), ":root { --bp-narrow: 760px; --bp-overlay-panel: 1180px; }");
+  writeFileSync(join(src, "styles/frame.css"), "@container app (max-width: 1179px) {} @container app (max-width: 900px) {}");
+  writeFileSync(join(src, "ui/A.module.css"), "@container app (max-width: 1179px) {} @media (max-width: 719px) {}");
+  const problems = checkBreakpoints(src);
+  assert.equal(problems.length, 4, problems.join("\n"));
+  assert.deepEqual(checkBreakpoints(mkdtempSync(join(tmpdir(), "ui-metrics-"))), []);
+});
