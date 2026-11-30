@@ -1023,6 +1023,12 @@ impl Accounts {
         if cached.is_none() && observed.is_none() {
             return Fit::unknown();
         }
+        // A Cursor refusal does not say which pool ran out: it is not the whole account.
+        if account.provider == "cursor" {
+            if refusal.take().is_some() {
+                reached = None;
+            }
+        }
         let default_model = self.default_models.lock().unwrap().get(id).cloned();
         let model = model
             .filter(|m| !matches!(*m, "" | "default" | "auto"))
@@ -3846,6 +3852,18 @@ fn group_applies(
     model: Option<&str>,
     provider: &str,
 ) -> bool {
+    if provider == "cursor" && group.model.is_none() {
+        // Cursor's pools: "all" and the team-wide "overall" cover every model. Auto draws
+        // from its own pool; which pool another model draws from is not known, so a full
+        // API / individual / pooled pool does not stop it (a real refusal marks that model).
+        return match group.id.as_str() {
+            "all" | "overall" => true,
+            "auto" => {
+                model.is_none_or(|m| matches!(m.to_ascii_lowercase().as_str(), "default" | "auto" | ""))
+            }
+            _ => false,
+        };
+    }
     let scoped = group.model.as_deref().or_else(|| {
         (provider == "claude" && group.id != "all").then_some(group.id.as_str())
     });
@@ -3977,6 +3995,58 @@ mod health_tests {
             remaining: None,
             total: None,
         }
+    }
+
+    fn cursor_group(id: &str, name: Option<&str>, used: f64) -> crossagents_core::LimitGroup {
+        crossagents_core::LimitGroup {
+            id: id.into(),
+            name: name.map(str::to_owned),
+            model: None,
+            windows: vec![window("primary", used)],
+            reached: used >= 100.0,
+        }
+    }
+
+    #[test]
+    fn cursor_api_pool_full_leaves_other_models_usable() {
+        let windows = [window("primary", 71.0)];
+        let groups = [
+            cursor_group("all", None, 71.0),
+            cursor_group("auto", Some("Auto"), 65.0),
+            cursor_group("api", Some("API"), 100.0),
+            cursor_group("pooled", Some("团队共享池"), 94.0),
+        ];
+        let health = |model| {
+            judge_for_model_with_top(
+                &windows, &groups, Some(model), None, None, Some("all"), None, "cursor",
+            )
+        };
+        assert!(!matches!(health("grok-4.7-xhigh-fast"), Health::Exhausted(_)));
+        assert!(!matches!(health("auto"), Health::Exhausted(_)));
+    }
+
+    #[test]
+    fn cursor_all_pool_full_blocks_the_account() {
+        let windows = [window("primary", 100.0)];
+        let groups = [cursor_group("all", None, 100.0), cursor_group("api", Some("API"), 20.0)];
+        let health = judge_for_model_with_top(
+            &windows, &groups, Some("grok-4.7-xhigh-fast"), Some("limit reached"), None,
+            Some("all"), None, "cursor",
+        );
+        assert!(matches!(health, Health::Exhausted(why) if why.contains("limit group all")));
+    }
+
+    #[test]
+    fn cursor_auto_pool_full_only_blocks_auto() {
+        let windows = [window("primary", 50.0)];
+        let groups = [cursor_group("all", None, 50.0), cursor_group("auto", Some("Auto"), 100.0)];
+        let health = |model| {
+            judge_for_model_with_top(
+                &windows, &groups, Some(model), None, None, Some("all"), None, "cursor",
+            )
+        };
+        assert!(matches!(health("auto"), Health::Exhausted(why) if why.contains("limit group auto (Auto)")));
+        assert!(!matches!(health("grok-4.7-xhigh-fast"), Health::Exhausted(_)));
     }
 
     #[test]
