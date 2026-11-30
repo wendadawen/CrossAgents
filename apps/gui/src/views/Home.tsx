@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useAutoHeight } from "./composer/autoHeight";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
@@ -289,12 +290,7 @@ export function HomeView() {
     return api.setModel(agent.id, agent.model, newEffort, newSpeed);
   }
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
-  }, [request]);
+  useAutoHeight(ref, 320, [request]);
 
   /**
    * An agent with this role, model and login in `dir`, or a new one (the hub names it: a

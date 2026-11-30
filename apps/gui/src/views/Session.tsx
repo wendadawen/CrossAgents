@@ -159,7 +159,7 @@ export function SessionView({
   const tree = useRunTree();
   const agents = useAgents();
   const members = useWorkGroupMembers();
-  const [draft, setDraft] = useState("");
+  const [cite, setCite] = useState<{ n: number; text: string }>();
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
   // The conversation's one team (its Work's): shown in the side by every conversation that has
@@ -353,8 +353,7 @@ export function SessionView({
       .map((l) => `> ${l}`)
       .join("\n");
     if (!quoted) return;
-    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`));
-    paneRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    setCite((prev) => ({ n: (prev?.n ?? 0) + 1, text: quoted }));
   };
 
   return (
@@ -435,7 +434,7 @@ export function SessionView({
               <button onClick={() => void api.archiveAgent(agent.id, false)}>恢复对话</button>
             </div>
           ) : (
-            <Composer agent={agent} capabilities={capabilities} driver={transcript.driver} delivery={transcript.delivery} draft={draft} setDraft={setDraft} plans={pendingPlans} onPlanDone={reload} mates={mates} />
+            <Composer agent={agent} capabilities={capabilities} driver={transcript.driver} delivery={transcript.delivery} cite={cite} plans={pendingPlans} onPlanDone={reload} mates={mates} />
           )}
         </div>
       </section>
@@ -1209,7 +1208,7 @@ function Conversation({
         void target.offsetWidth;
         target.classList.add("turn-flash");
       } else el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
-    } else if (stick.current) {
+    } else if (stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
       el.scrollTop = el.scrollHeight;
     }
   });
@@ -1817,7 +1816,7 @@ function LiveLine({ since, items }: { since: string; items: TranscriptItem[] }) 
   // re-rendering, so it keeps the person at the bottom itself.
   useLayoutEffect(() => {
     const el = follow?.el.current;
-    if (el && follow?.stick.current) el.scrollTop = el.scrollHeight;
+    if (el && follow?.stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) el.scrollTop = el.scrollHeight;
   });
   const shown = useContext(ShownLive);
   const info = useContext(LiveInfo);
