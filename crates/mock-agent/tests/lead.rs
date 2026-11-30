@@ -1,4 +1,4 @@
-//! A Work's lead does the change itself (docs/tasks/W1.md §4): it works in the run's own
+//! A Work's lead does the change itself: it works in the run's own
 //! checkout, closes with `run_finish`, and the run branch lands without any task.
 
 mod common;
@@ -34,7 +34,7 @@ async fn start(t: &TestHub, request: String) -> Value {
     resp.json().await.unwrap()
 }
 
-/// Starts a run whose lead works in the person's own directory (docs/tasks/LEAD.md §2).
+/// Starts a run whose lead works in the person's own directory.
 async fn start_in_place(t: &TestHub, planner: &str, request: String) -> Value {
     let resp = t
         .post(
@@ -384,7 +384,7 @@ fn branches(repo: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// docs/tasks/LEAD.md §12 P2: with the lead working in place, the session, the directory, the
+/// with the lead working in place, the session, the directory, the
 /// branch and the staging area are the person's own, and stay as they are. The hub makes no
 /// branch, commits nothing and touches no index.
 #[tokio::test]
@@ -410,7 +410,7 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
     .await;
     let id = run["id"].as_str().unwrap().to_owned();
     // The four meanings, kept apart: where the lead works, what the workspace is, whose it
-    // is, and what happens to it (docs/tasks/LEAD.md §11).
+    // is, and what happens to it.
     assert_eq!(run["mode"]["lead"], "in_place", "{run}");
     assert_eq!(run["mode"]["vcs"], "git", "{run}");
     assert_eq!(run["mode"]["owner"], "person", "{run}");
@@ -474,7 +474,7 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
     assert!(human.contains("改动已直接写在"), "{human}");
 }
 
-/// docs/tasks/LEAD.md §7: a result is bound to the content it was about. Once the person's
+/// a result is bound to the content it was about. Once the person's
 /// directory changed, that result closes nothing — it is not a pass for the new content, and
 /// the checks run again.
 #[tokio::test]
@@ -535,7 +535,7 @@ async fn a_result_bound_to_other_content_does_not_close_the_run() {
     assert_eq!(stored["run"]["checks_state"]["state"], "ran", "{stored}");
 }
 
-/// docs/tasks/LEAD.md §4: reading what the run changed in the person's directory must not
+/// reading what the run changed in the person's directory must not
 /// write there — the staging area is theirs, and opening the run page asks for this diff.
 #[tokio::test]
 async fn the_diff_of_a_run_in_place_does_not_touch_the_index() {
@@ -581,7 +581,7 @@ async fn the_diff_of_a_run_in_place_does_not_touch_the_index() {
     assert_eq!(index_state(repo.path()), before);
 }
 
-/// docs/tasks/LEAD.md §7: one in-place run per checkout. A second one is
+/// one in-place run per checkout. A second one is
 /// refused, in the words a client shows it by, and the directory is free once the first ends.
 #[tokio::test]
 async fn a_second_run_in_the_same_directory_waits_for_it() {
@@ -616,7 +616,7 @@ async fn a_second_run_in_the_same_directory_waits_for_it() {
     assert_eq!(second["mode"]["lead"], "in_place", "{second}");
 }
 
-/// docs/tasks/LEAD.md §7: landing into that directory obeys the same occupancy — a merge
+/// landing into that directory obeys the same occupancy — a merge
 /// never starts in a working copy a run's lead is writing in.
 #[tokio::test]
 async fn landing_waits_while_a_run_works_in_the_directory() {
@@ -675,7 +675,7 @@ async fn landing_waits_while_a_run_works_in_the_directory() {
     );
 }
 
-/// docs/tasks/LEAD.md §10 item 4: a directory outside version control cannot be snapshotted,
+/// a directory outside version control cannot be snapshotted,
 /// so a run there does no worker work at all — the lead itself does it.
 #[tokio::test]
 async fn a_run_outside_version_control_gives_no_task_to_a_worker() {
@@ -752,7 +752,7 @@ fn pause(secs: u32) -> String {
     }
 }
 
-/// docs/tasks/LEAD.md §12 P3: two workers run side by side off a snapshot of the person's
+/// two workers run side by side off a snapshot of the person's
 /// directory — uncommitted, staged and new files included — and their results reach that
 /// directory when the run ends, without its index, branch or HEAD moving.
 #[tokio::test]
@@ -921,7 +921,7 @@ async fn two_workers_in_an_in_place_run_start_from_a_snapshot_and_land_in_the_di
     assert!(human.contains("Worker 结果已应用到"), "{human}");
 }
 
-/// docs/tasks/LEAD.md §6: a worker result colliding with what the person changed after
+/// a worker result colliding with what the person changed after
 /// dispatch is not written — nothing is half-applied and nothing is committed — and the
 /// explicit apply writes it once the collision is gone.
 #[tokio::test]
@@ -1030,7 +1030,7 @@ async fn a_conflicting_worker_result_is_not_written_and_applies_after_the_collis
     );
 }
 
-/// docs/tasks/LEAD.md §6: an apply is recorded and is not done twice — a repeated call or a
+/// an apply is recorded and is not done twice — a repeated call or a
 /// hub restart leaves the directory (and the person's later edits) alone.
 #[tokio::test]
 async fn an_apply_is_not_done_twice_across_a_restart() {
@@ -1159,7 +1159,7 @@ async fn archiving_the_lead_clears_its_checkout_and_restoring_brings_it_back() {
     assert_eq!(archive(false).await.status(), 200);
     until_back(repo.path(), &dir, "one.txt").await;
     // What a cargo build there left in the checkout's own build directory
-    // (`<run>/targets/integration`, docs/TODO.md §九 ②).
+    // (`<run>/targets/integration`).
     let target = dir.parent().unwrap().join("targets").join("integration");
     std::fs::create_dir_all(target.join("debug")).unwrap();
 
@@ -1276,7 +1276,7 @@ async fn restoring_a_lead_whose_branch_is_gone_says_the_code_did_not_come_back()
 }
 
 /// A command the hub only knows of from the lead's tool-call events no longer holds the checks
-/// back (docs/tasks/LOCKS.md §6): the build directory is guarded by the executor's lock, which
+/// back: the build directory is guarded by the executor's lock, which
 /// the checks wait for, and the event record is only shown. Closing goes through at once.
 #[tokio::test]
 async fn a_command_seen_running_does_not_refuse_the_checks() {
@@ -1312,7 +1312,7 @@ async fn a_command_seen_running_does_not_refuse_the_checks() {
     assert_eq!(run["run"]["checks"].as_array().unwrap().len(), 1, "{run}");
 }
 
-/// docs/tasks/LEAD.md §6: deleting an in-place run takes the hub-owned integration worktree
+/// deleting an in-place run takes the hub-owned integration worktree
 /// and its branch with it — and only those: the person's directory and the dispatch snapshot
 /// stay.
 #[tokio::test]

@@ -1,5 +1,4 @@
-//! When an account has to stop itself before the vendor does (docs/ACCOUNT-RISK.md
-//! 「风控熔断」): an identity check, a captcha, a rejected login or a login that fell away is
+//! When an account has to stop itself before the vendor does: an identity check, a captcha, a rejected login or a login that fell away is
 //! not a failure to retry. Retrying only deepens the profile the vendor is already wary of,
 //! so the account pauses here and a person decides what happens next.
 //!

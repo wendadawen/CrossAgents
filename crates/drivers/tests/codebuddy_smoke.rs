@@ -1,4 +1,4 @@
-//! Smoke tests of `codebuddy-native` against the real CodeBuddy CLI (docs/DESIGN.md §9.4).
+//! Smoke tests of `codebuddy-native` against the real CodeBuddy CLI.
 //! Ignored by default: they need the standalone CLI (`npm install -g
 //! @tencent-ai/codebuddy-code`), signed in with `/login`, and spend a little quota.
 //!

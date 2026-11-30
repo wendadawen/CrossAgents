@@ -1,4 +1,4 @@
-//! The end of a run (docs/tasks/H1.md §5.9): landing the run branch on the base branch and
+//! The end of a run: landing the run branch on the base branch and
 //! closing the run. The lead does both when the policy lets it; the person can always.
 
 use chrono::Utc;
@@ -57,7 +57,7 @@ impl Orchestrator {
     }
 
     /// The project's run checks (`crossagents.toml`) in the run's checkout, before the lead
-    /// lands or finishes a run that changed something (docs/tasks/DOGFOOD.md §9). The results
+    /// lands or finishes a run that changed something. The results
     /// stay on the run; a failure refuses `tool` with the output, for the lead to fix. The
     /// person is not held to them: they land or end the run from the run page.
     async fn require_run_checks(&self, run: &Run, tool: &str) -> Result<(), CoreError> {
@@ -79,7 +79,7 @@ impl Orchestrator {
         let tasks = self.store.list_tasks(run.id).await?;
         if !self.has_changes(run, &tasks).await? {
             // Nothing to check, so nothing for a result to be about: an older result must not
-            // stand for what is here now (docs/tasks/LEAD.md §7).
+            // stand for what is here now.
             return self.bound_checks_to(run.id, None).await;
         }
         // What the checks are about, taken before they run: for a lead in the person's
@@ -154,7 +154,7 @@ impl Orchestrator {
         let Some(bad) = results.iter().find(|r| !r.passed) else {
             return Ok(());
         };
-        // The checks hold the checkout's build directory (docs/tasks/LOCKS.md §6); when it did
+        // The checks hold the checkout's build directory; when it did
         // not come free in time nothing ran, and that says nothing about the change.
         if bad.exit_code == Some(crossagents_core::exec::EXIT_TEMPFAIL) {
             return Err(CoreError::Conflict(format!(
@@ -275,7 +275,7 @@ impl Orchestrator {
 
     /// Refuses to close a run whose lead works in the person's directory when the content
     /// moved since its checks ran: the result on record is about other content, so it counts
-    /// neither as passed nor as failed — the checks run again (docs/tasks/LEAD.md §7).
+    /// neither as passed nor as failed — the checks run again.
     async fn require_checks_current(&self, run: &Run) -> Result<(), CoreError> {
         if !(run.leads_in_place() && run.versioned()) || run.checks_state != Some(ChecksState::Ran)
         {
@@ -397,7 +397,7 @@ impl Orchestrator {
     /// Lands the run branch on its base branch. Every task must have ended and at least one
     /// merged. Landing twice returns the first landing. What the base gained meanwhile is
     /// merged into the run branch first; when that conflicts, a task to resolve it goes to
-    /// the run's worker and landing waits for it (docs/tasks/DOGFOOD.md §4). `message` is the
+    /// the run's worker and landing waits for it. `message` is the
     /// landing commit's, as the lead wrote it to the project's rules; none gets the hub's.
     /// The project's checks are not run: the person lands from the run page regardless.
     pub async fn land(
@@ -447,7 +447,6 @@ impl Orchestrator {
         }
         // A lead in the person's directory has no branch of the hub's: its changes are
         // already where the person works, and there is nothing to merge anywhere
-        // (docs/tasks/LEAD.md §9).
         if run.leads_in_place() && run.versioned() {
             return Err(CoreError::Conflict(
                 "this run's lead works in your own directory and the hub keeps no branch for \
@@ -457,7 +456,7 @@ impl Orchestrator {
             ));
         }
         // Another run whose lead works in this directory holds it: a merge into it would
-        // write under that lead (docs/tasks/LEAD.md §7).
+        // write under that lead.
         if let Some(holder) = self.dir_holder(&run.repo).await?
             && holder.id != id
         {
@@ -584,15 +583,9 @@ impl Orchestrator {
                     .join("、")
             ));
         }
-        // Who the commit credits: the hub's identity says nothing about the agents that did
-        // the work, so they go in trailers (docs/tasks/SELF.md B2). A pull request has no
-        // commit of ours to put them in, and its title is this message.
-        if mode != LandMode::Pr {
-            message = self.coauthored(&run, message).await;
-        }
         run.base_branch = baseline;
         // Read again here, right before the merge: a run may have taken the directory since
-        // the checks above (docs/tasks/LEAD.md §7). Landing refuses rather than merge there.
+        // the checks above. Landing refuses rather than merge there.
         let holder = self.dir_holder(&run.repo).await?;
         let holder = holder.filter(|h| h.id != id);
         let reference = self
@@ -858,7 +851,7 @@ impl Orchestrator {
             }
         }
         // Workers' results reach the person's directory once the run has ended
-        // (docs/tasks/LEAD.md §10 item 2). Idempotent: a second close writes nothing.
+        //. Idempotent: a second close writes nothing.
         if run.status.is_terminal() {
             self.apply_in_place_after_finish(&run).await;
         }
@@ -973,7 +966,7 @@ impl Orchestrator {
             run.nothing_to_land = true;
         }
         // Closing is the person's usual way out, and it does not run the checks itself: a
-        // result about other content cannot close the run (docs/tasks/LEAD.md §7).
+        // result about other content cannot close the run.
         self.require_checks_current(&run).await?;
         self.finish_run(&mut run, &tasks, changed).await?;
 
@@ -1070,11 +1063,11 @@ impl Orchestrator {
             .collect())
     }
 
-    /// `lead` was archived or is being removed (docs/tasks/W1.md §11): the checkout it kept
+    /// `lead` was archived or is being removed: the checkout it kept
     /// after its run ended goes. What it changed since is committed first; the run branch
     /// goes too when nothing on it waits for the person (landed, or nothing changed).
     ///
-    /// Its build directories follow the rule the rest of the hub uses (docs/TODO.md §九 ②):
+    /// Its build directories follow the rule the rest of the hub uses:
     /// only the ones whose checkout is gone go, and a task still being verified keeps its own,
     /// so a run that other work still uses is not torn down from here.
     pub async fn lead_left(&self, lead: &Agent) -> Result<(), CoreError> {

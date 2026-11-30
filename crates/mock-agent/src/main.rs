@@ -88,7 +88,7 @@ impl MockAgent {
             .filter_map(|b| b["text"].as_str())
             .filter(|text| is_file(text))
             .collect();
-        // Images travel as image blocks when the agent declared them (docs/TODO.md §7).
+        // Images travel as image blocks when the agent declared them.
         let images: Vec<String> = blocks
             .iter()
             .filter(|b| b["type"] == "image")

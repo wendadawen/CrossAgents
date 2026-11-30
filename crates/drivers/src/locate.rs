@@ -1,4 +1,4 @@
-//! Finding a vendor CLI on this machine, from its agent description (docs/DESIGN.md §9.3).
+//! Finding a vendor CLI on this machine, from its agent description.
 //!
 //! The description says where to look; this module does the looking, the same way for every
 //! vendor: `native_command` first, then `env`, `PATH`, the vendor's own install paths, and the
@@ -88,7 +88,7 @@ impl<T> PerOs<T> {
     }
 }
 
-/// One way to install a CLI (docs/DESIGN.md §9.3): `[[install.methods]]`.
+/// One way to install a CLI: `[[install.methods]]`.
 ///
 /// `run` and `upgrade` are argv, never a shell line: the hub starts the program itself.
 /// When a pipe is needed, the interpreter that reads it is written out (`bash -c`,
@@ -150,7 +150,7 @@ pub fn argv_line(argv: &[String]) -> String {
 }
 
 /// What `[install]` says: shown to the person, and run by the hub only when the person
-/// presses install or upgrade (docs/DESIGN.md §9.3).
+/// presses install or upgrade.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Install {
@@ -747,7 +747,7 @@ impl Locator {
     }
 }
 
-/// A CLI the description names, as this machine has it now (docs/DESIGN.md §9.3).
+/// A CLI the description names, as this machine has it now.
 ///
 /// The lookup itself is not kept: it is a filesystem walk, cheap next to the session it
 /// precedes, and a hub outlives installs and updates. A hit is reused only while the file it
@@ -1440,7 +1440,6 @@ fn expand(pattern: &str, machine: &Machine) -> Vec<PathBuf> {
 ///
 /// A `.ps1` is never one: Cursor's agent installs `agent.ps1` beside `agent.cmd`, and the
 /// PowerShell execution policy refuses to run the script, which reads as "no version"
-/// (docs/DESIGN.md §9.3).
 fn windows_candidates(path: PathBuf) -> Vec<PathBuf> {
     match path.extension().and_then(|ext| ext.to_str()) {
         None => {
@@ -2381,7 +2380,6 @@ mod tests {
 
     /// Windows names an entry point by extension, and never by `.ps1`: Cursor's agent puts
     /// `agent.ps1` beside `agent.cmd`, and the execution policy refuses the script
-    /// (docs/DESIGN.md §9.3).
     #[cfg(windows)]
     #[test]
     fn windows_names_an_entry_point_by_its_extensions() {

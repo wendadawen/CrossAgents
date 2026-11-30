@@ -1,4 +1,4 @@
-//! A teammate is one person with one conversation (docs/tasks: 队员就是一个人、一个对话): a
+//! A teammate is one person with one conversation: a
 //! task does not start an execution session of the teammate, the teammate itself moves into
 //! the task's worktree in a new CLI session — a segment of its own — and goes home when the
 //! task ends. These go through the orchestrator with a host that records what it is asked
@@ -102,19 +102,6 @@ impl AgentHost for RecordingHost {
         self.notices.lock().await.push(line.to_owned());
         Ok(())
     }
-    async fn clone_agent(
-        &self,
-        _: AgentId,
-        _: &str,
-        _: Role,
-        _: &Path,
-    ) -> Result<Agent, CoreError> {
-        self.clones
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(CoreError::Unsupported(
-            "nothing is cloned for a task".into(),
-        ))
-    }
     async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
         Err(CoreError::Unsupported("nothing is recruited here".into()))
     }
@@ -129,9 +116,6 @@ impl AgentHost for RecordingHost {
     }
     async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
         Ok(json!({}))
-    }
-    async fn take_inbox(&self, _: AgentId) -> Result<Vec<Value>, CoreError> {
-        Ok(Vec::new())
     }
     async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
         Ok(())
@@ -329,7 +313,6 @@ impl Fixture {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: rex.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
                 max_parallel: 2,

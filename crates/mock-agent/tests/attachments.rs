@@ -1,4 +1,4 @@
-//! Messages with files (docs/tasks/DOGFOOD.md §3, docs/TODO.md §7): stored by hash,
+//! Messages with files: stored by hash,
 //! described in events and the transcript, readable back, passed on to the agent (here an
 //! ACP mock: text inline, images as image blocks when it declares them), refused with the
 //! reason when the agent does not take the kind, and removed with the agent.
@@ -99,7 +99,7 @@ async fn files_travel_with_a_message() {
 }
 
 /// An ACP agent that declares no image support: images are refused with the reason before
-/// anything is stored, while text still goes (docs/TODO.md §7).
+/// anything is stored, while text still goes.
 #[tokio::test]
 async fn what_the_agent_does_not_take_is_refused_not_dropped() {
     let t = TestHub::start_with(|config| {
@@ -208,7 +208,7 @@ fn encode(value: &str) -> String {
 
 /// Paths an agent names (an image a tool call showed, a path in its output) are read only
 /// inside its working directory: `..`, absolute paths elsewhere, other drives and shares are
-/// refused at every entry (docs/tasks/SELF.md B6), while attachments are read by id only.
+/// refused at every entry, while attachments are read by id only.
 #[tokio::test]
 async fn paths_an_agent_names_stay_in_its_working_directory() {
     let t = TestHub::start().await;

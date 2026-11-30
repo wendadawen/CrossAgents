@@ -1,5 +1,5 @@
 //! `crossagents exec` end to end: two runners, the timeout, nesting and a forged
-//! `CROSSAGENTS_HELD` (`docs/tasks/LOCKS.md` §4, §7 items 3, 4 and 5).
+//! `CROSSAGENTS_HELD`.
 //!
 //! Every test name starts with `exec_`, so `cargo test -p crossagents-cli exec` runs them.
 //! No hub is involved: the command has to work with the hub stopped.

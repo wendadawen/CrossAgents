@@ -1,5 +1,5 @@
 //! How each role works with the hub: given to an agent once, as session instructions, and
-//! never repeated in its conversations (docs/tasks/H1.md §2). Tool descriptions carry the
+//! never repeated in its conversations. Tool descriptions carry the
 //! details of each call.
 
 use crossagents_core::{Agent, Role};
@@ -165,7 +165,7 @@ round, a finding that still stands keeps its id from the last review; the worker
 finding by its id, and the brief shows you its answers.";
 
 /// Building in a checkout goes through this machine's executor, so that the hub's checks and
-/// other agents' commands take turns on it instead of colliding (docs/tasks/LOCKS.md §6).
+/// other agents' commands take turns on it instead of colliding.
 const LOCKS: &str = "Commands that build or test in your checkout go through the executor: \
 `crossagents exec --resource build -- <command>` (cargo already goes through it by itself: the \
 checkout's PATH has a shim). When you see `waiting for …` another command holds the build \
@@ -182,7 +182,7 @@ summary}))`.";
 
 /// The guide for `agent` in `groups` ([`crate::Orchestrator::groups`]): the role's it holds,
 /// and what a conversation outside any run may do. A plain chat holds no role and gets no
-/// run workflow (docs/SESSION-FIRST.md §7).
+/// run workflow.
 pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     let role = groups.iter().find_map(|g| match g {
         Group::Lead => Some(Role::Planner),
@@ -210,7 +210,7 @@ pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     text
 }
 
-/// `text` with the extensions' extra instructions (`[[prompts]]`, docs/EXTENSIONS.md §4)
+/// `text` with the extensions' extra instructions (`[[prompts]]`)
 /// after it. They only ever follow what the hub says and never replace it; nothing is added
 /// when there are none.
 pub fn with_extension_prompts(mut text: String, prompts: &str) -> String {

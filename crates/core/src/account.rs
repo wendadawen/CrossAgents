@@ -1,4 +1,4 @@
-//! Accounts behind agents: login, plan, quota and token usage (docs/tasks/M5.md).
+//! Accounts behind agents: login, plan, quota and token usage.
 //!
 //! An account is one login with a vendor (e.g. a ChatGPT account for Codex), or a relay
 //! (`Account::api`: a base URL and a key, for Claude and Codex). CrossAgents owns every
@@ -37,7 +37,7 @@ pub struct Account {
     pub api: Option<AccountApi>,
     /// Whether a session on this account may reach the vendor's API without the proxy.
     /// `None` takes [`EgressPolicy::default_for_provider`]'s answer, so accounts stored
-    /// before the policy existed read as their provider's default (docs/ACCOUNT-RISK.md).
+    /// before the policy existed read as their provider's default.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub egress: Option<EgressPolicy>,
@@ -253,7 +253,7 @@ impl Account {
 }
 
 /// How far a session on an account may go to reach its vendor's API, in particular
-/// whether a dead proxy may fall back to a direct connection (docs/ACCOUNT-RISK.md).
+/// whether a dead proxy may fall back to a direct connection.
 ///
 /// A direct connection carries no proxy node: the vendor sees this machine's own address,
 /// and the login is the one thing CrossAgents exists to keep out of that position. Overseas
@@ -407,7 +407,7 @@ pub struct AccountStatus {
     /// The read could not tell whether the account is logged in: the CLI could not run, did
     /// not answer in time, or said nothing usable. `logged_in` is then `false` but says
     /// nothing about the login, so it is never taken for a logout, and never for a risk
-    /// signal (docs/ACCOUNT-RISK.md 「风控熔断」).
+    /// signal.
     #[serde(default)]
     pub login_unknown: bool,
 }
@@ -535,7 +535,7 @@ pub struct LoginCommand {
     pub opens_browser: bool,
 }
 
-/// One vendor's accounts (docs/tasks/M5.md §3).
+/// One vendor's accounts.
 #[async_trait]
 pub trait AccountProvider: Send + Sync {
     /// The provider name, matching the plugin it serves (e.g. `codex`).

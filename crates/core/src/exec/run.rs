@@ -1,6 +1,5 @@
 //! Running a command under the locks: start the tree, record its root process, wait for the
 //! whole tree to end, and pass the locks on to nested `exec`s
-//! (`docs/tasks/LOCKS.md` §4.3, §4.4, §4.5).
 //!
 //! The order is the one in §4:
 //!
@@ -22,7 +21,7 @@
 //! once instead of waiting for a lock its own ancestor holds.
 //!
 //! An inherited name is not proof. Before skipping the locks, [`inherited_holds`] checks that
-//! the handle still points at the lock file (`docs/tasks/LOCKS.md` §4.5) and that the outer
+//! the handle still points at the lock file and that the outer
 //! exec's record names a live root process. Anything that does not check out is treated as
 //! "not held" — the request takes the locks like any other.
 
@@ -38,7 +37,6 @@ use super::{
 use crate::process::{Tree, spawn_tree_strict};
 
 /// The environment variable that carries the outer `exec`'s holds into its children
-/// (`docs/tasks/LOCKS.md` §4.5).
 pub const HELD_ENV: &str = "CROSSAGENTS_HELD";
 
 /// How often [`wait_tree_empty`] looks again.
@@ -250,7 +248,7 @@ fn held_value(held: &Held) -> String {
     value
 }
 
-/// Waits until no process of the tree is left (`docs/tasks/LOCKS.md` §4.3).
+/// Waits until no process of the tree is left.
 ///
 /// The caller waits for the root process first; this covers what it started and left behind.
 /// On Windows it is the job's active process count, on Unix the process group. A daemon that

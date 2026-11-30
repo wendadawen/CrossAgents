@@ -1,4 +1,4 @@
-//! Stream rules (docs/tasks/STREAM-RULES.md) end to end: a rule file in the workspace, an
+//! Stream rules end to end: a rule file in the workspace, an
 //! agent whose output matches it, and the rule reaching the turn the agent is in.
 
 mod common;

@@ -1,4 +1,4 @@
-//! Event hooks: one process per matching event, observe only (docs/EXTENSIONS.md §3).
+//! Event hooks: one process per matching event, observe only.
 //!
 //! A hook never blocks the event and never changes it: the process is started after the
 //! event has been stored and broadcast, its exit code and output are ignored, and a failure
@@ -107,7 +107,7 @@ impl Hooks {
 
     /// Listens from now on and returns the listening task. Subscribing is what makes a
     /// restart replay nothing: an event published before this call is never handed out, and
-    /// the event log is not read back (docs/EXTENSIONS.md §3).
+    /// the event log is not read back.
     pub fn start(self: &Arc<Self>, shutdown: CancellationToken) -> JoinHandle<()> {
         let this = self.clone();
         let events = this.bus.as_ref().map(|bus| bus.subscribe());

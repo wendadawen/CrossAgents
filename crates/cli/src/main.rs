@@ -1,6 +1,6 @@
 //! `crossagents` command line. Every command except `hub run` talks to the hub's local API.
 //!
-//! A program that was started under a shim's name (`cargo`, docs/tasks/LOCKS.md §4.6) is not
+//! A program that was started under a shim's name (`cargo`) is not
 //! this command line at all: `main` hands it to `cmd::shim` before clap sees the arguments.
 
 mod client;
@@ -70,7 +70,7 @@ pub enum Command {
     Link(cmd::link::LinkCommand),
     /// Guided setup of a vendor: account, login, models and agents.
     Setup(cmd::setup::SetupArgs),
-    /// Run a command under the local resource locks (docs/tasks/LOCKS.md §4).
+    /// Run a command under the local resource locks.
     Exec(cmd::exec::ExecArgs),
     /// Serve the collaboration tools over MCP on stdio (started by the hub for agents).
     #[command(hide = true)]
@@ -103,7 +103,7 @@ pub struct RuntimeHostArgs {
 }
 
 fn main() -> ExitCode {
-    // A program that was started as `cargo` (a shim, docs/tasks/LOCKS.md §4.6) has no
+    // A program that was started as `cargo` (a shim) has no
     // `crossagents` arguments to parse: everything after its name belongs to the real program.
     let argv0 = std::env::args_os().next().unwrap_or_default();
     if let Some(name) = crossagents_hub::shims::invoked_as(&argv0) {
@@ -141,8 +141,7 @@ fn main() -> ExitCode {
 }
 
 /// `hub run` notes its home in its own environment for every process it starts (runtime
-/// hosts, agents, their shells), so they can tell which hub runs them (docs/tasks/DOGFOOD.md
-/// §1). Done before any other thread exists.
+/// hosts, agents, their shells), so they can tell which hub runs them. Done before any other thread exists.
 #[allow(unsafe_code)]
 fn mark_hub_home() {
     let Ok(paths) = crossagents_hub::Paths::from_env() else {

@@ -1,4 +1,4 @@
-//! Projects and their troubleshooting records (docs/tasks/LESSONS.md): problems agents ran
+//! Projects and their troubleshooting records: problems agents ran
 //! into during a run, kept as run notes under `issue/`, sorted at the end into lessons of the
 //! project that any later agent of it can search. Lessons are reference, never rules.
 

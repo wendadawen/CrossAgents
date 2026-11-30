@@ -16,12 +16,11 @@ pub enum CoreError {
     Conflict(String),
 
     /// A conflict that names what is in the way: the files a run's checkout changed and
-    /// deleting the run would throw away (docs/tasks/R1.md §3.2). Clients list them.
+    /// deleting the run would throw away. Clients list them.
     #[error("conflict: {message}")]
     ConflictFiles { message: String, files: Vec<String> },
 
-    /// The agent is busy: a turn is running, or messages wait for it (docs/tasks/S1.md
-    /// §3.3). Try again later, or pick someone else.
+    /// The agent is busy: a turn is running, or messages wait for it. Try again later, or pick someone else.
     #[error("busy: {0}")]
     Busy(String),
 
@@ -38,7 +37,7 @@ pub enum CoreError {
 
     /// Whether the agent received this cannot be told: the write timed out with no answer,
     /// so it may or may not have arrived. Never retried on its own; the sender is told the
-    /// outcome is unknown rather than failed (docs/tasks/DELIVERY-AUDIT.md §3).
+    /// outcome is unknown rather than failed.
     #[error("outcome unknown: {0}")]
     OutcomeUnknown(String),
 }

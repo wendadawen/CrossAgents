@@ -5,7 +5,7 @@
 //! account's `CLAUDE_CONFIG_DIR`), so a suspended session resumes by id in a new process,
 //! from any directory. We choose the session id (`--session-id`) and every user message's
 //! uuid, so turns can be named for forks without asking Claude Code. Protocol notes:
-//! docs/research/claude-stream-json.md.
+
 
 pub mod dialect;
 pub mod wire;
@@ -55,7 +55,6 @@ pub struct ClaudeNativeDriver {
     flavor: Flavor,
     hooks: Arc<dyn StreamJsonHooks>,
     /// The CLI the description names, found again whenever a session starts
-    /// (docs/DESIGN.md §9.3).
     cli: Cli,
 }
 
@@ -176,7 +175,6 @@ impl Driver for ClaudeNativeDriver {
             permission_callback: true,
             compaction: true,
             // stream-json content blocks: images and PDFs as such, text inlined
-            // (docs/tasks/DOGFOOD.md §3).
             attachments: Some(AttachmentSupport::ALL),
         }
     }
@@ -1027,7 +1025,7 @@ impl ClaudeSession {
         // turn would stall instead of saying why. Fail here, where the proxy can be named.
         let api_host = flavor.api_host(&spec.env);
         // `allow_direct` may exempt a host the proxy cannot reach but a direct connection
-        // can; `proxy_only` never does, so the account is not exposed (docs/ACCOUNT-RISK.md).
+        // can; `proxy_only` never does, so the account is not exposed.
         env.extend(check_proxy(&spec.env, Some(&api_host), egress).await?);
         let env_remove = hooks.prepare_env(&mut env);
         let launched = launch::launch(LaunchSpec {
@@ -1203,7 +1201,7 @@ impl DriverSession for ClaudeSession {
         self.prompt_with(&Prompt::text(text)).await
     }
 
-    /// Files go as content blocks (docs/tasks/DOGFOOD.md §3).
+    /// Files go as content blocks.
     async fn prompt_with(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
         self.check_open()?;
         let uuid = new_id();

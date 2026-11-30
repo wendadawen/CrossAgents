@@ -1,4 +1,4 @@
-//! `crossagents work` and `crossagents run ls` against a background hub (docs/tasks/G1.md G1-5).
+//! `crossagents work` and `crossagents run ls` against a background hub.
 //! The rounds themselves need an agent to lead them; these cover the empty hub, the output
 //! shapes, the errors, and the flags. The grouping of rounds is unit-tested in `cmd/work.rs`.
 

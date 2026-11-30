@@ -1,5 +1,4 @@
 //! The MCP servers a CLI's own user configuration already has, and the ones the hub passes
-//! (docs/research/multica.md §2.10).
 //!
 //! Claude Code, CodeBuddy and Qoder all take `--mcp-config` for the servers a session must
 //! have, and each reads a user-level file of its own (`~/.claude.json` for Claude Code,

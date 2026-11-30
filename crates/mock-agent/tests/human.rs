@@ -1,10 +1,10 @@
-//! H1-2 (docs/tasks/H1.md): questions for the person, the run policy's answer timeout, and
-//! the budget pause, with mock agents driven by directives.
+//! Questions for the person and the run policy's answer timeout, with mock agents driven by
+//! directives.
 
 mod common;
 
 use common::{TestHub, git_repo};
-use crossagents_api_types::{EventKind, RunStatus};
+use crossagents_api_types::EventKind;
 use crossagents_core::{HumanItemStatus, MessageSource};
 use serde_json::{Value, json};
 
@@ -165,69 +165,4 @@ async fn deny_policy_refuses_questions() {
     .await;
     let out = w.output();
     assert!(out.contains("decide yourself"), "{out}");
-}
-
-#[tokio::test]
-async fn budget_pauses_the_run_until_the_person_decides() {
-    let repo = git_repo();
-    let t = setup(repo.path()).await;
-    let mut w = t.watch().await;
-    let plan = json!({ "tasks": [{
-        "key": "work", "title": "some work",
-        "spec": { "goal": "[call task_ask {\"task_id\":\"{task_id}\",\"question\":\"which way?\"}]", "acceptance": ["git status"] }
-    }]});
-    // The planner's first turn costs $0.01 (mock opus); the cap is half of that.
-    let run = start_run(
-        &t,
-        &format!("Plan it. [call plan_submit {plan}]"),
-        json!({ "plan_approval": "auto", "budget": { "max_usd": 0.005 } }),
-    )
-    .await;
-    let paused = |e: &crossagents_api_types::Event| {
-        matches!(
-            &e.kind,
-            EventKind::RunStatusChanged {
-                to: RunStatus::Paused,
-                ..
-            }
-        )
-    };
-    w.until("paused", paused).await;
-    let asked = w
-        .until("budget question", |e| {
-            matches!(e.kind, EventKind::HumanAsked { .. })
-        })
-        .await;
-    let EventKind::HumanAsked { item } = asked.kind else {
-        unreachable!()
-    };
-    assert_eq!(item.options.len(), 2);
-
-    t.post(
-        &format!("/v1/questions/{}/answer", item.id),
-        json!({ "answer": item.options[0] }),
-    )
-    .await;
-    w.until("resumed", |e| {
-        matches!(
-            &e.kind,
-            EventKind::RunStatusChanged {
-                to: RunStatus::Running,
-                from: RunStatus::Paused,
-                ..
-            }
-        )
-    })
-    .await;
-    let detail: Value = t
-        .get(&format!("/v1/runs/{run}"))
-        .await
-        .json()
-        .await
-        .unwrap();
-    let cap = detail["run"]["config"]["policy"]["budget"]["max_usd"]
-        .as_f64()
-        .unwrap();
-    assert!((cap - 0.0075).abs() < 1e-9, "{cap}");
-    t.post(&format!("/v1/runs/{run}/cancel"), json!({})).await;
 }

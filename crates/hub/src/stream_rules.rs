@@ -1,4 +1,4 @@
-//! Stream rules (docs/tasks/STREAM-RULES.md): rules kept out of the agent's context until its
+//! Stream rules: rules kept out of the agent's context until its
 //! output or a tool call matches one. Then the hub puts the rule into the running turn (a
 //! steer), or interrupts the turn and runs the rule next when the driver cannot steer.
 //!

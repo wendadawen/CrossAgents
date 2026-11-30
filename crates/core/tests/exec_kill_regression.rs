@@ -1,6 +1,5 @@
 //! L1 regression: what happens to the lock when the executor is killed, and what the tree
 //! means for the lock when the child closes its inherited handles
-//! (`docs/tasks/LOCKS.md` §5 conclusions, §7 items 1 and 4).
 //!
 //! Both tests run the **real** executor (`crossagents_core::exec::run`, the same code path as
 //! `crossagents exec`) in a separate process, started by `tests/support/lock_kill_helper.rs`

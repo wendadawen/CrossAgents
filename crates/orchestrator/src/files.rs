@@ -1,6 +1,6 @@
 //! Reading a workspace's files without changing anything: which path a client's string names
 //! (relative, absolute, or a symlink that leads out of the workspace), one directory of it,
-//! and one file — from the working copy, or from what a git ref held (docs/DESIGN.md §11).
+//! and one file — from the working copy, or from what a git ref held.
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};

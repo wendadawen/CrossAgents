@@ -1,4 +1,4 @@
-//! Sessions belong to the workspace, runs only record who took part (docs/tasks/S1.md): a run
+//! Sessions belong to the workspace, runs only record who took part: a run
 //! is led by the agent picked, itself, and lets go of it when it ends; deleting a run touches
 //! nobody another run holds.
 
@@ -7,7 +7,7 @@ mod common;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{TestHub, Watcher, git_repo, native_plugin, pinned_plugin};
+use common::{TestHub, Watcher, git_repo, native_plugin};
 use crossagents_api_types::{AgentId, EventKind, RunStatus};
 use serde_json::{Value, json};
 
@@ -427,7 +427,7 @@ async fn fresh_false_gives_a_task_to_the_session_run_a_used() {
 
 /// Nothing is cloned for a task, so nothing is archived when it ends: the teammate itself
 /// had it in a new session, and it is home again, not archived, with the task's conversation
-/// left in its record (docs/tasks: 队员就是一个人、一个对话).
+/// left in its record.
 #[tokio::test]
 async fn a_teammates_segment_leaves_nothing_to_archive() {
     let repo = git_repo();
@@ -898,61 +898,9 @@ async fn restore_and_ask(t: &TestHub, w: &mut Watcher, lead: AgentId) -> String 
     said(w, lead)[before..].to_owned()
 }
 
-#[tokio::test]
-async fn a_copy_that_resumes_only_where_it_ran_carries_on_in_its_rebuilt_checkout() {
-    let repo = git_repo();
-    let sessions = tempfile::tempdir().unwrap();
-    let t = TestHub::start_with(pinned_plugin(sessions.path())).await;
-    let mut w = t.watch().await;
-    let (lead, first, checkout) = pinned_run(&t, &mut w, repo.path()).await;
-
-    let from = w.seen.len();
-    let text = restore_and_ask(&t, &mut w, lead).await;
-    assert!(checkout.is_dir(), "{checkout:?}");
-    assert!(
-        text.contains(&format!("session={first} (resumed)")),
-        "{text}"
-    );
-    assert!(text.contains("recall=PELICAN-42"), "{text}");
-    // The conversation carried on: nothing said it did not. The run's branch went with the
-    // checkout (the run never landed), so the code being rebuilt from the base is said, and
-    // that is not about the conversation.
-    let warned = warnings_since(&w, from, lead);
-    assert!(
-        warned
-            .iter()
-            .all(|m| !m.contains("不带原来的上下文") && !m.contains("这是新会话")),
-        "{warned:?}"
-    );
-}
-
 /// The same copy once its run is deleted: no checkout to rebuild, so it does not try to
 /// resume elsewhere (the CLI would refuse anyway): a new session, said on restore and again
 /// when it opens.
-#[tokio::test]
-async fn a_copy_that_resumes_only_where_it_ran_starts_over_after_its_run_is_deleted_and_says_so() {
-    let repo = git_repo();
-    let sessions = tempfile::tempdir().unwrap();
-    let t = TestHub::start_with(pinned_plugin(sessions.path())).await;
-    let mut w = t.watch().await;
-    let (lead, first, _) = pinned_run(&t, &mut w, repo.path()).await;
-    let runs: Value = t.get("/v1/runs").await.json().await.unwrap();
-    let run = runs["runs"][0]["id"].as_str().unwrap().to_owned();
-    let resp = t.delete(&format!("/v1/runs/{run}")).await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-
-    let from = w.seen.len();
-    let text = restore_and_ask(&t, &mut w, lead).await;
-    assert!(text.contains("(new)") && !text.contains(&first), "{text}");
-    assert!(text.contains("recall= "), "nothing carried over: {text}");
-    let warned = warnings_since(&w, from, lead);
-    assert!(
-        warned.iter().any(|m| m.contains("不带原来的上下文"))
-            && warned.iter().any(|m| m.contains("这是新会话")),
-        "{warned:?}"
-    );
-}
-
 #[tokio::test]
 async fn a_finished_work_can_start_another_round_and_keeps_the_previous_workspace() {
     let repo = git_repo();

@@ -1,7 +1,6 @@
 //! The hub's one answer for what a session does with messages: idle, a running turn,
 //! messages queued behind it, or messages held for an external agent — in the transcript
 //! snapshot and in `agent.delivery_changed`, saying the same thing
-//! (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
 
 mod common;
 
@@ -118,63 +117,4 @@ async fn messages_behind_a_turn_are_counted() {
     let delivery = snapshot(&t, &agent.id.to_string()).await;
     assert_snapshot(&delivery, "idle", 0);
     event_agrees(&mut w, agent.id, &delivery).await;
-}
-
-/// An agent outside the hub runs no turn here: its messages are held until it fetches them,
-/// and it says so as `held` with the count.
-#[tokio::test]
-async fn messages_held_for_an_external_agent_say_held() {
-    let t = TestHub::start().await;
-    let resp = t
-        .post(
-            "/v1/agents",
-            json!({ "name": "outside", "plugin": "external", "role": "worker",
-                    "cwd": t.home.path().display().to_string(),
-                    "profile": { "display_name": "Ext" } }),
-        )
-        .await;
-    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    let token = t
-        .post("/v1/agents/outside/connect", json!({}))
-        .await
-        .json::<Value>()
-        .await
-        .unwrap()["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    let idle = snapshot(&t, "outside").await;
-    assert_snapshot(&idle, "idle", 0);
-    let outside = t.agent("outside").await;
-
-    let mut w = t.watch().await;
-    t.send("outside", "HELLO FROM INSIDE").await;
-
-    let delivery = snapshot(&t, "outside").await;
-    assert_snapshot(&delivery, "held", 1);
-    event_agrees(&mut w, outside.id, &delivery).await;
-
-    // It asks for them: nothing is held any more.
-    let inbox = t
-        .client
-        .post(format!("{}/v1/me/tools/inbox_read", t.base))
-        .bearer_auth(&token)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    assert!(
-        serde_json::to_string(&inbox)
-            .unwrap()
-            .contains("HELLO FROM INSIDE"),
-        "{inbox}"
-    );
-
-    let delivery = snapshot(&t, "outside").await;
-    assert_snapshot(&delivery, "idle", 0);
-    event_agrees(&mut w, outside.id, &delivery).await;
 }

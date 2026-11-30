@@ -1,4 +1,4 @@
-//! The built-in browser, hub half (docs/BROWSER.md, run note `browser/contract` §1, §2).
+//! The built-in browser, hub half.
 //!
 //! The tabs live in the GUI, not here: a tool call records a request, publishes
 //! `browser.request` for the GUI to claim, and waits for the answer on

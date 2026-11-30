@@ -1,4 +1,4 @@
-//! A reviewer's structured verdict (docs/TODO.md §二十五 第 6 条): findings graded P0-P3 with a
+//! A reviewer's structured verdict: findings graded P0-P3 with a
 //! confidence, numbered by the hub, a merge verdict that must agree with `approve`, and the order
 //! the worker reads them in. A verdict bound to another commit, or a second one for the same round,
 //! is refused and changes nothing. The old approve-only call keeps working.
@@ -183,7 +183,7 @@ async fn an_approve_only_submission_still_works() {
     assert_eq!(task["status"], "passed", "{task}");
     assert_eq!(task["report"]["review"], "lgtm", "{task}");
     // No structured findings were given, so none are stored; approve alone decides the
-    // verdict (docs/TODO.md §二十五 第 6 条).
+    // verdict.
     assert!(task["report"]["findings"].is_null(), "{task}");
     assert_eq!(task["report"]["verdict"], "merge", "{task}");
 }

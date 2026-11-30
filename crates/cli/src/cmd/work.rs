@@ -1,4 +1,4 @@
-//! `crossagents work`: work groups, and the rounds (runs) each one has (docs/tasks/G1.md).
+//! `crossagents work`: work groups, and the rounds (runs) each one has.
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};

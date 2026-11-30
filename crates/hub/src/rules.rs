@@ -1,4 +1,4 @@
-//! One set of project rules for every vendor (docs/tasks/DOGFOOD.md §6): `CROSSAGENTS.md`,
+//! One set of project rules for every vendor: `CROSSAGENTS.md`,
 //! else `AGENTS.md`, else `CLAUDE.md`, put into the opening instructions of the agents that
 //! would not read that file themselves.
 

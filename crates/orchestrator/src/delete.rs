@@ -1,7 +1,7 @@
-//! Deleting a run (docs/tasks/R1.md §3): its row and tasks, the working copies it used and,
+//! Deleting a run: its row and tasks, the working copies it used and,
 //! when the person says so, its branches. A hard delete — runs do not come back — so only a
 //! run that ended can go, and a checkout with work that never landed asks first. Sessions
-//! are not the run's (docs/tasks/S1.md §3.4): what it still holds is let go, nothing is
+//! are not the run's: what it still holds is let go, nothing is
 //! deleted. Events stay: the log only grows, and the trace outlives the run. So does the
 //! record of what it did in its workspace (`history.rs`), which the delete marks, never drops.
 
@@ -37,7 +37,7 @@ pub struct DeletedRun {
     pub warnings: Vec<String>,
 }
 
-/// What became of the sessions a deleted run still held (docs/tasks/S1.md §3.4). Those that
+/// What became of the sessions a deleted run still held. Those that
 /// took part in it and are no longer its (gone home, archived, or working for another run)
 /// are not listed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -212,7 +212,7 @@ impl Orchestrator {
             )));
         }
         // A verification still running is using its checkout: deleting now would pull it out
-        // from under the checks (docs/TODO.md §九 ①).
+        // from under the checks.
         let verifying: Vec<String> = self
             .store
             .list_tasks(id)
@@ -549,7 +549,7 @@ impl Orchestrator {
         branches
     }
 
-    /// The files the run's checkout changed and did not commit (docs/tasks/R1.md §3.2). Empty
+    /// The files the run's checkout changed and did not commit. Empty
     /// for a run working in the repository itself: that directory is not deleted.
     async fn checkout_changes(&self, run: &Run) -> Result<Vec<String>, CoreError> {
         if run.in_place || run.leads_in_place() {

@@ -1,4 +1,4 @@
-//! H1-5 (docs/tasks/H1.md): the lead recruits and manages teammates; workers split their
+//! H1-5: the lead recruits and manages teammates; workers split their
 //! tasks when the run lets them. Mock agents act on directives in what they receive.
 
 mod common;
@@ -61,10 +61,6 @@ async fn start_run(t: &TestHub, tasks: Value, policy: Value) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-fn task_is(key: &'static str, want: TaskStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    move |e| matches!(&e.kind, EventKind::TaskStatusChanged { key: k, to, .. } if k == key && *to == want)
 }
 
 fn completed(id: &str) -> impl Fn(&crossagents_api_types::Event) -> bool {
@@ -153,85 +149,7 @@ async fn the_lead_recruits_within_the_cap_and_assigns_by_name() {
 }
 
 #[tokio::test]
-async fn a_worker_splits_its_task_and_accepts_the_part() {
-    let repo = git_repo();
-    let t = setup(repo.path()).await;
-    let mut w = t.watch().await;
-
-    // p's worker hands part.txt to a subtask. When the part is reported, its issuer (p's worker)
-    // is told so: it accepts the part (into p's branch) and reports p. The lead then accepts p
-    // and finishes the run. Nobody is handed a report: each is told that its task waits.
-    let p_report = call(
-        "task_complete",
-        json!({ "task": "p", "summary": "p with part" }),
-    );
-    let part = task(
-        "part",
-        goal("part", "[write part.txt=piece]", "part is written"),
-    );
-    let p = task(
-        "p",
-        format!(
-            "[write p.txt=main] {}",
-            call("task_create", json!({ "tasks": [part] }))
-        ),
-    );
-    let id = start_run(
-        &t,
-        json!([p]),
-        json!({ "plan_approval": "auto", "delegate": true }),
-    )
-    .await;
-    w.until("the part is reported", task_is("part", TaskStatus::Passed))
-        .await;
-    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
-    let issuer = detail["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["key"] == "part")
-        .unwrap()["issuer"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    common::lead_accepts_when_waiting(
-        &t,
-        &mut w,
-        &issuer,
-        "part",
-        &format!("{} {p_report}", accept("part")),
-    )
-    .await;
-    common::lead_accepts_when_waiting(
-        &t,
-        &mut w,
-        "boss",
-        "p",
-        &format!("{} {}", accept("p"), finish()),
-    )
-    .await;
-    w.until("run completed", completed(&id)).await;
-
-    let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
-    let tasks = detail["tasks"].as_array().unwrap();
-    let part = tasks.iter().find(|t| t["key"] == "part").unwrap();
-    let p = tasks.iter().find(|t| t["key"] == "p").unwrap();
-    assert_eq!(part["parent"], p["id"]);
-    // The part was issued by p's worker (gone now that p merged), not by the lead.
-    assert!(part["issuer"].is_string());
-    assert_ne!(part["issuer"], p["issuer"]);
-    let branch = detail["run"]["branch"].as_str().unwrap();
-    assert_eq!(
-        git_show(repo.path(), &format!("{branch}:part.txt")),
-        "piece"
-    );
-    assert_eq!(git_show(repo.path(), &format!("{branch}:p.txt")), "main");
-    assert!(w.seen.iter().any(|e| matches!(&e.kind,
-        EventKind::TaskStatusChanged { key, to: TaskStatus::Merged, .. } if key == "part")));
-}
-
-#[tokio::test]
-async fn without_delegate_workers_cannot_create_tasks() {
+async fn workers_cannot_create_tasks() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     let mut w = t.watch().await;
@@ -245,7 +163,7 @@ async fn without_delegate_workers_cannot_create_tasks() {
     })
     .await;
     assert!(
-        w.output().contains("does not let workers delegate"),
+        w.output().contains("only the run's lead creates tasks"),
         "{}",
         w.output()
     );

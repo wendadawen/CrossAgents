@@ -1,4 +1,4 @@
-//! Smoke tests of `claude-native` against the real Claude Code (docs/DESIGN.md §9.4).
+//! Smoke tests of `claude-native` against the real Claude Code.
 //! Ignored by default: they need a signed-in Claude Code and spend a little quota.
 //!
 //! ```text

@@ -1,5 +1,5 @@
-//! A conversation proposes a Work and the person starts or declines it (docs/tasks/W1.md §6),
-//! and a lead whose run ended starts another one in the same repository (docs/tasks/R1.md §2).
+//! A conversation proposes a Work and the person starts or declines it,
+//! and a lead whose run ended starts another one in the same repository.
 
 mod common;
 
@@ -569,7 +569,6 @@ async fn starting_and_ending_a_child_never_wake_the_parent() {
     let before = parent_turns().await;
 
     // Started: the lead goes to work at once; the parent gets no turn just to acknowledge it
-    // (docs/USAGE-TRIM.md §3).
     let mut w = t.watch().await;
     let run = start(&t, &item).await;
     let lead: crossagents_core::AgentId = run["planner"].as_str().unwrap().parse().unwrap();

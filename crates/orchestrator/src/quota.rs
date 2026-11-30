@@ -1,9 +1,9 @@
-//! Quota-aware seating (docs/tasks/DOGFOOD.md §5): a task's worker is the teammate it is for,
+//! Quota-aware seating: a task's worker is the teammate it is for,
 //! on an account that has quota left; when no account of that vendor has, another teammate
 //! of the team takes it (with a handoff card); when none can, the task waits and says why.
 //! A worker that hits its limit mid-task hands the task over the same way. Each move is
 //! said in the run. Nothing is cloned: the teammate itself does the work, in a segment of
-//! its own life on the task (docs/tasks: 队员就是一个人、一个对话).
+//! its own life on the task.
 
 use crossagents_core::{
     Agent, AgentId, ClaimRole, CoreError, EventKind, HandoffKind, Run, RunStatus, SegmentPlan,

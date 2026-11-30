@@ -1043,6 +1043,7 @@ dependencies = [
  "crossagents-plugins",
  "crossagents-store-sqlite",
  "futures",
+ "http",
  "reqwest",
  "serde_json",
  "tempfile",

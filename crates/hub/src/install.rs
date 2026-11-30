@@ -1,4 +1,4 @@
-//! Installing and upgrading a vendor CLI, from its agent description (docs/DESIGN.md §9.3).
+//! Installing and upgrading a vendor CLI, from its agent description.
 //!
 //! The description says what to run; the hub runs exactly that, one job per plugin at a
 //! time, and reports it on the event stream: `cli.install.started`, `cli.install.output`

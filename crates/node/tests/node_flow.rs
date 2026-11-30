@@ -1,4 +1,4 @@
-//! The node and the remote driver over the in-memory link (docs/tasks/B1-NODE.md §8, B1.1).
+//! The node and the remote driver over the in-memory link.
 //!
 //! Most tests run a scripted [`Driver`] that plays the mock agent's event sequence (turn
 //! start, a tool call, output, usage, turn end) and takes [`PermissionHandler`] requests. It

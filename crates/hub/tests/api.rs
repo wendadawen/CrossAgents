@@ -84,7 +84,7 @@ impl TestHub {
 #[tokio::test]
 async fn a_started_hub_puts_this_executable_in_the_shims_directory() {
     let t = TestHub::start().await;
-    // `cargo` in a run worktree is the hub's executable (docs/tasks/LOCKS.md §4.6).
+    // `cargo` in a run worktree is the hub's executable.
     let dir = crossagents_hub::shims::dir(&t.paths);
     let shim = crossagents_hub::shims::file(&dir, "cargo");
     assert!(shim.is_file(), "{}", shim.display());
@@ -478,7 +478,7 @@ async fn events_replay_history_then_follow_live() {
     let resp = t.get("/v1/events?since=0").send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     // Deleting stops the session first, which says what it now does with messages
-    // (docs/tasks/DELIVERY-AUDIT.md §8 P1-4), then removes it.
+    //, then removes it.
     let reader = tokio::spawn(read_events(resp, 4));
 
     // Give the stream time to replay history before producing a live event.
@@ -534,27 +534,7 @@ async fn shutdown_over_api_stops_hub_and_removes_hub_file() {
     assert!(!t.paths.hub_file().exists());
 }
 
-/// `GET /v1/usage/series` (crates/hub/src/usage_series.rs) refuses what it cannot parse,
-/// before reading any log.
-#[tokio::test]
-async fn usage_series_checks_its_parameters() {
-    let t = TestHub::start().await;
-    let resp = t.get("/v1/usage/series?range=1y").send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body: Value = resp.json().await.unwrap();
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("7d, 30d, 90d or all")
-    );
-    let resp = t.get("/v1/usage/series?group=week").send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let resp = t.get("/v1/usage/series?source=nope").send().await.unwrap();
-    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-}
-
-/// docs/API-AUTH.md §3, docs/tasks/DOGFOOD.md §7: a valid credential below the route's level
+/// a valid credential below the route's level
 /// gets 403 naming the level it lacks; an invalid one still 401.
 #[tokio::test]
 async fn credentials_have_levels() {
@@ -608,20 +588,13 @@ async fn credentials_have_levels() {
     let cwd = t.paths.home.display().to_string();
     let resp = t
         .post("/v1/agents")
-        .json(&json!({ "name": "outside", "plugin": "external", "role": "worker", "cwd": cwd }))
+        .json(&json!({ "name": "outside", "plugin": "claude", "role": "worker", "cwd": cwd }))
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    let info: Value = t
-        .post("/v1/agents/outside/connect")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let session = info["token"].as_str().unwrap();
+    let outside: Agent = resp.json().await.unwrap();
+    let session = &t.hub.agent_tokens.issue(outside.id).await;
     let as_agent = |path: &str| t.client.get(t.url(path)).bearer_auth(session).send();
     assert_eq!(as_agent("/v1/me").await.unwrap().status(), 200);
     assert_eq!(
@@ -646,7 +619,7 @@ async fn credentials_have_levels() {
 }
 
 /// What each driver takes as files is part of the agent's transcript, and a kind it does
-/// not take is refused before the agent is started (docs/TODO.md §7).
+/// not take is refused before the agent is started.
 #[tokio::test]
 async fn drivers_say_which_files_they_take() {
     let t = TestHub::start().await;
@@ -681,7 +654,7 @@ async fn drivers_say_which_files_they_take() {
         201
     );
     // Cursor's CLI takes no images as such: a file goes in as a path its own Read tool
-    // opens, so every kind is accepted rather than refused (docs/TODO.md §7).
+    // opens, so every kind is accepted rather than refused.
     assert_eq!(
         create("cursorer", "cursor", "cursor-native")
             .send()
@@ -771,7 +744,7 @@ async fn drivers_say_which_files_they_take() {
     assert!(offered.contains("images, text"), "{offered}");
 }
 
-/// docs/DESIGN.md §11: the file API reads a workspace without changing it — relative or
+/// the file API reads a workspace without changing it — relative or
 /// absolute paths, and nothing outside the root.
 #[tokio::test]
 async fn files_are_read_inside_a_workspace() {
@@ -933,13 +906,23 @@ async fn files_are_read_inside_a_workspace() {
 /// The same API on a run (its checkout) and a task (its worktree, which a task may not have).
 #[tokio::test]
 async fn files_are_read_in_a_run_and_task_scope() {
-    let t = TestHub::start().await;
+    // The lead's CLI is not there, so its kickoff never starts a process.
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "claude".into(),
+            crossagents_plugins::PluginConfig {
+                native_command: vec!["crossagents-test-no-such-cli".into()],
+                ..Default::default()
+            },
+        );
+    })
+    .await;
     let ws = tempfile::tempdir().unwrap();
     std::fs::write(ws.path().join("notes.md"), "hi\n").unwrap();
     let created = t
         .post("/v1/agents")
         .json(&json!({
-            "name": "planner", "plugin": "external", "role": "worker",
+            "name": "planner", "plugin": "claude", "role": "worker",
             "cwd": ws.path().display().to_string(),
         }))
         .send()
@@ -988,7 +971,7 @@ async fn files_are_read_in_a_run_and_task_scope() {
     );
 }
 
-/// docs/DESIGN.md §11: the commit graph of a run (its base, its own branch and its tasks')
+/// the commit graph of a run (its base, its own branch and its tasks')
 /// and of an agent's repository, and what one commit changed.
 #[tokio::test]
 async fn commit_graph_and_commit_diff() {
@@ -1503,7 +1486,7 @@ async fn model_visibility_changes_are_persisted_and_announced_to_other_pickers()
     }
 }
 
-/// docs/DESIGN.md §9.3 / crates/hub/src/install.rs: the list says which CLI has an install or
+/// / crates/hub/src/install.rs: the list says which CLI has an install or
 /// upgrade in progress, so the GUI disables its button instead of meeting the 409; once the
 /// job ends the field is empty again (it is kept in memory only).
 #[tokio::test]
@@ -1577,7 +1560,7 @@ async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
     assert_eq!(installing(&t).await, None);
 }
 
-/// What a run did stays in its workspace after the run is gone (docs/tasks/R1.md §3):
+/// What a run did stays in its workspace after the run is gone:
 /// `GET /v1/history?repo=` and the work group's `history` both keep a deleted round.
 #[tokio::test]
 async fn run_history_outlives_the_run() {
@@ -1616,7 +1599,6 @@ async fn run_history_outlives_the_run() {
         status: RunStatus::Completed,
         config: RunConfig {
             worker: AgentId::new(),
-            escalate: None,
             reviewer: None,
             auto_approve: false,
             max_parallel: 3,
@@ -2106,7 +2088,6 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         status: RunStatus::Completed,
         config: RunConfig {
             worker: lead,
-            escalate: None,
             reviewer: None,
             auto_approve: false,
             max_parallel: 1,

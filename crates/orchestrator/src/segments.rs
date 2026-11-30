@@ -1,4 +1,4 @@
-//! Segments of a teammate's life (docs/tasks: 队员就是一个人、一个对话): what the hub keeps
+//! Segments of a teammate's life: what the hub keeps
 //! about the stretch a teammate spends on a task — the CLI session it runs in, and who waits
 //! for it while it is busy with another task. Starting, rejoining and ending a segment is in
 //! `claims.rs`; here is what follows the teammate's session and what makes a task wait.

@@ -1,5 +1,5 @@
 //! A stand-in extension tool for the runner's tests (`tests/extensions_runner.rs`). It speaks
-//! the protocol of docs/EXTENSIONS.md §3: one JSON on stdin, one JSON on stdout. What it does
+//! the protocol of: one JSON on stdin, one JSON on stdout. What it does
 //! is chosen by `input.mode`, so a test needs no interpreter on the machine. Not shipped.
 
 use std::io::{Read, Write};

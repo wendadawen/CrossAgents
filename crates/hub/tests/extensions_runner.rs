@@ -1,4 +1,4 @@
-//! E1 (docs/EXTENSIONS.md §8): extension tools really run. Real processes, the stand-in tool
+//! E1: extension tools really run. Real processes, the stand-in tool
 //! in `src/extensions/test_tool.rs`, and for the HTTP parts a real hub on a random port.
 
 use std::fs;
@@ -1322,7 +1322,7 @@ async fn extensions_http_stopping_the_hub_ends_a_tool_a_request_is_waiting_for()
 
 /// Hooks and services run through the same runner: the snapshot, the tree, the token and —
 /// when asked — the tool limits, without the tool's group and schema checks and without the
-/// stdin/stdout protocol mattering (docs/EXTENSIONS.md §3).
+/// stdin/stdout protocol mattering.
 #[tokio::test]
 async fn extensions_start_command_shares_the_limits_and_ends_its_token() {
     let f = Fixture::new(Limits {
@@ -1369,7 +1369,7 @@ async fn extensions_start_command_shares_the_limits_and_ends_its_token() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Hooks and services (docs/EXTENSIONS.md §3)
+// Hooks and services
 
 /// A `[service]` that never exits, so a test can see whether it is still alive.
 fn service_extension(home: &Path, name: &str) {

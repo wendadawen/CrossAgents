@@ -1,4 +1,4 @@
-//! The lead's say over the team (docs/tasks/H1.md §5.6): recruit teammates for a run,
+//! The lead's say over the team: recruit teammates for a run,
 //! retire them, change a teammate's model, interrupt a turn. Bounded by the run's policy.
 
 use chrono::Utc;
@@ -400,7 +400,7 @@ impl Orchestrator {
                 agent.name
             )));
         }
-        // Archived, not deleted: its conversation stays (docs/tasks/S1.md §3.4).
+        // Archived, not deleted: its conversation stays.
         self.host.archive_agent(agent.id).await?;
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;

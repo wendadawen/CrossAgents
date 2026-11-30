@@ -1,5 +1,4 @@
 //! `qoder-native`: Qoder CLI (`qodercli`) over its stream-json control protocol
-//! (docs/research/qoder-cli.md).
 //!
 //! Qoder CLI speaks the full Claude Code / Agent SDK stream-json control protocol
 //! (`initialize`, `can_use_tool`, `interrupt`, `set_model`, `apply_flag_settings`,

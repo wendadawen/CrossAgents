@@ -1,4 +1,4 @@
-//! Domain model. See docs/DESIGN.md §4 and §7.
+//! Domain model.
 
 use std::path::PathBuf;
 
@@ -52,11 +52,11 @@ pub struct Agent {
     pub model: Option<String>,
     /// Deprecated: how the agent was made (a chat, a worker or a reviewer session). Old
     /// records still read (absent: worker); nothing new should show it, and nothing decides who
-    /// may do what by it — the run's claims do (docs/AGENT-WORKSPACE.md §6). Who an agent is
+    /// may do what by it — the run's claims do. Who an agent is
     /// shows by its current relation (`GET /v1/agents`).
     #[serde(default)]
     pub role: Role,
-    /// The workspace the agent belongs to (docs/DESIGN.md §4.7): where it lives between
+    /// The workspace the agent belongs to: where it lives between
     /// executions, and what the sidebar groups it under. Empty in records from before homes,
     /// which read it as `cwd`.
     #[serde(default)]
@@ -67,7 +67,7 @@ pub struct Agent {
     pub config: serde_json::Value,
     pub status: AgentStatus,
     pub created_at: DateTime<Utc>,
-    /// Who the agent is to people and to itself (docs/DESIGN.md §4.3).
+    /// Who the agent is to people and to itself.
     #[serde(default)]
     pub profile: AgentProfile,
     /// A conversation's title (chat mode), what lists show it by; not the agent's name.
@@ -78,7 +78,7 @@ pub struct Agent {
     #[serde(default)]
     pub archived_at: Option<DateTime<Utc>>,
     /// The node (device id) the agent runs on; `None` (and an empty id) is the hub's own
-    /// built-in node. See docs/tasks/B1-NODE.md §5.
+    /// built-in node.
     #[serde(default)]
     pub node: Option<String>,
 }
@@ -109,7 +109,6 @@ pub const CLONED_FOR: &str = "cloned_for";
 /// `config` key saying why the agent's next session cannot carry on its conversation (its
 /// driver resumes only in the directory the session ran in, and that went with a deleted
 /// run): the hub opens a new session and says so instead of resuming somewhere else
-/// (docs/tasks/S1.md §7).
 pub const CONTEXT_LOST: &str = "context_lost";
 
 impl Agent {
@@ -294,15 +293,13 @@ impl RunStatus {
     }
 }
 
-/// How a run is carried out. See docs/DESIGN.md §8.
+/// How a run is carried out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunConfig {
-    /// Template for worker agents: each task gets a fresh clone of it.
+    /// The default worker: the teammate a task goes to when the plan names nobody. It does
+    /// the task itself, in a segment of its own life.
     pub worker: AgentId,
-    /// Stronger template a task moves to after `max_attempts` failures.
-    #[serde(default)]
-    pub escalate: Option<AgentId>,
     /// Reviews each verified diff before it is merged.
     #[serde(default)]
     pub reviewer: Option<AgentId>,
@@ -310,13 +307,13 @@ pub struct RunConfig {
     #[serde(default)]
     pub auto_approve: bool,
     pub max_parallel: u32,
-    /// Attempts per worker before escalating.
+    /// Attempts a task gets before it stalls for its issuer to decide.
     pub max_attempts: u32,
     /// Teammates the planner may assign tasks to (workers) or have them reviewed by
     /// (reviewers), by model and who is idle. Always includes `worker` and `reviewer`.
     #[serde(default)]
     pub team: Vec<AgentId>,
-    /// How much the run may do without a person (docs/tasks/H1.md §4).
+    /// How much the run may do without a person.
     #[serde(default)]
     pub policy: RunPolicy,
 }
@@ -353,7 +350,7 @@ pub struct Run {
     /// Branch the run started from.
     pub base_branch: String,
     /// Integration branch that collects every merged task. Empty when the run works in the
-    /// person's own directory: there is no branch of the hub's there (docs/tasks/LEAD.md §9).
+    /// person's own directory: there is no branch of the hub's there.
     pub branch: String,
     /// The directory is not under version control: tasks run one at a time in it directly,
     /// with no branches, worktrees, diffs or merges (and nothing to roll back to). Kept for
@@ -361,7 +358,7 @@ pub struct Run {
     #[serde(default)]
     pub in_place: bool,
     /// Where the lead works, whether the workspace is versioned, who owns it and whether it
-    /// is kept afterwards (docs/tasks/LEAD.md §11). Absent in runs recorded before the split,
+    /// is kept afterwards. Absent in runs recorded before the split,
     /// which [`Self::mode`] reads out of `in_place`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<RunMode>,
@@ -372,8 +369,7 @@ pub struct Run {
     #[serde(default)]
     pub plan: Vec<PlannedTask>,
     /// What to know about the lead: set when it is a copy of the agent picked, without that
-    /// agent's conversation (its driver cannot resume a session elsewhere, docs/tasks/S1.md
-    /// §3.2).
+    /// agent's conversation (its driver cannot resume a session elsewhere).
     #[serde(default)]
     pub lead_note: Option<String>,
     /// How the run's result reached the base branch, once it did.
@@ -390,13 +386,13 @@ pub struct Run {
     #[serde(default)]
     pub checks_state: Option<ChecksState>,
     /// What those checks ran on, for a run whose lead works in the person's own directory:
-    /// a fingerprint of the directory's content at that moment (docs/tasks/LEAD.md §7). When
+    /// a fingerprint of the directory's content at that moment. When
     /// the content changed since, the result is about other content and does not count
     /// either way. Absent when nothing was checked, or for a run with a checkout of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_snapshot: Option<String>,
     /// The commit those checks ran on, for a run whose checks ran in a checkout with commits
-    /// (docs/tasks/DOGFOOD.md §9): when they all passed and the checkout is still at that
+    ///: when they all passed and the checkout is still at that
     /// commit, landing or finishing does not run them again. Absent when nothing was checked,
     /// or the content had no commit to stand for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,7 +405,7 @@ pub struct Run {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Where the lead works (docs/tasks/LEAD.md §4).
+/// Where the lead works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -420,7 +416,7 @@ pub enum LeadPlace {
     Worktree,
 }
 
-/// Whether the workspace is under version control (docs/tasks/LEAD.md §11).
+/// Whether the workspace is under version control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -441,7 +437,7 @@ pub enum WorkspaceOwner {
     Hub,
 }
 
-/// What becomes of the workspace once the run has ended (docs/tasks/LEAD.md §8).
+/// What becomes of the workspace once the run has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -452,7 +448,7 @@ pub enum Retention {
     Cleanup,
 }
 
-/// The four layers one `in_place` flag used to carry (docs/tasks/LEAD.md §11).
+/// The four layers one `in_place` flag used to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunMode {
@@ -538,7 +534,7 @@ pub struct Work {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Whether the project's checks verified a run (docs/tasks/TOOLCHAIN.md §5): no results is
+/// Whether the project's checks verified a run: no results is
 /// not a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -642,7 +638,7 @@ pub struct Scope {
     pub deny: Vec<String>,
 }
 
-/// The contract a worker is held to. See docs/DESIGN.md §7.
+/// The contract a worker is held to.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TaskSpec {
@@ -659,14 +655,14 @@ pub struct TaskSpec {
     /// JSON Schema for the worker's structured result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_schema: Option<serde_json::Value>,
-    /// The stage the task belongs to, if any (docs/research/multica.md §2.2): tasks of a
+    /// The stage the task belongs to, if any: tasks of a
     /// later stage start only once every task of an earlier stage has ended, and the lead is
     /// woken when each stage's batch ends. `None` is no staging, as in plans written before
     /// stages existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub stage: Option<u32>,
-    /// Where the work goes once this task is accepted (docs/research/multica.md §2.12): a
+    /// Where the work goes once this task is accepted: a
     /// step of the same run (a task key, `b` or `#b`), which the hub releases; or a teammate
     /// (a name), for whom the hub opens the next step and hands it over. `None` is no
     /// routing: the run moves on as it did before.
@@ -680,14 +676,10 @@ pub struct TaskSpec {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub on_reject: Option<String>,
     /// How many times a review may send the task back to its worker before the lead decides
-    /// (docs/research/multica.md §2.12). `None` is the default of 3.
+    ///. `None` is the default of 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub max_returns: Option<u32>,
-    /// The task's own caps (`TaskBudget`); each field overrides the run's `task_budget`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub budget: Option<crate::policy::TaskBudget>,
 }
 
 impl TaskSpec {
@@ -716,7 +708,7 @@ pub struct PlannedTask {
     pub reviewer: Option<String>,
     /// `assignee` itself does the task, in a segment of its own on it. `true` (the default):
     /// in a new CLI session, starting from a clean context. `false`: in the conversation it
-    /// has now (docs/tasks/S1.md §3.3).
+    /// has now.
     #[serde(default = "yes")]
     pub fresh: bool,
     /// With `fresh` false: restore `assignee` first when it is archived.
@@ -876,7 +868,7 @@ pub struct TaskReport {
     pub rework: Vec<String>,
     /// The verification this report answers: a fresh id each time the task enters
     /// `Verifying`. A report written for another one (a rework, or a later verification that
-    /// started meanwhile) is dropped instead of overwriting it (docs/TODO.md §九 ①).
+    /// started meanwhile) is dropped instead of overwriting it.
     #[serde(default)]
     pub verification: Option<String>,
     /// The commit the checks ran on. `task_accept` merges this one, and only this one.
@@ -898,11 +890,11 @@ pub struct TaskReport {
     #[serde(default)]
     pub forced: Option<String>,
     /// Troubleshooting records whose words the failed checks' output contains: possibly
-    /// related, not confirmed to apply (docs/tasks/LESSONS.md §4.5).
+    /// related, not confirmed to apply.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_lessons: Vec<crate::lesson::RelatedLesson>,
     /// The commit the open review reads: the verified commit it was opened on. A verdict for
-    /// another commit, or a second one for the same round, is refused (docs/TODO.md §九 ①).
+    /// another commit, or a second one for the same round, is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reviewed_sha: Option<String>,
@@ -919,10 +911,6 @@ pub struct TaskReport {
     /// The worker's answers to the findings of the last review, as its last report gave them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<FindingAnswer>,
-    /// The first cap of the task's budget it went over, in words (`task.budget`). While it is set,
-    /// the hub does not send the task back, or continue it, on its own: the lead decides.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget_over: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -996,7 +984,7 @@ pub struct Task {
     pub spec: TaskSpec,
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Who created the task and decides on its result (docs/tasks/H1.md §2); the run's
+    /// Who created the task and decides on its result; the run's
     /// planner for tasks from a plan. `None` in tasks recorded before issuers existed.
     #[serde(default)]
     pub issuer: Option<AgentId>,
@@ -1014,7 +1002,7 @@ pub struct Task {
     pub reviewer_template: Option<AgentId>,
     /// How `worker_template` takes the task. The teammate itself does it, in a segment of
     /// its own life on this task: `true` (the default), in a new CLI session with a clean
-    /// context; `false`, in the conversation it has now (docs/tasks/S1.md §3.3). Tasks
+    /// context; `false`, in the conversation it has now. Tasks
     /// from before teammates did the work themselves ran in an execution session cloned
     /// from the teammate; those keep it until they end.
     #[serde(default = "yes")]
@@ -1067,7 +1055,7 @@ pub struct Task {
     pub worktree: Option<PathBuf>,
     #[serde(default)]
     pub report: TaskReport,
-    /// The task this one was split from (`delegate` policy): it branches from the parent's
+    /// The task this one was split from (by a worker's `task_create`): it branches from the parent's
     /// branch and merges back into it.
     #[serde(default)]
     pub parent: Option<TaskId>,
@@ -1111,14 +1099,9 @@ pub struct ContinuationState {
     /// that is a new fact worth one notice. Persisted for the same reason as above.
     #[serde(default, skip_serializing_if = "is_false")]
     pub delivery_error_notified: bool,
-    /// The opt-in stuck watch (`ContinuationPolicy::stuck_minutes`): when this run last
-    /// showed durable progress while it waits on a busy agent. Absent unless that policy is
-    /// set and the run is in such a phase; old records read it back as absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stuck_watch: Option<StuckWatch>,
     /// What the wakeups have done lately. The automation breaker pauses the continuation when
     /// it ran at least 50 times in 7 days and failed 90% of them
-    /// (docs/research/multica.md §2.14); a paused run is not woken again.
+    ///; a paused run is not woken again.
     #[serde(default, skip_serializing_if = "Health::is_empty")]
     pub health: Health,
 }
@@ -1166,22 +1149,6 @@ impl Health {
             self.pause_reason = Some(reason);
         }
     }
-}
-
-/// Progress bookmark of the stuck watch. It lives in the run record, so a restarted hub
-/// resumes the same quiet stretch instead of forgetting it. It only ever says when
-/// `continuation_step` last saw progress; waking still goes through `attempts`/`next_at`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct StuckWatch {
-    /// When durable progress was last seen: the newest `updated_at` among the run and its
-    /// tasks, or the time of the newest event one of the run's own agents appended.
-    pub progress_at: DateTime<Utc>,
-    /// The event log was read up to this sequence number. Events after it are new; the
-    /// watch keeps this fresh so the next look only reads what happened since.
-    #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub event_seq: u64,
 }
 
 /// Keeps a `false` flag out of the run JSON: old records read it back as `false`, and
@@ -1417,44 +1384,5 @@ mod tests {
         let state: ContinuationState = serde_json::from_value(old).unwrap();
         assert!(!state.exhausted_notified);
         assert!(!state.delivery_error_notified);
-        assert!(
-            state.stuck_watch.is_none(),
-            "a run recorded before the stuck watch has none"
-        );
-    }
-
-    #[test]
-    fn a_stuck_watch_round_trips_and_stays_out_of_records_without_one() {
-        let now = Utc::now();
-        let state = ContinuationState {
-            owner: AgentId::new(),
-            phase: "waiting_tasks".into(),
-            next_step: "wait".into(),
-            attempts: 1,
-            next_at: None,
-            last_attempt_at: None,
-            delivery_error: None,
-            exhausted_notified: false,
-            delivery_error_notified: false,
-            stuck_watch: Some(StuckWatch {
-                progress_at: now,
-                event_seq: 42,
-            }),
-            health: Health::default(),
-        };
-        let json = serde_json::to_value(&state).unwrap();
-        assert_eq!(json["stuck_watch"]["event_seq"], 42);
-        assert_eq!(
-            serde_json::from_value::<ContinuationState>(json).unwrap(),
-            state
-        );
-
-        let mut without = state.clone();
-        without.stuck_watch = None;
-        let json = serde_json::to_value(&without).unwrap();
-        assert!(
-            json.get("stuck_watch").is_none(),
-            "the default record stays as it was: {json}"
-        );
     }
 }

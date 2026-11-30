@@ -347,7 +347,7 @@ impl Accounts {
         }
     }
 
-    /// Adds the `[accounts]` egress overrides from `config.toml` (docs/ACCOUNT-RISK.md).
+    /// Adds the `[accounts]` egress overrides from `config.toml`.
     pub fn with_egress(
         mut self,
         default: Option<EgressPolicy>,

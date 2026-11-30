@@ -1,4 +1,4 @@
-//! The hub's built-in hole-punching entrance (docs/MULTI-NODE.md §14「内置打洞」): turn it on
+//! The hub's built-in hole-punching entrance: turn it on
 //! or off and make one-time pairing codes, for a hub machine without the desktop GUI.
 use super::Context;
 use crate::output::print_json;

@@ -1,4 +1,4 @@
-# WorkBuddy's CodeBuddy CLI, the built-in agent (docs/DESIGN.md §9.3).
+# WorkBuddy's CodeBuddy CLI, the built-in agent.
 #
 # It speaks the same stream-json control protocol as Claude Code, so `codebuddy-native` runs
 # on `claude-native`'s implementation; what this description adds is the program to launch,
@@ -11,7 +11,7 @@
 
 name = "codebuddy"
 driver = "codebuddy-native"
-# The upstream series the driver was checked against (docs/DESIGN.md §9.4); outside them the
+# The upstream series the driver was checked against; outside them the
 # CLI still runs, marked unverified. No `min_version`: the standalone CLI has always spoken
 # the protocol, and a floor would refuse a build nobody checked.
 verified = ["2.173"]

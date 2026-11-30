@@ -4,7 +4,7 @@
 //! account's `CODEX_HOME`, so accounts never share a process); every session is a thread in
 //! that process. The process ends when its last session is closed or suspended. Threads
 //! persist in Codex's own rollout files, so a suspended session resumes by thread id in a
-//! fresh process. Protocol notes: docs/research/codex-app-server.md.
+//! fresh process.
 
 pub mod wire;
 
@@ -45,7 +45,7 @@ pub struct CodexNativeDriver {
     command: Vec<String>,
     models: Vec<String>,
     pool: tokio::sync::Mutex<HashMap<ProcessKey, Weak<AppServer>>>,
-    /// The CLI the description names, found whenever a process starts (docs/DESIGN.md §9.3).
+    /// The CLI the description names, found whenever a process starts.
     cli: Cli,
 }
 
@@ -212,7 +212,7 @@ impl Driver for CodexNativeDriver {
             streaming: true,
             interrupt: true,
             // `turn/steer` with the running turn's id (verified against codex-cli
-            // 0.166.0-alpha.5.1, see docs/research/codex-app-server.md §3.1).
+            // 0.166.0-alpha.5.1).
             steer: true,
             mcp: true,
             multi_session: true,
@@ -220,7 +220,7 @@ impl Driver for CodexNativeDriver {
             move_cwd: true,
             fork: true,
             rollback: true,
-            // thread/revert only rewrites history (docs/research/codex-app-server.md §4).
+            // thread/revert only rewrites history.
             revert_files: false,
             set_model: true,
             structured_diff: true,
@@ -1093,7 +1093,7 @@ impl DriverSession for CodexSession {
         self.prompt_with(&Prompt::text(text)).await
     }
 
-    /// Images go as `localImage` input items (docs/tasks/DOGFOOD.md §3).
+    /// Images go as `localImage` input items.
     async fn prompt_with(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
         self.check_open()?;
         let (tx, rx) = oneshot::channel();
@@ -1167,7 +1167,7 @@ impl DriverSession for CodexSession {
         let params = wire::turn_steer(&self.thread_id, prompt, &turn_id);
         // A timeout here is not a refusal: the write may have reached Codex, and if it did a
         // resend would make the model read the message twice. Only an answer from Codex
-        // proves the steer is not in (docs/TODO.md §二十五「2 的尾巴」).
+        // proves the steer is not in.
         match steer_write(
             REQUEST_TIMEOUT,
             self.server

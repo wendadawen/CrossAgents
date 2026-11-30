@@ -332,7 +332,7 @@ impl Orchestrator {
                 return;
             }
             // The first turn of a run that ends empty-handed gets a reminder; the second
-            // stalls (docs/TODO.md §28.9).
+            // stalls.
             if !reminded(task) {
                 self.remind(task, agent, issuer).await;
                 return;
@@ -343,16 +343,7 @@ impl Orchestrator {
         };
         let fault = classify(&error);
         let retries = retries_so_far(task);
-        let mut action = action_for(fault, retries);
-        // A task over its budget is not tried again by itself: its issuer decides.
-        let over_budget = task
-            .report
-            .budget_over
-            .clone()
-            .filter(|_| action != Action::Stop);
-        if over_budget.is_some() {
-            action = Action::Stop;
-        }
+        let action = action_for(fault, retries);
         close(
             task,
             fault.outcome(),
@@ -362,12 +353,11 @@ impl Orchestrator {
         let run_no = task.runs.len() as u32;
         match action {
             Action::Stop => {
-                let why = match (over_budget, fault.allowance()) {
-                    (Some(over), _) => format!("its budget is used up: {over}"),
-                    (None, Some(cap)) => {
+                let why = match fault.allowance() {
+                    Some(cap) => {
                         format!("it was retried {cap} time(s) already; its allowance is used up")
                     }
-                    (None, None) => "a retry would fail the same way".into(),
+                    None => "a retry would fail the same way".into(),
                 };
                 self.stall(run, task, &name, Some(error), Some(why)).await;
             }
@@ -857,34 +847,6 @@ mod tests {
             self.notices.lock().await.push(line.to_owned());
             Ok(())
         }
-        async fn clone_agent(
-            &self,
-            _: AgentId,
-            name: &str,
-            role: Role,
-            cwd: &Path,
-        ) -> Result<Agent, CoreError> {
-            let agent = Agent {
-                node: None,
-                id: AgentId::new(),
-                name: name.into(),
-                name_source: Default::default(),
-                plugin: "mock".into(),
-                driver: None,
-                model: None,
-                role,
-                home: cwd.to_path_buf(),
-                cwd: cwd.to_path_buf(),
-                config: serde_json::json!({}),
-                status: AgentStatus::Idle,
-                created_at: Utc::now(),
-                profile: Default::default(),
-                topic: None,
-                archived_at: None,
-            };
-            self.store.insert_agent(&agent).await?;
-            Ok(agent)
-        }
         async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
             Err(CoreError::Unsupported("nothing is recruited here".into()))
         }
@@ -902,9 +864,6 @@ mod tests {
             _: Option<crossagents_core::RunId>,
         ) -> Result<serde_json::Value, CoreError> {
             Ok(serde_json::json!({}))
-        }
-        async fn take_inbox(&self, _: AgentId) -> Result<Vec<serde_json::Value>, CoreError> {
-            Ok(Vec::new())
         }
         async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
             Ok(())
@@ -1045,7 +1004,6 @@ mod tests {
             status: crossagents_core::RunStatus::Running,
             config: RunConfig {
                 worker: worker.id,
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
                 max_parallel: 1,
@@ -1556,42 +1514,5 @@ mod tests {
                 .review_turn_ended(&task, reviewer, issuer, true)
                 .await
         );
-    }
-
-    #[tokio::test]
-    async fn a_task_over_its_budget_is_not_retried() {
-        let f = live().await;
-        let mut task = f.dispatched("a").await;
-        task.report.budget_over = Some("120000 tokens of 100000".into());
-        f.store.update_task(&task).await.unwrap();
-        let task = f.end_turn(&mut task, Some("request timed out")).await;
-        assert_eq!(task.status, TaskStatus::Stalled, "a stop, not a retry");
-        assert_eq!(task.runs.len(), 1);
-        assert_eq!(task.runs[0].outcome, TaskRunOutcome::Infrastructure);
-        assert!(!task.runs[0].retried);
-        assert_eq!(f.host.sent.lock().await.len(), 1, "nothing was resent");
-        let notices = f.host.notices.lock().await;
-        assert!(
-            notices
-                .iter()
-                .any(|n| n.contains("its budget is used up: 120000 tokens of 100000")),
-            "{notices:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_task_over_its_budget_is_not_given_a_new_session() {
-        let f = live().await;
-        let mut task = f.dispatched("a").await;
-        let worker = task.assignee;
-        task.report.budget_over = Some("over".into());
-        f.store.update_task(&task).await.unwrap();
-        let task = f
-            .end_turn(&mut task, Some("context length exceeded: 400000 > 200000"))
-            .await;
-        assert_eq!(task.status, TaskStatus::Stalled);
-        assert_eq!(task.assignee, worker, "the session was not replaced");
-        assert_eq!(task.runs[0].outcome, TaskRunOutcome::SessionLost);
-        assert!(!task.runs[0].retried);
     }
 }

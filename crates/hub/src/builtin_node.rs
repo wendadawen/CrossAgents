@@ -1,4 +1,4 @@
-//! The hub's built-in node (docs/tasks/B1-NODE.md §3.1, §8 B1.2).
+//! The hub's built-in node.
 //!
 //! With `[hub] builtin_node` on, every driver the hub hands out is a [`RemoteDriver`] on a
 //! node that runs in this process: the node's [`NodeService`] runs the plugin registry's own

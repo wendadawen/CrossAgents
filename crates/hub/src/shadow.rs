@@ -1,5 +1,5 @@
 //! Stable copies of the executable for processes that outlive the command that started
-//! them (docs/tasks/DOGFOOD.md §1): runtime hosts and `crossagents mcp` started from
+//! them: runtime hosts and `crossagents mcp` started from
 //! `target/debug/crossagents.exe` would keep it locked, and the next `cargo build` fails.
 
 use std::path::{Path, PathBuf};

@@ -1,4 +1,4 @@
-//! Cursor accounts (docs/research/cursor-cli.md). The CLI keeps one login per user of the
+//! Cursor accounts. The CLI keeps one login per user of the
 //! machine: `agent status --format json` reads it and says who it is (`userInfo.email`).
 //! The quota comes from the same login: the CLI's login file (`auth.json`) carries an
 //! access token, and Cursor's private dashboard endpoint
@@ -733,7 +733,7 @@ impl AccountProvider for CursorAccounts {
     }
 
     /// Cursor keeps conversations, not token counts: the CLI reports none locally and its
-    /// event stream has no usage, so there is nothing to count (docs/research/cursor-cli.md).
+    /// event stream has no usage, so there is nothing to count.
     async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
         Ok(Vec::new())
     }

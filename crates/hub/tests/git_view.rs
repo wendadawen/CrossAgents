@@ -1,4 +1,4 @@
-//! Integration tests of the read-only Git view (docs/TODO.md §14) against a real hub on a
+//! Integration tests of the read-only Git view against a real hub on a
 //! random port: branches with their upstreams, the working copy status, one commit's
 //! details, the whole repository's graph, and the refusal of paths the hub does not know.
 

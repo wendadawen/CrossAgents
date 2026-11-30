@@ -3,9 +3,6 @@
 //! `agent.round` for it. Nothing here changes what an agent does.
 //!
 //! What a round can and cannot say:
-//! - An external agent (`take_external`) has its turn started and ended at the moment the hub
-//!   hands it its messages. The tools it calls after that count in the next round it has, so
-//!   its rounds lag by one message, and it reports no usage (`tokens` null).
 //! - The counts of a session are measured from the session's start (`agent.status_changed` to
 //!   `starting`, the same boundary `usage.rs` uses). A hub that restarted or took over an agent
 //!   has not seen that start: the agent's first turn then reports no usage, and later turns
@@ -572,7 +569,6 @@ mod tests {
             "lesson_get",
             "agent_list",
             "whoami",
-            "inbox_read",
             "watch_list",
             "task_progress",
             "ext__tool",

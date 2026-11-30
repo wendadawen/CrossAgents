@@ -68,11 +68,11 @@ pub use model::{
     WorkspaceVcs,
     validate_agent_name, validate_slug,
 };
-pub use note::{EXTERNAL_PLUGIN, Note, NoteScope};
+pub use note::{Note, NoteScope};
 pub use notify::{NoticeClass, PendingNotice, Reminder, Watch, WatchOn, WatchTarget};
 pub use policy::{
-    ApprovalPolicy, AskPolicy, Budget, ContinuationPolicy, DEFAULT_REWORK_NEW_SESSION_TOKENS,
-    LandPolicy, LeadPhase, LeadPhaseModels, PlanApproval, RunPolicy, TaskBudget,
+    ApprovalPolicy, AskPolicy, ContinuationPolicy, DEFAULT_REWORK_NEW_SESSION_TOKENS,
+    LandPolicy, PlanApproval, RunPolicy,
 };
 pub use segment::{
     NEW_SESSION, RESUME_SESSION, SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession,

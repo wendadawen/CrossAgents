@@ -1,4 +1,4 @@
-//! Stages of a plan (docs/research/multica.md §2.2): a task may name one in `spec.stage`.
+//! Stages of a plan: a task may name one in `spec.stage`.
 //!
 //! A stage is a batch: its tasks start together (as their dependencies and scopes allow),
 //! and no task of a later stage starts before every task of an earlier stage has ended
@@ -114,8 +114,7 @@ fn notice(run: &Run, tasks: &[Task], stage: u32) -> String {
 
 impl Orchestrator {
     /// Wakes the lead once for each stage whose batch has ended, listing what each task in
-    /// the batch came to and whether the next stage may start (docs/research/multica.md
-    /// §2.2). Runs without stages get nothing here: `engine::schedule_reporting` tells the
+    /// the batch came to and whether the next stage may start. Runs without stages get nothing here: `engine::schedule_reporting` tells the
     /// lead once every task has ended, as before.
     pub(crate) async fn wake_stages(&self, run: &Run, tasks: &[Task]) -> Result<(), CoreError> {
         // Marked before the notices go out, under the lock alone: two schedules of the same
@@ -235,7 +234,6 @@ mod tests {
             status: crossagents_core::RunStatus::Running,
             config: crossagents_core::RunConfig {
                 worker: crossagents_core::AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
                 max_parallel: 3,

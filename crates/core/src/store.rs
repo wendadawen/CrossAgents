@@ -1,4 +1,4 @@
-//! Persistence abstraction. See docs/DESIGN.md §5.
+//! Persistence abstraction.
 
 use async_trait::async_trait;
 
@@ -163,7 +163,7 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("moving agents".into()))
     }
 
-    /// Sets the workspace the agent belongs to (docs/DESIGN.md §4.7).
+    /// Sets the workspace the agent belongs to.
     async fn update_agent_home(
         &self,
         id: AgentId,
@@ -173,7 +173,7 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("agent homes".into()))
     }
 
-    /// Holds `claim.agent_id` for a run, in one atomic insert (docs/tasks/S1.md §3.1):
+    /// Holds `claim.agent_id` for a run, in one atomic insert:
     /// `None` when it is now held, else the claim already holding it, which stays.
     async fn claim_agent(&self, claim: &AgentClaim) -> Result<Option<AgentClaim>, CoreError> {
         let _ = claim;
@@ -283,7 +283,7 @@ pub trait Store: Send + Sync {
     /// Replaces the stored run with `run` (matched by id).
     async fn update_run(&self, run: &Run) -> Result<(), CoreError>;
     /// Deletes the run and everything the store keeps for it: its tasks, the human items and
-    /// notes that name it (docs/tasks/R1.md §3.3). Events stay, and so does its record in the
+    /// notes that name it. Events stay, and so does its record in the
     /// workspace's history ([`Store::upsert_run_history`]), marked deleted. Fails with
     /// [`CoreError::NotFound`] when there is no such run.
     async fn delete_run(&self, id: RunId) -> Result<(), CoreError> {
@@ -509,7 +509,7 @@ pub trait Store: Send + Sync {
     async fn list_projects(&self) -> Result<Vec<Project>, CoreError> {
         Ok(Vec::new())
     }
-    /// Sorts `issues` in one transaction (docs/tasks/LESSONS.md §4.3; see [`TriageStep`]):
+    /// Sorts `issues` in one transaction:
     /// returns every issue's record, the earlier one for those already sorted, and the lesson
     /// written, if any.
     async fn triage(

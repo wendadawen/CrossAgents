@@ -1,4 +1,4 @@
-//! Cost and context usage, computed from the event log (docs/tasks/M4.md §2).
+//! Cost and context usage, computed from the event log.
 //!
 //! ACP reports a session's cumulative cost; the cost of a session is the last value it
 //! reported, and a new session starts when the agent goes to `starting`.

@@ -13,7 +13,7 @@ const CHANNEL_CAPACITY: usize = 1024;
 
 /// How many live event streams are open. The hub's own sinks are not streams, so this is the
 /// GUI (and a `crossagents events` tail): the browser tools answer at once that a window is
-/// needed when it is zero, instead of waiting for a viewer that is not there (docs/BROWSER.md).
+/// needed when it is zero, instead of waiting for a viewer that is not there.
 #[derive(Debug, Default)]
 pub struct Viewers {
     open: AtomicUsize,

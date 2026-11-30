@@ -1,4 +1,4 @@
-//! A run's story by task (docs/tasks/DOGFOOD.md §8), folded from events only: from the store
+//! A run's story by task, folded from events only: from the store
 //! for the API, or from `logs/events-*.jsonl` with no hub running. Workers are removed when
 //! their task ends; their events stay, and so does this.
 

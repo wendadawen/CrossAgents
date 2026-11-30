@@ -5,7 +5,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, Role, RunId,
+    AccountCandidate, Agent, AgentId, CoreError, Envelope, MessageId, MessageSource, RunId,
     SegmentPlan, SegmentSession,
 };
 use serde_json::Value;
@@ -114,30 +114,8 @@ pub trait AgentHost: Send + Sync {
         line: &str,
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError>;
-    /// Creates a new agent with `template`'s plugin, model and settings, working in `cwd`.
-    /// No longer used for tasks: teammates do them themselves, in segments
-    /// ([`Self::begin_segment`]). Kept for hosts that still make execution sessions.
-    async fn clone_agent(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-    ) -> Result<Agent, CoreError>;
-    /// Like [`Self::clone_agent`], on `account` instead of the template's when given.
-    async fn clone_agent_on(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-        account: Option<&str>,
-    ) -> Result<Agent, CoreError> {
-        let _ = account;
-        self.clone_agent(template, name, role, cwd).await
-    }
     /// Where a clone of `template` should run, given what the accounts have left
-    /// (docs/tasks/DOGFOOD.md §5) and what it is (`mode`). `team` are the run's teammates to
+    /// and what it is (`mode`). `team` are the run's teammates to
     /// fall back on; `limited` is an agent whose account just hit its limit. The decision
     /// also carries the accounts weighed and why, for the run's trace (magpie-lancer §2.8).
     async fn route(
@@ -165,11 +143,9 @@ pub trait AgentHost: Send + Sync {
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError>;
     /// Spend of a run (or of everything) and the accounts' quota, for `usage_get`.
     async fn usage_report(&self, run: Option<RunId>) -> Result<Value, CoreError>;
-    /// Takes the messages waiting for an agent that runs outside the hub.
-    async fn take_inbox(&self, agent: AgentId) -> Result<Vec<Value>, CoreError>;
     /// Archives an agent (and the ones its conversation recruited): stopped and out of the
     /// lists, its transcript kept. Nothing the orchestrator does deletes an agent; only a
-    /// person does (docs/tasks/S1.md §3.4).
+    /// person does.
     async fn archive_agent(&self, agent: AgentId) -> Result<(), CoreError>;
     /// Archives the agent as [`AgentHost::archive_agent`] does, but only once its turn has
     /// ended and nothing waits for it (now when it is idle): a lead closing its own run is
@@ -181,15 +157,14 @@ pub trait AgentHost: Send + Sync {
     /// Stops the agent's session and process, keeping the agent; its next message starts it
     /// again.
     async fn stop_agent(&self, agent: AgentId) -> Result<(), CoreError>;
-    /// Moves the agent to work in `dir` (docs/tasks/S1.md §3.1); [`CoreError::Busy`] while
+    /// Moves the agent to work in `dir`; [`CoreError::Busy`] while
     /// a turn runs or messages wait for it. With `carry` its session resumes there at once,
     /// and failing to is an error: it never quietly becomes a new session.
     async fn place(&self, agent: AgentId, dir: &Path, carry: bool) -> Result<(), CoreError> {
         let _ = (agent, dir, carry);
         Err(CoreError::Unsupported("moving agents".into()))
     }
-    /// Moves the teammate into `dir` for a segment of its life, a task (docs/tasks: 队员就是
-    /// 一个人、一个对话): in a new CLI session, in the conversation it has now, or in the task's
+    /// Moves the teammate into `dir` for a segment of its life, a task: in a new CLI session, in the conversation it has now, or in the task's
     /// own session rejoined by id, as `plan` says, and on the model, effort and account the
     /// plan names for this segment only. [`Self::send_home`] ends the segment: the teammate's
     /// own conversation, model and account come back. [`CoreError::Busy`] while a turn runs
@@ -247,7 +222,6 @@ pub trait AgentHost: Send + Sync {
 }
 
 /// One tool of an enabled extension, as the orchestrator lists it for an agent
-/// (docs/EXTENSIONS.md §3).
 #[derive(Debug, Clone)]
 pub struct ExtensionToolSpec {
     /// `<extension>__<tool>`.

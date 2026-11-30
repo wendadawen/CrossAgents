@@ -1,5 +1,5 @@
 //! What an in-place run dispatched from where: its snapshot and the hub-owned integration
-//! workspace workers' results gather in (docs/tasks/LEAD.md §5, §10).
+//! workspace workers' results gather in.
 //!
 //! A file beside the run's worktrees, not in the run record: it is the hub's working state
 //! for one checkout, and a hub that restarts reads it back as it was. Everything is written
@@ -21,7 +21,7 @@ pub(crate) struct State {
     pub integration: Option<Integration>,
 }
 
-/// The dispatch snapshot workers started from (docs/tasks/LEAD.md §5).
+/// The dispatch snapshot workers started from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
     pub commit: String,

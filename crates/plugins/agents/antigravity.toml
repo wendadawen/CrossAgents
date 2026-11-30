@@ -1,5 +1,4 @@
 # Antigravity CLI, Google's agent CLI for personal Gemini accounts
-# (docs/DESIGN.md §9.3, docs/research/antigravity-cli.md).
 #
 # `driver = "antigravity-native"` is `agy`'s headless stream-json mode: one process per
 # session that takes one message per turn on stdin, so a conversation carries on inside the
@@ -9,7 +8,7 @@
 # It replaced legacy personal Gemini CLI accounts (free, Google AI Pro and Ultra) in June 2026.
 name = "antigravity"
 driver = "antigravity-native"
-# The upstream series the driver was checked against (docs/DESIGN.md §9.4); outside them the
+# The upstream series the driver was checked against; outside them the
 # CLI still runs, marked unverified.
 verified = ["1.5"]
 

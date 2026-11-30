@@ -1,4 +1,4 @@
-//! Claims (docs/tasks/S1.md §3.1): an agent works in one place at a time. Leading a run,
+//! Claims: an agent works in one place at a time. Leading a run,
 //! working on a task and reviewing one each hold the agent; the hold is a row the store
 //! inserts atomically, so two runs that each pass their own lock still cannot both take it.
 

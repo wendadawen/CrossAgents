@@ -1,4 +1,4 @@
-//! Agents outlive the hub (docs/PROCESS-SUPERVISION.md): a restarted hub takes over the
+//! Agents outlive the hub: a restarted hub takes over the
 //! codex app-server left running in its runtime host, the turn that was running finishes,
 //! and the same process serves the next turn. A host that died meanwhile is not taken
 //! over: its turn is closed as `interrupted`.

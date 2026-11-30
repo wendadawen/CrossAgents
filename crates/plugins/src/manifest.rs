@@ -1,5 +1,5 @@
 //! Agents as description files: `<home>/plugins/<name>/plugin.toml`, and the built-ins in
-//! `agents/*.toml` (docs/DESIGN.md §9.3).
+//! `agents/*.toml`.
 //!
 //! ```toml
 //! name = "custom"
@@ -66,10 +66,10 @@ struct Manifest {
     /// Effort levels, when they are given beside `models` rather than in its section.
     #[serde(default)]
     efforts: Vec<String>,
-    /// The oldest CLI this agent runs on (docs/research/multica.md §2.9).
+    /// The oldest CLI this agent runs on.
     #[serde(default)]
     min_version: Option<String>,
-    /// Upstream version series the driver was checked against (docs/DESIGN.md §9.4).
+    /// Upstream version series the driver was checked against.
     #[serde(default)]
     verified: Vec<String>,
     #[serde(default)]

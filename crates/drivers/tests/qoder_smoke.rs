@@ -1,5 +1,5 @@
 //! Smoke tests of `qoder-native` against the real Qoder CLI (`qodercli`,
-//! docs/research/qoder-cli.md). Ignored by default: they need a signed-in `qodercli` and
+//!). Ignored by default: they need a signed-in `qodercli` and
 //! spend a little quota.
 //!
 //! ```text

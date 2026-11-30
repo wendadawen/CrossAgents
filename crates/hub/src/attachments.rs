@@ -1,4 +1,4 @@
-//! Files sent with messages (docs/tasks/DOGFOOD.md §3): checked, stored once per session by
+//! Files sent with messages: checked, stored once per session by
 //! content hash under `<home>/attachments/<agent id>/`, read back for clients.
 //!
 //! A file is kept as `<sha256>.<ext>`: some CLIs (with-cli, Codex) are handed the path and
@@ -23,7 +23,7 @@ fn dir(home: &Path, agent: AgentId) -> PathBuf {
     home.join("attachments").join(agent.to_string())
 }
 
-/// Checks the files against what the agent takes (docs/TODO.md §7). Types that messages
+/// Checks the files against what the agent takes. Types that messages
 /// do not allow at all are left to [`store`], which says why.
 pub fn check_support(
     uploads: &[AttachmentUpload],
@@ -122,7 +122,7 @@ pub fn store(
             let ext = crossagents_core::attachment::ext_for(&mime, &name);
             let file_name = format!("{id}.{ext}");
             // The name is a hash and an alphanumeric extension, so it cannot climb out; the
-            // check is kept anyway, before anything is written (docs/tasks/SELF.md B6).
+            // check is kept anyway, before anything is written.
             crate::paths::precheck(&dir, &file_name)
                 .map_err(|_| Refused(format!("cannot store {name}: bad file name")))?;
             let path = dir.join(&file_name);

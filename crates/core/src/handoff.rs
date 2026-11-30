@@ -1,4 +1,4 @@
-//! Handoff cards (docs/research/magpie-lancer.md §2.1): each time a task changes hands, what
+//! Handoff cards: each time a task changes hands, what
 //! went with it — who gave it to whom and why, the files already changed, the last word of
 //! the one before, the decisions to keep and the questions still open. Facts the hub has;
 //! it writes no summary of its own.
@@ -23,7 +23,7 @@ pub enum HandoffKind {
     Escalate,
 }
 
-/// How an execution (one hand on the task, docs/DESIGN.md §4.7) ended.
+/// How an execution (one hand on the task) ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -111,7 +111,7 @@ pub struct Handoff {
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub context_tokens: Option<u64>,
     /// `to` took the task in a new CLI session (`true`; every card from before S1 was an
-    /// execution session), or in the conversation it has (docs/tasks/S1.md §3.5).
+    /// execution session), or in the conversation it has.
     #[serde(default = "yes")]
     pub fresh: bool,
     /// How this execution ended; `None` while it goes on.

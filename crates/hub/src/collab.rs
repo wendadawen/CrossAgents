@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind,
-    McpServerSpec, MessageId, MessageSource, Role, RunId,
+    Agent, AgentId, AgentKey, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind,
+    McpServerSpec, MessageId, MessageSource, RunId,
 };
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
@@ -83,20 +82,20 @@ pub struct CollabSetup {
     pub tokens: Arc<AgentTokens>,
     pub accounts: Arc<crate::accounts::Accounts>,
     /// The plugins the hub knows: their descriptions' CLI floors and the drivers that report
-    /// a CLI's version (docs/research/multica.md §2.9).
+    /// a CLI's version.
     pub plugins: PluginRegistry,
     /// Command that runs the MCP server, e.g. `["/path/crossagents", "mcp"]`.
     pub mcp_command: Vec<String>,
     /// Further MCP servers from `[mcp.<name>]`, mounted into every session besides the
-    /// collaboration one (docs/DESIGN.md §9.3).
+    /// collaboration one.
     pub extra_mcp: Vec<McpServerSpec>,
     /// The hub's API base URL, known once the listener is bound.
     pub url: OnceLock<String>,
     /// Root of run and task worktrees: agents working there build into their own target
-    /// directory (docs/tasks/DOGFOOD.md §1).
+    /// directory.
     pub worktrees: PathBuf,
     /// `<home>/shims/<version>`, the shims a run worktree's `PATH` starts with
-    /// (docs/tasks/LOCKS.md §4.6); `None` leaves `PATH` alone.
+    ///; `None` leaves `PATH` alone.
     pub shims: Option<PathBuf>,
     /// The common user-tool directories appended to an agent's `PATH` when they exist
     /// (`workspace::worktree_env`).
@@ -107,7 +106,7 @@ pub struct CollabSetup {
 
 impl CollabSetup {
     /// The account's environment, plus what the project declares for an agent in a run
-    /// worktree; the account's wins (docs/tasks/TOOLCHAIN.md §3.2).
+    /// worktree; the account's wins.
     async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         if crate::runtime::is_remote_agent(agent) {
             // A relay account's endpoint and key go along; a login's home is a path here.
@@ -132,7 +131,7 @@ impl CollabSetup {
 ///
 /// `CROSSAGENTS_EGRESS_POLICY` is hub-owned: a project must not be able to push an unbound
 /// session onto a bare-IP direct connection, so a project entry for it is dropped rather
-/// than merged (docs/ACCOUNT-RISK.md).
+/// than merged.
 fn with_project_env(
     mut account: Vec<(String, String)>,
     project: Vec<(String, String)>,
@@ -179,7 +178,7 @@ impl SessionSetup for CollabSetup {
         } else {
             // An existing agent does not open a session on a CLI below its description's floor
             // either: the same gate `POST /v1/agents` puts on new ones, for agents made before it
-            // (docs/research/multica.md §2.9). A CLI that has not answered its version starts as
+            //. A CLI that has not answered its version starts as
             // before.
             crate::version_gate::check(agent, &self.plugins).await?;
             self.accounts.verify_session_exit(agent).await?;
@@ -277,8 +276,8 @@ impl SessionSetup for CollabSetup {
 }
 
 /// Who the agent is (name, model, card), then how it works with the hub (its role's guide),
-/// then the project's rules when its own CLI would not read them (docs/tasks/DOGFOOD.md §6),
-/// then the line saying its project has troubleshooting records (docs/tasks/LESSONS.md §4.5).
+/// then the project's rules when its own CLI would not read them,
+/// then the line saying its project has troubleshooting records.
 fn instructions(
     agent: &Agent,
     groups: &[crossagents_orchestrator::messaging::Group],
@@ -361,63 +360,6 @@ impl AgentHost for HubHost {
         self.runtime
             .notify(&AgentKey::Id(agent), topic, line, class)
             .await
-    }
-
-    async fn clone_agent(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-    ) -> Result<Agent, CoreError> {
-        self.clone_agent_on(template, name, role, cwd, None).await
-    }
-
-    async fn clone_agent_on(
-        &self,
-        template: AgentId,
-        name: &str,
-        role: Role,
-        cwd: &Path,
-        account: Option<&str>,
-    ) -> Result<Agent, CoreError> {
-        let mut template = self.bus.store().get_agent(&AgentKey::Id(template)).await?;
-        if let Some(account) = account {
-            if !template.config.is_object() {
-                template.config = serde_json::json!({});
-            }
-            template.config["account"] = account.into();
-        }
-        // It remembers where it came from: the root template, and no task yet (the
-        // orchestrator, which knows it, writes that).
-        let mut config = template.config.clone();
-        crossagents_orchestrator::relations::mark_session(&mut config, &template, None);
-        let agent = Agent {
-            node: None,
-            id: AgentId::new(),
-            name_source: crossagents_core::NameSource::Chosen,
-            topic: None,
-            archived_at: None,
-            home: template.home().to_path_buf(),
-            name: name.to_owned(),
-            plugin: template.plugin,
-            driver: template.driver,
-            model: template.model,
-            role,
-            cwd: cwd.to_path_buf(),
-            config,
-            status: AgentStatus::Stopped,
-            created_at: Utc::now(),
-            // Every clone of "Ada the designer" is Ada the designer.
-            profile: template.profile,
-        };
-        self.bus.store().insert_agent(&agent).await?;
-        self.bus
-            .publish(EventKind::AgentCreated {
-                agent: agent.clone(),
-            })
-            .await?;
-        Ok(agent)
     }
 
     async fn route(
@@ -573,16 +515,6 @@ impl AgentHost for HubHost {
         }))
     }
 
-    async fn take_inbox(&self, agent: AgentId) -> Result<Vec<serde_json::Value>, CoreError> {
-        Ok(self
-            .runtime
-            .take_external(agent)
-            .await
-            .into_iter()
-            .map(|(id, from, text)| serde_json::json!({ "message_id": id, "from": from, "text": text }))
-            .collect())
-    }
-
     async fn stop_agent(&self, agent: AgentId) -> Result<(), CoreError> {
         self.runtime.stop(&AgentKey::Id(agent)).await
     }
@@ -677,7 +609,7 @@ mod tests {
             ),
             "{value}"
         );
-        // The agent holds the same build directory the preset injects into it (LOCKS §3).
+        // The agent holds the same build directory the preset injects into it.
         let (name, json) = env
             .iter()
             .find(|(name, _)| name == "CROSSAGENTS_RESOURCES")
@@ -728,7 +660,7 @@ mod tests {
         }
 
         // Rust: `cargo` in the worktree comes from the shim directory, and the rest of PATH
-        // is the original value (LOCKS §4.6).
+        // is the original value.
         let path = path_of(worktree_env(&root, &task, Some(&shims), &[])).expect("a PATH");
         let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert_eq!(entries, [vec![shims.clone()], original].concat());

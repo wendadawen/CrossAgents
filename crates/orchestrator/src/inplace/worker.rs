@@ -1,4 +1,4 @@
-//! Mixed dispatch for a lead in the person's own directory (docs/tasks/LEAD.md §5, §6, §10).
+//! Mixed dispatch for a lead in the person's own directory.
 //!
 //! The person's directory is never a worker's working copy. At the first dispatch a
 //! [`crate::snapshot`] of it is committed on a ref of the hub's, and a hub-owned integration
@@ -94,7 +94,7 @@ impl Orchestrator {
     }
 
     /// Makes sure `run` has its snapshot and integration working copy, taking the snapshot
-    /// at the first dispatch (docs/tasks/LEAD.md §5). Returns the branch and directory tasks
+    /// at the first dispatch. Returns the branch and directory tasks
     /// and accepted results use.
     pub(crate) async fn ensure_inplace_base(
         &self,
@@ -184,7 +184,7 @@ impl Orchestrator {
             made = true;
         }
         if made {
-            // What a fresh checkout needs before anyone works in it (TOOLCHAIN.md §7); a
+            // What a fresh checkout needs before anyone works in it; a
             // failure is written on the run's record and told to the lead, not fatal here.
             let prepared = crate::setup::prepare(
                 &dir,
@@ -214,7 +214,7 @@ impl Orchestrator {
     }
 
     /// The workers' result as a diff against the dispatch snapshot, and whether it has been
-    /// applied to the person's directory (docs/tasks/LEAD.md §6): the lead cannot read it in
+    /// applied to the person's directory: the lead cannot read it in
     /// the person's directory before an apply, so the hub shows it here.
     pub async fn inplace_changes(&self, id: RunId) -> Result<Value, CoreError> {
         let run = self.store.get_run(id).await?;
@@ -238,7 +238,7 @@ impl Orchestrator {
             .trim()
             .to_owned();
         // Read-only: the integration worktree's index is left as it is, as the person's would
-        // be (docs/tasks/LEAD.md §4).
+        // be.
         let diff = crate::inplace::diff(&integration.path, &snapshot.commit).await?;
         let stat = crate::inplace::diff_stat(&integration.path, &snapshot.commit).await?;
         let applied = apply::State::read(&self.inplace_apply_path(&run))
@@ -352,7 +352,7 @@ impl Orchestrator {
     }
 
     /// After a run ends: write what its workers did into the person's directory, once
-    /// (docs/tasks/LEAD.md §10 item 2). Failure is said, never fatal — the run itself ended.
+    ///. Failure is said, never fatal — the run itself ended.
     pub(crate) async fn apply_in_place_after_finish(&self, run: &Run) {
         if !(run.leads_in_place() && run.versioned()) {
             return;
@@ -441,7 +441,7 @@ impl Orchestrator {
         let _ = std::fs::remove_file(self.inplace_apply_path(run));
     }
 
-    /// A notice for the person about this run (docs/tasks/LEAD.md §5, §6).
+    /// A notice for the person about this run.
     async fn tell_about(&self, run: &Run, text: String) {
         if let Err(err) = self.tell_person(run.planner, Some(run.id), text).await {
             tracing::warn!(run = %run.id, error = %err, "cannot tell the person about the apply");
@@ -449,7 +449,7 @@ impl Orchestrator {
     }
 
     /// Removes the hub-owned integration worktree and its branch once a run is gone or its
-    /// lead left (docs/tasks/LEAD.md §6). The person's directory and the snapshot refs are
+    /// lead left. The person's directory and the snapshot refs are
     /// not touched. An apply that is half-written keeps the workspace: its journal is what
     /// [`Self::recover_inplace_applies`] finishes after a restart.
     pub(crate) async fn cleanup_inplace_base(
@@ -515,7 +515,7 @@ pub(crate) enum InplaceCleanup {
 }
 
 /// What the run's checks were, as the apply report says it: they ran on the integration
-/// result, not in the person's directory (docs/tasks/LEAD.md §6).
+/// result, not in the person's directory.
 fn checks_word(run: &Run) -> &'static str {
     match run.checks_state {
         Some(crossagents_core::ChecksState::Ran) if run.checks.iter().all(|check| check.passed) => {

@@ -1,5 +1,5 @@
 //! The built-in agents, as descriptions: `agents/*.toml`, compiled into the hub
-//! (docs/DESIGN.md §9.3). An agent added by hand uses the same format.
+//!. An agent added by hand uses the same format.
 
 use std::sync::LazyLock;
 

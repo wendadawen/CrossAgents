@@ -1,4 +1,4 @@
-//! Reusable ways of connecting to agents (docs/DESIGN.md §9).
+//! Reusable ways of connecting to agents.
 //!
 //! - [`codex_native`]: `codex app-server`, one process per Profile, a thread per session.
 //! - [`claude_native`]: Claude Code's stream-json control protocol, one process per session.
@@ -12,7 +12,6 @@
 //! - [`hooks`]: whether a session may run the CLI's own hooks (off unless the agent allows).
 //!
 //! [`launch`] starts agent processes, directly or in a [`host`] that outlives the hub
-//! (docs/PROCESS-SUPERVISION.md).
 
 pub mod acp;
 pub mod antigravity_native;

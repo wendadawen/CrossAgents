@@ -1,4 +1,4 @@
-//! What this machine offers an agent that is about to work in it (docs/tasks/SELF.md B4):
+//! What this machine offers an agent that is about to work in it:
 //! the version each toolchain answers with, and the trap Windows leaves in `PATH`, where
 //! `python` is often the Store's App Execution Alias — it prints nothing and opens the Store
 //! instead of running Python.
@@ -261,7 +261,6 @@ mod tests {
             status: RunStatus::Running,
             config: RunConfig {
                 worker: AgentId::new(),
-                escalate: None,
                 reviewer: None,
                 auto_approve: true,
                 max_parallel: 1,

@@ -1,6 +1,6 @@
 //! The built-in browser's routes against a real hub: an agent's tool call goes out as an
 //! event, a GUI stream claims it (once), answers it, and the model gets the answer with the
-//! page's words marked as data (docs/BROWSER.md).
+//! page's words marked as data.
 
 use std::time::Duration;
 
@@ -24,7 +24,16 @@ impl TestHub {
     async fn start() -> Self {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::new(home.path());
-        let hub = crossagents_hub::start(HubConfig::new(paths, 0))
+        let mut config = HubConfig::new(paths, 0);
+        // The agents here never start: their CLI is not there.
+        config.plugins.insert(
+            "claude".into(),
+            crossagents_plugins::PluginConfig {
+                native_command: vec!["crossagents-test-no-such-cli".into()],
+                ..Default::default()
+            },
+        );
+        let hub = crossagents_hub::start(config)
             .await
             .unwrap();
         let base = format!("http://{}", hub.addr);
@@ -46,12 +55,12 @@ impl TestHub {
             .bearer_auth(&self.hub.token)
     }
 
-    /// An external agent's session token, so its tool calls go through `/v1/me`.
+    /// An agent's session token, so its tool calls go through `/v1/me`.
     async fn agent_token(&self) -> String {
         let cwd = self.home.path().display().to_string();
         let resp = self
             .post("/v1/agents")
-            .json(&json!({ "name": "outside", "plugin": "external", "role": "worker", "cwd": cwd }))
+            .json(&json!({ "name": "outside", "plugin": "claude", "role": "worker", "cwd": cwd }))
             .send()
             .await
             .unwrap();
@@ -61,15 +70,8 @@ impl TestHub {
             "{}",
             resp.text().await.unwrap()
         );
-        let info: Value = self
-            .post("/v1/agents/outside/connect")
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        info["token"].as_str().unwrap().to_owned()
+        let agent: crossagents_core::Agent = resp.json().await.unwrap();
+        self.hub.agent_tokens.issue(agent.id).await
     }
 
     /// Calls a browser tool as the agent; the hub waits for the GUI's answer.

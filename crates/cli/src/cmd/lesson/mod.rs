@@ -1,4 +1,4 @@
-//! `crossagents lessons`: a project's troubleshooting records (docs/tasks/LESSONS.md L2).
+//! `crossagents lessons`: a project's troubleshooting records.
 //!
 //! A record is reference for later agents, not a rule: what is printed here says what was
 //! tried and how it went, so check its conditions before going by it.

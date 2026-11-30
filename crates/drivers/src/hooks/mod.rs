@@ -1,4 +1,4 @@
-//! Whether a session may run hooks (TODO §五, SELF B5).
+//! Whether a session may run hooks.
 //!
 //! A hook is a command the CLI runs on its own: on a prompt, before or after a tool, when it
 //! stops. Claude Code collects them from the settings files it reads, and nothing about them

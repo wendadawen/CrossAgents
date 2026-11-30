@@ -1,4 +1,4 @@
-//! Collaboration tools (docs/DESIGN.md §9, docs/tasks/H1.md §5): definitions by permission
+//! Collaboration tools: definitions by permission
 //! group and dispatch.
 
 use std::sync::Arc;
@@ -331,13 +331,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "usage_get",
-        description: "What your run has spent (cost, sessions, by agent), its budget and time used, and each account's quota windows.",
-        groups: ALL,
-        schema: || object(json!({}), &[]),
-    },
-    ToolDef {
-        name: "inbox_read",
-        description: "For agents running outside the hub: take the messages waiting for you (teammates' messages, task briefs, notices). Call it at the start of each turn of work.",
+        description: "What your run has spent (cost, sessions, by agent), time used, and each account's quota windows.",
         groups: ALL,
         schema: || object(json!({}), &[]),
     },
@@ -399,7 +393,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "task_create",
-        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. If the run lets workers delegate, a worker can split parts off its own task this way: they branch from it and merge back into it, and the worker accepts them. Like plan_submit, each task is handed to its assignee, in a new segment unless it says fresh: false; tasks that could not start (their teammate is busy, or out of quota) are listed in not_started with the reason, and start when it is free.",
+        description: "Add tasks to your running run (same fields as plan_submit's tasks); spec.result_schema optionally defines a JSON Schema for the worker's result. They start once their dependencies are merged. Keys already in the run are left as they are. Like plan_submit, each task is handed to its assignee, in a new segment unless it says fresh: false; tasks that could not start (their teammate is busy, or out of quota) are listed in not_started with the reason, and start when it is free.",
         groups: RUN,
         schema: || {
             object(
@@ -974,7 +968,7 @@ impl Orchestrator {
                 input_schema: (t.schema)(),
             })
             .collect();
-        // The enabled extensions' tools, by the groups each declares (docs/EXTENSIONS.md §3).
+        // The enabled extensions' tools, by the groups each declares.
         tools.extend(
             self.extension_tools_for(&groups)
                 .into_iter()
@@ -1111,7 +1105,6 @@ impl Orchestrator {
             "lesson_get" => self.lesson_get(caller, input).await,
             "lesson_report" => self.lesson_report(caller, input).await,
             "usage_get" => self.usage_get(caller).await,
-            "inbox_read" => self.inbox_read(caller).await,
             "human_ask" => self.human_ask(caller, input).await,
             "human_notify" => self.human_notify(caller, input).await,
             "work_start" => self.work_start(caller, input).await,
@@ -1523,7 +1516,7 @@ mod tests {
         assert!(continuation.contains(&"run_next"));
         assert!(!continuation.contains(&"plan_submit"));
         assert!(!continuation.contains(&"agent_spawn"));
-        // The built-in browser is for every agent (docs/BROWSER.md).
+        // The built-in browser is for every agent.
         for name in crate::browser::TOOLS {
             assert!(names(Group::Assignee).contains(name), "{name}");
             assert!(names(Group::Lead).contains(name), "{name}");
