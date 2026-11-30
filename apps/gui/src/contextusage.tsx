@@ -104,9 +104,18 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           title={meter ? meter.title : "还没有用量"}
           aria-label={meter ? meter.aria : "上下文"}
         >
-          <Ring pct={meter?.pct ?? 0} />
-          {/* A phone shows the ring alone; the words are in the panel it opens. */}
-          <span className="ca-ctx-text">{meter ? meter.text : "上下文"}</span>
+          {/* A phone shows the ring alone (or, with no window to fill one, the count); the words are in the panel it opens. */}
+          {meter?.kind === "count" ? (
+            <>
+              <span className="ca-ctx-text">上下文</span>
+              <span className="ca-ctx-num">{meter.count}</span>
+            </>
+          ) : (
+            <>
+              <Ring pct={meter?.pct ?? 0} />
+              <span className="ca-ctx-text">{meter ? meter.text : "上下文"}</span>
+            </>
+          )}
         </button>
       ) : (
         <button className={`rail-context ctx-rail-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">

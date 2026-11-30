@@ -6,7 +6,7 @@ import { contextLevel, tokenCount } from "../../lib/conversation.ts";
 
 export type ContextMeter =
   | { kind: "ring"; pct: number; high: boolean; text: string; title: string; aria: string }
-  | { kind: "count"; pct: 0; high: false; text: string; title: string; aria: string };
+  | { kind: "count"; pct: 0; high: false; count: string; text: string; title: string; aria: string };
 
 export const NO_WINDOW_NOTE = "这个模型没公布上下文上限";
 
@@ -18,7 +18,7 @@ export function contextMeter(usage: { used: number; size: number } | null | unde
   }
   if (usage && usage.used > 0) {
     const used = tokenCount(usage.used);
-    return { kind: "count", pct: 0, high: false, text: `上下文 ${used}`, title: `已用 ${used} tokens，${NO_WINDOW_NOTE}`, aria: `上下文 已用 ${used} tokens，${NO_WINDOW_NOTE}` };
+    return { kind: "count", pct: 0, high: false, count: used, text: `上下文 ${used}`, title: `已用 ${used} tokens，${NO_WINDOW_NOTE}`, aria: `上下文 已用 ${used} tokens，${NO_WINDOW_NOTE}` };
   }
   return undefined;
 }

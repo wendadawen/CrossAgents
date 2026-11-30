@@ -13,6 +13,7 @@ test("an unknown window shows the used tokens and says why", () => {
   const m = contextMeter({ used: 76_000, size: 0 });
   assert.equal(m?.kind, "count");
   assert.equal(m?.text, "上下文 76k");
+  assert.equal(m?.kind === "count" && m.count, "76k");
   assert.ok(m?.title.includes(NO_WINDOW_NOTE));
 });
 

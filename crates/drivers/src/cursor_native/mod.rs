@@ -238,6 +238,8 @@ pub struct CursorSession {
     model: Mutex<Option<String>>,
     instructions: Mutex<Option<String>>,
     tokens: Mutex<TokenUsage>,
+    /// Context windows the CLI's own model list names (`--list-models`), fetched once.
+    windows: tokio::sync::OnceCell<std::collections::HashMap<String, u64>>,
     bypass: bool,
     events: mpsc::UnboundedSender<SessionEvent>,
     turn: tokio::sync::Mutex<()>,
@@ -269,6 +271,7 @@ impl CursorSession {
             model: Mutex::new(spec.agent.model.filter(|m| !m.is_empty())),
             instructions: Mutex::new(spec.instructions),
             tokens: Mutex::new(TokenUsage::default()),
+            windows: tokio::sync::OnceCell::new(),
             bypass: spec.permission == PermissionPolicy::Bypass,
             events: spec.events,
             turn: tokio::sync::Mutex::new(()),
@@ -323,11 +326,14 @@ impl CursorSession {
             totals.total += used;
             totals.clone()
         };
-        // The CLI never says the window: the model's best-known one, so the context ring
-        // shows; 0 for `auto` and a family nobody knows.
-        let size =
-            crate::context_window::context_window_for(self.model.lock().expect("model").as_deref())
-                .unwrap_or(0);
+        // The result event never says the window: the one the CLI's model list names for this
+        // model, else the model's best-known one; 0 for `auto` and a model nobody states.
+        let model = self.model.lock().expect("model").clone();
+        let size = model
+            .as_deref()
+            .and_then(|m| self.windows.get().and_then(|w| w.get(m).copied()))
+            .or_else(|| crate::context_window::context_window_for(model.as_deref()))
+            .unwrap_or(0);
         self.emit(SessionEventKind::Usage {
             used,
             size,
@@ -360,6 +366,7 @@ impl CursorSession {
         let mut env = system_proxy_env_for(&self.env);
         env.extend(self.env.iter().cloned());
         env.extend(extra);
+        let list_env = env.clone();
         self.emit(SessionEventKind::TurnStarted { turn_id: None });
         let launched = crate::launch::launch(LaunchSpec {
             program,
@@ -441,6 +448,11 @@ impl CursorSession {
         };
         // Emit one cumulative Usage event from `result.usage` before signalling
         // the turn is complete.
+        if turn.usage.is_some() && !self.cancelled.load(Ordering::SeqCst) {
+            self.windows
+                .get_or_init(|| fetch_windows(&self.command, &self.cwd, &list_env))
+                .await;
+        }
         self.emit_usage(turn.usage.as_ref());
         let turn_id = turn.request_id;
         self.emit(SessionEventKind::TurnCompleted {
@@ -608,6 +620,56 @@ fn parse_token(value: &Value) -> Option<u64> {
     (n.is_finite() && n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
 }
 
+/// Each model's context window as the CLI's own list states it: `--list-models` prints
+/// `slug - Display Name`, and some display names carry the window (`Claude Opus 5 1M
+/// Thinking`). Empty when the CLI cannot list; models whose names say nothing are absent.
+async fn fetch_windows(
+    command: &[String],
+    cwd: &Path,
+    env: &[(String, String)],
+) -> std::collections::HashMap<String, u64> {
+    let Some((program, args)) = crate::argv::launch_command(command, vec!["--list-models".into()])
+    else {
+        return Default::default();
+    };
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .envs(env.iter().cloned())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            parse_model_windows(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => Default::default(),
+    }
+}
+
+/// `slug - Display Name` lines to `slug -> window` for the names that state one.
+fn parse_model_windows(list: &str) -> std::collections::HashMap<String, u64> {
+    list.lines()
+        .filter_map(|line| {
+            let (slug, name) = line.split_once(" - ")?;
+            Some((slug.trim().to_owned(), window_in_name(name)?))
+        })
+        .collect()
+}
+
+/// The window a display name states as a word of its own: `1M` is 1_000_000, `200K` 200_000.
+fn window_in_name(name: &str) -> Option<u64> {
+    name.split_whitespace().find_map(|word| {
+        let unit = match word.chars().last()?.to_ascii_uppercase() {
+            'M' => 1_000_000.0,
+            'K' => 1_000.0,
+            _ => return None,
+        };
+        let n: f64 = word[..word.len() - 1].parse().ok()?;
+        (n > 0.0).then(|| (n * unit).round() as u64)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,6 +677,19 @@ mod tests {
     use crossagents_core::{Agent, AgentId, AgentStatus, Role};
     use serde_json::Value;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn model_list_names_that_state_a_window_give_it() {
+        let w = parse_model_windows(
+            "Available models\n\nauto - Auto (default)\nclaude-opus-5-thinking-high - Claude Opus 5 1M Thinking\ngpt-5.6-sol-high - GPT-5.6 Sol 1M High\ngrok-4.7-high - Grok 4.7  High\ncomposer-2.5 - Composer 2.5\nx-200 - Some 200K Model\n",
+        );
+        assert_eq!(w.get("claude-opus-5-thinking-high"), Some(&1_000_000));
+        assert_eq!(w.get("gpt-5.6-sol-high"), Some(&1_000_000));
+        assert_eq!(w.get("x-200"), Some(&200_000));
+        assert_eq!(w.get("grok-4.7-high"), None);
+        assert_eq!(w.get("composer-2.5"), None);
+        assert_eq!(w.get("auto"), None);
+    }
 
     #[test]
     fn platform_permission_validation() {
@@ -1241,6 +1316,28 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert!(drain_usage(&mut rx).is_empty(), "no fabricated usage");
         session.shutdown().await;
+    }
+
+    // The window comes from the CLI's own model list, ahead of the name table; a model whose
+    // list entry states none stays 0 for the UI to handle.
+    #[test]
+    fn usage_size_prefers_the_cli_list_then_the_table_else_zero() {
+        let root = tempfile::tempdir().unwrap();
+        let (spec, mut rx) = spec(root.path());
+        let session = CursorSession::new("chat".into(), ndjson_cli(root.path()), spec).unwrap();
+        let _ = session.windows.set(parse_model_windows(
+            "claude-opus-5-thinking-high - Claude Opus 5 1M Thinking\ngrok-4.7-high - Grok 4.7 High\n",
+        ));
+        let usage = serde_json::json!({"inputTokens": 10, "outputTokens": 2});
+        for (model, size) in [
+            ("claude-opus-5-thinking-high", 1_000_000),
+            ("gpt-5.2", 272_000),
+            ("grok-4.7-high", 0),
+        ] {
+            *session.model.lock().unwrap() = Some(model.into());
+            session.emit_usage(Some(&usage));
+            assert_eq!(drain_usage(&mut rx).last().unwrap().1, size, "{model}");
+        }
     }
 
     #[test]
