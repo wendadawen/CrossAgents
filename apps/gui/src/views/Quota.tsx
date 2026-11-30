@@ -23,6 +23,7 @@ import {
 import { useHubPerspective } from "../lib/usePerspective";
 import { useArmed } from "../parts";
 import { withoutAddresses } from "./services/redact";
+import { MoreMenu, type MoreItem } from "../ui/MoreMenu";
 
 export { prefetchQuota, useQuota };
 
@@ -169,7 +170,6 @@ function ServiceAccountCard({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string>();
   const [error, setError] = useState<string>();
-  const remove = useArmed();
   const rearm = useArmed();
   const [rearming, setRearming] = useState(false);
 
@@ -274,40 +274,55 @@ function ServiceAccountCard({
   const checkBadge = selfCheck?.status ? selfCheckBadge(selfCheck.status) : undefined;
   const checkSeconds =
     selfCheck?.latency_ms != null ? `${(selfCheck.latency_ms / 1000).toFixed(1)}s` : undefined;
-  const checkDetail = [selfCheck?.message, checkSeconds].filter(Boolean).join(" · ");
+  const checkLine = isChecking
+    ? "正在自检…"
+    : checkBadge
+      ? [checkBadge.label, selfCheck?.message, checkSeconds].filter(Boolean).join(" · ")
+      : undefined;
+  const site = account.codebuddy_site ? (account.codebuddy_site === "china" ? "国内站" : "国际站") : undefined;
+  // 已登录 is the dot's colour; any other state is said in words first.
+  const meta = [statusTone === "ok" ? undefined : statusText, status.email, plan, site].filter(Boolean).join(" · ");
+  const details = [
+    quota.models.length > 0 ? `${quota.models.length} 个模型` : undefined,
+    quota.agents.length > 0 ? `${quota.agents.length} 个关联会话` : undefined,
+    status.note ? withoutAddresses(status.note) : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const canLogin = !status.logged_in && !atRisk && !login;
+  const menu: MoreItem[] = [
+    { key: "check", label: isChecking ? "自检中…" : "自检", disabled: !!atRisk || isChecking, onPick: () => void runSelfCheck() },
+    { key: "edit", label: "编辑", disabled: editing, onPick: openEdit },
+    { key: "login", label: status.logged_in ? "重新登录" : "登录", disabled: !!atRisk, onPick: () => void startLogin() },
+    {
+      key: "remove",
+      label: "移除",
+      confirm: "再点一次移除",
+      danger: true,
+      onPick: () => void api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
+    },
+  ];
 
   return (
     <article className={`service-account-card${atRisk ? " is-risk" : blocked ? " is-blocked" : ""}`}>
       <div className="service-account-head">
-        <span className={`service-account-dot ${statusTone}`} aria-hidden="true" />
-        <div className="service-account-identity">
-          <div className="service-account-title">
-            <strong className="service-account-name">{displayName}</strong>
-            {status.email && <span className="service-account-email">{status.email}</span>}
-          </div>
-          <div className="service-account-meta">
-            <span>ID: <code className="mono">{account.id}</code></span>
-            {quota.models.length > 0 && <span>· {quota.models.length} 个模型</span>}
-            {quota.agents.length > 0 && <span>· {quota.agents.length} 个关联会话</span>}
-          </div>
-          {status.note && <div className="setting-hint">{withoutAddresses(status.note)}</div>}
-        </div>
-        <div className="service-account-badges">
-          {account.codebuddy_site && (
-            <span className="chip small">{account.codebuddy_site === "china" ? "国内站" : "国际站"}</span>
+        <span className={`service-account-dot ${statusTone}`} role="img" aria-label={statusText} />
+        <strong className="service-account-name">{displayName}</strong>
+        <span className="service-account-acts">
+          {canLogin && (
+            <button type="button" className="ghost small" onClick={() => void startLogin()}>
+              登录
+            </button>
           )}
-          {plan && <span className="chip small">{plan}</span>}
-          <span className={`chip small ${statusTone}`}>{statusText}</span>
-        </div>
+          <MoreMenu title={displayName} label={`${displayName} 的更多操作`} items={menu} />
+        </span>
       </div>
+      {meta && <div className="service-account-meta">{meta}</div>}
 
       {atRisk && (
         <div className="account-alert danger">
-          <span className="account-alert-title"><span aria-hidden="true">✕</span> 风控暂停</span>
+          <span className="account-alert-title">风控暂停，不会自动重试</span>
           <span className="account-alert-text">{atRisk}</span>
-          <span className="account-alert-hint">
-            为避免触发风控不会自动重试。先在厂商那边完成验证；处理好了，或者确认是误判，点「重新启用」。
-          </span>
           <span className="account-alert-actions">
             <button
               type="button"
@@ -323,7 +338,7 @@ function ServiceAccountCard({
       )}
       {blocked && (
         <div className="account-alert warn">
-          <span className="account-alert-title"><span aria-hidden="true">!</span> 出口变了 · 等你确认</span>
+          <span className="account-alert-title">出口变了，等你确认</span>
           <span className="account-alert-text">{blocked}</span>
         </div>
       )}
@@ -348,6 +363,8 @@ function ServiceAccountCard({
               />
             </Field>
           </div>
+          {/* The details a card no longer carries: models, sessions, the vendor's note. */}
+          {details && <p className="setting-hint service-account-details">{details}</p>}
           <ErrorBox error={editError} />
           <div className="service-account-edit-actions">
             <button type="submit" className="primary small" disabled={savingEdit}>
@@ -392,63 +409,16 @@ function ServiceAccountCard({
         </div>
       )}
 
-      {(isChecking || checkBadge) && (
+      {checkLine && (
         <div
-          className="service-account-check setting-hint"
+          className={`service-account-check ${isChecking ? "" : (checkBadge?.cls ?? "")}`}
           title={selfCheck?.checked_at ? `最近自检：${new Date(selfCheck.checked_at).toLocaleString()}` : undefined}
         >
-          {isChecking ? (
-            <span>正在对该账号发起自检（验证登录、代理与模型响应）…</span>
-          ) : (
-            checkBadge && (
-              <>
-                <span className={`chip small ${checkBadge.cls}`}>{checkBadge.label}</span>
-                {checkDetail && <span className="cli-check-text">{checkDetail}</span>}
-              </>
-            )
-          )}
+          {checkLine}
         </div>
       )}
 
       <ErrorBox error={error} />
-
-      <div className="service-account-actions">
-        <button
-          type="button"
-          className="ghost small"
-          disabled={!!atRisk || isChecking}
-          onClick={() => void runSelfCheck()}
-          title="用该账号真实发起一条短对话，验证登录、代理与可用性"
-        >
-          {isChecking ? "自检中…" : "自检"}
-        </button>
-        {!editing && (
-          <button type="button" className="ghost small" onClick={openEdit}>
-            编辑
-          </button>
-        )}
-        <button
-          type="button"
-          className="ghost small"
-          onClick={() => void startLogin()}
-          disabled={!!atRisk}
-          title={atRisk ? "账号因风控暂停，请先完成厂商验证" : undefined}
-        >
-          {status.logged_in ? "重新登录" : "登录"}
-        </button>
-        <button
-          type="button"
-          className={`ghost small danger ${remove.armed ? "armed" : ""}`}
-          onClick={() =>
-            remove.click(() =>
-              api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
-            )
-          }
-          title="从 CrossAgents 移除账号，保留账号目录里的文件"
-        >
-          {remove.armed ? "再点一次移除" : "移除"}
-        </button>
-      </div>
     </article>
   );
 }

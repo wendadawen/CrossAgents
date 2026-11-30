@@ -3,9 +3,15 @@
 // one line, so a phone shows the same thing without piling up.
 
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { CopyButton } from "../components";
 import { cardTitle, needsHandling, parseNotices, stripLine, type NoticeItem } from "../lib/noticeStrip";
+
+/** The fold mark: a chevron that turns down when open. */
+function Fold({ open }: { open: boolean }) {
+  return <ChevronRight size={13} className={`notice-fold ${open ? "open" : ""}`.trim()} aria-hidden="true" />;
+}
 
 /** One notice: its Chinese line; a click shows the hub's original under it. */
 function NoticeRow({ item }: { item: NoticeItem }) {
@@ -15,9 +21,7 @@ function NoticeRow({ item }: { item: NoticeItem }) {
       <button className="notice-item-line" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "收起原文" : "看原文"}>
         <span className="notice-dot" aria-hidden="true" />
         <span className="notice-item-text">{item.summary}</span>
-        <span className="disclosure" aria-hidden="true">
-          {open ? "▾" : "▸"}
-        </span>
+        <Fold open={open} />
       </button>
       {open && <div className="notice-raw">{item.line}</div>}
     </li>
@@ -46,11 +50,10 @@ export function NoticeStrip({ waiting }: { waiting: TranscriptTurn[] }) {
   return (
     <div className={`notice-strip ${hot ? "notice-strip-hot" : ""}`.trim()}>
       <button className="notice-strip-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="disclosure" aria-hidden="true">
-          {open ? "▾" : "▸"}
-        </span>
+        <span className={`notice-dot ${hot ? "notice-dot-hot" : ""}`.trim()} aria-hidden="true" />
         <span className="notice-strip-text">{text}</span>
         {!open && <span className="notice-strip-hint">送达后自动消失</span>}
+        <Fold open={open} />
       </button>
       {open && <NoticeList items={items} />}
     </div>
@@ -67,11 +70,9 @@ export function NoticeCard({ turn }: { turn: TranscriptTurn }) {
     <div className={`notice-card ${open ? "open" : ""}`.trim()}>
       <button className="notice-card-line" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className={`notice-dot ${hot ? "notice-dot-hot" : ""}`.trim()} aria-hidden="true" />
-        <span>{cardTitle(items)}</span>
+        <span className="notice-card-title">{cardTitle(items)}</span>
         {!open && <span className="notice-card-peek">{items[0].summary}</span>}
-        <span className="disclosure" aria-hidden="true">
-          {open ? "▾" : "▸"}
-        </span>
+        <Fold open={open} />
       </button>
       {open && (
         <div className="notice-card-body">

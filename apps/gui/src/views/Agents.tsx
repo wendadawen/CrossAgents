@@ -1,124 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { AgentProfile } from "@bindings/AgentProfile";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
 import { api, errorText } from "../api";
-import {
-  AVATAR_COLORS,
-  Avatar,
-  CopyCommand,
-  ErrorBox,
-  Field,
-  InfoTip,
-  StatusChip,
-  Vendor,
-  VendorMark,
-  agentTone,
-  sessionLabel,
-  sessionHref,
-  useAgents,
-} from "../components";
-import {
-  recordInstallJobError,
-  useInstallJobs,
-  usePlugins,
-  useSharedHubResource,
-  type InstallJobProgress,
-} from "../hub";
+import { AVATAR_COLORS, Avatar, CopyCommand, ErrorBox, Field, InfoTip, VendorMark } from "../components";
+import { recordInstallJobError, useInstallJobs, usePlugins, type InstallJobProgress } from "../hub";
 import { useArmed } from "../parts";
 import { AvatarChoice } from "./AvatarGallery";
-import { ConnectExternal, ConnectInstructions } from "./External";
 import { prettyModel, vendorLabel } from "../lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
-import { installBusy, installingLabel, installingOf, installRefusedText } from "../lib/installState";
 import { permissionOf, type PermissionChoice } from "../lib/permission";
 import { useOperation } from "../lib/features";
 import { hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { PermissionPicks } from "../permissionPicks";
-import { unusableOf } from "../lib/unusable";
-import type { ConnectInfo } from "@bindings/ConnectInfo";
+import { installBusy, installingLabel, installingOf, installRefusedText } from "../lib/installState";
+import { MoreMenu, type MoreItem } from "../ui/MoreMenu";
 import type { CliInfo } from "@bindings/CliInfo";
-
-/**
- * Default-collapsed external MCP client registration panel, hosted inside 设置 → 连接.
- */
-export function ExternalMcpSection() {
-  const agents = useAgents();
-  const runs = useSharedHubResource(
-    "runIds",
-    () => api.listRuns().then((r) => new Set(r.runs.map((x) => x.id))),
-    (e) => e.type.startsWith("run."),
-  );
-  const [editing, setEditing] = useState<"external" | Agent>();
-  // Opened from a card's 「去设置权限」: the editor scrolls to the permission choice and focuses it.
-  const [focusPermission, setFocusPermission] = useState(false);
-  const [connect, setConnect] = useState<ConnectInfo>();
-  const external = (agents.data ?? [])
-    .filter((a) => !a.archived_at && a.plugin === "external")
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  // A run that was deleted no longer exists to link to (docs/tasks/R1.md §3.2).
-  const runIds = runs.data ?? new Set<string>();
-  const edit = (agent: Agent, atPermission = false) => {
-    setFocusPermission(atPermission);
-    setEditing(agent);
-  };
-  const done = () => {
-    setFocusPermission(false);
-    setEditing(undefined);
-  };
-  const renderAgent = (agent: Agent) =>
-    typeof editing === "object" && editing.id === agent.id ? (
-      <ProfileEditor key={agent.id} agent={agent} focusPermission={focusPermission} onDone={done} />
-    ) : (
-      <SessionRow
-        key={agent.id}
-        agent={agent}
-        runIds={runIds}
-        onEdit={() => edit(agent)}
-        onPermission={() => edit(agent, true)}
-        onConnect={() => api.connectAgent(agent.id).then(setConnect)}
-      />
-    );
-
-  return (
-    <section className="settings-section" data-section="external-mcp">
-      <details className="settings-sessions external-mcp-fold">
-        <summary>
-          <span className="title-with-tip">
-            外部接入（MCP）
-            {external.length > 0 && <span className="chip">{external.length}</span>}
-          </span>
-        </summary>
-        <div className="settings-session-content">
-          <div className="row" style={{ alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <span className="setting-hint" style={{ flex: "1 1 200px" }}>
-              让别处运行的 Claude Code、Codex、Cursor 等通过 MCP 接入协同。
-            </span>
-            {editing !== "external" && (
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() => setEditing("external")}
-                title="让别处运行的客户端通过 MCP 接入"
-              >
-                接入外部客户端
-              </button>
-            )}
-          </div>
-          <ErrorBox error={agents.error} />
-          {editing === "external" && <ConnectExternal onDone={done} />}
-          {connect && <ConnectInstructions info={connect} onDone={() => setConnect(undefined)} />}
-          {external.length > 0 ? (
-            <div className="settings-session-list">{external.map(renderAgent)}</div>
-          ) : (
-            agents.data && editing !== "external" && <p className="setting-hint">还没有接入外部客户端。</p>
-          )}
-        </div>
-      </details>
-    </section>
-  );
-}
 
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */
 const CLI_SOURCE: Record<string, string> = {
@@ -235,36 +132,18 @@ export function VendorCliSection({
     <section className="settings-section">
       <div className="settings-head">
         <h2>CLI 引擎</h2>
-        <span className="setting-hint">本机共用引擎 · 所有账号共用同一 CLI、升级与文档</span>
-        <div className="spacer" />
-        <button
-          type="button"
-          className="ghost small"
-          onClick={() => refresh()}
-          disabled={detecting}
-          title="重新在 PATH 和安装目录里查找 CLI，并重新探测版本"
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <RefreshCw
-              size={13}
-              aria-hidden
-              style={detecting ? { animation: "spin 1s linear infinite" } : undefined}
-            />
-            {detecting ? "检测中…" : "重新检测"}
-          </span>
-        </button>
       </div>
       <ErrorBox error={plugins.error ?? askError} />
       {!plugins.data && !plugins.error ? (
         <div className="setting-card">
           <div className="setting-line">
-            <span className="setting-hint">正在检测 CLI 状态…</span>
+            <span className="setting-hint cli-one">正在检测 CLI…</span>
           </div>
         </div>
       ) : !cli || !plugin ? (
         <div className="setting-card">
           <div className="setting-line">
-            <span className="setting-hint">该服务无需单独安装本地 CLI。</span>
+            <span className="setting-hint cli-one">这个服务不用装 CLI</span>
           </div>
         </div>
       ) : (
@@ -273,121 +152,68 @@ export function VendorCliSection({
             const p = plugin;
             const job = jobs[p.name];
             const busy = installingOf(cli, job);
+            const health = cliHealth(cli);
+            const selfChecking = cli.self_checking || checking === p.name;
+            const menu: MoreItem[] = [];
+            if (cli.installed && cli.version && !cli.below_minimum) {
+              menu.push({ key: "check", label: selfChecking ? "自检中…" : "立即自检", disabled: !!busy || selfChecking, onPick: () => selfCheck(p.name) });
+            }
+            if (cli.installed && cli.can_upgrade) {
+              menu.push({
+                key: "upgrade",
+                label: "升级",
+                disabled: !!busy || !!job,
+                onPick: () => setConfirm({ plugin: p.name, action: "upgrade", argv: cli.upgrade_command ?? [], described_by: cli.described_by }),
+              });
+            }
+            menu.push({ key: "detect", label: detecting ? "检测中…" : "重新检测", disabled: detecting, onPick: refresh });
+            if (cli.docs) menu.push({ key: "docs", label: "文档", href: cli.docs });
+            const canInstall = !cli.installed && !!cli.install_command;
             return (
               <div className="setting-line cli-line" key={p.name}>
                 <div className="model-name">
-                  <div className="setting-label">
+                  <div className="setting-label cli-title">
                     <VendorMark plugin={p.name} size={16} />
-                    {vendorLabel(p.name)}
+                    <span className="cli-name">{vendorLabel(p.name)}</span>
+                    {cli.installed && (
+                      <span className="cli-version">{cli.probing ? "检测中…" : (cli.version ?? "版本未知")}</span>
+                    )}
+                    <span className={`cli-dot ${health.tone}`} role="img" aria-label={health.word} />
                   </div>
-                  <div className="setting-hint" title={cli.path ?? undefined}>
-                    {cli.installed
-                      ? `${cli.probing ? "检测版本中…" : (cli.version ?? "版本未知")} · ${CLI_SOURCE[cli.source ?? ""] ?? cli.source ?? "来源未知"}`
-                      : "未安装"}
-                  </div>
-                  {cli.below_minimum && (
-                    <div>
-                      <span
-                        className="chip small danger"
-                        title={`低于描述文件的最低版本，这个服务不会被启用；升级到 ${cli.min_version} 或更新后才能用`}
-                      >
-                        版本过低（需 ≥ {cli.min_version}）
-                      </span>
-                    </div>
-                  )}
-                  {!cli.below_minimum && <VersionStanding cli={cli} />}
                 </div>
                 <div className="cli-actions">
-                  {job ? (
-                    <InstallProgress job={job} />
-                  ) : (
-                    <>
-                      {busy && (
-                        <span className="chip small" title="hub 正在执行它的安装命令，等它结束">
-                          {installingLabel(busy)}…
-                        </span>
-                      )}
-                      {cli.installed ? (
-                        <>
-                          {!hasAccounts && cli.version && !cli.below_minimum && (
-                            <button
-                              type="button"
-                              className="ghost cli-check-btn"
-                              disabled={!!busy || cli.self_checking || checking === p.name}
-                              onClick={() => selfCheck(p.name)}
-                              title="用这个 CLI 发一条真实的短对话，验证登录、网络与接口兼容"
-                            >
-                              {cli.self_checking || checking === p.name ? "自检中…" : "立即自检"}
-                            </button>
-                          )}
-                          {cli.can_upgrade ? (
-                            <button
-                              type="button"
-                              className="ghost"
-                              disabled={!!busy}
-                              onClick={() =>
-                                setConfirm({
-                                  plugin: p.name,
-                                  action: "upgrade",
-                                  argv: cli.upgrade_command ?? [],
-                                  described_by: cli.described_by,
-                                })
-                              }
-                            >
-                              升级
-                            </button>
-                          ) : (
-                            upgradeNote(cli) && <span className="setting-hint">{upgradeNote(cli)}</span>
-                          )}
-                          {p.name === "claude" && cli.installed_via === "npm" && (
-                            <span className="setting-hint">
-                              npm 版已弃用，可以运行 <code>claude install</code> 迁到原生安装
-                            </span>
-                          )}
-                          {cli.docs && (
-                            <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
-                              文档
-                            </a>
-                          )}
-                        </>
-                      ) : cli.install_command ? (
-                        <>
-                          <button
-                            type="button"
-                            className="primary"
-                            disabled={!!busy}
-                            onClick={() =>
-                              setConfirm({
-                                plugin: p.name,
-                                action: "install",
-                                argv: cli.install_command ?? [],
-                                described_by: cli.described_by,
-                              })
-                            }
-                          >
-                            安装
-                          </button>
-                          {cli.docs && (
-                            <a href={cli.docs} target="_blank" rel="noreferrer" className="small">
-                              文档
-                            </a>
-                          )}
-                        </>
-                      ) : (
-                        cli.install_hint && <CopyCommand command={cli.install_hint} />
-                      )}
-                    </>
+                  {busy && !job && <span className="chip small">{installingLabel(busy)}…</span>}
+                  {canInstall && !job && (
+                    <button
+                      type="button"
+                      className="primary small"
+                      disabled={!!busy}
+                      onClick={() =>
+                        setConfirm({ plugin: p.name, action: "install", argv: cli.install_command ?? [], described_by: cli.described_by })
+                      }
+                    >
+                      安装
+                    </button>
                   )}
+                  {cli.installed && !hasAccounts && cli.version && !cli.below_minimum && !job && (
+                    <button
+                      type="button"
+                      className="ghost small cli-check-btn"
+                      disabled={!!busy || selfChecking}
+                      onClick={() => selfCheck(p.name)}
+                    >
+                      {selfChecking ? "自检中…" : "自检"}
+                    </button>
+                  )}
+                  <MoreMenu title={vendorLabel(p.name)} label={`${vendorLabel(p.name)} CLI 的更多操作`} items={menu} />
                 </div>
-                <SelfCheckStatus cli={cli} />
+                <SelfCheckStatus cli={cli} health={health} />
+                {!cli.installed && !cli.install_command && cli.install_hint && <CopyCommand command={cli.install_hint} />}
+                {job && <InstallProgress job={job} />}
                 {refused?.plugin === p.name && <div className="cli-done">{refused.text}</div>}
                 {checkError?.plugin === p.name && <div className="cli-done bad">{checkError.text}</div>}
                 {job?.done?.ok && (
-                  <div className="cli-done ok">
-                    {job.action === "install"
-                      ? "安装完成，现在可以在下方添加并登录账号。"
-                      : "升级完成"}
-                  </div>
+                  <div className="cli-done ok">{job.action === "install" ? "装好了，可以在下面添加账号" : "升级完成"}</div>
                 )}
               </div>
             );
@@ -408,101 +234,56 @@ function describedBy(source?: string): string {
   return source;
 }
 
+type Tone = "ok" | "warn" | "bad" | "off";
+
 /**
- * How this version has done here (docs/DESIGN.md §9.4): runs on this machine say more than the
- * series the driver was verified on. A version that failed on the protocol says so and names
- * the last one that worked; one that ran says so; one nobody ran yet says that.
+ * The CLI's state as one dot and one word (docs/DESIGN.md §9.4): runs on this machine say more
+ * than the series the driver was verified on.
  */
-function VersionStanding({ cli }: { cli: CliInfo }) {
-  const series = (cli.verified ?? []).join("、");
-  const when = (at?: string) => (at ? new Date(at).toLocaleString() : "");
-  switch (cli.version_status) {
-    case "protocol_failed": {
-      const text = cli.last_ok_at
-        ? `${cli.version} 最近一次运行在协议上失败了，可能与 CrossAgents 不兼容`
-        : `CLI 升级到 ${cli.version} 后首次运行即失败，可能与 CrossAgents 不兼容`;
-      return (
-        <div className="setting-hint" title={cli.protocol_fail_message ?? undefined}>
-          <span className="chip small danger">可能不兼容</span> {text}
-          {cli.last_good_version ? `；上一个可用版本是 ${cli.last_good_version}` : ""}
-          {cli.last_protocol_fail_at ? `（${when(cli.last_protocol_fail_at)}）` : ""}
-        </div>
-      );
-    }
-    case "known_good":
-      return (
-        <div>
-          <span className="chip small ok" title={`在这台机器上跑通过：${when(cli.last_ok_at)}`}>
-            已跑通
-          </span>
-        </div>
-      );
-    case "untried":
-      return (
-        <div>
-          <span
-            className="chip small warn"
-            title={
-              series
-                ? `驱动只在 ${series} 上验证过；这个版本还没在这里跑过，第一次运行或「立即自检」后就知道了`
-                : "这个版本还没在这里跑过，第一次运行或「立即自检」后就知道了"
-            }
-          >
-            这个版本还没跑过
-          </span>
-        </div>
-      );
-    case "verified":
-      return null;
+function cliHealth(cli: CliInfo): { tone: Tone; word: string } {
+  if (!cli.installed) return { tone: "off", word: "没装" };
+  if (cli.below_minimum) return { tone: "bad", word: "版本太旧" };
+  if (cli.version_status === "protocol_failed") return { tone: "bad", word: "可能不兼容" };
+  const check = cli.self_check_status;
+  if (check && check !== "ok") return { tone: check === "protocol_failed" || check === "failed" ? "bad" : "warn", word: checkWord(check) };
+  if (check === "ok" || cli.version_status === "known_good" || cli.version_status === "verified") return { tone: "ok", word: "可用" };
+  if (cli.version_status === "untried" || cli.unverified) return { tone: "warn", word: "还没跑过" };
+  return { tone: "ok", word: "可用" };
+}
+
+function checkWord(status: string): string {
+  switch (status) {
+    case "ok":
+      return "自检通过";
+    case "auth_required":
+      return "未登录";
+    case "quota_error":
+      return "额度不足";
+    case "network_error":
+      return "网络受阻";
+    case "protocol_failed":
+      return "协议异常";
     default:
-      // A hub that does not report runs yet: only the series says anything.
-      return cli.unverified ? (
-        <div>
-          <span className="chip small warn" title={`驱动只在 ${series} 上验证过，这个版本仍可运行，但可能对不上它的接口`}>
-            未验证版本
-          </span>
-        </div>
-      ) : null;
+      return "自检失败";
   }
 }
 
-function SelfCheckStatus({ cli }: { cli: CliInfo }) {
-  if (cli.self_checking) {
-    return <div className="cli-check-result setting-hint">正在自检（验证登录、网络与接口）…</div>;
-  }
-  const status = cli.self_check_status;
-  if (!status) return null;
-  const badge =
-    status === "ok"
-      ? { cls: "ok", label: "自检通过" }
-      : status === "auth_required"
-        ? { cls: "warn", label: "未登录" }
-        : status === "quota_error"
-          ? { cls: "warn", label: "额度不足" }
-          : status === "network_error"
-            ? { cls: "warn", label: "网络受阻" }
-            : status === "protocol_failed"
-              ? { cls: "danger", label: "协议异常" }
-              : { cls: "danger", label: "自检失败" };
-  const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
-  const detail = [cli.self_check_message, ms].filter(Boolean).join(" · ");
-  return (
-    <div
-      className="cli-check-result setting-hint"
-      title={cli.self_check_at ? `最近自检：${new Date(cli.self_check_at).toLocaleString()}` : undefined}
-    >
-      <span className={`chip small ${badge.cls}`}>{badge.label}</span>
-      {detail && <span className="cli-check-text">{detail}</span>}
-    </div>
-  );
-}
-
-/** Why no upgrade button is offered for what was found. */
-function upgradeNote(cli: CliInfo): string | undefined {
-  if (cli.can_upgrade || !cli.installed) return undefined;
-  if (cli.source === "bundled") return "随桌面版更新";
-  if (cli.source === "config" || cli.source === "env") return "由你的配置指定";
-  return "没有对应的升级命令";
+/** The one line under the name: the newest thing worth knowing, cut to fit. */
+function SelfCheckStatus({ cli, health }: { cli: CliInfo; health: { tone: Tone; word: string } }) {
+  let text: string | undefined;
+  if (cli.self_checking) text = "正在自检…";
+  else if (!cli.installed) text = cli.install_command ? "没装" : "没装，按下面的命令安装";
+  else if (cli.below_minimum) text = `版本太旧，需 ${cli.min_version} 以上`;
+  else if (cli.version_status === "protocol_failed")
+    text = cli.last_good_version ? `可能不兼容 · 上一个可用版本 ${cli.last_good_version}` : "可能不兼容";
+  else if (cli.self_check_status) {
+    const ms = cli.self_check_latency_ms != null ? `${(cli.self_check_latency_ms / 1000).toFixed(1)}s` : undefined;
+    text = [checkWord(cli.self_check_status), cli.self_check_message, ms].filter(Boolean).join(" · ");
+  } else if (cli.version_status === "untried" || cli.unverified) text = "这个版本还没在这里跑过";
+  else if (cli.installed_via === "npm") text = "npm 版已弃用，可运行 claude install 迁到原生安装";
+  else text = CLI_SOURCE[cli.source ?? ""] ?? undefined;
+  if (!text) return null;
+  return <div className={`cli-check-result ${health.tone}`}>{text}</div>;
 }
 
 /** The confirmation: the exact command, where its description came from, and a reminder. */
@@ -549,76 +330,6 @@ function InstallProgress({ job }: { job: InstallJobProgress }) {
       <pre className="cli-out">{shown.join("\n") || "…"}</pre>
       {job.done && !job.done.ok && <div className="cli-done bad">{job.done.reason ?? "失败"}</div>}
     </div>
-  );
-}
-
-function SessionRow({
-  agent,
-  runIds,
-  onEdit,
-  onPermission,
-  onConnect,
-}: {
-  agent: Agent;
-  /** The runs that still exist; a chip links to one of those only. */
-  runIds: Set<string>;
-  onEdit: () => void;
-  /** Opens the editor at its 权限 choice: the fix for a Cursor agent that cannot guard here. */
-  onPermission: () => void;
-  onConnect: () => void;
-}) {
-  const spawnedBy = (agent.config as Record<string, unknown> | null)?.spawned_by_run;
-  const runId = typeof spawnedBy === "string" ? spawnedBy : undefined;
-  const label = agent.topic?.trim() || sessionLabel(agent);
-  const workspace = agent.home || agent.cwd;
-  const project = workspace.split(/[\\/]/).filter(Boolean).at(-1) ?? workspace;
-  const unusable = unusableOf(agent);
-  return (
-    <article className="settings-session" data-unusable={unusable ? "" : undefined}>
-      <div className="settings-session-row">
-        <div className="settings-session-identity">
-          <Avatar agent={agent} size={30} />
-          <div className="settings-session-who">
-            <a className="settings-session-link" href={sessionHref(agent)} title={`打开会话：${label}`}>
-              <span>{label}</span>
-              <ArrowUpRight size={14} aria-hidden />
-            </a>
-            <div className="settings-session-context">
-              {project && <span className="muted" title={workspace}>{project}</span>}
-              {runId && runIds.has(runId) && <a href={`#/runs/${runId}`}>所属工作</a>}
-              <Vendor plugin={agent.plugin} model={agent.model} title={agent.driver ?? undefined} />
-            </div>
-          </div>
-        </div>
-        <div className="settings-session-actions">
-          <StatusChip status={agent.status} tone={agentTone(agent.status)} />
-          {agent.plugin === "external" && (
-            <button className="ghost small" onClick={onConnect} title="重新生成令牌和 MCP 配置">
-              连接配置
-            </button>
-          )}
-          <button className="ghost small" onClick={onEdit} aria-label={`编辑 ${label} 的设置`}>设置</button>
-        </div>
-      </div>
-      {unusable && (
-        <p className="member-unusable" title={unusable}>
-          <span className="chip small danger">不可用</span>
-          <span className="member-unusable-text">{unusable}</span>
-          {/* The Cursor-on-Windows reason names the fix: a link straight to this agent's 权限. */}
-          {agent.plugin === "cursor" && unusable.includes("Cursor cannot use this permission on Windows") && (
-            <button
-              type="button"
-              className="ghost small"
-              style={{ flex: "none" }}
-              onClick={onPermission}
-              title="打开这个 agent 的权限设置：改成「自动执行」它就能在这台机器上用了"
-            >
-              去设置权限
-            </button>
-          )}
-        </p>
-      )}
-    </article>
   );
 }
 

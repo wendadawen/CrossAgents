@@ -1,21 +1,58 @@
 import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorText } from "../api";
-import { ErrorBox, InfoTip, SettingLabel, VendorMark } from "../components";
+import type { EgressCandidate } from "@bindings/EgressCandidate";
+import { ErrorBox, InfoTip, VendorMark } from "../components";
 import { seedNetworkOverview, useSharedNetwork } from "../hub";
 import { isImeEvent } from "../lib/ime";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,
   formatExitBadge,
-  formatProxyOptionLabel,
-  maskProxyUrl,
+  isChinaCountry,
   providerDisplayName,
-  shortProxyAddress,
+  proxyName,
+  proxyValueName,
 } from "../lib/network";
+import type { HubPerspective } from "../lib/perspective";
 import { planLabel } from "../lib/quota";
 import { formatAccountLabel } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { useQuota } from "../lib/quotaStore";
+import { ProxyPicker, type ProxyChoice } from "../ui/ProxyPicker";
+import type { ExitProbeInfo } from "@bindings/ExitProbeInfo";
+
+/** One picker line per candidate: region, a name with no address in it, latency. */
+function proxyChoices(
+  follow: ProxyChoice,
+  current: string,
+  candidates: readonly EgressCandidate[],
+  perspective: HubPerspective,
+): ProxyChoice[] {
+  const known = !current || candidates.some((c) => c.value.toLowerCase() === current.toLowerCase());
+  return [
+    follow,
+    ...(known ? [] : [{ value: current, name: proxyValueName(current) }]),
+    ...candidates.map((c) => ({
+      value: c.value,
+      name: proxyName(c, perspective),
+      region: c.country?.toUpperCase(),
+      latencyMs: c.latency_ms ?? undefined,
+      dead: !c.ip,
+      cn: isChinaCountry(c.country),
+    })),
+  ];
+}
+
+/** The measured exit as one line: 经代理 · HK · 85ms. */
+function ExitPill({ exit }: { exit?: ExitProbeInfo | null }) {
+  const badge = formatExitBadge(exit);
+  return (
+    <span className={`network-exit-pill ${badge.tone}`}>
+      {badge.routeLabel ? `${badge.routeLabel} · ` : ""}
+      {badge.text}
+    </span>
+  );
+}
 
 export function NetworkPage() {
   const perspective = useHubPerspective();
@@ -148,13 +185,18 @@ export function NetworkPage() {
     }
   }
 
-  const defaultExitBadge = formatExitBadge(overview?.default_exit);
   const candidates = overview?.candidates ?? [];
   const customProxies = candidates.filter((c) => c.source === "custom");
   const currentDefault = overview?.default_proxy ?? "";
-  const defaultHasOption =
-    !currentDefault || candidates.some((c) => c.value.toLowerCase() === currentDefault.toLowerCase());
   const accounts = overview?.accounts ?? [];
+  const defaultChoices = proxyChoices({ value: "", name: "自动（跟随系统）" }, currentDefault, candidates, perspective);
+  const followDefault: ProxyChoice = {
+    value: "",
+    name: "跟随默认",
+    region: overview?.default_exit?.country?.toUpperCase(),
+    latencyMs: overview?.default_exit?.latency_ms ?? undefined,
+    cn: isChinaCountry(overview?.default_exit?.country),
+  };
 
   return (
     <>
@@ -164,6 +206,9 @@ export function NetworkPage() {
         <div className="settings-head">
           <h2>默认代理</h2>
           <div className="spacer" />
+          <button type="button" className="ghost small" disabled={saving} onClick={() => setAdding((v) => !v)}>
+            {adding ? "收起" : "添加代理"}
+          </button>
           <button
             type="button"
             className="ghost small"
@@ -178,50 +223,20 @@ export function NetworkPage() {
         </div>
 
         <div className="setting-card">
-          <div className="setting-line">
-            <SettingLabel
+          <div className="setting-line net-line">
+            <span className="setting-label net-line-label">默认出口</span>
+            <ProxyPicker
               label="默认出口"
-              hint="未单独指定代理的账号都按此线路走。"
+              value={currentDefault}
+              choices={defaultChoices}
+              disabled={saving || probingAll || !overview}
+              onChange={(next) => void saveDefaultProxy(next || null)}
             />
-            <div className="network-inline-controls">
-              <select
-                aria-label="默认代理"
-                value={currentDefault}
-                disabled={saving || probingAll || !overview}
-                onChange={(e) => void saveDefaultProxy(e.target.value ? e.target.value : null)}
-              >
-                <option value="">
-                  自动（跟随系统{overview?.detected_system_proxy ? ` · ${shortProxyAddress(overview.detected_system_proxy)}` : ""}）
-                </option>
-                {!defaultHasOption && (
-                  <option value={currentDefault}>{maskProxyUrl(currentDefault)}（当前配置）</option>
-                )}
-                {candidates.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {formatProxyOptionLabel(c, perspective)}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="ghost small"
-                disabled={saving}
-                onClick={() => setAdding((v) => !v)}
-              >
-                {adding ? "收起" : "添加代理"}
-              </button>
-            </div>
           </div>
 
-          <div className="setting-line">
-            <SettingLabel
-              label="当前真实出口"
-              hint={overview?.default_exit?.asn ? `ASN ${overview.default_exit.asn}` : "点击右上角「全部测 IP」刷新"}
-            />
-            <span className={`network-exit-pill ${defaultExitBadge.tone}`}>
-              {defaultExitBadge.routeLabel ? `${defaultExitBadge.routeLabel} · ` : ""}
-              {defaultExitBadge.text}
-            </span>
+          <div className="setting-line net-line">
+            <span className="setting-label net-line-label">实际出口</span>
+            <ExitPill exit={overview?.default_exit} />
           </div>
 
           {adding && (
@@ -229,7 +244,7 @@ export function NetworkPage() {
               <input
                 value={customUrl}
                 onChange={(e) => setCustomUrl(e.target.value)}
-                placeholder="代理地址，如 http://127.0.0.1:7890 或 user:pass@host:18080"
+                placeholder="代理地址，如 http://127.0.0.1:7890"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !isImeEvent(e)) {
                     e.preventDefault();
@@ -240,7 +255,7 @@ export function NetworkPage() {
               <input
                 value={customLabel}
                 onChange={(e) => setCustomLabel(e.target.value)}
-                placeholder="备注（可选，如 美区节点）"
+                placeholder="名称（可选，如 美区节点）"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !isImeEvent(e)) {
                     e.preventDefault();
@@ -254,7 +269,6 @@ export function NetworkPage() {
                   className="ghost small"
                   disabled={saving || !customUrl.trim()}
                   onClick={() => void addCustomProxy(false)}
-                  title="仅保存到下方账号独立代理下拉列表，不改变默认代理"
                 >
                   {saving ? "添加中…" : "仅添加到列表"}
                 </button>
@@ -270,26 +284,25 @@ export function NetworkPage() {
             </div>
           )}
 
-          {customProxies.map((c) => {
-            const masked = maskProxyUrl(c.value);
-            const title = c.label && c.label !== c.value ? c.label : masked;
-            return (
-              <div key={c.value} className="setting-line network-custom-proxy-line">
-                <div className="network-custom-proxy-label" title={title}>
-                  <span className="network-custom-proxy-text">{title}</span>
-                  <InfoTip text={c.ip ? `实测出口 [${c.country ?? "?"}] ${c.ip}` : "尚未测通"} />
-                </div>
-                <button
-                  type="button"
-                  className="ghost small danger"
-                  disabled={saving}
-                  onClick={() => void removeCustomProxy(c.value)}
-                >
-                  移除
-                </button>
-              </div>
-            );
-          })}
+          {customProxies.map((c) => (
+            <div key={c.value} className="setting-line network-custom-proxy-line">
+              <span className={`net-region${isChinaCountry(c.country) ? " cn" : ""}${c.country ? "" : " none"}`}>
+                {c.country?.toUpperCase() ?? "—"}
+              </span>
+              <span className="network-custom-proxy-text">{proxyName(c, perspective)}</span>
+              <span className={`net-choice-ms${c.ip ? "" : " bad"}`}>
+                {c.ip ? (c.latency_ms != null ? `${c.latency_ms}ms` : "") : "不通"}
+              </span>
+              <button
+                type="button"
+                className="ghost small danger"
+                disabled={saving}
+                onClick={() => void removeCustomProxy(c.value)}
+              >
+                移除
+              </button>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -306,7 +319,7 @@ export function NetworkPage() {
             const enabled = overview?.cn_guard_providers.includes(provider) ?? false;
             const label = providerDisplayName(provider);
             return (
-              <div key={provider} className="setting-line">
+              <div key={provider} className="setting-line net-line">
                 <div className="setting-label network-provider-label">
                   <VendorMark plugin={provider} size={16} />
                   <span>{label}</span>
@@ -337,71 +350,42 @@ export function NetworkPage() {
         <div className="setting-card">
           {overview && accounts.length === 0 && (
             <div className="setting-line">
-              <span className="setting-hint">
-                暂无已添加的账号，请先在「设置 → AI 服务」中添加或登录账号。
-              </span>
+              <span className="setting-hint net-one">还没有账号，先在「AI 服务」里添加。</span>
             </div>
           )}
 
           {accounts.map((acc) => {
-            const badge = formatExitBadge(acc.exit);
             const displayLabel = formatAccountLabel(acc.label, acc.account_id, perspective);
             const quotaMatch = quota.data?.accounts.find((q) => q.account.id === acc.account_id);
             const email = acc.email ?? quotaMatch?.status.email ?? undefined;
             const plan = planLabel(acc.plan ?? quotaMatch?.status.plan ?? null);
             const loggedIn = acc.logged_in ?? quotaMatch?.status.logged_in;
-            const identityMeta = [email, plan, acc.account_id].filter(Boolean).join(" · ");
+            const identityMeta = [email, plan].filter(Boolean).join(" · ");
             const busy = probingId === acc.account_id || probingAll;
             const currentValue = acc.proxy ?? "";
-            const hasOption =
-              !currentValue ||
-              candidates.some((c) => c.value.toLowerCase() === currentValue.toLowerCase());
             return (
               <div key={acc.account_id} className="setting-line network-account-line">
-                <div className="network-account-info">
-                  <div className="setting-label network-account-title">
-                    <VendorMark plugin={acc.provider} size={16} />
-                    <span>{displayLabel}</span>
-                    {loggedIn !== undefined && (
-                      <span className={`chip small ${loggedIn ? "ok" : "warn"}`}>
-                        {loggedIn ? "已登录" : "未登录"}
-                      </span>
-                    )}
-                    {acc.cn_guard && (
-                      <span className="chip small" title="已开启防国内 IP 直连保护">
-                        防国内
-                      </span>
-                    )}
-                  </div>
-                  <div className="setting-hint network-account-sub">{identityMeta}</div>
-                  <div className="network-account-exit">
-                    <span className={`network-exit-pill ${badge.tone}`}>
-                      {badge.routeLabel ? `${badge.routeLabel} · ` : ""}
-                      {badge.text}
-                    </span>
-                    {acc.exit?.asn && <span className="muted small mono">{acc.exit.asn}</span>}
-                  </div>
+                <div className="net-acc-head">
+                  <VendorMark plugin={acc.provider} size={16} />
+                  <span className="net-acc-name">{displayLabel}</span>
+                  {loggedIn !== undefined && (
+                    <span
+                      className={`net-dot ${loggedIn ? "ok" : "warn"}`}
+                      role="img"
+                      aria-label={loggedIn ? "已登录" : "未登录"}
+                    />
+                  )}
+                  <ExitPill exit={acc.exit} />
                 </div>
-
+                {identityMeta && <div className="net-acc-meta">{identityMeta}</div>}
                 <div className="network-account-controls">
-                  <select
-                    aria-label={`${displayLabel} 代理`}
+                  <ProxyPicker
+                    label={`${displayLabel} 的出口`}
                     value={currentValue}
+                    choices={proxyChoices(followDefault, currentValue, candidates, perspective)}
                     disabled={busy}
-                    onChange={(e) =>
-                      void saveAccountProxy(acc.account_id, e.target.value ? e.target.value : null)
-                    }
-                  >
-                    <option value="">
-                      跟随默认（{shortProxyAddress(overview?.default_proxy ?? overview?.detected_system_proxy)}）
-                    </option>
-                    {!hasOption && <option value={currentValue}>{maskProxyUrl(currentValue)}（当前配置）</option>}
-                    {candidates.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {formatProxyOptionLabel(c, perspective)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => void saveAccountProxy(acc.account_id, next || null)}
+                  />
                   <button
                     type="button"
                     className="ghost small network-probe-btn"

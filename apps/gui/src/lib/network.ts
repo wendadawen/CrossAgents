@@ -30,35 +30,71 @@ export function isChinaCountry(country?: string | null): boolean {
 
 export type ExitBadgeTone = "ok" | "cn" | "warn" | "idle";
 
+/**
+ * The exit as one short line: region and latency, never the IP (a phone has no room for it, and
+ * the address is nobody's business on a shared screen). `routeLabel` says 直连 or 经代理.
+ */
 export function formatExitBadge(exit?: ExitProbeInfo | null): {
   text: string;
   tone: ExitBadgeTone;
   routeLabel?: string;
 } {
   if (!exit) {
-    return { text: "尚未实测 IP", tone: "idle" };
+    return { text: "未测", tone: "idle" };
   }
   if (!exit.ip) {
     return {
-      text: exit.error ? "检测失败" : "未能测到出口 IP",
+      text: exit.error ? "检测失败" : "未测到出口",
       tone: "warn",
     };
   }
-  const region = exit.country ? `[${exit.country.toUpperCase()}] ` : "";
+  const region = exit.country ? exit.country.toUpperCase() : "未知地区";
   const rtt = exit.latency_ms != null ? ` · ${exit.latency_ms}ms` : "";
   const routeLabel = exit.via_proxy ? "经代理" : "直连";
   if (isChinaCountry(exit.country)) {
-    return {
-      text: `${region}${exit.ip} · 国内 IP${rtt}`,
-      tone: "cn",
-      routeLabel,
-    };
+    return { text: `${region} 国内${rtt}`, tone: "cn", routeLabel };
   }
   return {
-    text: `${region}${exit.ip}${rtt}`,
+    text: `${region}${rtt}`,
     tone: exit.via_proxy ? "ok" : "warn",
     routeLabel,
   };
+}
+
+const SOURCE_NAMES: Record<string, string> = {
+  system: "系统代理",
+  env: "环境变量",
+  custom: "自定义代理",
+  local: "本机代理",
+  direct: "直连",
+};
+
+/** Whether `text` carries any part of an address: a scheme, credentials, a host or an IP. */
+function looksLikeAddress(text: string): boolean {
+  return /:\/\/|@|\d{1,3}(\.\d{1,3}){3}|[a-z0-9-]+\.[a-z]{2,}(:\d+)?/i.test(text);
+}
+
+/**
+ * A proxy's name for the picker, with nothing of its address in it: the hub labels a proxy
+ * `名称 (地址)` or just the address, so the part in brackets goes and an address alone becomes the
+ * kind of proxy it is (自定义代理, 系统代理…). `本机 :7890` stays: a local port is no secret.
+ */
+export function proxyName(
+  candidate: Pick<EgressCandidate, "label" | "source" | "value">,
+  perspective: HubPerspective = { remote: false },
+): string {
+  const fallback = SOURCE_NAMES[candidate.source] ?? "代理";
+  const bare = candidate.label.replace(/\s*[(（][^()（）]*[)）]\s*$/, "").trim();
+  const name = !bare || looksLikeAddress(bare) ? fallback : bare;
+  return formatEgressLabel(name, candidate.source, perspective);
+}
+
+/** The name for a configured proxy value that is not among the candidates. */
+export function proxyValueName(value?: string | null): string {
+  const trimmed = value?.trim();
+  if (!trimmed) return "自动";
+  if (trimmed.toLowerCase() === "direct") return "直连";
+  return "自定义代理";
 }
 
 /** Redacts embedded `user:pass@` passwords in proxy URLs before rendering in the UI. */
@@ -87,17 +123,15 @@ export function shortProxyAddress(proxy?: string | null): string {
   return maskProxyUrl(trimmed).replace(/^https?:\/\//i, "");
 }
 
+/** One picker line in words: `HK · 名称 · 85ms`. No IP, no address. */
 export function formatProxyOptionLabel(
   candidate: EgressCandidate,
   perspective: HubPerspective = { remote: false },
 ): string {
-  const label = formatEgressLabel(candidate.label, candidate.source, perspective);
-  if (candidate.ip) {
-    const region = candidate.country ? `[${candidate.country}] ` : "";
-    const rtt = candidate.latency_ms != null ? ` · ${candidate.latency_ms}ms` : "";
-    return `${region}${candidate.ip} · ${label}${rtt}`;
-  }
-  return label;
+  const name = proxyName(candidate, perspective);
+  const region = candidate.country ? `${candidate.country.toUpperCase()} · ` : "";
+  const rtt = candidate.latency_ms != null ? ` · ${candidate.latency_ms}ms` : candidate.ip ? "" : " · 不通";
+  return `${region}${name}${rtt}`;
 }
 
 export function formatProxyChoiceLabel(
@@ -109,8 +143,6 @@ export function formatProxyChoiceLabel(
   if (!trimmed) return "跟随默认";
   if (trimmed.toLowerCase() === "direct") return "直连";
   const hit = candidates.find((c) => c.value.toLowerCase() === trimmed.toLowerCase());
-  if (hit) {
-    return formatEgressLabel(hit.label, hit.source, perspective);
-  }
-  return shortProxyAddress(trimmed);
+  if (hit) return proxyName(hit, perspective);
+  return proxyValueName(trimmed);
 }

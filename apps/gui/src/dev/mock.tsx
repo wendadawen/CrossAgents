@@ -4,7 +4,7 @@
 // out entirely.
 //
 // URL: `?scenario=<key>` picks the scenario (else the last one); `&narrow=1` shows the app in a
-// 900px frame; `&embed=1` is that frame (no panel of its own).
+// 900px frame (`&w=375` for a phone's width); `&embed=1` is that frame (no panel of its own).
 
 import { createRoot } from "react-dom/client";
 import { startTheme } from "../lib/theme";
@@ -57,9 +57,10 @@ export function install(): boolean {
     const root = document.getElementById("root")!;
     root.className = "mock-stage";
     const frame = document.createElement("iframe");
-    frame.title = "CrossAgents（900px）";
     frame.src = `${window.location.pathname}?scenario=${scenario.key}&embed=1${window.location.hash}`;
-    frame.style.width = `${NARROW_WIDTH}px`;
+    const width = Number(params.get("w")) || NARROW_WIDTH;
+    frame.style.width = `${width}px`;
+    frame.title = `CrossAgents（${width}px）`;
     root.appendChild(frame);
     panel(scenario.key, true);
     return false;
