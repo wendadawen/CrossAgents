@@ -182,7 +182,19 @@ fn settings_for(spec: &SessionSpec) -> ThreadSettings {
         approval_policy,
         sandbox,
         mcp_servers: spec.mcp_servers.clone(),
+        service_tier: speed_of(&spec.agent.config),
     }
+}
+
+/// The speed tier the agent's `config.speed` asks for (`priority`, `ultrafast`); `None` is the
+/// standard speed.
+fn speed_of(config: &Value) -> Option<String> {
+    config
+        .get("speed")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 #[async_trait]
@@ -922,13 +934,23 @@ pub struct CodexSession {
     thread_id: String,
     sink: Arc<ThreadSink>,
     settings: ThreadSettings,
-    /// Model and effort for the next turns, from `set_model` (and `config.effort`).
-    next: Mutex<(Option<String>, Option<String>)>,
+    /// Model, effort and speed for the next turns, from `set_model` and `set_speed` (and
+    /// `config.effort`, `config.speed`).
+    next: Mutex<NextTurn>,
     closed: AtomicBool,
     /// The turn a previous hub started, taken over with the process.
     adopted: Mutex<Option<oneshot::Receiver<TurnEnd>>>,
     /// `adopted_turn` is waiting for that turn.
     adopted_waiting: AtomicBool,
+}
+
+/// What the next `turn/start` asks for beyond the prompt.
+struct NextTurn {
+    model: Option<String>,
+    effort: Option<String>,
+    /// `None`: the thread never had a speed tier, nothing is sent. `Some(None)`: it had one
+    /// and the person went back to the standard speed, which `turn/start` must say once.
+    speed: Option<Option<String>>,
 }
 
 impl CodexSession {
@@ -998,7 +1020,11 @@ impl CodexSession {
             thread_id,
             sink,
             settings,
-            next: Mutex::new((None, effort)),
+            next: Mutex::new(NextTurn {
+                model: None,
+                effort,
+                speed: speed_of(&spec.agent.config).map(Some),
+            }),
             closed: AtomicBool::new(false),
             adopted: Mutex::new(None),
             adopted_waiting: AtomicBool::new(false),
@@ -1082,8 +1108,16 @@ impl DriverSession for CodexSession {
                 ..TurnState::default()
             };
         }
-        let (model, effort) = self.next.lock().expect("next lock").clone();
-        let params = wire::turn_start(&self.thread_id, prompt, model.as_deref(), effort.as_deref());
+        let params = {
+            let next = self.next.lock().expect("next lock");
+            wire::turn_start(
+                &self.thread_id,
+                prompt,
+                next.model.as_deref(),
+                next.effort.as_deref(),
+                next.speed.as_ref().map(Option::as_deref),
+            )
+        };
         let response = match self.server.request(method::TURN_START, params).await {
             Ok(response) => response,
             Err(err) => {
@@ -1240,11 +1274,23 @@ impl DriverSession for CodexSession {
     async fn set_model(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), CoreError> {
         let mut next = self.next.lock().expect("next lock");
         if let Some(model) = model {
-            next.0 = Some(model.to_owned()).filter(|m| !m.is_empty());
+            next.model = Some(model.to_owned()).filter(|m| !m.is_empty());
         }
         if let Some(effort) = effort {
-            next.1 = Some(effort.to_owned()).filter(|e| !e.is_empty());
+            next.effort = Some(effort.to_owned()).filter(|e| !e.is_empty());
         }
+        Ok(())
+    }
+
+    async fn set_speed(&self, speed: Option<&str>) -> Result<(), CoreError> {
+        let mut next = self.next.lock().expect("next lock");
+        let speed = speed.map(str::trim).filter(|s| !s.is_empty());
+        next.speed = match (speed, &next.speed) {
+            (Some(tier), _) => Some(Some(tier.to_owned())),
+            // Back to the standard speed: only a thread that had a tier needs to be told.
+            (None, Some(_)) => Some(None),
+            (None, None) => None,
+        };
         Ok(())
     }
 
@@ -1351,6 +1397,41 @@ pub fn parse_model_efforts(entry: &serde_json::Value) -> Option<Vec<String>> {
         }
     }
     Some(levels)
+}
+
+/// Speed tiers from one `models_cache.json` entry's `service_tiers` (Codex's Fast and
+/// Ultrafast); empty when the model has none. The standard speed is not among them.
+pub fn parse_model_speeds(entry: &serde_json::Value) -> Vec<crossagents_core::ModelSpeed> {
+    let mut speeds: Vec<crossagents_core::ModelSpeed> = Vec::new();
+    for item in entry
+        .get("service_tiers")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = item
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if speeds.iter().any(|s| s.id == id) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        speeds.push(crossagents_core::ModelSpeed {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
+    }
+    speeds
 }
 
 /// Reasoning effort levels `model` takes from `home/models_cache.json`, or `None` when
@@ -1612,5 +1693,28 @@ mod tests {
         assert_eq!(cached_model_efforts(home.path(), "fixed"), Some(Vec::new()));
         assert_eq!(cached_model_efforts(home.path(), "legacy"), None);
         assert_eq!(cached_model_efforts(home.path(), "missing"), None);
+    }
+
+    #[test]
+    fn model_speeds_come_from_service_tiers() {
+        let both = serde_json::json!({
+            "slug": "gpt-6.2-sol",
+            "service_tiers": [
+                { "id": "priority", "name": "Fast", "description": "2x speed" },
+                { "id": "ultrafast", "name": "Ultrafast", "description": "" },
+                { "id": "priority", "name": "Again" },
+                { "name": "no id" },
+            ],
+        });
+        let speeds = parse_model_speeds(&both);
+        let pairs: Vec<(&str, &str)> = speeds
+            .iter()
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
+        assert_eq!(pairs, [("priority", "Fast"), ("ultrafast", "Ultrafast")]);
+        // A tier without a name is shown by its id; a model without tiers has none.
+        let bare = serde_json::json!({ "service_tiers": [{ "id": "priority" }] });
+        assert_eq!(parse_model_speeds(&bare)[0].name, "priority");
+        assert!(parse_model_speeds(&serde_json::json!({ "slug": "x" })).is_empty());
     }
 }

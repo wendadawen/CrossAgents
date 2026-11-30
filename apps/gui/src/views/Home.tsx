@@ -14,8 +14,10 @@ import { hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { t } from "../lib/i18n";
 import { isImeEvent } from "../lib/ime";
-import { cursorMode, cursorModeLabel, cursorVariantsOrdered, usesVariantReasoning } from "../lib/reasoning";
-import { effortLabel, effortLevels, effortOf, accountOf } from "../lib/models";
+import { cursorMode, reasoningChoices, reasoningText, usesVariantReasoning } from "../lib/reasoning";
+import { reasoningFooter } from "../reasoningRows";
+import { ModelChipLabel } from "../modelChipLabel";
+import { effortLevels, effortOf, accountOf, speedKept, speedOf, speedsOf } from "../lib/models";
 import { newChatRequest } from "../lib/sessionChoice";
 import { configWithPermission, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks } from "../permissionPicks";
@@ -38,6 +40,7 @@ const LEAD_KEY = "crossagents.lead";
 const MODE_KEY = "crossagents.mode";
 const CHAT_MODEL_KEY = "crossagents.chatModel";
 const EFFORT_KEY = "crossagents.chatEffort";
+const SPEED_KEY = "crossagents.chatSpeed";
 const PRESET_KEY = "crossagents.preset";
 const TEAM_KEY = "crossagents.team";
 
@@ -152,6 +155,12 @@ export function HomeView() {
     setEffortState(e);
     save(EFFORT_KEY, e);
   };
+  // The speed tier picked beside it (Codex's Fast / Ultrafast; "" is Standard).
+  const [speedPick, setSpeedState] = useState<string>(() => load(SPEED_KEY, "", (v) => typeof v === "string"));
+  const setSpeed = (v: string) => {
+    setSpeedState(v);
+    save(SPEED_KEY, v);
+  };
   // Archived conversations are not picked again.
   const everyone = machineAgents;
   // In a workspace, @-mentions offer only its agents.
@@ -256,6 +265,9 @@ export function HomeView() {
   const effortWanted = effortPick;
   const effortOn = levels.some((l) => l.value === effortWanted) ? effortWanted : "";
   const effort = effortOn || undefined;
+  // Speed tiers of the model picked, the same way: one it does not offer is Standard.
+  const speedOn = speedKept(speedsOf(effortPlugin, effortModel), speedPick);
+  const speed = speedOn || undefined;
   const activeChoice: Choice | undefined = mode === "chat" ? chatModel : lead;
   const activePlugin = plugins.data?.find((p) => p.name === activeChoice?.plugin);
   // The permission in force: the person's pick, else the default (a new agent follows it).
@@ -269,10 +281,12 @@ export function HomeView() {
     save(TEAM_KEY, next);
   };
 
-  /** `agent` on `effort`: switched to it first when it asks for another (none means as it is). */
-  async function withEffort(agent: Agent, effort: string | undefined): Promise<Agent> {
-    if (!effort || effortOf(agent.config) === effort) return agent;
-    return api.setModel(agent.id, agent.model, effort);
+  /** `agent` on `effort` and `speed`: switched to them first when it asks for others (none means as it is). */
+  async function withReasoning(agent: Agent, effort: string | undefined, speed: string | undefined): Promise<Agent> {
+    const newEffort = effort && effortOf(agent.config) !== effort ? effort : undefined;
+    const newSpeed = speed && speedOf(agent.config) !== speed ? speed : undefined;
+    if (!newEffort && !newSpeed) return agent;
+    return api.setModel(agent.id, agent.model, newEffort, newSpeed);
   }
 
   useLayoutEffect(() => {
@@ -290,12 +304,12 @@ export function HomeView() {
    * new team) must not hand back an agent that already exists, with everything it has said
    * and every group it works for.
    */
-  async function agentFor(role: "planner" | "worker", choice: Choice, dir: string, effort?: string, reuse = true, permission?: PermissionChoice): Promise<Agent> {
+  async function agentFor(role: "planner" | "worker", choice: Choice, dir: string, effort?: string, reuse = true, permission?: PermissionChoice, speed?: string): Promise<Agent> {
     const { plugin, model, account } = choice;
     // The picked session leads this run: it cannot also be reused as the default worker.
     const found = reuse && everyone.find((a) => a.role === role && a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
-    if (found) return withEffort(found, effort);
-    return createAgentOn(role, choice, dir, effort, permission);
+    if (found) return withReasoning(found, effort, speed);
+    return createAgentOn(role, choice, dir, effort, permission, speed);
   }
 
   /**
@@ -365,7 +379,8 @@ export function HomeView() {
       const lead = leadingModel(typed);
       const choice = lead?.choice ?? chatModel;
       const text = lead?.rest || typed;
-      const body = newChatRequest(choice, text, cwd ?? "", lead && lead.choice.plugin !== chatModel.plugin ? undefined : effort);
+      const sameModel = !lead || (lead.choice.plugin === chatModel.plugin && lead.choice.model === chatModel.model);
+      const body = newChatRequest(choice, text, cwd ?? "", lead && lead.choice.plugin !== chatModel.plugin ? undefined : effort, sameModel ? speed : undefined);
       const agent = await api.createAgent({
         ...body,
         config: configWithPermission(body.config, chatPermission),
@@ -389,12 +404,12 @@ export function HomeView() {
     setBusy(true);
     setError(undefined);
     try {
-      const planner = await agentFor("planner", lead, where, effort, false);
+      const planner = await agentFor("planner", lead, where, effort, false, undefined, speed);
       // Every teammate is a new agent of its own, never one another work group already uses;
       // the first is the template tasks start from. Everything else is the hub's default
       // (docs/design/v4 §2.4): the Leader woken when the round stands still.
       const mates: Agent[] = [];
-      for (const m of team) mates.push(await agentFor("worker", m, where, m.effort || undefined, false, workPerm ?? null));
+      for (const m of team) mates.push(await agentFor("worker", m, where, m.effort || undefined, false, workPerm ?? null, m.speed || undefined));
       const run = await api.createRun({
         request: request.trim(),
         title: null,
@@ -604,10 +619,9 @@ export function HomeView() {
       save(CHAT_MODEL_KEY, c);
     },
   );
-  // Reasoning sits in the model chip's menu: a vendor that names it in the model ID (Cursor,
-  // Antigravity) offers the IDs its CLI has; any other its effort levels.
-  const variants = activeChoice && activePlugin && usesVariantReasoning(activePlugin.name) ? cursorVariantsOrdered(activePlugin.models, activeChoice.model) : [];
-  const nativeLevels = usesVariantReasoning(activePlugin?.name) && (variants.length > 1 || activePlugin?.name === "cursor") ? [] : levels;
+  // Reasoning sits in the model chip's menu, under the models: Effort and Speed rows. A vendor
+  // that names the effort in the model ID (Cursor, Antigravity) offers the IDs its CLI has.
+  const choices = reasoningChoices(activePlugin, activeChoice?.model);
   const pickVariant = (model: string) => {
     if (!activeChoice) return;
     const next = { ...activeChoice, model };
@@ -616,54 +630,10 @@ export function HomeView() {
       save(CHAT_MODEL_KEY, next);
     } else choose(next);
   };
-  const reasoningText =
-    variants.length > 1 && activeChoice
-      ? cursorModeLabel(activeChoice.model) === "默认"
-        ? ""
-        : cursorModeLabel(activeChoice.model)
-      : effortOn
-        ? effortLabel(effortOn)
-        : "";
-  const effortFooter =
-    variants.length > 1 && activeChoice ? (
-      <>
-        <span className="menu-footer-label">{t("home.effort")}</span>
-        <div className="effort-pills">
-          {variants.map((v) => (
-            <button key={v} type="button" className={`effort-pill ${v === activeChoice.model ? "on" : ""}`} title={v} onClick={() => pickVariant(v)}>
-              {cursorModeLabel(v)}
-            </button>
-          ))}
-        </div>
-      </>
-    ) : nativeLevels.length > 0 ? (
-      <>
-        <span className="menu-footer-label">{t("home.effort")}</span>
-        <div className="effort-pills">
-          <button type="button" className={`effort-pill ${!effortOn ? "on" : ""}`} onClick={() => setEffort("")}>
-            {t("home.effortDefault")}
-          </button>
-          {nativeLevels.map((l) => (
-            <button
-              key={l.value}
-              type="button"
-              className={`effort-pill ${effortOn === l.value ? "on" : ""}`}
-              onClick={() => setEffort(l.value)}
-            >
-              {l.label}
-            </button>
-          ))}
-        </div>
-      </>
-    ) : undefined;
-  /** "Sonnet 5.5 · 高": the name gives way when room is short, the reasoning keeps its words. */
-  const modelLabel = (name: string) => (
-    <span className={styles.modelLabel}>
-      <span className={styles.modelName}>{name}</span>
-      {reasoningText && <span className={styles.modelEffort}>· {reasoningText}</span>}
-    </span>
-  );
-  const reasoningTitle = reasoningText ? ` · ${t("home.effort")} ${reasoningText}` : "";
+  const reasoning = reasoningText(choices, { model: activeChoice?.model, effort: effortOn, speed: speedOn });
+  const effortFooter = reasoningFooter(choices, { model: activeChoice?.model, effort: effortOn, speed: speedOn, onEffort: setEffort, onSpeed: setSpeed, onVariant: pickVariant });
+  const modelLabel = (name: string) => <ModelChipLabel name={name} reasoning={reasoning} />;
+  const reasoningTitle = reasoning ? ` · ${reasoning}` : "";
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
   // @ names a helper: an agent already in this project, or a model to recruit one on.
   const mention = useMention(ref, setRequest, mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered));

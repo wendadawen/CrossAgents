@@ -1,4 +1,6 @@
-import { effortLabel } from "./models.ts";
+import type { ModelSpeed } from "@bindings/ModelSpeed";
+import type { PluginInfo } from "@bindings/PluginInfo";
+import { DEFAULT_EFFORT_LABEL, effortLabel, effortLevels, speedLabel, speedsOf } from "./models.ts";
 
 /** Vendors whose CLI encodes reasoning modes/effort directly in offered model IDs. */
 export function usesVariantReasoning(plugin: string | undefined): boolean {
@@ -39,11 +41,11 @@ export function cursorFamilies(models: readonly string[]): { base: string; varia
   return [...families].map(([base, variants]) => ({ base, variants }));
 }
 
-/** "claude-opus-5-thinking-high-fast" → "高 · Thinking · Fast"; a bare base is "默认". */
+/** "claude-opus-5-thinking-high-fast" → "High · Thinking · Fast"; a bare base is "Default". */
 export function cursorModeLabel(model: string): string {
   const mode = cursorMode(model);
   const parts = [mode.effort ? effortLabel(mode.effort) : "", mode.thinking ? "Thinking" : "", mode.fast ? "Fast" : ""].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "默认";
+  return parts.length ? parts.join(" · ") : DEFAULT_EFFORT_LABEL;
 }
 
 const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -90,4 +92,36 @@ export function cursorWith(models: readonly string[], model: string, change: Par
       };
       return score(a) - score(b);
     })[0];
+}
+
+/** What a model menu can offer for reasoning: the three rows of Cursor's one chip (the model is the list). */
+export type ReasoningChoices = {
+  /** Cursor / Antigravity encode effort in model IDs: a base's offered IDs, when it has several. */
+  variants: string[];
+  /** The effort levels the model takes, lowest first (none for a vendor that uses variants). */
+  levels: { value: string; label: string }[];
+  /** The speed tiers besides Standard (Codex's Fast and Ultrafast). */
+  speeds: ModelSpeed[];
+};
+
+export function reasoningChoices(plugin: PluginInfo | undefined, model: string | null | undefined): ReasoningChoices {
+  const variants = plugin && model && usesVariantReasoning(plugin.name) ? cursorVariantsOrdered(plugin.models, model) : [];
+  const byId = usesVariantReasoning(plugin?.name) && (variants.length > 1 || plugin?.name === "cursor");
+  return {
+    variants: variants.length > 1 ? variants : [],
+    levels: byId ? [] : effortLevels(plugin?.efforts_by_model?.[model ?? ""] ?? plugin?.efforts),
+    speeds: speedsOf(plugin, model),
+  };
+}
+
+/** Whether there is any row to show. */
+export function hasReasoning(choices: ReasoningChoices): boolean {
+  return choices.variants.length > 0 || choices.levels.length > 0 || choices.speeds.length > 0;
+}
+
+/** The chosen reasoning as a chip shows it: "High · Fast", "High · Thinking · Fast"; nothing for the defaults. */
+export function reasoningText(choices: ReasoningChoices, pick: { model: string | null | undefined; effort?: string; speed?: string }): string {
+  const effort = choices.variants.length > 0 && pick.model ? cursorModeLabel(pick.model) : pick.effort ? effortLabel(pick.effort) : "";
+  const speed = pick.speed ? speedLabel(choices.speeds, pick.speed) : "";
+  return [effort === DEFAULT_EFFORT_LABEL ? "" : effort, speed].filter(Boolean).join(" · ");
 }

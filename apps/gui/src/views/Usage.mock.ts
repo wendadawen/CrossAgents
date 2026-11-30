@@ -110,9 +110,9 @@ export function quota(): QuotaResponse {
           { egress: { ip: "192.0.2.44", asn: "AS45090", country: "CN", via_proxy: null, changed_at: ago(9 * 60) } },
         ),
         models: [
-          { id: "glm-5.3", name: "GLM-5.3", description: null, context_window: null, credit_multiplier: 0.69 },
-          { id: "hy4-preview", name: "Hy4 preview", description: null, context_window: null, credit_multiplier: 0.29 },
-          { id: "hy3", name: "Hy3", description: null, context_window: null, credit_multiplier: 0 },
+          { id: "glm-5.3", name: "GLM-5.3", description: null, context_window: null, speeds: [], credit_multiplier: 0.69 },
+          { id: "hy4-preview", name: "Hy4 preview", description: null, context_window: null, speeds: [], credit_multiplier: 0.29 },
+          { id: "hy3", name: "Hy3", description: null, context_window: null, speeds: [], credit_multiplier: 0 },
         ],
       },
       // Cursor's CLI reports the login, the email and the models; its quota lives on the
@@ -126,9 +126,9 @@ export function quota(): QuotaResponse {
           ["nova"],
         ),
         models: [
-          { id: "auto", name: "auto", description: null, context_window: null },
-          { id: "sonnet-4-thinking", name: "sonnet-4-thinking", description: null, context_window: null },
-          { id: "gpt-5", name: "gpt-5", description: null, context_window: null },
+          { id: "auto", name: "auto", description: null, context_window: null, speeds: [] },
+          { id: "sonnet-4-thinking", name: "sonnet-4-thinking", description: null, context_window: null, speeds: [] },
+          { id: "gpt-5", name: "gpt-5", description: null, context_window: null, speeds: [] },
         ],
       },
     ],
@@ -220,8 +220,8 @@ export function accountsScene(): MockState {
       api: { base_url: "http://127.0.0.1:3000/v1", key_hint: "x7Qe", models: ["claude-sonnet-4-5", "claude-opus-4-1"] },
     },
     models: [
-      { id: "claude-sonnet-4-5", name: "Sonnet 4.5", description: null, context_window: null },
-      { id: "claude-opus-4-1", name: "Opus 4.1", description: null, context_window: null },
+      { id: "claude-sonnet-4-5", name: "Sonnet 4.5", description: null, context_window: null, speeds: [] },
+      { id: "claude-opus-4-1", name: "Opus 4.1", description: null, context_window: null, speeds: [] },
     ],
   });
   state.quota.accounts.push({

@@ -648,6 +648,12 @@ pub trait DriverSession: Send + Sync {
         Err(unsupported("set_model"))
     }
 
+    /// The speed tier for the following turns (a [`crate::ModelSpeed::id`]); `None` is the
+    /// standard speed. Only a driver whose CLI has speed tiers takes it.
+    async fn set_speed(&self, _speed: Option<&str>) -> Result<(), CoreError> {
+        Err(unsupported("set_speed"))
+    }
+
     /// Summarizes the history to free context.
     async fn compact(&self) -> Result<(), CoreError> {
         Err(unsupported("compact"))

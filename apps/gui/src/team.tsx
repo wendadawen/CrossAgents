@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Icon, VendorMark } from "./components";
-import { effortLevels } from "./lib/models";
+import { effortLevels, speedKept, speedsOf } from "./lib/models";
 import { type Member, nextMember, teamLine } from "./lib/team";
 import { sameChoice, useModelChoices } from "./modelChoices";
 import { ChipMenu } from "./menu";
@@ -19,7 +19,7 @@ function withModel(member: Member, model: string | null, plugins: PluginInfo[]):
   const next = model ?? member.model;
   const plugin = plugins.find((p) => p.name === member.plugin);
   const levels = effortLevels(plugin?.efforts_by_model?.[next] ?? plugin?.efforts);
-  return { ...member, model: next, effort: levels.some((l) => l.value === member.effort) ? member.effort : "" };
+  return { ...member, model: next, effort: levels.some((l) => l.value === member.effort) ? member.effort : "", speed: speedKept(speedsOf(plugin, next), member.speed) };
 }
 
 export function MemberRow({
@@ -65,7 +65,9 @@ export function MemberRow({
           plugin={plugins?.find((p) => p.name === value.plugin)}
           model={value.model}
           effort={value.effort}
+          speed={value.speed}
           onChange={(model, effort) => onChange({ ...value, model: model ?? value.model, effort })}
+          onSpeed={(speed) => onChange({ ...value, speed })}
         />
       </div>
     </div>

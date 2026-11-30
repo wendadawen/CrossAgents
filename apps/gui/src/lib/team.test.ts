@@ -23,6 +23,9 @@ test("a member added follows the last one", () => {
 test("a remembered team is read back only whole", () => {
   assert.deepEqual(parseTeam([{ plugin: "claude", model: "m", effort: "low" }]), [{ plugin: "claude", model: "m", effort: "low" }]);
   assert.deepEqual(parseTeam([{ plugin: "claude", model: "m" }]), [{ plugin: "claude", model: "m", effort: "" }]);
+  // A teammate's speed tier is remembered too; Standard is not written down.
+  assert.deepEqual(parseTeam([{ plugin: "codex", model: "m", effort: "high", speed: "priority" }]), [{ plugin: "codex", model: "m", effort: "high", speed: "priority" }]);
+  assert.deepEqual(parseTeam([{ plugin: "codex", model: "m", effort: "", speed: "" }]), [{ plugin: "codex", model: "m", effort: "" }]);
   assert.equal(parseTeam([]), undefined);
   assert.equal(parseTeam([{ plugin: "claude" }]), undefined);
   assert.equal(parseTeam("x"), undefined);

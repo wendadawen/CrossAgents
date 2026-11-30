@@ -18,6 +18,7 @@ const plugin = (name: string, models: string[]): PluginInfo => ({
   capabilities: {} as Capabilities,
   efforts: [],
   efforts_by_model: {},
+  speeds_by_model: {},
 });
 
 const account = (id: string, provider: string, logged_in: boolean): AccountQuota => ({

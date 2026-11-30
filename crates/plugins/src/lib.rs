@@ -220,6 +220,7 @@ pub(crate) fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
                 description: None,
                 context_window: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
             })
             .collect(),

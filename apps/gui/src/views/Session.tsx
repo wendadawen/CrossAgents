@@ -31,7 +31,7 @@ import { parseDiff, tailLines, type DiffFile } from "../lib/diff";
 import { errorHint } from "../lib/errors";
 import { isModerationError } from "../lib/moderation";
 import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat } from "../lib/toolcall";
-import { effortLabel, prettyModel } from "../lib/models";
+import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../lib/models";
 import { useChatProfile } from "../lib/chatProfile";
 import { clock, range } from "../lib/time";
 import { useRunSideResize } from "./useRailResize";
@@ -1344,10 +1344,10 @@ function WorkNote({ work }: { work: WorkDecision }) {
   );
 }
 
-/** "模型 Haiku → Sonnet · 推理 默认 → 低": only what changed. The agent is told the same with its next message. */
+/** "模型 Haiku → Sonnet · 推理 Default → Low": only what changed. The agent is told the same with its next message. */
 function SwitchNote({ change }: { change: ModelSwitch }) {
   const model = (m: string | null) => (m ? prettyModel(m) : "默认模型");
-  const effort = (e: string | null) => (e ? effortLabel(e) : "默认");
+  const effort = (e: string | null) => (e ? effortLabel(e) : DEFAULT_EFFORT_LABEL);
   const parts: string[] = [];
   if (change.model !== change.from_model) parts.push(`模型 ${model(change.from_model)} → ${model(change.model)}`);
   if (change.effort !== change.from_effort) parts.push(`推理 ${effort(change.from_effort)} → ${effort(change.effort)}`);

@@ -365,7 +365,8 @@ export const api = {
    * reports them (a session has started). */
   agentCommands: (key: string) => request<AgentCommandsResponse>("GET", `/v1/agents/${enc(key)}/commands`),
   stopAgent: (key: string) => request<void>("POST", `/v1/agents/${enc(key)}/stop`),
-  setModel: (key: string, model: string | null, effort?: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/model`, { model, effort }),
+  /** `effort` and `speed`: absent keeps the agent's, empty goes back to the model's default / Standard. */
+  setModel: (key: string, model: string | null, effort?: string, speed?: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/model`, { model, effort, speed }),
   renameAgent: (key: string, name: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/name`, { name }),
   setTopic: (key: string, topic: string | null) => request<Agent>("POST", `/v1/agents/${enc(key)}/topic`, { topic }),
   setAgentCwd: (key: string, cwd: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/cwd`, { cwd }),
@@ -484,7 +485,7 @@ export const api = {
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),
   createRun: (req: CreateRunRequest) => request<Run>("POST", "/v1/runs", req),
-  approveRun: (key: string, req: ApproveRunRequest = { policy: null, max_parallel: null, assignees: null }) =>
+  approveRun: (key: string, req: ApproveRunRequest = { policy: null, max_parallel: null, assignees: null, overrides: null }) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/approve`, req),
   rejectRun: (key: string, req: RejectRunRequest) =>
     request<RunDetail>("POST", `/v1/runs/${enc(key)}/reject`, req),

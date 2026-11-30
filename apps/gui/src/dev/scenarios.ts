@@ -39,6 +39,19 @@ export type Scenario = {
 };
 
 /** Fills a React-controlled input as a person would, so its `onChange` runs. */
+/** A Codex whose login lists three models, the first two with Fast and Ultrafast (`service_tiers`). */
+function withCodexSpeeds(plugins: PluginInfo[]): void {
+  const codex = plugins.find((p) => p.name === "codex")!;
+  const levels = ["low", "medium", "high", "xhigh", "max", "ultra"];
+  const fast = { id: "priority", name: "Fast" };
+  const ultrafast = { id: "ultrafast", name: "Ultrafast" };
+  codex.models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"];
+  codex.all_models = codex.models;
+  codex.efforts = ["low", "medium", "high"];
+  codex.efforts_by_model = Object.fromEntries(codex.models.map((m) => [m, levels]));
+  codex.speeds_by_model = { "gpt-6.2-sol": [fast, ultrafast], "gpt-6.2-astra": [fast, ultrafast], "gpt-6.1-terra": [fast] };
+}
+
 function typeInto(selector: string, value: string) {
   const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
   if (!input) throw new Error(`scenario: no ${selector}`);
@@ -136,6 +149,7 @@ export const SCENARIOS: Scenario[] = [
           capabilities: capabilitiesOf("codex-native"),
           efforts: ["low", "medium", "high"],
           efforts_by_model: { "gpt-5.3-codex": ["low", "medium", "high", "xhigh"] },
+          speeds_by_model: {},
           cli: { installed: true, probing: false, version: "0.172.0", below_minimum: false, unverified: false, can_upgrade: false, self_checking: false } as PluginInfo["cli"],
         },
         {
@@ -149,6 +163,7 @@ export const SCENARIOS: Scenario[] = [
           capabilities: capabilitiesOf("claude-native"),
           efforts: ["low", "medium", "high"],
           efforts_by_model: {},
+          speeds_by_model: {},
           cli: { installed: true, probing: false, version: "2.1.80", below_minimum: false, unverified: false, can_upgrade: false, self_checking: false } as PluginInfo["cli"],
         },
       ];
@@ -313,7 +328,7 @@ export const SCENARIOS: Scenario[] = [
       { at: 400, act: () => document.querySelector<HTMLButtonElement>('[data-task="a"] button[title^="Cursor 思考模式"]')?.click() },
       { at: 650, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "Thinking")?.click() },
       { at: 900, act: () => document.querySelector<HTMLButtonElement>('[data-task="b"] button[title="推理强度"]')?.click() },
-      { at: 1150, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "高")?.click() },
+      { at: 1150, act: () => [...document.querySelectorAll<HTMLButtonElement>(".menu-item")].find((b) => b.querySelector(".menu-label")?.textContent === "High")?.click() },
       { at: 2100, act: () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("批准并开工"))?.click() },
       { at: 2600, act: () => {
         const made = state.agents.filter((a) => !originalIds.has(a.id));
@@ -332,9 +347,9 @@ export const SCENARIOS: Scenario[] = [
     const account = state.quota.accounts.find((a) => a.account.provider === "claude")!;
     state.quota.accounts = state.quota.accounts.filter((a) => a.account.provider !== "claude" || a === account);
     account.models = [
-      { id: "opus", name: "Opus 5.5", description: "For complex work", context_window: null },
-      { id: "sonnet", name: "Sonnet 5.5", description: null, context_window: null },
-      { id: "claude-opus-5", name: "Opus 5", description: null, context_window: null },
+      { id: "opus", name: "Opus 5.5", description: "For complex work", context_window: null, speeds: [] },
+      { id: "sonnet", name: "Sonnet 5.5", description: null, context_window: null, speeds: [] },
+      { id: "claude-opus-5", name: "Opus 5", description: null, context_window: null, speeds: [] },
     ];
     return { state, route: "#/", script: [
       { at: 200, act: () => {
@@ -535,6 +550,7 @@ export const SCENARIOS: Scenario[] = [
       capabilities: capabilitiesOf("kimi"),
       efforts: [],
       efforts_by_model: {},
+      speeds_by_model: {},
     };
     scene.state.plugins = [...scene.state.plugins, kimi];
     scene.state.quota.accounts = [...scene.state.quota.accounts, signedOutKimi()];
@@ -641,7 +657,40 @@ export const SCENARIOS: Scenario[] = [
       ],
     };
   } },
-  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/工作组、模型 · 推理、工作区都在输入框底栏一行；推理选「高」，芯片写「模型 · 高」", build: () => {
+  { key: "codex-speed-home", label: "新对话 · Codex 速度档", hint: "首页单人：Codex 模型芯片，菜单底部 Effort / Speed 两行（Standard / Fast / Ultrafast），芯片写「gpt-6.2-sol · High · Fast」；点芯片展开", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    withCodexSpeeds(state.plugins);
+    localStorage.setItem("crossagents.mode", JSON.stringify("chat"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.setItem("crossagents.chatModel", JSON.stringify({ plugin: "codex", model: "gpt-6.2-sol" }));
+    localStorage.setItem("crossagents.chatEffort", JSON.stringify("high"));
+    localStorage.setItem("crossagents.chatSpeed", JSON.stringify("priority"));
+    return { state, route: "#/", script: [] };
+  } },
+  { key: "codex-speed-session", label: "会话 · Codex 速度档", hint: "会话里的模型芯片：Codex 的 Effort / Speed 两行，选中 High 和 Fast；点芯片展开", build: () => {
+    const scene = soloSession();
+    const [agent] = scene.state.agents;
+    agent.plugin = "codex";
+    agent.model = "gpt-6.2-sol";
+    agent.config = { effort: "high", speed: "priority" };
+    withCodexSpeeds(scene.state.plugins);
+    return scene;
+  } },
+  { key: "codex-speed-team", label: "队员 · Codex 速度档", hint: "首页工作组的选项：队员的推理芯片里 Effort / Speed 分两组；点队员的推理芯片展开", build: () => {
+    const { ada, rex, mia, sam } = team();
+    const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
+    withCodexSpeeds(state.plugins);
+    localStorage.setItem("crossagents.mode", JSON.stringify("run"));
+    localStorage.setItem("crossagents.workspace", wsKey(REPO));
+    localStorage.removeItem("crossagents.lead");
+    localStorage.setItem("crossagents.team", JSON.stringify([
+      { plugin: "codex", model: "gpt-6.2-sol", effort: "high", speed: "priority" },
+      { plugin: "codex", model: "gpt-6.1-terra", effort: "medium" },
+    ]));
+    return { state, route: "#/", script: [{ at: 400, act: () => document.querySelector<HTMLButtonElement>(".options-btn")?.click() }] };
+  } },
+  { key: "home-chat", label: "新对话 · 单人", hint: "首页单人：单人/工作组、模型 · 推理、工作区都在输入框底栏一行；推理选「High」，芯片写「模型 · High」", build: () => {
     const { ada, rex, mia, sam } = team();
     const state: MockState = { ...emptyHub(), agents: [ada, rex, mia, sam], quota: quota() };
     localStorage.setItem("crossagents.mode", JSON.stringify("chat"));

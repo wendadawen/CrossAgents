@@ -79,6 +79,9 @@ pub struct ThreadSettings {
     /// `read-only`, `workspace-write`, `danger-full-access`.
     pub sandbox: String,
     pub mcp_servers: Vec<McpServerSpec>,
+    /// The speed tier (`priority`, `ultrafast`) from the agent's `config.speed`; `None` is
+    /// the standard speed and sends nothing.
+    pub service_tier: Option<String>,
 }
 
 impl ThreadSettings {
@@ -86,6 +89,9 @@ impl ThreadSettings {
         let mut params = Map::new();
         if let Some(model) = &self.model {
             params.insert("model".into(), model.clone().into());
+        }
+        if let Some(tier) = &self.service_tier {
+            params.insert("serviceTier".into(), tier.clone().into());
         }
         params.insert("cwd".into(), self.cwd.clone().into());
         params.insert("approvalPolicy".into(), self.approval_policy.clone().into());
@@ -163,6 +169,7 @@ pub fn turn_start(
     prompt: &crossagents_core::Prompt,
     model: Option<&str>,
     effort: Option<&str>,
+    service_tier: Option<Option<&str>>,
 ) -> Value {
     let mut params = Map::new();
     params.insert("threadId".into(), thread_id.into());
@@ -172,6 +179,18 @@ pub fn turn_start(
     }
     if let Some(effort) = effort {
         params.insert("effort".into(), effort.into());
+    }
+    // Codex keeps the tier for the thread's later turns. Nothing is sent for a thread that
+    // never had one; `Some(None)` (a tier that was picked, then dropped) is JSON null, which
+    // takes the thread back to the standard speed.
+    match service_tier {
+        Some(Some(tier)) => {
+            params.insert("serviceTier".into(), tier.into());
+        }
+        Some(None) => {
+            params.insert("serviceTier".into(), Value::Null);
+        }
+        None => {}
     }
     Value::Object(params)
 }
@@ -791,10 +810,12 @@ mod tests {
                 args: vec!["mcp".into()],
                 env: BTreeMap::from([("CROSSAGENTS_AGENT_TOKEN".into(), "t".into())]),
             }],
+            service_tier: Some("priority".into()),
         };
         let start = thread_start(&settings, Some("You are w1."));
         assert_eq!(start["model"], "gpt-6-luna");
         assert_eq!(start["developerInstructions"], "You are w1.");
+        assert_eq!(start["serviceTier"], "priority");
         let server = &start["config"]["mcp_servers"]["crossagents"];
         assert_eq!(server["command"], "/bin/crossagents");
         assert_eq!(server["env"]["CROSSAGENTS_AGENT_TOKEN"], "t");
@@ -811,11 +832,13 @@ mod tests {
             "t1",
             &ThreadSettings {
                 model: None,
+                service_tier: None,
                 ..settings
             },
         );
         assert_eq!(resume["threadId"], "t1");
         assert!(resume.get("model").is_none());
+        assert!(resume.get("serviceTier").is_none());
     }
 
     #[test]
@@ -1146,7 +1169,7 @@ mod attachment_tests {
                 },
             ],
         };
-        let params = turn_start("t", &prompt, None, None);
+        let params = turn_start("t", &prompt, None, None, None);
         let input = params["input"].as_array().unwrap();
         assert_eq!(input[0]["text"], "see");
         assert_eq!(input[1], json!({ "type": "localImage", "path": png }));

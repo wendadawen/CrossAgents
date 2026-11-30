@@ -22,9 +22,9 @@ export type ChatChoice = { plugin: string; model: string; account?: string };
 /**
  * The agent a new chat is made as (chat mode, no existing session): titled by its first
  * message, with its login and — unless it is one typed with `@` for another vendor — the
- * composer's effort.
+ * composer's effort and speed.
  */
-export function newChatRequest(choice: ChatChoice, text: string, cwd: string, effort?: string): CreateAgentRequest {
+export function newChatRequest(choice: ChatChoice, text: string, cwd: string, effort?: string, speed?: string): CreateAgentRequest {
   return {
     topic: chatTitle(text, 60),
     plugin: choice.plugin,
@@ -32,7 +32,7 @@ export function newChatRequest(choice: ChatChoice, text: string, cwd: string, ef
     model: choice.model,
     role: "worker",
     cwd,
-    config: { ...(choice.account ? { account: choice.account } : {}), ...(effort ? { effort } : {}) },
+    config: { ...(choice.account ? { account: choice.account } : {}), ...(effort ? { effort } : {}), ...(speed ? { speed } : {}) },
     profile: { display_name: null, title: null, avatar: null, avatar_image: null, color: null, persona: null },
   };
 }

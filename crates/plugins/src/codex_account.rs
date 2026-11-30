@@ -748,6 +748,7 @@ impl AccountProvider for CodexAccounts {
                         description: m["description"].as_str().map(str::to_owned),
                         context_window: m["context_window"].as_u64(),
                         credit_multiplier: None,
+                        speeds: crossagents_drivers::codex_native::parse_model_speeds(m),
                         efforts: crossagents_drivers::codex_native::parse_model_efforts(m),
                         id,
                     },
@@ -1145,6 +1146,10 @@ pub(crate) mod tests {
               "supported_reasoning_levels": [
                   { "effort": "low" }, { "effort": "medium" }, { "effort": "high" },
                   { "effort": "xhigh" }, { "effort": "max" }, { "effort": "ultra" }
+              ],
+              "service_tiers": [
+                  { "id": "priority", "name": "Fast", "description": "2x speed" },
+                  { "id": "ultrafast", "name": "Ultrafast", "description": "latency-sensitive" }
               ] },
             { "slug": "legacy", "display_name": "Legacy", "visibility": "list", "priority": 10 }
         ]});
@@ -1166,6 +1171,14 @@ pub(crate) mod tests {
         );
         assert_eq!(models[1].efforts, Some(vec!["low".into(), "high".into()]));
         assert_eq!(models[2].efforts, None);
+        // The speed tiers a model lists are carried with their own names; the others have none.
+        let speeds: Vec<_> = models[0]
+            .speeds
+            .iter()
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
+        assert_eq!(speeds, [("priority", "Fast"), ("ultrafast", "Ultrafast")]);
+        assert!(models[1].speeds.is_empty() && models[2].speeds.is_empty());
     }
 
     #[tokio::test]

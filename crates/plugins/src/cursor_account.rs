@@ -656,6 +656,7 @@ fn models_of(text: &str) -> Vec<ModelInfo> {
             description: None,
             context_window: None,
             credit_multiplier: None,
+            speeds: Vec::new(),
             efforts: None,
         });
     }
@@ -675,6 +676,7 @@ fn fallback_models() -> Vec<ModelInfo> {
                     description: None,
                     context_window: None,
                     credit_multiplier: None,
+                    speeds: Vec::new(),
                     efforts: None,
                 })
                 .collect()

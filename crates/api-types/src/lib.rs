@@ -435,7 +435,11 @@ pub struct SetModelRequest {
     /// current one, empty goes back to the model's default. Kept in `config.effort`.
     #[serde(default)]
     #[ts(optional)]
-    pub effort: Option<String>,
+    pub effort: Option<String>,    /// Speed tier for the following turns (a `ModelSpeed::id`, e.g. "priority"); absent keeps
+    /// the current one, empty goes back to the standard speed. Kept in `config.speed`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub speed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -914,6 +918,10 @@ pub struct PluginInfo {
     /// all; one not named takes `efforts`.
     #[serde(default)]
     pub efforts_by_model: std::collections::BTreeMap<String, Vec<String>>,
+    /// Per-model speed tiers besides the standard one (Codex's Fast and Ultrafast), as the
+    /// logins report them; a model not named here has none.
+    #[serde(default)]
+    pub speeds_by_model: std::collections::BTreeMap<String, Vec<crossagents_core::ModelSpeed>>,
     /// Where its CLI is on this machine, for native drivers; `None` for ACP agents
     /// (docs/DESIGN.md §9.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]

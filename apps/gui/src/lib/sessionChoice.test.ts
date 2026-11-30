@@ -18,6 +18,9 @@ test("a new chat is made as the same agent request as before", () => {
     account: "claude-max",
     effort: "high",
   });
+  // The speed tier goes in the config beside the effort; Standard says nothing.
+  assert.deepEqual(newChatRequest({ plugin: "codex", model: "gpt-6.2-sol" }, "hi", "", "high", "priority").config, { effort: "high", speed: "priority" });
+  assert.deepEqual(newChatRequest({ plugin: "codex", model: "gpt-6.2-sol" }, "hi", "", undefined, undefined).config, {});
 });
 
 test("states have a readable name", () => {

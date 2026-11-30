@@ -33,7 +33,7 @@ pub mod tool;
 pub use account::{
     ACCOUNT_ENV_NAMES, API_KEY_FILE, Account, AccountApi, AccountProvider, AccountStatus, Credits,
     DataSource, EGRESS_ENV, EgressPolicy, EgressRecord, LimitGroup, LoginCommand,
-    MACHINE_LOGIN_LABEL, ModelInfo, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, RateWindow, RequestUsage,
+    MACHINE_LOGIN_LABEL, ModelInfo, ModelSpeed, RELAY_BASE_URL_ENV, RELAY_KEY_ENV, RateWindow, RequestUsage,
     ResetCredit, SessionUsage, TokenTotals, account_env_keys_among, api_key_hint,
     inherited_account_env_keys, is_inherited_account_env_key, machine_login_only_message,
     mask_email, read_api_key, remove_api_key, terminal_unset_names, write_api_key,

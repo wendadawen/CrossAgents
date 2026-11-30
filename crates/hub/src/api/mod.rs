@@ -1723,12 +1723,54 @@ async fn set_model(
         .map(|m| m.trim().to_owned())
         .filter(|m| !m.is_empty());
     let effort = req.effort.map(|e| e.trim().to_owned());
+    let key = AgentKey::parse(&key);
+    let speed = compatible_speed(&state, &key, model.as_deref(), req.speed).await;
     Ok(Json(
-        state
-            .runtime
-            .set_model(&AgentKey::parse(&key), model, effort)
-            .await?,
+        state.runtime.set_model(&key, model, effort, speed).await?,
     ))
+}
+
+/// The speed tier to store for a model switch: what was asked for (or the agent's current
+/// one), unless the logins report that the model does not offer it, then the standard speed
+/// (`Some("")`). `None` leaves the agent's speed alone. A model the logins have not reported
+/// yet keeps the speed: the cache may simply not be loaded.
+async fn compatible_speed(
+    state: &AppState,
+    key: &AgentKey,
+    model: Option<&str>,
+    asked: Option<String>,
+) -> Option<String> {
+    let asked = asked.map(|s| s.trim().to_owned());
+    let Ok(agent) = state.store().get_agent(key).await else {
+        return asked;
+    };
+    let current = agent
+        .config
+        .get("speed")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let target = asked.as_deref().or(current).unwrap_or("");
+    let model = model.or(agent.model.as_deref());
+    if target.is_empty() {
+        return asked;
+    }
+    let Some(model) = model else {
+        return asked;
+    };
+    if !state
+        .accounts
+        .offered_models(&agent.plugin)
+        .await
+        .iter()
+        .any(|m| m == model)
+    {
+        return asked;
+    }
+    let offered = state.accounts.offered_model_speeds(&agent.plugin).await;
+    let takes = offered
+        .get(model)
+        .is_some_and(|speeds| speeds.iter().any(|s| s.id == target));
+    if takes { asked } else { Some(String::new()) }
 }
 
 /// Lets an agent that runs outside the hub join: a fresh token (the previous one stops
@@ -2535,6 +2577,8 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
                 by_model
             }
         },
+        // Only Codex has speed tiers; what its logins report per model (`service_tiers`).
+        speeds_by_model: state.accounts.offered_model_speeds(name).await,
         cli,
     }
 }

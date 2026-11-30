@@ -533,7 +533,7 @@ impl AgentHost for HubHost {
 
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError> {
         self.runtime
-            .set_model(&AgentKey::Id(agent), model, None)
+            .set_model(&AgentKey::Id(agent), model, None, None)
             .await
     }
 

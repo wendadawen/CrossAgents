@@ -146,7 +146,7 @@
   .home-composer .bar-chips > .chip-model {
     flex: 0 0 auto;
     min-width: 84px;
-    max-width: 150px;
+    max-width: min(240px, 100%);
   }
 
   .home-composer .bar-chips > .chip-reasoning {

@@ -243,6 +243,7 @@ impl AntigravityAccounts {
                 id,
                 description: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
             })
             .collect();
@@ -376,6 +377,7 @@ impl AccountProvider for AntigravityAccounts {
                 description: None,
                 context_window: None,
                 credit_multiplier: None,
+                speeds: Vec::new(),
                 efforts: None,
             })
             .collect::<Vec<_>>();

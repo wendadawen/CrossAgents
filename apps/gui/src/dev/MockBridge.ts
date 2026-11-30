@@ -1596,7 +1596,7 @@ export class MockBridge implements CrossAgentsBridge {
               note: null,
               login_unknown: false,
             },
-            models: (req.api?.models ?? []).map((m) => ({ id: m, name: m, description: null, context_window: null })),
+            models: (req.api?.models ?? []).map((m) => ({ id: m, name: m, description: null, context_window: null, speeds: [] })),
             agents: [],
           },
         ];

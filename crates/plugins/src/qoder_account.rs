@@ -123,6 +123,7 @@ impl QoderAccounts {
                     description: None,
                     context_window: None,
                     credit_multiplier: None,
+                    speeds: Vec::new(),
                     // `--list-models` says only id and display name.
                     efforts: None,
                 })

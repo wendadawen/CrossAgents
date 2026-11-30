@@ -1,0 +1,3 @@
+/* One labelled row in the footer of a model menu: "Effort  [Default] [Low] …", "Speed  [Standard] [Fast]".
+   The label has a column of its own, so a row of pills that wraps stays under its own pills. */
+.row { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); align-items: first baseline; gap: var(--space-2); }
