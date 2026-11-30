@@ -69,6 +69,7 @@ import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
 import { ContextUsageButton } from "../contextusage";
 import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
+import { sessionOfOf } from "../lib/relations";
 import { IconButton } from "../ui/IconButton";
 import { PinIcon } from "../ui/PinIcon";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
@@ -309,6 +310,19 @@ export function SessionView({
   // absent; fetching every run's detail for every session and event would be too expensive.
   const associated = [...new Map([...runs, ...(ledRuns.data ?? [])].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) => d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })));
+  // An execution session's way back to the team conversation: the task it holds now, else (its
+  // claim is released once the task is delivered, reviewed or interrupted) the latest task of the
+  // runs we know that names it. Not an execution session: none, so its header stays a plain one.
+  const heldTask = execution.data?.execution;
+  const sessionKey = sessionOfOf(agent)?.task_key;
+  const backTask = !sessionOfOf(agent)
+    ? undefined
+    : heldTask?.task_id
+      ? { id: heldTask.task_id, run: heldTask.run_id }
+      : tasks
+          .slice()
+          .sort((a, b) => Number(b.task.key === sessionKey) - Number(a.task.key === sessionKey) || b.task.updated_at.localeCompare(a.task.updated_at))
+          .map(({ run, task }) => ({ id: task.id, run: run.id }))[0];
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, transcript.error);
   const led = ledRuns.data ?? [];
@@ -356,6 +370,7 @@ export function SessionView({
           execution={execution.data?.execution}
           reloadExecution={execution.reload}
           extras={head}
+          backTask={backTask}
           onOpenCouncil={() => setCouncilOpen(true)}
           onClose={onClose ?? onClosePane}
         />
@@ -607,6 +622,7 @@ function Header({
   execution: x,
   reloadExecution,
   extras,
+  backTask,
   onOpenCouncil,
   onClose,
 }: {
@@ -617,6 +633,8 @@ function Header({
   execution?: Execution;
   reloadExecution: () => void;
   extras?: HeaderExtras;
+  /** An execution session's task, for the way back to its team conversation. */
+  backTask?: { id: string; run: string };
   onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
@@ -664,7 +682,7 @@ function Header({
   return (
     <>
       <div className="topbar ca-chat-head">
-        {task ? <BackToTeam task={task} /> : <NarrowBackButton label="返回对话列表" />}
+        {backTask ? <BackToTeam task={backTask} /> : <NarrowBackButton label="返回对话列表" />}
         <span className="who-block ca-chat-titles">
           {titled ? (
             extras!.title
