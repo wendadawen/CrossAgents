@@ -15,7 +15,7 @@ import { lessonsScene } from "../views/Lessons/Lessons.mock";
 import { agent, ago, capabilitiesOf, devices, NOTES_REPO, planned, REPO, run, say, team, think, tool, transcript, turn, uid } from "./fixtures";
 import { openFile } from "../FileViewer";
 import { docksNow, openBeside, openTool, placeTab, shutTab } from "../panes";
-import { setBottomHeight, setSidebarWidth, setToolsWidth, SIDEBAR } from "../lib/widths";
+import { setBottomHeight } from "../lib/widths";
 import { newTerminal } from "../terminal";
 import { openBrowserTab } from "../browser";
 import type { AccountQuota } from "@bindings/AccountQuota";
@@ -227,16 +227,7 @@ export const SCENARIOS: Scenario[] = [
       return { state, script: [], route: "#/" };
     },
   },
-  { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => {
-    const scene = workRounds();
-    // A work group lives under its project now, so the width has to leave its name readable:
-    // start from the default whatever the last preview left behind.
-    return { ...scene, script: [{ at: 200, act: () => setSidebarWidth(SIDEBAR.initial) }, ...scene.script] as Step[] };
-  } },
-  { key: "work-rounds-tight", label: "工作组：最窄侧栏", hint: "同一个场景在 200px 的侧栏里：项目下的工作组只标原地，worktree 只在 tooltip 里说，名字仍然读得出来", build: () => {
-    const scene = workRounds();
-    return { ...scene, script: [{ at: 200, act: () => setSidebarWidth(SIDEBAR.min) }, ...scene.script] as Step[] };
-  } },
+  { key: "work-rounds", label: "工作组：三轮", hint: "同一个对话里连着三轮：第一轮已落地，第二轮没落地，第三轮叠在它上面；右侧「各轮」切换，对话里的分隔跟着走；侧栏里工作组落在各自的项目下，一个项目只列最近三个", build: () => workRounds() },
   { key: "work-phone", label: "工作组：真机上那一屏", hint: "手机上报问题的那一屏：标题比屏幕宽、一轮六个任务做完两个、编排排了一条消息、回复里有长路径和长链接（docs/design/v4/phone-real）", build: () => workPhone() },
   { key: "relay-needyou", label: "接力链 · 需要你 · 按产出命名", hint: "每条任务线一行接力链；问题在时间线里点选回答；折叠的步骤按产出命名，产物在下面", build: () => relayScene() },
   { key: "relay-needyou-steps", label: "按产出命名的步骤", hint: "折叠的步骤读作「改了 3 个文件 · 跑了测试：通过 · 出了 1 张图」，缩略图和路径就在那一行下面（这个问题已在别处答完，好让对话有地方）", build: () => {
@@ -1333,6 +1324,24 @@ SCENARIOS.push({
   build: () => SCENARIOS[0].build(),
 });
 
+/** The shell's banners: the link to the hub is down and an update is waiting (docs/design/v5 README §5 Banner). */
+SCENARIOS.push({
+  key: "v5-offline",
+  label: "v5 断开和有更新",
+  hint: "顶部两条横幅：与中心连接中断（错误，可重连、可关）、发现新版本（提示，稍后 / 立即更新）；下面是一个在进行中的对话",
+  build: () => {
+    const scene = oauthRun("running");
+    return {
+      ...scene,
+      state: {
+        ...scene.state,
+        remote: { phase: "offline", detail: "与中心连接中断" },
+        update: { state: "available", current: __BUILD__.version, version: "9.9.9", size: 48_000_000, checked_at: new Date().toISOString() },
+      },
+    };
+  },
+});
+
 export const DEFAULT_SCENARIO = "running";
 
 /** A Kimi login that has never signed in: its plugin's models stay listed, disabled. */
@@ -1589,7 +1598,6 @@ function filesPaneNarrow() {
   return {
     ...scene,
     script: [
-      { at: 350, act: () => setToolsWidth(420, true) },
       { at: 550, act: () => openTool("files", { agent: nova.name }) },
       { at: 850, act: () => clickNode("docs") },
       { at: 1150, act: () => clickNode("cli.md") },
@@ -1604,7 +1612,6 @@ function filesPaneWide() {
   return {
     ...scene,
     script: [
-      { at: 350, act: () => setToolsWidth(860, true) },
       { at: 550, act: () => openTool("files", { agent: nova.name }) },
       { at: 850, act: () => clickNode("docs") },
       { at: 1150, act: () => clickNode("cli.md") },

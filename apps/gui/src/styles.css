@@ -241,13 +241,8 @@ a.chip:hover { text-decoration: none; background: var(--selected); }
   background: var(--page); padding: var(--panel-gap); column-gap: var(--panel-gap);
 }
 .app.with-drawer { grid-template-columns: var(--sidebar-width, 264px) minmax(0, 1fr) var(--tools-width, 420px); }
-/* Drag handles on the docked columns' inner edges (lib/widths.ts). */
-.col-edge { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 30; cursor: col-resize; touch-action: none; }
-.col-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 0.12s; }
-.col-edge:hover::after, body.col-resizing .col-edge::after { background: var(--accent); }
-.sidebar-edge { left: calc(var(--panel-gap) + var(--sidebar-width) + var(--panel-gap) / 2 - 4px); }
 .sidebar-rail-edge { left: calc(var(--panel-gap) + 44px + var(--panel-gap) / 2 - 4px); }
-.tools-edge { right: calc(var(--panel-gap) + var(--tools-width) + var(--panel-gap) / 2 - 4px); }
+
 body.col-resizing { cursor: col-resize; user-select: none; }
 /* The conversations and, under them, the bottom dock. */
 .center-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -419,7 +414,7 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .page { flex: 1; overflow: auto; }
 .page-inner { max-width: 860px; margin: 0 auto; padding: 24px; }
 
-.drawer { border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.drawer { flex: 1 1 0%; background: var(--surface); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .drawer .topbar { padding: 10px 16px; }
 .drawer .body { flex: 1; overflow: auto; padding: 16px; }
 .drawer h2 { margin-top: 18px; }
@@ -1388,12 +1383,6 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .bg-meta { overflow-wrap: anywhere; }
 .bg-others > summary { cursor: pointer; padding: 2px 0 8px; }
 .bg-others[open] > summary { margin-bottom: 4px; }
-/* Floating (App adds .drawer-float when docking would squeeze the conversation). */
-.app.drawer-float .drawer {
-  position: fixed; z-index: 40; top: var(--panel-gap); right: var(--panel-gap); bottom: var(--panel-gap);
-  width: min(420px, calc(100vw - 2 * var(--panel-gap) - 24px)); box-shadow: var(--shadow-float); border-radius: var(--radius-lg);
-}
-
 /* Settings. */
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
 /* Settings, after Codex's: a section list on the left, cards of rows on the right. */
@@ -1578,7 +1567,6 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .health.warn { background: var(--warn-bg); color: var(--warn-text); }
 .health.danger { background: var(--danger-bg); color: var(--danger-text); }
 
-
 /* Categorical series colours (dataviz reference palette, validated for both modes). Assigned in
    this order to entities that keep their slot (accounts in list order), never cycled. */
 :root {
@@ -1698,7 +1686,6 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 /* Sidebar collapsed to minimalist 44px icon rail (Ctrl+B). */
 .app.no-sidebar { grid-template-columns: 44px minmax(0, 1fr); }
 .app.no-sidebar.with-drawer { grid-template-columns: 44px minmax(0, 1fr) var(--tools-width, 420px); }
-.window .app.drawer-float .drawer { top: calc(40px + var(--panel-gap)); }
 
 /* The sidebar in a small window: over the page from the left (hovered, or opened by a click with
    an invisible scrim to click away). */
@@ -1732,8 +1719,6 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .keys-table td { padding: 5px 0; border-bottom: 1px solid var(--border); }
 .keys-table td:first-child { padding-right: 16px; white-space: nowrap; }
 .keys-table kbd { font-family: var(--font-sans); font-size: 11.5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; color: var(--text-2); }
-
-
 
 /* The info rail floating on the right of a conversation (src/rail.tsx): the conversation and
    its composer keep left of it. */
@@ -1934,7 +1919,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .done-glyph { font-size: 12px; font-weight: 700; line-height: 1; }
 .run-head { padding-bottom: 10px; margin-bottom: 0; }
 .run-head:empty { display: none; border: none; }
-
 
 /* An archived conversation: no composer, a bar to restore it. */
 .archived-bar { display: flex; align-items: center; gap: 10px; max-width: 780px; width: calc(100% - 48px); margin: 0 auto 16px; padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); color: var(--text-2); font-size: 13px; }
@@ -3238,10 +3222,6 @@ a.ca-row-menu-item { text-decoration: none; }
   background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 600;
 }
 
-
-
-
-
 /* ---- v3 shared pieces (docs/design/v3/IMPLEMENTATION.md) ---------------------------------
    Small, page-independent building blocks every v3 screen uses. Each is a single class with
    at most one modifier; size and colour come only from the tokens at the top of this file. */
@@ -3289,13 +3269,6 @@ a.ca-row-menu-item { text-decoration: none; }
 .v3-dot.act { background: var(--act); }
 .v3-dot.ok { background: var(--ok); }
 .v3-dot.back { background: var(--back); }
-
-/* A count on an icon (待办 3). Position it from the parent: it is absolute. */
-.v3-badge {
-  position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px;
-  border-radius: 8px; background: var(--you); color: var(--on-you); font-size: var(--fs-2xs); font-weight: var(--fw-strong);
-  line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none;
-}
 
 /* Status word (排队 / 在做 / 检查 / 退回 / 完成, plus 待批准 etc. that wait for you). */
 .v3-st { font-size: var(--fs-meta); font-weight: var(--fw-medium); white-space: nowrap; color: var(--ink-3); }

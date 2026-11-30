@@ -1,0 +1,105 @@
+/* The frame: where the list, the main area and the panel sit at each width
+   (docs/design/v5 ARCHITECTURE §2.4). The only file that knows 1179 / 1180 — and, with the
+   components, 719 / 720 — measured on the app's own width (`container: app`), not the window's.
+
+   ≥ 1180        list 280 │ main │ panel 480 (when open)
+   720 – 1179    list │ main; the panel covers the main area, a scrim behind it
+   < 720         one screen at a time: the list is the root page, a conversation is pushed on it,
+                 the panel is a full screen */
+
+.frame-host {
+  container: app / inline-size;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: var(--safe-top, 0px);
+  background: var(--color-canvas);
+  color: var(--color-text);
+}
+.window > .frame-host { height: auto; }
+
+.frame {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+.frame[data-list="hidden"] { grid-template-columns: 0 minmax(0, 1fr) auto; }
+
+.frame-list {
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-line);
+  overflow: hidden;
+}
+.frame[data-list="hidden"] .frame-list { display: none; }
+
+.frame-main {
+  grid-column: 2;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-canvas);
+  overflow: hidden;
+}
+
+.frame-panel {
+  grid-column: 3;
+  display: none;
+  flex-direction: column;
+  width: var(--panel-width);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-canvas);
+  outline: none;
+}
+.frame[data-panel="open"] .frame-panel { display: flex; }
+
+.frame-scrim { display: none; }
+
+@container app (max-width: 1179px) {
+  /* Covering: positioned against the whole frame, not against the (empty) third column. */
+  .frame-panel {
+    grid-column: 1 / -1;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-panel);
+    max-width: 100%;
+    box-shadow: var(--shadow-overlay);
+  }
+  .frame[data-panel="open"] .frame-scrim {
+    display: block;
+    grid-column: 1 / -1;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--z-panel) - 1);
+    background: var(--color-scrim);
+  }
+}
+
+@container app (max-width: 719px) {
+  .frame,
+  .frame[data-list="hidden"] { grid-template-columns: minmax(0, 1fr); }
+  .frame-list,
+  .frame-main { grid-column: 1; }
+  .frame-list { display: none; border-right: 0; }
+  .frame[data-screen="list"] .frame-list { display: flex; }
+  .frame[data-screen="list"] .frame-main { display: none; }
+  .frame-panel { width: 100%; border-left: 0; box-shadow: none; }
+  .frame[data-panel="open"] .frame-scrim { display: none; }
+}

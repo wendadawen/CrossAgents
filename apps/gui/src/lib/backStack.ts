@@ -25,6 +25,14 @@ export function clearBackHandlers(): void {
   stack.length = 0;
 }
 
+/** Closes the topmost overlay (Esc on a covering panel); false when none took it. */
+export function dismissTopOverlay(): boolean {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i]?.onBack() !== false) return true;
+  }
+  return false;
+}
+
 /**
  * Handles a system/hardware back press: dismisses the topmost overlay first,
  * otherwise navigates hierarchically to the parent route. Returns false at `#/`.
