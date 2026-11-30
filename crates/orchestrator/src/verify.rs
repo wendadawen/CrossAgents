@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use crossagents_core::CheckResult;
 use crossagents_core::exec;
 use crossagents_core::process;
+#[cfg(windows)]
+use crossagents_core::process::NoWindow;
 use tokio::process::Command;
 
 use crate::workspace::worktree_env;
