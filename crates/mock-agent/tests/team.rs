@@ -296,14 +296,31 @@ async fn a_conversation_recruits_within_its_policy() {
     assert!(out.contains("at most 1 teammates"), "{out}");
 
     let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
+    // The conversation's team is the team of the work group its first recruit gave it.
+    let transcript: Value = t
+        .get("/v1/agents/Chatty/transcript")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(transcript["work_id"].is_string(), "{transcript}");
     let recruits: Vec<&Value> = agents["agents"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|a| a["config"]["spawned_by_agent"] == chatty["id"])
+        .filter(|a| transcript["team"].as_array().unwrap().contains(&a["id"]))
         .collect();
     assert_eq!(recruits.len(), 1, "{agents}");
     let recruit = recruits[0];
+    // That group is led by the conversation, has no round yet, and holds the recruit.
+    let work: Value = t
+        .get(&format!("/v1/works/{}", transcript["work_id"].as_str().unwrap()))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(work["work"]["lead"], chatty["id"], "{work}");
+    assert_eq!(work["work"]["team"], json!([recruit["id"]]), "{work}");
     assert_eq!(recruit["model"], "mock-opus");
     assert_eq!(recruit["name_source"], "generated");
     assert!(
@@ -341,4 +358,50 @@ async fn a_conversation_recruits_within_its_policy() {
         .await
         .unwrap();
     assert!(restored["archived_at"].is_null(), "{restored}");
+}
+
+/// A conversation that already leads a work group recruits into that group's team: one
+/// team per conversation, not a second one beside it.
+#[tokio::test]
+async fn a_work_groups_lead_recruits_into_the_groups_team() {
+    let t = TestHub::start().await;
+    let resp = t
+        .post(
+            "/v1/agents",
+            json!({
+                "name": "Boss", "plugin": "mock", "role": "worker",
+                "cwd": t.home.path().display().to_string(),
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    let work: Value = t
+        .post("/v1/works", json!({ "title": "group", "lead": "Boss" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let work_id = work["id"].as_str().unwrap().to_owned();
+    let mut w = t.watch().await;
+    t.send(
+        "Boss",
+        &call("agent_spawn", json!({ "model": "mock-opus", "name": "Ann" })),
+    )
+    .await;
+    w.until("turn completed", |e| {
+        matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+    })
+    .await;
+
+    let ann: Value = t.get("/v1/agents/Ann").await.json().await.unwrap();
+    let transcript: Value = t
+        .get("/v1/agents/Boss/transcript")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(transcript["work_id"], json!(work_id), "{transcript}");
+    assert_eq!(transcript["team"], json!([ann["id"]]), "{transcript}");
+    let works: Value = t.get("/v1/works").await.json().await.unwrap();
+    assert_eq!(works["works"].as_array().unwrap().len(), 1, "{works}");
 }

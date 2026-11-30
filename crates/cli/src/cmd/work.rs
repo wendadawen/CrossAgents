@@ -218,6 +218,7 @@ mod tests {
             title: title.into(),
             repo: "C:/repo".into(),
             lead: AgentId::new(),
+            team: Vec::new(),
             created_at: now,
             updated_at: now,
         }
