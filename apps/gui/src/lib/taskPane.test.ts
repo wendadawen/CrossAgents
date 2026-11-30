@@ -26,3 +26,15 @@ test("a plan still waiting for approval shows the plan", () => {
   const rows = paneRows(run({ status: "awaiting_approval" }), []);
   assert.deepEqual(rows.map((r) => [r.key, r.word.word, r.doer]), [["a", "等你", "lyra"], ["b", "等你", null]]);
 });
+
+test("a reassigned task shows the teammate doing it, with the plan's one in the hover", () => {
+  const orion = { id: "id-orion", name: "Orion" };
+  const suki = { id: "id-suki", name: "Suki" };
+  const session = { id: "s1", name: "w-1-a", session_of: { id: "id-orion", name: "Orion", task_key: "a" } };
+  const agents = [orion, suki, session] as unknown as import("@bindings/Agent").Agent[];
+  const rows = paneRows(run(), [task({ assignee: "s1", worker_template: "id-suki" })], agents);
+  assert.equal(rows[0].doer, "id-orion");
+  assert.equal(rows[0].doerNote, "原定 Suki，改派给 Orion");
+  // Not sent out yet: the plan's teammate.
+  assert.equal(paneRows(run(), [task({ assignee: null, worker_template: "id-suki" })], agents)[0].doer, "id-suki");
+});

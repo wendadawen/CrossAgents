@@ -235,7 +235,7 @@ function TaskPane({ follow, target, routeTask }: { follow?: string; target: Targ
 /** The round's real tasks, one row each: key, title, who does it, the task's own state word. */
 function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
   const agents = useAgents();
-  const rows = paneRows(run, tasks);
+  const rows = paneRows(run, tasks, agents.data);
   const fallback = agents.data?.find((a) => a.id === run.config.worker);
   return (
     <ul className="ca-work-tasks" aria-label="任务">
@@ -247,7 +247,7 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
             <span className="ca-work-task-n">{r.title}</span>
             {r.after.length > 0 && <span className="chip">等 {r.after.join(", ")}</span>}
             {who && (
-              <span className="ca-work-task-who">
+              <span className="ca-work-task-who" title={r.doerNote}>
                 <Avatar agent={who} size={16} />
                 <span className="ca-work-task-who-n">{displayName(who)}</span>
               </span>

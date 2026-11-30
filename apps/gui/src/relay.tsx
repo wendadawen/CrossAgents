@@ -36,7 +36,7 @@ export function RelayBanner({ run, tasks, agents }: { run: Run; tasks: Task[]; a
                       →
                     </span>
                   )}
-                  <span className={`relay-leg ${leg.state}`}>
+                  <span className={`relay-leg ${leg.state}`} title={leg.note}>
                     {leg.agent && <Avatar agent={leg.agent} size={15} />}
                     <span className="relay-name">{leg.name}</span>
                     <span className="relay-glyph" aria-hidden="true">
