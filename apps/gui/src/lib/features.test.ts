@@ -78,7 +78,7 @@ test("a 0.2.6 hub without a list still has the Git page", () => {
   const state: FeatureState = { known: true, version: "0.2.6", listed: null, refused: {} };
   assert.deepEqual(offeredOf(state), ["git"]);
   assert.deepEqual(supportOf(state, "git"), { known: true, show: true, disabled: false });
-  // 工作组, 应用到原目录 and 设备 came later and are never inferred.
+  // 团队, 应用到原目录 and 设备 came later and are never inferred.
   assert.deepEqual(supportOf(state, "work"), { known: true, show: false, disabled: false });
   assert.deepEqual(supportOf(state, "apply"), { known: true, show: false, disabled: false });
   assert.deepEqual(supportOf(state, "devices"), { known: true, show: false, disabled: false });
@@ -143,15 +143,15 @@ test("the version tooltip names what a hub leaves out, and says the version was 
   // 0.2.6: only the two later entries are hidden.
   const recent: FeatureState = { known: true, version: "0.2.6", listed: null, refused: {} };
   assert.match(missingText(recent), /按版本 0\.2\.6 推断/);
-  assert.match(missingText(recent), /工作组、应用到原目录/);
+  assert.match(missingText(recent), /团队、应用到原目录/);
   assert.doesNotMatch(missingText(recent), /Git 页/);
   // 0.2.5: all five.
   const older: FeatureState = { known: true, version: "0.2.5", listed: null, refused: {} };
   assert.match(missingText(older), /按版本 0\.2\.5 推断/);
-  assert.match(missingText(older), /Git 页、工作组、应用到原目录、设备/);
+  assert.match(missingText(older), /Git 页、团队、应用到原目录、设备/);
   // A newer hub that has some of them says which, without calling itself old.
   const partial: FeatureState = { known: true, version: "0.3.0", listed: ["git"], refused: {} };
-  assert.match(missingText(partial), /工作组、应用到原目录、设备/);
+  assert.match(missingText(partial), /团队、应用到原目录、设备/);
   assert.doesNotMatch(missingText(partial), /旧版/);
   assert.equal(missingText({ known: true, version: "0.2.6", listed: [...FEATURES], refused: {} }), "");
   // Before the hub answers there is nothing to say.

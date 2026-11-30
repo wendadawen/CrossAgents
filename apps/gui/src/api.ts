@@ -438,9 +438,9 @@ export const api = {
   renameWork: (id: string, title: string) =>
     request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
   /** Sets a work group's team (its latest round and the rounds after it): the members, and the
-   * worker tasks start from (omitted: the first member). Answers with the updated round. */
+   * worker tasks start from (omitted: the first member). Answers with the group. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
-    request<Run>("PUT", `/v1/works/${enc(id)}/team`, req),
+    request<Work>("PUT", `/v1/works/${enc(id)}/team`, req),
   getIntegration: (key: string) => request<IntegrationStatus>("GET", `/v1/runs/${enc(key)}/integration`),
   applyRun: (key: string) => request<ApplyReport>("POST", `/v1/runs/${enc(key)}/apply`),
   getRun: (key: string) => request<RunDetail>("GET", `/v1/runs/${enc(key)}`),

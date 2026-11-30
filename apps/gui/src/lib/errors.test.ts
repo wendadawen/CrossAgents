@@ -63,7 +63,7 @@ test("a thrown error is read structurally, keeping status, code and reason", () 
 
 test("the desktop client's and the hub's English refusals read in Chinese", () => {
   assert.match(refusalHint("This operation is not available in the desktop client") ?? "", /桌面端没有放行这个操作/);
-  assert.match(refusalHint("the work title is empty") ?? "", /工作组名称不能为空/);
-  assert.match(refusalHint("invalid work id") ?? "", /工作组编号不对/);
+  assert.match(refusalHint("the work title is empty") ?? "", /团队名称不能为空/);
+  assert.match(refusalHint("invalid work id") ?? "", /团队编号不对/);
   assert.equal(refusalHint("boom"), undefined);
 });

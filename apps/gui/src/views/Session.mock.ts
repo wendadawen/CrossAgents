@@ -226,8 +226,10 @@ export function chatWithRecruit(): { state: MockState; script: Step[]; route: st
   const chats = "C:/Users/me/.crossagents/chats";
   const luna = agent({ name: "Luna", plugin: "codex", model: "gpt-6-luna", role: "worker", cwd: `${chats}/luna`, topic: "帮我唤起一个 luna 写冒泡排序" });
   luna.name_source = "generated";
-  const iris = agent({ name: "Iris", plugin: "codex", model: "gpt-6-luna", role: "worker", cwd: `${chats}/luna`, recruitedBy: luna.id, createdMinutesAgo: 3 });
+  const iris = agent({ name: "Iris", plugin: "codex", model: "gpt-6-luna", role: "worker", cwd: `${chats}/luna`, createdMinutesAgo: 3 });
   const state: MockState = { ...emptyState(), agents: [luna, iris], plugins: plugins(), quota: quota() };
+  // One conversation, one team: the recruit joined Luna's Work (no round yet), shown in the side.
+  state.works = [{ id: uid(), title: "帮我唤起一个 luna 写冒泡排序", repo: luna.cwd, lead: luna.id, team: [iris.id], created_at: ago(5), updated_at: ago(3) }];
   const refused =
     'conflict: not recruited: "Luna" is a vendor or model word, and names are for people; choose another name, or leave name out to get one (the model goes in model, not in the name)';
   const t1 = turn({

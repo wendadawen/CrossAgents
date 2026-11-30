@@ -749,13 +749,17 @@ export class MockBridge implements CrossAgentsBridge {
     if (workTeam && method === "PUT") {
       const req = body as { members?: string[]; worker?: string };
       const id = decodeURIComponent(workTeam[1]);
-      const latest = s.runs.filter((d) => d.run.work_id === id).sort((a, b) => a.run.created_at.localeCompare(b.run.created_at)).pop();
-      if (!latest) return json(404, { error: { code: "not_found", message: `no such work ${id}` } });
+      const work = (s.works ?? []).find((w) => w.id === id);
+      if (!work) return json(404, { error: { code: "not_found", message: `no such work ${id}` } });
       if (!req.members?.length) return json(400, { error: { code: "bad_request", message: "a team needs at least one member" } });
-      latest.run.config.team = req.members;
-      latest.run.config.worker = req.worker ?? req.members[0];
-      this.emit({ type: "run.status_changed", data: { id: latest.run.id, from: latest.run.status, to: latest.run.status, note: null } });
-      return json(200, latest.run);
+      work.team = req.members;
+      const latest = s.runs.filter((d) => d.run.work_id === id).sort((a, b) => a.run.created_at.localeCompare(b.run.created_at)).pop();
+      if (latest) {
+        latest.run.config.team = req.members;
+        latest.run.config.worker = req.worker ?? req.members[0];
+        this.emit({ type: "run.status_changed", data: { id: latest.run.id, from: latest.run.status, to: latest.run.status, note: null } });
+      }
+      return json(200, work);
     }
     const integration = /^\/v1\/runs\/([^/]+)\/integration$/.exec(p);
     if (integration && method === "GET") return json(200, { outcome: "ok", snapshot: "base", integration: "worker", applied: this.appliedRuns.has(integration[1]) ? "worker" : null });
@@ -859,8 +863,9 @@ export class MockBridge implements CrossAgentsBridge {
         if (!a) return notFound(`agent ${decodeURIComponent(m[1])}`);
         // An agent whose conversation the mock never opened still has its driver's capabilities:
         // the hub reports them from the plugin (DOGFOOD §10 第 5 条).
-        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], last_seq: 0 };
-        return json(200, { ...base, agent: a, last_seq: this.seq });
+        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], team: [], last_seq: 0 };
+        const work = (s.works ?? []).find((w) => w.lead === a.id);
+        return json(200, { ...base, agent: a, work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {
         const a = this.agent(m[1]);
@@ -1212,8 +1217,8 @@ export class MockBridge implements CrossAgentsBridge {
         const root = this.agent(m[1]);
         if (!root) return notFound("agent");
         const archived = (body as { archived: boolean }).archived;
-        const recruitedBy = (a: Agent) => (a.config as Record<string, unknown> | null)?.spawned_by_agent;
-        for (const a of [root, ...s.agents.filter((x) => recruitedBy(x) === root.id)]) {
+        const teamOf = (s.works ?? []).find((w) => w.lead === root.id)?.team ?? [];
+        for (const a of [root, ...s.agents.filter((x) => teamOf.includes(x.id))]) {
           a.archived_at = archived ? new Date().toISOString() : null;
           if (archived) a.status = "stopped";
           this.emit({ type: "agent.updated", data: { agent: { ...a } } });

@@ -353,6 +353,7 @@ export function transcript(a: Agent, turns: { turn: TranscriptTurn }[], used = 3
     delivery: { state: a.plugin === "external" ? "held" : running ? "turn" : waiting ? "starting" : "idle", queued: waiting },
     turns: list,
     switches: [],
+    team: [],
     usage: {
       used,
       size: 200_000,

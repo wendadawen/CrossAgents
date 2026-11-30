@@ -200,6 +200,11 @@ pub struct HubInfo {
     #[serde(default)]
     #[ts(optional)]
     pub machine: Option<HubMachine>,
+    /// Set when this start found data of an older format and moved it away: the notice for the
+    /// GUI (「旧版数据已移到 <路径>，账号要重新登录」).
+    #[serde(default)]
+    #[ts(optional)]
+    pub fresh_start: Option<String>,
 }
 
 /// The hub's own machine, as `/v1/info` reports it.
@@ -381,7 +386,7 @@ pub struct SetTopicRequest {
     pub topic: Option<String>,
 }
 
-/// `POST /v1/agents/{key}/archive`: archive the conversation (and its recruits) or restore it.
+/// `POST /v1/agents/{key}/archive`: archive the conversation (and its team) or restore it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ArchiveAgentRequest {
@@ -595,11 +600,19 @@ pub struct Transcript {
     /// turns by time.
     #[serde(default)]
     pub switches: Vec<ModelSwitch>,
-    /// What the conversation has spent: this agent and every teammate it recruited (chat
-    /// mode), as far as they report cost. `None` when none of them reports any.
+    /// What the conversation has spent: this agent and every teammate on its team, as far
+    /// as they report cost. `None` when none of them reports any.
     #[serde(default)]
     #[ts(optional)]
     pub conversation_cost_usd: Option<f64>,
+    /// The work group this conversation leads (its team lives there: `PUT /v1/works/{id}/team`
+    /// changes it); `None` until it has one, which its first recruit gives it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_id: Option<crossagents_core::WorkId>,
+    /// The group's team, in order; empty without a group.
+    #[serde(default)]
+    pub team: Vec<crossagents_core::AgentId>,
     /// Why the agent is in error (its latest `agent.error`), while it is; also when it failed
     /// before any turn, e.g. because its CLI could not be started.
     #[serde(default)]
@@ -3502,6 +3515,7 @@ mod tests {
                 os: DeviceOs::Macos,
                 hostname: "mini".into(),
             }),
+            fresh_start: None,
         };
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["api"], "v2");

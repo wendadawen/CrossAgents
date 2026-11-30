@@ -143,7 +143,7 @@ pub trait AgentHost: Send + Sync {
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError>;
     /// Spend of a run (or of everything) and the accounts' quota, for `usage_get`.
     async fn usage_report(&self, run: Option<RunId>) -> Result<Value, CoreError>;
-    /// Archives an agent (and the ones its conversation recruited): stopped and out of the
+    /// Archives an agent (and its team, when it leads a work group): stopped and out of the
     /// lists, its transcript kept. Nothing the orchestrator does deletes an agent; only a
     /// person does.
     async fn archive_agent(&self, agent: AgentId) -> Result<(), CoreError>;
@@ -201,7 +201,7 @@ pub trait AgentHost: Send + Sync {
         let _ = agent;
         false
     }
-    /// Brings an archived agent back to the lists (and its recruits with it).
+    /// Brings an archived agent back to the lists (and its team with it).
     async fn restore_agent(&self, agent: AgentId) -> Result<(), CoreError> {
         let _ = agent;
         Err(CoreError::Unsupported("restoring agents".into()))

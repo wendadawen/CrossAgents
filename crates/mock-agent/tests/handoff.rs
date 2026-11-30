@@ -498,15 +498,14 @@ async fn the_lead_is_told_who_has_the_task() {
 async fn a_recruited_teammate_works_the_task_itself_and_keeps_its_marks() {
     let repo = git_repo();
     let t = TestHub::start().await;
-    let boss = t
-        .add_agent_in("boss", Some("opus"), "planner", repo.path())
+    t.add_agent_in("boss", Some("opus"), "planner", repo.path())
         .await;
     let resp = t
         .post(
             "/v1/agents",
             json!({ "name": "rex", "plugin": "mock", "model": "haiku", "role": "worker",
                     "cwd": repo.path().display().to_string(),
-                    "config": { "spawned_by_agent": boss.id, "spawned_by_run": "an-old-run" } }),
+                    "config": { "spawned_by_run": "an-old-run" } }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
@@ -543,11 +542,6 @@ async fn a_recruited_teammate_works_the_task_itself_and_keeps_its_marks() {
     let template: Value = t.get("/v1/agents/rex").await.json().await.unwrap();
     assert_eq!(
         template["config"]["spawned_by_run"], "an-old-run",
-        "{template}"
-    );
-    assert_eq!(
-        template["config"]["spawned_by_agent"],
-        json!(boss.id),
         "{template}"
     );
 }

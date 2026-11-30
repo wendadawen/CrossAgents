@@ -94,6 +94,8 @@ pub struct AppState {
     /// The read-only token (`<home>/token-read`).
     pub read_token: String,
     pub home: PathBuf,
+    /// The notice of a fresh start (old data moved aside), shown in `/v1/info`.
+    pub fresh_start: Option<String>,
     pub started_at: DateTime<Utc>,
     pub shutdown: CancellationToken,
     /// Set: stopping the hub stops every agent too. Clear: agents in runtime hosts are
@@ -663,6 +665,7 @@ fn build_hub_info(state: &AppState) -> HubInfo {
             os: crossagents_core::DeviceOs::current(),
             hostname: effective_hub_name(&state.home),
         }),
+        fresh_start: state.fresh_start.clone(),
     }
 }
 
@@ -1426,17 +1429,24 @@ async fn transcript(
     } else {
         (fold.turns.clone(), None, None)
     };
-    // The conversation's spend includes its recruits': nothing is spent out of sight.
+    // The work group the conversation leads, and its team.
+    let work = state
+        .store()
+        .list_works()
+        .await?
+        .into_iter()
+        .find(|w| w.lead == agent.id);
+    let team = work.as_ref().map(|w| w.team.clone()).unwrap_or_default();
+    let work_id = work.as_ref().map(|w| w.id);
+    // The conversation's spend includes its teammates': nothing is spent out of sight.
     // Skip scanning recruits on `slim=true` progressive mobile requests to keep latency minimal.
     let conversation_cost_usd = if slim {
         fold.usage.as_ref().and_then(|u| u.cost_usd)
     } else {
         let mut costs = vec![fold.usage.as_ref().and_then(|u| u.cost_usd)];
-        for recruit in state.store().list_agents().await? {
-            if recruit.recruiter() == Some(agent.id) {
-                let recruit = fold_agent(&state, recruit.id).await?;
-                costs.push(recruit.fold.usage.as_ref().and_then(|u| u.cost_usd));
-            }
+        for member in &team {
+            let member = fold_agent(&state, *member).await?;
+            costs.push(member.fold.usage.as_ref().and_then(|u| u.cost_usd));
         }
         costs
             .iter()
@@ -1459,6 +1469,8 @@ async fn transcript(
         usage: fold.usage.clone(),
         switches: fold.switches.clone(),
         conversation_cost_usd,
+        work_id,
+        team,
         error,
         exit,
         last_seq: head.max(fold.last_seq),
@@ -2745,13 +2757,13 @@ async fn list_history(
     }))
 }
 
-/// `PUT /v1/works/{id}/team`: changes the team of the group's latest round (see
-/// [`Orchestrator::set_work_team`]); returns that round.
+/// `PUT /v1/works/{id}/team`: changes the group's team (see [`Orchestrator::set_work_team`]);
+/// returns the group.
 async fn update_work_team(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(req): Json<UpdateWorkTeamRequest>,
-) -> ApiResult<Json<Run>> {
+) -> ApiResult<Json<crossagents_core::Work>> {
     let id = id
         .parse::<crossagents_core::WorkId>()
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;

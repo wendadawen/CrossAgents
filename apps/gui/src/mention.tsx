@@ -42,7 +42,7 @@ export function mentionsFor(agents: Agent[], plugins: PluginInfo[]): Mention[] {
           label: `${vendorLabel(p.name)} ${prettyModel(base)}`,
           sub: m,
           icon: <VendorMark plugin={p.name} size={14} />,
-          group: "找一个模型来做",
+          group: "加进团队",
         };
       }),
   );

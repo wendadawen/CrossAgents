@@ -61,7 +61,7 @@ impl Orchestrator {
         id: WorkId,
         members: Vec<AgentId>,
         worker: Option<AgentId>,
-    ) -> Result<Run, CoreError> {
+    ) -> Result<Work, CoreError> {
         let work = self.store().get_work(id).await?;
         let mut team: Vec<AgentId> = Vec::new();
         for member in members {
@@ -87,13 +87,23 @@ impl Orchestrator {
                 )));
             }
         }
-        let latest = self
+        let mut work = self.store().get_work(id).await?;
+        work.team = team.clone();
+        work.updated_at = Utc::now();
+        self.store().update_work(&work).await?;
+        self.publish(EventKind::WorkUpdated { work: work.clone() })
+            .await;
+        // A group with no round yet has only this team; one with rounds hands it to the
+        // latest, which an open round uses at once and the next one copies.
+        let Some(latest) = self
             .store()
             .list_runs()
             .await?
             .into_iter()
             .find(|r| r.work_id == Some(id))
-            .ok_or_else(|| CoreError::Conflict("this work group has no round yet".into()))?;
+        else {
+            return Ok(work);
+        };
         let _guard = self.lock(latest.id).await;
         let mut run = self.store().get_run(latest.id).await?;
         run.config.worker = match worker {
@@ -129,7 +139,67 @@ impl Orchestrator {
                 self.schedule(&mut run).await?;
             }
         }
-        Ok(run)
+        Ok(work)
+    }
+
+    /// The group an agent leads, if any (the latest, when it has led several).
+    pub async fn work_led_by(&self, lead: AgentId) -> Result<Option<Work>, CoreError> {
+        Ok(self
+            .store()
+            .list_works()
+            .await?
+            .into_iter()
+            .find(|w| w.lead == lead))
+    }
+
+    /// Whether the agent is on some group's team (and so a teammate, not a conversation of
+    /// its own).
+    pub async fn is_teammate(&self, agent: AgentId) -> bool {
+        self.store()
+            .list_works()
+            .await
+            .is_ok_and(|works| works.iter().any(|w| w.team.contains(&agent)))
+    }
+
+    /// Puts `agent` on the group's team (and the latest round's, when there is one).
+    pub(crate) async fn add_to_work_team(
+        &self,
+        id: WorkId,
+        agent: AgentId,
+    ) -> Result<(), CoreError> {
+        let mut work = self.store().get_work(id).await?;
+        if !work.team.contains(&agent) {
+            work.team.push(agent);
+            work.updated_at = Utc::now();
+            self.store().update_work(&work).await?;
+            self.publish(EventKind::WorkUpdated { work: work.clone() })
+                .await;
+        }
+        if let Some(latest) = self
+            .store()
+            .list_runs()
+            .await?
+            .into_iter()
+            .find(|r| r.work_id == Some(id))
+        {
+            let _guard = self.lock(latest.id).await;
+            let mut run = self.store().get_run(latest.id).await?;
+            if !run.config.team.contains(&agent) {
+                if run.config.team.is_empty()
+                    && let Ok(worker) = self
+                        .store()
+                        .get_agent(&AgentKey::Id(run.config.worker))
+                        .await
+                    && worker.role != crossagents_core::Role::Planner
+                {
+                    run.config.team.push(worker.id);
+                }
+                run.config.team.push(agent);
+                run.updated_at = Utc::now();
+                self.store().update_run(&run).await?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
@@ -313,6 +383,7 @@ impl Orchestrator {
             title: title.to_owned(),
             repo,
             lead,
+            team: Vec::new(),
             created_at: now,
             updated_at: now,
         };
@@ -336,6 +407,13 @@ impl Orchestrator {
                 let work = self
                     .create_work_group(&latest.title, latest.repo.clone(), latest.planner)
                     .await?;
+                let mut work = work;
+                if !latest.config.team.is_empty() {
+                    work.team = latest.config.team.clone();
+                    self.store().update_work(&work).await?;
+                    self.publish(EventKind::WorkUpdated { work: work.clone() })
+                        .await;
+                }
                 latest.work_id = Some(work.id);
                 latest.updated_at = Utc::now();
                 self.store().update_run(&latest).await?;
@@ -376,7 +454,7 @@ impl Orchestrator {
             .await?
             .into_iter()
             .find(|r| r.work_id == Some(id));
-        let config = previous
+        let mut config = previous
             .as_ref()
             .map(|r| r.config.clone())
             .unwrap_or(RunConfig {
@@ -388,6 +466,10 @@ impl Orchestrator {
                 team: Vec::new(),
                 policy: RunPolicy::default(),
             });
+        // The group's team, which a conversation's recruits may have joined since.
+        if !work.team.is_empty() {
+            config.team = work.team.clone();
+        }
         self.create_run_for_work_from_checked(
             NewRun {
                 origin_chat_id: None,

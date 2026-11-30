@@ -27,7 +27,7 @@ pub enum Group {
     Lead,
     Assignee,
     Reviewer,
-    /// A conversation of its own (not a run's lead, not anyone's recruit): may recruit
+    /// A conversation of its own (not a run's lead, not on anyone's team): may recruit
     /// teammates for itself, within its policy.
     Conversation,
     /// A finished run's lead can start its next round without holding a claim.
@@ -56,7 +56,7 @@ pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
     // Whether it is in a run right now is checked when it recruits. A planner the person
     // talks to in a chat leads no run there: it is a conversation too.
-    let conversation = agent.recruiter().is_none() && agent.config.get("spawned_by_run").is_none();
+    let conversation = agent.config.get("spawned_by_run").is_none();
     // A run's claim is what gives run tools, whatever the agent was made as.
     let role = match held {
         Some(ClaimRole::Lead) => Some(Group::Lead),
@@ -91,6 +91,11 @@ impl Orchestrator {
             }
         };
         let mut groups = groups_of(agent, held);
+        // A teammate on someone's team is not a conversation of its own: no run tools and no
+        // recruiting outside a claim.
+        if held.is_none() && self.is_teammate(agent.id).await {
+            return vec![Group::Everyone];
+        }
         if held.is_none() {
             match self.run_of(agent.id).await {
                 Ok(Some((run, _))) if run.planner == agent.id && run.status.is_terminal() => {

@@ -1579,6 +1579,7 @@ async fn run_history_outlives_the_run() {
         title: "登录页".into(),
         repo: PathBuf::from("/repo"),
         lead: AgentId::new(),
+        team: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -1992,6 +1993,7 @@ async fn a_work_group_can_be_renamed() {
         title: "很长很长的第一轮请求原文".into(),
         repo: PathBuf::from("/repo"),
         lead,
+        team: Vec::new(),
         created_at: created,
         updated_at: created,
     };
@@ -2068,6 +2070,7 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         title: "团队".into(),
         repo: PathBuf::from("/repo"),
         lead,
+        team: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -2112,7 +2115,7 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
     let path = format!("/v1/works/{}/team", work.id);
 
     // Names or ids; the worker defaults to the first member when the old one is no member.
-    let updated: Run = t
+    let updated: Work = t
         .put(&path)
         .json(&json!({ "members": ["ann", bob.to_string()] }))
         .send()
@@ -2121,12 +2124,13 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         .json()
         .await
         .unwrap();
-    assert_eq!(updated.config.team, [ann, bob]);
-    assert_eq!(updated.config.worker, ann);
+    assert_eq!(updated.team, [ann, bob]);
+    assert_eq!(store.get_run(run.id).await.unwrap().config.worker, ann);
     assert_eq!(store.get_run(run.id).await.unwrap().config.team, [ann, bob]);
+    assert_eq!(store.get_work(work.id).await.unwrap().team, [ann, bob]);
 
     // The asked worker, when a member.
-    let updated: Run = t
+    let updated: Work = t
         .put(&path)
         .json(&json!({ "members": ["ann", "bob", "cy"], "worker": "cy" }))
         .send()
@@ -2135,9 +2139,10 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         .json()
         .await
         .unwrap();
-    assert_eq!((updated.config.team.len(), updated.config.worker), (3, cy));
+    assert_eq!(updated.team.len(), 3);
+    assert_eq!(store.get_run(run.id).await.unwrap().config.worker, cy);
     // Not asked: the old one stays while it is a member.
-    let updated: Run = t
+    let _updated: Work = t
         .put(&path)
         .json(&json!({ "members": ["bob", "cy"] }))
         .send()
@@ -2146,9 +2151,9 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         .json()
         .await
         .unwrap();
-    assert_eq!(updated.config.worker, cy);
+    assert_eq!(store.get_run(run.id).await.unwrap().config.worker, cy);
     // Asked, but not a member: ignored.
-    let updated: Run = t
+    let _updated: Work = t
         .put(&path)
         .json(&json!({ "members": ["bob", "cy"], "worker": "ann" }))
         .send()
@@ -2157,7 +2162,7 @@ async fn a_work_groups_team_is_set_on_its_latest_round() {
         .json()
         .await
         .unwrap();
-    assert_eq!(updated.config.worker, cy);
+    assert_eq!(store.get_run(run.id).await.unwrap().config.worker, cy);
 
     // Refused: nobody, the lead, an unknown agent. The team stays.
     for body in [

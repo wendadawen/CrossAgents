@@ -4,7 +4,7 @@
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run,
-    RunPolicy, model::SPAWNED_BY_AGENT,
+    RunPolicy,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -106,20 +106,31 @@ impl Orchestrator {
     /// Puts `agent` on the run's team if it is not there. An empty team stood for the default
     /// worker alone, so that worker is written down first.
     async fn join_team(&self, run_id: crossagents_core::RunId, agent: &Agent) -> Result<(), CoreError> {
-        let _guard = self.lock(run_id).await;
-        let mut run = self.store.get_run(run_id).await?;
-        if run.config.team.contains(&agent.id) {
-            return Ok(());
+        let work_id = {
+            let _guard = self.lock(run_id).await;
+            let mut run = self.store.get_run(run_id).await?;
+            if !run.config.team.contains(&agent.id) {
+                if run.config.team.is_empty()
+                    && let Ok(worker) = self.store.get_agent(&AgentKey::Id(run.config.worker)).await
+                    && worker.role != Role::Planner
+                {
+                    run.config.team.push(worker.id);
+                }
+                run.config.team.push(agent.id);
+                run.updated_at = Utc::now();
+                self.store.update_run(&run).await?;
+            }
+            run.work_id
+        };
+        // The group's team follows, so the next round starts with the same people.
+        if let Some(id) = work_id {
+            let mut work = self.store.get_work(id).await?;
+            if !work.team.contains(&agent.id) {
+                work.team.push(agent.id);
+                work.updated_at = Utc::now();
+                self.store.update_work(&work).await?;
+            }
         }
-        if run.config.team.is_empty()
-            && let Ok(worker) = self.store.get_agent(&AgentKey::Id(run.config.worker)).await
-            && worker.role != Role::Planner
-        {
-            run.config.team.push(worker.id);
-        }
-        run.config.team.push(agent.id);
-        run.updated_at = Utc::now();
-        self.store.update_run(&run).await?;
         Ok(())
     }
 
@@ -253,15 +264,10 @@ impl Orchestrator {
     }
 
     async fn chat_spawn(&self, caller: &Agent, a: SpawnArgs) -> Result<Value, CoreError> {
-        if let Some(recruiter) = caller.recruiter() {
-            let by = self
-                .store
-                .get_agent(&AgentKey::Id(recruiter))
-                .await
-                .map_or_else(|_| recruiter.to_string(), |r| r.name);
-            return Err(CoreError::Conflict(format!(
-                "not recruited: you were recruited by {by}, and recruits do not recruit; tell {by} (agent_send) if more help is needed"
-            )));
+        if self.is_teammate(caller.id).await {
+            return Err(CoreError::Conflict(
+                "not recruited: you are a teammate on someone's team, and teammates do not recruit; tell your lead (agent_send) if more help is needed".into(),
+            ));
         }
         let policy = chat_policy(caller);
         if !policy.spawn {
@@ -269,13 +275,18 @@ impl Orchestrator {
                 "not recruited: recruiting is turned off for this conversation; tell the person, or do the work yourself".into(),
             ));
         }
-        let recruits: Vec<Agent> = self
-            .store
-            .list_agents()
-            .await?
-            .into_iter()
-            .filter(|ag| ag.recruiter() == Some(caller.id) && ag.archived_at.is_none())
-            .collect();
+        // The conversation's team is its work group's: the one it leads, if it has one.
+        let work = self.work_led_by(caller.id).await?;
+        let mut recruits: Vec<Agent> = Vec::new();
+        if let Some(work) = &work {
+            for id in &work.team {
+                if let Ok(member) = self.store.get_agent(&AgentKey::Id(*id)).await
+                    && member.archived_at.is_none()
+                {
+                    recruits.push(member);
+                }
+            }
+        }
         // The same name asked again (a retried call) is the same teammate.
         if let Some(name) = &a.name
             && let Some(existing) = recruits
@@ -289,7 +300,7 @@ impl Orchestrator {
         if recruits.len() as u32 >= policy.max_agents {
             let names: Vec<&str> = recruits.iter().map(|r| r.name.as_str()).collect();
             return Err(CoreError::Conflict(format!(
-                "not recruited: this conversation may have at most {} teammates and has {} ({}); retire one with agent_retire, or ask the person to raise the limit",
+                "not recruited: this conversation's team may have at most {} teammates and has {} ({}); retire one with agent_retire, or ask the person to raise the limit",
                 policy.max_agents,
                 recruits.len(),
                 names.join(", ")
@@ -315,7 +326,6 @@ impl Orchestrator {
             )));
         }
         let mut config = serde_json::Map::new();
-        config.insert(SPAWNED_BY_AGENT.into(), json!(caller.id));
         if plugin == caller.plugin
             && let Some(account) = caller.config.get("account")
         {
@@ -345,9 +355,21 @@ impl Orchestrator {
             },
         };
         let agent = self.host.spawn_agent(agent).await?;
+        // The first one gives the conversation a work group (it leads it, no round yet);
+        // from then on everyone joins that group's team.
+        let work = match work {
+            Some(work) => work,
+            None => {
+                let title = caller.topic.clone().unwrap_or_else(|| caller.name.clone());
+                self.create_work_group(&title, caller.home().to_path_buf(), caller.id)
+                    .await?
+            }
+        };
+        self.add_to_work_team(work.id, agent.id).await?;
         Ok(json!({
             "agent": agent.name,
             "id": agent.id,
+            "work_id": work.id,
             "role": agent.role,
             "plugin": agent.plugin,
             "model": agent.model,
@@ -373,12 +395,26 @@ impl Orchestrator {
             }
             Err(err) => return Err(err),
         };
-        // A conversation's recruit is archived with its transcript.
-        if agent.recruiter() == Some(caller.id) {
+        // A teammate already retired (a retried call) is retired.
+        if agent.archived_at.is_some()
+            && let Some(work) = self.work_led_by(caller.id).await?
+            && !work.team.contains(&agent.id)
+            && spawned_by(&agent).is_none()
+        {
+            return Ok(json!({ "retired": true, "repeated": true }));
+        }
+        // A conversation's teammate is archived with its transcript and leaves the team.
+        if let Some(mut work) = self.work_led_by(caller.id).await?
+            && work.team.contains(&agent.id)
+            && !matches!(self.run_of(caller.id).await?, Some((r, _)) if !r.status.is_terminal())
+        {
             if agent.archived_at.is_some() {
                 return Ok(json!({ "retired": true, "repeated": true }));
             }
             self.host.archive_agent(agent.id).await?;
+            work.team.retain(|id| *id != agent.id);
+            work.updated_at = Utc::now();
+            self.store.update_work(&work).await?;
             return Ok(json!({ "retired": true, "archived": true }));
         }
         let run = self.lead_run(caller).await?;
@@ -406,6 +442,11 @@ impl Orchestrator {
         let mut run = self.store.get_run(run.id).await?;
         run.config.team.retain(|id| *id != agent.id);
         self.store.update_run(&run).await?;
+        if let Some(id) = run.work_id {
+            let mut work = self.store.get_work(id).await?;
+            work.team.retain(|member| *member != agent.id);
+            self.store.update_work(&work).await?;
+        }
         Ok(json!({ "retired": true }))
     }
 

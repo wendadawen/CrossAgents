@@ -18,7 +18,7 @@ export type Feature = (typeof FEATURES)[number];
 /** How an entry is named to a person, in the old-hub notice and the version tooltip. */
 export const FEATURE_LABELS: Record<Feature, string> = {
   git: "Git 页",
-  work: "工作组",
+  work: "团队",
   apply: "应用到原目录",
   devices: "设备",
   link: "内置打洞",
@@ -30,7 +30,7 @@ export const FEATURE_LABELS: Record<Feature, string> = {
  * The list arrived after 0.2.6, so a hub without it is at most 0.2.6 — but 0.2.6 itself already
  * shipped the Git page (it was released in it). Hiding it on a 0.2.6 hub would
  * take away a page the person can still use, which is why it is inferred here: upgrading
- * only the GUI must not lose working entries. 工作组、应用到原目录 和 设备 came after 0.2.6 and
+ * only the GUI must not lose working entries. 团队、应用到原目录 和 设备 came after 0.2.6 and
  * are never inferred — without a list they stay hidden, whatever the version says.
  *
  * Rows are "from this version on"; a version below every row has none of these entries.

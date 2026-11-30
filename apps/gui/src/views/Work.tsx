@@ -83,7 +83,7 @@ function RoundPicker({ workId, rounds, selected, deleted }: { workId: string; ro
           {rounds.length > 1 && <span className="ca-round-of"> / {rounds.length}</span>}
         </>
       }
-      title="这个工作组的每一轮"
+      title="这个团队的每一轮"
       items={items}
     />
   );
@@ -132,7 +132,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
       <>
         <div className="topbar">
           <NarrowBackButton />
-          <span className="title">{detail.error ? "工作组加载失败" : "工作组"}</span>
+          <span className="title">{detail.error ? "团队加载失败" : "团队"}</span>
         </div>
         <div className="page">
           <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
@@ -162,7 +162,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   const title = renaming ? (
     <WorkTitleEditor
       className="ca-work-title-input"
-      label="工作组名称"
+      label="团队名称"
       value={work.title}
       onCancel={() => setRenaming(false)}
       onSave={(next) => {
