@@ -12,7 +12,8 @@ import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
 import { buildHash, isToolRoot } from "./lib/routes";
 import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
-import { ConversationListPane } from "./shell/ConversationListPane";
+import { ConversationListPage } from "./features/conversation-list";
+import { useRunTree } from "./runTree";
 import { NarrowBackButton } from "./shell/BackButton";
 import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
 import { ToolColumn } from "./ToolColumn";
@@ -43,24 +44,10 @@ import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/route
 
 export { navigate };
 
-/** Runs shown in the sidebar, newest first. */
-const SIDEBAR_RUNS = 12;
+export { useRunTree };
+
 /** Runs whose sessions stay listed under them; finished runs fold theirs away. */
 export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"];
-
-/** Recent runs with their tasks, for grouping sessions by run. */
-export function useRunTree() {
-  return useSharedHubResource(
-    "runTree",
-    async () => {
-      const { runs } = await api.listRuns();
-      const recent = runs.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, SIDEBAR_RUNS);
-      return Promise.all(recent.map((r) => api.getRun(r.id)));
-    },
-    (e) => e.type.startsWith("run.") || e.type === "task.status_changed" || e.type === "task.handed_off",
-    { pinned: true },
-  );
-}
 
 /**
  * Every run `agent` leads, with its tasks, however old: a lead's conversation shows their
@@ -230,7 +217,7 @@ export function App() {
       } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!listShownRef.current) toggleSidebar();
-        if (!document.querySelector(".ca-conv-search-box input") || listCovered()) navigate();
+        if (!document.querySelector("[data-conv-search] input") || listCovered()) navigate();
         requestConvSearch();
       } else if (e.key === "F11") {
         e.preventDefault();
@@ -388,7 +375,7 @@ export function App() {
       list={
         <>
           <div className="ca-master">
-            <ConversationListPane />
+            <ConversationListPage />
           </div>
           <ListFoot current={section === "settings"} />
         </>

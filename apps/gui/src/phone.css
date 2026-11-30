@@ -3,7 +3,7 @@
 
    A phone is not a narrow desktop. Everything in this file follows from that:
    1. The screen is what the person can see: the shell is as tall as the visual viewport
-      (lib/phoneViewport.ts), so the keyboard makes the conversation shorter and never pushes
+      (platform/viewport.ts), so the keyboard makes the conversation shorter and never pushes
       the header away; the status bar and home indicator keep their room (safe areas).
    2. Nothing floats over the text, and nothing is there only for a mouse: no drawn scrollbar,
       no turn map, no copy icons waiting for a hover. A long press opens what a hover would show.
@@ -67,8 +67,7 @@ body,
 
 @media (max-width: 759px) {
   .convo,
-  .page,
-  .ca-conv-scroll {
+  .page {
     overflow-x: hidden;
   }
 
@@ -414,37 +413,7 @@ body,
   .topbar.ca-pg-phhead:has(> .ca-back-btn) {
     padding-left: 0;
   }
-
-  .ca-conv-head {
-    padding: 0 var(--sp-1) 0 var(--sp-4);
-  }
 }
-
-/* ---- 对话列表 ------------------------------------------------------------------------------ */
-
-@media (max-width: 759px) {
-  /* 等你 is the one to see from across the room: a bigger dot and a bold title; 在做 a small dot. */
-  .ca-conv-open .v3-dot.you {
-    width: 8px;
-    height: 8px;
-  }
-
-  .ca-conv-open .v3-dot.act {
-    width: 6px;
-    height: 6px;
-  }
-
-  .ca-conv-open:has(.v3-dot.you) .ca-conv-name {
-    font-weight: var(--fw-strong);
-  }
-
-  .ca-conv-group-head,
-  .ca-conv-group > h3 {
-    font-size: var(--fs-ui);
-  }
-}
-
-/* ---- 待办 ---------------------------------------------------------------------------------- */
 
 /* ---- 设置 → AI 服务: one row a service ---------------------------------------------------- */
 

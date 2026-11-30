@@ -2220,13 +2220,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 /* What waits for you is the one block with a colour of its own. */
 .flat-sidebar .needs-you-group { margin: 8px 0 0; padding: 2px 2px 4px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .flat-sidebar .needs-you-group .group-head { padding-left: 6px; }
-.flat-sidebar .needs-you-group .todo-action { padding: 0 6px; border-radius: 999px; line-height: 17px; background: color-mix(in srgb, var(--warn) 16%, transparent); }
-.todo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; padding: 3px 6px; color: var(--text); border-radius: var(--radius); min-width: 0; font-size: 13px; line-height: 20px; }
-.todo-row:hover { background: var(--hover); text-decoration: none; }
-.todo-who { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.todo-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-action { flex: none; font-size: 11px; color: var(--warn-text); }
-.todo-reason { flex-basis: 100%; font-size: 11px; line-height: 17px; color: var(--warn-text); }
 
 /* ---- E3: 扩展 page — the list, one extension's approval screen, registered pages ------- */
 .ext-page { display: flex; flex-direction: column; gap: 18px; max-width: 900px; }
@@ -3278,7 +3271,6 @@ a.ca-row-menu-item { text-decoration: none; }
 .v3-st.back { color: var(--back); }
 
 /* Group head in a list: small, quiet, optional 15px icon before the words. */
-.v3-gh { display: flex; align-items: center; gap: 6px; padding: 12px 8px 4px; font-size: var(--fs-sm); color: var(--ink-3); font-weight: 400; }
 
 /* An explanation lives in the title; this dotted underline says one is there. */
 .v3-tip { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }

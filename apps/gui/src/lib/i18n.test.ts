@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { dictionaries, hasKey, missingKeys, setLocale, t } from "./i18n.ts";
 
 /** Files that take their strings from the dictionary. */
-const MIGRATED = ["../shell/ConvRowMenu.tsx", "../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
+const MIGRATED = ["../views/Home.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
 
 /** Every literal key passed to `t(...)` in `file`. */
 function keysIn(file: string): string[] {

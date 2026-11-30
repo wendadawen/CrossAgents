@@ -1,0 +1,8 @@
+.toast {
+  position: absolute; left: var(--space-3); right: var(--space-3); bottom: var(--space-3); z-index: var(--z-toast);
+  display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md); background: var(--color-text); color: var(--color-canvas);
+  box-shadow: var(--shadow-overlay); font-size: var(--text-sm);
+}
+.text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.undo { flex: none; min-height: var(--hit); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font-size: var(--text-sm); font-weight: var(--weight-strong); text-decoration: underline; }

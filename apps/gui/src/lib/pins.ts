@@ -46,6 +46,8 @@ export function storedSet(key: string) {
 const pins = storedSet("crossagents.pinned");
 export const usePinned = pins.use;
 export const togglePinned = pins.toggle;
+/** Replaces the whole set (a demo scene pins its own rows). */
+export const replacePinned = pins.replace;
 export const pinKey = {
   session: (agentId: string) => "s:" + agentId,
   work: (workId: string) => "work:" + workId,
