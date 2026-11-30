@@ -40,7 +40,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crossagents_core::{CoreError, Driver, DriverKind, EGRESS_ENV, EgressPolicy};
+use crossagents_core::{
+    Account, AccountStatus, CoreError, DataSource, Driver, DriverKind, EGRESS_ENV, EgressPolicy,
+    ModelInfo,
+};
 use crossagents_drivers::acp::AcpDriver;
 use crossagents_drivers::antigravity_native::AntigravityDriver;
 use crossagents_drivers::claude_native::ClaudeNativeDriver;
@@ -135,6 +138,92 @@ pub(crate) fn split_login_env(
     env_remove.sort();
     env_remove.dedup();
     (env, env_remove)
+}
+
+/// What a relay / API account reads as. `None` for an account with a login of its own.
+///
+/// "Logged in" only means a key is stored; a relay has no plan and no quota to read, and the
+/// note says so. Nothing here asks the vendor, so nothing leaves the machine.
+pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
+    let api = account.api.as_ref()?;
+    let key_set = crossagents_core::read_api_key(&account.home).is_some();
+    let place = api.host().unwrap_or_else(|| "（地址无法识别）".to_owned());
+    let note = if key_set {
+        format!("中转账号（{place}）：没有套餐和额度信息，「已登录」只表示已设置密钥")
+    } else {
+        format!("中转账号（{place}）：还没有设置密钥")
+    };
+    Some(AccountStatus {
+        logged_in: key_set,
+        auth_mode: Some("api_key".to_owned()),
+        email: None,
+        plan: None,
+        subscription_until: None,
+        rate_limits: Vec::new(),
+        limit_reached: false,
+        credits: None,
+        limits: Vec::new(),
+        reset_credits: Vec::new(),
+        source: Some(DataSource::Snapshot),
+        as_of: Some(chrono::Utc::now()),
+        note: Some(note),
+        login_unknown: false,
+    })
+}
+
+/// Whether `id` can be one path component: a session id that names another place is not one.
+fn is_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "."
+        && id != ".."
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The files of one Claude-flavoured conversation in `home` (Claude Code and Qoder), relative
+/// to it: `projects/<cwd-slug>/<session_id>.jsonl`, and the session's own directory beside it
+/// (`projects/<cwd-slug>/<session_id>/`) when there is one. The directory names under
+/// `projects/` are only listed to find the slug; nothing else is looked at.
+pub(crate) fn project_session_files(home: &Path, session_id: &str) -> Vec<std::path::PathBuf> {
+    if !is_session_id(session_id) {
+        return Vec::new();
+    }
+    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for dir in projects.flatten() {
+        let relative = Path::new("projects").join(dir.file_name());
+        if dir.path().join(format!("{session_id}.jsonl")).is_file() {
+            found.push(relative.join(format!("{session_id}.jsonl")));
+            if dir.path().join(session_id).is_dir() {
+                found.push(relative.join(session_id));
+            }
+        }
+    }
+    found
+}
+
+/// The models a relay account offers: the list the person gave it. `None` for an account with
+/// a login of its own (its CLI reports the models); `Some(vec![])` for a relay without a list,
+/// which leaves agents on it with the plugin's own list.
+pub(crate) fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
+    let api = account.api.as_ref()?;
+    Some(
+        api.models
+            .iter()
+            .map(|id| ModelInfo {
+                id: id.clone(),
+                name: id.clone(),
+                description: None,
+                context_window: None,
+                credit_multiplier: None,
+                efforts: None,
+            })
+            .collect(),
+    )
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).
@@ -899,6 +988,53 @@ mod tests {
                 .kind(),
             DriverKind::AcpGeneric
         );
+    }
+
+    #[test]
+    fn a_conversations_own_files_are_found_by_session_id_and_nothing_else() {
+        use crossagents_core::AccountProvider as _;
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("projects").join("-work-repo");
+        std::fs::create_dir_all(project.join("sess-1")).unwrap();
+        std::fs::write(project.join("sess-1.jsonl"), "{}\n").unwrap();
+        std::fs::write(project.join("sess-1").join("tool-result.txt"), "x").unwrap();
+        std::fs::write(project.join("other.jsonl"), "{}\n").unwrap();
+        std::fs::write(home.path().join(".credentials.json"), "secret").unwrap();
+
+        // Claude Code and Qoder: the transcript and the session's own directory.
+        for found in [
+            claude_account::ClaudeAccounts::default().session_files(home.path(), "sess-1"),
+            qoder_account::QoderAccounts::new(None).session_files(home.path(), "sess-1"),
+        ] {
+            assert_eq!(
+                found,
+                [
+                    Path::new("projects/-work-repo/sess-1.jsonl"),
+                    Path::new("projects/-work-repo/sess-1"),
+                ]
+            );
+        }
+        assert!(claude_account::ClaudeAccounts::default()
+            .session_files(home.path(), "unknown")
+            .is_empty());
+        // An id that names another place finds nothing.
+        for bad in ["../x", "a/b", "", ".."] {
+            assert!(project_session_files(home.path(), bad).is_empty(), "{bad:?}");
+        }
+
+        // Codex: the rollout file of the thread, wherever the date put it.
+        let day = home.path().join("sessions/2026/10/21");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-2026-10-21T01-02-03-thread-9.jsonl"), "{}\n").unwrap();
+        std::fs::write(day.join("rollout-2026-10-21T01-02-04-thread-8.jsonl"), "{}\n").unwrap();
+        let found = codex_account::CodexAccounts::default().session_files(home.path(), "thread-9");
+        assert_eq!(
+            found,
+            [Path::new("sessions/2026/10/21/rollout-2026-10-21T01-02-03-thread-9.jsonl")]
+        );
+        assert!(codex_account::CodexAccounts::default()
+            .session_files(home.path(), "thread-1")
+            .is_empty());
     }
 
     #[test]

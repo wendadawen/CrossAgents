@@ -1,7 +1,6 @@
 //! The CrossAgents hub: owns all state and serves the local API.
 
 pub mod access;
-pub mod account_import;
 pub mod accounts;
 pub mod api;
 pub mod api_bytes;
@@ -220,6 +219,13 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         ),
     );
     accounts.watch();
+    // Accounts of the old versions, before anything can start on one: extras of a machine-login
+    // vendor go, and Claude/Codex/Qoder accounts leave the CLI's own directory (their
+    // conversations are copied along). Only stored accounts and a few session files are
+    // touched, so this does not wait for any CLI.
+    if let Err(err) = accounts.migrate_stored().await {
+        tracing::warn!(error = %err, "cannot bring the stored accounts up to date");
+    }
     let tokens = Arc::new(AgentTokens::load(paths.agent_tokens()));
     let (plugins, plugin_warnings) = PluginRegistry::load(&config.plugins, &paths.plugins());
     for warning in &plugin_warnings {

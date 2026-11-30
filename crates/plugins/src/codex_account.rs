@@ -1,5 +1,10 @@
 //! Codex accounts (docs/tasks/M5.md): login state and plan from `auth.json`, live quota from
-//! the ChatGPT usage endpoint, token use from Codex's own session logs.
+//! the ChatGPT usage endpoint, token use from Codex's own session logs. Every account has a
+//! `CODEX_HOME` of CrossAgents' own; the person's `~/.codex` is never used.
+//!
+//! A relay account (`Account::api`) is a custom model provider: the driver points Codex at the
+//! account's base URL and Codex reads the key from the environment (`CROSSAGENTS_RELAY_KEY`),
+//! never from an argument. "Logged in" means the key is set; there is no plan or quota.
 //!
 //! Tokens are read from `auth.json` and used only for the usage request; they are never
 //! returned, logged or refreshed here (Codex refreshes them itself when it runs).
@@ -505,14 +510,52 @@ impl AccountProvider for CodexAccounts {
     }
 
     fn default_home(&self) -> Option<PathBuf> {
-        if let Some(home) = std::env::var_os("CODEX_HOME") {
-            return Some(PathBuf::from(home));
-        }
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
         Some(PathBuf::from(home).join(".codex"))
     }
 
+    /// `sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<thread_id>.jsonl`: the one rollout file of
+    /// the thread. Directories are only listed to find it.
+    fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
+        if !crate::is_session_id(session_id) {
+            return Vec::new();
+        }
+        fn walk(root: &Path, dir: &Path, id: &str, out: &mut Vec<PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_dir() {
+                    walk(root, &path, id, out);
+                } else if kind.is_file()
+                    && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.starts_with("rollout-") && n.ends_with(".jsonl") && n.contains(id)
+                    })
+                    && let Ok(relative) = path.strip_prefix(root)
+                {
+                    out.push(relative.to_path_buf());
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(home, &home.join("sessions"), session_id, &mut found);
+        found
+    }
+
+    fn user_homes(&self) -> Vec<PathBuf> {
+        let mut homes: Vec<PathBuf> = self.default_home().into_iter().collect();
+        if let Some(home) = std::env::var_os("CODEX_HOME") {
+            homes.push(PathBuf::from(home));
+        }
+        homes
+    }
+
     async fn status(&self, account: &Account) -> AccountStatus {
+        if let Some(status) = crate::api_status(account) {
+            return status;
+        }
         let mut status = AccountStatus {
             logged_in: false,
             auth_mode: None,
@@ -682,6 +725,9 @@ impl AccountProvider for CodexAccounts {
     /// The models Codex itself lists for this login (`models_cache.json`, refreshed by
     /// Codex), ordered by its priority.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
+        if let Some(models) = crate::api_models(account) {
+            return models;
+        }
         let Ok(text) = std::fs::read_to_string(account.home.join("models_cache.json")) else {
             return Vec::new();
         };
@@ -737,8 +783,27 @@ impl AccountProvider for CodexAccounts {
         self.live.invalidate_home(&account.home);
     }
 
+    fn manual_login(&self, account: &Account) -> Option<Vec<String>> {
+        account
+            .api
+            .as_ref()
+            .map(|_| vec!["中转账号没有登录步骤：在账号设置里填写或更换密钥".to_owned()])
+    }
+
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
-        vec![("CODEX_HOME".to_owned(), account.home.display().to_string())]
+        let mut env = vec![("CODEX_HOME".to_owned(), account.home.display().to_string())];
+        if let Some(api) = &account.api {
+            // The driver turns the endpoint into a custom model provider; Codex reads the key
+            // from this variable by name. Neither is ever an argument that carries the key.
+            env.push((
+                crossagents_core::RELAY_BASE_URL_ENV.to_owned(),
+                api.base_url.trim().to_owned(),
+            ));
+            if let Some(key) = crossagents_core::read_api_key(&account.home) {
+                env.push((crossagents_core::RELAY_KEY_ENV.to_owned(), key));
+            }
+        }
+        env
     }
 }
 
@@ -828,7 +893,7 @@ pub(crate) mod tests {
 
     fn account(home: &Path) -> Account {
         Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "codex-main".into(),
@@ -837,6 +902,67 @@ pub(crate) mod tests {
             home: home.to_path_buf(),
             created_at: Utc::now(),
         }
+    }
+
+    fn relay(home: &Path) -> Account {
+        Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: "https://relay.example.com/v1".into(),
+                key_hint: Some("cdef".into()),
+                models: vec!["relay-gpt".into()],
+            }),
+            id: "codex-relay".into(),
+            ..account(home)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relay_account_gets_its_endpoint_and_key_in_the_environment_only() {
+        let home = tempfile::tempdir().unwrap();
+        let key = "sk-relay-test-0123456789abcdef";
+        crossagents_core::write_api_key(home.path(), key).unwrap();
+        let provider = CodexAccounts::default();
+        let acct = relay(home.path());
+
+        let env = provider.agent_env(&acct);
+        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        assert_eq!(get("CODEX_HOME"), Some(home.path().display().to_string().as_str()));
+        assert_eq!(get(crossagents_core::RELAY_BASE_URL_ENV), Some("https://relay.example.com/v1"));
+        assert_eq!(get(crossagents_core::RELAY_KEY_ENV), Some(key));
+        // Not Codex's own OPENAI_* either: the custom provider names its own variable.
+        assert!(!env.iter().any(|(k, _)| k.starts_with("OPENAI_")));
+
+        // No command this provider hands out carries the key, and the account JSON does not.
+        let login = provider.login_command(&acct);
+        assert!(!login.command.iter().any(|a| a.contains(key)));
+        assert!(!login.env.values().any(|v| v.contains(key)));
+        assert!(!serde_json::to_string(&acct).unwrap().contains(key));
+
+        // Logged in is the key being set; no plan, no quota, and the note says so. Nothing
+        // is asked of any server.
+        let status = provider.status(&acct).await;
+        assert!(status.logged_in);
+        assert_eq!(status.auth_mode.as_deref(), Some("api_key"));
+        assert!(status.plan.is_none() && status.rate_limits.is_empty() && status.credits.is_none());
+        assert!(status.note.as_deref().unwrap().contains("没有套餐和额度"));
+        assert!(!serde_json::to_string(&status).unwrap().contains(key));
+        assert!(provider.manual_login(&acct).is_some());
+        // The models are the ones the person listed, not a cache of ChatGPT's.
+        let models = provider.models(&acct).await;
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["relay-gpt"]);
+
+        crossagents_core::remove_api_key(home.path());
+        assert!(!provider.status(&acct).await.logged_in);
+        assert!(!provider.agent_env(&acct).iter().any(|(k, _)| k == crossagents_core::RELAY_KEY_ENV));
+    }
+
+    #[test]
+    fn every_account_has_its_own_codex_home() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(
+            CodexAccounts::default().agent_env(&account(home.path())),
+            [("CODEX_HOME".to_owned(), home.path().display().to_string())]
+        );
     }
 
     #[tokio::test]

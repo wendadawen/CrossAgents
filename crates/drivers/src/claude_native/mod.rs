@@ -1468,6 +1468,7 @@ pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Val
         return None;
     }
     let mut command = Command::new(program);
+    crate::process::strip_inherited_account_env(&mut command);
     command
         .args(["auth", "status"])
         .env("DISABLE_AUTOUPDATER", "1");
@@ -1505,6 +1506,7 @@ pub async fn probe_account(
     process_env.extend(direct);
     crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
     let mut command = Command::new(program);
+    crate::process::strip_inherited_account_env(&mut command);
     command
         .args([
             "-p",

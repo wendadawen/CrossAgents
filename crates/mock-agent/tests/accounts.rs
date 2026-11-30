@@ -13,65 +13,155 @@ use serde_json::{Value, json};
 const ACCESS_TOKEN_MARK: &str = "very-secret-access";
 
 #[tokio::test]
-async fn codebuddy_sites_are_persisted_and_require_separate_login_homes() {
+async fn a_relay_account_keeps_its_key_out_of_everything_the_api_shows() {
     let t = TestHub::start().await;
-    let root = tempfile::tempdir().unwrap();
-    for (id, site) in [
-        ("codebuddy-cn", "china"),
-        ("codebuddy-intl", "international"),
+    let key = "sk-relay-test-0123456789abcdef";
+    let response = t
+        .post(
+            "/v1/accounts",
+            json!({
+                "id": "claude-relay", "provider": "claude",
+                "api": { "base_url": "https://relay.example.com/anthropic/", "key": key,
+                         "models": ["relay-opus", "relay-haiku"] }
+            }),
+        )
+        .await;
+    assert_eq!(response.status(), 201);
+    let raw = response.text().await.unwrap();
+    assert!(!raw.contains(key) && !raw.contains("0123456789"), "{raw}");
+    let account: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(account["api"]["base_url"], "https://relay.example.com/anthropic");
+    assert_eq!(account["api"]["key_hint"], "cdef");
+    assert_eq!(account["api"]["models"], json!(["relay-opus", "relay-haiku"]));
+
+    // The key is on the hub machine, in a file only this user reads.
+    let home = std::path::PathBuf::from(account["home"].as_str().unwrap());
+    assert_eq!(crossagents_core::read_api_key(&home).as_deref(), Some(key));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.join(crossagents_core::API_KEY_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // Nothing the API or the event log says carries it.
+    for path in [
+        "/v1/accounts",
+        "/v1/accounts/claude-relay",
+        "/v1/accounts/claude-relay/status",
+        "/v1/accounts/claude-relay/models",
+        "/v1/quota",
     ] {
-        let home = root.path().join(id);
+        let shown = t.get(path).await.text().await.unwrap();
+        assert!(!shown.contains(key), "{path}: {shown}");
+    }
+    let events = serde_json::to_string(&t.hub.bus.store().events_since(0, 1000).await.unwrap()).unwrap();
+    assert!(events.contains("claude-relay") && !events.contains(key), "{events}");
+
+    let status: Value = t.get("/v1/accounts/claude-relay/status").await.json().await.unwrap();
+    assert_eq!(status["logged_in"], true);
+    assert_eq!(status["auth_mode"], "api_key");
+    assert!(status["plan"].is_null() && status["rate_limits"] == json!([]));
+    assert!(status["note"].as_str().unwrap().contains("没有套餐和额度"));
+    let models: Value = t.get("/v1/accounts/claude-relay/models").await.json().await.unwrap();
+    let ids: Vec<&str> = models.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["relay-opus", "relay-haiku"]);
+
+    // Leaving the key out of an update keeps it; a new one replaces it.
+    let updated: Value = t
+        .post(
+            "/v1/accounts/claude-relay/update",
+            json!({ "api": { "models": ["relay-opus"] } }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["api"]["models"], json!(["relay-opus"]));
+    assert_eq!(updated["api"]["key_hint"], "cdef");
+    assert_eq!(crossagents_core::read_api_key(&home).as_deref(), Some(key));
+    let updated: Value = t
+        .post(
+            "/v1/accounts/claude-relay/update",
+            json!({ "api": { "key": "sk-relay-new-9876543210" } }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated["api"]["key_hint"], "3210");
+    assert_eq!(crossagents_core::read_api_key(&home).as_deref(), Some("sk-relay-new-9876543210"));
+
+    // A relay has no login, and only Claude and Codex have relays.
+    assert_eq!(t.post("/v1/accounts/claude-relay/login", json!({})).await.status(), 409);
+    let qoder = t
+        .post(
+            "/v1/accounts",
+            json!({ "id": "qoder-relay", "provider": "qoder",
+                    "api": { "base_url": "https://relay.example.com", "key": key } }),
+        )
+        .await;
+    assert_eq!(qoder.status(), 409);
+    // The old import endpoint is gone.
+    assert_eq!(t.get("/v1/accounts/import").await.status(), 404);
+    // Removing the account takes its key off the disk.
+    assert_eq!(t.delete("/v1/accounts/claude-relay").await.status(), 204);
+    assert_eq!(crossagents_core::read_api_key(&home), None);
+}
+
+#[tokio::test]
+async fn machine_login_vendors_say_so_and_refuse_a_second_account() {
+    let t = TestHub::start().await;
+    let plugins: Value = t.get("/v1/plugins").await.json().await.unwrap();
+    let multi = |name: &str| -> bool {
+        plugins["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("no plugin {name}"))["multi_account"]
+            .as_bool()
+            .unwrap()
+    };
+    for name in ["claude", "codex", "qoder"] {
+        assert!(multi(name), "{name}");
+    }
+    for name in ["antigravity", "cursor", "codebuddy", "mock"] {
+        assert!(!multi(name), "{name}");
+    }
+    // A second Cursor / CodeBuddy / Antigravity account is refused with the reason; so is a
+    // login in a home of its own.
+    t.hub
+        .bus
+        .store()
+        .insert_account(&crossagents_core::Account {
+            api: None,
+            egress: None,
+            proxy: None,
+            id: "cursor".into(),
+            provider: "cursor".into(),
+            label: "本机登录".into(),
+            home: t.home.path().join("machine-cursor"),
+            created_at: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+    for (provider, vendor) in [("cursor", "Cursor"), ("codebuddy", "CodeBuddy")] {
         let response = t
             .post(
                 "/v1/accounts",
-                json!({
-                    "id": id, "provider":"codebuddy", "home":home, "codebuddy_site":site
-                }),
+                json!({ "id": format!("{provider}-second"), "provider": provider,
+                        "home": t.home.path().join("second").display().to_string() }),
             )
             .await;
-        assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
-        let account: Value = response.json().await.unwrap();
-        assert_eq!(account["codebuddy_site"], site);
-        assert!(home.join("profile/AppData/Local").is_dir());
-        let stored = t.hub.bus.store().get_account(id).await.unwrap();
-        assert_eq!(
-            serde_json::to_value(stored).unwrap()["codebuddy_site"],
-            site
-        );
+        assert_eq!(response.status(), 409, "{provider}");
+        let body = response.text().await.unwrap();
+        assert!(body.contains(&format!("{vendor} 只能用本机登录，不支持多账号")), "{body}");
     }
-    for request in [
-        json!({"id":"wrong-provider", "provider":"codex", "codebuddy_site":"china"}),
-        json!({"id":"shared-login", "provider":"codebuddy", "codebuddy_site":"china", "import_default":true}),
-        json!({"id":"same-home", "provider":"codebuddy", "codebuddy_site":"international", "home":root.path().join("codebuddy-cn")}),
-    ] {
-        let response = t.post("/v1/accounts", request).await;
-        assert!(!response.status().is_success());
-    }
-    let shared = root.path().join("concurrent");
-    let request =
-        |id, site| json!({"id":id, "provider":"codebuddy", "codebuddy_site":site, "home":shared});
-    let (a, b) = tokio::join!(
-        t.post("/v1/accounts", request("race-cn", "china")),
-        t.post("/v1/accounts", request("race-intl", "international")),
-    );
-    assert_ne!(
-        a.status().is_success(),
-        b.status().is_success(),
-        "only one account can claim a profile"
-    );
-    let t = TestHub::start_in(t.restart_home().await, |_| {}).await;
-    for id in ["codebuddy-cn", "codebuddy-intl"] {
-        assert!(
-            t.hub
-                .bus
-                .store()
-                .get_account(id)
-                .await
-                .unwrap()
-                .codebuddy_site
-                .is_some()
-        );
-    }
+    assert!(!t.home.path().join("second").exists());
 }
 
 fn jwt(claims: Value) -> String {

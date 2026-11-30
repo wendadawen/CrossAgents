@@ -657,6 +657,8 @@ fn snapshot_to_plugin_info(p: PluginSnapshot) -> PluginInfo {
         models_pinned: false,
         driver,
         capabilities,
+        // A node runs its own CLIs and logins; the hub holds no accounts for them.
+        multi_account: false,
         efforts: p.efforts,
         efforts_by_model: p.efforts_by_model,
         cli: Some(CliInfo {

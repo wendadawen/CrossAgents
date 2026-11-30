@@ -221,6 +221,7 @@ async fn a_quota_reroute_is_a_reroute_card_with_the_same_reason() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     for (id, home) in ["codex-a", "codex-b"].iter().zip(&homes) {
         let resp = t

@@ -12,12 +12,13 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use crossagents_api_types::{
-    AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountRequest,
-    LoginStarted, UpdateAccountRequest, UsageSeriesGroup, UsageSeriesResponse,
+    AccountUsageGroup, AccountUsageResponse, AccountUsageRow, CreateAccountApi,
+    CreateAccountRequest, LoginStarted, UpdateAccountApi, UpdateAccountRequest, UsageSeriesGroup,
+    UsageSeriesResponse,
 };
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
-    DataSource, EGRESS_ENV, EgressPolicy, Event, EventBus, EventKind, RateLimits, Role, RunId,
+    Account, AccountApi, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
+    DataSource, EGRESS_ENV, EgressPolicy, Event, EventBus, EventKind, MACHINE_LOGIN_LABEL, RateLimits, Role, RunId,
     Store, TokenTotals, validate_slug,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -37,6 +38,8 @@ const STATUS_TTL: Duration = Duration::from_secs(60);
 /// Upper bound a bulk `/v1/quota` overview will wait for a cold provider probe before
 /// returning a background-loading placeholder so slow CLIs never stall the hub or GUI.
 const OVERVIEW_PROBE_WAIT: Duration = Duration::from_secs(8);
+/// How long choosing an agent's account waits for an account that has not been read yet.
+const PREFERRED_READ_WAIT: Duration = Duration::from_secs(5);
 
 /// The last status read per account, with when.
 type Statuses = Arc<std::sync::Mutex<HashMap<String, (Instant, AccountStatus)>>>;
@@ -256,13 +259,85 @@ impl Accounts {
         out
     }
 
-    /// Registers each provider's own login (e.g. `~/.codex`) as an account, if it is
-    /// logged in and no account uses that home yet. Agents without an account run there.
+    /// Brings the stored accounts in line with what CrossAgents owns, at startup:
+    ///
+    /// - A vendor that only has the machine's own login (Antigravity, Cursor, CodeBuddy: see
+    ///   [`AccountProvider::multi_account`]) has exactly one account, that login. Any other
+    ///   account of such a vendor stored by an older version is forgotten here: it is no
+    ///   longer listed or probed, and its agents run on the machine login. Its files are left
+    ///   where they are.
+    /// - An account of Claude, Codex or Qoder that sits on the CLI's own directory
+    ///   (`~/.codex`, `~/.claude`, Qoder's default home) is moved to a fresh
+    ///   `<data>/accounts/<id>/`. It keeps its id and label and now reads as not logged in.
+    ///   The conversations of the agents that ran on it are carried along
+    ///   ([`Self::carry_sessions`]), or `--resume <id>` would find nothing in the new home.
+    ///
+    /// The person's own directory is never written, and read only for those session files.
+    pub async fn migrate_stored(&self) -> Result<(), CoreError> {
+        let _creating = self.creating.lock().await;
+        let agents = self.store().list_agents().await?;
+        for account in self.store().list_accounts().await? {
+            let Some(provider) = self.providers.get(&account.provider) else {
+                continue;
+            };
+            if !provider.multi_account() {
+                let Some(login) = provider.default_home() else {
+                    continue;
+                };
+                if same_path(&login, &account.home) {
+                    continue;
+                }
+                self.store().delete_account(&account.id).await?;
+                self.forget_account_state(&account.id);
+                self.bus
+                    .publish(EventKind::AccountRemoved {
+                        id: account.id.clone(),
+                    })
+                    .await?;
+                tracing::info!(account = %account.id, provider = %account.provider, "forgot an extra account of a vendor that only has the machine login");
+                continue;
+            }
+            if !provider
+                .user_homes()
+                .iter()
+                .any(|own| same_path(own, &account.home))
+            {
+                continue;
+            }
+            let home = self.fresh_home(&account.id);
+            std::fs::create_dir_all(&home).map_err(|e| {
+                CoreError::Storage(format!("cannot create {}: {e}", home.display()))
+            })?;
+            let moved = Account {
+                home,
+                ..account.clone()
+            };
+            let carried = carry_sessions(provider.as_ref(), &account, &moved.home, &agents, self.store().as_ref()).await;
+            self.store().update_account(&moved).await?;
+            self.forget_account_state(&moved.id);
+            provider.forget_status(&account);
+            self.bus
+                .publish(EventKind::AccountUpdated {
+                    id: moved.id.clone(),
+                })
+                .await?;
+            tracing::info!(account = %moved.id, carried, "moved an account off a CLI's own directory; it needs to log in again");
+        }
+        Ok(())
+    }
+
+    /// Registers each machine-login vendor's own login (Antigravity, Cursor, CodeBuddy) as
+    /// its one account, if it is logged in and no account uses that home yet (label
+    /// 「本机登录」). Claude, Codex and Qoder are not registered from their CLI's own
+    /// directory: their accounts are CrossAgents' own.
     pub async fn detect_defaults(&self) -> Result<(), CoreError> {
         use futures::{StreamExt, stream::FuturesUnordered};
         let mut existing = self.store().list_accounts().await?;
         let mut probes = FuturesUnordered::new();
         for (name, provider) in &self.providers {
+            if provider.multi_account() {
+                continue;
+            }
             let Some(home) = provider.default_home() else {
                 continue;
             };
@@ -270,7 +345,7 @@ impl Accounts {
                 continue;
             }
             let probe = Account {
-                codebuddy_site: None,
+                api: None,
                 egress: None,
                 proxy: None,
                 id: name.clone(),
@@ -295,7 +370,7 @@ impl Accounts {
             };
             let account = Account {
                 id,
-                label: format!("{} 默认账号", capitalize(name)),
+                label: MACHINE_LOGIN_LABEL.to_owned(),
                 ..probe
             };
             self.store().insert_account(&account).await?;
@@ -307,42 +382,108 @@ impl Accounts {
         Ok(())
     }
 
-    /// The account an agent runs on: the one it names, else its provider's own login.
-    pub async fn account_for(&self, agent: &Agent) -> Option<String> {
-        if let Some(id) = account_of(agent) {
-            return Some(id);
-        }
-        let home = self.providers.get(&agent.plugin)?.default_home()?;
-        let accounts = self.store().list_accounts().await.ok()?;
-        accounts
+    /// Whether the hub may hold more than one account of `plugin`: `false` for a vendor that
+    /// only has the machine's own login, and for a plugin without accounts.
+    pub fn multi_account(&self, plugin: &str) -> bool {
+        self.providers.get(plugin).is_some_and(|p| p.multi_account())
+    }
+
+    /// The one account of a machine-login vendor: the one on the CLI's own directory.
+    async fn machine_login_id(&self, plugin: &str) -> Option<String> {
+        let home = self.providers.get(plugin)?.default_home()?;
+        self.store()
+            .list_accounts()
+            .await
+            .ok()?
             .into_iter()
-            .find(|a| a.provider == agent.plugin && same_path(&a.home, &home))
+            .find(|a| a.provider == plugin && same_path(&a.home, &home))
             .map(|a| a.id)
     }
 
-    /// Preferred account id for an explicit CLI self-check: the default-home account if
-    /// present, otherwise a signed-in managed account, else the first account of `plugin`.
+    /// A directory for a new home of account `id` that holds nothing yet:
+    /// `<data>/accounts/<id>`, or the first of `<id>-2`, `<id>-3`, … when that one is taken.
+    fn fresh_home(&self, id: &str) -> PathBuf {
+        let empty = |dir: &Path| {
+            std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+        };
+        let first = self.root.join(id);
+        if !first.exists() || empty(&first) {
+            return first;
+        }
+        (2..)
+            .map(|n| self.root.join(format!("{id}-{n}")))
+            .find(|dir| !dir.exists() || empty(dir))
+            .expect("an unbounded range finds a free directory")
+    }
+
+    /// Drops what the hub cached about an account.
+    fn forget_account_state(&self, id: &str) {
+        self.statuses.lock().unwrap().remove(id);
+        self.model_reads.lock().unwrap().entries.remove(id);
+        self.observed.lock().unwrap().remove(id);
+        self.refresh_attempts.lock().unwrap().remove(id);
+        self.default_models.lock().unwrap().remove(id);
+        self.egress_blocks.lock().unwrap().remove(id);
+    }
+
+    /// The account an agent runs on: the one it names, else its provider's preferred one
+    /// ([`Self::preferred_account_id`]). A vendor that only has the machine's login has just
+    /// that account, whatever the agent names (an older version could bind it to another).
+    /// `None` for a plugin that has no accounts (a custom ACP agent) or a provider with none
+    /// yet.
+    pub async fn account_for(&self, agent: &Agent) -> Option<String> {
+        if self.providers.get(&agent.plugin).is_some_and(|p| !p.multi_account()) {
+            return self.machine_login_id(&agent.plugin).await;
+        }
+        if let Some(id) = account_of(agent) {
+            return Some(id);
+        }
+        self.preferred_account_id(&agent.plugin).await
+    }
+
+    /// The account of `plugin` an agent without one of its own runs on: a logged-in one first
+    /// (one that has not been read yet is read now), one that is not paused for risk before
+    /// one that is; else the first of them. `None` when the provider has no account.
     pub async fn preferred_account_id(&self, plugin: &str) -> Option<String> {
-        let accounts = self.store().list_accounts().await.ok()?;
-        let matching: Vec<_> = accounts
+        if !self.providers.get(plugin)?.multi_account() {
+            return self.machine_login_id(plugin).await;
+        }
+        let matching: Vec<Account> = self
+            .store()
+            .list_accounts()
+            .await
+            .ok()?
             .into_iter()
             .filter(|a| a.provider == plugin)
             .collect();
-        if let Some(home) = self.providers.get(plugin).and_then(|p| p.default_home())
-            && let Some(default) = matching.iter().find(|a| same_path(&a.home, &home))
-        {
-            return Some(default.id.clone());
-        }
-        {
-            let statuses = self.statuses.lock().unwrap();
-            if let Some(signed) = matching
-                .iter()
-                .find(|a| statuses.get(&a.id).is_some_and(|(_, s)| s.logged_in))
-            {
-                return Some(signed.id.clone());
+        let mut logged_in = Vec::new();
+        for account in &matching {
+            let cached = self
+                .statuses
+                .lock()
+                .unwrap()
+                .get(&account.id)
+                .map(|(_, status)| status.logged_in);
+            let signed = match cached {
+                Some(signed) => signed,
+                // Not read yet: read now, but not for longer than a start may wait.
+                None => tokio::time::timeout(PREFERRED_READ_WAIT, self.status(&account.id))
+                    .await
+                    .is_ok_and(|read| read.is_ok_and(|status| status.logged_in)),
+            };
+            if signed {
+                logged_in.push(account);
             }
         }
-        matching.into_iter().next().map(|a| a.id)
+        let calm = |a: &&Account| !self.is_at_risk(&a.id);
+        logged_in
+            .iter()
+            .copied()
+            .find(calm)
+            .or_else(|| logged_in.first().copied())
+            .or_else(|| matching.iter().find(calm))
+            .or_else(|| matching.first())
+            .map(|a| a.id.clone())
     }
 
     /// Records the quota an agent saw. Returns the account it belongs to when the figures
@@ -350,6 +491,15 @@ impl Accounts {
     async fn observe(&self, agent: AgentId, limits: &RateLimits) -> Option<String> {
         let agent = self.store().get_agent(&AgentKey::Id(agent)).await.ok()?;
         let id = self.account_for(&agent).await?;
+        // A relay has no plan or quota: what a session reports about limits is not shown as one.
+        if self
+            .store()
+            .get_account(&id)
+            .await
+            .is_ok_and(|account| account.api.is_some())
+        {
+            return None;
+        }
         let changed = {
             let mut observed = self.observed.lock().unwrap();
             // A per-call update names only the limit in use: merge it into what a full read
@@ -432,61 +582,85 @@ impl Accounts {
     pub async fn create(&self, req: CreateAccountRequest) -> Result<Account, CoreError> {
         let _creating = self.creating.lock().await;
         validate_slug(&req.id)?;
-        if req.codebuddy_site.is_some() && (req.provider != "codebuddy" || req.import_default) {
-            return Err(CoreError::Conflict("a CodeBuddy site requires a new, independent CodeBuddy login; it cannot import the machine login".into()));
-        }
         let provider = self.provider(&req.provider)?;
-        if req.provider == "antigravity" && (!req.import_default || req.home.is_some()) {
+        if req.api.is_some() && !matches!(req.provider.as_str(), "claude" | "codex") {
             return Err(CoreError::Conflict(
-                "Antigravity uses the machine keyring login; use import_default without a custom home".into(),
+                "中转账号只支持 Claude 和 Codex".into(),
             ));
         }
-        let home = match (req.home, req.import_default) {
-            (Some(home), _) => PathBuf::from(home),
-            (None, true) => provider.default_home().ok_or_else(|| {
-                CoreError::Conflict(format!("{} has no default home to import", req.provider))
-            })?,
+        // A vendor that only has the machine's login has that one account: a second one is
+        // refused, and the first is the machine login itself, not a home of its own.
+        let machine_login = !provider.multi_account();
+        if machine_login {
+            let vendor = capitalize(&req.provider);
+            let taken = self
+                .store()
+                .list_accounts()
+                .await?
+                .iter()
+                .any(|a| a.provider == req.provider);
+            let default_home = provider.default_home();
+            if taken || req.home.is_some() || req.api.is_some() || default_home.is_none() {
+                return Err(CoreError::Conflict(crossagents_core::machine_login_only_message(
+                    &vendor,
+                )));
+            }
+        }
+        let home = match (req.home, machine_login) {
+            (_, true) => provider.default_home().expect("checked above"),
+            (Some(home), false) => PathBuf::from(home),
             (None, false) => self.root.join(&req.id),
         };
-        std::fs::create_dir_all(&home)
-            .map_err(|e| CoreError::Storage(format!("cannot create {}: {e}", home.display())))?;
-        let home = if req.codebuddy_site.is_some() {
-            let home = dunce::canonicalize(&home)
-                .map_err(|e| CoreError::Storage(format!("cannot resolve account home: {e}")))?;
-            if provider
-                .default_home()
-                .is_some_and(|default| same_path(&default, &home))
-                || self
-                    .store()
-                    .list_accounts()
-                    .await?
-                    .iter()
-                    .any(|a| same_path(&a.home, &home))
-            {
-                return Err(CoreError::Conflict(
-                    "use a separate home for each CodeBuddy site account".into(),
-                ));
-            }
-            for directory in ["profile/AppData/Roaming", "profile/AppData/Local"] {
-                std::fs::create_dir_all(home.join(directory)).map_err(|e| {
-                    CoreError::Storage(format!("cannot create private login profile: {e}"))
-                })?;
-            }
-            home
-        } else {
-            home
+        // Every Claude, Codex and Qoder account has a home of CrossAgents' own: the CLI's
+        // directory in the person's profile is never one's, whether it is named here or
+        // reached by a link.
+        if !machine_login
+            && provider
+                .user_homes()
+                .iter()
+                .any(|own| same_path(own, &home))
+        {
+            return Err(CoreError::Conflict(format!(
+                "不能把 {} 自己的目录（{}）用作账号目录：账号只用 CrossAgents 自己的目录",
+                capitalize(&req.provider),
+                home.display()
+            )));
+        }
+        let api = match &req.api {
+            Some(api) => Some(validated_api(api)?),
+            None => None,
         };
+        if !machine_login {
+            std::fs::create_dir_all(&home).map_err(|e| {
+                CoreError::Storage(format!("cannot create {}: {e}", home.display()))
+            })?;
+        }
         let account = Account {
-            codebuddy_site: req.codebuddy_site,
+            api: api.as_ref().map(|(api, _)| api.clone()),
             egress: None,
             proxy: None,
-            label: req.label.unwrap_or_else(|| req.id.clone()),
+            label: req.label.unwrap_or_else(|| {
+                if machine_login {
+                    MACHINE_LOGIN_LABEL.to_owned()
+                } else {
+                    req.id.clone()
+                }
+            }),
             id: req.id,
             provider: req.provider,
             home,
             created_at: Utc::now(),
         };
-        self.store().insert_account(&account).await?;
+        if let Some((_, key)) = &api {
+            crossagents_core::write_api_key(&account.home, key)
+                .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?;
+        }
+        if let Err(err) = self.store().insert_account(&account).await {
+            if account.api.is_some() {
+                crossagents_core::remove_api_key(&account.home);
+            }
+            return Err(err);
+        }
         self.bus
             .publish(EventKind::AccountCreated {
                 account: account.clone(),
@@ -495,7 +669,8 @@ impl Accounts {
         Ok(account)
     }
 
-    /// Edits an account's display label and/or renames its id atomically.
+    /// Edits an account's display label and/or renames its id atomically, and for a relay
+    /// account its endpoint, key and model list. A key that is left out stays as it is.
     pub async fn update(&self, id: &str, req: UpdateAccountRequest) -> Result<Account, CoreError> {
         let _creating = self.creating.lock().await;
         let current = self.store().get_account(id).await?;
@@ -513,11 +688,27 @@ impl Accounts {
             .filter(|s| !s.is_empty())
             .unwrap_or(&current.label)
             .to_owned();
+        // Checked before anything changes; the key is stored first and the rest follows.
+        let (api, new_key) = match &req.api {
+            Some(change) => {
+                let (api, key) = updated_api(&current, change)?;
+                (Some(api), key)
+            }
+            None => (current.api.clone(), None),
+        };
+        if let Some(key) = &new_key {
+            crossagents_core::write_api_key(&current.home, key)
+                .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?;
+        }
 
         if new_id == current.id {
             let mut updated = current;
             updated.label = new_label;
+            updated.api = api;
             self.store().update_account(&updated).await?;
+            if req.api.is_some() {
+                self.forget_account_state(&updated.id);
+            }
             self.bus
                 .publish(EventKind::AccountUpdated {
                     id: updated.id.clone(),
@@ -555,6 +746,7 @@ impl Accounts {
         let mut updated = current.clone();
         updated.id = new_id.clone();
         updated.label = new_label;
+        updated.api = api;
         let mut renamed_dir: Option<(PathBuf, PathBuf)> = None;
         if same_path(&current.home, &managed_old) {
             let new_home = self.root.join(&new_id);
@@ -592,6 +784,9 @@ impl Accounts {
         migrate_map_key(&mut self.risk.lock().unwrap(), id, &new_id);
         migrate_map_key(&mut self.egress_blocks.lock().unwrap(), id, &new_id);
         self.model_reads.lock().unwrap().entries.remove(id);
+        if req.api.is_some() {
+            self.statuses.lock().unwrap().remove(&new_id);
+        }
 
         self.bus
             .publish(EventKind::AccountRemoved { id: id.to_owned() })
@@ -604,9 +799,14 @@ impl Accounts {
         Ok(updated)
     }
 
-    /// Forgets the account. Its files stay on disk (they may be the user's own `~/.codex`).
+    /// Forgets the account. Its files stay on disk, except a relay key, which goes. Nothing of
+    /// the person's own directories is touched: no account lives there.
     pub async fn remove(&self, id: &str) -> Result<(), CoreError> {
+        let account = self.store().get_account(id).await.ok();
         self.store().delete_account(id).await?;
+        if let Some(account) = account.filter(|a| a.api.is_some()) {
+            crossagents_core::remove_api_key(&account.home);
+        }
         self.statuses.lock().unwrap().remove(id);
         self.model_reads.lock().unwrap().entries.remove(id);
         self.egress_blocks.lock().unwrap().remove(id);
@@ -660,6 +860,7 @@ impl Accounts {
             return Ok(paused_status(err.to_string()));
         }
         let provider = self.provider(&account.provider)?.clone();
+        let relay = account.api.is_some();
         let cached = self.statuses.lock().unwrap().get(id).cloned();
         let mut status = match cached {
             Some((read_at, status)) => {
@@ -697,7 +898,9 @@ impl Accounts {
                 }
             }
         };
-        self.apply_observed(id, &mut status);
+        if !relay {
+            self.apply_observed(id, &mut status);
+        }
         Ok(status)
     }
 
@@ -730,6 +933,7 @@ impl Accounts {
         }
         let account = self.store().get_account(id).await?;
         let provider = self.provider(&account.provider)?.clone();
+        let relay = account.api.is_some();
         let cached = self.statuses.lock().unwrap().get(id).cloned();
         let mut status = match cached {
             Some((read_at, status)) => {
@@ -749,7 +953,9 @@ impl Accounts {
                 status
             }
         };
-        self.apply_observed(id, &mut status);
+        if !relay {
+            self.apply_observed(id, &mut status);
+        }
         Ok(status)
     }
 
@@ -1171,40 +1377,41 @@ impl Accounts {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let account_obj: Option<Account>;
         let mut resolved_proxy = agent_proxy.map(str::to_owned);
-        let mut env = match account_of(agent) {
-            Some(id) => {
-                let account = self.store().get_account(&id).await?;
-                let mut env = self.provider(&account.provider)?.agent_env(&account);
+        // The account the agent names, else its provider's preferred one. A plugin that has
+        // accounts and none of them to run on refuses to start: it never falls back to the
+        // CLI's own login in the person's profile.
+        let account_obj: Option<Account> = match self.account_for(agent).await {
+            Some(id) => Some(self.store().get_account(&id).await?),
+            // A vendor that only has the machine's login runs on it without an account, as
+            // before: the account is only how it is listed.
+            None if self.multi_account(&agent.plugin) => {
+                return Err(CoreError::Conflict(format!(
+                    "先在 设置 → 账号 里登录一个 {} 账号",
+                    capitalize(&agent.plugin)
+                )));
+            }
+            None => None,
+        };
+        let mut env = match &account_obj {
+            Some(account) => {
+                let mut env = self.provider(&account.provider)?.agent_env(account);
                 if agent_proxy.is_none()
-                    && let Some(proxy) = self.effective_proxy_for(&account)
+                    && let Some(proxy) = self.effective_proxy_for(account)
                 {
                     apply_proxy_pairs(&mut env, &proxy);
                     resolved_proxy = Some(proxy);
                 }
-                account_obj = Some(account);
                 env
             }
             None => {
                 let mut env = Vec::new();
-                let resolved_account = if let Some(id) = self.account_for(agent).await {
-                    self.store().get_account(&id).await.ok()
-                } else {
-                    None
-                };
-                let proxy = if let Some(account) = resolved_account.as_ref() {
-                    self.effective_proxy_for(account)
-                } else {
-                    self.network.default_proxy()
-                };
                 if agent_proxy.is_none()
-                    && let Some(proxy) = proxy
+                    && let Some(proxy) = self.network.default_proxy()
                 {
                     apply_proxy_pairs(&mut env, &proxy);
                     resolved_proxy = Some(proxy);
                 }
-                account_obj = resolved_account;
                 env
             }
         };
@@ -1241,6 +1448,37 @@ impl Accounts {
         };
         env.push((EGRESS_ENV.to_owned(), policy.as_str().to_owned()));
         Ok(env)
+    }
+
+    /// What an agent on a remote node gets of its account's environment: a relay account's
+    /// endpoint and key (the node's drivers turn them into the same CLI setup as here). A
+    /// login account's home is a directory on this machine, so nothing of it travels: the
+    /// node runs its own CLI with the logins it has. The key is only ever in this
+    /// environment, never in a response or event.
+    pub async fn remote_env(&self, agent: &Agent) -> Vec<(String, String)> {
+        const RELAY_NAMES: [&str; 4] = [
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_AUTH_TOKEN",
+            crossagents_core::RELAY_BASE_URL_ENV,
+            crossagents_core::RELAY_KEY_ENV,
+        ];
+        let Some(id) = account_of(agent) else {
+            return Vec::new();
+        };
+        let Ok(account) = self.store().get_account(&id).await else {
+            return Vec::new();
+        };
+        if account.api.is_none() {
+            return Vec::new();
+        }
+        let Ok(provider) = self.provider(&account.provider) else {
+            return Vec::new();
+        };
+        provider
+            .agent_env(&account)
+            .into_iter()
+            .filter(|(key, _)| RELAY_NAMES.contains(&key.as_str()))
+            .collect()
     }
 
     /// Checks that `agent` may use the account it names.
@@ -1376,6 +1614,11 @@ impl Accounts {
     /// The outcome arrives later as `account.login_finished`.
     pub async fn login(&self, id: &str) -> Result<LoginStarted, CoreError> {
         let raw_account = self.store().get_account(id).await?;
+        if raw_account.api.is_some() {
+            return Err(CoreError::Conflict(
+                "中转账号不用登录：在账号设置里填写或更换密钥".into(),
+            ));
+        }
         let account = self.with_effective_proxy(&raw_account);
         let provider = self.provider(&account.provider)?;
         if let Some(steps) = provider.manual_login(&account) {
@@ -1428,6 +1671,9 @@ impl Accounts {
         let program_path = resolve_program(program);
         let mut command = tokio::process::Command::new(&program_path);
         command.args(args).no_window();
+        // Nothing of the person's own routing, credentials or config directories (cc switch, a
+        // shell profile) reaches the login tool; what the account needs is set after.
+        crossagents_drivers::process::strip_inherited_account_env(&mut command);
         for key in &login.env_remove {
             command.env_remove(key);
         }
@@ -1892,6 +2138,163 @@ fn migrate_map_key<V>(map: &mut HashMap<String, V>, old_id: &str, new_id: &str) 
     }
 }
 
+/// Copies the conversations of the agents that ran on `old` (bound to it, or implicitly on the
+/// CLI's own directory) into `new_home`, so the CLI finds them when it resumes by session id
+/// there. Only the files `provider` names for each session the hub knows (its last native id,
+/// from the store): never a whole directory, never a credential. The old directory is only
+/// read; nothing in it is written or deleted. Returns how many files and directories were
+/// copied.
+async fn carry_sessions(
+    provider: &dyn AccountProvider,
+    old: &Account,
+    new_home: &Path,
+    agents: &[Agent],
+    store: &dyn Store,
+) -> usize {
+    let mut copied = 0;
+    for agent in agents {
+        if agent.plugin != old.provider || crate::runtime::is_remote_agent(agent) {
+            continue;
+        }
+        let bound = account_of(agent);
+        if bound.as_deref().is_some_and(|id| id != old.id) {
+            continue;
+        }
+        let Ok(Some(session)) = store.last_session_id(agent.id).await else {
+            continue;
+        };
+        for relative in provider.session_files(&old.home, &session) {
+            // A path the provider names is inside the account's home, or it is not copied.
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            {
+                continue;
+            }
+            let (from, to) = (old.home.join(&relative), new_home.join(&relative));
+            if to.exists() {
+                continue;
+            }
+            match copy_tree(&from, &to) {
+                Ok(n) => copied += n,
+                Err(err) => tracing::warn!(
+                    agent = %agent.name,
+                    error = %err,
+                    "cannot carry a conversation to the account's new home"
+                ),
+            }
+        }
+    }
+    copied
+}
+
+/// Copies a file, or a directory with what is in it (symlinks are skipped), from `from` to
+/// `to`; returns how many files were copied.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        return Ok(0);
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(to)?;
+        let mut copied = 0;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copied += copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(copied);
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(from, to)?;
+    Ok(1)
+}
+
+/// A relay's base URL as stored: trimmed, `http(s)://` with a host, no trailing slash.
+fn normalized_base_url(raw: &str) -> Result<String, CoreError> {
+    let url = raw.trim().trim_end_matches('/');
+    let lower = url.to_ascii_lowercase();
+    let api = AccountApi {
+        base_url: url.to_owned(),
+        key_hint: None,
+        models: Vec::new(),
+    };
+    if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || api.host().is_none()
+    {
+        return Err(CoreError::Conflict(
+            "中转地址要写成 http:// 或 https:// 开头的完整地址".into(),
+        ));
+    }
+    Ok(url.to_owned())
+}
+
+/// A relay's key: trimmed, not empty, one line.
+fn checked_key(raw: &str) -> Result<String, CoreError> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err(CoreError::Conflict("密钥不能为空".into()));
+    }
+    if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(CoreError::Conflict("密钥里不能有空白或换行".into()));
+    }
+    Ok(key.to_owned())
+}
+
+/// A model list as stored: trimmed, no empty names, each once, in the order given.
+fn normalized_models(models: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for model in models {
+        let model = model.trim();
+        if !model.is_empty() && !out.iter().any(|m| m == model) {
+            out.push(model.to_owned());
+        }
+    }
+    out
+}
+
+/// A new relay account's [`AccountApi`] and the key to store beside it.
+fn validated_api(api: &CreateAccountApi) -> Result<(AccountApi, String), CoreError> {
+    let key = checked_key(&api.key)?;
+    Ok((
+        AccountApi {
+            base_url: normalized_base_url(&api.base_url)?,
+            key_hint: crossagents_core::api_key_hint(&key),
+            models: normalized_models(&api.models),
+        },
+        key,
+    ))
+}
+
+/// `current`'s relay with `change` applied, and the new key if there is one. A key that is
+/// left out (or blank) stays as it is.
+fn updated_api(
+    current: &Account,
+    change: &UpdateAccountApi,
+) -> Result<(AccountApi, Option<String>), CoreError> {
+    let Some(api) = &current.api else {
+        return Err(CoreError::Conflict("该账号不是中转账号".into()));
+    };
+    let mut api = api.clone();
+    if let Some(base_url) = &change.base_url {
+        api.base_url = normalized_base_url(base_url)?;
+    }
+    if let Some(models) = &change.models {
+        api.models = normalized_models(models);
+    }
+    let key = match change.key.as_deref().map(str::trim) {
+        Some(key) if !key.is_empty() => Some(checked_key(key)?),
+        _ => None,
+    };
+    if let Some(key) = &key {
+        api.key_hint = crossagents_core::api_key_hint(key);
+    }
+    Ok((api, key))
+}
+
 /// `codex` -> `Codex`, `codebuddy` -> `CodeBuddy`.
 fn capitalize(word: &str) -> String {
     if word == "codebuddy" {
@@ -2214,7 +2617,7 @@ mod tests {
     }
 
     /// A login tool found as a `.cmd` runs under `cmd.exe`; stopping it must end what
-    /// that started too (the leftover `codebuddy --serve` node processes of 10-30).
+    /// that started too.
     #[cfg(windows)]
     #[tokio::test]
     async fn stopping_a_login_ends_what_its_wrapper_started() {
@@ -2278,7 +2681,7 @@ mod login_tests {
     #[async_trait::async_trait]
     impl AccountProvider for PrintLogin {
         fn name(&self) -> &str {
-            "cursor"
+            "qoder"
         }
         fn default_home(&self) -> Option<PathBuf> {
             None
@@ -2450,7 +2853,7 @@ mod login_tests {
             dir.path().join("accounts"),
         ));
         let account = Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: format!("{provider_name}-work"),
@@ -2475,35 +2878,35 @@ mod login_tests {
         .await;
         let store = bus.store();
         store
-            .record_unavailable_model("cursor", &account.id, "restored", "invalid model")
+            .record_unavailable_model("qoder", &account.id, "restored", "invalid model")
             .await
             .unwrap();
         store
-            .record_unavailable_model("cursor", &account.id, "still-missing", "invalid model")
+            .record_unavailable_model("qoder", &account.id, "still-missing", "invalid model")
             .await
             .unwrap();
         store
-            .record_unavailable_model("cursor", "other", "restored", "invalid model")
+            .record_unavailable_model("qoder", "other", "restored", "invalid model")
             .await
             .unwrap();
         accounts.models(&account.id).await.unwrap();
         assert!(
             store
-                .unavailable_model("cursor", &account.id, "restored")
+                .unavailable_model("qoder", &account.id, "restored")
                 .await
                 .unwrap()
                 .is_none()
         );
         assert!(
             store
-                .unavailable_model("cursor", &account.id, "still-missing")
+                .unavailable_model("qoder", &account.id, "still-missing")
                 .await
                 .unwrap()
                 .is_some()
         );
         assert!(
             store
-                .unavailable_model("cursor", "other", "restored")
+                .unavailable_model("qoder", "other", "restored")
                 .await
                 .unwrap()
                 .is_some()
@@ -2564,7 +2967,7 @@ mod login_tests {
     #[tokio::test]
     async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
         let provider = Arc::new(GatedModels {
-            name: "cursor",
+            name: "qoder",
             home: None,
             status_gate: None,
             reads: AtomicUsize::new(0),
@@ -2574,7 +2977,7 @@ mod login_tests {
         let started = Instant::now();
         for _ in 0..10 {
             assert!(
-                tokio::time::timeout(Duration::from_secs(1), accounts.offered_models("cursor"))
+                tokio::time::timeout(Duration::from_secs(1), accounts.offered_models("qoder"))
                     .await
                     .unwrap()
                     .is_empty()
@@ -2585,7 +2988,7 @@ mod login_tests {
         // Editing the account must not accept the old in-flight result.
         account.label = "new-account-model".into();
         bus.store().update_account(&account).await.unwrap();
-        assert!(accounts.offered_models("cursor").await.is_empty());
+        assert!(accounts.offered_models("qoder").await.is_empty());
         wait_for(|| provider.reads.load(Ordering::SeqCst) == 2).await;
         provider.gate.add_permits(2);
         wait_for(|| {
@@ -2599,11 +3002,11 @@ mod login_tests {
         })
         .await;
         assert_eq!(
-            accounts.offered_models("cursor").await,
+            accounts.offered_models("qoder").await,
             ["new-account-model"]
         );
         assert_eq!(
-            accounts.offered_model_efforts("cursor").await,
+            accounts.offered_model_efforts("qoder").await,
             std::collections::BTreeMap::from([(
                 "new-account-model".to_owned(),
                 vec!["low".to_owned(), "high".to_owned()]
@@ -2613,7 +3016,7 @@ mod login_tests {
         // Plugin install/uninstall/refresh and successful login discard the account list.
         for kind in [
             EventKind::PluginChanged {
-                name: "cursor".into(),
+                name: "qoder".into(),
             },
             EventKind::AccountLoginFinished {
                 id: account.id.clone(),
@@ -2623,7 +3026,7 @@ mod login_tests {
         ] {
             let event = bus.publish(kind).await.unwrap();
             accounts.on_event(&event).await;
-            assert!(accounts.offered_models("cursor").await.is_empty());
+            assert!(accounts.offered_models("qoder").await.is_empty());
             provider.gate.add_permits(1);
             wait_for(|| {
                 accounts
@@ -2636,15 +3039,15 @@ mod login_tests {
             })
             .await;
             assert_eq!(
-                accounts.offered_models("cursor").await,
+                accounts.offered_models("qoder").await,
                 ["new-account-model"]
             );
         }
         accounts.remove(&account.id).await.unwrap();
-        assert!(accounts.offered_models("cursor").await.is_empty());
+        assert!(accounts.offered_models("qoder").await.is_empty());
         // A different hub owns a different cache, even with the same account id.
         let (other, _, _other_dir, _) = accounts_with_any(provider.clone()).await;
-        assert!(other.offered_models("cursor").await.is_empty());
+        assert!(other.offered_models("qoder").await.is_empty());
     }
 
     #[tokio::test]
@@ -2677,7 +3080,7 @@ mod login_tests {
             dir.path().to_path_buf(),
         );
         assert!(accounts.offered_models("slow").await.is_empty());
-        assert!(accounts.offered_models("cursor").await.is_empty());
+        assert!(accounts.offered_models("qoder").await.is_empty());
         wait_for(|| {
             accounts
                 .model_reads
@@ -2688,48 +3091,9 @@ mod login_tests {
                 .is_some_and(|r| !r.loading)
         })
         .await;
-        assert_eq!(accounts.offered_models("cursor").await, ["restored"]);
+        assert_eq!(accounts.offered_models("qoder").await, ["restored"]);
         assert!(accounts.offered_models("slow").await.is_empty());
         slow.gate.add_permits(1);
-    }
-
-    #[tokio::test]
-    async fn cold_account_discovery_publishes_fast_logins_before_slow_status_finishes() {
-        let dir = tempfile::tempdir().unwrap();
-        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let bus = Arc::new(EventBus::new(store));
-        let mut events = bus.subscribe();
-        let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        let slow = Arc::new(GatedModels {
-            name: "a-slow",
-            home: Some(dir.path().join("slow")),
-            status_gate: Some(gate.clone()),
-            reads: AtomicUsize::new(0),
-            gate: tokio::sync::Semaphore::new(0),
-        });
-        let fast = Arc::new(GatedModels {
-            name: "z-fast",
-            home: Some(dir.path().join("fast")),
-            status_gate: None,
-            reads: AtomicUsize::new(0),
-            gate: tokio::sync::Semaphore::new(0),
-        });
-        let accounts = Arc::new(Accounts::new(
-            bus,
-            vec![slow, fast],
-            dir.path().to_path_buf(),
-        ));
-        let pending = tokio::spawn(async move { accounts.detect_defaults().await });
-        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(event.kind, EventKind::AccountCreated { account } if account.provider == "z-fast")
-        );
-        assert!(!pending.is_finished());
-        gate.add_permits(1);
-        pending.await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -2744,7 +3108,7 @@ mod login_tests {
             id: AgentId::new(),
             name: "worker".into(),
             name_source: Default::default(),
-            plugin: "cursor".into(),
+            plugin: "qoder".into(),
             driver: None,
             model: None,
             role: Default::default(),
@@ -2815,7 +3179,7 @@ mod login_tests {
             id: AgentId::new(),
             name: "worker".into(),
             name_source: Default::default(),
-            plugin: "cursor".into(),
+            plugin: "qoder".into(),
             driver: None,
             model: None,
             role: Default::default(),
@@ -3026,7 +3390,7 @@ mod login_tests {
     /// the GUI at once and says how the login ended when the tool stops.
     #[tokio::test]
     async fn a_login_prints_its_page_and_finishes() {
-        let url = "https://cursor.com/loginDeepControl?challenge=abc";
+        let url = "https://auth.example.com/login?challenge=abc";
         let (accounts, bus, _dir, account) = accounts_with(PrintLogin {
             logged_in: true,
             url,
@@ -3141,7 +3505,7 @@ mod login_tests {
     async fn a_login_that_ends_logged_out_fails() {
         let (accounts, bus, _dir, account) = accounts_with(PrintLogin {
             logged_in: false,
-            url: "https://cursor.com/loginDeepControl?challenge=def",
+            url: "https://auth.example.com/login?challenge=def",
         })
         .await;
         let mut events = bus.subscribe();
@@ -3149,7 +3513,7 @@ mod login_tests {
         assert_eq!(
             wait_for_login(&mut events).await,
             (
-                Some("https://cursor.com/loginDeepControl?challenge=def".to_owned()),
+                Some("https://auth.example.com/login?challenge=def".to_owned()),
                 Some(false)
             )
         );
@@ -3434,24 +3798,8 @@ fn group_applies(
     model: Option<&str>,
     provider: &str,
 ) -> bool {
-    if provider == "antigravity"
-        && let Some(model) = model.filter(|m| !matches!(*m, "" | "auto" | "default"))
-    {
-        // The CLI groups multiple families under one shared quota. Unknown labels
-        // cannot safely be treated as a global limit on every model.
-        let name = group
-            .name
-            .as_deref()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let model = model.to_ascii_lowercase();
-        return ["gemini", "claude", "gpt"]
-            .iter()
-            .any(|family| name.contains(family) && model.starts_with(family));
-    }
     let scoped = group.model.as_deref().or_else(|| {
-        ((provider == "claude" || provider == "codebuddy") && group.id != "all")
-            .then_some(group.id.as_str())
+        (provider == "claude" && group.id != "all").then_some(group.id.as_str())
     });
     let Some(scope) = scoped else {
         return true;
@@ -3472,7 +3820,7 @@ fn group_applies(
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|part| part == scope);
     }
-    if (provider == "claude" || provider == "codebuddy") && group.model.is_none() {
+    if provider == "claude" && group.model.is_none() {
         let parts: Vec<_> = model.split(|c: char| !c.is_ascii_alphanumeric()).collect();
         return parts.contains(&scope.as_str());
     }
@@ -3530,12 +3878,6 @@ fn judge_for_model_with_top(
         };
     }
     // Credits are account-wide, including when the last update belongs to another model.
-    // Antigravity's AI credits are optional overage, not the subscription's baseline.
-    let credits = if provider == "antigravity" {
-        None
-    } else {
-        credits
-    };
     let mut result = judge(&[], None, credits);
     if matches!(result, Health::Exhausted(_)) {
         return result;
@@ -3587,59 +3929,6 @@ mod health_tests {
             remaining: None,
             total: None,
         }
-    }
-
-    #[test]
-    fn antigravity_groups_and_optional_overage_do_not_exhaust_other_models() {
-        let groups = vec![
-            crossagents_core::LimitGroup {
-                id: "antigravity-0".into(),
-                name: Some("Gemini models".into()),
-                model: None,
-                windows: vec![window("Weekly", 100.0)],
-                reached: true,
-            },
-            crossagents_core::LimitGroup {
-                id: "antigravity-1".into(),
-                name: Some("Claude and GPT models".into()),
-                model: None,
-                windows: vec![window("Weekly", 10.0)],
-                reached: false,
-            },
-        ];
-        let credits = Credits {
-            has_credits: false,
-            unlimited: false,
-            balance: Some("0".into()),
-        };
-        for model in ["claude-opus-5-5-high", "gpt-oss-120b-medium"] {
-            assert_eq!(
-                judge_for_model_with_top(
-                    &groups[0].windows,
-                    &groups,
-                    Some(model),
-                    None,
-                    Some(&credits),
-                    Some("antigravity-0"),
-                    None,
-                    "antigravity"
-                ),
-                Health::Ok
-            );
-        }
-        assert!(matches!(
-            judge_for_model_with_top(
-                &groups[0].windows,
-                &groups,
-                Some("gemini-3.8-flash-high"),
-                None,
-                Some(&credits),
-                Some("antigravity-0"),
-                None,
-                "antigravity"
-            ),
-            Health::Exhausted(_)
-        ));
     }
 
     #[test]
@@ -3695,7 +3984,7 @@ mod health_tests {
                             None,
                             None,
                             None,
-                            "codebuddy"
+                            "claude"
                         ),
                         Health::Ok,
                         "{scope} must not block {model}"
@@ -3711,7 +4000,7 @@ mod health_tests {
                             None,
                             None,
                             None,
-                            "codebuddy"
+                            "claude"
                         ),
                         Health::Exhausted(_)
                     ),
@@ -3727,7 +4016,7 @@ mod health_tests {
                             None,
                             None,
                             None,
-                            "codebuddy"
+                            "claude"
                         ),
                         Health::Exhausted(_)
                     ),
@@ -3821,7 +4110,7 @@ mod health_tests {
             ),
             Health::Exhausted(_)
         ));
-        for provider in ["claude", "codebuddy"] {
+        for provider in ["claude"] {
             let group = make("fable", None, 100.0, true);
             assert!(matches!(
                 judge_for_model_with_top(
@@ -4084,7 +4373,7 @@ mod egress_tests {
 
     fn account(provider: &str, id: &str, egress: Option<EgressPolicy>) -> Account {
         Account {
-            codebuddy_site: None,
+            api: None,
             egress,
             proxy: None,
             id: id.into(),
@@ -4181,7 +4470,7 @@ mod egress_tests {
             EgressPolicy::ProxyOnly
         );
         assert_eq!(
-            plain.egress_for(&account("codebuddy", "buddy", None)),
+            plain.egress_for(&account("qoder", "buddy", None)),
             EgressPolicy::AllowDirect
         );
         assert_eq!(
@@ -4217,15 +4506,523 @@ mod egress_tests {
             EgressPolicy::AllowDirect
         );
         assert_eq!(
-            overridden.egress_for(&account("codebuddy", "buddy", None)),
+            overridden.egress_for(&account("qoder", "buddy", None)),
             EgressPolicy::ProxyOnly
         );
         // The variable an agent gets carries the resolved value, not the raw field.
         assert_eq!(
             overridden
-                .egress_for(&account("codebuddy", "buddy", None))
+                .egress_for(&account("qoder", "buddy", None))
                 .as_str(),
             "proxy_only"
         );
+    }
+}
+
+/// CrossAgents owns every account: nothing of a CLI's own directory or the person's shell
+/// reaches an agent, and relay accounts hold their key on this machine only.
+#[cfg(test)]
+mod owned_accounts_tests {
+    use super::*;
+    use crossagents_core::{LoginCommand, ModelInfo, SessionUsage};
+    use crossagents_store_sqlite::SqliteStore;
+
+    /// A provider whose "login" is a marker file in the account's home, and whose own CLI
+    /// directory (the person's `~/.codex`) is `own`. `multi` is false for a machine-login
+    /// vendor. A conversation is `sessions/<id>.jsonl`.
+    struct Fake {
+        name: &'static str,
+        own: Option<PathBuf>,
+        multi: bool,
+    }
+
+    impl Fake {
+        fn new(name: &'static str, own: Option<PathBuf>) -> Self {
+            Self { name, own, multi: true }
+        }
+
+        fn machine_login(name: &'static str, own: PathBuf) -> Self {
+            Self { name, own: Some(own), multi: false }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AccountProvider for Fake {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn default_home(&self) -> Option<PathBuf> {
+            self.own.clone()
+        }
+        fn multi_account(&self) -> bool {
+            self.multi
+        }
+        fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
+            let file = PathBuf::from("sessions").join(format!("{session_id}.jsonl"));
+            home.join(&file).is_file().then_some(file).into_iter().collect()
+        }
+        async fn status(&self, account: &Account) -> AccountStatus {
+            paused_status(String::new()).with_login(account.home.join("login").exists())
+        }
+        async fn sessions(&self, _: &Account) -> Result<Vec<SessionUsage>, CoreError> {
+            Ok(Vec::new())
+        }
+        async fn models(&self, _: &Account) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+        fn login_command(&self, _: &Account) -> LoginCommand {
+            LoginCommand {
+                command: vec!["true".into()],
+                env: BTreeMap::new(),
+                env_remove: Vec::new(),
+                serves: None,
+                opens_browser: false,
+            }
+        }
+        fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
+            vec![("OWN_HOME".into(), account.home.display().to_string())]
+        }
+    }
+
+    trait WithLogin {
+        fn with_login(self, logged_in: bool) -> Self;
+    }
+    impl WithLogin for AccountStatus {
+        fn with_login(mut self, logged_in: bool) -> Self {
+            self.logged_in = logged_in;
+            self.note = None;
+            self
+        }
+    }
+
+    fn account(id: &str, provider: &str, home: PathBuf) -> Account {
+        Account {
+            api: None,
+            egress: None,
+            proxy: None,
+            id: id.into(),
+            provider: provider.into(),
+            label: format!("label of {id}"),
+            home,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn agent(plugin: &str, config: serde_json::Value) -> Agent {
+        let id = AgentId::new();
+        Agent {
+            id,
+            name: format!("worker-{id}"),
+            name_source: Default::default(),
+            plugin: plugin.into(),
+            driver: None,
+            model: None,
+            role: Default::default(),
+            home: PathBuf::from("/w"),
+            cwd: PathBuf::from("/w"),
+            config,
+            status: AgentStatus::Stopped,
+            created_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+            node: None,
+        }
+    }
+
+    async fn hub(
+        providers: Vec<Arc<dyn AccountProvider>>,
+        root: PathBuf,
+    ) -> (Arc<Accounts>, Arc<EventBus>) {
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let bus = Arc::new(EventBus::new(store));
+        (Arc::new(Accounts::new(bus.clone(), providers, root)), bus)
+    }
+
+    async fn session_started(bus: &EventBus, agent: &Agent, session: &str) {
+        bus.publish(EventKind::AgentSessionStarted {
+            id: agent.id,
+            session_id: session.to_owned(),
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_account_on_a_cli_directory_moves_off_it_with_its_conversations_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("home").join(".codex");
+        std::fs::create_dir_all(own.join("sessions")).unwrap();
+        std::fs::write(own.join("login"), "the person's own login").unwrap();
+        std::fs::write(own.join("keep.txt"), "theirs").unwrap();
+        for id in ["s-bound", "s-implicit", "s-elsewhere", "s-unknown"] {
+            std::fs::write(own.join("sessions").join(format!("{id}.jsonl")), id).unwrap();
+        }
+        let root = dir.path().join("data").join("accounts");
+        let (accounts, bus) = hub(
+            vec![Arc::new(Fake::new("codex", Some(own.clone())))],
+            root.clone(),
+        )
+        .await;
+        let store = bus.store();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("sessions")).unwrap();
+        store.insert_account(&account("codex-default", "codex", own.clone())).await.unwrap();
+        store.insert_account(&account("codex-other", "codex", elsewhere.clone())).await.unwrap();
+        // The agents that ran on the account: bound to it, and with none (implicitly on the
+        // CLI's own directory). One on another account keeps its own, and one is remote.
+        let bound = agent("codex", serde_json::json!({ "account": "codex-default" }));
+        let implicit = agent("codex", serde_json::json!({}));
+        let other = agent("codex", serde_json::json!({ "account": "codex-other" }));
+        for (agent, session) in [(&bound, "s-bound"), (&implicit, "s-implicit"), (&other, "s-elsewhere")] {
+            store.insert_agent(agent).await.unwrap();
+            session_started(&bus, agent, session).await;
+        }
+        // The new home name is taken by something already: another one is chosen.
+        std::fs::create_dir_all(root.join("codex-default")).unwrap();
+        std::fs::write(root.join("codex-default").join("other"), "x").unwrap();
+        let mut events = bus.subscribe();
+
+        accounts.migrate_stored().await.unwrap();
+
+        let moved = store.get_account("codex-default").await.unwrap();
+        assert_eq!(moved.label, "label of codex-default");
+        assert_eq!(moved.home, root.join("codex-default-2"));
+        assert_eq!(store.get_account("codex-other").await.unwrap().home, elsewhere);
+        // It reads as not logged in now.
+        assert!(!accounts.status("codex-default").await.unwrap().logged_in);
+        // The conversations of the agents that ran on it came along, and only those.
+        let copied: Vec<String> = std::fs::read_dir(moved.home.join("sessions"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        let mut copied = copied;
+        copied.sort();
+        assert_eq!(copied, ["s-bound.jsonl", "s-implicit.jsonl"]);
+        assert_eq!(
+            std::fs::read_to_string(moved.home.join("sessions/s-bound.jsonl")).unwrap(),
+            "s-bound"
+        );
+        assert!(!moved.home.join("login").exists() && !moved.home.join("keep.txt").exists());
+        // The person's own directory was only read: everything is where it was.
+        assert_eq!(std::fs::read_to_string(own.join("login")).unwrap(), "the person's own login");
+        assert_eq!(std::fs::read_to_string(own.join("keep.txt")).unwrap(), "theirs");
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 3);
+        assert_eq!(std::fs::read_dir(own.join("sessions")).unwrap().count(), 4);
+        let mut updated = 0;
+        while let Ok(event) = events.try_recv() {
+            if matches!(event.kind, EventKind::AccountUpdated { id } if id == "codex-default") {
+                updated += 1;
+            }
+        }
+        assert_eq!(updated, 1);
+
+        // Done once: another start finds nothing to do.
+        accounts.migrate_stored().await.unwrap();
+        assert_eq!(store.get_account("codex-default").await.unwrap().home, moved.home);
+    }
+
+    #[tokio::test]
+    async fn a_machine_login_vendor_has_one_account_and_refuses_a_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("home").join(".cursor");
+        std::fs::create_dir_all(&machine).unwrap();
+        std::fs::write(machine.join("login"), "").unwrap();
+        let signed_out = dir.path().join("home").join(".codex");
+        std::fs::create_dir_all(&signed_out).unwrap();
+        std::fs::write(signed_out.join("login"), "").unwrap();
+        let (accounts, bus) = hub(
+            vec![
+                Arc::new(Fake::machine_login("cursor", machine.clone())),
+                Arc::new(Fake::new("codex", Some(signed_out.clone()))),
+            ],
+            dir.path().join("accounts"),
+        )
+        .await;
+        let store = bus.store();
+        assert!(!accounts.multi_account("cursor"));
+        assert!(accounts.multi_account("codex"));
+        assert!(!accounts.multi_account("mock"));
+
+        // The machine login is registered the way it always was, with its own label; a login
+        // in Codex's own directory is not.
+        accounts.detect_defaults().await.unwrap();
+        let listed = store.list_accounts().await.unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].provider, "cursor");
+        assert_eq!(listed[0].label, MACHINE_LOGIN_LABEL);
+        assert_eq!(listed[0].home, machine);
+
+        // A second account is refused, however it is asked for.
+        for home in [None, Some(dir.path().join("second").display().to_string())] {
+            let refused = accounts
+                .create(CreateAccountRequest {
+                    id: "cursor-work".into(),
+                    provider: "cursor".into(),
+                    label: None,
+                    home,
+                    api: None,
+                })
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("Cursor 只能用本机登录，不支持多账号"), "{refused}");
+        }
+        assert!(store.get_account("cursor-work").await.is_err());
+        assert!(!dir.path().join("second").exists());
+
+        // Extras an older version stored are forgotten at startup (their files stay), and the
+        // agents bound to one run on the machine login.
+        let extra_home = dir.path().join("extra");
+        std::fs::create_dir_all(&extra_home).unwrap();
+        store.insert_account(&account("cursor-extra", "cursor", extra_home.clone())).await.unwrap();
+        let bound = agent("cursor", serde_json::json!({ "account": "cursor-extra" }));
+        store.insert_agent(&bound).await.unwrap();
+        accounts.migrate_stored().await.unwrap();
+        let ids: Vec<String> = store.list_accounts().await.unwrap().into_iter().map(|a| a.id).collect();
+        assert_eq!(ids, ["cursor"]);
+        assert!(extra_home.is_dir());
+        assert_eq!(accounts.account_for(&bound).await.as_deref(), Some("cursor"));
+        let env = accounts.agent_env(&bound).await.unwrap();
+        assert!(env.contains(&("OWN_HOME".into(), machine.display().to_string())), "{env:?}");
+        // The machine login itself is never moved.
+        assert_eq!(store.get_account("cursor").await.unwrap().home, machine);
+
+        // With no account registered yet the first one is the machine login, nothing else; and
+        // an agent runs without one, as it always did.
+        store.delete_account("cursor").await.unwrap();
+        assert!(accounts.agent_env(&agent("cursor", serde_json::json!({}))).await.is_ok());
+        let first = accounts
+            .create(CreateAccountRequest {
+                id: "cursor".into(),
+                provider: "cursor".into(),
+                label: None,
+                home: None,
+                api: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(first.home, machine);
+        assert_eq!(first.label, MACHINE_LOGIN_LABEL);
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_an_account_runs_on_the_preferred_one_and_refuses_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (accounts, bus) = hub(
+            vec![Arc::new(Fake::new("codex", None))],
+            dir.path().join("accounts"),
+        )
+        .await;
+        let store = bus.store();
+        let plain = agent("codex", serde_json::json!({}));
+
+        // None yet: it refuses, and says what to do. A plugin without accounts is unaffected.
+        let refusal = accounts.agent_env(&plain).await.unwrap_err().to_string();
+        assert!(refusal.contains("先在 设置 → 账号 里登录一个 Codex 账号"), "{refusal}");
+        assert!(accounts.agent_env(&agent("mock", serde_json::json!({}))).await.is_ok());
+
+        let signed_out = dir.path().join("a");
+        let signed_in = dir.path().join("b");
+        std::fs::create_dir_all(&signed_in).unwrap();
+        std::fs::write(signed_in.join("login"), "").unwrap();
+        store.insert_account(&account("codex-a", "codex", signed_out.clone())).await.unwrap();
+        store.insert_account(&account("codex-b", "codex", signed_in.clone())).await.unwrap();
+
+        // Logged-in ones first, though it is not the first account.
+        assert_eq!(accounts.account_for(&plain).await.as_deref(), Some("codex-b"));
+        let env = accounts.agent_env(&plain).await.unwrap();
+        assert!(env.contains(&("OWN_HOME".into(), signed_in.display().to_string())), "{env:?}");
+        // One it names is the one it gets.
+        let named = agent("codex", serde_json::json!({ "account": "codex-a" }));
+        let env = accounts.agent_env(&named).await.unwrap();
+        assert!(env.contains(&("OWN_HOME".into(), signed_out.display().to_string())), "{env:?}");
+    }
+
+    #[tokio::test]
+    async fn a_relay_account_is_created_updated_and_removed_with_its_key_kept_on_this_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("accounts");
+        let (accounts, bus) = hub(
+            vec![
+                Arc::new(crossagents_plugins::claude_account::ClaudeAccounts::default()),
+                Arc::new(crossagents_plugins::codex_account::CodexAccounts::default()),
+                Arc::new(Fake::new("qoder", None)),
+            ],
+            root.clone(),
+        )
+        .await;
+        let key = "sk-relay-test-0123456789abcdef";
+        let relay = |id: &str, provider: &str| CreateAccountRequest {
+            id: id.into(),
+            provider: provider.into(),
+            label: None,
+            home: None,
+            api: Some(CreateAccountApi {
+                base_url: " https://relay.example.com/anthropic/ ".into(),
+                key: key.into(),
+                models: vec![" m1 ".into(), "m2".into(), "m1".into(), String::new()],
+            }),
+        };
+
+        let created = accounts.create(relay("claude-relay", "claude")).await.unwrap();
+        let api = created.api.clone().unwrap();
+        assert_eq!(api.base_url, "https://relay.example.com/anthropic");
+        assert_eq!(api.key_hint.as_deref(), Some("cdef"));
+        assert_eq!(api.models, ["m1", "m2"]);
+        assert_eq!(created.home, root.join("claude-relay"));
+        // The key is in a private file in the account's home, and nowhere the API shows.
+        assert_eq!(crossagents_core::read_api_key(&created.home).as_deref(), Some(key));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(created.home.join(crossagents_core::API_KEY_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let shown = serde_json::to_string(&created).unwrap();
+        assert!(!shown.contains(key) && !shown.contains("0123456789"), "{shown}");
+        let mut stored = String::new();
+        for event in bus.store().events_since(0, 100).await.unwrap() {
+            stored.push_str(&serde_json::to_string(&event).unwrap());
+        }
+        assert!(stored.contains("claude-relay") && !stored.contains(key), "{stored}");
+
+        // Logged in means the key is set; it says there is no plan or quota.
+        let status = accounts.status("claude-relay").await.unwrap();
+        assert!(status.logged_in);
+        assert!(status.plan.is_none() && status.rate_limits.is_empty());
+        assert!(status.note.unwrap().contains("没有套餐和额度"));
+        // The model list is what agents on it are offered.
+        let models: Vec<String> = accounts
+            .models("claude-relay")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(models, ["m1", "m2"]);
+        // An agent on it gets the relay in its environment, the key included.
+        let on_relay = agent("claude", serde_json::json!({ "account": "claude-relay" }));
+        let env = accounts.agent_env(&on_relay).await.unwrap();
+        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        assert_eq!(get("ANTHROPIC_BASE_URL"), Some("https://relay.example.com/anthropic"));
+        assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some(key));
+        assert_eq!(get("CLAUDE_CONFIG_DIR"), Some(created.home.display().to_string().as_str()));
+        // A relay has no login to start.
+        let err = accounts.login("claude-relay").await.unwrap_err().to_string();
+        assert!(err.contains("中转账号不用登录"), "{err}");
+        // Codex: the same, with its own variables.
+        let codex = accounts.create(relay("codex-relay", "codex")).await.unwrap();
+        let env = accounts
+            .agent_env(&agent("codex", serde_json::json!({ "account": "codex-relay" })))
+            .await
+            .unwrap();
+        assert!(env.iter().any(|(k, v)| k == crossagents_core::RELAY_KEY_ENV && v == key));
+        assert!(env.iter().any(|(k, _)| k == crossagents_core::RELAY_BASE_URL_ENV));
+        assert!(!serde_json::to_string(&codex).unwrap().contains(key));
+
+        // Only Claude and Codex have relays, and the address has to be one.
+        assert!(accounts.create(relay("qoder-relay", "qoder")).await.is_err());
+        let mut bad = relay("bad-url", "claude");
+        bad.api.as_mut().unwrap().base_url = "relay.example.com".into();
+        assert!(accounts.create(bad).await.is_err());
+        let mut keyless = relay("no-key", "claude");
+        keyless.api.as_mut().unwrap().key = "  ".into();
+        assert!(accounts.create(keyless).await.is_err());
+        assert!(bus.store().get_account("no-key").await.is_err());
+        // The CLI's own directory is never an account's home.
+        let own = dir.path().join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        let (guarded, _) = hub(
+            vec![Arc::new(Fake::new("codex", Some(own.clone())))],
+            dir.path().join("other-root"),
+        )
+        .await;
+        let refused = guarded
+            .create(CreateAccountRequest {
+                id: "on-own".into(),
+                provider: "codex".into(),
+                label: None,
+                home: Some(own.display().to_string()),
+                api: None,
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("不能把"), "{refused}");
+
+        // A key left out stays; a new one replaces it, and its hint follows.
+        let updated = accounts
+            .update(
+                "claude-relay",
+                UpdateAccountRequest {
+                    label: Some("Relay".into()),
+                    api: Some(UpdateAccountApi {
+                        base_url: Some("https://other.example.com".into()),
+                        key: None,
+                        models: Some(vec!["m3".into()]),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.api.as_ref().unwrap().base_url, "https://other.example.com");
+        assert_eq!(updated.api.as_ref().unwrap().models, ["m3"]);
+        assert_eq!(updated.api.as_ref().unwrap().key_hint.as_deref(), Some("cdef"));
+        assert_eq!(crossagents_core::read_api_key(&updated.home).as_deref(), Some(key));
+        let new_key = "sk-relay-new-key-9876543210";
+        let updated = accounts
+            .update(
+                "claude-relay",
+                UpdateAccountRequest {
+                    api: Some(UpdateAccountApi { key: Some(new_key.into()), ..Default::default() }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.api.as_ref().unwrap().key_hint.as_deref(), Some("3210"));
+        assert_eq!(crossagents_core::read_api_key(&updated.home).as_deref(), Some(new_key));
+        assert!(!serde_json::to_string(&updated).unwrap().contains(new_key));
+        // A login account has no relay to edit.
+        accounts
+            .create(CreateAccountRequest {
+                id: "claude-login".into(),
+                provider: "claude".into(),
+                label: None,
+                home: None,
+                api: None,
+            })
+            .await
+            .unwrap();
+        let err = accounts
+            .update(
+                "claude-login",
+                UpdateAccountRequest {
+                    api: Some(UpdateAccountApi { key: Some(new_key.into()), ..Default::default() }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("不是中转账号"), "{err}");
+
+        // Renaming the account takes its key along; removing it removes the key.
+        let renamed = accounts
+            .update(
+                "claude-relay",
+                UpdateAccountRequest { id: Some("claude-relay-2".into()), ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed.home, root.join("claude-relay-2"));
+        assert_eq!(crossagents_core::read_api_key(&renamed.home).as_deref(), Some(new_key));
+        accounts.remove("claude-relay-2").await.unwrap();
+        assert_eq!(crossagents_core::read_api_key(&renamed.home), None);
     }
 }

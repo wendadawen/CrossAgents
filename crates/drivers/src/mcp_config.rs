@@ -31,24 +31,19 @@ use serde_json::{Map, Value, json};
 use crate::claude_native::wire::Flavor;
 
 /// Where the CLI keeps the MCP servers its user configured, for the session's environment:
-/// `CLAUDE_CONFIG_DIR` / `CODEBUDDY_CONFIG_DIR` / `QODER_CONFIG_DIR` when the account moves
-/// the config dir, the user's home otherwise.
+/// `CLAUDE_CONFIG_DIR` / `QODER_CONFIG_DIR` (the account's own directory). Claude Code and
+/// Qoder never fall back to the person's own `~/.claude` / `~/.qoder`: a session whose
+/// environment names no config directory reads nothing. CodeBuddy runs on the machine's own
+/// login (`CODEBUDDY_CONFIG_DIR` when the environment moves it, `~/.codebuddy` otherwise).
 pub fn user_config(flavor: Flavor, env: &[(String, String)]) -> Option<PathBuf> {
     match flavor {
-        Flavor::Claude => match var(env, "CLAUDE_CONFIG_DIR") {
-            // Claude Code keeps `.claude.json` *inside* `CLAUDE_CONFIG_DIR`, beside `~/.claude`
-            // when that is unset (crates/plugins/src/claude_account.rs).
-            Some(dir) => Some(dir.join(".claude.json")),
-            None => Some(home()?.join(".claude.json")),
-        },
+        // Claude Code keeps `.claude.json` *inside* `CLAUDE_CONFIG_DIR`.
+        Flavor::Claude => var(env, "CLAUDE_CONFIG_DIR").map(|dir| dir.join(".claude.json")),
         Flavor::Codebuddy => match var(env, "CODEBUDDY_CONFIG_DIR") {
             Some(dir) => Some(dir.join("mcp.json")),
             None => Some(home()?.join(".codebuddy").join("mcp.json")),
         },
-        Flavor::Qoder => match var(env, "QODER_CONFIG_DIR") {
-            Some(dir) => Some(dir.join("settings.json")),
-            None => Some(home()?.join(".qoder").join("settings.json")),
-        },
+        Flavor::Qoder => var(env, "QODER_CONFIG_DIR").map(|dir| dir.join("settings.json")),
     }
 }
 
@@ -219,14 +214,12 @@ mod tests {
     }
 
     #[test]
-    fn the_default_directory_is_the_users_home() {
-        let claude = user_config(Flavor::Claude, &[]).unwrap();
-        assert_eq!(claude.file_name().unwrap(), ".claude.json");
-        assert!(!claude.parent().unwrap().as_os_str().is_empty());
+    fn without_an_account_directory_nothing_of_the_users_is_read() {
+        assert!(user_config(Flavor::Claude, &[]).is_none());
+        assert!(user_config(Flavor::Qoder, &[]).is_none());
+        assert!(config_arg(Flavor::Claude, &[], &[]).is_none());
         let codebuddy = user_config(Flavor::Codebuddy, &[]).unwrap();
         assert!(codebuddy.ends_with(".codebuddy/mcp.json"), "{codebuddy:?}");
-        let qoder = user_config(Flavor::Qoder, &[]).unwrap();
-        assert!(qoder.ends_with(".qoder/settings.json"), "{qoder:?}");
         // The account's directory wins, whichever case the variable is written in.
         let dir = tempfile::tempdir().unwrap();
         let env = vec![(

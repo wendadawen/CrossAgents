@@ -899,6 +899,13 @@ pub struct PluginInfo {
     /// The driver its agents use unless they name another.
     pub driver: crossagents_core::DriverKind,
     pub capabilities: crossagents_core::Capabilities,
+    /// Whether the hub holds more than one account of this vendor (`POST /v1/accounts` takes
+    /// a second one): `true` for Claude, Codex and Qoder. `false` for a vendor that only has
+    /// the machine's own login (Antigravity, Cursor, CodeBuddy: exactly one account, a second
+    /// is refused), and for a plugin that has no accounts at all. A client hides 「添加账号」
+    /// when it is `false`.
+    #[serde(default)]
+    pub multi_account: bool,
     /// Reasoning effort levels its agents may ask for, lowest first; empty when none.
     #[serde(default)]
     pub efforts: Vec<String>,
@@ -2754,25 +2761,50 @@ pub struct UsageResponse {
     pub total_cost_usd: f64,
 }
 
-/// Adds an account. Without `home`, a fresh home under the CrossAgents directory is used;
-/// with `import_default`, the provider's existing default home (e.g. `~/.codex`).
+/// Adds an account. Without `home`, a fresh home under the CrossAgents directory is used
+/// (`<data>/accounts/<id>/`); the CLI's own directory (`~/.codex`, `~/.claude`, …) is never
+/// accepted. With `api`, the account is a relay (Claude and Codex only): it is logged in once
+/// its key is set, and has no plan or quota.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct CreateAccountRequest {
-    #[serde(default)]
-    pub codebuddy_site: Option<crossagents_core::CodebuddySite>,
     pub id: String,
     pub provider: String,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub home: Option<String>,
+    /// A relay / API account. The key is stored on the hub machine only and is never
+    /// returned.
     #[serde(default)]
-    pub import_default: bool,
+    #[ts(optional)]
+    pub api: Option<CreateAccountApi>,
 }
 
-/// `POST /v1/accounts/{id}/update`: edits an account's display label and/or renames its id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// The relay of a new API account.
+#[derive(Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateAccountApi {
+    pub base_url: String,
+    pub key: String,
+    /// The models agents on this account are offered; empty means the plugin's own list.
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+impl std::fmt::Debug for CreateAccountApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateAccountApi")
+            .field("base_url", &self.base_url)
+            .field("key", &"<redacted>")
+            .field("models", &self.models)
+            .finish()
+    }
+}
+
+/// `POST /v1/accounts/{id}/update`: edits an account's display label and/or renames its id,
+/// and for an API account its relay. A key that is left out stays unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateAccountRequest {
     #[serde(default)]
@@ -2781,44 +2813,42 @@ pub struct UpdateAccountRequest {
     #[serde(default)]
     #[ts(optional)]
     pub label: Option<String>,
+    /// Changes of an API account's relay; each part that is left out stays as it is.
+    #[serde(default)]
+    #[ts(optional)]
+    pub api: Option<UpdateAccountApi>,
+}
+
+/// What may change of an API account's relay.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateAccountApi {
+    #[serde(default)]
+    #[ts(optional)]
+    pub base_url: Option<String>,
+    /// A new key replaces the stored one; leave it out to keep the stored key.
+    #[serde(default)]
+    #[ts(optional)]
+    pub key: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub models: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for UpdateAccountApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateAccountApi")
+            .field("base_url", &self.base_url)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListAccountsResponse {
     pub accounts: Vec<crossagents_core::Account>,
-}
-
-/// A login already on this machine that can be copied into an account of its own
-/// (docs/research/magpie-lancer.md §2.11). Importing reads the file and never changes it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportableAccount {
-    pub provider: String,
-    /// The file the login is read from, as the person would look for it.
-    pub source: String,
-    /// What refreshing the copied token does to the tool the login came from.
-    pub warning: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportAccountsResponse {
-    /// The logins found; empty when the machine has none.
-    pub candidates: Vec<ImportableAccount>,
-}
-
-/// Copies a login already on this machine into a new account's own home. `confirm` must be
-/// true: the person has been told that refreshing the copied token may sign the original
-/// tool out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ImportAccountRequest {
-    pub provider: String,
-    pub id: String,
-    #[serde(default)]
-    pub label: Option<String>,
-    pub confirm: bool,
 }
 
 /// An external CLI session found on this machine that can be imported into CrossAgents.

@@ -287,6 +287,10 @@ impl AccountProvider for AntigravityAccounts {
         "antigravity"
     }
 
+    fn multi_account(&self) -> bool {
+        false
+    }
+
     fn default_home(&self) -> Option<PathBuf> {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
         Some(PathBuf::from(home))
@@ -665,7 +669,7 @@ else {{ await new Promise(r => setTimeout(r, 800)); console.log('{{}}'); }}
 
     fn account(home: &std::path::Path) -> Account {
         Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "antigravity-main".into(),

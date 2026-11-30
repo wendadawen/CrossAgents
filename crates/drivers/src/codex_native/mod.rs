@@ -18,7 +18,8 @@ use async_trait::async_trait;
 use crossagents_core::{
     AttachmentSupport, Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession,
     EgressPolicy, MessageId, PermissionDecision, PermissionHandler, PermissionPolicy, Prompt,
-    SessionEvent, SessionEventKind, SessionSpec, TokenUsage, TurnOutcome,
+    RELAY_BASE_URL_ENV, RELAY_KEY_ENV, SessionEvent, SessionEventKind, SessionSpec, TokenUsage,
+    TurnOutcome,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -50,11 +51,22 @@ pub struct CodexNativeDriver {
 
 /// Sessions with the same launch command, environment, and resolved effective proxy share a
 /// process (so system-proxy switches start a fresh `app-server` instead of reusing stale routes).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ProcessKey {
     command: Vec<String>,
     env: Vec<(String, String)>,
     resolved_proxy: Option<String>,
+}
+
+impl std::fmt::Debug for ProcessKey {
+    /// The environment can carry a relay key: only its names are ever printed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessKey")
+            .field("command", &self.command)
+            .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("resolved_proxy", &self.resolved_proxy)
+            .finish()
+    }
 }
 
 impl CodexNativeDriver {
@@ -214,18 +226,10 @@ impl Driver for CodexNativeDriver {
         }
     }
 
-    /// The configured models, else the ones Codex lists for the default login.
+    /// The configured models. What Codex lists for an account comes from that account's own
+    /// home (`cached_models`); the person's own `~/.codex` is never read.
     fn models(&self) -> Vec<String> {
-        if self.models.is_empty() {
-            return default_codex_home()
-                .map(|home| cached_models(&home))
-                .unwrap_or_default();
-        }
         self.models.clone()
-    }
-
-    fn model_efforts(&self, model: &str) -> Option<Vec<String>> {
-        default_codex_home().and_then(|home| cached_model_efforts(&home, model))
     }
 
     fn installed(&self) -> bool {
@@ -323,36 +327,97 @@ struct AppServer {
     router: Arc<Router>,
 }
 
-fn codex_api_host(env: &[(String, String)]) -> String {
-    let base_url = env
-        .iter()
-        .rev()
-        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_BASE_URL"))
-        .map(|(_, v)| v.clone())
-        .or_else(|| std::env::var("OPENAI_BASE_URL").ok());
-    if let Some(raw) = base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        let authority = authority.rsplit('@').next().unwrap_or(authority);
-        let host = match authority.strip_prefix('[') {
-            Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
-            None => authority.split(':').next().unwrap_or(authority),
-        };
-        if !host.is_empty() {
-            return host.to_owned();
+/// The arguments `codex app-server` is started with: the configured ones, no update check,
+/// and for a relay account the custom model provider that points Codex at its endpoint. The
+/// environment's key is never part of them.
+fn app_server_args(args: &[String], env: &[(String, String)]) -> Vec<String> {
+    let mut launch_args = args.to_vec();
+    if launch_args.first().map(String::as_str) == Some("app-server") {
+        if !launch_args
+            .iter()
+            .any(|a| a.contains("check_for_update_on_startup"))
+        {
+            launch_args.push("-c".into());
+            launch_args.push("check_for_update_on_startup=false".into());
+        }
+        if let Some(base_url) = session_env(env, RELAY_BASE_URL_ENV) {
+            launch_args.extend(relay_overrides(base_url));
         }
     }
-    let has_api_key = env
-        .iter()
+    launch_args
+}
+
+/// The name of the model provider a relay account defines for Codex.
+const RELAY_PROVIDER: &str = "crossagents_relay";
+
+/// A value of the session's own environment (the last one set wins, as for the process).
+fn session_env<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    env.iter()
         .rev()
-        .find(|(k, _)| k.eq_ignore_ascii_case("OPENAI_API_KEY"))
-        .map(|(_, v)| !v.trim().is_empty())
-        .unwrap_or_else(|| std::env::var("OPENAI_API_KEY").is_ok_and(|v| !v.trim().is_empty()));
-    if has_api_key {
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// The host of a base URL: no scheme, credentials, port or path.
+fn url_host(raw: &str) -> Option<String> {
+    let rest = raw.split_once("://").map_or(raw, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = match authority.strip_prefix('[') {
+        Some(r) => r.split_once(']').map_or(r, |(h, _)| h),
+        None => authority.split(':').next().unwrap_or(authority),
+    };
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+/// The host Codex reaches, which [`check_proxy`] checks first. Only the session's own
+/// environment counts: the CLI does not inherit the hub's `OPENAI_*`.
+fn codex_api_host(env: &[(String, String)]) -> String {
+    if let Some(host) = session_env(env, RELAY_BASE_URL_ENV)
+        .or_else(|| session_env(env, "OPENAI_BASE_URL"))
+        .and_then(url_host)
+    {
+        return host;
+    }
+    if session_env(env, "OPENAI_API_KEY").is_some() {
         "api.openai.com".to_owned()
     } else {
         "chatgpt.com".to_owned()
     }
+}
+
+/// A TOML basic string, for a `-c key=value` override.
+fn toml_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The `-c` overrides that make a relay account's custom model provider the one Codex uses:
+/// its endpoint is in the argument, its key is not: Codex reads the key from the environment
+/// variable named by `env_key`, which the account's environment sets.
+pub fn relay_overrides(base_url: &str) -> Vec<String> {
+    let provider = |field: &str, value: String| {
+        ["-c".to_owned(), format!("model_providers.{RELAY_PROVIDER}.{field}={value}")]
+    };
+    let mut args = vec!["-c".to_owned(), format!("model_provider={}", toml_string(RELAY_PROVIDER))];
+    args.extend(provider("name", toml_string("Relay")));
+    args.extend(provider("base_url", toml_string(base_url)));
+    args.extend(provider("env_key", toml_string(RELAY_KEY_ENV)));
+    args.extend(provider("wire_api", toml_string("responses")));
+    args
 }
 
 impl AppServer {
@@ -374,17 +439,16 @@ impl AppServer {
         let reach_host = codex_api_host(&key.env);
         let extra = check_proxy(&key.env, Some(&reach_host), egress).await?;
         let mut launch_env = system_proxy_env_for(&key.env);
-        launch_env.extend(key.env.iter().cloned());
-        launch_env.extend(extra);
-        let mut launch_args = args.to_vec();
-        if launch_args.first().map(String::as_str) == Some("app-server")
-            && !launch_args
+        // The endpoint is the driver's own marker and goes in an argument below; the key stays
+        // in the environment, where Codex reads it by name.
+        launch_env.extend(
+            key.env
                 .iter()
-                .any(|a| a.contains("check_for_update_on_startup"))
-        {
-            launch_args.push("-c".into());
-            launch_args.push("check_for_update_on_startup=false".into());
-        }
+                .filter(|(k, _)| !k.eq_ignore_ascii_case(RELAY_BASE_URL_ENV))
+                .cloned(),
+        );
+        launch_env.extend(extra);
+        let launch_args = app_server_args(args, &key.env);
         let launched = launch::launch(LaunchSpec {
             program: PathBuf::from(program),
             args: launch_args,
@@ -1243,15 +1307,6 @@ impl CodexSession {
     }
 }
 
-/// `$CODEX_HOME`, else `~/.codex`.
-fn default_codex_home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("CODEX_HOME") {
-        return Some(PathBuf::from(home));
-    }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(PathBuf::from(home).join(".codex"))
-}
-
 /// The models Codex offers in its picker, from the `models_cache.json` it keeps in `home`,
 /// in its priority order.
 pub fn cached_models(home: &Path) -> Vec<String> {
@@ -1313,6 +1368,52 @@ pub fn cached_model_efforts(home: &Path, model: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_account_becomes_a_custom_model_provider_and_its_key_never_an_argument() {
+        let key = "sk-relay-test-0123456789abcdef";
+        let env = vec![
+            ("CODEX_HOME".to_owned(), "/accounts/relay".to_owned()),
+            (RELAY_BASE_URL_ENV.to_owned(), "https://relay.example.com/v1".to_owned()),
+            (RELAY_KEY_ENV.to_owned(), key.to_owned()),
+        ];
+        let args = app_server_args(&["app-server".to_owned()], &env);
+        let joined = args.join(" ");
+        assert!(!joined.contains(key), "the key is in argv: {joined}");
+        assert!(!joined.contains("0123456789"), "{joined}");
+        assert!(args.contains(&"model_provider=\"crossagents_relay\"".to_owned()), "{args:?}");
+        assert!(
+            args.contains(
+                &"model_providers.crossagents_relay.base_url=\"https://relay.example.com/v1\"".to_owned()
+            ),
+            "{args:?}"
+        );
+        // Codex is told which variable holds the key, not the key.
+        assert!(
+            args.contains(&format!("model_providers.crossagents_relay.env_key=\"{RELAY_KEY_ENV}\"")),
+            "{args:?}"
+        );
+        // The proxy check goes to the relay's host.
+        assert_eq!(codex_api_host(&env), "relay.example.com");
+        // Without a relay nothing is added, and the hub's own OPENAI_* is not looked at.
+        let plain = app_server_args(&["app-server".to_owned()], &[]);
+        assert_eq!(plain, ["app-server", "-c", "check_for_update_on_startup=false"]);
+        assert_eq!(codex_api_host(&[]), "chatgpt.com");
+        // A quote in the endpoint cannot break out of its TOML string.
+        assert_eq!(toml_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn a_process_key_never_prints_its_environment_values() {
+        let key = ProcessKey {
+            command: vec!["codex".into(), "app-server".into()],
+            env: vec![(RELAY_KEY_ENV.to_owned(), "sk-secret-value".to_owned())],
+            resolved_proxy: None,
+        };
+        let shown = format!("{key:?}");
+        assert!(!shown.contains("sk-secret-value"), "{shown}");
+        assert!(shown.contains(RELAY_KEY_ENV), "{shown}");
+    }
 
     fn sink() -> (ThreadSink, mpsc::UnboundedReceiver<SessionEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
