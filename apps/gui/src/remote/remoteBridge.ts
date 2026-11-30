@@ -746,7 +746,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         }
       }
       try {
-        const res = await cur.request(method as "GET" | "POST" | "DELETE", path, parsed);
+        const res = await cur.request(method as "GET" | "POST" | "PUT" | "DELETE", path, parsed);
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
           try {

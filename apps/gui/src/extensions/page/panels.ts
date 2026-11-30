@@ -317,7 +317,7 @@ export function ExtensionRow({
   return html`<article className="ext-row" data-ext=${info.name}>
     <div className="ext-row-main">
       <div className="ext-row-head">
-        <a className="ext-name" href=${`#/extensions/${encodeURIComponent(info.name)}`}>${info.name}</a>
+        <a className="ext-name" href=${`#/settings/extensions/${encodeURIComponent(info.name)}`}>${info.name}</a>
         ${badges(info, { safeMode, page }).map(
           (b) => html`<span key=${b.key} className=${`chip small ${b.tone === "off" ? "" : b.tone}`} title=${b.title}>${b.label}</span>`,
         )}
@@ -331,7 +331,7 @@ export function ExtensionRow({
       ${info.error ? html`<div className="ext-row-error small" role="alert">${errorLine(info.error)}</div>` : null}
     </div>
     <div className="ext-row-actions">
-      <a className="ext-link" href=${`#/extensions/${encodeURIComponent(info.name)}`} data-action="review">
+      <a className="ext-link" href=${`#/settings/extensions/${encodeURIComponent(info.name)}`} data-action="review">
         ${pending ? "查看并启用" : "查看"}
       </a>
       <button

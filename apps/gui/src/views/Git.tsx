@@ -49,9 +49,9 @@ export function GitView({ path }: { path?: string }) {
   const options = repoOptions(repos);
 
   return (
-    <div className="page git-page">
+    <div className="git-wrap">
+    <div className="setting-card git-card">
       <div className="git-top">
-        <h2 className="git-title">Git</h2>
         {projects.data && repos.length > 0 && (
           <select aria-label="项目" className="git-project" value={current ?? ""} onChange={(e) => navigate("git", e.target.value)}>
             {current && !repos.some((p) => samePath(p, current)) && <option value={current} title={current}>{repoOptions([current])[0].label}</option>}
@@ -64,6 +64,7 @@ export function GitView({ path }: { path?: string }) {
       {!current && projects.data && <p className="muted git-empty">还没有项目</p>}
       {!current && !projects.data && !projects.error && <p className="muted small git-empty">加载项目…</p>}
       {current && <Repository key={current} path={current} agents={projects.data?.agents ?? []} />}
+    </div>
     </div>
   );
 }

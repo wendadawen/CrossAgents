@@ -1,0 +1,6 @@
+.options { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.label { font-size: var(--text-sm); font-weight: 600; color: var(--color-text-secondary); }
+.hint { font-size: var(--text-xs); color: var(--color-text-tertiary); }
+.caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: var(--space-3); }
+.cap { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }

@@ -15,7 +15,6 @@ import {
 } from "../../lessons/lessons";
 import { useSelectedWorkspace, wsName } from "../../workspace";
 import { ProjectsPanel } from "./Projects";
-import { NarrowBackButton } from "../../shell/BackButton";
 import "../../expertise.css";
 import "../../lessons/lessons.css";
 
@@ -176,21 +175,7 @@ export function LessonsView() {
   const list = lessons.data?.lessons ?? [];
   const changed = lessons.data?.changed ?? {};
   return (
-    <>
-      <div className="topbar">
-        <NarrowBackButton label="返回节点" />
-        <span className="title">专长与排障</span>
-        <div className="segmented small" role="tablist" aria-label="经验库切换">
-          <a className="button small ghost" role="tab" aria-selected="false" href="#/expertise">
-            专长
-          </a>
-          <a className="button small active" role="tab" aria-selected="true" href="#/lessons">
-            排障记录
-          </a>
-        </div>
-      </div>
-      <div className="page">
-        <div className="page-inner settings exp-page lessons-page">
+    <div className="exp-page lessons-page">
           <div className="exp-owner">
             <span className="title-with-tip muted">
               {workspace ? `项目 ${project?.name ?? wsName(workspace)}` : "排障记录"}
@@ -242,8 +227,6 @@ export function LessonsView() {
             </>
           )}
           <ProjectsPanel />
-        </div>
-      </div>
-    </>
+    </div>
   );
 }

@@ -1,32 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Agent } from "@bindings/Agent";
-import type { ImportableSession } from "@bindings/ImportableSession";
-import type { PluginInfo } from "@bindings/PluginInfo";
-import { api, ApiError, errorText } from "../api";
+import { api, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
 import { sendMessage } from "../outbox";
 import { replaceNavigate } from "../router";
 import { useIsTouch } from "../lib/useInputMode";
 import { useIsNarrow } from "../lib/layout";
 import { Avatar, ErrorBox, Field, Icon, VendorMark, agentTitle, displayName, hueOf, relationText, sessionLabel, useAgents } from "../components";
-import { useSharedHubResource } from "../hub";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, normalizeNodeOs, selectNode, useNodePlugins, useNodes, useSelectedNode } from "../nodes";
 import { OsIcon } from "../osIcon";
-import { formatAccountLabel, hubSubject } from "../lib/perspective";
+import { hubSubject } from "../lib/perspective";
 import { useHubPerspective } from "../lib/usePerspective";
 import { t } from "../lib/i18n";
 import { isImeEvent } from "../lib/ime";
-import { modelDisplay } from "../lib/modelDisplay";
-import { favoriteKey, toggleFavorite, useModelFavorites } from "../lib/modelFavorites";
-import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
-import { effortLabel, effortLevels, effortOf, prettyModel, shortModelLabel, vendorLabel, workerModelFor, accountOf } from "../lib/models";
-import { chatBody, newChatRequest, runSessionFields, sessionStateKey, usabilityOf } from "../lib/sessionChoice";
-import { configWithPermission, permissionOf, type PermissionChoice } from "../lib/permission";
-import { PermissionPicks, applyPermission } from "../permissionPicks";
+import { cursorMode, usesVariantReasoning } from "../lib/reasoning";
+import { effortLabel, effortLevels, effortOf, accountOf } from "../lib/models";
+import { newChatRequest } from "../lib/sessionChoice";
+import { configWithPermission, type PermissionChoice } from "../lib/permission";
+import { PermissionPicks } from "../permissionPicks";
+import { createAgentOn } from "../teamAgents";
 import * as draft from "../lib/draft";
-import { useQuota } from "../lib/quotaStore";
-import { presetPolicy } from "../lib/policy";
+import { presetPolicy, type Preset } from "../lib/policy";
+import { budgetOf, defaultTeam, parseTeam, teamOffered, type Choice, type Member } from "../lib/team";
+import { sameChoice, useModelChoices } from "../modelChoices";
+import { HomeWorkOptions, type Caps } from "./HomeWorkOptions";
 import { ReasoningPicks } from "../reasoningPicks";
 import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MAX_ATTEMPTS } from "../lib/continuation";
 import { ChipMenu, type MenuItem } from "../menu";
@@ -40,15 +38,11 @@ const LEAD_KEY = "crossagents.lead";
 const MODE_KEY = "crossagents.mode";
 const CHAT_MODEL_KEY = "crossagents.chatModel";
 const EFFORT_KEY = "crossagents.chatEffort";
+const PRESET_KEY = "crossagents.preset";
+const TEAM_KEY = "crossagents.team";
 
 /** Who leads a new run: an agent that exists, or a model to make one for. */
 type Lead = { kind: "agent"; name: string } | ({ kind: "model" } & Choice);
-
-/** A model to run on, and which login of its vendor pays for it (absent: the default one). */
-type Choice = { plugin: string; model: string; account?: string };
-
-/** The config a new agent on `choice` starts with: its account and reasoning effort. */
-const configFor = (choice: Choice, effort?: string) => ({ ...(choice.account ? { account: choice.account } : {}), ...(effort ? { effort } : {}) });
 
 /** A chat with one agent, or a run a lead plans and a team carries out. */
 type Mode = "chat" | "run";
@@ -68,22 +62,6 @@ function save(key: string, value: unknown) {
   } catch {
     // Not remembered; fine.
   }
-}
-
-function shortAgo(iso: string): string {
-  const diff = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
-  if (Number.isNaN(diff) || diff < 60) return "刚刚";
-  const mins = Math.floor(diff / 60);
-  if (mins < 60) return `${mins} 分钟前`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  return `${days} 天前`;
-}
-
-function shortImportTitle(title: string, fallbackId: string): string {
-  const s = (title || fallbackId.slice(0, 8)).trim();
-  return s.length > 22 ? `${s.slice(0, 22)}…` : s;
 }
 
 /**
@@ -166,23 +144,6 @@ export function HomeView() {
     setEffortState(e);
     save(EFFORT_KEY, e);
   };
-  // Logins per vendor: with more than one, the model menus also say which login pays.
-  const quota = useQuota();
-  const accountsOf = (plugin: string) => (quota.data?.accounts ?? []).filter((a) => a.account.provider === plugin);
-  /**
-   * One login's models (what it reported), else the vendor's; a list set in config.toml
-   * wins. Narrowed to the models picked in settings, unless that leaves this login none.
-   */
-  const modelsFor = (p: PluginInfo, account?: string): string[] => {
-    if (p.models_pinned || !account) return p.models;
-    const own = quota.data?.accounts.find((a) => a.account.id === account)?.models.map((m) => m.id) ?? [];
-    const picked = p.shown ? own.filter((m) => p.shown!.includes(m)) : own;
-    return picked.length ? picked : p.models;
-  };
-  const accountLabel = (id?: string) => {
-    const a = quota.data?.accounts.find((x) => x.account.id === id);
-    return a ? formatAccountLabel(a.account.label, a.account.id, perspective) : undefined;
-  };
   // Archived conversations are not picked again.
   const everyone = machineAgents;
   // In a workspace, offer only its agents (a run works in its planner's directory).
@@ -196,6 +157,16 @@ export function HomeView() {
   // 危险操作怎么处理, for the chat's agent. Left alone it follows whoever is chosen (a new
   // chat follows the default).
   const [chatPerm, setChatPerm] = useState<PermissionChoice>();
+  // A work group's options: how far it goes alone (remembered here), what its teammates may
+  // do, the team, and the caps.
+  const [preset, setPresetState] = useState<Preset>(() => load<Preset>(PRESET_KEY, "manual", (v) => v === "manual" || v === "semi" || v === "full"));
+  const setPreset = (p: Preset) => {
+    setPresetState(p);
+    save(PRESET_KEY, p);
+  };
+  const [workPerm, setWorkPerm] = useState<PermissionChoice>();
+  const [teamPick, setTeamPick] = useState<Member[] | undefined>(() => parseTeam(load<unknown>(TEAM_KEY, undefined, () => true)));
+  const [caps, setCaps] = useState<Caps>({ usd: "", minutes: "", kTokens: "" });
   const [options, setOptions] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -232,38 +203,14 @@ export function HomeView() {
 
 
   const choose = (lead: Lead) => {
-    setSessionId(undefined);
-    setImportPick(undefined);
     setPicked(lead);
     save(LEAD_KEY, lead);
   };
 
   const planners = here.filter((a) => a.role === "planner");
-  const offered = (plugins.data ?? []).filter((p) => p.models.length > 0);
-  // The workspace whose sessions are offered: the picked one, or — for Work — the directory
-  // the first planner works in, since a run starts there without picking a workspace chip.
-  const baseLeadAgent = picked?.kind === "agent" ? planners.find((a) => a.name === picked.name) : planners[0];
-  const sessionRepo = cwd ?? (mode === "run" && picked?.kind !== "model" ? baseLeadAgent?.cwd : undefined);
-  // A chat with no workspace carries on one of the standalone chats, each in its own directory.
-  const chatsOnly = !sessionRepo && mode === "chat";
-  const sessions = useSharedHubResource(
-    sessionRepo || chatsOnly ? `sessionCandidates:${sessionRepo ?? ""}:${chatsOnly ? "1" : "0"}` : null,
-    () => api.sessionCandidates(sessionRepo).then((r) => r.sessions),
-    (e) => e.type.startsWith("agent.") || e.type === "run.status_changed" || e.type === "task.handed_off",
-  );
-  const [importAllDirs, setImportAllDirs] = useState(false);
-  const [importShowAll, setImportShowAll] = useState(false);
+  const { offered, modelMenu, choiceLabel, chipLabel } = useModelChoices(plugins.data, narrow);
   const [chatWorktree, setChatWorktree] = useState(false);
   const [modelOpenSignal, setModelOpenSignal] = useState(0);
-  const favorites = useModelFavorites();
-  const importable = useSharedHubResource(
-    !isRemoteNode ? `importableSessions:${importAllDirs ? "*" : sessionRepo ?? ""}` : null,
-    () =>
-      api
-        .importableSessions(importAllDirs ? undefined : sessionRepo)
-        .then((r) => r.candidates.filter((c) => !c.existing_agent_id)),
-    (e) => e.type === "agent.created" || e.type === "agent.removed",
-  );
   useEffect(() => {
     const onShortcut = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
@@ -274,30 +221,10 @@ export function HomeView() {
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, []);
-  // The session picked to carry this start; absent: a new one, as before.
-  const [sessionId, setSessionId] = useState<string>();
-  const [importPick, setImportPick] = useState<ImportableSession>();
-  useEffect(() => {
-    setSessionId(undefined);
-    setImportPick(undefined);
-  }, [sessionRepo, chatsOnly]);
-  useEffect(() => {
-    if (sessionId && sessions.data && !sessions.data.some((s) => s.agent.id === sessionId)) setSessionId(undefined);
-  }, [sessions.data, sessionId]);
-  useEffect(() => {
-    if (importPick && importable.data && !importable.data.some((c) => c.session_id === importPick.session_id)) setImportPick(undefined);
-  }, [importable.data, importPick]);
-  const chosenSession = sessionId ? sessions.data?.find((s) => s.agent.id === sessionId) : undefined;
-  const chosenImport = importPick ? importable.data?.find((c) => c.session_id === importPick.session_id) : undefined;
-  // The permission pick follows whoever carries this start: another session or worker means
-  // its own setting, until the person picks one here.
-  useEffect(() => setChatPerm(undefined), [chosenSession?.agent.id, chosenImport?.session_id]);
-  const sessionUse = chosenSession ? usabilityOf(chosenSession) : undefined;
-  // A picked session decides who leads; otherwise the remembered pick when it still exists
-  // here, else the first planner, else the first model.
-  const lead: Lead | undefined = chosenSession
-    ? { kind: "agent", name: chosenSession.agent.name }
-    : picked?.kind === "agent" && planners.some((a) => a.name === picked.name)
+  // Who leads: the remembered pick when it still exists here, else the first planner, else
+  // the first model.
+  const lead: Lead | undefined =
+    picked?.kind === "agent" && planners.some((a) => a.name === picked.name)
       ? picked
       : picked?.kind === "model" && offered.some((p) => p.name === picked.plugin && p.models.includes(picked.model))
         ? picked
@@ -306,10 +233,10 @@ export function HomeView() {
           : offered[0]
             ? { kind: "model", plugin: offered[0].name, model: offered[0].models[0] }
             : undefined;
-  const leadAgent = chosenSession?.agent ?? (lead?.kind === "agent" ? planners.find((a) => a.name === lead.name) : undefined);
+  const leadAgent = lead?.kind === "agent" ? planners.find((a) => a.name === lead.name) : undefined;
   const leadPlugin = leadAgent?.plugin ?? (lead?.kind === "model" ? lead.plugin : undefined);
   const leadModel = leadAgent?.model ?? (lead?.kind === "model" ? lead.model : undefined);
-  const where = leadAgent?.cwd ?? cwd ?? (chosenImport?.cwd || undefined);
+  const where = leadAgent?.cwd ?? cwd;
 
   // A chat needs only a model: the remembered one if the hub still offers it, else the first.
   const chatModel =
@@ -318,26 +245,28 @@ export function HomeView() {
       : offered[0]
         ? { plugin: offered[0].name, model: offered[0].models[0] }
         : undefined;
-  const ready =
-    !busy &&
-    (mode === "chat" && chosenImport ? true : !!request.trim()) &&
-    (mode === "chat" ? !!chosenSession || !!chosenImport || !!chatModel : (!!lead || !!chosenImport) && !!where) &&
-    (!sessionUse || sessionUse.selectable);
+  const ready = !busy && !!request.trim() && (mode === "chat" ? !!chatModel : !!lead && !!where);
   // Effort levels of the vendor and model picked: the chat's model, or the run's lead. A
   // model the CLI reports levels for takes exactly those; one it does not name takes the
-  // plugin's list. A picked session keeps its own, so there is nothing to choose.
+  // plugin's list.
   const effortPlugin = plugins.data?.find((p) => p.name === (mode === "chat" ? chatModel?.plugin : leadPlugin));
   const effortModel = mode === "chat" ? chatModel?.model : leadModel;
-  const levels = chosenSession || chosenImport
-    ? []
-    : effortLevels(effortPlugin?.efforts_by_model?.[effortModel ?? ""] ?? effortPlugin?.efforts);
+  const levels = effortLevels(effortPlugin?.efforts_by_model?.[effortModel ?? ""] ?? effortPlugin?.efforts);
   const effortWanted = effortPick || (mode === "run" && leadAgent ? effortOf(leadAgent.config) ?? "" : "");
   const effortOn = levels.some((l) => l.value === effortWanted) ? effortWanted : "";
   const effort = effortOn || undefined;
   const activeChoice: Choice | undefined = mode === "chat" ? chatModel : lead?.kind === "model" ? lead : leadAgent?.model ? { plugin: leadAgent.plugin, model: leadAgent.model, account: accountOf(leadAgent) } : undefined;
   const activePlugin = plugins.data?.find((p) => p.name === activeChoice?.plugin);
-  // The choice in force: the person's pick, else the chosen agent's own (a new agent follows).
-  const chatPermission: PermissionChoice = chatPerm !== undefined ? chatPerm : chosenSession ? permissionOf(chosenSession.agent) : null;
+  // The permission in force: the person's pick, else the default (a new agent follows it).
+  const chatPermission: PermissionChoice = chatPerm ?? null;
+  // The team a work group starts with: what was remembered here if the hub still offers it,
+  // else two on the Leader's login and the cheaper sibling of its model.
+  const defaults = activeChoice ? defaultTeam(activeChoice, plugins.data?.find((p) => p.name === activeChoice.plugin)?.models ?? []) : [];
+  const team = teamPick && teamOffered(teamPick, offered) ? teamPick : defaults;
+  const setTeam = (next: Member[]) => {
+    setTeamPick(next);
+    save(TEAM_KEY, next);
+  };
 
   /** `agent` on `effort`: switched to it first when it asks for another (none means as it is). */
   async function withEffort(agent: Agent, effort: string | undefined): Promise<Agent> {
@@ -356,25 +285,16 @@ export function HomeView() {
    * An agent with this role, model and login in `dir`, or a new one (the hub names it: a
    * person's name, never the model's).
    *
-   * `reuse` is false for the lead: 新会话 says a new one, so handing back an agent that
-   * already exists — with everything it has said before — is the opposite of what was asked.
-   * To carry a conversation on, pick that session by name under 已有会话. Workers are reused:
-   * one is a template each task clones, not a conversation anyone reads.
+   * `reuse` is false for the lead and for a work group's teammates: a new conversation (or a
+   * new team) must not hand back an agent that already exists, with everything it has said
+   * and every group it works for.
    */
   async function agentFor(role: "planner" | "worker", choice: Choice, dir: string, effort?: string, reuse = true, permission?: PermissionChoice): Promise<Agent> {
     const { plugin, model, account } = choice;
     // The picked session leads this run: it cannot also be reused as the default worker.
-    const found = reuse && everyone.find((a) => a.id !== chosenSession?.agent.id && a.role === role && a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
+    const found = reuse && everyone.find((a) => a.role === role && a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
     if (found) return withEffort(found, effort);
-    return api.createAgent({
-      plugin,
-      driver: null,
-      model,
-      role,
-      cwd: dir,
-      config: permission === undefined ? configFor(choice, effort) : configWithPermission(configFor(choice, effort), permission),
-      profile: { display_name: null, title: null, avatar: null, avatar_image: null, color: null, persona: null },
-    });
+    return createAgentOn(role, choice, dir, effort, permission);
   }
 
   /**
@@ -404,11 +324,9 @@ export function HomeView() {
     return undefined;
   }
 
-  /** The hub's words, shown as they are. A 409 means the snapshot moved (a session got held):
-   * re-read the candidates so the person can pick another one or start fresh. */
+  /** The hub's words, shown as they are. */
   function fail(err: unknown) {
     setError(errorText(err));
-    if (err instanceof ApiError && err.status === 409) sessions.reload();
   }
 
   /** A chat is a new agent (named by the hub, the conversation titled by the message) and its
@@ -442,31 +360,6 @@ export function HomeView() {
         setError(`找不到匹配「${q}」的模型`);
         return;
       }
-      // An existing session keeps its own model and login: just carry the conversation on.
-      // Its permission is the person's to change here too; set it before the message lands.
-      if (chosenSession) {
-        if (chatPermission !== permissionOf(chosenSession.agent)) await applyPermission(chosenSession.agent, chatPermission);
-        await api.chat(chosenSession.agent.id, chatBody(typed, chosenSession, uploads()));
-        sent();
-        replaceNavigate("s", chosenSession.agent.id);
-        return;
-      }
-      if (chosenImport) {
-        const agent = await api.importSession({
-          plugin: chosenImport.plugin,
-          session_id: chosenImport.session_id,
-          cwd: cwd ?? (chosenImport.cwd || undefined),
-          account: chosenImport.account,
-          permission: chatPermission ?? undefined,
-        });
-        if (typed || uploads().length > 0) {
-          void sendMessage(agent.id, typed, { attachments: uploads() }).catch(() => {});
-        }
-        setImportPick(undefined);
-        sent();
-        replaceNavigate("s", agent.id);
-        return;
-      }
       if (!chatModel) return;
       const lead = leadingModel(typed);
       const choice = lead?.choice ?? chatModel;
@@ -491,49 +384,33 @@ export function HomeView() {
 
   async function submit() {
     if (mode === "chat") return startChat();
-    if (!ready || (!lead && !chosenImport) || !where) return;
+    if (!ready || !lead || !where || !team.length) return;
     setBusy(true);
     setError(undefined);
     try {
-      const importedLead = chosenImport
-        ? await api.importSession({
-            plugin: chosenImport.plugin,
-            session_id: chosenImport.session_id,
-            cwd: where,
-            account: chosenImport.account,
-          })
-        : undefined;
-      if (importedLead) setImportPick(undefined);
-      const leadChoice: Choice = importedLead
-        ? { plugin: importedLead.plugin, model: importedLead.model ?? "", account: accountOf(importedLead) }
-        : lead!.kind === "model"
-          ? lead!
-          : { plugin: leadPlugin!, model: leadModel!, account: leadAgent && accountOf(leadAgent) };
-      // A picked session leads as it is, with its conversation; otherwise the lead's effort applies.
-      const planner = importedLead ?? (chosenSession ? chosenSession.agent : leadAgent ? await withEffort(leadAgent, effort) : await agentFor("planner", leadChoice, where, effort, false));
-      const models = plugins.data?.find((p) => p.name === planner.plugin)?.models ?? [];
-      // The default worker runs on the Leader's login, on the cheaper sibling of its model;
-      // who does each task is picked on the plan card.
-      const workerChoice: Choice = { plugin: planner.plugin, model: workerModelFor(models, planner.model ?? leadModel ?? models[0] ?? ""), account: accountOf(planner) };
-      const workerAgent = await agentFor("worker", workerChoice, where, undefined, true);
-      // Everything else is the hub's default (docs/design/v4 §2.4): 计划 and 合并 手动 (changed
-      // later in the work group's 设置), the Leader woken when the round stands still, no caps.
+      const leadChoice: Choice = lead.kind === "model" ? lead : { plugin: leadPlugin!, model: leadModel!, account: leadAgent && accountOf(leadAgent) };
+      const planner = leadAgent ? await withEffort(leadAgent, effort) : await agentFor("planner", leadChoice, where, effort, false);
+      // Every teammate is a new agent of its own, never one another work group already uses;
+      // the first is the template tasks start from. Everything else is the hub's default
+      // (docs/design/v4 §2.4): the Leader woken when the round stands still.
+      const mates: Agent[] = [];
+      for (const m of team) mates.push(await agentFor("worker", m, where, m.effort || undefined, false, workPerm ?? null));
       const run = await api.createRun({
         request: request.trim(),
         title: null,
         planner: planner.id,
-        ...runSessionFields(chosenSession),
-        worker: workerAgent.id,
+        worker: mates[0].id,
         escalate: null,
         reviewer: null,
         auto_approve: false,
         max_parallel: null,
         max_attempts: null,
-        team: null,
+        team: mates.map((a) => a.id),
         attachments: uploads(),
         policy: {
-          ...presetPolicy("manual"),
+          ...presetPolicy(preset),
           continuation: { max_attempts: DEFAULT_MAX_ATTEMPTS, interval_seconds: DEFAULT_INTERVAL_SECONDS, stuck_minutes: null },
+          budget: budgetOf(caps.usd, caps.minutes, caps.kTokens),
         },
       });
       sent();
@@ -670,8 +547,6 @@ export function HomeView() {
     selectNode(nextNodeId);
     setFolder(undefined);
     selectWorkspace("");
-    setSessionId(undefined);
-    setImportPick(undefined);
     setPathEntry(false);
     setDirPickerOpen(false);
     setManualPath("");
@@ -706,52 +581,9 @@ export function HomeView() {
         ]
       : [];
 
-  /**
-   * Models by vendor; a vendor with several logins gets a group per login, so picking a model
-   * also picks who pays for it.
-   */
-  const modelMenu = (isOn: (c: Choice) => boolean, onPick: (c: Choice) => void): MenuItem[] => {
-    const favItems: MenuItem[] = [];
-    const grouped = offered.flatMap((p: PluginInfo): MenuItem[] => {
-      const logins = accountsOf(p.name);
-      const groups =
-        logins.length > 1
-          ? logins.map((a) => ({
-              account: a.account.id,
-              title: `${vendorLabel(p.name)} · ${formatAccountLabel(a.account.label, a.account.id, perspective)}`,
-            }))
-          : [{ account: undefined, title: vendorLabel(p.name) }];
-      return groups.flatMap(({ account, title }): MenuItem[] => [
-        { kind: "header", key: `h-${p.name}-${account ?? ""}`, label: title },
-        ...reasoningModels(p.name, modelsFor(p, account), modelsFor(p, account).find((m) => isOn({ plugin: p.name, model: m, ...(account ? { account } : {}) }))).map((m): MenuItem => {
-          const choice: Choice = { plugin: p.name, model: m, ...(account ? { account } : {}) };
-          const display = modelDisplay(p.name, m, quota.data?.accounts ?? [], account);
-          const fkey = favoriteKey(p.name, m, account);
-          const starred = favorites.has(fkey);
-          const item: MenuItem = {
-            kind: "item",
-            key: `${p.name}/${account ?? ""}/${m}`,
-            label: usesVariantReasoning(p.name) ? prettyModel(cursorMode(m).base) : display.label,
-            sub: m,
-            searchText: [vendorLabel(p.name), display.description].filter(Boolean).join(" "),
-            icon: <VendorMark plugin={p.name} size={14} />,
-            on: isOn(choice),
-            starred,
-            onToggleStar: () => toggleFavorite(fkey),
-            onPick: () => onPick(choice),
-          };
-          if (starred) favItems.push({ ...item, key: `fav/${item.key}` });
-          return item;
-        }),
-      ]);
-    });
-    return favItems.length > 0 ? [{ kind: "header", key: "h-fav", label: "常用模型" }, ...favItems, ...grouped] : grouped;
-  };
-  const same = (a: Choice | undefined, b: Choice) => !!a && a.plugin === b.plugin && a.model === b.model && (a.account ?? "") === (b.account ?? "");
-
   const leadItems: MenuItem[] = [
     ...modelMenu(
-      (c) => lead?.kind === "model" && same(lead, c),
+      (c) => lead?.kind === "model" && sameChoice(lead, c),
       (c) => choose({ kind: "model", ...c }),
     ),
     ...(planners.length ? [{ kind: "header", key: "h-agents", label: t("home.existing") } satisfies MenuItem] : []),
@@ -769,104 +601,12 @@ export function HomeView() {
   ];
 
   const chatItems = modelMenu(
-    (c) => same(chatModel, c),
+    (c) => sameChoice(chatModel, c),
     (c) => {
       setChatPick(c);
       save(CHAT_MODEL_KEY, c);
     },
   );
-  // A new session first, then the workspace's own; unusable ones stay listed, disabled, with
-  // the reason (the hub's words for what holds a busy one).
-  const importList = importable.data ?? [];
-  const IMPORT_CAP = 5;
-  const shownImports = importShowAll ? importList : importList.slice(0, IMPORT_CAP);
-  const sessionItems: MenuItem[] = [
-    {
-      kind: "item",
-      key: "fresh",
-      label: t("home.newSession"),
-      sub: t("home.newSessionHint"),
-      on: !chosenSession && !chosenImport,
-      onPick: () => {
-        setSessionId(undefined);
-        setImportPick(undefined);
-      },
-    },
-    ...((sessions.data?.length ?? 0) > 0 ? [{ kind: "header", key: "h-sessions", label: t("session.existing") } satisfies MenuItem] : []),
-    ...(sessions.data ?? []).map((s): MenuItem => {
-      const use = usabilityOf(s);
-      // The reason first: read left to right, it is what the line must not truncate away.
-      const parts: string[] = [];
-      if (use.reason) parts.push(t(use.reason.key, use.reason.vars));
-      else if (use.hint) parts.push(t(use.hint.key, use.hint.vars));
-      parts.push(s.agent.model ?? s.agent.plugin, t(sessionStateKey(s.state)));
-      if (s.last_execution) parts.push(s.last_execution);
-      return {
-        kind: "item",
-        key: `s/${s.agent.id}`,
-        label: displayName(s.agent),
-        sub: parts.join(" · "),
-        searchText: [s.agent.topic, s.agent.cwd, s.agent.model, s.agent.plugin].filter(Boolean).join(" "),
-        subDir: "ltr",
-        icon: <Avatar agent={s.agent} size={18} />,
-        on: chosenSession?.agent.id === s.agent.id,
-        disabled: !use.selectable,
-        onPick: () => {
-          setSessionId(s.agent.id);
-          setImportPick(undefined);
-        },
-      };
-    }),
-    ...(importList.length > 0 || sessionRepo
-      ? [{ kind: "header", key: "h-import", label: importAllDirs ? `${t("session.localCodex")}（全部目录）` : t("session.localCodex") } satisfies MenuItem]
-      : []),
-    ...shownImports.map((c): MenuItem => ({
-      kind: "item",
-      key: `imp/${c.session_id}`,
-      label: c.title || c.session_id.slice(0, 8),
-      sub: [
-        c.model ? shortModelLabel(c.model) : "Codex",
-        t("session.importTurns", { n: c.turns }),
-        shortAgo(c.updated_at),
-        (!sessionRepo || importAllDirs) && c.cwd ? wsName(c.cwd) : undefined,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      searchText: [c.title, c.cwd, c.model, c.session_id, "codex"].filter(Boolean).join(" "),
-      subDir: "ltr",
-      icon: <VendorMark plugin={c.plugin} size={16} />,
-      on: chosenImport?.session_id === c.session_id,
-      onPick: () => {
-        setImportPick(c);
-        setSessionId(undefined);
-      },
-    })),
-    ...(importList.length > IMPORT_CAP
-      ? [
-          {
-            kind: "item",
-            key: "imp-more",
-            label: importShowAll ? "收起本地会话" : `显示全部 ${importList.length} 条本地 Codex 会话`,
-            keepOpen: true,
-            onPick: () => setImportShowAll((v) => !v),
-          } satisfies MenuItem,
-        ]
-      : []),
-    ...(sessionRepo
-      ? [
-          {
-            kind: "item",
-            key: "imp-scope",
-            label: importAllDirs ? "仅看当前项目的 Codex 会话" : "查看所有目录的 Codex 会话",
-            keepOpen: true,
-            onPick: () => {
-              setImportAllDirs((v) => !v);
-              setImportShowAll(false);
-            },
-          } satisfies MenuItem,
-        ]
-      : []),
-  ];
   const effortFooter =
     levels.length > 0 ? (
       <>
@@ -888,25 +628,6 @@ export function HomeView() {
         </div>
       </>
     ) : undefined;
-  /** "Claude Opus 5.5", plus the login when the vendor has more than one. */
-  const choiceLabel = (c: Choice) => {
-    const login = accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined;
-    const label = usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, quota.data?.accounts ?? [], c.account).label;
-    return `${vendorLabel(c.plugin)} ${label}${login ? ` · ${login}` : ""}`;
-  };
-  /**
-   * What a chip writes: only the model's own name, without the vendor and without a gateway's
-   * word (`DeepSeek V4.1 Flash`, not `With Tokenhub Deepseek V4.1 Flash`). The mark already names
-   * the vendor, and a long account name here is what pushed the other chips onto a second line.
-   * The whole name stays in the chip's tooltip.
-   */
-  const chipLabel = (c: Choice) => {
-    const login = accountsOf(c.plugin).length > 1 ? accountLabel(c.account) ?? t("home.defaultLogin") : undefined;
-    const label = usesVariantReasoning(c.plugin) ? prettyModel(cursorMode(c.model).base) : modelDisplay(c.plugin, c.model, quota.data?.accounts ?? [], c.account).label;
-    // A phone has room for the model's name only (docs/design/v4 §6.7); the login is in the menu.
-    return `${shortModelLabel(label)}${login && !narrow ? `（${login}）` : ""}`;
-  };
-
   const wsLabel = folder ? wsName(folder) : current?.name ?? (fallbackScopePath ? wsName(fallbackScopePath) : undefined);
   // @ names a helper: an agent already in this project, or a model to recruit one on.
   const mention = useMention(ref, setRequest, mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered));
@@ -915,19 +636,17 @@ export function HomeView() {
       ? undefined
       : isRemoteNode && !activeRemote.online
         ? `节点「${activeRemote.name}」已离线，请在目标机器重新连接中心`
-        : sessionUse && !sessionUse.selectable && sessionUse.reason
-          ? t(sessionUse.reason.key, sessionUse.reason.vars)
-          : !chosenSession && !chosenImport && !offered.length
-            ? isRemoteNode
-              ? `节点「${activeRemote.name}」上没有检测到可用的 CLI 模型`
-              : t("home.noModels")
-            : undefined;
+        : !offered.length
+          ? isRemoteNode
+            ? `节点「${activeRemote.name}」上没有检测到可用的 CLI 模型`
+            : t("home.noModels")
+          : undefined;
 
   // The model and its reasoning: inside the box on a desktop; on a phone in the row of choices
   // under it, which scrolls, so the box keeps only attach and send (docs/design/v4 §6.7).
   const setup = (
     <>
-      {mode === "chat" && !chosenSession && !chosenImport && chatModel && (
+      {mode === "chat" && chatModel && (
         <ChipMenu
           className="chip-model"
           icon={<VendorMark plugin={chatModel.plugin} size={14} />}
@@ -940,7 +659,7 @@ export function HomeView() {
           up
         />
       )}
-      {mode === "run" && !chosenSession && !chosenImport && lead && (
+      {mode === "run" && lead && (
         <ChipMenu
           className="chip-model"
           icon={leadAgent ? <Avatar agent={leadAgent} size={16} /> : <VendorMark plugin={leadPlugin!} size={14} />}
@@ -954,7 +673,7 @@ export function HomeView() {
         />
       )}
       {/* Unified standalone reasoning selector for both model-variant plugins and native effort plugins. */}
-      {!chosenSession && !chosenImport && activeChoice && (
+      {activeChoice && (
         <ReasoningPicks
           plugin={activePlugin}
           model={activeChoice.model}
@@ -974,7 +693,7 @@ export function HomeView() {
       )}
     </>
   );
-  const optionsButton = mode === "chat" && (
+  const optionsButton = (
     <button
       type="button"
       className={`icon-btn options-btn ${options ? "on" : ""}`}
@@ -1062,8 +781,8 @@ export function HomeView() {
               {!narrow && setup}
             </div>
             <div className="bar-actions">
-              {/* A chat's options (its permission, a worktree) wait behind this button; a work
-                  group has none to set before it starts (docs/design/v4 §2.4). */}
+              {/* Both modes keep their options behind this button: a chat's permission and
+                  worktree, a work group's 托管, team and caps. */}
               {!narrow && optionsButton}
               <button
                 className="primary send"
@@ -1081,7 +800,7 @@ export function HomeView() {
         {/* Where the conversation runs and how: project, 单人 / 工作组, machine and session. */}
         <div className="ca-home-opts">
           <ChipMenu
-            icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current!.path))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
+            icon={wsLabel ? <span className={`ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}`} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
             label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
             title={folder ?? current?.path}
             items={wsItems}
@@ -1112,31 +831,6 @@ export function HomeView() {
               items={nodeItems}
             />
           )}
-          {(sessionRepo || chatsOnly || chosenSession || chosenImport || (importable.data?.length ?? 0) > 0) && (
-            <ChipMenu
-              icon={
-                chosenImport ? (
-                  <VendorMark plugin={chosenImport.plugin} size={16} />
-                ) : chosenSession ? (
-                  <Avatar agent={chosenSession.agent} size={16} />
-                ) : (
-                  <Icon name="chat" size={14} />
-                )
-              }
-              label={
-                chosenImport
-                  ? `${shortImportTitle(chosenImport.title, chosenImport.session_id)}（${t("session.importTag")}）`
-                  : chosenSession
-                    ? `${displayName(chosenSession.agent)}${sessionUse?.restore ? `（${t("session.willRestore")}）` : ""}`
-                    : t("home.newSession")
-              }
-              title={t("home.session")}
-              items={sessionItems}
-              searchable
-              searchPlaceholder="搜索会话、标题、目录、模型…"
-              emptyText="没有匹配的会话"
-            />
-          )}
         </div>
 
         {/* The line under the box keeps its place in both modes: turning Chat into Work must
@@ -1144,8 +838,6 @@ export function HomeView() {
         <div className="home-note">
           {missing ? (
             <span>{missing}</span>
-          ) : chosenImport && mode === "chat" && !request.trim() ? (
-            <span>{t("session.importHint")}</span>
           ) : null}
         </div>
 
@@ -1158,10 +850,10 @@ export function HomeView() {
                 label={t("home.permission")}
                 value={chatPermission}
                 onChange={setChatPerm}
-                plugin={chosenImport?.plugin ?? chosenSession?.agent.plugin ?? chatModel?.plugin}
+                plugin={chatModel?.plugin}
               />
             </Field>
-            {!isRemoteNode && cwd && !chosenSession && !chosenImport && (
+            {!isRemoteNode && cwd && (
               <div className="field">
                 <span>分支隔离</span>
                 <label className="field-check">
@@ -1172,9 +864,23 @@ export function HomeView() {
             )}
           </div>
         )}
-        {(error || sessions.error) && (
+        {options && mode === "run" && (
+          <HomeWorkOptions
+            plugins={plugins.data}
+            preset={preset}
+            onPreset={setPreset}
+            permission={workPerm ?? null}
+            onPermission={setWorkPerm}
+            team={team}
+            fallback={defaults[0]}
+            onTeam={setTeam}
+            caps={caps}
+            onCaps={setCaps}
+          />
+        )}
+        {error && (
           <div style={{ marginTop: 12 }}>
-            <ErrorBox error={error ?? t("session.loadFailed", { error: sessions.error ?? "" })} />
+            <ErrorBox error={error} />
           </div>
         )}
 

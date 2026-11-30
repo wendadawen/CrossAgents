@@ -565,7 +565,7 @@ export class WebRtcTransport implements HubTransport {
     });
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
     if (this.closed || this.dc.readyState !== "open") {
       throw new TransportError("transport", "P2P 通道未打开");
     }
