@@ -149,28 +149,21 @@ impl Agent {
     }
 
     /// Who the agent is, said at the top of its instructions: its name (so it does not
-    /// introduce itself as the vendor's assistant), the model it runs on, then its card.
+    /// introduce itself as the vendor's assistant) and the model it runs on.
     pub fn identity(&self) -> String {
         let model = self.model.as_deref().unwrap_or("its default model");
-        let mut text = format!(
+        format!(
             "You are {name}, an agent in CrossAgents running on {model} ({plugin}). People and teammates call you {name}; refer to teammates by their names, not by their models.",
             name = self.name,
             plugin = self.plugin,
-        );
-        if let Some(title) = &self.profile.title {
-            text.push_str(&format!(" Your role on the team: {title}."));
-        }
-        if let Some(persona) = &self.profile.persona {
-            text.push_str("\n\nAbout you: ");
-            text.push_str(persona);
-        }
-        text
+        )
     }
 }
 
-/// The agent's card: how it is shown, and the persona it is given. `role` is how it was made;
-/// the run's claims decide its tools, and the profile makes it a particular colleague (a
-/// designer, a security reviewer, …).
+/// The agent's card: how it is shown (avatar, colour). `role` is how it was made and the
+/// run's claims decide its tools; what a session does comes from its task and the team notes,
+/// not from the card. Records from before took a `title` and a `persona`; they read without
+/// error and those two fields are dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgentProfile {
@@ -178,9 +171,6 @@ pub struct AgentProfile {
     /// it into the name (or a chat's topic) when it starts; kept to read old records.
     #[serde(default)]
     pub display_name: Option<String>,
-    /// What it does, e.g. "设计师" or "Security reviewer".
-    #[serde(default)]
-    pub title: Option<String>,
     /// An emoji or up to two letters; clients fall back to initials.
     #[serde(default)]
     pub avatar: Option<String>,
@@ -190,9 +180,6 @@ pub struct AgentProfile {
     /// Avatar colour, one of [`AgentProfile::COLORS`].
     #[serde(default)]
     pub color: Option<String>,
-    /// Expertise and working style, added to the agent's opening instructions.
-    #[serde(default)]
-    pub persona: Option<String>,
 }
 
 impl AgentProfile {
@@ -201,26 +188,21 @@ impl AgentProfile {
     ];
     const MAX_TEXT: usize = 64;
     const MAX_AVATAR: usize = 8;
-    const MAX_PERSONA: usize = 4000;
 
     /// Trims fields, turns empty ones into `None` and checks lengths and the colour.
     pub fn normalized(self) -> Result<Self, CoreError> {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let profile = Self {
             display_name: clean(self.display_name),
-            title: clean(self.title),
             avatar: clean(self.avatar),
             avatar_image: clean(self.avatar_image),
             color: clean(self.color),
-            persona: clean(self.persona),
         };
         let too_long =
             |v: &Option<String>, max: usize| v.as_ref().is_some_and(|s| s.chars().count() > max);
-        if too_long(&profile.display_name, Self::MAX_TEXT)
-            || too_long(&profile.title, Self::MAX_TEXT)
-        {
+        if too_long(&profile.display_name, Self::MAX_TEXT) {
             return Err(CoreError::Unsupported(format!(
-                "display name and title are at most {} characters",
+                "display name is at most {} characters",
                 Self::MAX_TEXT
             )));
         }
@@ -235,12 +217,6 @@ impl AgentProfile {
         {
             return Err(CoreError::Unsupported(format!(
                 "avatar image {image:?} is not a gallery picture"
-            )));
-        }
-        if too_long(&profile.persona, Self::MAX_PERSONA) {
-            return Err(CoreError::Unsupported(format!(
-                "persona is at most {} characters",
-                Self::MAX_PERSONA
             )));
         }
         if let Some(color) = &profile.color
@@ -337,7 +313,7 @@ pub struct RunConfig {
     /// Attempts per worker before escalating.
     pub max_attempts: u32,
     /// Teammates the planner may assign tasks to (workers) or have them reviewed by
-    /// (reviewers), by specialty. Always includes `worker` and `reviewer`.
+    /// (reviewers), by model and who is idle. Always includes `worker` and `reviewer`.
     #[serde(default)]
     pub team: Vec<AgentId>,
     /// How much the run may do without a person (docs/tasks/H1.md §4).
@@ -732,7 +708,7 @@ pub struct PlannedTask {
     pub spec: TaskSpec,
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Teammate (worker, by name) whose specialty fits; `None` means the run's worker.
+    /// Teammate (worker, by name), picked by model and who is idle; `None` means the run's worker.
     #[serde(default)]
     pub assignee: Option<String>,
     /// Teammate (reviewer, by name) to review this task instead of the run's reviewer.
@@ -1368,6 +1344,23 @@ mod tests {
             !text.contains("写个冒泡排序"),
             "the title is not the name: {text}"
         );
+    }
+
+    #[test]
+    fn an_old_card_with_a_title_and_a_persona_still_reads() {
+        // Records from before the card dropped them: read without error, and not written back.
+        let old = serde_json::json!({
+            "display_name": "Ada",
+            "title": "Security reviewer",
+            "avatar": "A",
+            "color": "rose",
+            "persona": "You harden code. Nothing else matters."
+        });
+        let card: AgentProfile = serde_json::from_value(old).unwrap();
+        assert_eq!(card.display_name.as_deref(), Some("Ada"));
+        assert_eq!(card.color.as_deref(), Some("rose"));
+        let written = serde_json::to_value(&card).unwrap();
+        assert!(written.get("title").is_none() && written.get("persona").is_none());
     }
 
     #[test]

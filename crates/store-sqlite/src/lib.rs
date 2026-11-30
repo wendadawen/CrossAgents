@@ -3620,7 +3620,6 @@ mod tests {
             created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
             profile: AgentProfile {
                 display_name: Some("Ada".into()),
-                title: Some("设计师".into()),
                 ..AgentProfile::default()
             },
         }
@@ -3677,7 +3676,6 @@ mod tests {
         let card = AgentProfile {
             avatar: Some("🎨".into()),
             color: Some("rose".into()),
-            persona: Some("Loves whitespace.".into()),
             ..alice.profile.clone()
         };
         store.update_agent_profile(alice.id, &card).await.unwrap();
@@ -3704,6 +3702,32 @@ mod tests {
             store.delete_agent(alice.id).await,
             Err(CoreError::NotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_stored_card_with_a_title_and_a_persona_still_reads() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        let ada = agent("ada");
+        store.insert_agent(&ada).await.unwrap();
+        // What an older build wrote: the two fields the card no longer has.
+        sqlx::query("UPDATE agents SET profile = ? WHERE id = ?")
+            .bind(
+                r#"{"display_name":"Ada","title":"设计师","avatar":"🎨","color":"rose","persona":"Loves whitespace."}"#,
+            )
+            .bind(ada.id.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let read = store.get_agent(&AgentKey::Id(ada.id)).await.unwrap();
+        assert_eq!(
+            read.profile,
+            AgentProfile {
+                display_name: Some("Ada".into()),
+                avatar: Some("🎨".into()),
+                color: Some("rose".into()),
+                ..AgentProfile::default()
+            }
+        );
     }
 
     #[tokio::test]

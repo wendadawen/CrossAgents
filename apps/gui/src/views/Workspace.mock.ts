@@ -63,12 +63,12 @@ export function workspaceState(): MockState {
   sam.status = "stopped";
 
   // REPO: the standing team, and an archived member.
-  const lin = agent({ name: "lin", plugin: "codebuddy", model: "glm-5.1", role: "worker", status: "stopped", home: REPO, cwd: REPO, profile: { display_name: "Lin", title: "测试", color: "violet" } });
+  const lin = agent({ name: "lin", plugin: "codebuddy", model: "glm-5.1", role: "worker", status: "stopped", home: REPO, cwd: REPO, profile: { display_name: "Lin", color: "violet" } });
   lin.archived_at = ago(60 * 24 * 5);
 
   // NOTES_REPO: its own planner and worker.
-  const nora = agent({ name: "nora", plugin: "claude", model: "claude-opus-4-1", role: "planner", home: NOTES_REPO, cwd: NOTES_REPO, profile: { display_name: "Nora", title: "笔记整理", color: "teal" } });
-  const pax = agent({ name: "pax", plugin: "codex", model: "gpt-5-codex", role: "worker", home: NOTES_REPO, cwd: NOTES_REPO, profile: { display_name: "Pax", title: "Coder", color: "sky" } });
+  const nora = agent({ name: "nora", plugin: "claude", model: "claude-opus-4-1", role: "planner", home: NOTES_REPO, cwd: NOTES_REPO, profile: { display_name: "Nora", color: "teal" } });
+  const pax = agent({ name: "pax", plugin: "codex", model: "gpt-5-codex", role: "worker", home: NOTES_REPO, cwd: NOTES_REPO, profile: { display_name: "Pax", color: "sky" } });
 
   // Independent conversations, outside any project. Lyra's is archived.
   const nova = chat("Nova", "登录页的错误提示改人话", "idle", 90);

@@ -18,7 +18,7 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, navigate, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, useSpeakerName, useWorkGroupMembers, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentModel, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, useSpeakerName, useWorkGroupMembers, vendorName } from "../components";
 import { chatTitleOf, conversationName, goesByName } from "../lib/workGroup";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
@@ -644,7 +644,7 @@ function Header({
   const titled = !!extras?.title;
   const named = goesByName(agent, useWorkGroupMembers());
   const topic = titled ? undefined : agent.topic?.trim() || (named ? undefined : "新对话");
-  const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
+  const model = agentModel(agent);
   const sub = useSideSlot().narrow ? extras?.sub : undefined;
   // A work group's page (or a run's) is the group, not the Leader: the Leader's own doors
   // (名片, 终端恢复, 提交图) stay on its own conversation page.
@@ -890,7 +890,7 @@ function MoreMenu({
           ))}
           {!!extra?.length && <div className="more-sep" role="separator" />}
           {!noResume && <MoreItem icon={<Icon name="terminal" size={13} />} label={resume ? "收起终端恢复" : "终端恢复"} tip="复制原生恢复命令，在终端里用同一个 session id 接着聊" onClick={pick(toggleResume)} />}
-          {profile && <MoreItem item="profile" icon={<Icon name="account" size={13} />} label="名片" tip="名字、头像、人设和模型" onClick={pick(profile)} />}
+          {profile && <MoreItem item="profile" icon={<Icon name="account" size={13} />} label="名片" tip="名字、头像和模型" onClick={pick(profile)} />}
           {graph && <MoreItem icon={<Icon name="branch" size={13} />} label="提交图" tip="在右侧工具列看这个会话检出的提交：HEAD 和本地分支" onClick={pick(graph)} />}
         </div>
       )}

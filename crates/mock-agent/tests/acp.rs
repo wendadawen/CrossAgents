@@ -60,7 +60,7 @@ async fn prompt_selects_model_and_mode_and_streams_output() {
         Some(
             "You are w1.
 
-About you: careful with tests.",
+[note instructions]",
         ),
     )
     .await;

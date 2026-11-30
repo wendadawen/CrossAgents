@@ -321,7 +321,7 @@ mod tests {
         expected.driver = Some("native".into());
         expected.model = Some("model".into());
         expected.config = serde_json::json!({"nested": [1, true]});
-        expected.profile.title = Some("reviewer".into());
+        expected.profile.avatar = Some("R".into());
         expected.topic = Some("topic".into());
         expected.archived_at = Some(expected.created_at);
         expected.node = Some("node".into());

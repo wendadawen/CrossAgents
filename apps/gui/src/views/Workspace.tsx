@@ -8,7 +8,7 @@ import type { RunHistory } from "@bindings/RunHistory";
 import type { Task } from "@bindings/Task";
 import { ACTIVE_RUN } from "../App";
 import { NarrowBackButton } from "../shell/BackButton";
-import { Avatar, CopyCommand, Dot, ErrorBox, Icon, Vendor, agentTitle, agentTone, ago, displayName, isAgent, sessionHref, time, useAgents } from "../components";
+import { Avatar, CopyCommand, Dot, ErrorBox, Icon, Vendor, agentModel, agentTone, ago, displayName, isAgent, sessionHref, time, useAgents } from "../components";
 import { KIND_LABEL, OUTCOME_LABEL, OUTCOME_TONE, freshLabel } from "../handoff";
 import { useHubData } from "../hub";
 import { api } from "../api";
@@ -405,7 +405,7 @@ function Actor({
     <a
       className={`ws-actor ${who.archived_at ? "archived" : ""}`}
       href={sessionHref(who)}
-      title={`${displayName(who)} · ${agentTitle(who)} · ${note}${who.archived_at ? " · 已归档" : ""} · 打开会话`}
+      title={`${displayName(who)} · ${agentModel(who)} · ${note}${who.archived_at ? " · 已归档" : ""} · 打开会话`}
     >
       <Avatar agent={who} size={16} />
       <span>{displayName(who)}</span>
@@ -419,7 +419,7 @@ function PlannedActor({ name, fresh, agents }: { name: string | null; fresh: boo
   const who = agents.find((a) => isAgent(a, name));
   if (!who) return <span className="muted">{name}（没找到会话）</span>;
   return (
-    <a className="ws-actor" href={sessionHref(who)} title={`${displayName(who)} · ${agentTitle(who)} · ${fresh ? "计划新会话" : "计划本人"} · 打开会话`}>
+    <a className="ws-actor" href={sessionHref(who)} title={`${displayName(who)} · ${agentModel(who)} · ${fresh ? "计划新会话" : "计划本人"} · 打开会话`}>
       <Avatar agent={who} size={16} />
       <span>{displayName(who)}</span>
     </a>
@@ -522,7 +522,7 @@ function MemberCard({ member, runs, agents }: { member: Agent; runs: RunDetail[]
             {displayName(member)}
           </a>
           <span className="ws-member-sub">
-            {agentTitle(member)} · <Vendor plugin={member.plugin} model={member.model} />
+            <Vendor plugin={member.plugin} model={member.model} />
           </span>
         </div>
         <span className="spacer" />

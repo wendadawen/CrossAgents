@@ -739,7 +739,7 @@ a.button.primary:hover { background: var(--accent-hover); }
 .member-name { font-weight: 600; font-size: 15px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.strength { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.editor { gap: 14px; }
+.editor { gap: var(--space-3); } .editor > .field { flex: 0 0 auto; } /* not .field's row basis 160px as a min height */
 .editor-who { display: flex; gap: 16px; align-items: flex-start; }
 .editor-who > .avatar { margin-top: 18px; }
 .editor-face { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }

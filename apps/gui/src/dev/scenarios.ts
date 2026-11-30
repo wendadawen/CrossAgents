@@ -595,7 +595,7 @@ export const SCENARIOS: Scenario[] = [
     const lead = state.agents.find((a) => a.name === "Ada")!;
     // A Cursor teammate with no permission of its own: the run's approvals decide, as on a
     // real hub — this machine (Windows) cannot give it a guarded session.
-    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
+    const cursor = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", color: "teal" } });
     state.agents.push(cursor);
     const detail = state.runs[0];
     detail.run.config.team = [...detail.run.config.team, cursor.id];
@@ -814,7 +814,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "plan-permission-guard", label: "计划里 Cursor 不能选「要我确认」", hint: "计划面板：执行者是 Windows 上的 Cursor 时，这一行的「要我确认」置灰，旁边写明原因——和 Agents 页同一条规则", build: () => {
     const scene = oauthRun("plan");
     const state = scene.state;
-    const pia = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", title: "Cursor · 前端", color: "teal" } });
+    const pia = agent({ name: "pia", plugin: "cursor", model: "claude-opus-5", role: "worker", profile: { display_name: "Pia", color: "teal" } });
     state.agents.push(pia);
     const detail = state.runs[0];
     detail.run.config.team = [...detail.run.config.team, pia.id];
@@ -877,7 +877,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "unusable-model", label: "账号不再提供的模型", hint: "模型已经不在账号的名单里：在会话里 @ 它置灰、点不了，tooltip 写原因", build: () => {
     const scene = soloSession();
     const state = scene.state;
-    const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", title: "后端", color: "amber" } });
+    const hazel = agent({ name: "hazel", plugin: "codebuddy", model: "deepseek-v4.1-flash-sg", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Hazel", color: "amber" } });
     state.agents.push(hazel);
     const why = "the account no longer offers deepseek-v4.1-flash-sg: the gateway answers 400 service info not found. Pick another model or another account.";
     state.unusable = { [hazel.id]: why };
@@ -1764,7 +1764,7 @@ function cliScene(install: "ok" | "fail" | "missing", action: "install" | "upgra
 /** A Claude agent and a CodeBuddy one: the setting-sources switch reads differently for each. */
 function settingSources() {
   const solo = soloSession();
-  const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", title: "后端", color: "teal" } });
+  const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", color: "teal" } });
   return { ...solo, state: { ...solo.state, agents: [...solo.state.agents, vega] }, script: [], route: "#/agents" };
 }
 

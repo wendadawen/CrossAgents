@@ -150,6 +150,7 @@ pub fn kickoff(
     env: Option<&RunEnv>,
     sessions: &str,
     strengths: &Strengths,
+    busy: &Busy,
 ) -> String {
     kickoff_with(
         run,
@@ -159,6 +160,7 @@ pub fn kickoff(
         env,
         sessions,
         strengths,
+        busy,
         &crate::machine::current(),
     )
 }
@@ -174,6 +176,7 @@ pub fn kickoff_with(
     env: Option<&RunEnv>,
     sessions: &str,
     strengths: &Strengths,
+    busy: &Busy,
     machine: &crate::machine::Machine,
 ) -> String {
     let mut out = run.request.trim().to_owned();
@@ -240,7 +243,7 @@ pub fn kickoff_with(
         let _ = write!(out, "\n{line}");
     }
     out.push_str(DISPATCH);
-    out.push_str(&roster(team, default_worker, strengths));
+    out.push_str(&roster(team, default_worker, strengths, busy));
     if !team.iter().any(|a| a.id == default_worker) {
         // No worker was picked: tasks, if any, run on the lead's model.
         out.push_str(
@@ -347,39 +350,29 @@ pub fn verification(run: &Run) -> Option<String> {
     })
 }
 
-/// Titles that only repeat the deprecated role (or the old lead word): no title at all.
-const ROLE_WORDS: &[&str] = &["worker", "planner", "reviewer", "lead", "coder", "主导"];
-
-/// The agent's title, unless it is just a legacy role word.
-fn real_title(title: Option<&str>) -> Option<&str> {
-    let title = title?.trim();
-    let role_word = ROLE_WORDS.iter().any(|w| title.eq_ignore_ascii_case(w));
-    (!title.is_empty() && !role_word).then_some(title)
-}
-
 /// Expertise domains per agent (see [`crate::relations::strengths`]).
 pub type Strengths = std::collections::HashMap<AgentId, Vec<String>>;
 
-/// The team: who is good at what, for picking assignees.
-pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths) -> String {
+/// Task keys each teammate holds now (as worker or reviewer), across active runs.
+pub type Busy = std::collections::HashMap<AgentId, Vec<String>>;
+
+/// The team, for picking assignees: name · model (reasoning effort) · idle or what it is on.
+pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths, busy: &Busy) -> String {
     let line = |a: &Agent| {
-        let title = real_title(a.profile.title.as_deref());
-        let who = match (&a.profile.display_name, title) {
-            (Some(name), Some(title)) => Some(format!("{name}, {title}")),
-            (Some(name), None) => Some(name.clone()),
-            (None, Some(title)) => Some(title.to_owned()),
-            (None, None) => None,
-        };
         let model = a.model.as_deref().unwrap_or(&a.plugin);
-        let mut s = match who {
-            Some(who) => format!("- {} — {who} · {model}", a.name),
-            None => format!("- {} — {model}", a.name),
-        };
+        let mut s = format!("- {} — {model}", a.name);
+        if let Some(effort) = a.config.get("effort").and_then(|v| v.as_str()) {
+            let _ = write!(s, " (effort {effort})");
+        }
+        match busy.get(&a.id).filter(|keys| !keys.is_empty()) {
+            Some(keys) => {
+                let keys: Vec<String> = keys.iter().map(|k| format!("#{k}")).collect();
+                let _ = write!(s, " · busy on {}", keys.join(", "));
+            }
+            None => s.push_str(" · idle"),
+        }
         if let Some(good) = strengths.get(&a.id).filter(|g| !g.is_empty()) {
             let _ = write!(s, " · good at: {}", good.join(", "));
-        }
-        if let Some(persona) = &a.profile.persona {
-            let _ = write!(s, ". {}", first_sentence(persona, 160));
         }
         if a.id == default_worker {
             s.push_str(" (default)");
@@ -659,22 +652,6 @@ pub fn checks(checks: &[CheckResult]) -> String {
     }
 }
 
-/// Up to the first sentence of `text`, at most `max` characters.
-fn first_sentence(text: &str, max: usize) -> String {
-    let text = text.trim();
-    let end = text
-        .char_indices()
-        .find(|&(_, c)| matches!(c, '.' | '。' | '\n'))
-        .map_or(text.len(), |(i, c)| i + c.len_utf8());
-    let sentence = text[..end].trim_end_matches('\n');
-    if sentence.chars().count() > max {
-        let cut: String = sentence.chars().take(max).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        sentence.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -742,44 +719,42 @@ mod tests {
             created_at: Utc::now(),
             profile: crossagents_core::AgentProfile {
                 display_name: Some(name.into()),
-                title: Some("builds things".into()),
                 ..crossagents_core::AgentProfile::default()
             },
         }
     }
 
     #[test]
-    fn roster_lines_drop_role_titles_and_say_strengths() {
+    fn roster_lines_say_model_effort_and_whether_it_is_idle() {
         let rex = agent("Rex");
-        let mut bare = agent("pal");
-        bare.profile = crossagents_core::AgentProfile::default();
-        bare.model = Some("haiku".into());
-        let mut legacy = agent("leo");
-        legacy.profile.display_name = None;
-        legacy.profile.title = Some("Reviewer".into());
-        legacy.profile.persona = Some("Careful with migrations. Also other things.".into());
-        let mut lead = agent("max");
-        lead.profile.display_name = None;
-        lead.profile.title = Some("主导".into());
+        let mut pal = agent("pal");
+        pal.model = Some("haiku".into());
+        let mut ada = agent("ada");
+        ada.model = Some("gpt-6-luna".into());
+        ada.config = serde_json::json!({ "effort": "high" });
         let mut strengths = Strengths::new();
         strengths.insert(rex.id, vec!["rust".into(), "sqlite".into()]);
-        strengths.insert(bare.id, Vec::new());
+        strengths.insert(pal.id, Vec::new());
+        let mut busy = Busy::new();
+        busy.insert(ada.id, vec!["a".into(), "b".into()]);
+        busy.insert(pal.id, Vec::new());
         let text = roster(
-            &[rex.clone(), bare.clone(), legacy, lead],
-            bare.id,
+            &[rex.clone(), pal.clone(), ada],
+            pal.id,
             &strengths,
+            &busy,
         );
         assert!(
-            text.contains("\n- Rex — Rex, builds things · claude · good at: rust, sqlite\n"),
+            text.contains("\n- Rex — claude · idle · good at: rust, sqlite\n"),
             "{text}"
         );
-        assert!(text.contains("\n- pal — haiku (default)\n"), "{text}");
+        assert!(text.contains("\n- pal — haiku · idle (default)\n"), "{text}");
         assert!(
-            text.contains("\n- leo — claude. Careful with migrations.\n"),
+            text.ends_with("\n- ada — gpt-6-luna (effort high) · busy on #a, #b"),
             "{text}"
         );
-        assert!(text.ends_with("\n- max — claude"), "{text}");
-        assert!(!text.contains("no title"), "{text}");
+        // Nothing but the name and the facts: no title, no persona, no display name.
+        assert!(!text.contains("builds things"), "{text}");
     }
 
     fn card(kind: HandoffKind) -> Handoff {
@@ -859,6 +834,7 @@ mod tests {
                 None,
                 "\nsessions: test",
                 &Strengths::new(),
+                &Busy::new(),
             );
             assert!(
                 text.starts_with("hello\nworld\n\n---\nrun: title (run_id: "),
@@ -881,6 +857,7 @@ mod tests {
                 None,
                 "",
                 &Strengths::new(),
+                &Busy::new(),
             );
             assert!(!auto.contains("plan_submit"), "{auto}");
             run.config.policy.plan_approval = PlanApproval::Required;
@@ -896,6 +873,7 @@ mod tests {
             None,
             "",
             &Strengths::new(),
+            &Busy::new(),
         );
         let dispatch = text
             .find("dispatch: you run the work by delegating")
@@ -907,7 +885,7 @@ mod tests {
             dispatch < roster,
             "the roster must follow the protocol:\n{text}"
         );
-        assert!(text.contains("- Rex — Rex, builds things"), "{text}");
+        assert!(text.contains("\n- Rex — claude · idle"), "{text}");
         // A run with nobody on the team still gets the protocol.
         let alone = kickoff(
             &run,
@@ -917,6 +895,7 @@ mod tests {
             None,
             "",
             &Strengths::new(),
+            &Busy::new(),
         );
         assert!(alone.contains("dispatch: you run the work"), "{alone}");
     }

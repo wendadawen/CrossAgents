@@ -71,7 +71,7 @@ impl MockAgent {
     async fn prompt(&self, params: Value) -> Result<Value, RpcError> {
         let session_id = params["sessionId"].as_str().unwrap_or_default().to_owned();
         let blocks = params["prompt"].as_array().cloned().unwrap_or_default();
-        // A profile card goes ahead of the first message; it is not part of it. The
+        // Instructions go ahead of the first message; they are not part of it. The
         // message is the last text block that is not a file the driver inlined; file
         // blocks are echoed after it.
         let is_file =
@@ -102,10 +102,9 @@ impl MockAgent {
             })
             .collect();
         let card = blocks.len() > 1
-            && blocks[0]["text"].as_str().is_some_and(|t| {
-                t.starts_with("You are ")
-                    && (t.contains("Your role on the team") || t.contains("About you: "))
-            });
+            && blocks[0]["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("You are ") && t.contains("[note instructions]"));
 
         if text.contains("[crash]") {
             std::process::exit(3);
@@ -191,8 +190,8 @@ impl MockAgent {
 
         let model = self.model.lock().await.clone();
         let mode = self.mode.lock().await.clone();
-        // Every session gets who it is and its role's guide; only a profile card (a role on
-        // the team, or a persona) is noted, so tests can see a persona arrive.
+        // Every session gets who it is and its role's guide; only instructions that ask for it
+        // (see `card`) are noted, so a test can see them arrive.
         if card {
             self.say(&session_id, "[instructions received] ").await;
         }

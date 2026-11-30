@@ -581,7 +581,7 @@ export function handoffRun(): { state: MockState; script: Step[]; route: string 
   const r = d.run;
   const name = (id: string) => scene.state.agents.find((a) => a.id === id)!.name;
   const byKey = (k: string) => d.tasks.find((t) => t.key === k)!;
-  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", title: "资深工程师", color: "emerald" } });
+  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", color: "emerald" } });
   const mia = scene.state.agents.find((a) => a.name === "Mia")!;
   const miaC = clone(mia, "c", "running", `${REPO}/.crossagents/worktrees/c`);
   const kaiD = clone(kai, "d", "running", `${REPO}/.crossagents/worktrees/d`);

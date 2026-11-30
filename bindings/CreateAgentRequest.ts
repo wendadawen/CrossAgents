@@ -24,7 +24,7 @@ role?: Role,
  */
 cwd: string, config: JsonValue, 
 /**
- * Display name, title, avatar and persona; all optional.
+ * Display name, avatar and colour; all optional.
  */
 profile: AgentProfile, 
 /**

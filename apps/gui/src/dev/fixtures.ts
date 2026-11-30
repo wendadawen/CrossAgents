@@ -131,17 +131,17 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
-    profile: { title: null, avatar: null, avatar_image: null, color: null, persona: null, ...init.profile, display_name: null },
+    profile: { avatar: null, avatar_image: null, color: null, ...init.profile, display_name: null },
   };
 }
 
 /** The standing team in REPO: a planner, two workers, a reviewer. */
 export function team() {
   return {
-    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", strengths: ["拆任务", "Rust"], profile: { display_name: "Ada", title: "架构师", color: "indigo" } }),
-    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", strengths: ["后端", "测试"], profile: { display_name: "Rex", title: null, color: "sky" } }),
-    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", strengths: ["前端", "视觉"], profile: { display_name: "Mia", title: "设计师", color: "rose" } }),
-    sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", title: "安全审核专员", color: "amber" } }),
+    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", strengths: ["拆任务", "Rust"], profile: { display_name: "Ada", color: "indigo" } }),
+    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", strengths: ["后端", "测试"], profile: { display_name: "Rex", color: "sky" } }),
+    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", strengths: ["前端", "视觉"], profile: { display_name: "Mia", color: "rose" } }),
+    sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", color: "amber" } }),
   };
 }
 

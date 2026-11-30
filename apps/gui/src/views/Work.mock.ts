@@ -171,8 +171,8 @@ export function workRounds(): { state: MockState; script: Step[]; route: string 
   // More projects, so the sidebar shows work groups under each one: shop keeps its three newest
   // (the fourth waits behind 更多), notes and site have one each, and 旧账本迁移 has no round at
   // all, so no project claims it and it goes last, in 其他.
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Nova", title: "文档", color: "violet" } });
-  const ivy = agent({ name: "ivy", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: SITE_REPO, profile: { display_name: "Ivy", title: "前端", color: "amber" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: NOTES_REPO, profile: { display_name: "Nova", color: "violet" } });
+  const ivy = agent({ name: "ivy", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: SITE_REPO, profile: { display_name: "Ivy", color: "amber" } });
   const paid = sideWork({ title: "支付回执邮件", repo: REPO, lead: ada, worker: rex, members: [rex, mia, sam], minutesAgo: 3 * 60, status: "completed" });
   const suggest = sideWork({ title: "搜索联想", repo: REPO, lead: ada, worker: mia, members: [rex, mia, sam], minutesAgo: DAY, status: "completed" });
   const invoice = sideWork({ title: "导出账单 CSV", repo: REPO, lead: ada, worker: rex, members: [rex, mia, sam], minutesAgo: DAY * 2, status: "completed" });

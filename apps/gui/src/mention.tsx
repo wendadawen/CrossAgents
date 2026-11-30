@@ -6,7 +6,7 @@
 import { useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { Avatar, VendorMark, agentTitle, displayName } from "./components";
+import { Avatar, VendorMark, agentModel, displayName } from "./components";
 import { prettyModel, vendorLabel } from "./lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import { unusableOf } from "./lib/unusable";
@@ -22,7 +22,7 @@ export function mentionsFor(agents: Agent[], plugins: PluginInfo[]): Mention[] {
       token: a.name,
       search: `${a.name} ${displayName(a)} ${a.model ?? ""}`.toLowerCase(),
       label: displayName(a),
-      sub: `${agentTitle(a)} · ${a.model ? prettyModel(a.model) : a.plugin}`,
+      sub: agentModel(a),
       icon: <Avatar agent={a} size={16} />,
       group: "协作者",
       unusable: unusableOf(a),

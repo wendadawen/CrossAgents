@@ -962,6 +962,8 @@ impl Orchestrator {
                 .unwrap_or_default(),
             Err(_) => Default::default(),
         };
+        // Who is on a task now, so the lead sees who is idle.
+        let busy = self.current_tasks().await.unwrap_or_default();
         let mut kickoff_text = brief::kickoff(
             &run,
             &team,
@@ -970,6 +972,7 @@ impl Orchestrator {
             env.as_ref(),
             &sessions,
             &strengths,
+            &busy,
         );
         // A round the lead asked for starts from its previous round's handoff: the facts a new
         // session starts from, read from the hub's records (brief::handoff).

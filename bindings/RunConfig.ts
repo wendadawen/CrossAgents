@@ -28,7 +28,7 @@ auto_approve: boolean, max_parallel: number,
 max_attempts: number, 
 /**
  * Teammates the planner may assign tasks to (workers) or have them reviewed by
- * (reviewers), by specialty. Always includes `worker` and `reviewer`.
+ * (reviewers), by model and who is idle. Always includes `worker` and `reviewer`.
  */
 team: Array<AgentId>, 
 /**

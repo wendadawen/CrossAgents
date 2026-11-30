@@ -6,7 +6,7 @@ import type { TaskSpec } from "./TaskSpec";
  */
 export type PlannedTask = { key: string, title: string, spec: TaskSpec, depends_on: Array<string>, 
 /**
- * Teammate (worker, by name) whose specialty fits; `None` means the run's worker.
+ * Teammate (worker, by name), picked by model and who is idle; `None` means the run's worker.
  */
 assignee: string | null, 
 /**

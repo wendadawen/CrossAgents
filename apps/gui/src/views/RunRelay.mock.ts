@@ -29,7 +29,7 @@ export function relayScene(): { state: MockState; script: Step[]; route: string 
   const { ada, rex, mia, sam } = team();
   const r = run({ title: "登录改造 · 三条任务线", request: REQUEST, planner: ada, worker: rex, team: [rex, mia, sam], status: "running", plan: PLAN, minutesAgo: 52 });
   const state: MockState = { ...emptyState(), plugins: plugins(), quota: quota(), usage: usage() };
-  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", title: "资深工程师", color: "emerald" } });
+  const kai = agent({ name: "kai", plugin: "claude", model: "claude-opus-4-1", role: "worker", profile: { display_name: "Kai", color: "emerald" } });
   const rexA = clone(rex, "a", "idle", `${REPO}/.crossagents/worktrees/a`);
   const miaB = clone(mia, "b", "idle", `${REPO}/.crossagents/worktrees/b`);
   const kaiB = clone(kai, "b", "running", `${REPO}/.crossagents/worktrees/b`);

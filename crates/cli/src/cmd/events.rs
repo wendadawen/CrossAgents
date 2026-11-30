@@ -104,9 +104,10 @@ pub fn summary(kind: &EventKind) -> String {
             enum_name(&agent.role)
         ),
         EventKind::AgentUpdated { agent } => format!(
-            "{} ({})",
+            "{} ({}, {})",
             agent.name,
-            or_dash(agent.profile.title.as_deref())
+            agent.plugin,
+            or_dash(agent.model.as_deref())
         ),
         EventKind::AgentRemoved { name, .. } => name.clone(),
         EventKind::AgentStatusChanged { id, from, to } => {

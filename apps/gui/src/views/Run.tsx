@@ -20,7 +20,7 @@ import {
   agentLine,
   agentName,
   displayName,
-  agentTitle,
+  agentModel,
   ago,
   firstSentence,
   isAgent,
@@ -336,11 +336,11 @@ export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) 
 /** A teammate as a small chip: avatar, name, what it is doing now (else its note or model). */
 function Who({ agent, label }: { agent: Agent; label?: string }) {
   return (
-    <a className="who-chip" href={sessionHref(agent)} title={[agentLine(agent), agent.profile?.title].filter(Boolean).join(" · ")}>
+    <a className="who-chip" href={sessionHref(agent)} title={agentLine(agent)}>
       {label && <span className="who-label">{label}</span>}
       <Avatar agent={agent} size={18} />
       {sessionLabel(agent)}
-      <span className="muted">{relationText(agent) || agentTitle(agent)}</span>
+      <span className="muted">{relationText(agent) || agentModel(agent)}</span>
     </a>
   );
 }

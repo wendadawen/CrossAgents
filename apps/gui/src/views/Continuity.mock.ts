@@ -51,7 +51,7 @@ function steps(a: Agent, messages: string[]): Step[] {
  * `messages`: what the person sends after restoring her (none: nothing is played).
  */
 export function contextLost(messages: string[] | null = null): Scene {
-  const pia = agent({ name: "pia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "stopped", profile: { display_name: "Pia", title: "前端", color: "teal" } });
+  const pia = agent({ name: "pia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "stopped", profile: { display_name: "Pia", color: "teal" } });
   pia.archived_at = ago(20);
   pia.config = { context_lost: HUB_SAYS.contextLost(RUN_TITLE, CHECKOUT, pia.name) };
   const state = scene([pia], pia, 90);
@@ -71,7 +71,7 @@ export function codeLost(landed: { mode: LandMode; reference: string } | null, p
     status: "stopped",
     cwd: CHECKOUT,
     home: REPO,
-    profile: { display_name: "Ada（复制）", title: "主导", color: "indigo" },
+    profile: { display_name: "Ada（复制）", color: "indigo" },
   });
   lead.archived_at = ago(60);
   const state = scene([lead], lead, 180);
@@ -81,9 +81,9 @@ export function codeLost(landed: { mode: LandMode; reference: string } | null, p
 
 /** Sessions for the resume command: one that ran, one that never did, one whose driver resumes nothing. */
 export function resumeScene(which: "ran" | "never" | "acp"): Scene {
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", profile: { display_name: "Nova", title: "全栈", color: "sky" } });
-  const iris = agent({ name: "iris", plugin: "codex", model: "gpt-5-codex", role: "worker", status: "stopped", profile: { display_name: "Iris", title: "Coder", color: "rose" } });
-  const gem = agent({ name: "gem", plugin: "mock", model: "gemini-3-pro", role: "worker", status: "stopped", profile: { display_name: "Gem", title: "ACP 队友", color: "amber" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", profile: { display_name: "Nova", color: "sky" } });
+  const iris = agent({ name: "iris", plugin: "codex", model: "gpt-5-codex", role: "worker", status: "stopped", profile: { display_name: "Iris", color: "rose" } });
+  const gem = agent({ name: "gem", plugin: "mock", model: "gemini-3-pro", role: "worker", status: "stopped", profile: { display_name: "Gem", color: "amber" } });
   const state = emptyState();
   state.agents = [nova, iris, gem];
   state.transcripts.set(nova.id, transcript(nova, history(nova, 30)));
