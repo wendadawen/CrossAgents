@@ -108,7 +108,8 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   const homeTsx = readGui("views/Home.tsx");
   const stylesCss = readGui("styles.css");
   const mobileCss = readGui("mobile.css");
-  assert.equal(homeTsx.includes("<ReasoningPicks"), true);
+  // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
+  assert.equal(homeTsx.includes("footer={effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\s*\{[^}]*width:\s*auto;/.test(stylesCss), true);
   assert.equal(/\.composer\s+\.bar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);

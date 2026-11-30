@@ -566,15 +566,15 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .profile-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .profile-pop { width: 100%; max-width: 480px; max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: 16px; background: var(--color-raised); border: 1px solid var(--color-line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
 /* 名片 at a glance (ui/ProfileCard.tsx), or its form (editing): little padding to spare. */
-.profile-pop.card-view { max-width: 360px; padding: 12px 14px; }
-.profile-pop.editing { padding: 12px; }
-.profile-pop.editing > .card.form { border: 0; padding: 0; box-shadow: none; gap: 10px; background: transparent; }
-.profile-pop.editing .editor-who { gap: 12px; }
-.profile-pop.editing .editor-who > .avatar { margin-top: 20px; }
-.profile-pop.editing .editor-face { gap: 8px; }
+.profile-pop.card-view { max-width: 360px; padding: var(--space-3); }
+.profile-pop.editing { padding: var(--space-3); }
+.profile-pop.editing > .card.form { border: 0; padding: 0; box-shadow: none; gap: var(--space-3); background: transparent; }
+.profile-pop.editing .editor-who { gap: var(--space-3); }
+.profile-pop.editing .editor-who > .avatar { margin-top: calc(var(--space-4) + var(--space-1)); }
+.profile-pop.editing .editor-face { gap: var(--space-2); }
 @media (max-width: 640px) {
   .profile-scrim { align-items: flex-end; padding: 0; }
-  .profile-pop.card-view { max-width: none; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .profile-pop.card-view { max-width: none; padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); }
   .profile-pop { max-width: none; border-radius: 14px 14px 0 0; border-bottom: 0; }
 }
 .ca-chat-who-link { cursor: pointer; }
