@@ -11,7 +11,7 @@ import { onConvSearch } from "../lib/convSearch";
 import { useFeatureSupport } from "../lib/features";
 import { listTime } from "../lib/listTime";
 import { prettyModel } from "../lib/models";
-import { pinKey, togglePinned, usePinned } from "../lib/pins";
+import { pinKey, storedSet, togglePinned, usePinned } from "../lib/pins";
 import { CENTRE_MACHINE, contentRows, dropMoves, groupRows, markParts, ownChatDir, rowMatches, searchTerms, type ContentRow, type ListRow } from "../lib/sidebarTree";
 import { isTouchPrimary } from "../lib/useInputMode";
 import { WorkTitleEditor } from "../lib/WorkTitleEditor";
@@ -20,6 +20,7 @@ import { useQuestions } from "../questions";
 import { navigate, useRoute } from "../router";
 import { homeOf, isConversation, projectOf, selectWorkspace, wsKey, wsName } from "../workspace";
 import { ConvRowMenu, type MenuActions, type MenuAnchor } from "./ConvRowMenu";
+import { applyOrder, moveKey } from "./listOrder";
 
 /** One row of the list: a conversation, or a work group (shown by its lead). */
 type ConvEntry = ListRow & {
@@ -49,6 +50,10 @@ export function PinIcon({ filled = false, size = 15 }: { filled?: boolean; size?
 }
 
 const rowKey = (entry: Pick<ConvEntry, "kind" | "id">) => `${entry.kind}:${entry.id}`;
+
+/** The order the person gave rows and project groups by hand (the touch menu's 上移 / 下移), per browser. */
+const rowOrder = storedSet("crossagents.listOrder.rows");
+const groupOrder = storedSet("crossagents.listOrder.groups");
 
 function ConvRow({
   entry,
@@ -258,6 +263,8 @@ export function ConversationListPane() {
   const questions = useQuestions();
   const connStatus = useConnectionStatus();
   const pinned = usePinned();
+  const rowOrderSet = rowOrder.use();
+  const groupOrderSet = groupOrder.use();
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -356,9 +363,14 @@ export function ConversationListPane() {
 
   const q = query.trim();
   const terms = searchTerms(q);
-  const visibleActive = activeEntries.filter((e) => rowMatches(e, q, machineFilter));
+  const visibleActive = applyOrder(
+    activeEntries.filter((e) => rowMatches(e, q, machineFilter)),
+    rowKey,
+    [...rowOrderSet],
+  );
   const visibleArchived = archivedEntries.filter((e) => rowMatches(e, q, machineFilter));
-  const groups = groupRows(visibleActive, pinned);
+  const grouped = groupRows(visibleActive, pinned);
+  const groups = { ...grouped, projects: applyOrder(grouped.projects, (g) => g.key, [...groupOrderSet]) };
 
   // 「内容里有」: what the hub finds in the conversations' words, archived ones included.
   const [content, setContent] = useState<{ query: string; hits: SessionSearchHit[] } | null>(null);
@@ -448,11 +460,31 @@ export function ConversationListPane() {
       (err) => say({ text: `没能${archived ? "归档" : "恢复"}：${errorText(err)}` }),
     );
   };
+  /** 上移 / 下移 within the row's group, and 分组上移 / 分组下移 for a project group, where there is room. */
+  const orderFor = (entry: ConvEntry): MenuActions["order"] => {
+    const key = rowKey(entry);
+    const isPinned = pinned.has(entry.pin);
+    const rows = (isPinned ? groups.pinned : groups.projects.find((g) => g.rows.some((r) => rowKey(r) === key))?.rows) ?? [];
+    const shownRows = rows.map(rowKey);
+    const shownGroups = groups.projects.map((g) => g.key);
+    // Keys of conversations that are gone (archived, deleted) drop out of the order as it is written.
+    const known = new Set(activeEntries.map(rowKey));
+    const rowStep = (by: -1 | 1) => {
+      const next = moveKey(shownRows, [...rowOrderSet].filter((k) => known.has(k)), key, by);
+      return next ? () => rowOrder.replace(next) : undefined;
+    };
+    const groupStep = (by: -1 | 1) => {
+      const next = isPinned ? null : moveKey(shownGroups, [...groupOrderSet], entry.projectKey, by);
+      return next ? () => groupOrder.replace(next) : undefined;
+    };
+    return { up: rowStep(-1), down: rowStep(1), groupUp: groupStep(-1), groupDown: groupStep(1) };
+  };
   const actionsFor = (entry: ConvEntry): MenuActions => ({
     rename: () => setEditing(rowKey(entry)),
     togglePin: () => togglePinned(entry.pin),
     move: (path, name) => move(entry, path, name),
     archive: (on) => archive(entry, on),
+    order: entry.archived ? undefined : orderFor(entry),
   });
 
   const [dragging, setDragging] = useState<ConvEntry | null>(null);

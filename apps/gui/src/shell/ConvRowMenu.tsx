@@ -1,7 +1,9 @@
 // A conversation-list row's menu (docs/design/v4 §5.3, §6.2): 重命名, 移到项目…, 置顶, 归档.
 // On the desktop it opens at the pointer (right click) or under the row's ⋯ button; on a touch
 // screen a long press opens it as a bottom sheet. 「移到项目…」 swaps the list for the projects
-// it can go to, both ways. A work group's row has 重命名 and 置顶 only.
+// it can go to, both ways. A work group's row has 重命名 and 置顶 only (the hub archives
+// conversations, not work groups). The touch sheet also has 上移 / 下移 for the row
+// and 分组上移 / 分组下移 for its project group: a phone has no dragging (§6.2).
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -38,9 +40,12 @@ export type MenuActions = {
   /** `path` null: out of any project. */
   move: (path: string | null, name: string) => void;
   archive: (archived: boolean) => void;
+  /** Moves by hand, each only when there is room that way (see listOrder.ts). */
+  order?: { up?: () => void; down?: () => void; groupUp?: () => void; groupDown?: () => void };
 };
 
-type Entry = { key: string; label: ReactNode; sub?: string; reason?: string; on?: () => void; next?: boolean };
+/** `next`: opens another list in place; `stay`: the menu stays open after it (moving one place at a time). */
+type Entry = { key: string; label: ReactNode; sub?: string; reason?: string; on?: () => void; next?: boolean; stay?: boolean };
 
 /** Why the session cannot move now (busy on a task, or a driver that cannot change directory); undefined while unknown or when it can. */
 function useMoveBlock(row: MenuRow): string | undefined {
@@ -112,7 +117,7 @@ function Entries({ entries, close }: { entries: Entry[]; close: () => void }) {
           title={e.reason ?? e.sub}
           onClick={() => {
             if (e.reason || !e.on) return;
-            if (!e.next) close();
+            if (!e.next && !e.stay) close();
             void e.on();
           }}
         >
@@ -124,7 +129,7 @@ function Entries({ entries, close }: { entries: Entry[]; close: () => void }) {
   );
 }
 
-function MenuBody({ row, actions, close }: { row: MenuRow; actions: MenuActions; close: () => void }) {
+function MenuBody({ row, actions, close, sheet = false }: { row: MenuRow; actions: MenuActions; close: () => void; sheet?: boolean }) {
   const [moving, setMoving] = useState(false);
   const block = useMoveBlock(row);
   if (moving) {
@@ -143,6 +148,11 @@ function MenuBody({ row, actions, close }: { row: MenuRow; actions: MenuActions;
     entries.push({ key: "move", label: "移到项目…", reason: block, next: true, on: () => setMoving(true) });
   }
   if (!row.archived) entries.push({ key: "pin", label: row.pinned ? "取消置顶" : "置顶", on: actions.togglePin });
+  const order = sheet && !row.archived ? actions.order : undefined;
+  if (order?.up) entries.push({ key: "up", label: "上移", on: order.up, stay: true });
+  if (order?.down) entries.push({ key: "down", label: "下移", on: order.down, stay: true });
+  if (order?.groupUp) entries.push({ key: "group-up", label: "分组上移", on: order.groupUp, stay: true });
+  if (order?.groupDown) entries.push({ key: "group-down", label: "分组下移", on: order.groupDown, stay: true });
   if (row.kind === "agent") {
     entries.push(row.archived ? { key: "restore", label: "恢复", on: () => actions.archive(false) } : { key: "archive", label: "归档", on: () => actions.archive(true) });
   }
@@ -218,7 +228,7 @@ export function ConvRowMenu({ anchor, row, actions, close }: { anchor: MenuAncho
   return (
     <AdaptiveSheet open title={row.title} onClose={close} className="ca-row-sheet">
       <div className="ca-row-sheet-list" role="menu" aria-label={row.title}>
-        <MenuBody row={row} actions={actions} close={close} />
+        <MenuBody row={row} actions={actions} close={close} sheet />
       </div>
     </AdaptiveSheet>
   );
