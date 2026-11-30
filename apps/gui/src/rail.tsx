@@ -11,6 +11,7 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { Avatar, Dot, Icon, VendorMark, agentTone, displayName, sessionHref, statusLabel } from "./components";
 import { ContextUsageButton } from "./contextusage";
+import { hasContextUsage } from "./features/context/contextView";
 import { InfoTip } from "./InfoTip";
 import { DEFAULT_EFFORT_LABEL, effortLabel, effortOf, speedLabel, speedOf, speedsOf } from "./lib/models";
 import { useNodePlugins } from "./nodes";
@@ -184,7 +185,7 @@ export function InfoRail({
       </Card>
 
       <Card id="context" title="上下文">
-        {usage && usage.size > 0 ? <Context usage={usage} agent={agent} /> : <ContextUsageButton agent={agent} usage={null} variant="rail" />}
+        {hasContextUsage(usage) ? <Context usage={usage} agent={agent} /> : <ContextUsageButton agent={agent} usage={null} variant="rail" />}
       </Card>
 
       <Card id="changes" title="改动">
@@ -314,7 +315,9 @@ const partTone = (id: string, kind: string) =>
  * the agent's breakdown (Claude Code), what fills it, by kind, as /context shows. Its first
  * row is the meter button: usage in words and 压缩上下文. */
 function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
-  const pct = Math.min(100, Math.round((usage.used / usage.size) * 100));
+  // No window reported: the used tokens and their split, with no bar to fill.
+  const known = usage.size > 0;
+  const pct = known ? Math.min(100, Math.round((usage.used / usage.size) * 100)) : 0;
   const tone = pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok";
   const t = usage.tokens;
   const rows: [string, string][] = t
@@ -326,7 +329,7 @@ function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
       ]
     : [];
   if (usage.cost_usd != null) rows.push(["花费", `$${usage.cost_usd.toFixed(2)}`]);
-  const parts = usage.parts ?? [];
+  const parts = known ? (usage.parts ?? []) : [];
   const inWindow = parts
     .filter((x) => x.kind !== "deferred")
     .sort((a, b) => (a.kind === b.kind ? b.tokens - a.tokens : order(a.kind) - order(b.kind)));
@@ -359,11 +362,11 @@ function Context({ usage, agent }: { usage: TranscriptUsage; agent: Agent }) {
             ))}
           </dl>
         </>
-      ) : (
+      ) : known ? (
         <div className={`quota-bar rail-bar ${tone}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
           <span style={{ width: `${pct}%` }} />
         </div>
-      )}
+      ) : null}
       {rows.length > 0 && (
         <dl className="rail-rows">
           {rows.map(([k, v]) => (

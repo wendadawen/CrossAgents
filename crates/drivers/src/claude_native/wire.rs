@@ -846,7 +846,6 @@ impl Translator {
         };
         known(self.model.as_deref())
             .or_else(|| known(self.launch_model.as_deref()))
-            .or_else(|| crate::context_window::context_window_for(self.model.as_deref()))
             .unwrap_or(0)
     }
 
@@ -2472,8 +2471,8 @@ mod tests {
     }
 
     /// A new process does not know its window until the first turn's `result`: the deltas
-    /// before it say the model's best-known one, so the context ring is there from the first
-    /// request, and the window the result says wins after it.
+    /// before it say 0 (never a guess from the name), and the window the result says wins
+    /// after it.
     #[test]
     fn a_new_translator_reports_the_model_s_window_before_the_result() {
         let delta = json!({ "type": "stream_event", "event": { "type": "message_delta",
@@ -2484,14 +2483,14 @@ mod tests {
         };
 
         let mut t = Translator::with_model(Flavor::Claude, Some("claude-opus-5-5".into()));
-        assert_eq!(size_of(&t.translate(&delta)), 200_000);
+        assert_eq!(size_of(&t.translate(&delta)), 0);
 
         // The launch named no model: `system/init` says it.
         let mut t = Translator::new(Flavor::Claude);
         t.translate(
             &json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5[1m]" }),
         );
-        assert_eq!(size_of(&t.translate(&delta)), 1_000_000);
+        assert_eq!(size_of(&t.translate(&delta)), 0);
 
         // The result's window wins from then on.
         let (_, end) = t.turn_end(
@@ -2570,8 +2569,8 @@ mod tests {
         let known = HashMap::from([("claude-opus-5-5".to_owned(), 1_000_000)]);
         let mut t =
             Translator::with_known_windows(Flavor::Claude, Some("opus".into()), known.clone());
-        // Before init: the launch name is not known, so the guess.
-        assert_eq!(window_size(&t.translate(&window_delta(10))), 200_000);
+        // Before init: the launch name is not known, so no window.
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 0);
         // After init: the CLI's id is in the record.
         t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
         assert_eq!(window_size(&t.translate(&window_delta(20))), 1_000_000);
@@ -2595,7 +2594,7 @@ mod tests {
             &json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-sonnet-5-5" } } }),
         );
-        assert_eq!(window_size(&t.translate(&window_delta(40))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(40))), 0);
     }
 
     #[test]
@@ -2609,7 +2608,7 @@ mod tests {
         assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
         t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
-        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
 
         // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
         let mut t = Translator::with_known_windows(
@@ -2621,10 +2620,10 @@ mod tests {
         t.model_switched("sonnet");
         assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
         t.model_switched("haiku");
-        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 0);
         t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
             "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
-        assert_eq!(window_size(&t.translate(&window_delta(30))), 200_000);
+        assert_eq!(window_size(&t.translate(&window_delta(30))), 0);
     }
 
     /// The GUI reads the turn's output rate from usage events: the deltas of a streaming turn

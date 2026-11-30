@@ -9,7 +9,7 @@ import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { api, errorText } from "./api";
 import { Icon, displayName } from "./components";
-import { contextLevel } from "./lib/conversation";
+import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "./features/context/contextView";
 
 /** Why 压缩上下文 cannot start now, in the words on screen; undefined when it can. */
 export function compactBlocked(agent: Agent): string | undefined {
@@ -54,9 +54,10 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   const [place, setPlace] = useState<{ right: number; top?: number; bottom?: number }>();
   const ref = useRef<HTMLDivElement>(null);
   const compact = useCompact(agent);
-  const has = !!usage && usage.size > 0;
-  const pct = has ? pctOf(usage) : 0;
-  const level = contextLevel(usage);
+  const has = hasContextUsage(usage);
+  const known = has && usage.size > 0;
+  const pct = known ? pctOf(usage) : 0;
+  const meter = contextMeter(usage);
 
   const anchor = () => {
     const el = ref.current?.querySelector("button");
@@ -96,26 +97,41 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
       {variant === "topbar" ? (
         <button
           type="button"
-          className={`ca-ctx ${level?.high ? "high" : ""} ${open ? "open" : ""}`}
+          className={`ca-ctx ${meter?.high ? "high" : ""} ${open ? "open" : ""}`}
           onClick={() => setOpen(!open)}
           aria-haspopup="dialog"
           aria-expanded={open}
-          title={level ? level.tokens : "还没有用量"}
-          aria-label={level ? `上下文 ${level.pct}%，${level.tokens}` : "上下文"}
+          title={meter ? meter.title : "还没有用量"}
+          aria-label={meter ? meter.aria : "上下文"}
         >
-          <Ring pct={level?.pct ?? 0} />
-          {/* A phone shows the ring alone; the words are in the panel it opens. */}
-          <span className="ca-ctx-text">{level ? `上下文 ${level.pct}%` : "上下文"}</span>
+          {/* A phone shows the ring alone (or, with no window to fill one, the count); the words are in the panel it opens. */}
+          {meter?.kind === "count" ? (
+            <>
+              <span className="ca-ctx-text">上下文</span>
+              <span className="ca-ctx-num">{meter.count}</span>
+            </>
+          ) : (
+            <>
+              <Ring pct={meter?.pct ?? 0} />
+              <span className="ca-ctx-text">{meter ? meter.text : "上下文"}</span>
+            </>
+          )}
         </button>
       ) : (
         <button className={`rail-context ctx-rail-btn ${open ? "open" : ""}`} onClick={() => setOpen(!open)} aria-haspopup="dialog" aria-expanded={open} title="上下文用量与压缩上下文">
           {has ? (
-            <>
-              <span className="rail-main">{pct}% 已用</span>
-              <span className="rail-dim">
-                {short(usage.used)} / {short(usage.size)}
+            known ? (
+              <>
+                <span className="rail-main">{pct}% 已用</span>
+                <span className="rail-dim">
+                  {short(usage.used)} / {short(usage.size)}
+                </span>
+              </>
+            ) : (
+              <span className="rail-main" title={NO_WINDOW_NOTE}>
+                已用 {short(usage.used)}
               </span>
-            </>
+            )
           ) : (
             <span className="rail-main muted">还没有报告用量</span>
           )}
@@ -128,7 +144,8 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
 }
 
 function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: TranscriptUsage | null; compact: ReturnType<typeof useCompact>; place: { right: number; top?: number; bottom?: number } }) {
-  const pct = usage ? pctOf(usage) : 0;
+  const known = !!usage && usage.size > 0;
+  const pct = known ? pctOf(usage) : 0;
   const t = usage?.tokens;
   const rows: [string, string][] = usage
     ? [
@@ -148,15 +165,24 @@ function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: Tra
     <div className="menu ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={{ position: "fixed", ...place }}>
       {usage ? (
         <>
-          <div className="ctx-menu-head">
-            <strong>{pct}% 已用</strong>
-            <span className="muted small">
-              {short(usage.used)} / {short(usage.size)} tokens
-            </span>
-          </div>
-          <div className={`ctx-menu-bar ${pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok"}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
-            <span style={{ width: `${pct}%` }} />
-          </div>
+          {known ? (
+            <>
+              <div className="ctx-menu-head">
+                <strong>{pct}% 已用</strong>
+                <span className="muted small">
+                  {short(usage.used)} / {short(usage.size)} tokens
+                </span>
+              </div>
+              <div className={`ctx-menu-bar ${pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok"}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="上下文已用">
+                <span style={{ width: `${pct}%` }} />
+              </div>
+            </>
+          ) : (
+            <div className="ctx-menu-head" title={NO_WINDOW_NOTE}>
+              <strong>已用 {short(usage.used)} tokens</strong>
+              <span className="muted small">{NO_WINDOW_NOTE}</span>
+            </div>
+          )}
           {rows.length > 0 && (
             <dl className="ctx-menu-rows">
               {rows.map(([k, v]) => (

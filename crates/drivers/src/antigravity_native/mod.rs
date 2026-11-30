@@ -285,43 +285,6 @@ struct Live {
     stderr: StderrTail,
 }
 
-/// Best-known context window for a model slug; shared with the other drivers that do not
-/// report one up front (crate::context_window).
-pub use crate::context_window::context_window_for;
-
-/// Reads the concrete model slug recorded in Antigravity CLI's on-disk transcript when
-/// `init` omitted `model` (happens when `--model` is not passed). Best effort.
-fn transcript_model(conversation_id: &str) -> Option<String> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let path = PathBuf::from(home)
-        .join(".gemini")
-        .join("antigravity-cli")
-        .join("brain")
-        .join(conversation_id)
-        .join(".system_generated")
-        .join("logs")
-        .join("transcript.jsonl");
-    transcript_model_in(&path)
-}
-
-fn transcript_model_in(path: &std::path::Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    for line in text.lines().rev() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if let Some(model) = value
-            .get("model")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        {
-            return Some(model.to_owned());
-        }
-    }
-    None
-}
-
 /// Token tracking for one driver session.
 ///
 /// Empirically verified on `agy 1.5.14`:
@@ -450,8 +413,6 @@ pub struct AntigravitySession {
     cwd: PathBuf,
     env: Vec<(String, String)>,
     model: Mutex<Option<String>>,
-    /// The concrete model the CLI reported in `init` (or its transcript when `init` omits it).
-    resolved_model: Mutex<Option<String>>,
     effort: Mutex<Option<String>>,
     /// Shared catalog from `agy models`, used to avoid passing unsupported `--effort`.
     listed: Arc<Mutex<Vec<String>>>,
@@ -518,7 +479,6 @@ impl AntigravitySession {
             cwd: spec.agent.cwd,
             env: spec.env,
             model: Mutex::new(spec.agent.model.filter(|m| !m.is_empty())),
-            resolved_model: Mutex::new(None),
             effort: Mutex::new(initial_effort),
             listed,
             permission: spec.permission,
@@ -692,7 +652,8 @@ impl AntigravitySession {
         {
             self.emit(SessionEventKind::Usage {
                 used,
-                size: self.context_window(),
+                // agy never says its window.
+                size: 0,
                 cost_usd: None,
                 tokens: Some(tokens),
             });
@@ -773,28 +734,6 @@ impl AntigravitySession {
         }
     }
 
-    fn context_window(&self) -> u64 {
-        let resolved = self.resolved_model.lock().expect("resolved model").clone();
-        if let Some(size) = context_window_for(resolved.as_deref()) {
-            return size;
-        }
-        let configured = self.model.lock().expect("model").clone();
-        if let Some(size) = context_window_for(configured.as_deref()) {
-            return size;
-        }
-        // When `--model` is omitted, `agy`'s `init` omits `model`, while its transcript logs
-        // the resolved model slug on the first response step. Look it up once if known.
-        let conv = self.conversation.lock().expect("conversation").clone();
-        if let Some(id) = conv.as_deref().filter(|id| !id.is_empty())
-            && let Some(model) = transcript_model(id)
-            && let Some(size) = context_window_for(Some(&model))
-        {
-            *self.resolved_model.lock().expect("resolved model") = Some(model);
-            return size;
-        }
-        0
-    }
-
     /// The `result` event: the conversation, the answer when it never streamed, and the
     /// session's cumulative token counts.
     fn on_result(&self, result: &wire::Result) {
@@ -805,7 +744,8 @@ impl AntigravitySession {
             let (used, tokens) = self.usage.lock().expect("usage").on_result(usage);
             self.emit(SessionEventKind::Usage {
                 used,
-                size: self.context_window(),
+                // agy never says its window.
+                size: 0,
                 cost_usd: None,
                 tokens: Some(tokens),
             });
@@ -875,9 +815,6 @@ impl AntigravitySession {
                 Some(Event::Init(init)) => {
                     if let Some(id) = &init.conversation_id {
                         self.remember(id);
-                    }
-                    if let Some(model) = &init.model {
-                        *self.resolved_model.lock().expect("resolved model") = Some(model.clone());
                     }
                 }
                 Some(Event::Step(step)) => {
@@ -1854,25 +1791,5 @@ cat >/dev/null
         assert_eq!(r_end.cached_input, 7824);
         assert_eq!(r_end.output, 1);
         assert_eq!(r_end.total, 10066);
-    }
-
-    #[test]
-    fn context_window_covers_gpt_oss_and_transcript_fallback_reads_model() {
-        assert_eq!(context_window_for(Some("gpt-oss-120b-medium")), Some(128_000));
-        assert_eq!(context_window_for(Some("gemini-4-neon-xhigh")), Some(1_000_000));
-        assert_eq!(context_window_for(Some("claude-opus-5-5-high")), Some(200_000));
-
-        let dir = tempfile::tempdir().unwrap();
-        let transcript = dir.path().join("transcript.jsonl");
-        std::fs::write(
-            &transcript,
-            "{\"step_index\":0,\"type\":\"USER_INPUT\"}\n\
-             {\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon-high\",\"input_tokens\":9771}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            transcript_model_in(&transcript).as_deref(),
-            Some("gemini-4-neon-high")
-        );
     }
 }
