@@ -84,7 +84,7 @@ impl Client {
         Ok(())
     }
 
-    /// A GET whose answer is text rather than JSON (the expertise export).
+    /// A GET whose answer is text rather than JSON (the lesson export).
     pub async fn get_text(&self, path: &str) -> Result<String> {
         let resp = self.send(self.request(Method::GET, path)).await?;
         resp.text().await.context("invalid response from hub")

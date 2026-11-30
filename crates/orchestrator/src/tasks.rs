@@ -10,7 +10,7 @@ use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, FindingAnswer, HandoffKind,
     HandoffOutcome, PlannedTask, Run, RunStatus, SegmentPlan, SegmentSession, Task, TaskId,
-    TaskReport, TaskRunOutcome, TaskSpec, TaskStatus, UsageOutcome,
+    TaskReport, TaskRunOutcome, TaskSpec, TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -690,10 +690,7 @@ impl Orchestrator {
             )
             .await?;
         self.notify_dispatched(caller.id, &task, &card).await;
-        let mut opening = brief::handover(&task, &card);
-        if let Some(pushed) = self.expertise_brief(&worker, &task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
+        let opening = brief::handover(&task, &card);
         // Handing the task over starts the new worker's run (multica §2.4).
         let envelope = self.relay_envelope(caller.id, opening);
         crate::attempts::begin(&mut task, Some(worker.id), Some(envelope.id));
@@ -1659,34 +1656,27 @@ impl Orchestrator {
         // A task that waited to be accepted is in review now: its notice no longer says so.
         self.settle_accept_notice(from, task, &format!("#{} is in review.", task.key))
             .await;
-        let text = self.review_message(run, task, &reviewer, focus).await;
+        let text = self.review_message(run, task, focus).await;
         self.relay(reviewer.id, from, text, None);
         Ok(reviewer)
     }
 
-    /// The brief of a review round of `task` for `reviewer`: the commit it reads (`reviewed_sha`),
-    /// the round (`attempt`), the last round's findings with the worker's answers, the checklist,
+    /// The brief of a review round of `task`: the commit it reads (`reviewed_sha`),
+    /// the round (`attempt`), the last round's findings with the worker's answers,
     /// and the task with its facts. Sent when the round opens, and again after a hub restart.
     pub(crate) async fn review_message(
         &self,
         run: &Run,
         task: &Task,
-        reviewer: &Agent,
         focus: Option<&str>,
     ) -> String {
         let focus = focus
             .map(|f| format!("{}\n\n", f.trim()))
             .unwrap_or_default();
-        // The judgements the reviewer is asked to answer pass/fail/na (EXPERTISE §6.3).
-        let checklist = self
-            .checklist_for(reviewer, task)
-            .await
-            .map(|text| format!("\n\n{text}"))
-            .unwrap_or_default();
         let before = crate::review::previous_round(&task.report);
         let sha = task.report.reviewed_sha.clone().unwrap_or_default();
         format!(
-            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{checklist}{}\n\n{}",
+            "{focus}Review branch {} against {} (your working directory has it checked out).\nreviewed_sha: {sha}\nattempt: {}\n\n{}{}\n\n{}",
             task.branch.as_deref().unwrap_or("?"),
             run.branch,
             task.report.review_attempt,
@@ -1906,24 +1896,6 @@ impl Orchestrator {
         } else {
             json!("forced")
         };
-        // How this task ended lands on the expertise entries it used (EXPERTISE §4.6). The
-        // merge is done: a profile that cannot be updated must not make an accepted task look
-        // refused to its issuer.
-        let outcome = if crate::expertise::tools::was_reworked(&task) {
-            UsageOutcome::Reworked
-        } else {
-            UsageOutcome::MergedFirstTry
-        };
-        if let Err(err) = self.settle_usage(&task, outcome).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot settle expertise usage");
-        }
-        // What it did right is worth keeping: an example for the person (EXPERTISE §6.4). The
-        // merge stands even when the profile cannot hold the candidate.
-        if outcome == UsageOutcome::MergedFirstTry
-            && let Err(err) = self.candidate_from_first_try(&task).await
-        {
-            tracing::warn!(task = %task.key, error = %err, "cannot propose an expertise candidate");
-        }
         Ok(json!({
             "merged": true,
             "task": task_json(&task),
@@ -2054,12 +2026,6 @@ impl Orchestrator {
         crate::attempts::begin(&mut task, Some(worker), Some(envelope.id));
         self.store_task(&mut task).await?;
         self.send_rework(&run, &task, worker, envelope, true).await;
-        // What went wrong, in the issuer's words, becomes a draft for the person (EXPERTISE
-        // §6.4). The task is already back with its worker: a profile that cannot hold the
-        // candidate only warns.
-        if let Err(err) = self.candidate_from_rework(&task, a.notes.trim()).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot propose an expertise candidate");
-        }
         Ok(json!({ "task": task_json(&task) }))
     }
 
@@ -2126,11 +2092,6 @@ impl Orchestrator {
             &format!("#{} was dropped.", task.key),
         )
         .await;
-        // What it used counts as dropped, requeued or not (EXPERTISE §4.6), and the drop
-        // itself stands even when the profile cannot be updated.
-        if let Err(err) = self.settle_usage(&task, UsageOutcome::Dropped).await {
-            tracing::warn!(task = %task.key, error = %err, "cannot settle expertise usage");
-        }
         self.schedule(&mut run).await?;
         Ok(json!({ "task": task_json(&task) }))
     }

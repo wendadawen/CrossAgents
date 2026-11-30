@@ -144,7 +144,6 @@ async fn the_planner_accepts_what_workers_report() {
     assert!(boss["now"]["run_title"].is_string(), "{boss}");
     assert!(boss["now"]["task_key"].is_null(), "{boss}");
     assert!(boss["session_of"].is_null(), "{boss}");
-    assert_eq!(boss["strengths"], json!([]));
     assert!(by_name(&agents, "coder")["now"].is_null());
     let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());

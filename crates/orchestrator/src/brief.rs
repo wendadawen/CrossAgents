@@ -69,8 +69,6 @@ pub struct Carryover {
     pub previous: Run,
     /// The team note [`CONSTRAINTS_NOTE`], verbatim.
     pub constraints: Option<String>,
-    /// Problems the previous round recorded that nobody has sorted: (key, text).
-    pub issues: Vec<(String, String)>,
     /// What the previous round left waiting for the person.
     pub waiting: Vec<String>,
 }
@@ -109,13 +107,6 @@ pub fn handoff(request: &str, carry: &Carryover) -> String {
     }
     out.push_str("\n\n4. Open items:");
     let before = out.len();
-    for (key, text) in &carry.issues {
-        let _ = write!(
-            out,
-            "\n- a problem recorded and not sorted yet ({key}): {}",
-            crate::engine::first_line(text, 240)
-        );
-    }
     for text in &carry.waiting {
         let _ = write!(
             out,
@@ -149,7 +140,6 @@ pub fn kickoff(
     checks: &Result<RunChecks, String>,
     env: Option<&RunEnv>,
     sessions: &str,
-    strengths: &Strengths,
     busy: &Busy,
 ) -> String {
     kickoff_with(
@@ -159,7 +149,6 @@ pub fn kickoff(
         checks,
         env,
         sessions,
-        strengths,
         busy,
         &crate::machine::current(),
     )
@@ -175,7 +164,6 @@ pub fn kickoff_with(
     checks: &Result<RunChecks, String>,
     env: Option<&RunEnv>,
     sessions: &str,
-    strengths: &Strengths,
     busy: &Busy,
     machine: &crate::machine::Machine,
 ) -> String {
@@ -243,7 +231,7 @@ pub fn kickoff_with(
         let _ = write!(out, "\n{line}");
     }
     out.push_str(DISPATCH);
-    out.push_str(&roster(team, default_worker, strengths, busy));
+    out.push_str(&roster(team, default_worker, busy));
     if !team.iter().any(|a| a.id == default_worker) {
         // No worker was picked: tasks, if any, run on the lead's model.
         out.push_str(
@@ -350,14 +338,11 @@ pub fn verification(run: &Run) -> Option<String> {
     })
 }
 
-/// Expertise domains per agent (see [`crate::relations::strengths`]).
-pub type Strengths = std::collections::HashMap<AgentId, Vec<String>>;
-
 /// Task keys each teammate holds now (as worker or reviewer), across active runs.
 pub type Busy = std::collections::HashMap<AgentId, Vec<String>>;
 
 /// The team, for picking assignees: name · model (reasoning effort) · idle or what it is on.
-pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths, busy: &Busy) -> String {
+pub fn roster(team: &[Agent], default_worker: AgentId, busy: &Busy) -> String {
     let line = |a: &Agent| {
         let model = a.model.as_deref().unwrap_or(&a.plugin);
         let mut s = format!("- {} — {model}", a.name);
@@ -370,9 +355,6 @@ pub fn roster(team: &[Agent], default_worker: AgentId, strengths: &Strengths, bu
                 let _ = write!(s, " · busy on {}", keys.join(", "));
             }
             None => s.push_str(" · idle"),
-        }
-        if let Some(good) = strengths.get(&a.id).filter(|g| !g.is_empty()) {
-            let _ = write!(s, " · good at: {}", good.join(", "));
         }
         if a.id == default_worker {
             s.push_str(" (default)");
@@ -732,20 +714,16 @@ mod tests {
         let mut ada = agent("ada");
         ada.model = Some("gpt-6-luna".into());
         ada.config = serde_json::json!({ "effort": "high" });
-        let mut strengths = Strengths::new();
-        strengths.insert(rex.id, vec!["rust".into(), "sqlite".into()]);
-        strengths.insert(pal.id, Vec::new());
         let mut busy = Busy::new();
         busy.insert(ada.id, vec!["a".into(), "b".into()]);
         busy.insert(pal.id, Vec::new());
         let text = roster(
             &[rex.clone(), pal.clone(), ada],
             pal.id,
-            &strengths,
             &busy,
         );
         assert!(
-            text.contains("\n- Rex — claude · idle · good at: rust, sqlite\n"),
+            text.contains("\n- Rex — claude · idle\n"),
             "{text}"
         );
         assert!(text.contains("\n- pal — haiku · idle (default)\n"), "{text}");
@@ -833,7 +811,6 @@ mod tests {
                 &Err("test".into()),
                 None,
                 "\nsessions: test",
-                &Strengths::new(),
                 &Busy::new(),
             );
             assert!(
@@ -856,7 +833,6 @@ mod tests {
                 &Err("test".into()),
                 None,
                 "",
-                &Strengths::new(),
                 &Busy::new(),
             );
             assert!(!auto.contains("plan_submit"), "{auto}");
@@ -872,7 +848,6 @@ mod tests {
             &Err("test".into()),
             None,
             "",
-            &Strengths::new(),
             &Busy::new(),
         );
         let dispatch = text
@@ -894,7 +869,6 @@ mod tests {
             &Err("test".into()),
             None,
             "",
-            &Strengths::new(),
             &Busy::new(),
         );
         assert!(alone.contains("dispatch: you run the work"), "{alone}");
@@ -944,7 +918,6 @@ mod tests {
         let carry = Carryover {
             previous: previous.clone(),
             constraints: Some("- Keep the public API\n  unchanged.".into()),
-            issues: vec![("issue/1".into(), "The lexer drops tabs.".into())],
             waiting: vec!["Which branch should land?".into()],
         };
         let text = handoff("  Add the printer.  ", &carry);
@@ -967,7 +940,6 @@ mod tests {
         );
         assert!(text.contains("Wrote the parser.\nTests pass."), "{text}");
         assert!(text.contains("4. Open items:"), "{text}");
-        assert!(text.contains("(issue/1): The lexer drops tabs."), "{text}");
         assert!(
             text.contains("waiting for the person: Which branch should land?"),
             "{text}"
@@ -983,7 +955,6 @@ mod tests {
         let bare = Carryover {
             previous,
             constraints: None,
-            issues: vec![],
             waiting: vec![],
         };
         let text = handoff("next", &bare);
@@ -1002,7 +973,6 @@ mod tests {
         let failed = Carryover {
             previous: failed,
             constraints: None,
-            issues: vec![],
             waiting: vec![],
         };
         let text = handoff("next", &failed);

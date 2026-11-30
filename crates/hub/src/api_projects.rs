@@ -1,5 +1,5 @@
-//! Projects (docs/tasks/LESSONS.md §4.2): the ids a client needs to address a project's
-//! expertise profile, with the checkouts and remotes that identify it. A client works in a
+//! Projects (docs/tasks/LESSONS.md §4.2): the ids a client needs to address a project,
+//! with the checkouts and remotes that identify it. A client works in a
 //! directory, so it finds the project whose `paths` hold that directory and uses its `id`.
 
 use std::sync::Arc;

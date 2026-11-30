@@ -780,10 +780,7 @@ impl Orchestrator {
             )
             .await?;
         self.notify_dispatched(issuer, task, &card).await;
-        let mut opening = brief::handover(task, &card);
-        if let Some(pushed) = self.expertise_brief(&worker, task).await {
-            opening = format!("{opening}\n\n{pushed}");
-        }
+        let opening = brief::handover(task, &card);
         let envelope = self.relay_envelope(issuer, opening);
         crate::attempts::begin(task, Some(worker.id), Some(envelope.id));
         task.updated_at = Utc::now();

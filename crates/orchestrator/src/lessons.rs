@@ -10,9 +10,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, CoreError, EventKind, Evidence, ISSUE_PREFIX, IssueRef, Lesson, LessonOutcome,
-    LessonStatus, NoteScope, Project, ProjectPath, RelatedLesson, Run, RunId, Store, Task, Triage,
-    TriageStep,
+    Agent, AgentId, CoreError, EventKind, Evidence, ISSUE_PREFIX, Lesson, LessonOutcome,
+    LessonStatus, NoteScope, Project, ProjectPath, RelatedLesson, RunId, Store, Task,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,10 +20,8 @@ use crate::engine::Orchestrator;
 use crate::projects::{LOCAL_NODE, main_repo, normalize_remote, resolve};
 use crate::tools::args;
 
-/// Longest title, and longest of the other text fields, in bytes.
-const TITLE_MAX: usize = 200;
+/// Longest of the text fields, in bytes.
 const FIELD_MAX: usize = 4 * 1024;
-const KEYWORDS_MAX: usize = 20;
 const SEARCH_LIMIT: usize = 10;
 /// Evidence `lesson_get` shows unless asked for a page, and the most it shows at once.
 const EVIDENCE_SHOWN: usize = 5;
@@ -281,10 +278,6 @@ pub fn related_text(related: &[RelatedLesson]) -> Option<String> {
     Some(format!("related_lessons: {list}\n({RELATED_NOTE})"))
 }
 
-pub(crate) fn outcome_schema() -> Value {
-    json!({ "type": "string", "enum": ["resolved", "workaround", "unresolved"] })
-}
-
 fn checked(field: &str, text: &str, max: usize) -> Result<String, CoreError> {
     let text = text.trim();
     if text.len() > max {
@@ -293,24 +286,6 @@ fn checked(field: &str, text: &str, max: usize) -> Result<String, CoreError> {
         )));
     }
     Ok(text.to_owned())
-}
-
-/// The issue keys of a call, with the prefix added when left out.
-fn issue_keys(keys: Vec<String>) -> Result<Vec<String>, CoreError> {
-    if keys.is_empty() {
-        return Err(CoreError::Conflict("name at least one issue".into()));
-    }
-    Ok(keys
-        .into_iter()
-        .map(|k| {
-            let k = k.trim().to_owned();
-            if k.starts_with(ISSUE_PREFIX) {
-                k
-            } else {
-                format!("{ISSUE_PREFIX}{k}")
-            }
-        })
-        .collect())
 }
 
 /// Words worth searching for in a query: split on whitespace and on punctuation that is not
@@ -364,8 +339,6 @@ fn excerpt(text: &str) -> (String, bool) {
 // ---------------------------------------------------------------------------------------
 // Review clues: a record's files changed after its last check (LESSONS §4.4)
 
-/// Most files a lesson keeps as its own.
-const FILES_MAX: usize = 20;
 /// Most different commits one listing asks git about (one call each).
 const COMMITS_MAX: usize = 16;
 
@@ -856,314 +829,6 @@ impl Orchestrator {
         })
     }
 
-    /// How many problems recorded in `run` nobody has sorted yet.
-    pub async fn unsorted_issues(&self, run: RunId) -> usize {
-        let Ok(notes) = self
-            .store
-            .list_notes(NoteScope::Run, Some(run), ISSUE_PREFIX)
-            .await
-        else {
-            return 0;
-        };
-        let sorted = self.store.list_triage(run).await.unwrap_or_default();
-        notes
-            .iter()
-            .filter(|n| !sorted.iter().any(|t| t.issue.key == n.key))
-            .count()
-    }
-
-    /// The run a call names (an id or the start or end of one), else the caller's own, and
-    /// only one of the caller's project (LESSONS §4.3).
-    async fn issue_run(&self, caller: &Agent, run: Option<String>) -> Result<Run, CoreError> {
-        let run = match run.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-            None => match self.run_of(caller.id).await? {
-                Some((run, _)) => run,
-                None => {
-                    return Err(CoreError::Conflict(
-                        "you are in no run; name the run whose issues you sort".into(),
-                    ));
-                }
-            },
-            Some(key) => self.run_by_key(key).await?,
-        };
-        let theirs = self.project_for(&run.repo).await?;
-        let mine = self.project_for(&caller.cwd).await?;
-        if theirs.id != mine.id {
-            return Err(CoreError::Conflict(
-                "that run belongs to another project".into(),
-            ));
-        }
-        Ok(run)
-    }
-
-    async fn run_by_key(&self, key: &str) -> Result<Run, CoreError> {
-        if let Ok(id) = key.parse::<RunId>() {
-            return self.store.get_run(id).await;
-        }
-        let key = key.to_lowercase().replace('-', "");
-        if key.len() < 4 {
-            return Err(CoreError::Conflict(
-                "give at least 4 characters of the run id".into(),
-            ));
-        }
-        let mut found = self.store.list_runs().await?.into_iter().filter(|r| {
-            let hex = r.id.to_string().replace('-', "");
-            hex.starts_with(&key) || hex.ends_with(&key)
-        });
-        match (found.next(), found.next()) {
-            (Some(run), None) => Ok(run),
-            (None, _) => Err(CoreError::NotFound {
-                kind: "run",
-                id: key,
-            }),
-            _ => Err(CoreError::Conflict(format!(
-                "{key} matches more than one run"
-            ))),
-        }
-    }
-
-    /// A run's recorded problems not sorted yet. Read straight from the store by run, so a
-    /// run that ended (or failed, or was cancelled) can still be sorted by anyone of its
-    /// project; read only.
-    pub(crate) async fn issue_pending(
-        &self,
-        caller: &Agent,
-        input: Value,
-    ) -> Result<Value, CoreError> {
-        #[derive(Deserialize)]
-        struct A {
-            #[serde(default)]
-            run: Option<String>,
-        }
-        let a: A = args(input)?;
-        let run = self.issue_run(caller, a.run).await?;
-        let sorted = self.store.list_triage(run.id).await?;
-        let notes = self
-            .store
-            .list_notes(NoteScope::Run, Some(run.id), ISSUE_PREFIX)
-            .await?;
-        let pending: Vec<Value> = notes
-            .into_iter()
-            .filter(|n| !sorted.iter().any(|t| t.issue.key == n.key))
-            .map(|n| json!({ "key": n.key, "author": n.author, "updated_at": n.updated_at, "text": n.text }))
-            .collect();
-        Ok(json!({
-            "run": run.id,
-            "status": run.status,
-            "pending": pending,
-            "sorted": sorted.len(),
-        }))
-    }
-
-    /// Sorts issues of a run: into a new lesson, into an existing one, or kept in the run.
-    pub(crate) async fn issue_sort(
-        &self,
-        caller: &Agent,
-        how: &str,
-        input: Value,
-    ) -> Result<Value, CoreError> {
-        #[derive(Deserialize)]
-        struct A {
-            #[serde(default)]
-            run: Option<String>,
-            issues: Vec<String>,
-            // lesson_create
-            #[serde(default)]
-            title: String,
-            #[serde(default)]
-            symptom: String,
-            #[serde(default)]
-            keywords: Vec<String>,
-            #[serde(default)]
-            conditions: String,
-            /// Files the record is about: the clue `lesson_search` checks against later
-            /// changes (LESSONS §4.4).
-            #[serde(default)]
-            files: Vec<String>,
-            #[serde(default)]
-            resolution: Option<String>,
-            #[serde(default)]
-            outcome: Option<LessonOutcome>,
-            // lesson_merge
-            #[serde(default)]
-            lesson: Option<String>,
-            #[serde(default)]
-            note: String,
-            // issue_keep
-            #[serde(default)]
-            why: String,
-        }
-        let a: A = args(input)?;
-        let run = self.issue_run(caller, a.run).await?;
-        let keys = issue_keys(a.issues)?;
-        let notes = self
-            .store
-            .list_notes(NoteScope::Run, Some(run.id), ISSUE_PREFIX)
-            .await?;
-        for key in &keys {
-            if !notes.iter().any(|n| &n.key == key) {
-                return Err(CoreError::NotFound {
-                    kind: "issue",
-                    id: key.clone(),
-                });
-            }
-        }
-        let issues: Vec<IssueRef> = keys
-            .into_iter()
-            .map(|key| IssueRef {
-                run_id: run.id,
-                key,
-            })
-            .collect();
-        let project = self.project_for(&run.repo).await?;
-        let now = Utc::now();
-        let evidence = |outcome: LessonOutcome, note: String, commit: Option<String>| Evidence {
-            run_id: Some(run.id),
-            agent: caller.id,
-            node: LOCAL_NODE.into(),
-            at: now,
-            commit,
-            dirty: None,
-            outcome,
-            note,
-        };
-        // Where the run's work is, if its checkout is still there.
-        let checkout = self.integration_path(&run);
-        let commit = if checkout.is_dir() {
-            self.workspaces
-                .head(&checkout)
-                .await
-                .ok()
-                .filter(|c| !c.is_empty())
-        } else {
-            None
-        };
-        let step = match how {
-            "lesson_create" => {
-                let title = checked("title", &a.title, TITLE_MAX)?;
-                let resolution = checked(
-                    "resolution",
-                    a.resolution.as_deref().unwrap_or(""),
-                    FIELD_MAX,
-                )?;
-                if title.is_empty() || resolution.is_empty() {
-                    return Err(CoreError::Conflict(
-                        "a lesson needs a title and a resolution".into(),
-                    ));
-                }
-                let outcome = a.outcome.ok_or_else(|| {
-                    CoreError::Conflict(
-                        "say how it ended: outcome resolved, workaround or unresolved".into(),
-                    )
-                })?;
-                let mut keywords: Vec<String> = a
-                    .keywords
-                    .iter()
-                    .map(|k| k.trim().to_owned())
-                    .filter(|k| !k.is_empty())
-                    .collect();
-                keywords.truncate(KEYWORDS_MAX);
-                let mut files: Vec<String> = a
-                    .files
-                    .iter()
-                    .map(|f| f.trim().to_owned())
-                    .filter(|f| !f.is_empty())
-                    .collect();
-                files.truncate(FILES_MAX);
-                TriageStep::Create(Lesson {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    project_id: project.id.clone(),
-                    title,
-                    symptom: checked("symptom", &a.symptom, FIELD_MAX)?,
-                    keywords,
-                    conditions: checked("conditions", &a.conditions, FIELD_MAX)?,
-                    files,
-                    resolution,
-                    outcome,
-                    status: LessonStatus::Active,
-                    superseded_by: None,
-                    evidence: vec![evidence(outcome, String::new(), commit)],
-                    sources: Vec::new(),
-                    created_at: now,
-                    updated_at: now,
-                })
-            }
-            "lesson_merge" => {
-                let id = a
-                    .lesson
-                    .ok_or_else(|| CoreError::Conflict("name the lesson to merge into".into()))?;
-                let mut lesson = self.store.get_lesson(&id).await?;
-                if lesson.project_id != project.id {
-                    return Err(CoreError::Conflict(
-                        "that lesson belongs to another project".into(),
-                    ));
-                }
-                let mut revised = false;
-                if let Some(resolution) = a.resolution {
-                    let resolution = checked("resolution", &resolution, FIELD_MAX)?;
-                    if !resolution.is_empty() {
-                        lesson.resolution = resolution;
-                        revised = true;
-                    }
-                }
-                if let Some(outcome) = a.outcome {
-                    lesson.outcome = outcome;
-                    revised = true;
-                }
-                // A new resolution or outcome answers the report that put it up for review.
-                if revised && lesson.status == LessonStatus::Review {
-                    lesson.status = LessonStatus::Active;
-                }
-                lesson.evidence.push(evidence(
-                    a.outcome.unwrap_or(lesson.outcome),
-                    checked("note", &a.note, FIELD_MAX)?,
-                    commit,
-                ));
-                lesson.updated_at = now;
-                TriageStep::Merge(lesson)
-            }
-            _ => TriageStep::Keep {
-                why: checked("why", &a.why, FIELD_MAX)?,
-            },
-        };
-        let created = matches!(step, TriageStep::Create(_));
-        let (records, lesson) = self.store.triage(&issues, step, caller.id).await?;
-        // Records written now, not those of an earlier call this one repeats.
-        let fresh: Vec<_> = records
-            .iter()
-            .filter(|r| r.at >= now && r.by == caller.id)
-            .cloned()
-            .collect();
-        if !fresh.is_empty() {
-            self.publish(EventKind::IssueTriaged {
-                run_id: run.id,
-                records: fresh,
-            })
-            .await;
-            if let Some(lesson) = &lesson {
-                let lesson = lesson.clone();
-                self.publish(if created {
-                    EventKind::LessonCreated { lesson }
-                } else {
-                    EventKind::LessonUpdated { lesson }
-                })
-                .await;
-            }
-        }
-        let sorted: Vec<Value> = records
-            .iter()
-            .map(|r| {
-                let result = match &r.triage {
-                    Triage::Lesson { lesson_id } => json!({ "lesson": lesson_id }),
-                    Triage::Merged { lesson_id } => json!({ "merged": lesson_id }),
-                    Triage::Kept { .. } => json!("kept"),
-                };
-                json!({ "issue": r.issue.key, "result": result })
-            })
-            .collect();
-        Ok(json!({ "sorted": sorted, "lesson": lesson.map(|l| l.id) }))
-    }
-
     /// The caller's project's lessons matching a query, best first.
     pub(crate) async fn lesson_search(
         &self,
@@ -1310,6 +975,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crossagents_core::{IssueRef, TriageStep};
 
     fn record(id: &str, title: &str, symptom: &str, keywords: &[&str]) -> Lesson {
         let mut l = lesson_with(&[LessonOutcome::Resolved], 0);
