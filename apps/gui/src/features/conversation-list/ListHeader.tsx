@@ -1,6 +1,6 @@
 // The top of the list: the new-conversation button, the search, and (only when there are remote
 // machines) a filter by machine.
-import { Search, SquarePen, X } from "lucide-react";
+import { Search, Settings, SquarePen, X } from "lucide-react";
 import type { RefObject } from "react";
 import { IconButton } from "../../ui/IconButton";
 import type { MachineOption } from "./model";
@@ -13,16 +13,21 @@ export type ListHeaderProps = {
   machine: string;
   onMachine: (key: string) => void;
   onNew: () => void;
+  onSettings: () => void;
+  settingsOn: boolean;
   searchRef: RefObject<HTMLInputElement | null>;
 };
 
-export function ListHeader({ query, onQuery, machines, machine, onMachine, onNew, searchRef }: ListHeaderProps) {
+export function ListHeader({ query, onQuery, machines, machine, onMachine, onNew, onSettings, settingsOn, searchRef }: ListHeaderProps) {
   return (
     <>
       <div className={styles.head}>
         <span className={styles.brand}>CrossAgents</span>
         <IconButton label="新对话" onClick={onNew}>
           <SquarePen size={18} strokeWidth={1.75} />
+        </IconButton>
+        <IconButton label="设置" pressed={settingsOn} onClick={onSettings}>
+          <Settings size={18} strokeWidth={1.75} />
         </IconButton>
       </div>
       <label className={styles.search} data-conv-search>

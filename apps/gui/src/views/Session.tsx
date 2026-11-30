@@ -18,7 +18,7 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, navigate, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentModel, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, useSpeakerName, useWorkGroupMembers, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentModel, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, time, useAgents, useFileScope, useSpeakerName, useWorkGroupMembers, vendorName } from "../components";
 import { chatTitleOf, conversationName, goesByName } from "../lib/workGroup";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
@@ -68,9 +68,7 @@ import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
 import { ContextUsageButton } from "../contextusage";
 import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
-import { sessionOfOf } from "../lib/relations";
 import { segmentAnchor, segmentsOf, type SegmentMark } from "../lib/segments";
-import { IconButton } from "../ui/IconButton";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
 import { ProfileEditor } from "./Agents";
@@ -161,7 +159,7 @@ export function SessionView({
   const tree = useRunTree();
   const agents = useAgents();
   const members = useWorkGroupMembers();
-  const [draft, setDraft] = useState("");
+  const [cite, setCite] = useState<{ n: number; text: string }>();
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
   // The conversation's one team (its Work's): shown in the side by every conversation that has
@@ -278,7 +276,6 @@ export function SessionView({
   }, [drawer]);
 
   if (!transcript) {
-    // Worker and reviewer execution sessions from before teammates did the work themselves.
     const gone = !!error && /not found/i.test(error);
     const cachedAgent = agents.data?.find((a) => a.id === name || a.name.toLowerCase() === name.toLowerCase());
     return (
@@ -325,19 +322,6 @@ export function SessionView({
   const tasks = associated.flatMap((d) => d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })));
   // A teammate's tasks are segments of its own conversation, each marked where it began.
   const segments = segmentsOf(agent.id, associated);
-  // An execution session's way back to the team conversation: the task it holds now, else (its
-  // claim is released once the task is delivered, reviewed or interrupted) the latest task of the
-  // runs we know that names it. Not an execution session: none, so its header stays a plain one.
-  const heldTask = execution.data?.execution;
-  const sessionKey = sessionOfOf(agent)?.task_key;
-  const backTask = !sessionOfOf(agent)
-    ? undefined
-    : heldTask?.task_id
-      ? { id: heldTask.task_id, run: heldTask.run_id }
-      : tasks
-          .slice()
-          .sort((a, b) => Number(b.task.key === sessionKey) - Number(a.task.key === sessionKey) || b.task.updated_at.localeCompare(a.task.updated_at))
-          .map(({ run, task }) => ({ id: task.id, run: run.id }))[0];
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, transcript.error);
   const led = ledRuns.data ?? [];
@@ -369,8 +353,7 @@ export function SessionView({
       .map((l) => `> ${l}`)
       .join("\n");
     if (!quoted) return;
-    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`));
-    paneRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    setCite((prev) => ({ n: (prev?.n ?? 0) + 1, text: quoted }));
   };
 
   return (
@@ -385,7 +368,6 @@ export function SessionView({
           execution={execution.data?.execution}
           reloadExecution={execution.reload}
           extras={head}
-          backTask={backTask}
           onClose={onClose ?? onClosePane}
         />
         {head?.below}
@@ -452,7 +434,7 @@ export function SessionView({
               <button onClick={() => void api.archiveAgent(agent.id, false)}>恢复对话</button>
             </div>
           ) : (
-            <Composer agent={agent} capabilities={capabilities} driver={transcript.driver} delivery={transcript.delivery} draft={draft} setDraft={setDraft} plans={pendingPlans} onPlanDone={reload} mates={mates} />
+            <Composer agent={agent} capabilities={capabilities} driver={transcript.driver} delivery={transcript.delivery} cite={cite} plans={pendingPlans} onPlanDone={reload} mates={mates} />
           )}
         </div>
       </section>
@@ -584,26 +566,6 @@ export type HeaderExtras = {
 };
 
 /**
- * An execution session's way home: the team conversation of the round its task belongs to
- * (`#/work/<work>/<run>/<task>`), or the lead's own conversation when that round has no work.
- */
-function BackToTeam({ task }: { task: { id: string; run: string } }) {
-  const agents = useAgents();
-  const run = useHubData(() => api.getRun(task.run), [task.run], (e) => e.type === "run.status_changed");
-  const r = run.data?.run;
-  function back() {
-    if (!r) return;
-    if (r.work_id) navigate("work", r.work_id, r.id, task.id);
-    else navigate("s", agents.data?.find((a) => a.id === r.planner)?.name ?? r.planner);
-  }
-  return (
-    <IconButton label="回到团队对话" disabled={!r} onClick={back}>
-      <Icon name="back" size={18} />
-    </IconButton>
-  );
-}
-
-/**
  * The conversation's header: its title, who and which
  * model, one state word while it works or failed (nothing while idle), and on the right the
  * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail. A session working a task
@@ -618,7 +580,6 @@ function Header({
   execution: x,
   reloadExecution,
   extras,
-  backTask,
   onClose,
 }: {
   agent: Agent;
@@ -628,8 +589,6 @@ function Header({
   execution?: Execution;
   reloadExecution: () => void;
   extras?: HeaderExtras;
-  /** An execution session's task, for the way back to its team conversation. */
-  backTask?: { id: string; run: string };
   onClose?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -677,7 +636,7 @@ function Header({
   return (
     <>
       <div className="topbar ca-chat-head">
-        {backTask ? <BackToTeam task={backTask} /> : <NarrowBackButton label="返回对话列表" />}
+        <NarrowBackButton label="返回对话列表" />
         <span className="who-block ca-chat-titles">
           {titled ? (
             extras!.title
@@ -972,9 +931,9 @@ function AgentName({ agent, small = false }: { agent: Agent; small?: boolean }) 
         setValue(agent.name);
         setEditing(true);
       }}
-      title={`${sessionLabel(agent) !== agent.name ? `@${agent.name}，` : ""}${generated ? "名字是自动起的，点一下改名" : "点一下改名"}`}
+      title={generated ? "名字是自动起的，点一下改名" : "点一下改名"}
     >
-      {sessionLabel(agent)}
+      {agent.name}
     </button>
   );
 }
@@ -1249,7 +1208,7 @@ function Conversation({
         void target.offsetWidth;
         target.classList.add("turn-flash");
       } else el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
-    } else if (stick.current) {
+    } else if (stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
       el.scrollTop = el.scrollHeight;
     }
   });
@@ -1857,7 +1816,7 @@ function LiveLine({ since, items }: { since: string; items: TranscriptItem[] }) 
   // re-rendering, so it keeps the person at the bottom itself.
   useLayoutEffect(() => {
     const el = follow?.el.current;
-    if (el && follow?.stick.current) el.scrollTop = el.scrollHeight;
+    if (el && follow?.stick.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) el.scrollTop = el.scrollHeight;
   });
   const shown = useContext(ShownLive);
   const info = useContext(LiveInfo);

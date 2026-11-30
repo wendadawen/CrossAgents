@@ -53,7 +53,7 @@ export function GitView({ path }: { path?: string }) {
     <div className="setting-card git-card">
       <div className="git-top">
         {projects.data && repos.length > 0 && (
-          <select aria-label="项目" className="git-project" value={current ?? ""} onChange={(e) => navigate("git", e.target.value)}>
+          <select aria-label="项目" className="git-project" value={current ?? ""} onChange={(e) => navigate("settings", "git", e.target.value)}>
             {current && !repos.some((p) => samePath(p, current)) && <option value={current} title={current}>{repoOptions([current])[0].label}</option>}
             {options.map((o) => <option key={o.path} value={o.path} title={o.path}>{o.label}</option>)}
           </select>

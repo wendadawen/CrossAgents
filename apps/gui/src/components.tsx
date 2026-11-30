@@ -55,7 +55,7 @@ import type { AgentStatus } from "@bindings/AgentStatus";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { api, errorText } from "./api";
-import { executionOf, useSharedAgents, useWorks } from "./hub";
+import { useSharedAgents, useWorks } from "./hub";
 import { useRunTree } from "./runTree";
 import { goesByName, workGroupMembers } from "./lib/workGroup";
 import { InfoTip } from "./InfoTip";
@@ -67,8 +67,8 @@ import type { FileScope } from "./api";
 import { openFile } from "./FileViewer";
 import { useResolved } from "./fileResolve";
 import { prettyModel } from "./lib/models";
-import { relationText, sessionLabel, sessionOfOf } from "./lib/relations";
-export { relationText, sessionLabel, relationKind } from "./lib/relations";
+import { relationText } from "./lib/relations";
+export { relationText, relationKind } from "./lib/relations";
 import { full, when } from "./lib/time";
 
 /** How a status reads at a glance: a colour, and whether it is still moving. */
@@ -212,20 +212,11 @@ export function useAgents() {
   return useSharedAgents();
 }
 
-/**
- * The name to show for `id`: the agent's, or for an execution session from before teammates did
- * the work themselves (an old task's `w-…` / `r-…`), the teammate it ran for.
- */
+/** The name to show for `id`: the agent's, or its short id. */
 export function agentName(agents: Agent[] | undefined, id: string | null): string {
   if (!id) return "—";
-  const found = agents?.find((a) => a.id === id);
-  if (found) return sessionLabel(found);
-  const of = sessionOfOf(executionOf(id));
-  return of?.name ?? id.slice(0, 8);
+  return agents?.find((a) => a.id === id)?.name ?? id.slice(0, 8);
 }
-
-/** Who `id` stands for on the page: itself, or the teammate an old execution session ran for. */
-export const shownAgentId = (id: string): string => sessionOfOf(executionOf(id))?.id || id;
 
 /**
  * What a reply or a status line calls the agent: its name in a work group; in a one-person
@@ -688,7 +679,7 @@ export function Mark({ shape, tone, size = 10, title }: { shape: MarkShape; tone
 
 /** 「Mira 2 · opus · 空闲」: who the session is, the model, and what it is doing now. */
 export function agentLine(agent: Agent): string {
-  return [sessionLabel(agent), agentModel(agent), relationText(agent)].filter(Boolean).join(" · ");
+  return [agent.name, agentModel(agent), relationText(agent)].filter(Boolean).join(" · ");
 }
 
 /** The logo in the same language: a planner fanning out to two workers. */

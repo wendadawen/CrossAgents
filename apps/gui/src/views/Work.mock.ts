@@ -365,9 +365,7 @@ export function memberSegments(focus = false): { state: MockState; script: Step[
   // One-person chats: named by topic, else 新对话, and drawn with their vendor's mark.
   const chat = agent({ name: "chat-sonnet-4-5", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: "/home/me/.crossagents/chats/c1", home: "/home/me/.crossagents/chats/c1", topic: "周报怎么写得短一点", createdMinutesAgo: 50 });
   const fresh = agent({ name: "chat-gpt-5-codex", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: "/home/me/.crossagents/chats/c2", home: "/home/me/.crossagents/chats/c2", createdMinutesAgo: 5 });
-  // An execution session from before teammates did the work themselves: never listed.
-  const old = agent({ name: "w-0a1b-a", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: `${REPO}/.crossagents/worktrees/a`, createdMinutesAgo: DAY * 2, sessionOf: { id: rex.id, name: rex.name, task_key: "a" } });
-  state.agents.push(chat, fresh, old);
+  state.agents.push(chat, fresh);
   // Every finished round merged, so the list shows conversations rather than merges waiting.
   for (const d of state.runs) if (d.run.status === "completed" && !d.run.landed) d.run.landed = { mode: "merge", by: "person", reference: "1d2e3f4", at: d.run.updated_at };
   state.transcripts.set(fresh.id, transcript(fresh, []));

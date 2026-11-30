@@ -39,15 +39,7 @@ test("a session a task went to is a teammate on that task, the live one first", 
   assert.deepEqual(noticeWho("r", { name: "R", role: "reviewer" }, []), { kind: "teammate" });
 });
 
-test("an execution session is a teammate under its template's name, its task key said once", () => {
-  const exec = { name: "lyra-gui-notify-3", role: "worker", session_of: { id: "t1", name: "Lyra", task_key: "gui-notify" } };
-  const who = noticeWho("e1", exec, []);
-  assert.deepEqual(who, { kind: "teammate", task: "gui-notify" });
-  assert.equal(noticeName(exec, "e1"), "Lyra");
-  assert.deepEqual(noticeText(noticeName(exec, "e1"), who, "end_turn"), { title: "队员 · Lyra", body: "#gui-notify 跑完了" });
-  // Without a task key it is still a teammate, by the template's name.
-  const loose = { name: "x", session_of: { id: "t1", name: "Lyra", task_key: null } };
-  assert.deepEqual(noticeWho("e2", loose, []), { kind: "teammate" });
+test("a name is the agent's own; one not loaded yet goes by its id's start", () => {
   // Anyone else goes by their own name; an agent not loaded yet by its id's start.
   assert.equal(noticeName({ name: "Ada" }, "a1"), "Ada");
   assert.equal(noticeName(undefined, "0123456789"), "01234567");

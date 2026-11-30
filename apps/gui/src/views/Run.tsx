@@ -24,9 +24,7 @@ import {
   firstSentence,
   isAgent,
   relationText,
-  sessionLabel,
   sessionHref,
-  shownAgentId,
   taskTone,
   time,
   useAgents,
@@ -234,7 +232,7 @@ export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) 
               ) : (
                 <span className="who-chip default" title="未指定，交给默认队员">
                   {fallback ? <Avatar agent={fallback} size={18} /> : null}
-                  {fallback ? sessionLabel(fallback) : (task.assignee ?? "默认")}
+                  {fallback ? fallback.name : (task.assignee ?? "默认")}
                   <span className="muted">· 默认</span>
                 </span>
               )}
@@ -257,7 +255,7 @@ function Who({ agent, label }: { agent: Agent; label?: string }) {
     <a className="who-chip" href={sessionHref(agent)} title={agentLine(agent)}>
       {label && <span className="who-label">{label}</span>}
       <Avatar agent={agent} size={18} />
-      {sessionLabel(agent)}
+      {agent.name}
       <span className="muted">{relationText(agent) || agentModel(agent)}</span>
     </a>
   );
@@ -547,13 +545,13 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
           <dl className="kv small">
             <dt>执行</dt>
             <dd>
-              {task.assignee ? <a href={sessionHref(shownAgentId(task.assignee))}>{agentName(agents.data, task.assignee)}</a> : "—"}
+              {task.assignee ? <a href={sessionHref(task.assignee)}>{agentName(agents.data, task.assignee)}</a> : "—"}
             </dd>
             {task.reviewer && (
               <>
                 <dt>审查</dt>
                 <dd>
-                  <a href={sessionHref(shownAgentId(task.reviewer))}>{agentName(agents.data, task.reviewer)}</a>
+                  <a href={sessionHref(task.reviewer)}>{agentName(agents.data, task.reviewer)}</a>
                 </dd>
               </>
             )}

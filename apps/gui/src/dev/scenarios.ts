@@ -1,7 +1,5 @@
 // The scenarios `preview:mock` can show (docs/tasks/V6-GUI.md §3). Each builds a fresh state,
 // an event script to replay, and the page to open.
-import type { Agent } from "@bindings/Agent";
-import type { AgentRelations } from "../lib/relations";
 
 import { emptyHub } from "../views/Home.mock";
 import { extensionScene } from "./extensions.mock";
@@ -1190,6 +1188,7 @@ export const SCENARIOS: Scenario[] = [
     script: [],
     route: "#/settings/extensions",
   }) },
+  { key: "fresh-start", label: "干净重来后", hint: "hub 发现旧版数据，整个挪到备份目录：顶部横幅「旧版数据已移到 …，账号要重新登录」，「去登录」进 AI 服务，× 关掉后不再提示", build: () => ({ state: { ...emptyHub(), freshStart: "旧版数据已移到 /Users/demo/.crossagents-backup-20261130-0912，账号要重新登录" }, script: [], route: "#/" }) },
   { key: "hub-old", label: "旧 hub 0.2.5：没有功能清单", hint: "0.2.5 的 /v1/info 不带 features：Git、工作组、应用到原目录都隐藏；侧栏底部和版本号 tooltip 写明「按版本推断」", build: () => {
     const scene = workRounds();
     return { ...scene, state: { ...scene.state, features: null, version: "0.2.5" } };
@@ -1772,23 +1771,3 @@ function settingSources() {
   const vega = agent({ name: "vega", plugin: "codebuddy", model: "glm-5.1", role: "worker", profile: { display_name: "Vega", color: "teal" } });
   return { ...solo, state: { ...solo.state, agents: [...solo.state.agents, vega] }, script: [], route: "#/agents" };
 }
-
-/**
- * 执行会话顶栏的返回按钮：Mia 是 Ada 为 #a 开的执行会话（带 session_of），任务已交付、claim 已释放
- * （executions 里没有她）。点任务 → 执行 → Mia 的会话，顶栏左侧「回到团队对话」回到这一轮并选中这个任务。
- */
-SCENARIOS.push({
-  key: "task-page",
-  label: "任务页与执行会话返回",
-  hint: "工作组里点任务进详情（没有「审查」和指向自己的链接）；点「执行」进 Mia 的执行会话（任务已交付，没有 claim），顶栏左侧「回到团队对话」回到这一轮并选中这个任务",
-  build: () => {
-    const scene = workRounds();
-    const { state } = scene;
-    const run = state.runs.find((r) => r.tasks.some((t) => t.status === "running"))!;
-    const task = run.tasks.find((t) => t.status === "running")!;
-    task.status = "passed";
-    const mia = state.agents.find((a) => a.id === task.assignee) as Agent & AgentRelations;
-    mia.session_of = { id: run.run.planner, name: "Ada", task_key: task.key };
-    return scene;
-  },
-});

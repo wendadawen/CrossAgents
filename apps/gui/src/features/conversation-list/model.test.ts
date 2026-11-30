@@ -90,12 +90,6 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
   assert.equal(v.groups[0].rows[0].title, "对话");
 });
 
-test("执行者的对话不出现：做任务的、评审的、标了 session_of 的；Leader 即使也做过任务仍在", () => {
-  const agents = [agent("lead"), agent("worker"), agent("rev"), agent("tagged", { session_of: { name: "Mira" } } as never), agent("both")];
-  const runs = [{ run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") } as never, tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }] }];
-  const v = toConversationListView(base({ agents, runs }));
-  assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["both", "lead"]);
-});
 
 test("搜索：标题、项目、模型、机器都能搜；多个词都要命中；机器筛选", () => {
   const agents = [
@@ -165,4 +159,11 @@ test("applyOrder 和 moveTo：按拖动的目标位置重排", () => {
   assert.deepEqual(moveTo(["a", "b", "c"], [], "c", -5), ["c", "a", "b"]);
   assert.deepEqual(moveTo(["a", "b"], [], "nope", 0), null);
   assert.deepEqual(moveTo(["a", "b"], [], "a", Number.NaN), null);
+});
+
+test("执行者的对话不出现：做任务的、评审的；Leader 即使也做过任务仍在", () => {
+  const agents = [agent("lead"), agent("worker"), agent("rev"), agent("both")];
+  const runs = [{ run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") } as never, tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }] }];
+  const v = toConversationListView(base({ agents, runs }));
+  assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["both", "lead"]);
 });

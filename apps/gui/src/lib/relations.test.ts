@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relationKind, relationText, sessionLabel } from "./relations.ts";
+import { relationKind, relationText } from "./relations.ts";
 
 const base = { name: "w-12ccab-misc" };
 
@@ -18,9 +18,3 @@ test("relationText degrades when the hub does not send now", () => {
   assert.equal(relationKind({ ...base, now: null }), "idle");
 });
 
-test("sessionLabel names an execution session by its source agent and task", () => {
-  assert.equal(sessionLabel({ ...base, session_of: { id: "a1", name: "Mira 2", task_key: "misc" } } as typeof base), "Mira 2 · misc");
-  assert.equal(sessionLabel({ ...base, session_of: { id: "a1", name: "Mira 2", task_key: null } } as typeof base), "Mira 2");
-  assert.equal(sessionLabel(base), "w-12ccab-misc");
-  assert.equal(sessionLabel({ ...base, session_of: null } as typeof base), "w-12ccab-misc");
-});

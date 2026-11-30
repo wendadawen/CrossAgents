@@ -3,7 +3,7 @@
 
 /** The page's build (vite.config.ts `__BUILD__`). */
 export type PageBuild = { version: string; commit?: string; dev: boolean };
-/** The hub's build, from `/v1/info`; `commit` and `debug` are missing on older hubs. */
+/** The hub's build, from `/v1/info`. */
 export type HubBuild = { version: string; commit?: string; debug?: boolean };
 
 /** "v0.1.0 · d5011e4", or just the version without a commit. */

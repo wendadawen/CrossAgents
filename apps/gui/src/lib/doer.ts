@@ -6,7 +6,6 @@
 
 import type { Agent } from "@bindings/Agent";
 import type { Task } from "@bindings/Task";
-import { sessionOfOf } from "./relations.ts";
 
 const find = (agents: Agent[] | undefined, id: string | null | undefined, name?: string | null): Agent | undefined => {
   if (!agents) return undefined;
@@ -28,10 +27,8 @@ export type Doer = {
 export function doerOf(task: Task, agents: Agent[] | undefined): Doer | undefined {
   const session = find(agents, task.assignee);
   if (!session) return undefined;
-  const of = sessionOfOf(session);
-  const owner = of ? find(agents, of.id, of.name) : session;
-  const name = owner?.name ?? of?.name ?? session.name;
-  const agent = owner ?? session;
+  const name = session.name;
+  const agent = session;
   const planned = find(agents, task.worker_template);
   if (!planned || planned.id === agent.id || planned.name.toLowerCase() === name.toLowerCase()) return { name, agent };
   return { name, agent, note: reassignNote(task, planned.name, name) };

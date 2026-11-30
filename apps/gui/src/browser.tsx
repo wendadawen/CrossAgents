@@ -11,12 +11,13 @@ import { writeClipboard } from "./lib/clipboard";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, errorText, getBridge, scopeKey, scopePath, type FileScope } from "./api";
 import type { BookmarkEntry, BrowserBridge, ChromeBridgeStatus } from "./bridge";
-import { Icon } from "./components";
+import { Icon, useAgents } from "./components";
 import { resolvePath } from "./fileResolve";
 import { onHubEvent } from "./hub";
 import { holdAfterRequest, holdLapsed, isHashOnlyChange, runBrowserWait, type Hold } from "./lib/browserControl";
+import { orphanTabs, ownedBy, refusal } from "./lib/browserTabs";
 import { dockOf, type DockId } from "./lib/docks";
-import { docksNow, isWebTab, placeTab, rememberWebUrl, shutTab, showDockOf, useLayout, webTab, webUrl, type WebTab } from "./panes";
+import { docksNow, isWebTab, placeTab, rememberWeb, shutTab, showDockOf, useLayout, viewerNow, webOwner, webTab, webUrl, type WebTab } from "./panes";
 import "./browser.css";
 
 /** What the person was told when they took a tab over: the agent's own tools get this back. */
@@ -64,6 +65,8 @@ type Page = {
   /** The `<id>` of `web:<id>`, which is also the tab an agent's tool names. */
   id: string;
   tab: WebTab;
+  /** The conversation (agent id) this tab belongs to (lib/browserTabs.ts). */
+  owner: string;
   /** The numeric id the Tauri backend knows the child webview by; null until its first load finishes. */
   wcId: number | null;
   url: string;
@@ -158,7 +161,7 @@ function vault(): HTMLElement {
 function onUrl(page: Page, url: string | undefined) {
   if (!url || url === page.url) return;
   page.url = url;
-  rememberWebUrl(page.tab, url);
+  rememberWeb(page.tab, url, page.owner);
   publish();
 }
 
@@ -365,10 +368,11 @@ function makeWebview(page: Page, url: string): NativeWebviewElement {
   return el;
 }
 
-function createPage(id: string, url: string, title?: string): Page {
+function createPage(id: string, url: string, owner: string, title?: string): Page {
   const page: Page = {
     id,
     tab: webTab(id),
+    owner,
     wcId: null,
     url,
     title: title ?? "",
@@ -398,7 +402,7 @@ function createPage(id: string, url: string, title?: string): Page {
     // is on screen; showing the tab moves it into the dock's box.
     vault().appendChild(page.el);
   }
-  rememberWebUrl(page.tab, page.url);
+  rememberWeb(page.tab, page.url, page.owner);
   publish();
   return page;
 }
@@ -412,11 +416,11 @@ function dispose(page: Page) {
 }
 
 /** Adopts a tab a saved layout names, at the url saved with it. */
-function adopt(tab: WebTab, url: string): Page {
+function adopt(tab: WebTab, url: string, owner: string): Page {
   const id = tab.slice("web:".length);
   const known = pages.get(id);
   if (known) return known;
-  return createPage(id, url);
+  return createPage(id, url, owner);
 }
 
 /** The dock a new tab goes in: where a browser tab already is, else the right dock. */
@@ -427,8 +431,11 @@ function homeDock(): DockId {
 }
 
 /** Opens a page in `dock`; no url is a blank tab waiting for the address bar. */
-export function openBrowserTab(opts: { url?: string; dock?: DockId; title?: string; focusBar?: boolean } = {}): Page {
-  const page = createPage(crypto.randomUUID().slice(0, 8), opts.url ?? "about:blank", opts.title);
+export function openBrowserTab(opts: { url?: string; dock?: DockId; title?: string; focusBar?: boolean; owner?: string } = {}): Page {
+  // The person's own tab belongs to the conversation whose toolbar they are in.
+  const owner = opts.owner ?? viewerNow();
+  if (!owner) throw new Error("没有打开的对话，浏览器标签没有归属");
+  const page = createPage(crypto.randomUUID().slice(0, 8), opts.url ?? "about:blank", owner, opts.title);
   page.focusBar = !!opts.focusBar;
   placeTab(page.tab, opts.dock ?? homeDock());
   return page;
@@ -438,7 +445,9 @@ export function openBrowserTab(opts: { url?: string; dock?: DockId; title?: stri
 export const newBrowserTab = (dock: DockId) => openBrowserTab({ dock, focusBar: true });
 
 /** A tab asked for from outside (another tab's window.open, a local file): opens it at once. */
-export const openBrowserUrl = (url: string, dock?: DockId) => openBrowserTab({ url: browserUrl(url) ?? url, dock });
+export const openBrowserUrl = (url: string, dock?: DockId) => {
+  if (viewerNow()) openBrowserTab({ url: browserUrl(url) ?? url, dock });
+};
 
 /** Ends a tab: the × on its tab. Its page goes with it. */
 export function closeBrowserTab(tab: WebTab) {
@@ -492,7 +501,7 @@ function navigate(page: Page, text: string) {
   page.problem = null;
   page.url = url;
   page.loading = url !== "about:blank" && !hashOnly;
-  rememberWebUrl(page.tab, url);
+  rememberWeb(page.tab, url, page.owner);
   if (page.el) {
     // A tab that was never shown has no page yet: it starts when the element attaches.
     if (!page.el.isConnected) page.el.setAttribute("src", url);
@@ -512,7 +521,7 @@ function navigate(page: Page, text: string) {
       page.title = shown.title;
     }
     page.loading = false;
-    rememberWebUrl(page.tab, page.url);
+    rememberWeb(page.tab, page.url, page.owner);
   }
   publish();
 }
@@ -651,7 +660,7 @@ const usePage = (tab: WebTab) => usePages().find((p) => p.tab === tab);
 // ---- Agent requests (browser/contract §2) -------------------------------------------------
 
 /** One agent tool call waiting for this page. */
-type Request = { id: string; tool: string; input: Record<string, unknown>; agent: string };
+type Request = { id: string; tool: string; input: Record<string, unknown>; agent: string; agentId: string };
 
 /**
  * The hub's `browser.request`, read from the raw event: `@bindings/Event` lists it once the
@@ -660,13 +669,14 @@ type Request = { id: string; tool: string; input: Record<string, unknown>; agent
 function requestOf(event: unknown): Request | null {
   const e = event as { type?: unknown; data?: unknown };
   if (e?.type !== "browser.request" || !e.data) return null;
-  const d = e.data as { id?: unknown; tool?: unknown; input?: unknown; agent?: { name?: unknown } };
+  const d = e.data as { id?: unknown; tool?: unknown; input?: unknown; agent?: { id?: unknown; name?: unknown } };
   if (typeof d.id !== "string" || typeof d.tool !== "string") return null;
   return {
     id: d.id,
     tool: d.tool,
     input: d.input && typeof d.input === "object" ? (d.input as Record<string, unknown>) : {},
     agent: typeof d.agent?.name === "string" ? d.agent.name : "agent",
+    agentId: typeof d.agent?.id === "string" ? d.agent.id : "",
   };
 }
 
@@ -686,10 +696,15 @@ const tabInfo = (page: Page) => ({
   controlled_by_human: page.controller?.kind === "human",
 });
 
-function mustPage(value: unknown, tool: string): Page {
+/** The tab an agent named, which must be its own conversation's. */
+function mustPage(value: unknown, tool: string, agentId: string): Page {
   const page = pageOf(value);
-  if (page) return page;
-  const known = [...pages.values()].map((p) => p.id).join("、");
+  if (page) {
+    const no = refusal(page.owner, agentId);
+    if (no) throw new Error(no);
+    return page;
+  }
+  const known = [...pages.values()].filter((p) => ownedBy(p.owner, agentId)).map((p) => p.id).join("、");
   throw new Error(`${tool} 要一个已有的 tab（${value ? `没有 ${String(value)}` : "没给"}）；现在的标签：${known || "没有"}`);
 }
 
@@ -703,11 +718,11 @@ const isChromeTab = (value: unknown): value is string =>
   typeof value === "string" && (value === "chrome" || value === "chrome:new" || /^chrome:\d+$/.test(value.trim()));
 
 /** Runs one agent tool against a tab; `control` puts the「正在操作」bar on a tab it opens. */
-async function runTool(tool: string, input: Record<string, unknown>, control: (page: Page) => void): Promise<unknown> {
+async function runTool(tool: string, input: Record<string, unknown>, agentId: string, control: (page: Page) => void): Promise<unknown> {
   const browser = getBridge()?.browser;
   if (!browser) throw new Error("这个窗口没有内置浏览器");
   if (tool === "browser_tabs") {
-    const localTabs = [...pages.values()].map(tabInfo);
+    const localTabs = [...pages.values()].filter((p) => ownedBy(p.owner, agentId)).map(tabInfo);
     const chromeStatus = await browser.chromeStatus?.().catch(() => null);
     const extTabs = (chromeStatus?.tabs ?? []).map((t) => ({
       tab: t.tab,
@@ -755,19 +770,19 @@ async function runTool(tool: string, input: Record<string, unknown>, control: (p
     // A named tab is opened there; no tab is a new one. Either way the agent gets the page as it
     // ended up, not the address it asked for: an agent usually snapshots right after opening.
     if (typeof input.tab === "string" && input.tab) {
-      const known = mustPage(input.tab, "browser_open");
+      const known = mustPage(input.tab, "browser_open", agentId);
       navigate(known, browserUrl(wanted) ?? wanted);
       await whenLoaded(known);
       return { tab: known.id, url: known.url, title: pageName(known) };
     }
-    const page = openBrowserTab({ url: browserUrl(wanted) ?? wanted });
+    const page = openBrowserTab({ url: browserUrl(wanted) ?? wanted, owner: agentId });
     control(page);
-    // The agent may be on a page with no dock in front: unfold the one the tab went in.
-    showDockOf(page.tab);
+    // Unfold the dock the tab went in, but only where its conversation is the one in front.
+    if (ownedBy(agentId, viewerNow())) showDockOf(page.tab);
     await whenLoaded(page);
     return { tab: page.id, url: page.url, title: pageName(page) };
   }
-  const page = mustPage(input.tab, tool);
+  const page = mustPage(input.tab, tool, agentId);
   if (tool === "browser_close") {
     closeBrowserTab(page.tab);
     return { ok: true };
@@ -845,6 +860,11 @@ async function serve(request: Request) {
     return;
   }
   const target = pageOf(request.input.tab);
+  const no = target && refusal(target.owner, request.agentId);
+  if (no) {
+    await postResult(request.id, { ok: false, error: no }).catch(() => undefined);
+    return;
+  }
   if (target?.controller?.kind === "human") {
     await postResult(request.id, { ok: false, error: HUMAN_CONTROL }).catch(() => undefined);
     return;
@@ -855,7 +875,7 @@ async function serve(request: Request) {
   if (target) take(target);
   let result: { ok: boolean; output?: unknown; error?: string };
   try {
-    result = { ok: true, output: await runTool(request.tool, request.input, take) };
+    result = { ok: true, output: await runTool(request.tool, request.input, request.agentId, take) };
   } catch (err) {
     result = { ok: false, error: errorText(err) };
   }
@@ -878,11 +898,20 @@ export function BrowserHost() {
       if (!isWebTab(tab)) continue;
       // A tab the layout names but no url was saved for never had a page to come back to.
       const url = webUrl(tab);
-      if (!url || !browserAvailable()) shutTab(tab);
-      else adopt(tab, url);
+      const owner = webOwner(tab);
+      if (!url || !owner || !browserAvailable()) shutTab(tab);
+      else adopt(tab, url, owner);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A conversation archived or deleted takes its tabs with it. Only once the list has arrived.
+  const agents = useAgents();
+  useEffect(() => {
+    if (!agents.data) return;
+    const live = new Set(agents.data.filter((a) => !a.archived_at).map((a) => a.id));
+    for (const tab of orphanTabs([...docks.right.tabs, ...docks.bottom.tabs], live, (t) => (isWebTab(t) ? webOwner(t) : undefined))) closeBrowserTab(tab as WebTab);
+  }, [agents.data, docks]);
 
   // A tab closed from anywhere else frees its page.
   useEffect(() => {

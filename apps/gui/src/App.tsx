@@ -29,10 +29,9 @@ import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
+import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
 import { HubDown } from "./features/settings";
 import { startHub, useHubControl } from "./lib/hubControl";
-import { ListFoot } from "./app/ListFoot";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 
 export { navigate };
@@ -169,8 +168,8 @@ export function App() {
   const hub = useHubControl();
   const hubDown = hub.local && hub.status?.running === false && !(route[0] === "settings" && route[1] === "hub");
 
-  // Pages an older hub does not have, and pages whose request it refused, have no entry points;
-  // an old link to one (or to #/todos) lands on the list (app/routes.ts).
+  // Pages the hub does not have, and pages whose request it refused, have no entry points;
+  // a link to one lands on the list (app/routes.ts).
   const git = useFeatureSupport("git");
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
@@ -260,10 +259,6 @@ export function App() {
         };
       else if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
-    case "agents":
-      // Legacy #/agents links now route to 设置 → AI 服务.
-      main = <SettingsView page="services" />;
-      break;
     case "settings":
       main = <SettingsView page={a} rest={route.slice(2)} />;
       break;
@@ -340,16 +335,14 @@ export function App() {
         <>
           <ConnectionBanner />
           <HubStaleBanner />
+          <FreshStartBanner />
           <UpdateBanner />
         </>
       }
       list={
-        <>
-          <div className="ca-master">
-            <ConversationListPage />
-          </div>
-          <ListFoot current={section === "settings"} />
-        </>
+        <div className="ca-master">
+          <ConversationListPage />
+        </div>
       }
       main={mainCol}
       panel={
