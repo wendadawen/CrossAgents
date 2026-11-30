@@ -414,6 +414,16 @@ pub fn apply_proxy_env(cmd: &mut tokio::process::Command, proxy: Option<&str>) {
     }
 }
 
+/// Removes from `cmd` the routing, credential and config-directory variables it would
+/// inherit from this process (`ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`, `OPENAI_API_KEY`,
+/// `CODEX_HOME`, `QODER_*`, … see [`crossagents_core::is_inherited_account_env_key`]). Call
+/// it before the account's own environment is applied: that is set after, and wins.
+pub fn strip_inherited_account_env(cmd: &mut Command) {
+    for key in crossagents_core::inherited_account_env_keys() {
+        cmd.env_remove(key);
+    }
+}
+
 /// Applies `env` onto a [`tokio::process::Command`], turning empty proxy values (`"direct"`
 /// sentinels) into `env_remove` so inherited Hub/shell proxy variables are cleared cleanly.
 pub fn apply_env_with_proxy_overrides(cmd: &mut Command, env: &[(String, String)]) {

@@ -648,7 +648,7 @@ mod tests {
         );
         store
             .insert_account(&Account {
-                codebuddy_site: None,
+                api: None,
                 egress: None,
                 proxy: None,
                 id: "codex-a".into(),

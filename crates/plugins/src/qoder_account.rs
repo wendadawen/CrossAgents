@@ -1,5 +1,5 @@
-//! Qoder CLI accounts: one config directory per login (`QODER_CONFIG_DIR`; the default is
-//! `~/.qoder`). Login state, email and plan come from `qodercli status -o json`; available
+//! Qoder CLI accounts: one config directory per login (`QODER_CONFIG_DIR`, always one of
+//! CrossAgents' own under `<data>/accounts/`; the person's `~/.qoder` is never used). Login state, email and plan come from `qodercli status -o json`; available
 //! models from `qodercli --list-models`; live quota from `get_usage_info` over stream-json;
 //! token usage from session transcripts under `projects/*/*.jsonl`. Login runs `qodercli login`
 //! with `NO_BROWSER=1`, which prints the browser OAuth URL to stdout and waits until auth
@@ -68,14 +68,8 @@ impl QoderAccounts {
         }
     }
 
-    /// `QODER_CONFIG_DIR` for non-default accounts; empty for `~/.qoder`.
+    /// The account's own `QODER_CONFIG_DIR`.
     fn env_for(&self, account: &Account) -> Vec<(String, String)> {
-        if self
-            .default_home()
-            .is_some_and(|home| crate::same_path(&home, &account.home))
-        {
-            return Vec::new();
-        }
         vec![(
             "QODER_CONFIG_DIR".to_owned(),
             account.home.display().to_string(),
@@ -330,6 +324,10 @@ impl AccountProvider for QoderAccounts {
         qoder_native::default_home()
     }
 
+    fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
+        crate::project_session_files(home, session_id)
+    }
+
     async fn status(&self, account: &Account) -> AccountStatus {
         if let Some((status, _)) = self.live.get(account) {
             return status;
@@ -432,7 +430,7 @@ mod tests {
             provider: "qoder".into(),
             label: String::new(),
             home,
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             created_at: Utc::now(),
@@ -440,11 +438,8 @@ mod tests {
     }
 
     #[test]
-    fn default_home_keeps_qoder_config_dir_unset_and_login_sets_no_browser() {
+    fn every_account_names_its_config_dir_and_login_sets_no_browser() {
         let provider = QoderAccounts::new(Some(vec!["qodercli".into()]));
-        if let Some(default) = provider.default_home() {
-            assert!(provider.agent_env(&account(default)).is_empty());
-        }
         let other = account(PathBuf::from("/accounts/qoder-work"));
         assert_eq!(
             provider.agent_env(&other),

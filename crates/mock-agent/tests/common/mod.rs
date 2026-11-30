@@ -93,6 +93,39 @@ pub struct TestHub {
     pub permit: HubPermit,
 }
 
+/// The plugins of `config` that run on accounts (`claude`, `codex`, `qoder`): an agent of one
+/// of them refuses to start without an account, so a test that points one at the mock agent
+/// gets an account to run on.
+pub fn managed_plugins(config: &HubConfig) -> Vec<&'static str> {
+    ["claude", "codex", "qoder"]
+        .into_iter()
+        .filter(|name| config.plugins.contains_key(*name))
+        .collect()
+}
+
+/// An account of its own, with a home under `home`, for each of `plugins` that has none yet.
+pub async fn seed_accounts(hub: &RunningHub, home: &std::path::Path, plugins: &[&str]) {
+    let store = hub.bus.store();
+    let existing = store.list_accounts().await.unwrap();
+    for plugin in plugins {
+        if existing.iter().any(|a| a.provider == *plugin) {
+            continue;
+        }
+        let account = crossagents_core::Account {
+            api: None,
+            egress: None,
+            proxy: None,
+            id: format!("test-{plugin}"),
+            provider: (*plugin).to_owned(),
+            label: format!("test {plugin}"),
+            home: home.join("test-accounts").join(plugin),
+            created_at: chrono::Utc::now(),
+        };
+        std::fs::create_dir_all(&account.home).unwrap();
+        store.insert_account(&account).await.unwrap();
+    }
+}
+
 pub fn mock_plugins() -> BTreeMap<String, PluginConfig> {
     let mut plugins = BTreeMap::new();
     plugins.insert(
@@ -291,8 +324,10 @@ impl TestHub {
             "mcp".to_owned(),
         ]);
         adjust(&mut config);
+        let managed = managed_plugins(&config);
         let permit = hub_permit().await;
         let hub = crossagents_hub::start(config).await.unwrap();
+        seed_accounts(&hub, home.path(), &managed).await;
         let base = format!("http://{}", hub.addr);
         Self {
             hub,
@@ -301,6 +336,17 @@ impl TestHub {
             paths,
             home,
             permit,
+        }
+    }
+
+    /// Removes the accounts [`seed_accounts`] gave this hub, for a test that makes its own and
+    /// would otherwise route between them and these.
+    pub async fn drop_seeded_accounts(&self) {
+        let store = self.hub.bus.store();
+        for account in store.list_accounts().await.unwrap() {
+            if account.id.starts_with("test-") {
+                store.delete_account(&account.id).await.unwrap();
+            }
         }
     }
 

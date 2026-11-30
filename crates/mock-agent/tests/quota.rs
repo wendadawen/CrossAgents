@@ -26,6 +26,7 @@ async fn another_models_exhausted_limit_does_not_reroute() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let home = tempfile::tempdir().unwrap();
     let resp = t
         .post(
@@ -109,6 +110,7 @@ async fn another_models_exhausted_top_update_does_not_reroute() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let home = tempfile::tempdir().unwrap();
     let resp = t
         .post(
@@ -217,6 +219,7 @@ async fn a_rate_limited_worker_hands_its_task_to_another_account() {
         );
     })
     .await;
+    t.drop_seeded_accounts().await;
     let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     for (id, home) in ["codex-a", "codex-b"].iter().zip(&homes) {
         let resp = t

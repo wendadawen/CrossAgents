@@ -3121,6 +3121,7 @@ impl Runtime {
             cwd: agent.cwd.clone(),
             program,
             env,
+            inherited: crossagents_core::inherited_account_env_keys(),
             live: self.is_live(agent.id).await,
             session_file,
         };

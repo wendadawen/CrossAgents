@@ -12,13 +12,8 @@
 //! done, then exits. Models are `agent models`, whose text list the description's fallback
 //! list stands in for when the login cannot list them.
 //!
-//! An explicit account moves only the CLI's own files: `CURSOR_DATA_DIR` (settings, chats)
-//! and, with `AGENT_CLI_CREDENTIAL_STORE=file`, the login file beside the platform's config
-//! directory — `%APPDATA%\Cursor\auth.json` on Windows (only `APPDATA` moves), and
-//! `$XDG_CONFIG_HOME/cursor/auth.json` on Linux (only `XDG_CONFIG_HOME` moves). On macOS the
-//! login file is `~/.cursor/auth.json`, which `CURSOR_DATA_DIR` does not move, so a second
-//! login there has to move `HOME` too (and with it the git/ssh/npm files of the agent). The
-//! agent's own profile stays the user's everywhere else.
+//! There is exactly one account: the machine's own login. A second one is refused
+//! ([`AccountProvider::multi_account`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,16 +92,10 @@ impl CursorAccounts {
             .is_some_and(|home| crate::same_path(&home, &account.home))
     }
 
-    /// The environment that points the CLI at this account's own files, except for the
-    /// machine-wide default login. Empty overrides are removal markers: the CLI commands
-    /// started here and the login drop those variables, and an agent process gets them as
-    /// empty, which the CLI reads as unset — so a hub-wide API key cannot win over this
-    /// account's login.
-    fn env_for(&self, account: &Account) -> Vec<(String, String)> {
-        if self.is_default_home(account) {
-            return Vec::new();
-        }
-        isolated_env(&account.home, os_name())
+    /// What the CLI needs on top of the machine's own environment: nothing. The account is
+    /// the machine's login, so no directory, profile or `HOME` is moved.
+    fn env_for(&self, _account: &Account) -> Vec<(String, String)> {
+        Vec::new()
     }
 
     /// The CLI's answer to `args`, as text. An empty-value env entry means "do not let the
@@ -711,41 +700,14 @@ fn plain(text: &str) -> String {
     out
 }
 
-/// The variables that keep a second Cursor login in `home`: the data directory, the file
-/// credential store, and — only where the CLI's login file follows it — the platform's
-/// config directory:
-///
-/// - Windows: `APPDATA`, because the login file is `%APPDATA%\Cursor\auth.json`. The agent's
-///   `USERPROFILE`/`HOME`/`LOCALAPPDATA` stay the user's, so the git, ssh and npm it runs
-///   still see the real `~/.gitconfig`, `~/.ssh` and caches (measured).
-/// - Linux: `XDG_CONFIG_HOME`, because the login file is `$XDG_CONFIG_HOME/cursor/auth.json`.
-///   `HOME` stays the user's.
-/// - macOS: `HOME`, because the login file is `~/.cursor/auth.json` and `CURSOR_DATA_DIR`
-///   does not move it (the CLI hard-codes the home directory; see docs/research/cursor-cli.md).
-///   With `HOME` moved, the agent's git/ssh/npm also see the profile rather than the user's
-///   files: that is the price of a second login on macOS, and the only case where it is paid.
-fn isolated_env(home: &Path, os: &str) -> Vec<(String, String)> {
-    let profile = home.join("profile");
-    let (key, value) = match os {
-        "windows" => ("APPDATA", profile.join("AppData").join("Roaming")),
-        "macos" => ("HOME", profile),
-        _ => ("XDG_CONFIG_HOME", profile.join(".config")),
-    };
-    vec![
-        ("CURSOR_DATA_DIR".to_owned(), home.display().to_string()),
-        (key.to_owned(), value.display().to_string()),
-        // The login file, rather than the system credential store, so it is this profile's
-        // to keep (and to delete); on macOS this is what keeps it out of the keychain.
-        ("AGENT_CLI_CREDENTIAL_STORE".to_owned(), "file".to_owned()),
-        ("CURSOR_API_KEY".to_owned(), String::new()),
-        ("CURSOR_AUTH_TOKEN".to_owned(), String::new()),
-    ]
-}
-
 #[async_trait]
 impl AccountProvider for CursorAccounts {
     fn name(&self) -> &str {
         "cursor"
+    }
+
+    fn multi_account(&self) -> bool {
+        false
     }
 
     /// `~/.cursor` (or `CURSOR_DATA_DIR`): the CLI's own directory, whose login is the
@@ -822,14 +784,12 @@ impl AccountProvider for CursorAccounts {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use serde_json::json;
 
     fn account(home: &Path) -> Account {
         Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "cursor-work".into(),
@@ -916,127 +876,6 @@ mod tests {
     fn the_fallback_is_the_descriptions_list() {
         let ids: Vec<String> = fallback_models().into_iter().map(|m| m.id).collect();
         assert_eq!(ids, ["auto", "sonnet-4-thinking", "gpt-5"]);
-    }
-
-    #[test]
-    fn a_private_login_moves_only_the_variable_the_login_file_follows() {
-        let provider = CursorAccounts::new(None);
-        let Some(default) = provider.default_home() else {
-            return;
-        };
-        assert!(provider.agent_env(&account(&default)).is_empty());
-        let login = provider.login_command(&account(&default));
-        assert!(!login.env.contains_key("CURSOR_DATA_DIR"));
-        assert_eq!(
-            login.env.get("NO_OPEN_BROWSER").map(String::as_str),
-            Some("1")
-        );
-        assert!(login.env_remove.contains(&"CURSOR_API_KEY".to_owned()));
-
-        let home = PathBuf::from("/accounts/cursor-work");
-        let private = account(&home);
-        let env: BTreeMap<_, _> = provider.agent_env(&private).into_iter().collect();
-        assert_eq!(env["CURSOR_DATA_DIR"], home.display().to_string());
-        assert_eq!(env["AGENT_CLI_CREDENTIAL_STORE"], "file");
-        // Empty overrides reach an agent as empty strings, which the CLI reads as unset;
-        // a login command drops them from the environment altogether.
-        assert_eq!(env["CURSOR_API_KEY"], "");
-        assert_eq!(env["CURSOR_AUTH_TOKEN"], "");
-        // The agent's own git/ssh/npm files stay the user's: only the config directory the
-        // login file lives in moves.
-        if cfg!(windows) {
-            assert_eq!(
-                PathBuf::from(&env["APPDATA"]),
-                home.join("profile").join("AppData").join("Roaming")
-            );
-            for untouched in ["USERPROFILE", "HOME", "LOCALAPPDATA", "XDG_CONFIG_HOME"] {
-                assert!(!env.contains_key(untouched), "{untouched}");
-            }
-        } else if cfg!(target_os = "macos") {
-            assert_eq!(PathBuf::from(&env["HOME"]), home.join("profile"));
-            for untouched in ["APPDATA", "USERPROFILE", "LOCALAPPDATA", "XDG_CONFIG_HOME"] {
-                assert!(!env.contains_key(untouched), "{untouched}");
-            }
-        } else {
-            assert_eq!(
-                PathBuf::from(&env["XDG_CONFIG_HOME"]),
-                home.join("profile").join(".config")
-            );
-            for untouched in ["HOME", "APPDATA", "USERPROFILE", "LOCALAPPDATA"] {
-                assert!(!env.contains_key(untouched), "{untouched}");
-            }
-        }
-
-        let login = provider.login_command(&private);
-        assert_eq!(login.command.last().map(String::as_str), Some("login"));
-        assert_eq!(
-            login.env.get("NO_OPEN_BROWSER").map(String::as_str),
-            Some("1")
-        );
-        assert_eq!(
-            login.env.get("CURSOR_DATA_DIR"),
-            Some(&home.display().to_string())
-        );
-        assert!(!login.env.contains_key("CURSOR_API_KEY"));
-        assert!(login.env_remove.contains(&"CURSOR_API_KEY".to_owned()));
-        assert!(login.env_remove.contains(&"CURSOR_AUTH_TOKEN".to_owned()));
-        assert!(login.serves.is_none());
-
-        // Two accounts never share their files.
-        let other: BTreeMap<_, _> = provider
-            .agent_env(&account(Path::new("/accounts/cursor-home")))
-            .into_iter()
-            .collect();
-        assert_ne!(env["CURSOR_DATA_DIR"], other["CURSOR_DATA_DIR"]);
-        // Windows keeps the login beside APPDATA; the others keep it beside the home.
-        let where_login = |env: &BTreeMap<String, String>| {
-            ["APPDATA", "HOME", "XDG_CONFIG_HOME"]
-                .iter()
-                .find_map(|key| env.get(*key).map(|v| (key.to_string(), v.clone())))
-                .expect("one variable for the login file")
-        };
-        assert_ne!(where_login(&env), where_login(&other));
-    }
-
-    /// Each system moves exactly one variable, and the one its login file follows:
-    /// `%APPDATA%\Cursor\auth.json`, `$XDG_CONFIG_HOME/cursor/auth.json`, and on macOS
-    /// `~/.cursor/auth.json` (which `CURSOR_DATA_DIR` does not move, hence `HOME` there).
-    #[test]
-    fn only_the_platform_variable_the_login_file_follows_moves() {
-        let home = Path::new("/accounts/cursor-work");
-        let profile = home.join("profile");
-        let env =
-            |os: &str| -> BTreeMap<String, String> { isolated_env(home, os).into_iter().collect() };
-        for os in ["windows", "macos", "linux"] {
-            let env = env(os);
-            assert_eq!(env["CURSOR_DATA_DIR"], home.display().to_string());
-            assert_eq!(env["AGENT_CLI_CREDENTIAL_STORE"], "file");
-            assert_eq!(env["CURSOR_API_KEY"], "");
-            assert_eq!(env["CURSOR_AUTH_TOKEN"], "");
-            let moved: Vec<&str> = ["APPDATA", "HOME", "XDG_CONFIG_HOME"]
-                .into_iter()
-                .filter(|key| env.contains_key(*key))
-                .collect();
-            assert_eq!(moved.len(), 1, "{os}: {moved:?}");
-            for untouched in ["USERPROFILE", "LOCALAPPDATA"] {
-                assert!(!env.contains_key(untouched), "{os}: {untouched}");
-            }
-        }
-        let windows = env("windows");
-        assert_eq!(
-            PathBuf::from(&windows["APPDATA"]),
-            profile.join("AppData").join("Roaming")
-        );
-        assert!(!windows.contains_key("HOME"));
-        let macos = env("macos");
-        assert_eq!(PathBuf::from(&macos["HOME"]), profile);
-        assert!(!macos.contains_key("APPDATA"));
-        let linux = env("linux");
-        assert_eq!(
-            PathBuf::from(&linux["XDG_CONFIG_HOME"]),
-            profile.join(".config")
-        );
-        assert!(!linux.contains_key("HOME"));
     }
 
     #[tokio::test]
@@ -1184,33 +1023,15 @@ mod tests {
         assert!(note.contains("expired"), "{note}");
     }
 
-    /// The login file sits where the CLI keeps it, following the same isolated variable as
-    /// the CLI commands — never the machine's own directory.
+    /// The login file sits where the CLI keeps it for the machine's own login.
     #[test]
-    fn the_login_file_follows_the_isolated_variable_on_every_platform() {
-        let home = Path::new("/accounts/cursor-work");
-        let profile = home.join("profile");
+    fn the_login_file_is_where_the_cli_keeps_it_on_every_platform() {
         let machine = |os: &str, key: &str| match (os, key) {
             ("windows", "APPDATA") => Some("/home/user/AppData/Roaming".to_owned()),
             (_, "HOME") => Some("/home/user".to_owned()),
             ("linux", "XDG_CONFIG_HOME") => Some("/home/user/.config".to_owned()),
             _ => None,
         };
-        for os in ["windows", "macos", "linux"] {
-            let env: BTreeMap<String, String> = isolated_env(home, os).into_iter().collect();
-            let file = auth_file_in(os, |key| env.get(key).cloned().or_else(|| machine(os, key)))
-                .expect("a login file");
-            let expected = match os {
-                "windows" => profile
-                    .join("AppData")
-                    .join("Roaming")
-                    .join("Cursor/auth.json"),
-                "macos" => profile.join(".cursor").join("auth.json"),
-                _ => profile.join(".config").join("cursor").join("auth.json"),
-            };
-            assert_eq!(file, expected, "{os}");
-        }
-
         // The machine's own login, with no overrides.
         let at = |os: &str, key: &str| machine(os, key);
         assert_eq!(

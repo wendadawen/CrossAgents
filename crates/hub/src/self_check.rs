@@ -7,7 +7,6 @@
 //! and protocol errors are classified accurately instead of falsely marking the CLI `known_good`.
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,10 +14,9 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use crossagents_api_types::AccountSelfCheck;
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, Driver, EventBus, EventKind, ExitCause, NameSource,
+    Account, Agent, AgentId, AgentStatus, Driver, EventBus, EventKind, ExitCause, NameSource,
     PermissionPolicy, Role, SessionEventKind, SessionSpec,
 };
-use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::accounts::Accounts;
@@ -343,16 +341,18 @@ async fn check(
         }
     };
 
-    // The exit probe above measures the proxy's exit, not where a Claude model request ends up:
-    // a loopback relay (cc switch) named in settings.json takes the request elsewhere.
-    let relay_warning = (plugin == "claude")
-        .then(|| {
-            let settings = claude_settings_file(&env)
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-            loopback_relay_warning(settings.as_ref(), |key| std::env::var(key).ok())
-        })
-        .flatten();
+    // The exit probe above measures the proxy's exit, not where a model request ends up: on a
+    // relay account the request goes to the relay, whose own exit decides. What is said comes
+    // from the account, never from a settings file or the hub's environment.
+    let relay_warning = match &account_id {
+        Some(id) => accounts
+            .store()
+            .get_account(id)
+            .await
+            .ok()
+            .and_then(|account| relay_warning(&account)),
+        None => None,
+    };
 
     let (events, mut rx) = mpsc::unbounded_channel();
     let window_store = accounts.store().clone();
@@ -548,59 +548,21 @@ fn classify_self_check_error(message: &str) -> &'static str {
     "failed"
 }
 
-/// The `settings.json` Claude Code reads for a session with this environment: the account's
-/// `CLAUDE_CONFIG_DIR` when the agent carries one, else the process's, else `~/.claude`.
-fn claude_settings_file(env: &[(String, String)]) -> Option<PathBuf> {
-    let config_dir = env
-        .iter()
-        .rev()
-        .find(|(key, value)| key == "CLAUDE_CONFIG_DIR" && !value.trim().is_empty())
-        .map(|(_, value)| PathBuf::from(value.trim()))
-        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from))
-        .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))?;
-    Some(config_dir.join("settings.json"))
-}
-
-/// The note a Claude self-check carries when `ANTHROPIC_BASE_URL` names a loopback relay (cc
-/// switch and the like). The API override in `settings.json`'s `env` wins over the hub's own
-/// environment, as it does in Claude Code. The URL is never echoed: it may carry credentials.
-fn loopback_relay_warning(
-    settings: Option<&Value>,
-    process: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
-    let nonempty = |raw: &str| {
-        let trimmed = raw.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+/// The note a self-check on a relay account carries: the model request goes to the relay (its
+/// host is named, nothing else of the address), so the exit the check measured is the proxy's
+/// own, not the one the relay's upstream sees. `None` for an account with a login of its own.
+fn relay_warning(account: &Account) -> Option<String> {
+    let api = account.api.as_ref()?;
+    let place = api.host().unwrap_or_else(|| "中转".to_owned());
+    let local = if api.is_loopback() {
+        "这是本机中转（如 cc switch），"
+    } else {
+        ""
     };
-    let base = settings
-        .and_then(|s| s.get("env"))
-        .and_then(|env| env.get("ANTHROPIC_BASE_URL"))
-        .and_then(Value::as_str)
-        .and_then(nonempty)
-        .or_else(|| process("ANTHROPIC_BASE_URL").and_then(|raw| nonempty(&raw)))?;
-    is_loopback_url(&base).then(|| {
-        "模型请求经本机中转（ANTHROPIC_BASE_URL 指向 127.0.0.1 / localhost，如 cc switch）发出：\
-         中转程序的上游出口不受 CrossAgents 代理控制，本次自检测到的出口 IP 只是代理本身的，\
-         不代表模型请求的实际出口。"
-            .to_owned()
-    })
-}
-
-/// Whether an `http(s)://` URL names a loopback host (`localhost`, `127.x`, `::1`).
-fn is_loopback_url(raw: &str) -> bool {
-    let Some((_, rest)) = raw.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host_port)| host_port);
-    let host = match host_port.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => host_port.split(':').next().unwrap_or_default(),
-    };
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    Some(format!(
+        "模型请求发往中转账号的 {place}：{local}中转程序的上游出口不受 CrossAgents 代理控制，\
+         本次自检测到的出口 IP 只是代理本身的，不代表模型请求的实际出口。"
+    ))
 }
 
 fn output_error_reason(text: &str) -> Option<&str> {
@@ -690,7 +652,7 @@ mod tests {
             provider: "qoder".into(),
             label: "qoder-work".into(),
             home: PathBuf::from("/tmp/qoder-work"),
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             created_at: Utc::now(),
@@ -750,67 +712,40 @@ mod tests {
         );
     }
 
+    fn relay(base_url: &str) -> Account {
+        Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: base_url.to_owned(),
+                key_hint: Some("wxyz".into()),
+                models: Vec::new(),
+            }),
+            egress: None,
+            proxy: None,
+            id: "relay".into(),
+            provider: "claude".into(),
+            label: "relay".into(),
+            home: PathBuf::from("/accounts/relay"),
+            created_at: Utc::now(),
+        }
+    }
+
     #[test]
-    fn loopback_relay_in_settings_is_warned_without_echoing_its_url() {
-        let settings = serde_json::json!({ "env": {
-            "ANTHROPIC_BASE_URL": "http://user:pw-secret@127.0.0.1:15721/v1?key=abc-secret"
-        } });
-        let warning = loopback_relay_warning(Some(&settings), |_| None)
-            .expect("a loopback relay must be warned about");
-        assert!(warning.contains("cc switch"), "{warning}");
-        for hidden in ["pw-secret", "abc-secret", "15721", "127.0.0.1:"] {
+    fn a_relay_account_is_warned_by_its_host_without_echoing_the_rest_of_its_url() {
+        let warning = relay_warning(&relay("http://user:pw-secret@relay.example.com:8443/v1?key=abc-secret"))
+            .expect("a relay account must be warned about");
+        assert!(warning.contains("relay.example.com"), "{warning}");
+        assert!(!warning.contains("本机中转"), "{warning}");
+        for hidden in ["pw-secret", "abc-secret", "8443", "/v1"] {
             assert!(!warning.contains(hidden), "warning leaks {hidden:?}: {warning}");
         }
     }
 
     #[test]
-    fn loopback_relay_from_process_environment_is_warned_when_settings_are_silent() {
-        let warning = loopback_relay_warning(None, |key| {
-            (key == "ANTHROPIC_BASE_URL").then(|| "http://localhost:8080".to_owned())
-        });
-        assert!(warning.is_some());
-        let bracketed_v6 = loopback_relay_warning(None, |_| {
-            Some("http://[::1]:8080/anthropic".to_owned())
-        });
-        assert!(bracketed_v6.is_some());
-    }
-
-    #[test]
-    fn remote_or_unset_api_base_is_not_warned() {
-        let remote = serde_json::json!({ "env": {
-            "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
-        } });
-        assert!(loopback_relay_warning(Some(&remote), |_| None).is_none());
-        assert!(loopback_relay_warning(None, |_| None).is_none());
-        // A host that merely starts with 127 is not loopback.
-        assert!(!is_loopback_url("https://127.example.com/v1"));
-        assert!(!is_loopback_url("https://relay.example.com/?next=127.0.0.1"));
-    }
-
-    #[test]
-    fn settings_api_base_wins_over_the_process_environment() {
-        // settings.json names a remote endpoint; the hub's loopback variable does not apply.
-        let remote = serde_json::json!({ "env": {
-            "ANTHROPIC_BASE_URL": "https://api.anthropic.com"
-        } });
-        let warning = loopback_relay_warning(Some(&remote), |_| {
-            Some("http://127.0.0.1:15721".to_owned())
-        });
-        assert!(warning.is_none(), "{warning:?}");
-    }
-
-    #[test]
-    fn claude_settings_follow_the_account_config_dir_then_the_default() {
-        let env = vec![(
-            "CLAUDE_CONFIG_DIR".to_owned(),
-            "/accounts/claude-work".to_owned(),
-        )];
-        assert_eq!(
-            claude_settings_file(&env),
-            Some(PathBuf::from("/accounts/claude-work/settings.json"))
-        );
-        // The default login carries no CLAUDE_CONFIG_DIR and reads ~/.claude.
-        let default = claude_settings_file(&[]).expect("home directory");
-        assert!(default.ends_with(".claude/settings.json") || std::env::var_os("CLAUDE_CONFIG_DIR").is_some());
+    fn a_loopback_relay_says_it_is_local_and_a_login_account_is_not_warned() {
+        let warning = relay_warning(&relay("http://127.0.0.1:15721/v1")).unwrap();
+        assert!(warning.contains("本机中转"), "{warning}");
+        let mut login = relay("https://relay.example.com");
+        login.api = None;
+        assert!(relay_warning(&login).is_none());
     }
 }

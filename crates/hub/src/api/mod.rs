@@ -237,11 +237,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/usage", get(usage))
         .route("/v1/usage/series", get(usage_series))
         .route("/v1/accounts", get(list_accounts).post(create_account))
-        .route(
-            "/v1/accounts/import",
-            get(crate::account_import::import_candidates)
-                .post(crate::account_import::import_account),
-        )
         .route("/v1/quota", get(quota))
         .route("/v1/questions", get(list_questions))
         .route("/v1/questions/{id}/answer", post(answer_question))
@@ -2507,6 +2502,7 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
         models_pinned: registry.models_pinned(name),
         driver: d.kind(),
         capabilities: d.capabilities(),
+        multi_account: state.accounts.multi_account(name),
         // The ACP driver does not pass an effort on, so none is offered there.
         efforts: match d.kind() {
             DriverKind::AcpGeneric => Vec::new(),
@@ -4301,7 +4297,23 @@ async fn update_account_route(
     Path(id): Path<String>,
     Json(req): Json<UpdateAccountRequest>,
 ) -> ApiResult<Json<Account>> {
+    let relay_changed = req.api.is_some();
     let updated = state.accounts.update(&id, req).await?;
+    if relay_changed && updated.id == id {
+        // A session reads its endpoint and key when it starts: idle ones on this account
+        // start again with the new ones on their next message.
+        if let Ok(agents) = state.store().list_agents().await {
+            for mut agent in agents {
+                if agent.status == AgentStatus::Idle
+                    && state.accounts.account_for(&agent).await.as_deref() == Some(id.as_str())
+                {
+                    let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                    agent.status = AgentStatus::Stopped;
+                    let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
+                }
+            }
+        }
+    }
     if updated.id != id {
         state.self_check.rename_account(&id, &updated.id);
         if let Ok(agents) = state.store().list_agents().await {

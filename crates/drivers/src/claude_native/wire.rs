@@ -79,16 +79,6 @@ const CODEBUDDY_KEPT_ENV: [&str; 3] = [
     "CODEBUDDY_INTERNET_ENVIRONMENT",
 ];
 
-/// `QODER_*` variables a session keeps when started from inside another Qoder session:
-/// credentials and region selection, never the enclosing session's id or runtime role.
-const QODER_KEPT_ENV: [&str; 5] = [
-    "QODER_PERSONAL_ACCESS_TOKEN",
-    "QODER_SERVICE_ACCOUNT_KEY",
-    "QODERCN_SERVICE_ACCOUNT_KEY",
-    "QODER_SDK_ACCESS_TOKEN",
-    "QODER_REGION",
-];
-
 impl Flavor {
     /// The CLI's name, for messages.
     pub fn program(self) -> &'static str {
@@ -112,25 +102,20 @@ impl Flavor {
                         .iter()
                         .any(|kept| kept.eq_ignore_ascii_case(key))
             }
-            Self::Qoder => {
-                let upper = key.to_ascii_uppercase();
-                (upper.starts_with("QODER_")
-                    || upper.starts_with("QODERCLI_")
-                    || upper.starts_with("QODERCN_"))
-                    && !QODER_KEPT_ENV
-                        .iter()
-                        .any(|kept| kept.eq_ignore_ascii_case(key))
-            }
-            Self::Claude => false,
+            // Qoder's own variables and everything else that routes or signs in a CLI of the
+            // person's own (`crossagents_core::is_inherited_account_env_key`): only the
+            // account's environment, applied after this, reaches the CLI.
+            Self::Qoder => crossagents_core::is_inherited_account_env_key(key),
+            Self::Claude => crossagents_core::is_inherited_account_env_key(key),
         }
     }
 
     /// The host this CLI reaches through the proxy, which
     /// [`crate::process::check_proxy`] checks before a session starts.
     ///
-    /// `ANTHROPIC_BASE_URL` wins when the agent's environment sets it: a Profile may point
-    /// Claude Code at a gateway instead (see `docs/DESIGN.md`), and the CLI then never
-    /// calls the vendor at all. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
+    /// `ANTHROPIC_BASE_URL` wins when the agent's environment sets it: a relay account points
+    /// Claude Code at a gateway, and the CLI then never calls the vendor at all. Only the
+    /// agent's own environment counts, never the hub's: a CLI does not inherit that. Otherwise Claude Code calls `api.anthropic.com`, a CodeBuddy
     /// login talks to `www.workbuddy.cn` or `www.codebuddy.ai`, and Qoder CLI talks to
     /// `api.qoder.sh` (or `gateway.qoder.com.cn` for the mainland site).
     pub fn api_host(self, env: &[(String, String)]) -> String {
@@ -159,8 +144,7 @@ impl Flavor {
                     .iter()
                     .rev()
                     .find(|(key, _)| key.eq_ignore_ascii_case("QODER_REGION"))
-                    .map(|(_, value)| value.clone())
-                    .or_else(|| std::env::var("QODER_REGION").ok());
+                    .map(|(_, value)| value.clone());
                 if region
                     .as_deref()
                     .is_some_and(|r| r.eq_ignore_ascii_case("cn"))
@@ -174,15 +158,14 @@ impl Flavor {
     }
 }
 
-/// The host of `ANTHROPIC_BASE_URL`, taken from the agent's own environment first and the
-/// hub's second: a child inherits both.
+/// The host of `ANTHROPIC_BASE_URL` in the agent's own environment: the hub's is not
+/// inherited by the child, so it is not read.
 fn base_url_host(env: &[(String, String)]) -> Option<String> {
     let value = env
         .iter()
         .rev()
         .find(|(key, _)| key.eq_ignore_ascii_case("ANTHROPIC_BASE_URL"))
-        .map(|(_, value)| value.clone())
-        .or_else(|| std::env::var("ANTHROPIC_BASE_URL").ok())?;
+        .map(|(_, value)| value.clone())?;
     let rest = value.trim();
     let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -2198,8 +2181,13 @@ mod tests {
         assert!(Flavor::Qoder.withholds("QODER_CONFIG_DIR"));
         assert!(Flavor::Qoder.withholds("QODERCLI_SESSION_ID"));
         assert!(Flavor::Qoder.withholds("QODERCN_RUNTIME"));
-        assert!(!Flavor::Qoder.withholds("QODER_PERSONAL_ACCESS_TOKEN"));
-        assert!(!Flavor::Qoder.withholds("QODER_REGION"));
+        // The person's own credentials and routing are withheld too: only the account's own
+        // environment, applied after this, reaches the CLI.
+        assert!(Flavor::Qoder.withholds("QODER_PERSONAL_ACCESS_TOKEN"));
+        assert!(Flavor::Qoder.withholds("QODER_REGION"));
+        assert!(Flavor::Qoder.withholds("ANTHROPIC_BASE_URL"));
+        assert!(Flavor::Claude.withholds("ANTHROPIC_AUTH_TOKEN"));
+        assert!(Flavor::Claude.withholds("CLAUDE_CONFIG_DIR"));
         assert!(!Flavor::Qoder.withholds("HTTPS_PROXY"));
 
         let unset = vec![

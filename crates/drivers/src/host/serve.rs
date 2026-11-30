@@ -479,6 +479,11 @@ fn spawn_child(spec: &HostSpec) -> std::io::Result<ChildStdio> {
 
     let mut command = Command::new(&spec.program);
     command.args(&spec.args).current_dir(&spec.cwd);
+    // The host may have been started with another environment than the hub that asks: what
+    // it inherited from the person's own tools does not reach the CLI either.
+    for key in crossagents_core::inherited_account_env_keys() {
+        command.env_remove(key);
+    }
     for key in &spec.env_remove {
         command.env_remove(key);
     }

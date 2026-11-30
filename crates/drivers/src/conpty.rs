@@ -182,6 +182,9 @@ fn build_env_block(spec: &LaunchSpec) -> Vec<u16> {
     for (k, v) in std::env::vars_os() {
         env.insert(k.to_string_lossy().to_ascii_uppercase(), (k, v));
     }
+    for remove in crossagents_core::inherited_account_env_keys() {
+        env.remove(&remove.to_ascii_uppercase());
+    }
     for remove in &spec.env_remove {
         env.remove(&remove.to_ascii_uppercase());
     }

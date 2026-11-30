@@ -6,8 +6,8 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, Local, Utc};
 use clap::{Args, Subcommand, ValueEnum};
 use crossagents_api_types::{
-    Account, AccountStatus, AccountUsageResponse, CreateAccountRequest, DataSource, EventKind,
-    ListAccountsResponse, LoginStarted, ModelInfo,
+    Account, AccountStatus, AccountUsageResponse, CreateAccountApi, CreateAccountRequest,
+    DataSource, EventKind, ListAccountsResponse, LoginStarted, ModelInfo,
 };
 use futures::StreamExt;
 
@@ -39,21 +39,25 @@ pub enum AccountCommand {
 
 #[derive(Debug, Args)]
 pub struct AddArgs {
-    /// New independent CodeBuddy site login; cannot import the machine login.
-    #[arg(long, value_parser = ["china", "international"], conflicts_with = "import_default")]
-    pub codebuddy_site: Option<String>,
     /// Short id, e.g. `codex-work`.
     pub id: String,
     #[arg(long, default_value = "codex")]
     pub provider: String,
     #[arg(long)]
     pub label: Option<String>,
-    /// Use this directory as the account's home.
-    #[arg(long, conflicts_with = "import_default")]
-    pub home: Option<String>,
-    /// Use the vendor's existing default home (e.g. ~/.codex) and its login.
+    /// Use this directory as the account's home (never the CLI's own, e.g. ~/.codex).
     #[arg(long)]
-    pub import_default: bool,
+    pub home: Option<String>,
+    /// A relay / API account (claude and codex): where requests go. The key is read from
+    /// standard input, so it is never an argument.
+    #[arg(long, requires = "api_key_stdin")]
+    pub api_base_url: Option<String>,
+    /// Read the relay key from standard input.
+    #[arg(long, requires = "api_base_url")]
+    pub api_key_stdin: bool,
+    /// The models agents on a relay account are offered (comma-separated).
+    #[arg(long, value_delimiter = ',', requires = "api_base_url")]
+    pub api_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -99,33 +103,37 @@ pub async fn run(ctx: &Context, cmd: AccountCommand) -> Result<()> {
                         a.id.clone(),
                         a.provider.clone(),
                         a.label.clone(),
+                        match &a.api {
+                            Some(api) => format!("relay {}", api.host().unwrap_or_default()),
+                            None => "login".to_owned(),
+                        },
                         a.home.display().to_string(),
                     ]
                 })
                 .collect();
-            print_table(&["ACCOUNT", "PROVIDER", "LABEL", "HOME"], &rows);
+            print_table(&["ACCOUNT", "PROVIDER", "LABEL", "KIND", "HOME"], &rows);
         }
         AccountCommand::Add(args) => {
+            let api = match args.api_base_url {
+                Some(base_url) => {
+                    let mut key = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut key)?;
+                    Some(CreateAccountApi {
+                        base_url,
+                        key,
+                        models: args.api_models,
+                    })
+                }
+                None => None,
+            };
             let req = CreateAccountRequest {
-                codebuddy_site: args
-                    .codebuddy_site
-                    .map(|s| serde_json::from_value(serde_json::Value::String(s)))
-                    .transpose()?,
                 id: args.id,
                 provider: args.provider,
                 label: args.label,
                 home: args.home,
-                import_default: args.import_default,
+                api,
             };
             let account: Account = client.post("/v1/accounts", &req).await?;
-            if req.codebuddy_site.is_some() && account.codebuddy_site != req.codebuddy_site {
-                client
-                    .delete(&format!("/v1/accounts/{}", account.id))
-                    .await?;
-                anyhow::bail!(
-                    "the hub does not support independent CodeBuddy sites; update the hub and CLI together. The new registration was removed and no login was started"
-                );
-            }
             if ctx.json {
                 return print_json(&account);
             }

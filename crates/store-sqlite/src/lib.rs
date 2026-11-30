@@ -3124,7 +3124,7 @@ mod tests {
             provider: "claude".into(),
             label: "A".into(),
             home: PathBuf::from("/tmp/a"),
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
@@ -3177,7 +3177,7 @@ mod tests {
         let path = dir.path().join("rename.db");
         let store = SqliteStore::open(&path).await.unwrap();
         let account = Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "old-id".into(),
@@ -3310,7 +3310,7 @@ mod tests {
     async fn accounts_round_trip() {
         let store = SqliteStore::open_in_memory().await.unwrap();
         let account = Account {
-            codebuddy_site: None,
+            api: None,
             egress: None,
             proxy: None,
             id: "codex-main".into(),
@@ -3325,6 +3325,20 @@ mod tests {
             Err(CoreError::Conflict(_))
         ));
         assert_eq!(store.get_account("codex-main").await.unwrap(), account);
+        // A relay account keeps its endpoint, hint and model list, and no key.
+        let relay = Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: "https://relay.example.com".into(),
+                key_hint: Some("wxyz".into()),
+                models: vec!["m1".into()],
+            }),
+            id: "claude-relay".into(),
+            provider: "claude".into(),
+            ..account.clone()
+        };
+        store.insert_account(&relay).await.unwrap();
+        assert_eq!(store.get_account("claude-relay").await.unwrap(), relay);
+        store.delete_account("claude-relay").await.unwrap();
         assert_eq!(store.list_accounts().await.unwrap(), vec![account]);
         store.delete_account("codex-main").await.unwrap();
         assert!(matches!(

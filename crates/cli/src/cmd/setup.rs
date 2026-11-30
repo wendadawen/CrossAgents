@@ -279,39 +279,20 @@ async fn choose_account(client: &Client, prompt: &Prompt, wanted: Option<&str>) 
         return Ok((*first).clone());
     }
 
-    let default_home = default_codex_home();
-    let has_login = default_home
-        .as_ref()
-        .is_some_and(|h| h.join("auth.json").is_file());
+    // A new account with a home of CrossAgents' own: the Codex login in the person's own
+    // `~/.codex` is never looked at or used; the next step logs this account in.
     let id = prompt.ask("Name for this account", "codex-main")?;
-    let import = has_login
-        && prompt.confirm(&format!(
-            "Found an existing Codex login in {}. Use it",
-            default_home
-                .as_ref()
-                .map(|h| h.display().to_string())
-                .unwrap_or_default()
-        ))?;
     let account: Account = client
         .post(
             "/v1/accounts",
             &CreateAccountRequest {
-                codebuddy_site: None,
                 id,
                 provider: "codex".into(),
                 label: None,
                 home: None,
-                import_default: import,
+                api: None,
             },
         )
         .await?;
     Ok(account)
-}
-
-fn default_codex_home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("CODEX_HOME") {
-        return Some(PathBuf::from(home));
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(home).join(".codex"))
 }

@@ -110,7 +110,8 @@ impl CollabSetup {
     /// worktree; the account's wins (docs/tasks/TOOLCHAIN.md §3.2).
     async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         if crate::runtime::is_remote_agent(agent) {
-            return Ok(Vec::new());
+            // A relay account's endpoint and key go along; a login's home is a path here.
+            return Ok(self.accounts.remote_env(agent).await);
         }
         let account = self.accounts.agent_env(agent).await?;
         let env = with_project_env(
@@ -172,8 +173,9 @@ impl SessionSetup for CollabSetup {
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError> {
         let remote = crate::runtime::is_remote_agent(agent);
         let agent_env = if remote {
-            // Remote nodes run their own local CLIs, logins, proxies and filesystem.
-            Vec::new()
+            // Remote nodes run their own local CLIs, logins, proxies and filesystem; only a
+            // relay account's endpoint and key come from here.
+            self.accounts.remote_env(agent).await
         } else {
             // An existing agent does not open a session on a CLI below its description's floor
             // either: the same gate `POST /v1/agents` puts on new ones, for agents made before it

@@ -4,8 +4,14 @@
 //! config directory and the proxy the hub would use. Nothing here runs anything.
 //!
 //! What goes into the command is chosen, not copied: of the session's environment only the
-//! config directories and proxies, so no token is ever printed (an account's login stays in
-//! its directory, which the command only names).
+//! config directories, a relay's endpoint and the proxies, so no token is ever printed (an
+//! account's login stays in its directory, which the command only names; a relay's key is
+//! never in the command).
+//!
+//! The command gets exactly the session's account environment: it first unsets every routing,
+//! credential and config-directory variable the person's terminal may carry (`ANTHROPIC_*`,
+//! `OPENAI_API_KEY`, `CODEX_HOME`, … see [`crossagents_core::terminal_unset_names`]), then sets
+//! the account's own.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +19,17 @@ use crossagents_api_types::{ResumeCommandResponse, ResumeEnv};
 use crossagents_core::DriverKind;
 
 /// Where an account keeps its login: the only account variables a command carries.
-const CONFIG_DIRS: [&str; 4] = [
+const CONFIG_DIRS: [&str; 5] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "CODEBUDDY_CONFIG_DIR",
     "QODER_CONFIG_DIR",
+    // A Claude relay account's endpoint (the host is not a secret; its key is).
+    "ANTHROPIC_BASE_URL",
 ];
+/// Where a relay account's key goes: the one variable the command leaves alone, because the
+/// person sets it (the command says so) instead of finding the key in the command.
+const RELAY_KEY_VARS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", crossagents_core::RELAY_KEY_ENV];
 /// Proxies, as the hub hands them to the CLI.
 const PROXIES: [&str; 6] = [
     "HTTPS_PROXY",
@@ -81,6 +92,9 @@ pub struct Facts {
     pub program: Option<Vec<String>>,
     /// The session's environment and the proxy, unfiltered: [`build`] keeps what it may print.
     pub env: Vec<(String, String)>,
+    /// The routing, credential and config-directory variables this machine's environment has
+    /// ([`crossagents_core::inherited_account_env_keys`]): the command unsets them too.
+    pub inherited: Vec<String>,
     /// The hub has the session open now.
     pub live: bool,
     /// Where the CLI keeps the session's file, when it was found.
@@ -96,12 +110,17 @@ pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
     };
     let summary = printable_env(&f.env);
     out.env = summary.env;
-    match command(f, shell, &out.env) {
+    match command(f, shell, &out.env, &unset_names(f, &out.env)) {
         Ok(command) => out.command = Some(command),
         Err(why) => {
             out.unavailable = Some(why);
             return out;
         }
+    }
+    if let Some(var) = relay_key_var(&f.env) {
+        out.notes.push(format!(
+            "中转账号的密钥不会写进命令：先在这个终端里设置环境变量 {var}（填这个账号的密钥）再运行"
+        ));
     }
     if summary.stripped {
         out.notes
@@ -146,7 +165,12 @@ pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
 
 /// The command, or why there is none. The checks go from what can never work to what the
 /// person can fix.
-fn command(f: &Facts, shell: Shell, env: &[ResumeEnv]) -> Result<String, String> {
+fn command(
+    f: &Facts,
+    shell: Shell,
+    env: &[ResumeEnv],
+    unset: &[String],
+) -> Result<String, String> {
     let name = &f.name;
     if f.external {
         return Err(format!(
@@ -195,6 +219,19 @@ fn command(f: &Facts, shell: Shell, env: &[ResumeEnv]) -> Result<String, String>
     if kind == DriverKind::CodexNative && argv.last().is_some_and(|a| a == "app-server") {
         argv.pop();
     }
+    // A Codex relay account is a custom model provider; the driver passes it as `-c`
+    // overrides, and so does the command. The key is not among them.
+    if kind == DriverKind::CodexNative
+        && let Some(base_url) = f
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == crossagents_core::RELAY_BASE_URL_ENV)
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+    {
+        argv.extend(crossagents_drivers::codex_native::relay_overrides(base_url));
+    }
     argv.extend(resume);
     argv.push(id.clone());
     let args = argv
@@ -206,6 +243,16 @@ fn command(f: &Facts, shell: Shell, env: &[ResumeEnv]) -> Result<String, String>
     Ok(match shell {
         Shell::PowerShell => {
             let mut parts = vec![format!("Set-Location -LiteralPath {}", shell.quote(&cwd))];
+            if !unset.is_empty() {
+                parts.push(format!(
+                    "Remove-Item {} -ErrorAction SilentlyContinue",
+                    unset
+                        .iter()
+                        .map(|name| format!("Env:{name}"))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
+            }
             parts.extend(
                 env.iter()
                     .map(|e| format!("$env:{} = {}", e.name, shell.quote(&e.value))),
@@ -214,13 +261,36 @@ fn command(f: &Facts, shell: Shell, env: &[ResumeEnv]) -> Result<String, String>
             parts.join("; ")
         }
         Shell::Sh => {
+            let unset: String = unset.iter().map(|name| format!("-u {name} ")).collect();
             let vars: String = env
                 .iter()
                 .map(|e| format!("{}={} ", e.name, shell.quote(&e.value)))
                 .collect();
-            format!("cd {} && {vars}{args}", shell.quote(&cwd))
+            // `env` unsets what the terminal carries, then sets the account's own.
+            format!("cd {} && env {unset}{vars}{args}", shell.quote(&cwd))
         }
     })
+}
+
+/// The relay key variable the session sets, if it is a relay account's: the command leaves
+/// the person to set it.
+fn relay_key_var(env: &[(String, String)]) -> Option<&'static str> {
+    RELAY_KEY_VARS
+        .iter()
+        .find(|var| env.iter().any(|(k, v)| k == *var && !v.is_empty()))
+        .copied()
+}
+
+/// What the command unsets first: every routing, credential and config-directory variable of
+/// the person's own, except what it sets itself and the relay key variable.
+fn unset_names(f: &Facts, printed: &[ResumeEnv]) -> Vec<String> {
+    let key_var = relay_key_var(&f.env);
+    let mut names = crossagents_core::terminal_unset_names(&f.inherited);
+    names.retain(|name| {
+        !printed.iter().any(|e| e.name.eq_ignore_ascii_case(name))
+            && key_var.is_none_or(|var| !var.eq_ignore_ascii_case(name))
+    });
+    names
 }
 
 /// Plain flags stay as they are (`--resume`), so the command reads like one typed by hand.
@@ -358,16 +428,24 @@ pub fn find_session_file(config: &Path, id: &str) -> Option<PathBuf> {
 /// the hub was started with, else the default under the user's home.
 pub fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<PathBuf> {
     let (var, default) = match kind {
-        DriverKind::ClaudeNative => ("CLAUDE_CONFIG_DIR", ".claude"),
-        DriverKind::CodebuddyNative => ("CODEBUDDY_CONFIG_DIR", ".codebuddy"),
-        DriverKind::QoderNative => ("QODER_CONFIG_DIR", ".qoder"),
+        // An account's own directory, never the person's own `~/.claude` / `~/.qoder`.
+        DriverKind::ClaudeNative => ("CLAUDE_CONFIG_DIR", None),
+        DriverKind::QoderNative => ("QODER_CONFIG_DIR", None),
+        // CodeBuddy runs on the machine's login.
+        DriverKind::CodebuddyNative => ("CODEBUDDY_CONFIG_DIR", Some(".codebuddy")),
         _ => return None,
     };
-    env.iter()
-        .find(|(k, _)| k == var)
-        .map(|(_, v)| PathBuf::from(v))
-        .or_else(|| std::env::var_os(var).map(PathBuf::from))
-        .or_else(|| dirs::home_dir().map(|h| h.join(default)))
+    let own = env
+        .iter()
+        .rev()
+        .find(|(k, v)| k == var && !v.is_empty())
+        .map(|(_, v)| PathBuf::from(v));
+    match default {
+        None => own,
+        Some(default) => own
+            .or_else(|| std::env::var_os(var).map(PathBuf::from))
+            .or_else(|| dirs::home_dir().map(|h| h.join(default))),
+    }
 }
 
 /// The proxy the hub hands a CLI of `kind`: its own when it was started with one (children
@@ -419,16 +497,25 @@ mod tests {
     }
 
     #[test]
-    fn powershell_goes_to_the_directory_sets_the_account_and_resumes_by_id() {
+    fn powershell_goes_to_the_directory_unsets_the_persons_own_and_sets_the_account() {
         let f = claude(Path::new(r"C:\work\it's here"));
         let r = build(&f, Shell::PowerShell);
         assert_eq!(r.unavailable, None);
-        assert_eq!(
-            r.command.as_deref(),
-            Some(
-                r"Set-Location -LiteralPath 'C:\work\it''s here'; $env:CLAUDE_CONFIG_DIR = 'C:\Users\me\.claude-work'; $env:HTTPS_PROXY = 'http://127.0.0.1:7890'; & 'C:\Users\me\.local\bin\claude.exe' --resume '0b5c-11'"
-            )
+        let command = r.command.clone().unwrap();
+        assert!(
+            command.starts_with(r"Set-Location -LiteralPath 'C:\work\it''s here'; Remove-Item Env:"),
+            "{command}"
         );
+        assert!(
+            command.ends_with(r"-ErrorAction SilentlyContinue; $env:CLAUDE_CONFIG_DIR = 'C:\Users\me\.claude-work'; $env:HTTPS_PROXY = 'http://127.0.0.1:7890'; & 'C:\Users\me\.local\bin\claude.exe' --resume '0b5c-11'"),
+            "{command}"
+        );
+        // Routing and credential variables of the person's own are unset; what the command
+        // sets itself is not.
+        for name in ["Env:ANTHROPIC_API_KEY", "Env:ANTHROPIC_BASE_URL", "Env:OPENAI_API_KEY", "Env:CODEX_HOME", "Env:CLAUDE_CODE_USE_BEDROCK"] {
+            assert!(command.contains(name), "{name} not unset: {command}");
+        }
+        assert!(!command.contains("Env:CLAUDE_CONFIG_DIR"), "{command}");
         assert_eq!(r.shell, "powershell");
         let names: Vec<&str> = r.env.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["CLAUDE_CONFIG_DIR", "HTTPS_PROXY"]);
@@ -441,10 +528,59 @@ mod tests {
         for secret in ["secret-token", "sk-ant-secret", "CARGO_TARGET_DIR"] {
             assert!(!command.contains(secret), "{command}");
         }
-        assert_eq!(
-            command,
-            "cd '/w' && CLAUDE_CONFIG_DIR='C:\\Users\\me\\.claude-work' HTTPS_PROXY='http://127.0.0.1:7890' 'C:\\Users\\me\\.local\\bin\\claude.exe' --resume '0b5c-11'"
+        assert!(command.starts_with("cd '/w' && env -u ANTHROPIC_API_KEY -u "), "{command}");
+        assert!(
+            command.ends_with("CLAUDE_CONFIG_DIR='C:\\Users\\me\\.claude-work' HTTPS_PROXY='http://127.0.0.1:7890' 'C:\\Users\\me\\.local\\bin\\claude.exe' --resume '0b5c-11'"),
+            "{command}"
         );
+        // The variables the person's own terminal has are unset by name, the hub's own
+        // inherited ones among them.
+        let mut f = claude(Path::new("/w"));
+        f.inherited = vec!["ANTHROPIC_DEFAULT_FOO_MODEL".into()];
+        let command = build(&f, Shell::Sh).command.unwrap();
+        assert!(command.contains("-u ANTHROPIC_DEFAULT_FOO_MODEL "), "{command}");
+    }
+
+    #[test]
+    fn a_claude_relay_prints_its_endpoint_and_never_its_key() {
+        let mut f = claude(Path::new("/w"));
+        f.env = vec![
+            ("CLAUDE_CONFIG_DIR".into(), "/accounts/relay".into()),
+            ("ANTHROPIC_BASE_URL".into(), "https://relay.example.com/anthropic".into()),
+            ("ANTHROPIC_AUTH_TOKEN".into(), "sk-relay-secret-0123".into()),
+        ];
+        let r = build(&f, Shell::Sh);
+        let command = r.command.unwrap();
+        assert!(!command.contains("sk-relay-secret"), "{command}");
+        assert!(!r.env.iter().any(|e| e.value.contains("sk-relay-secret")));
+        assert!(command.contains("ANTHROPIC_BASE_URL='https://relay.example.com/anthropic'"), "{command}");
+        // The variable the person sets with the key is left alone; the rest are unset.
+        assert!(!command.contains("-u ANTHROPIC_AUTH_TOKEN"), "{command}");
+        assert!(command.contains("-u ANTHROPIC_API_KEY"), "{command}");
+        assert!(
+            r.notes.iter().any(|n| n.contains("ANTHROPIC_AUTH_TOKEN") && n.contains("不会写进命令")),
+            "{:?}",
+            r.notes
+        );
+    }
+
+    #[test]
+    fn a_codex_relay_is_resumed_with_its_provider_overrides_and_no_key() {
+        let mut f = claude(Path::new("/w"));
+        f.kind = Some(DriverKind::CodexNative);
+        f.program = Some(vec!["codex".into(), "app-server".into()]);
+        f.env = vec![
+            ("CODEX_HOME".into(), "/accounts/relay".into()),
+            (crossagents_core::RELAY_BASE_URL_ENV.into(), "https://relay.example.com/v1".into()),
+            (crossagents_core::RELAY_KEY_ENV.into(), "sk-relay-secret-0123".into()),
+        ];
+        let r = build(&f, Shell::Sh);
+        let command = r.command.unwrap();
+        assert!(!command.contains("sk-relay-secret"), "{command}");
+        assert!(command.contains("model_providers.crossagents_relay.base_url="), "{command}");
+        assert!(command.contains("'resume' '0b5c-11'"), "{command}");
+        assert!(!command.contains("-u CROSSAGENTS_RELAY_KEY"), "{command}");
+        assert!(r.notes.iter().any(|n| n.contains("CROSSAGENTS_RELAY_KEY")), "{:?}", r.notes);
     }
 
     #[test]
@@ -482,10 +618,10 @@ mod tests {
         f.program = Some(vec!["codex".into(), "app-server".into()]);
         f.env = vec![("CODEX_HOME".into(), "/h/.codex-2".into())];
         let r = build(&f, Shell::Sh);
-        assert_eq!(
-            r.command.as_deref(),
-            Some("cd '/w' && CODEX_HOME='/h/.codex-2' 'codex' 'resume' '0b5c-11'")
-        );
+        let command = r.command.unwrap();
+        assert!(command.ends_with("CODEX_HOME='/h/.codex-2' 'codex' 'resume' '0b5c-11'"), "{command}");
+        assert!(command.contains("-u OPENAI_API_KEY "), "{command}");
+        assert!(!command.contains("-u CODEX_HOME"), "{command}");
     }
 
     #[test]
@@ -495,10 +631,8 @@ mod tests {
         f.program = Some(vec!["agent".into()]);
         f.env.clear();
         let r = build(&f, Shell::Sh);
-        assert_eq!(
-            r.command.as_deref(),
-            Some("cd '/w' && 'agent' --resume '0b5c-11'")
-        );
+        let command = r.command.unwrap();
+        assert!(command.ends_with("'agent' --resume '0b5c-11'"), "{command}");
     }
 
     #[test]
@@ -511,11 +645,14 @@ mod tests {
             ("QODER_PERSONAL_ACCESS_TOKEN".into(), "secret-pat".into()),
         ];
         let r = build(&f, Shell::Sh);
-        assert_eq!(
-            r.command.as_deref(),
-            Some("cd '/w' && QODER_CONFIG_DIR='/h/.qoder-work' 'qodercli' --resume '0b5c-11'")
+        let command = r.command.unwrap();
+        assert!(
+            command.ends_with("QODER_CONFIG_DIR='/h/.qoder-work' 'qodercli' --resume '0b5c-11'"),
+            "{command}"
         );
-        assert!(!r.command.unwrap().contains("secret-pat"));
+        // The person's own Qoder credentials are unset, not carried.
+        assert!(command.contains("-u QODER_PERSONAL_ACCESS_TOKEN "), "{command}");
+        assert!(!command.contains("secret-pat"));
     }
 
     #[test]
