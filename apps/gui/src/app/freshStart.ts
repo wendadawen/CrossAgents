@@ -12,7 +12,7 @@ export function splitFreshStart(text: string): FreshStartParts {
 }
 
 /** 路径太长时中间省略，头尾各留一截。 */
-export function ellipsizeMiddle(path: string, max = 36): string {
+export function ellipsizeMiddle(path: string, max = 24): string {
   if (path.length <= max) return path;
   const keep = max - 1;
   const head = Math.ceil(keep / 2);

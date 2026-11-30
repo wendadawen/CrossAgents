@@ -9,6 +9,7 @@ import { restartHub, useHubControl } from "../lib/hubControl";
 import { staleHubText } from "../features/settings";
 import { useHubInfo } from "../hub";
 import { navigate } from "../router";
+import styles from "./FreshStartBanner.module.css";
 import { closeFreshStart, ellipsizeMiddle, isFreshStartClosed, splitFreshStart } from "./freshStart";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
@@ -177,9 +178,11 @@ export function FreshStartBanner() {
         setClosed(text);
       }}
     >
-      {before}
-      {path ? <span title={path}>{ellipsizeMiddle(path)}</span> : null}
-      {after}
+      <span className={styles.text}>
+        {before}
+        {path ? <span title={path}>{ellipsizeMiddle(path)}</span> : null}
+        {after}
+      </span>
     </Banner>
   );
 }
