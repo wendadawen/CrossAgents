@@ -48,7 +48,6 @@ import { refusedTasks, unusableOf } from "../lib/unusable";
 import { TaskChanges } from "../parts";
 import { RunChanges } from "../review";
 import { t } from "../lib/i18n";
-import { RelatedLessons } from "../lessons/RelatedLessons";
 
 function concerns(runId: string, e: HubEvent): boolean {
   switch (e.type) {
@@ -579,11 +578,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             </Section>
           )}
           {task.report.failure && <Section title="失败原因">{<div className="item-error">{task.report.failure}</div>}</Section>}
-          {!!task.report.related_lessons?.length && (
-            <Section title="可能相关的排障记录">
-              <RelatedLessons list={task.report.related_lessons} />
-            </Section>
-          )}
           {task.report.question && (
             <Section title="Worker 的问题">
               <div className="msg-card">

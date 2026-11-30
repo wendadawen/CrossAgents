@@ -3,7 +3,6 @@ import type { CheckResult } from "./CheckResult";
 import type { FindingAnswer } from "./FindingAnswer";
 import type { MessageId } from "./MessageId";
 import type { PassedChecks } from "./PassedChecks";
-import type { RelatedLesson } from "./RelatedLesson";
 import type { ReviewFinding } from "./ReviewFinding";
 import type { ReviewVerdict } from "./ReviewVerdict";
 
@@ -84,11 +83,6 @@ unchecked: boolean,
  * Why the issuer accepted it without a verification; also that it did.
  */
 forced: string | null, 
-/**
- * Troubleshooting records whose words the failed checks' output contains: possibly
- * related, not confirmed to apply (docs/tasks/LESSONS.md §4.5).
- */
-related_lessons?: Array<RelatedLesson>, 
 /**
  * The commit the open review reads: the verified commit it was opened on. A verdict for
  * another commit, or a second one for the same round, is refused (docs/TODO.md §九 ①).

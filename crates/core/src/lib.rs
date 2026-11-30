@@ -16,7 +16,6 @@ pub mod exec;
 pub mod handoff;
 pub mod human;
 pub mod ids;
-pub mod lesson;
 pub mod model;
 pub mod names;
 pub mod note;
@@ -56,10 +55,6 @@ pub use event::{
 pub use handoff::{Handoff, HandoffKind, HandoffOutcome};
 pub use human::{HumanAction, HumanItem, HumanItemKind, HumanItemStatus};
 pub use ids::{AgentId, HandoffId, MessageId, RunId, SessionId, TaskId, WorkId};
-pub use lesson::{
-    Evidence, ISSUE_PREFIX, IssueRef, Lesson, LessonOutcome, LessonStatus, Project, ProjectPath,
-    RelatedLesson, Triage, TriageRecord, TriageStep,
-};
 pub use model::{
     Agent, AgentProfile, AgentStatus, CONTEXT_LOST, CheckResult, ChecksState, ContinuationState,
     FindingAnswer, FindingStatus, Health, HistoryTask, LandMode, Landing, LeadPlace, NameSource,
