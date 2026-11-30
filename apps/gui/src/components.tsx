@@ -688,7 +688,7 @@ export function Mark({ shape, tone, size = 10, title }: { shape: MarkShape; tone
 
 /** 「Mira 2 · opus · 空闲」: who the session is, the model, and what it is doing now. */
 export function agentLine(agent: Agent): string {
-  return [sessionLabel(agent), agent.model ? prettyModel(agent.model) : vendorName(agent.plugin), relationText(agent)].filter(Boolean).join(" · ");
+  return [sessionLabel(agent), agentModel(agent), relationText(agent)].filter(Boolean).join(" · ");
 }
 
 /** The logo in the same language: a planner fanning out to two workers. */
@@ -806,8 +806,8 @@ export const displayName = (agent: Agent) => agent.name;
 export const isAgent = (agent: Agent, key: string | null | undefined) =>
   !!key && (agent.id === key || agent.name.toLowerCase() === key.toLowerCase());
 
-/** What sits under an agent's name: its note (title) when set, else the model it runs on, else the vendor. */
-export const agentTitle = (agent: Agent) => agent.profile?.title || (agent.model ? prettyModel(agent.model) : vendorName(agent.plugin));
+/** What sits under an agent's name: the model it runs on, else the vendor. */
+export const agentModel = (agent: Agent) => (agent.model ? prettyModel(agent.model) : vendorName(agent.plugin));
 
 /**
  * The agent's face: its emoji or initials on its colour. With `status`, a small dot at the

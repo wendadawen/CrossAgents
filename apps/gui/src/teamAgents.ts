@@ -23,7 +23,7 @@ export function createAgentOn(role: "planner" | "worker", choice: Choice, dir: s
     role,
     cwd: dir,
     config: permission === undefined ? configFor(choice, effort, speed) : configWithPermission(configFor(choice, effort, speed), permission),
-    profile: { display_name: null, title: null, avatar: null, avatar_image: null, color: null, persona: null },
+    profile: { display_name: null, avatar: null, avatar_image: null, color: null },
   });
 }
 

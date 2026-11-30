@@ -400,6 +400,7 @@ mod tests {
             None,
             "",
             &Default::default(),
+            &Default::default(),
             &machine,
         );
         assert!(kickoff.contains(&line), "{kickoff}");

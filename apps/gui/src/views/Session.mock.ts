@@ -21,7 +21,7 @@ const README_DIFF =
   fileDiff("docs/cli.md", 30, ["`--json` 输出 JSON。"], ["`--json`：所有命令都支持，输出一行一个 JSON 对象，适合脚本处理。", "", "例如 `crossagents events --json | jq .type`。"]);
 
 export function soloSession(): { state: MockState; script: Step[]; route: string } {
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "running", cwd: NOTES_REPO, topic: "README 快速开始与 --json 说明", profile: { display_name: "Nova", title: "文档", color: "violet" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "running", cwd: NOTES_REPO, topic: "README 快速开始与 --json 说明", profile: { display_name: "Nova", color: "violet" } });
   const state: MockState = { ...emptyState(), agents: [nova], plugins: plugins(), quota: quota() };
 
   const t1 = turn({
@@ -64,7 +64,7 @@ export function soloSession(): { state: MockState; script: Step[]; route: string
  * `detail.error` and falls back to its result text; the third edit went through, for comparison.
  */
 export function failedEditSession(): { state: MockState; script: Step[]; route: string } {
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: "README 标题改成中文", profile: { display_name: "Nova", title: "文档", color: "violet" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: "README 标题改成中文", profile: { display_name: "Nova", color: "violet" } });
   const state: MockState = { ...emptyState(), agents: [nova], plugins: plugins(), quota: quota() };
   const mismatch = "模型返回的待替换代码块未匹配到整行";
   const planned = fileDiff("README.md", 12, ["## Quick start"], ["## 快速开始", ""]);
@@ -111,7 +111,7 @@ export function failedEditSession(): { state: MockState; script: Step[]; route: 
  * without news). `quiet` needs the page to sit still: screenshot it with a wait of ~46s.
  */
 export function liveSession(kind: "stream" | "quiet"): { state: MockState; script: Step[]; route: string } {
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "running", cwd: NOTES_REPO, topic: "把三个包都构建一遍", profile: { display_name: "Nova", title: "文档", color: "violet" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "running", cwd: NOTES_REPO, topic: "把三个包都构建一遍", profile: { display_name: "Nova", color: "violet" } });
   const state: MockState = { ...emptyState(), agents: [nova], plugins: plugins(), quota: quota() };
   const before = turn({
     input: "先看看构建脚本，然后把三个包按 core、cli、gui 的顺序都构建一遍。",
@@ -314,7 +314,7 @@ export function moderationSession(): { state: MockState; script: Step[]; route: 
     status: "error",
     cwd: NOTES_REPO,
     topic: "为啥这一轮要做这么久",
-    profile: { display_name: "Nova", title: "文档", color: "violet" },
+    profile: { display_name: "Nova", color: "violet" },
   });
   const state: MockState = { ...emptyState(), agents: [nova], plugins: plugins(), quota: quota() };
   const failure = "content_filter: The request was rejected as a result of our safety system.";
@@ -422,8 +422,8 @@ export function toolImagePathsSession(): { state: MockState; script: Step[]; rou
  * is the hub's; there is no step total, so no percentage or bar is drawn.
  */
 export function liveTaskSession(): { state: MockState; script: Step[]; route: string } {
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "reviewer", status: "running", cwd: `${REPO}/.crossagents/worktrees/b`, topic: "审查 #b 登录页 OAuth 按钮", sessionOf: { id: "nova-home", name: "Nova 2", task_key: "b" }, strengths: ["代码审查", "前端"], profile: { display_name: "Nova", title: "审查", color: "violet" } });
-  const rex = agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", status: "running", cwd: `${REPO}/.crossagents/worktrees/a`, topic: "回调与令牌交换", profile: { display_name: "Rex", title: "Coder", color: "sky" } });
+  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "reviewer", status: "running", cwd: `${REPO}/.crossagents/worktrees/b`, topic: "审查 #b 登录页 OAuth 按钮", sessionOf: { id: "nova-home", name: "Nova 2", task_key: "b" }, strengths: ["代码审查", "前端"], profile: { display_name: "Nova", color: "violet" } });
+  const rex = agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", status: "running", cwd: `${REPO}/.crossagents/worktrees/a`, topic: "回调与令牌交换", profile: { display_name: "Rex", color: "sky" } });
   const state: MockState = { ...emptyState(), agents: [nova, rex], plugins: plugins(), quota: quota() };
   const plan = [
     planned("a", "OAuth 回调与令牌交换", "实现 /auth/callback/{provider}，GitHub 和 Google 两家。", rex.name),

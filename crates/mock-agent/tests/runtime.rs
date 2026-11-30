@@ -477,9 +477,11 @@ async fn events_can_be_filtered_by_agent() {
 }
 
 #[tokio::test]
-async fn profile_is_stored_updated_and_given_to_the_agent() {
+async fn profile_is_stored_and_updated() {
     let t = TestHub::start().await;
     let cwd = t.home.path().display().to_string();
+    // A request from before the card dropped its title and persona still goes through: the
+    // two fields are ignored, not stored and not given to the agent.
     let resp = t
         .post(
             "/v1/agents",
@@ -493,46 +495,16 @@ async fn profile_is_stored_updated_and_given_to_the_agent() {
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let ada: Value = resp.json().await.unwrap();
     assert_eq!(ada["profile"]["display_name"], "Ada", "trimmed");
-    assert_eq!(ada["profile"]["title"], "设计师");
-
-    // The persona reaches the agent as opening instructions; a bare agent gets none.
-    t.add_agent("plain", None).await;
-    let mut w = t.watch().await;
-    t.send("ada", "hi").await;
-    w.until("ada's turn", turn_completed).await;
-    t.send("plain", "hi").await;
-    w.until("plain's turn", turn_completed).await;
-    let ada_id = ada["id"].as_str().unwrap();
-    let ada_text: String = w
-        .seen
-        .iter()
-        .filter_map(|e| match &e.kind {
-            EventKind::AgentOutput { id, text, .. } if id.to_string() == ada_id => {
-                Some(text.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    assert!(
-        ada_text.starts_with("[instructions received]"),
-        "{ada_text}"
-    );
-    let plain: Value = t
-        .get("/v1/agents/plain/transcript")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert!(
-        !plain.to_string().contains("instructions received"),
-        "{plain}"
-    );
+    assert_eq!(ada["profile"]["avatar"], "🎨");
+    assert!(ada["profile"].get("title").is_none(), "{ada}");
+    assert!(ada["profile"].get("persona").is_none(), "{ada}");
 
     // Updating replaces the card and announces it.
+    let mut w = t.watch().await;
     let resp = t
         .post(
             "/v1/agents/ada/profile",
-            json!({ "title": "Security reviewer", "color": "teal" }),
+            json!({ "avatar": "S", "color": "teal" }),
         )
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -544,7 +516,7 @@ async fn profile_is_stored_updated_and_given_to_the_agent() {
     let EventKind::AgentUpdated { agent } = updated.kind else {
         unreachable!()
     };
-    assert_eq!(agent.profile.title.as_deref(), Some("Security reviewer"));
+    assert_eq!(agent.profile.avatar.as_deref(), Some("S"));
     assert_eq!(agent.profile.display_name, None, "replaced, not merged");
     let stored: Value = t.get("/v1/agents/ada").await.json().await.unwrap();
     assert_eq!(stored["profile"]["color"], "teal");

@@ -156,18 +156,6 @@ fn parse_message_id(raw: &str) -> Result<MessageId, CoreError> {
         .map_err(|_| CoreError::Conflict(format!("invalid message id {raw:?}")))
 }
 
-fn first_line(text: &str, max: usize) -> String {
-    let line = text
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or_default()
-        .trim();
-    let mut out: String = line.chars().take(max).collect();
-    if out.len() < line.len() {
-        out.push('…');
-    }
-    out
-}
 
 fn task_brief(task: &Task) -> Value {
     json!({ "task_id": task.id, "key": task.key, "title": task.title, "status": task.status })
@@ -240,7 +228,6 @@ impl Orchestrator {
         Ok(json!({
             "name": caller.name,
             "display_name": caller.profile.display_name,
-            "title": caller.profile.title,
             "role": caller.role,
             "groups": self.groups(caller).await.iter().map(|g| g.name()).collect::<Vec<_>>(),
             "plugin": caller.plugin,
@@ -257,7 +244,7 @@ impl Orchestrator {
     }
 
     /// Current task keys by agent, across active runs.
-    async fn current_tasks(&self) -> Result<HashMap<AgentId, Vec<String>>, CoreError> {
+    pub(crate) async fn current_tasks(&self) -> Result<HashMap<AgentId, Vec<String>>, CoreError> {
         let mut by_agent: HashMap<AgentId, Vec<String>> = HashMap::new();
         for run in self.store().list_runs().await? {
             for task in self.store().list_tasks(run.id).await? {
@@ -301,8 +288,6 @@ impl Orchestrator {
                 json!({
                     "name": a.name,
                     "id": a.id,
-                    "title": a.profile.title,
-                    "specialty": a.profile.persona.as_deref().map(|p| first_line(p, 160)),
                     "role": a.role,
                     "status": a.status,
                     "activity": self.running.lock().unwrap().activity.of(a.id, Utc::now()),

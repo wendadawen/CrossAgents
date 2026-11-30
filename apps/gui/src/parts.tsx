@@ -9,7 +9,7 @@ import type { Task } from "@bindings/Task";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { useActivity } from "./activity";
 import { api } from "./api";
-import { Avatar, CopyButton, DiffStat, FileScopeProvider, Prose, agentTitle, ago, displayName, sessionHref } from "./components";
+import { Avatar, CopyButton, DiffStat, FileScopeProvider, Prose, agentModel, ago, displayName, sessionHref } from "./components";
 import { ChangeStat } from "./diffview";
 import { useHubData } from "./hub";
 import { sumStats } from "./lib/diff";
@@ -335,7 +335,7 @@ export function PeerMessage({ turn, agents, tree, showAvatars }: { turn: Transcr
           </div>
           {sender && (
             <div className="small muted">
-              {displayName(sender)} · {agentTitle(sender)} · <a href={sessionHref(sender)}>打开</a>
+              {displayName(sender)} · {agentModel(sender)} · <a href={sessionHref(sender)}>打开</a>
             </div>
           )}
         </div>

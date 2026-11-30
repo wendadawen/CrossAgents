@@ -77,7 +77,7 @@ export function projectMembers(agents: Agent[], runs: RunDetail[], pinned: Reado
     if (group.has(agent.id)) return;
     const relevant = tasks.filter((t) => t.project === project);
     const current = relevant.find(({ task }) => task.assignee === agent.id) ?? relevant.find(({ task }) => task.reviewer === agent.id);
-    group.set(agent.id, { agent, project, status: agent.status, summary: current ? `${current.task.key} ${current.task.title}`.trim() : agent.profile.title });
+    group.set(agent.id, { agent, project, status: agent.status, summary: current ? `${current.task.key} ${current.task.title}`.trim() : null });
   };
   for (const agent of agents) if (!isChat(agent)) add(agent, wsKey(homeOf(agent)));
   const byId = new Map(agents.map((a) => [a.id, a]));

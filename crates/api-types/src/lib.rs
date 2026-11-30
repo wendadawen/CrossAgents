@@ -239,7 +239,7 @@ pub struct CreateAgentRequest {
     pub cwd: String,
     #[serde(default)]
     pub config: serde_json::Value,
-    /// Display name, title, avatar and persona; all optional.
+    /// Display name, avatar and colour; all optional.
     #[serde(default)]
     pub profile: crossagents_core::AgentProfile,
     /// When true and `cwd` is a git repository, create an isolated git worktree for this session.

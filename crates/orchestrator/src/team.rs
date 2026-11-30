@@ -36,10 +36,6 @@ struct SpawnArgs {
     role: Option<Role>,
     #[serde(default)]
     display_name: Option<String>,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    persona: Option<String>,
 }
 
 /// A conversation's recruiting policy: its `config.policy`, else up to 3 recruits, any model
@@ -189,11 +185,9 @@ impl Orchestrator {
             created_at: Utc::now(),
             profile: AgentProfile {
                 display_name: a.display_name,
-                title: a.title,
                 avatar: None,
                 avatar_image: None,
                 color: None,
-                persona: a.persona,
             },
         };
         let agent = self.host.spawn_agent(agent).await?;
@@ -345,11 +339,9 @@ impl Orchestrator {
             created_at: Utc::now(),
             profile: AgentProfile {
                 display_name: None,
-                title: a.title,
                 avatar: None,
                 avatar_image: None,
                 color: None,
-                persona: a.persona,
             },
         };
         let agent = self.host.spawn_agent(agent).await?;

@@ -566,7 +566,7 @@ async fn a_run_outside_git_refuses_to_hand_work_to_a_worker() {
 }
 
 #[tokio::test]
-async fn planner_assigns_tasks_by_specialty() {
+async fn planner_assigns_a_task_to_the_teammate_it_names() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     // Registered in the same repository; the run's team names it.
@@ -576,8 +576,7 @@ async fn planner_assigns_tasks_by_specialty() {
             json!({
                 "name": "sec", "plugin": "mock", "model": "opus", "role": "worker",
                 "cwd": repo.path().display().to_string(),
-                "profile": { "display_name": "Rex", "title": "Security engineer",
-                             "persona": "You harden code. Nothing else matters." },
+                "profile": { "avatar": "R" },
             }),
         )
         .await;
@@ -606,10 +605,10 @@ async fn planner_assigns_tasks_by_specialty() {
     let kickoff = first["input"].as_str().unwrap();
     assert!(kickoff.starts_with("Build it."), "{kickoff}");
     assert!(
-        kickoff.contains("- sec — Rex, Security engineer · opus. You harden code."),
+        kickoff.contains("\n- sec — opus · idle\n"),
         "{kickoff}"
     );
-    assert!(kickoff.contains("- coder — haiku (default)"), "{kickoff}");
+    assert!(kickoff.contains("\n- coder — haiku · idle (default)"), "{kickoff}");
     assert!(
         !kickoff.contains("- boss"),
         "planners are not teammates: {kickoff}"
@@ -623,7 +622,7 @@ async fn planner_assigns_tasks_by_specialty() {
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
 
-    // Task a went to the specialist itself, b to the default worker: nobody was made for them.
+    // Task a went to the teammate it names, b to the default worker: nobody was made for them.
     let d = detail(&t, &id).await;
     let who = |key: &str| {
         let task = d["tasks"]

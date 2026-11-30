@@ -5,7 +5,7 @@ import type { Task } from "@bindings/Task";
 import type { RunDetail } from "@bindings/RunDetail";
 import { executorOf, projectMembers, sessionWork, standaloneSessions } from "./projectView.ts";
 
-const agent = (id: string, home = "/repo", created_at = id): Agent => ({ id, name: id, home, cwd: home, created_at, status: "idle", profile: { title: `Profile ${id}` } } as Agent);
+const agent = (id: string, home = "/repo", created_at = id): Agent => ({ id, name: id, home, cwd: home, created_at, status: "idle", profile: {} } as Agent);
 const task = (fields: Partial<Task>): Task => ({ id: "task", key: "A", title: "Build", created_at: "1", assignee: null, reviewer: null, worker_template: null, reviewer_template: null, worker_fresh: false, reviewer_fresh: false, ...fields } as Task);
 const detail = (tasks: Task[]): RunDetail => ({ run: { id: "run", repo: "/repo", planner: "lead", lead_note: null } as RunDetail["run"], tasks });
 
@@ -16,7 +16,7 @@ test("members deduplicate stable IDs and prefer assigned responsibility over rev
   assert.equal(rows[0].summary, "A Build");
   assert.equal(rows[0].status, "idle");
   assert.equal(rows[0].project, "/repo");
-  assert.equal(projectMembers([leo], []).get("/repo")![0].summary, "Profile leo");
+  assert.equal(projectMembers([leo], []).get("/repo")![0].summary, null);
 });
 
 test("a session's work is the live run it leads and the task it touched last", () => {

@@ -498,8 +498,6 @@ fn agent() -> core::Agent {
         created_at: ts(),
         profile: core::AgentProfile {
             display_name: Some("Luna".into()),
-            title: Some("Worker".into()),
-            persona: Some("Careful, tests first.".into()),
             ..Default::default()
         },
         topic: Some("Fix the login flow".into()),

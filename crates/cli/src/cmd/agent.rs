@@ -55,18 +55,12 @@ pub struct AddArgs {
     /// Name shown instead of `name`, e.g. "Ada".
     #[arg(long)]
     pub display_name: Option<String>,
-    /// What it does, e.g. "设计师" or "Security reviewer".
-    #[arg(long)]
-    pub title: Option<String>,
     /// An emoji or up to two letters.
     #[arg(long)]
     pub avatar: Option<String>,
     /// Avatar colour: indigo, violet, rose, amber, emerald, teal, sky or slate.
     #[arg(long)]
     pub color: Option<String>,
-    /// Expertise and working style, added to its opening instructions.
-    #[arg(long)]
-    pub persona: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -113,11 +107,9 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 },
                 profile: AgentProfile {
                     display_name: args.display_name,
-                    title: args.title,
                     avatar: args.avatar,
                     avatar_image: None,
                     color: args.color,
-                    persona: args.persona,
                 },
                 worktree: None,
                 node: args.node,

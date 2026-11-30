@@ -1251,7 +1251,7 @@ async fn get_agent(
     Ok(Json(state.store().get_agent(&AgentKey::parse(&key)).await?))
 }
 
-/// Replaces the agent's card. A new persona reaches the agent when its next session opens.
+/// Replaces the agent's card (display name, avatar, colour).
 async fn update_profile(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
