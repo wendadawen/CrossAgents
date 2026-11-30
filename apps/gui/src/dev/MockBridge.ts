@@ -890,7 +890,7 @@ export class MockBridge implements CrossAgentsBridge {
         if (!a) return notFound(`agent ${decodeURIComponent(m[1])}`);
         // An agent whose conversation the mock never opened still has its driver's capabilities:
         // the hub reports them from the plugin (DOGFOOD §10 第 5 条).
-        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], last_seq: 0 };
+        const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], team: [], last_seq: 0 };
         return json(200, { ...base, agent: a, last_seq: this.seq });
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {

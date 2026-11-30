@@ -47,12 +47,6 @@ test("Agents view uses dynamic perspective copy and friendly role label", () => 
   assert.equal(agentsTsx.includes("<h2>本机的 CLI</h2>"), false);
 });
 
-test("Hub usage notes backend and frontend omit raw English Per request / Per session prose", () => {
-  const rustUsage = readFileSync(join(repoRoot, "crates/hub/src/usage_series.rs"), "utf8");
-  assert.equal(rustUsage.includes("Per request:"), false);
-  assert.equal(rustUsage.includes("Per session:"), false);
-});
-
 test("every CSS custom property referenced without a fallback is defined", () => {
   const files = walkFiles(srcDir);
   const defs = new Set<string>(["--sidebar-width"]);

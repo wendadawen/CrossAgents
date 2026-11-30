@@ -55,7 +55,7 @@ export function listScene(): Scene {
   const linRun = clone(lin, "qr", "running", CROSS);
   state.agents.push(theo, mira, lin, linRun);
 
-  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, created_at: ago(2 * DAY), updated_at: ago(3) };
+  const work: Work = { id: uid(), title: "登录改成扫码配对", repo: CROSS, lead: theo.id, team: [], created_at: ago(2 * DAY), updated_at: ago(3) };
   state.works = [work];
   const team = run({ title: "扫码配对", request: "登录改成扫码配对", planner: theo, worker: lin, team: [lin], status: "running", plan: [planned("qr", "生成二维码", "生成配对二维码", "lin")], minutesAgo: 60 });
   team.work_id = work.id;
