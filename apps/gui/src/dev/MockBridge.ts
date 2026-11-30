@@ -24,7 +24,6 @@ import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
 import type { ExtensionVersion } from "@bindings/ExtensionVersion";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
-import type { ImportableSession } from "@bindings/ImportableSession";
 import type { LandMode } from "@bindings/LandMode";
 import type { Note } from "@bindings/Note";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
@@ -141,8 +140,6 @@ export type MockState = {
   resume?: Record<string, ResumeCommandResponse>;
   /** A workspace's sessions as `GET /v1/session-candidates` answers; a scenario sets what it shows. */
   sessions?: SessionCandidate[];
-  /** Local external CLI sessions as `GET /v1/sessions/import` answers. */
-  importableSessions?: ImportableSession[];
   /** Whether this machine is Windows, which is how `approval.rs` decides Cursor may not run a
    * guarded session; unset: yes, as the GUI is built for Windows. */
   windows?: boolean;
@@ -778,6 +775,18 @@ export class MockBridge implements CrossAgentsBridge {
     if (method === "DELETE" && /^\/v1\/devices\/[^/]+$/.test(p) && s.revokeForbidden)
       return json(403, { error: { code: "forbidden", message: s.revokeForbidden } });
 
+    const workTeam = /^\/v1\/works\/([^/]+)\/team$/.exec(p);
+    if (workTeam && method === "PUT") {
+      const req = body as { members?: string[]; worker?: string };
+      const id = decodeURIComponent(workTeam[1]);
+      const latest = s.runs.filter((d) => d.run.work_id === id).sort((a, b) => a.run.created_at.localeCompare(b.run.created_at)).pop();
+      if (!latest) return json(404, { error: { code: "not_found", message: `no such work ${id}` } });
+      if (!req.members?.length) return json(400, { error: { code: "bad_request", message: "a team needs at least one member" } });
+      latest.run.config.team = req.members;
+      latest.run.config.worker = req.worker ?? req.members[0];
+      this.emit({ type: "run.status_changed", data: { id: latest.run.id, from: latest.run.status, to: latest.run.status, note: null } });
+      return json(200, latest.run);
+    }
     const integration = /^\/v1\/runs\/([^/]+)\/integration$/.exec(p);
     if (integration && method === "GET") return json(200, { outcome: "ok", snapshot: "base", integration: "worker", applied: this.appliedRuns.has(integration[1]) ? "worker" : null });
     const apply = /^\/v1\/runs\/([^/]+)\/apply$/.exec(p);
@@ -1159,7 +1168,6 @@ export class MockBridge implements CrossAgentsBridge {
         if (node && node !== "local") return json(200, { plugins: s.nodePlugins?.[node] ?? [] });
         return json(200, { plugins: s.plugins });
       }
-      if (p === "/v1/sessions/import") return json(200, { candidates: s.importableSessions ?? [] });
       if (p === "/v1/session-candidates") {
         // The policy the sessions would be assigned under: the run named by `?run=`, else the
         // workspace's one plan awaiting approval (session_candidates in crates/hub/src/api.rs).

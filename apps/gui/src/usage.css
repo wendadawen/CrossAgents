@@ -299,39 +299,6 @@
   font-weight: var(--fw-strong);
 }
 
-/* -- 工具: the tabs across its pages (views/ToolTabs.tsx). -- */
-.ca-tool-tabs {
-  display: flex;
-  gap: var(--sp-1);
-  margin-bottom: var(--sp-5);
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.ca-tool-tabs a {
-  flex: none;
-  margin-bottom: -1px;
-  padding: var(--sp-2) var(--sp-3);
-  border-bottom: 2px solid transparent;
-  color: var(--ink-2);
-  font-size: var(--fs-row);
-  text-decoration: none;
-}
-.ca-tool-tabs a:hover {
-  color: var(--ink);
-}
-.ca-tool-strip {
-  flex: none;
-  margin-bottom: 0;
-  padding: 0 var(--sp-4);
-  background: var(--canvas);
-}
-.ca-tool-tabs a.on {
-  border-bottom-color: var(--ink);
-  color: var(--ink);
-  font-weight: var(--fw-medium);
-}
-
 @media (max-width: 759px) {
   .ca-only-wide {
     display: none;

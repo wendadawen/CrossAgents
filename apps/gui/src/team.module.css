@@ -1,0 +1,8 @@
+.team { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.row { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.who { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font-size: var(--text-md); color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.picks[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.line { font-size: var(--text-sm); color: var(--color-text-tertiary); }

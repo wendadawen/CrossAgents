@@ -20,6 +20,10 @@ import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../api";
 import { ApplyButton } from "../apply";
 import { Avatar, Icon, displayName, firstSentence, isAgent } from "../components";
+import { memberOf, createTeammate } from "../teamAgents";
+import { MemberRow, TeamFoot } from "../team";
+import { nextMember, type Member } from "../lib/team";
+import { useNodePlugins } from "../nodes";
 import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
 import { taskState } from "../lib/taskState";
@@ -329,7 +333,7 @@ const NARROW_TASKS = 6;
  * closes itself), and the first tasks, each opening its task. What waits on the person stands
  * above the conversation already (RunNeeds place="top").
  */
-function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: Task[]; lines: Line[]; picker?: ReactNode; selected?: string }) {
+function NarrowSide({ run, tasks, agents, lines, picker, selected }: { run: Run; tasks: Task[]; agents?: Agent[]; lines: Line[]; picker?: ReactNode; selected?: string }) {
   const [all, setAll] = useState(false);
   const word = runWord(run, tasks);
   const shown = all ? lines : lines.slice(0, NARROW_TASKS);
@@ -353,6 +357,7 @@ function NarrowSide({ run, tasks, lines, picker, selected }: { run: Run; tasks: 
         <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
       )}
       <RoundSettings run={run} />
+      <TeamSettings run={run} agents={agents} />
     </div>
   );
 }
@@ -379,13 +384,14 @@ export function RunSide({
   const { narrow } = useSideSlot();
   const lines = linesOf(run, tasks, agents);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
-  if (narrow) return <NarrowSide run={run} tasks={tasks} lines={lines} picker={picker} selected={selected} />;
+  if (narrow) return <NarrowSide run={run} tasks={tasks} agents={agents} lines={lines} picker={picker} selected={selected} />;
   return (
     <div className="ca-work-side">
       <Progress lines={lines} picker={picker} collapse />
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} />
+      <TeamSettings run={run} agents={agents} />
     </div>
   );
 }
@@ -475,6 +481,87 @@ function RoundSettings({ run }: { run: Run }) {
           onChange={(v) => v !== land && void save({ land: v as LandPolicy })}
         />
       </div>
+      {error && (
+        <p className="ca-work-foot-err" role="alert" title={error}>
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 团队, under 设置: who a work group's tasks go to. Each teammate's model and effort change at once
+ * (`setModel`); another vendor or login is a new agent that takes the old one's place; adding and
+ * removing change the team (`PUT /v1/works/{id}/team`). At least one teammate stays.
+ */
+function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
+  const plugins = useNodePlugins();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const workId = run.work_id;
+  if (!workId || !agents) return null;
+  const members = run.config.team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
+  // No teammate yet (a group started without one): its tasks go to copies of the Leader, one at
+  // a time, and the first one added starts out like the Leader.
+  const like = members[members.length - 1] ?? agents.find((a) => a.id === run.planner);
+  if (!like) return null;
+
+  async function apply(change: () => Promise<unknown>) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await change();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
+  const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
+    const worker = run.config.worker === swap?.from ? swap.to : ids.includes(run.config.worker) ? run.config.worker : ids[0];
+    return api.setWorkTeam(workId, { members: ids, worker });
+  };
+  const change = (agent: Agent, next: Member) =>
+    apply(async () => {
+      const was = memberOf(agent);
+      if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
+        await api.setModel(agent.id, next.model, next.effort);
+        return;
+      }
+      const made = await createTeammate(next, run.repo, agent);
+      await setTeam(members.map((a) => (a.id === agent.id ? made.id : a.id)), { from: agent.id, to: made.id });
+    });
+  const add = () =>
+    apply(async () => {
+      const made = await createTeammate(nextMember(members.map(memberOf), memberOf(like)), run.repo, like);
+      await setTeam([...members.map((a) => a.id), made.id]);
+    });
+  const remove = (agent: Agent) => apply(() => setTeam(members.filter((a) => a.id !== agent.id).map((a) => a.id)));
+
+  return (
+    <section className="ca-work-set ca-work-team" aria-label="团队">
+      <div className="ca-work-set-row">
+        <span>团队</span>
+      </div>
+      {members.map((a) => (
+        <MemberRow
+          key={a.id}
+          plugins={plugins.data}
+          value={memberOf(a)}
+          who={
+            <>
+              <Avatar agent={a} size={18} />
+              <span className="truncate">{displayName(a)}</span>
+            </>
+          }
+          disabled={busy}
+          onChange={(next) => void change(a, next)}
+          onRemove={members.length > 1 ? () => void remove(a) : undefined}
+        />
+      ))}
+      <TeamFoot size={members.length} adding={busy} onAdd={() => void add()} />
       {error && (
         <p className="ca-work-foot-err" role="alert" title={error}>
           {error}

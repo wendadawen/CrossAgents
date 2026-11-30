@@ -3,7 +3,7 @@
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { NarrowBackButton } from "../shell/BackButton";
 import { api, errorText } from "../api";
@@ -28,9 +28,17 @@ import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
 import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
+import { QuotaSection } from "./Quota";
+import { GitView } from "./Git";
+import { ExpertiseView } from "./Expertise";
+import { LessonsView } from "./Lessons/Lessons";
+import { NodesView } from "./NodesView";
+import { ExtensionsView } from "../extensions/page/Extensions";
+import { ExtensionDetail } from "../extensions/page/Detail";
 import "../usage.css";
 
-const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
+/** `tool` pages sit under the line in the list: what used to be the separate 工具 pages. */
+const PAGES: { key: string; label: string; icon?: IconName; hint?: string; tool?: boolean }[] = [
   { key: "appearance", label: "个性化", icon: "settings" },
   {
     key: "services",
@@ -57,18 +65,19 @@ const PAGES: { key: string; label: string; icon: IconName; hint?: string }[] = [
     hint: "管理中心与已配对设备，可改名、调整权限或吊销。",
   },
   { key: "about", label: "关于", icon: "info" },
+  { key: "usage", label: "用量", hint: "各账号还剩多少额度、什么时候重置。", tool: true },
+  { key: "git", label: "Git", hint: "项目仓库的分支、提交图和提交详情（只读）。", tool: true },
+  { key: "expertise", label: "偏好", hint: "个人与项目的专长档案。", tool: true },
+  { key: "lessons", label: "经验", hint: "项目的排障记录。", tool: true },
+  { key: "extensions", label: "扩展", hint: "管理扩展：批准新版本、启用或停用。", tool: true },
+  { key: "nodes", label: "节点", hint: "中心与已接入节点，浏览它们的目录。", tool: true },
 ];
 
-const TOOL_LINKS = [
-  { id: "usage", label: "用量" },
-  { id: "git", label: "Git" },
-  { id: "expertise", label: "偏好" },
-  { id: "lessons", label: "经验" },
-  { id: "extensions", label: "扩展" },
-  { id: "nodes", label: "节点" },
-];
-
-export function SettingsView({ page }: { page?: string }) {
+/**
+ * `page` is the section (`#/settings/<page>`), `rest` what follows it (a project for Git, an
+ * extension for 扩展). `children` replaces the section's body: an extension's own page.
+ */
+export function SettingsView({ page, rest = [], children }: { page?: string; rest?: string[]; children?: ReactNode }) {
   // 设备 came after 0.2.6 (docs/API-AUTH.md §4), so it is never inferred from a version: a hub
   // that does not list it hides the entry, and one that answered its request 403 keeps the
   // entry greyed with the hub's message.
@@ -77,7 +86,8 @@ export function SettingsView({ page }: { page?: string }) {
   const lessons = useFeatureSupport("lessons");
   // Kept while the hub has not answered, so opening 设置 → 设备 directly does not flash another
   // page; hidden as soon as the hub says it has no such entry.
-  const pages = PAGES.filter((p) => p.key !== "devices" || !devices.known || devices.show);
+  const hidden = (f: { known: boolean; show: boolean; disabled: boolean }) => f.known && (!f.show || f.disabled);
+  const pages = PAGES.filter((p) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git)) && (p.key !== "lessons" || !hidden(lessons)));
   const normalizedPage = page === "models" || page === "agents" ? "services" : page;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
@@ -126,37 +136,28 @@ export function SettingsView({ page }: { page?: string }) {
       <div className="page ca-set">
         <div className="page-inner settings-layout">
           <nav className="settings-nav" aria-label="设置分类">
-            {pages.map((p) => {
+            {pages.map((p, i) => {
               const off = p.key === "devices" && devices.disabled;
               const isActive = p.key === activeKey;
               const value = isNarrow ? valueOf(p.key) : undefined;
               return (
-                <button
-                  key={p.key}
-                  className={isActive ? "on" : ""}
-                  aria-current={isActive ? "page" : undefined}
-                  aria-disabled={off || undefined}
-                  title={off ? devices.reason : p.hint}
-                  disabled={off}
-                  onClick={() => navigate("settings", p.key)}
-                >
-                  <span className="ca-set-nav-label">{p.label}</span>
-                  {value && <span className="ca-set-nav-value">{value}</span>}
-                  <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
-                </button>
+                <Fragment key={p.key}>
+                  {p.tool && !pages[i - 1]?.tool && <div className="ca-set-nav-sep" role="separator" />}
+                  <button
+                    className={isActive ? "on" : ""}
+                    aria-current={isActive ? "page" : undefined}
+                    aria-disabled={off || undefined}
+                    title={off ? devices.reason : p.hint}
+                    disabled={off}
+                    onClick={() => navigate("settings", p.key)}
+                  >
+                    <span className="ca-set-nav-label">{p.label}</span>
+                    {value && <span className="ca-set-nav-value">{value}</span>}
+                    <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
+                  </button>
+                </Fragment>
               );
             })}
-            {/* Until 面板 (round 4) and 设置 (round 5) take these pages over: the icon bar that led
-                to them is gone, so they are entered from here (docs/design/v5 ARCHITECTURE §4.1). */}
-            <div className="ca-set-nav-sep" role="separator" />
-            {TOOL_LINKS.filter((l) => l.id !== "git" || (git.show && !git.disabled))
-              .filter((l) => l.id !== "lessons" || (lessons.show && !lessons.disabled))
-              .map((l) => (
-                <button key={l.id} onClick={() => navigate(l.id)}>
-                  <span className="ca-set-nav-label">{l.label}</span>
-                  <ChevronRight size={16} className="settings-nav-chevron ca-only-narrow" aria-hidden="true" />
-                </button>
-              ))}
           </nav>
           <div className="settings">
             {!isNarrow && (
@@ -164,12 +165,41 @@ export function SettingsView({ page }: { page?: string }) {
                 {current.label}
               </h1>
             )}
-            {current.key === "services" ? <ServicesPage /> : current.key === "network" ? <NetworkPage /> : current.key === "connection" ? <ConnectionPage /> : current.key === "devices" ? <DevicesPage /> : current.key === "about" ? <AboutPage /> : <AppearancePage />}
+            {children ?? <SettingsBody page={current.key} rest={rest} />}
           </div>
         </div>
       </div>
     </>
   );
+}
+
+function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
+  switch (page) {
+    case "services":
+      return <ServicesPage />;
+    case "network":
+      return <NetworkPage />;
+    case "connection":
+      return <ConnectionPage />;
+    case "devices":
+      return <DevicesPage />;
+    case "about":
+      return <AboutPage />;
+    case "usage":
+      return <QuotaSection />;
+    case "git":
+      return <GitView path={rest[0]} />;
+    case "expertise":
+      return <ExpertiseView />;
+    case "lessons":
+      return <LessonsView />;
+    case "extensions":
+      return rest[0] ? <ExtensionDetail name={rest[0]} /> : <ExtensionsView />;
+    case "nodes":
+      return <NodesView />;
+    default:
+      return <AppearancePage />;
+  }
 }
 
 function AppearancePage() {

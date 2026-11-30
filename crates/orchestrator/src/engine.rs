@@ -125,7 +125,6 @@ impl SessionCandidate {
 #[derive(Debug, Clone, Default)]
 pub struct Approval {
     pub policy: Option<RunPolicy>,
-    pub max_parallel: Option<u32>,
     /// Who works on each task, by task key: a worker, or `None` for the run's default.
     pub assignees: Vec<(String, Option<AgentId>)>,
 }
@@ -717,7 +716,7 @@ impl Orchestrator {
             .clone()
             .unwrap_or_else(|| planner.home().to_path_buf());
         let mut new = new;
-        let team = self.gather_team(&new.config, &repo).await?;
+        let team = self.gather_team(&new.config).await?;
         new.config.team = team.iter().map(|a| a.id).collect();
         // The layers one flag used to carry (docs/tasks/LEAD.md §11): a directory outside
         // version control has its lead and its work in it; a repository follows the
@@ -1219,44 +1218,24 @@ impl Orchestrator {
         Ok((copy, true))
     }
 
-    /// The run's team: the given teammates, any session at all, or else the workspace's
-    /// sessions made as workers or reviewers (clones live in worktrees, so they are not picked
-    /// up). Chat sessions are left out of that default only to keep the roster short: the
-    /// kickoff lists them as the workspace's sessions, and the lead may name any of them. The
-    /// run's worker and reviewer always belong to it, first.
-    async fn gather_team(&self, config: &RunConfig, repo: &Path) -> Result<Vec<Agent>, CoreError> {
+    /// The run's team: exactly the given teammates, plus the run's worker and reviewer. With
+    /// none given, just the default worker (nobody when that is the lead: its copies are no
+    /// teammates, the team is then empty and counts as one implicit member). The team follows
+    /// the work group: later rounds copy it, and `PUT /v1/works/{id}/team` changes it.
+    pub(crate) async fn gather_team(&self, config: &RunConfig) -> Result<Vec<Agent>, CoreError> {
         let mut team: Vec<Agent> = Vec::new();
         let mut add = |agent: Agent| {
             if !team.iter().any(|a| a.id == agent.id) {
                 team.push(agent);
             }
         };
-        for id in [Some(config.worker), config.reviewer].into_iter().flatten() {
-            let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
-            // No worker was given, so tasks default to copies of the lead: it is not a
-            // teammate the lead assigns to.
-            if agent.role != Role::Planner {
-                add(agent);
-            }
+        let worker = self.store.get_agent(&AgentKey::Id(config.worker)).await?;
+        if worker.role != Role::Planner {
+            add(worker);
         }
-        if config.team.is_empty() {
-            for agent in self.store.list_agents().await? {
-                // The workspace's own sessions, not the executions runs started in it.
-                let execution = matches!(
-                    self.store.claim_of(agent.id).await?,
-                    Some(claim) if claim.fresh
-                );
-                if agent.role != Role::Planner
-                    && agent.home() == repo
-                    && agent.archived_at.is_none()
-                    && !execution
-                {
-                    add(agent);
-                }
-            }
-        } else {
-            for id in &config.team {
-                add(self.store.get_agent(&AgentKey::Id(*id)).await?);
+        if !config.team.is_empty() {
+            for id in config.team.iter().copied().chain(config.reviewer) {
+                add(self.store.get_agent(&AgentKey::Id(id)).await?);
             }
         }
         Ok(team)
@@ -1496,17 +1475,6 @@ impl Orchestrator {
         if let Some(policy) = approval.policy {
             changes.extend(policy_changes(&run.config.policy, &policy));
             run.config.policy = policy;
-        }
-        if let Some(n) = approval.max_parallel {
-            let n = if run.leads_in_place() && !run.versioned() {
-                1
-            } else {
-                n.max(1)
-            };
-            if n != run.config.max_parallel {
-                changes.push(format!("at most {n} task(s) run at a time"));
-            }
-            run.config.max_parallel = n;
         }
         for (key, worker) in approval.assignees {
             let Some(index) = run.plan.iter().position(|t| t.key == key) else {
@@ -1838,9 +1806,23 @@ The person changed: {}",
         // A stage whose tasks have all ended wakes the lead, before the next one is
         // released (docs/research/multica.md §2.2, `crate::stage`).
         self.wake_stages(run, &tasks).await?;
-        let ready: Vec<Task> = plan::ready_tasks(&tasks, run.config.max_parallel)
+        // Each teammate does one task at a time; a directory outside version control is one
+        // place, so one task at a time there whoever does it (docs: the team is the limit).
+        let roster = plan::Roster {
+            default: run.config.worker,
+            team: run.config.team.clone(),
+            serial: run.leads_in_place() && !run.versioned(),
+        };
+        let ready: Vec<Task> = plan::ready_tasks(&tasks, &roster)
             .into_iter()
-            .cloned()
+            .map(|r| {
+                let mut task = r.task.clone();
+                // No assignee: the task goes to the idle teammate picked for it.
+                if task.worker_template.is_none() && r.member != run.config.worker {
+                    task.worker_template = Some(r.member);
+                }
+                task
+            })
             .collect();
         for mut task in ready {
             let itself = !task.worker_fresh && !task.escalated;

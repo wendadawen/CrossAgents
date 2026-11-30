@@ -51,11 +51,9 @@ pub struct StartArgs {
     #[arg(long)]
     pub title: Option<String>,
     #[arg(long)]
-    pub max_parallel: Option<u32>,
-    #[arg(long)]
     pub max_attempts: Option<u32>,
     /// Teammates the planner may assign tasks to (repeat or comma-separate); default:
-    /// every worker and reviewer registered in the planner's repository.
+    /// just the worker.
     #[arg(long, value_delimiter = ',')]
     pub team: Vec<String>,
     /// Have the lead work in your own directory, with the session and branch you have, and
@@ -161,7 +159,7 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             escalate: start.escalate,
             reviewer: start.reviewer,
             auto_approve: start.no_approve,
-            max_parallel: start.max_parallel,
+            max_parallel: None,
             max_attempts: start.max_attempts,
             team: (!start.team.is_empty()).then_some(start.team),
             policy: start

@@ -101,7 +101,7 @@ export type ExtensionCa = {
     register(tool: string, render: (context: ExtensionCardContext) => React.ReactNode): void;
   };
   styles: { add(path: string): void };
-  hub: { request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> };
+  hub: { request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<unknown> };
   events: {
     on(listener: (event: HubEvent) => void): () => void;
     on(type: string, listener: (event: HubEvent) => void): () => void;
@@ -147,7 +147,7 @@ export type ExtensionsSnapshot = {
 export type ExtensionHostOptions = {
   list(): Promise<ExtensionInfo[]>;
   importModule(url: string): Promise<unknown>;
-  request(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown>;
+  request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<unknown>;
   callTool(extension: string, tool: string, input: JsonValue): Promise<ExtensionCallAccepted>;
   getCall(id: string): Promise<ExtensionCallResponse>;
   cancelCall(id: string): Promise<unknown>;

@@ -22,7 +22,7 @@ function walkFiles(dir: string): string[] {
 }
 
 test("Usage view uses unified InfoTip instead of local Info popover", () => {
-  const usageTsx = readGui("views/Usage.tsx");
+  const usageTsx = readGui("views/Quota.tsx");
   const usageCss = readGui("usage.css");
   assert.equal(/\bfunction\s+Info\s*\(/.test(usageTsx), false);
   assert.equal(/\.usage-info\b/.test(usageCss), false);
@@ -168,7 +168,7 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   const agentsTsx = readGui("views/Agents.tsx");
   const connectionTsx = readGui("views/Connection.tsx");
   const networkTsx = readGui("views/Network.tsx");
-  const usageTsx = readGui("views/Usage.tsx");
+  const usageTsx = quotaTsx;
 
   assert.equal(settingsTsx.includes('key: "services"'), true);
   assert.equal(settingsTsx.includes('label: "AI 服务"'), true);

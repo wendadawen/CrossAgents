@@ -50,6 +50,88 @@ fn brief_of(item: &HumanItem) -> String {
 }
 
 impl Orchestrator {
+    /// Sets the team of a work group: the latest round's `config.team` (an open round uses it
+    /// at once; an ended one hands it to the next round, which copies its config). `members`
+    /// are the whole team, in order; at least one, each existing and not archived, and never
+    /// the group's lead. The default worker is `worker` when it is a member, else stays as it
+    /// was when still a member, else the first member. A removed teammate's running task goes
+    /// on; it only gets no new one. An open round's lead hears who is on the team now.
+    pub async fn set_work_team(
+        &self,
+        id: WorkId,
+        members: Vec<AgentId>,
+        worker: Option<AgentId>,
+    ) -> Result<Run, CoreError> {
+        let work = self.store().get_work(id).await?;
+        let mut team: Vec<AgentId> = Vec::new();
+        for member in members {
+            if !team.contains(&member) {
+                team.push(member);
+            }
+        }
+        if team.is_empty() {
+            return Err(CoreError::Conflict("a team needs at least one member".into()));
+        }
+        for member in &team {
+            let agent = self.store().get_agent(&AgentKey::Id(*member)).await?;
+            if agent.id == work.lead {
+                return Err(CoreError::Conflict(format!(
+                    "{} leads this work group and cannot be on its team",
+                    agent.name
+                )));
+            }
+            if agent.archived_at.is_some() {
+                return Err(CoreError::Conflict(format!(
+                    "{} is archived and cannot be on the team",
+                    agent.name
+                )));
+            }
+        }
+        let latest = self
+            .store()
+            .list_runs()
+            .await?
+            .into_iter()
+            .find(|r| r.work_id == Some(id))
+            .ok_or_else(|| CoreError::Conflict("this work group has no round yet".into()))?;
+        let _guard = self.lock(latest.id).await;
+        let mut run = self.store().get_run(latest.id).await?;
+        run.config.worker = match worker {
+            Some(w) if team.contains(&w) => w,
+            _ if team.contains(&run.config.worker) => run.config.worker,
+            _ => team[0],
+        };
+        run.config.team = team.clone();
+        run.updated_at = Utc::now();
+        self.store().update_run(&run).await?;
+        if !run.status.is_terminal() {
+            let mut names = Vec::new();
+            for member in &team {
+                let agent = self.store().get_agent(&AgentKey::Id(*member)).await?;
+                names.push(if *member == run.config.worker {
+                    format!("{} (default)", agent.name)
+                } else {
+                    agent.name
+                });
+            }
+            self.notice(
+                run.planner,
+                &format!("run:{}:team", run.id),
+                &format!(
+                    "The team changed: now {}. Each teammate does one task at a time, so at most {} task(s) run at once; a task with no assignee goes to whoever is idle. A removed teammate finishes the task they are on and gets no new one.",
+                    names.join(", "),
+                    team.len()
+                ),
+                crossagents_core::NoticeClass::Batch,
+            )
+            .await;
+            if run.status == RunStatus::Running {
+                self.schedule(&mut run).await?;
+            }
+        }
+        Ok(run)
+    }
+
     pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
         #[cfg(test)]
         {

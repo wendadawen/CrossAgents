@@ -59,6 +59,12 @@ impl TestHub {
             .bearer_auth(&self.hub.token)
     }
 
+    fn put(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .put(self.url(path))
+            .bearer_auth(&self.hub.token)
+    }
+
     fn delete(&self, path: &str) -> reqwest::RequestBuilder {
         self.client
             .delete(self.url(path))
@@ -2055,6 +2061,150 @@ async fn a_work_group_can_be_renamed() {
         .await
         .unwrap();
     assert_eq!(res.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+/// `PUT /v1/works/{id}/team` sets the latest round's team: at least one member, never the
+/// lead; the default worker is the asked one, else the old one while still a member, else the
+/// first member.
+#[tokio::test]
+async fn a_work_groups_team_is_set_on_its_latest_round() {
+    use std::path::PathBuf;
+
+    use crossagents_core::{RunConfig, RunStatus, Work, WorkId};
+
+    let t = TestHub::start().await;
+    let store = t.hub.bus.store().clone();
+    let mut ids = Vec::new();
+    for name in ["lead", "ann", "bob", "cy"] {
+        let agent: Agent = t.create(name).await.json().await.unwrap();
+        ids.push(agent.id);
+    }
+    let (lead, ann, bob, cy) = (ids[0], ids[1], ids[2], ids[3]);
+    let now = chrono::Utc::now();
+    let work = Work {
+        id: WorkId::new(),
+        title: "团队".into(),
+        repo: PathBuf::from("/repo"),
+        lead,
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_work(&work).await.unwrap();
+    let run = crossagents_core::Run {
+        origin_chat_id: None,
+        work_id: Some(work.id),
+        continuation: None,
+        landed: None,
+        lead_note: None,
+        summary: None,
+        checks: Vec::new(),
+        checks_state: None,
+        id: crossagents_core::RunId::new(),
+        title: "r".into(),
+        request: "r".into(),
+        planner: lead,
+        status: RunStatus::Completed,
+        config: RunConfig {
+            worker: lead,
+            escalate: None,
+            reviewer: None,
+            auto_approve: false,
+            max_parallel: 1,
+            max_attempts: 1,
+            team: Vec::new(),
+            policy: Default::default(),
+        },
+        repo: PathBuf::from("/repo"),
+        base_branch: "main".into(),
+        branch: "crossagents/team".into(),
+        in_place: false,
+        mode: None,
+        note: None,
+        plan: Vec::new(),
+        checks_snapshot: None,
+        checks_commit: None,
+        nothing_to_land: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_run(&run).await.unwrap();
+    let path = format!("/v1/works/{}/team", work.id);
+
+    // Names or ids; the worker defaults to the first member when the old one is no member.
+    let updated: Run = t
+        .put(&path)
+        .json(&json!({ "members": ["ann", bob.to_string()] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated.config.team, [ann, bob]);
+    assert_eq!(updated.config.worker, ann);
+    assert_eq!(store.get_run(run.id).await.unwrap().config.team, [ann, bob]);
+
+    // The asked worker, when a member.
+    let updated: Run = t
+        .put(&path)
+        .json(&json!({ "members": ["ann", "bob", "cy"], "worker": "cy" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!((updated.config.team.len(), updated.config.worker), (3, cy));
+    // Not asked: the old one stays while it is a member.
+    let updated: Run = t
+        .put(&path)
+        .json(&json!({ "members": ["bob", "cy"] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated.config.worker, cy);
+    // Asked, but not a member: ignored.
+    let updated: Run = t
+        .put(&path)
+        .json(&json!({ "members": ["bob", "cy"], "worker": "ann" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated.config.worker, cy);
+
+    // Refused: nobody, the lead, an unknown agent. The team stays.
+    for body in [
+        json!({ "members": [] }),
+        json!({ "members": ["ann", "lead"] }),
+    ] {
+        let res = t.put(&path).json(&body).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::CONFLICT, "{body}");
+    }
+    let res = t
+        .put(&path)
+        .json(&json!({ "members": ["nobody"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        store.get_run(run.id).await.unwrap().config.team,
+        [bob, cy]
+    );
+    // An unknown group is not found.
+    let res = t
+        .put(&format!("/v1/works/{}/team", WorkId::new()))
+        .json(&json!({ "members": ["ann"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 /// A long session (400 turns, ~16k events, plus another agent's events in between): how long

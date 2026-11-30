@@ -31,13 +31,6 @@ export function isSettingsRoot(route: readonly string[]): boolean {
   return route[0] === "settings" && !route[1];
 }
 
-/** The 工具 pages that carry its tabs and keep the tab bar: Git, 偏好, 经验, 扩展 (the list), 节点. */
-export function isToolRoot(route: readonly string[]): boolean {
-  const [section = "", second] = route;
-  if (section === "extensions") return !second;
-  return section === "git" || section === "expertise" || section === "lessons" || section === "nodes";
-}
-
 /**
  * Semantic parent route for back navigation (`null` at the app root `#/`).
  * Keeps transient detail pages from ping-ponging and steps hierarchically out of nested views.
@@ -45,11 +38,9 @@ export function isToolRoot(route: readonly string[]): boolean {
 export function parentRouteOf(route: readonly string[]): string[] | null {
   const [section = "", second, third] = route;
   if (!section) return null;
-  if (section === "usage" || isToolRoot(route)) return [];
-  if (section === "settings") return second ? ["settings"] : [];
+  if (section === "settings") return third ? ["settings", second] : second ? ["settings"] : [];
   if (section === "agents") return ["settings"];
-  if (section === "ext") return ["extensions"];
-  if (section === "extensions") return ["extensions"];
+  if (section === "ext") return ["settings", "extensions"];
   if (section === "runs") {
     if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
       return ["runs", second];
