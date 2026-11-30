@@ -303,8 +303,9 @@ export function TerminalScope({ follow, run }: { follow?: string; run?: string }
   const agent = follow ? agents.data?.find((a) => isAgent(a, follow)) : undefined;
   const detail = useHubData(() => (run ? api.getRun(run) : Promise.resolve(null)), [run], () => false);
   const repo = run && detail.data?.run.id === run ? detail.data.run.repo : undefined;
-  const project = agent ? (isChat(agent) ? CHATS : wsKey(homeOf(agent))) : repo ? wsKey(repo) : null;
-  const cwd = agent?.cwd ?? repo ?? null;
+  // A round's own directory wins over its Leader's (a work group follows both).
+  const project = repo ? wsKey(repo) : agent ? (isChat(agent) ? CHATS : wsKey(homeOf(agent))) : null;
+  const cwd = repo ?? agent?.cwd ?? null;
   useEffect(() => {
     scope = project && cwd ? { project, cwd } : null;
     changed();
