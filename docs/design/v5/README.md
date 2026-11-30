@@ -358,11 +358,11 @@ v5 新增：
 
 ## 7. 原型和截图
 
-打开 `prototype.html`（`python3 -m http.server` 起在本目录即可）。顶部原型工具条：画面、预览宽度（全宽 / 手机 390）、浅色 / 深色。地址参数：`screen=list|new|chat|plan|team|panel|done|settings`、`set=general|services|usage|devices|network|memory|ext|about`、`theme=light|dark`、`frame=390`、`bare=1`（隐藏工具条）。
+打开 `prototype.html`（`python3 -m http.server` 起在本目录即可）。顶部原型工具条：画面、预览宽度（全宽 / 手机 390）、浅色 / 深色。地址参数：`screen=list|new|chat|plan|team|panel|done|settings`、`set=general|services|usage|devices|network|memory|ext|about`、`theme=light|dark`、`frame=390`、`bare=1`（隐藏工具条）。手机浏览器里直接打开也可以：页面高度跟着可见区域走（`100dvh`），工具条只剩一行（画面和亮暗），输入框和列表底部让出系统手势条的安全区。
 
 可以点的：列表行进对话、等你卡片上的按钮、过程展开、「第 N 轮」展开、计划 / 合并 开关、批准、合并到 main、面板按钮和标签、名片、⋯、设置各项、外观切换；手机上的返回。
 
-`shots/` 命名：`d-` 桌面 1440×900，`p-` 手机 390×844（2 倍图），后缀 `-light` / `-dark`。用本机 Chrome 无头模式拍（手机图是原型的 390 预览框，`shot=1` 时预览框贴在左上角），没有装任何东西。
+`shots/` 命名：`d-` 桌面 1440×900，`p-` 手机 390×844（2 倍图），后缀 `-light` / `-dark`。用本机 Chrome 无头模式拍（手机图是原型的 390 预览框，`shot=1` 时预览框贴在左上角），没有装任何东西。`real-390-list` / `real-390-team` / `real-390-settings` 是不用预览框、把视口直接设成 390×844 拍的，相当于在手机上直接打开（无头 Chrome 的窗口宽度最小约 500，所以这几张用 DevTools 协议做设备模拟，不是简单把窗口缩到 390）；`real-1440-team` 是桌面全宽带工具条的样子。
 
 | 画面 | 文件 |
 |---|---|

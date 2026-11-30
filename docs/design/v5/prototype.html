@@ -200,6 +200,7 @@
 /* ───────── 基础 ───────── */
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+body { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
 body {
   background: var(--color-canvas);
   color: var(--color-text);
@@ -228,12 +229,19 @@ svg.i.lg { width: var(--icon-lg); height: var(--icon-lg); }
 .proto-bar b { color: var(--color-text); font-weight: var(--weight-medium); }
 .proto-bar select { background: var(--color-raised); border: 1px solid var(--color-line); border-radius: var(--radius-sm); padding: 2px var(--space-2); }
 body.bare .proto-bar { display: none; }
-.stage { height: calc(100vh - 41px); }
-body.bare .stage { height: 100vh; }
+.proto-bar { flex: none; padding-top: max(var(--space-2), env(safe-area-inset-top)); }
+.stage { flex: 1; min-height: 0; }
+/* 手机上直接打开：工具条保持一行，只留画面和亮暗 */
+@media (max-width: 599px) {
+  .proto-bar { flex-wrap: nowrap; gap: var(--space-2); padding-inline: var(--space-4); }
+  .proto-bar b, .proto-bar .frame-seg, .proto-bar .pick-label { display: none; }
+  .proto-bar label { min-width: 0; flex: 1; display: flex; }
+  .proto-bar select { min-width: 0; flex: 1; }
+}
 body.framed .stage { display: grid; place-items: center; background: var(--color-sidebar); padding: var(--space-4); overflow: auto; }
 body.shot .stage { display: block; padding: 0; }
 body.shot.framed .host { position: fixed; left: 0; top: 0; border: 0; border-radius: 0; box-shadow: none; }
-body.framed .host { width: 390px; height: 844px; max-height: 100%; border: 1px solid var(--color-line-strong); border-radius: 28px; overflow: hidden; box-shadow: var(--shadow-overlay); }
+body.framed .host { width: 390px; height: 844px; max-width: 100%; max-height: 100%; border: 1px solid var(--color-line-strong); border-radius: 28px; overflow: hidden; box-shadow: var(--shadow-overlay); }
 
 /* ───────── 外壳：一套布局，靠容器查询适配 ───────── */
 .host { container: app / inline-size; height: 100%; background: var(--color-canvas); }
@@ -338,7 +346,7 @@ body.framed .host { width: 390px; height: 844px; max-height: 100%; border: 1px s
 .row[aria-current="true"] { background: var(--color-selected); }
 .row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row time { font-size: var(--text-xs); color: var(--color-text-tertiary); }
-.side-foot { flex: none; border-top: 1px solid var(--color-line); padding: var(--space-2); display: flex; align-items: center; gap: var(--space-1); }
+.side-foot { flex: none; border-top: 1px solid var(--color-line); padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: var(--space-1); }
 
 /* 等你：整个产品里最显眼的一块，也是唯一用暖色的地方 */
 .waits { margin: var(--space-1) 0 var(--space-2); display: grid; gap: var(--space-2); }
@@ -428,7 +436,7 @@ button.task:hover { background: var(--color-hover); }
 .policy label { display: inline-flex; align-items: center; gap: var(--space-2); }
 
 /* ───────── 输入框和它上面的「等你」 ───────── */
-.dock { flex: none; padding: 0 var(--gutter) var(--space-4); }
+.dock { flex: none; padding: 0 var(--gutter) calc(var(--space-4) + env(safe-area-inset-bottom)); }
 .dock-in { max-width: var(--content-width); margin: 0 auto; display: grid; gap: var(--space-2); }
 .dock .wait-card { box-shadow: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); }
 .dock .wait-card .what { flex: 1 1 200px; min-width: 0; }
@@ -454,7 +462,7 @@ button.task:hover { background: var(--color-hover); }
 .tabs button { display: inline-flex; align-items: center; gap: 6px; height: var(--hit); padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--color-text-secondary); white-space: nowrap; }
 .tabs button:hover { background: var(--color-hover); }
 .tabs button[aria-selected="true"] { background: var(--color-selected); color: var(--color-text); }
-.pane { display: none; flex: 1; overflow: auto; min-height: 0; }
+.pane { display: none; flex: 1; overflow: auto; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
 .panel[data-tab="changes"] .pane[data-p="changes"],
 .panel[data-tab="files"] .pane[data-p="files"],
 .panel[data-tab="term"] .pane[data-p="term"],
@@ -478,7 +486,7 @@ button.task:hover { background: var(--color-hover); }
 .set { flex: 1; display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 0; }
 .set-nav { border-right: 1px solid var(--color-line); padding: var(--space-3) var(--space-2); overflow-y: auto; display: grid; align-content: start; gap: 2px; }
 .set-nav .row svg { color: var(--color-text-secondary); }
-.set-page { overflow-y: auto; min-height: 0; }
+.set-page { overflow-y: auto; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
 .set-sec { display: none; max-width: 640px; padding: var(--space-5) var(--gutter) var(--space-7); }
 .set-sec h2 { margin: 0 0 var(--space-4); font-size: var(--text-xl); font-weight: var(--weight-medium); }
 .set-sec h3 { margin: var(--space-5) 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-secondary); }
@@ -572,8 +580,8 @@ code, pre, .mono, .diff, .diff *, .term, .file-link, pre.code { font-variant-lig
 
 <div class="proto-bar">
   <b>CrossAgents v5 原型</b>
-  <label>画面
-    <select id="pick-screen">
+  <label><span class="pick-label">画面</span>
+    <select id="pick-screen" aria-label="画面">
       <option value="list">对话列表</option>
       <option value="new">新对话</option>
       <option value="chat">普通对话</option>
@@ -584,7 +592,7 @@ code, pre, .mono, .diff, .diff *, .term, .file-link, pre.code { font-variant-lig
       <option value="settings">设置</option>
     </select>
   </label>
-  <span class="seg" role="group" aria-label="预览宽度"><button data-frame="0" aria-pressed="true">全宽</button><button data-frame="1" aria-pressed="false">手机 390</button></span>
+  <span class="seg frame-seg" role="group" aria-label="预览宽度"><button data-frame="0" aria-pressed="true">全宽</button><button data-frame="1" aria-pressed="false">手机 390</button></span>
   <span class="seg" role="group" aria-label="主题"><button data-theme-set="light">浅色</button><button data-theme-set="dark">深色</button></span>
 </div>
 
@@ -1062,7 +1070,7 @@ $ </div></div>
     if (screen === 'settings' && !app.dataset.set && !narrow()) setPage('general');
     document.querySelectorAll('.side .row[data-row]').forEach(r => r.setAttribute('aria-current', String(r.dataset.row === view)));
     document.getElementById('pick-screen').value = screen;
-    const u = new URL(location.href); u.searchParams.set('screen', screen); history.replaceState(null, '', u);
+    const u = new URL(location.href); u.searchParams.set('screen', screen); try { history.replaceState(null, '', u); } catch (e) {}
   }
   function setPage(key) {
     if (key) app.dataset.set = key; else delete app.dataset.set;
