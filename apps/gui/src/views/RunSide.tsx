@@ -30,6 +30,7 @@ import { InlineNeeds } from "../inlineask";
 import { canReset, failureText, isExhausted, resetBody } from "../lib/continuation";
 import { useSideSlot } from "./Session";
 import "../work.css";
+import styles from "./RunSide.module.css";
 
 /* ---- Words ------------------------------------------------------------------------------- */
 
@@ -578,7 +579,7 @@ export function TeamPanel({
           value={memberOf(a)}
           who={
             <>
-              <a className="ca-work-member" href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+              <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
                 <Avatar agent={a} size={18} />
                 <span className="truncate">{displayName(a)}</span>
               </a>
