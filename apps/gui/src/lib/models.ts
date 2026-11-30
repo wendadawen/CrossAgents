@@ -54,9 +54,10 @@ export function accountOf(agent: { config: unknown }): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
-/** The cheaper sibling a lead's workers use: a haiku / mini / flash model, else the lead's own. */
+/** The model a new teammate starts on: the vendor's middle tier (a Sonnet) when it has one, else
+ *  the Leader's own. Not the smallest tier: the person does not want Haiku-class workers. */
 export function workerModelFor(models: string[], lead: string): string {
-  return models.find((m) => /haiku|mini|flash|lite/i.test(m)) ?? lead;
+  return models.find((m) => /sonnet/i.test(m)) ?? lead;
 }
 
 const slugOf = (model: string) =>

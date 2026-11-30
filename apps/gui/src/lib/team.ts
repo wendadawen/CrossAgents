@@ -13,7 +13,7 @@ export type Member = Choice & { effort: string };
 
 export const DEFAULT_TEAM_SIZE = 2;
 
-/** `n` teammates on the Leader's login, each on the cheaper sibling of the Leader's model. */
+/** `n` teammates on the Leader's login, each on its vendor's Sonnet (else the Leader's model). */
 export function defaultTeam(leader: Choice, models: string[], n = DEFAULT_TEAM_SIZE): Member[] {
   const model = workerModelFor(models, leader.model);
   return Array.from({ length: n }, () => ({ plugin: leader.plugin, model, ...(leader.account ? { account: leader.account } : {}), effort: "" }));
@@ -42,9 +42,10 @@ export function teamOffered(team: Member[], offered: { name: string; models: str
   return team.every((m) => offered.some((p) => p.name === m.plugin && p.models.includes(m.model)));
 }
 
-/** "2 人 · 最多同时做 2 个任务". */
-export function teamLine(members: number, parallel: number): string {
-  return `${members} 人 · 最多同时做 ${parallel} 个任务`;
+/** "2 人 · 最多同时做 2 个任务": each teammate does one task at a time, so the team is the limit. */
+export function teamLine(members: number): string {
+  if (members === 0) return "还没有队员 · 任务由 Leader 的副本一个一个做";
+  return `${members} 人 · 最多同时做 ${members} 个任务`;
 }
 
 /** The caps typed on the form ($, minutes, thousands of tokens), blank for none. */

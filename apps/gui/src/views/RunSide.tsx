@@ -502,7 +502,10 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
   const workId = run.work_id;
   if (!workId || !agents) return null;
   const members = run.config.team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
-  if (members.length === 0) return null;
+  // No teammate yet (a group started without one): its tasks go to copies of the Leader, one at
+  // a time, and the first one added starts out like the Leader.
+  const like = members[members.length - 1] ?? agents.find((a) => a.id === run.planner);
+  if (!like) return null;
 
   async function apply(change: () => Promise<unknown>) {
     setBusy(true);
@@ -527,13 +530,12 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
         await api.setModel(agent.id, next.model, next.effort);
         return;
       }
-      const made = await createTeammate(next, agent.cwd, agent);
+      const made = await createTeammate(next, run.repo, agent);
       await setTeam(members.map((a) => (a.id === agent.id ? made.id : a.id)), { from: agent.id, to: made.id });
     });
   const add = () =>
     apply(async () => {
-      const last = members[members.length - 1];
-      const made = await createTeammate(nextMember(members.map(memberOf), memberOf(last)), last.cwd, last);
+      const made = await createTeammate(nextMember(members.map(memberOf), memberOf(like)), run.repo, like);
       await setTeam([...members.map((a) => a.id), made.id]);
     });
   const remove = (agent: Agent) => apply(() => setTeam(members.filter((a) => a.id !== agent.id).map((a) => a.id)));
@@ -559,7 +561,7 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
           onRemove={members.length > 1 ? () => void remove(a) : undefined}
         />
       ))}
-      <TeamFoot size={members.length} parallel={run.config.max_parallel} adding={busy} onAdd={() => void add()} />
+      <TeamFoot size={members.length} adding={busy} onAdd={() => void add()} />
       {error && (
         <p className="ca-work-foot-err" role="alert" title={error}>
           {error}

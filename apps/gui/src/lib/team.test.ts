@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { budgetOf, defaultTeam, nextMember, parseTeam, teamLine, teamOffered } from "./team.ts";
 
-test("the default team is two on the Leader's login and the cheaper sibling of its model", () => {
+test("the default team is two on the Leader's login, on the vendor's Sonnet", () => {
   const team = defaultTeam({ plugin: "claude", model: "claude-opus-5-5", account: "a1" }, ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
   assert.equal(team.length, 2);
   for (const m of team) {
@@ -10,7 +10,8 @@ test("the default team is two on the Leader's login and the cheaper sibling of i
     assert.equal(m.account, "a1");
     assert.equal(m.effort, "");
   }
-  assert.equal(team[0].model, team[1].model);
+  assert.equal(team[0].model, "claude-sonnet-5-5");
+  assert.equal(team[1].model, "claude-sonnet-5-5");
 });
 
 test("a member added follows the last one", () => {
@@ -34,7 +35,8 @@ test("a team is offered when every model is", () => {
 });
 
 test("the line under the team and the budget caps", () => {
-  assert.equal(teamLine(2, 2), "2 人 · 最多同时做 2 个任务");
+  assert.equal(teamLine(2), "2 人 · 最多同时做 2 个任务");
+  assert.equal(teamLine(0), "还没有队员 · 任务由 Leader 的副本一个一个做");
   assert.deepEqual(budgetOf("", "", ""), { max_usd: null, max_minutes: null, max_tokens: null });
   assert.deepEqual(budgetOf("5", "90", "200"), { max_usd: 5, max_minutes: 90, max_tokens: 200000 });
   assert.deepEqual(budgetOf("-1", "0", "abc"), { max_usd: null, max_minutes: null, max_tokens: null });

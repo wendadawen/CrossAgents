@@ -73,13 +73,13 @@ export function MemberRow({
 }
 
 /** "+ 添加队员", and the line that says how many work at once. */
-export function TeamFoot({ size, parallel, adding, onAdd }: { size: number; parallel: number; adding?: boolean; onAdd: () => void }) {
+export function TeamFoot({ size, adding, onAdd }: { size: number; adding?: boolean; onAdd: () => void }) {
   return (
     <div className={styles.foot}>
       <button type="button" className="ghost small" disabled={adding} onClick={onAdd}>
         + 添加队员
       </button>
-      <span className={styles.line}>{teamLine(size, parallel)}</span>
+      <span className={styles.line}>{teamLine(size)}</span>
     </div>
   );
 }
@@ -98,7 +98,7 @@ export function TeamDraftEditor({ plugins, team, fallback, onChange }: { plugins
           onRemove={team.length > 1 ? () => onChange(team.filter((_, j) => j !== i)) : undefined}
         />
       ))}
-      <TeamFoot size={team.length} parallel={team.length} onAdd={() => onChange([...team, nextMember(team, fallback)])} />
+      <TeamFoot size={team.length} onAdd={() => onChange([...team, nextMember(team, fallback)])} />
     </div>
   );
 }
