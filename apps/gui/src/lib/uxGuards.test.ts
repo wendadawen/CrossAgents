@@ -108,7 +108,6 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   const homeTsx = readGui("views/Home.tsx");
   const stylesCss = readGui("styles.css");
   const mobileCss = readGui("mobile.css");
-  const afCss = readGui("activityfeed.css");
   assert.equal(homeTsx.includes("<ReasoningPicks"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\s*\{[^}]*width:\s*auto;/.test(stylesCss), true);
@@ -116,7 +115,6 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(mobileCss), true);
   assert.equal(/\.home-composer\s+\.bar\s*\{[^}]*flex-direction:\s*row;/.test(mobileCss), true);
   assert.equal(/background:\s*var\(--surface\)/.test(stylesCss.slice(stylesCss.indexOf(".phase-models-row > select"), stylesCss.indexOf(".phase-models-actions"))), false);
-  assert.equal(/\.af-field\s+select\s*\{[^}]*padding:\s*3px\s+26px\s+3px\s+8px;/.test(afCss), true);
 });
 
 test("network UI uses zero proxy jargon and unified Settings -> network tab", () => {

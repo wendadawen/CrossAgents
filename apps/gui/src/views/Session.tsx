@@ -37,7 +37,7 @@ import { clock, range } from "../lib/time";
 import { InfoRail, RAIL_ROOM, SIDE_ROOM, toggleRail, useRail } from "../rail";
 import { ScrollThumb } from "../scrollthumb";
 import { TurnMap, type MapEntry } from "../turnmap";
-import { focusSession, isTermTab, openTool, toggleTools, useLayout } from "../panes";
+import { closeTools, focusSession, isTermTab, openTool, toggleTools, useLayout } from "../panes";
 import { useToolCards } from "../extensions/defaults";
 import { cardFor } from "../extensions/toolcards";
 import { ToolCardView } from "../extensions/ui";
@@ -50,7 +50,7 @@ import { planWaitsForPerson } from "../lib/policy";
 import { runState, taskState } from "../lib/taskState";
 import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveKey, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
 import { LiveExtras, type LiveTurn } from "../liveTurn";
-import { ChevronRight, Ellipsis, PanelRight } from "lucide-react";
+import { ChevronRight, Ellipsis } from "lucide-react";
 import { PeerMessage, useArmed } from "../parts";
 import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
@@ -69,7 +69,8 @@ import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../nodes";
 import { OsIcon } from "../osIcon";
 import { ContextUsageButton } from "../contextusage";
 import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
-import { PinIcon } from "../ui/PinIcon";
+import { sessionOfOf } from "../lib/relations";
+import { IconButton } from "../ui/IconButton";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
 import { ProfileEditor } from "./Agents";
@@ -101,11 +102,12 @@ function rankTask(status: RunDetail["tasks"][number]["status"]): number {
  * that carries the run's facts uses this for its 面板 button; nothing is moved back into the
  * conversation when the rail does not fit.
  */
-const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void; canShowRail: boolean }>({
+const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void; canShowRail: boolean; railLabel: string }>({
   narrow: false,
   open: false,
   toggle: () => {},
   canShowRail: false,
+  railLabel: "信息栏",
 });
 
 export const useSideSlot = () => useContext(SideSlot);
@@ -308,6 +310,19 @@ export function SessionView({
   // absent; fetching every run's detail for every session and event would be too expensive.
   const associated = [...new Map([...runs, ...(ledRuns.data ?? [])].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) => d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })));
+  // An execution session's way back to the team conversation: the task it holds now, else (its
+  // claim is released once the task is delivered, reviewed or interrupted) the latest task of the
+  // runs we know that names it. Not an execution session: none, so its header stays a plain one.
+  const heldTask = execution.data?.execution;
+  const sessionKey = sessionOfOf(agent)?.task_key;
+  const backTask = !sessionOfOf(agent)
+    ? undefined
+    : heldTask?.task_id
+      ? { id: heldTask.task_id, run: heldTask.run_id }
+      : tasks
+          .slice()
+          .sort((a, b) => Number(b.task.key === sessionKey) - Number(a.task.key === sessionKey) || b.task.updated_at.localeCompare(a.task.updated_at))
+          .map(({ run, task }) => ({ id: task.id, run: run.id }))[0];
   const queued = turns.filter(inNextUp);
   const poisoned = moderationTurn(turns, agent.status, transcript.error);
   const led = ledRuns.data ?? [];
@@ -345,7 +360,7 @@ export function SessionView({
 
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
-    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d), canShowRail: railOff && !toolsOpen && width >= (side ? SIDE_ROOM : RAIL_ROOM) }}>
+    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d), canShowRail: railOff && !toolsOpen && width >= (side ? SIDE_ROOM : RAIL_ROOM), railLabel: side ? sideLabel : "信息栏" }}>
       <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side ca-work-pane" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
         <Header
           agent={agent}
@@ -355,6 +370,7 @@ export function SessionView({
           execution={execution.data?.execution}
           reloadExecution={execution.reload}
           extras={head}
+          backTask={backTask}
           onOpenCouncil={() => setCouncilOpen(true)}
           onClose={onClose ?? onClosePane}
         />
@@ -572,6 +588,26 @@ export type HeaderExtras = {
 };
 
 /**
+ * An execution session's way home: the team conversation of the round its task belongs to
+ * (`#/work/<work>/<run>/<task>`), or the lead's own conversation when that round has no work.
+ */
+function BackToTeam({ task }: { task: { id: string; run: string } }) {
+  const agents = useAgents();
+  const run = useHubData(() => api.getRun(task.run), [task.run], (e) => e.type === "run.status_changed");
+  const r = run.data?.run;
+  function back() {
+    if (!r) return;
+    if (r.work_id) navigate("work", r.work_id, r.id, task.id);
+    else navigate("s", agents.data?.find((a) => a.id === r.planner)?.name ?? r.planner);
+  }
+  return (
+    <IconButton label="回到团队对话" disabled={!r} onClick={back}>
+      <Icon name="back" size={18} />
+    </IconButton>
+  );
+}
+
+/**
  * The conversation's header (docs/design/v3 v3-d-chat / v3-p-chat): its title, who and which
  * model, one state word while it works or failed (nothing while idle), and on the right the
  * context ring, 置顶 and ⋯. Everything else lives in ⋯ or the rail. A session working a task
@@ -586,6 +622,7 @@ function Header({
   execution: x,
   reloadExecution,
   extras,
+  backTask,
   onOpenCouncil,
   onClose,
 }: {
@@ -596,6 +633,8 @@ function Header({
   execution?: Execution;
   reloadExecution: () => void;
   extras?: HeaderExtras;
+  /** An execution session's task, for the way back to its team conversation. */
+  backTask?: { id: string; run: string };
   onOpenCouncil?: () => void;
   onClose?: () => void;
 }) {
@@ -606,8 +645,7 @@ function Header({
   const stop = useArmed();
   const nodes = useNodes();
   const pin = extras?.pin ?? pinKey.session(agent.id);
-  const pinned = usePinned().has(pin);
-  const pinWord = pinned ? "取消置顶" : "置顶";
+  const view = useViewItems(pin);
   const own = agentStateWord(agent.status);
   const state = extras?.state ?? own;
   // What the hub says the agent is doing now wins; the execution's own role is the fallback.
@@ -643,7 +681,7 @@ function Header({
   return (
     <>
       <div className="topbar ca-chat-head">
-        <NarrowBackButton label="返回对话列表" />
+        {backTask ? <BackToTeam task={backTask} /> : <NarrowBackButton label="返回对话列表" />}
         <span className="who-block ca-chat-titles">
           {titled ? (
             extras!.title
@@ -698,11 +736,8 @@ function Header({
         )}
         <div className="spacer" />
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
-        <ToolsToggle />
-        <button type="button" className="v3-ib ca-chat-pin" onClick={() => togglePinned(pin)} title={pinWord} aria-label={pinWord} aria-pressed={pinned}>
-          <PinIcon filled={pinned} />
-        </button>
         <MoreMenu
+          view={view}
           busy={busy}
           stopArmed={stop.armed}
           resume={resume}
@@ -763,6 +798,7 @@ function ProfileDialog({ agent, onClose }: { agent: Agent; onClose: () => void }
  * and the next message starts it again. Stopping asks for a second click, like before.
  */
 function MoreMenu({
+  view,
   busy,
   stopArmed,
   resume,
@@ -776,6 +812,8 @@ function MoreMenu({
   noResume,
   extra,
 }: {
+  /** The view switches and 置顶, first: what used to be loose icons in the header. */
+  view: HeaderMenuItem[];
   noResume?: boolean;
   busy: boolean;
   stopArmed: boolean;
@@ -843,6 +881,16 @@ function MoreMenu({
       </button>
       {open && (
         <div className="more-menu" role="menu" aria-label="更多操作">
+          {view.map((item) => (
+            <button key={item.key} role="menuitem" onClick={pick(item.onPick)}>
+              {item.icon ? <Icon name={item.icon} size={13} /> : <span className="icon more-icon-gap" aria-hidden="true" />}
+              <span className="more-text">
+                <span>{item.label}</span>
+                {item.sub && <small>{item.sub}</small>}
+              </span>
+            </button>
+          ))}
+          {view.length > 0 && <div className="more-sep" role="separator" />}
           {interrupt && (
             <button role="menuitem" disabled={busy} onClick={pick(interrupt)} title="同输入框的停止键、Esc">
               <Icon name="stop" size={13} />
@@ -1713,8 +1761,12 @@ function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[]
 /** "70ms" under a second, else like `duration`. */
 const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 
-/** The docks' switches, in each conversation's header. */
-function ToolsToggle() {
+/**
+ * The view switches at the top of the header's ⋯: the side (信息栏, or the round beside a team
+ * conversation), the tool column, the terminal, and 置顶. One menu instead of loose icons that
+ * looked alike. The side is offered only where it fits (or to fold it away when it shows).
+ */
+function useViewItems(pin: string): HeaderMenuItem[] {
   const { state, peek } = useLayout();
   const { right, bottom } = state.docks;
   const float = usePlatform().layout !== "wide";
@@ -1722,28 +1774,23 @@ function ToolsToggle() {
   const termScope = useTerminalScope();
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);
   const below = shownTab({ ...bottom, tabs: bottom.tabs.filter(shows) });
-  const { hidden: railHidden } = useRail();
-  const { canShowRail } = useSideSlot();
-  return (
-    <>
-      {railHidden && canShowRail && (
-        <button className="v3-ib ca-chat-tool" onClick={toggleRail} title="打开侧栏" aria-label="打开侧栏">
-          <PanelRight size={16} aria-hidden="true" />
-        </button>
-      )}
-      {/* Only what is folded. Open, a dock's own header has the button that folds it away: one place, like Codex. */}
-      {terminalsAvailable() && !!termScope && !bottomShows && (
-        <button className="v3-ib ca-chat-tool" onClick={() => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows)} title={`终端（${shortcut(shortcutPlatform, "Ctrl+`", true)}）`} aria-label="终端">
-          <Icon name="terminal" size={16} />
-        </button>
-      )}
-      {!(right.open || (float && peek)) && (
-        <button className="v3-ib ca-chat-tool" onClick={toggleTools} title="工具列：改动、文件、任务、提交图" aria-label="工具列">
-          <Icon name="panel" size={16} />
-        </button>
-      )}
-    </>
-  );
+  // `narrow`: the side is not showing beside the conversation (folded, or no room for it).
+  const { narrow, canShowRail, railLabel } = useSideSlot();
+  const pinned = usePinned().has(pin);
+  const toolsOpen = right.open || (float && peek);
+  const items: HeaderMenuItem[] = [];
+  if (!narrow || canShowRail) items.push({ key: "rail", label: narrow ? `显示${railLabel}` : `收起${railLabel}`, icon: "sidebar", onPick: toggleRail });
+  items.push({ key: "tools", label: toolsOpen ? "收起工具列" : "打开工具列", sub: "文件、任务、提交图、后台", icon: "panel", onPick: toolsOpen ? closeTools : toggleTools });
+  if (terminalsAvailable() && termScope)
+    items.push({
+      key: "terminal",
+      label: bottomShows ? "收起终端" : "终端",
+      sub: `快捷键 ${shortcut(shortcutPlatform, "Ctrl+`", true)}`,
+      icon: "terminal",
+      onPick: () => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows),
+    });
+  items.push({ key: "pin", label: pinned ? "取消置顶" : "置顶", sub: "放到列表最上面", icon: "pin", onPick: () => togglePinned(pin) });
+  return items;
 }
 
 /**

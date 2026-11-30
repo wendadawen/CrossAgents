@@ -788,6 +788,7 @@ impl Orchestrator {
             lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
             checks_snapshot: None,
             checks_commit: None,
+            nothing_to_land: false,
             created_at: now,
             updated_at: now,
         };

@@ -89,4 +89,9 @@ checks_snapshot?: string | null,
  * commit, landing or finishing does not run them again. Absent when nothing was checked,
  * or the content had no commit to stand for it.
  */
-checks_commit?: string | null, created_at: string, updated_at: string, };
+checks_commit?: string | null, 
+/**
+ * The round ended with nothing to merge: no task merged and the run branch does not
+ * differ from its base. Not a round waiting for the person to merge.
+ */
+nothing_to_land: boolean, created_at: string, updated_at: string, };

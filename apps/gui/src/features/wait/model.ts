@@ -96,7 +96,7 @@ export function roundNumber(run: Run, runs: readonly { run: Run }[]): number {
 
 /** 一轮做完了，还没合并：见 views/RunSide.tsx 的 awaitsLanding（在原目录里做的没有合并这回事）。 */
 export function awaitsMerge(run: Run): boolean {
-  return run.status === "completed" && !run.landed && !run.in_place;
+  return run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
 }
 
 /**

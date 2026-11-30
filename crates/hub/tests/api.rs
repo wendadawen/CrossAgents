@@ -1627,6 +1627,7 @@ async fn run_history_outlives_the_run() {
         plan: Vec::new(),
         checks_snapshot: None,
         checks_commit: None,
+        nothing_to_land: false,
         created_at: now,
         updated_at: now,
     };

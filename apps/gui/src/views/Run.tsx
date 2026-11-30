@@ -43,7 +43,7 @@ import { configWithPermission, permissionOf, type PermissionChoice } from "../li
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
 import { refusedTasks, unusableOf } from "../lib/unusable";
 import { TaskChanges } from "../parts";
-import { RunChanges, TaskReview } from "../review";
+import { RunChanges } from "../review";
 import { useQuestions } from "../questions";
 import { openInRun } from "../notices";
 import { t } from "../lib/i18n";
@@ -722,10 +722,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <code>#{task.key}</code>
             <StatusChip status={task.status} tone={taskTone(task.status)} />
             {task.status === "passed" && task.report.checks.some((c) => !c.passed) && <span className="chip danger">验收未过</span>}
-            <span className="spacer" />
-            <a className="small" href={`#/runs/${detail.data!.run.id}/tasks/${task.id}`}>
-              {detail.data!.run.title}
-            </a>
           </div>
           <h3 style={{ marginTop: 10 }}>{task.title}</h3>
           <dl className="kv small">
@@ -794,11 +790,6 @@ export function TaskDetail({ runId, taskId }: { runId: string; taskId: string })
             <details><summary>?????</summary><pre>{JSON.stringify(task.report.result, null, 2)}</pre></details>
           )}
           <TaskChanges task={task} agents={agents.data ?? []} title={(children) => <Section title="改动">{children}</Section>} />
-          {task.worktree && !detail.data!.run.in_place && (
-            <Section title="审查">
-              <TaskReview run={detail.data!.run} task={task} />
-            </Section>
-          )}
           <Section title="验收">
             {task.report.checks.length ? (
               task.report.checks.map((check, i) => (
