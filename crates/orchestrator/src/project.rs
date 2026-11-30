@@ -731,38 +731,10 @@ checks = [
     }
 
     #[test]
-    fn this_repository_runs_cargo_only_for_rust_changes() {
+    fn this_repository_declares_no_checks() {
+        // The person chose to run no checks before landing (crossagents.toml).
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let checks = run_checks(&root).unwrap();
-        let unit = "python3 scripts/rust-tests.py unit";
-        let integration = "python3 scripts/rust-tests.py integration";
-        // A change under `crates/hub` also runs the sandbox smoke that starts a hub build.
-        let hub = checks.commands_for(&changed(&["crates/hub/src/api.rs"]));
-        assert_eq!(&hub[..2], [unit, integration], "{hub:?}");
-        assert!(
-            hub.len() == 3 && hub[2].contains("hub sandbox smoke"),
-            "{hub:?}"
-        );
-        // Any other Rust change runs the Rust tests and nothing else.
-        let rust = [unit, integration];
-        assert_eq!(
-            checks.commands_for(&changed(&["crates/core/src/lib.rs"])),
-            rust
-        );
-        assert_eq!(checks.commands_for(&changed(&["Cargo.lock"])), rust);
-        // A GUI change waits for the GUI's own checks, not cargo.
-        let gui = changed(&["apps/gui/src/styles.css"]);
-        let gui_checks = checks.commands_for(&gui);
-        assert!(
-            !gui_checks.is_empty() && gui_checks.iter().all(|c| c.starts_with("npm ")),
-            "{gui_checks:?}"
-        );
-        // Docs alone run nothing.
-        assert!(
-            checks
-                .commands_for(&changed(&["docs/DESIGN.md"]))
-                .is_empty()
-        );
+        assert!(run_checks(&root).unwrap().checks.is_empty());
     }
 
     fn vars(env: &RunEnv) -> Vec<(&str, &str)> {
