@@ -2,6 +2,7 @@
 import type { CheckResult } from "./CheckResult";
 import type { FindingAnswer } from "./FindingAnswer";
 import type { MessageId } from "./MessageId";
+import type { PassedChecks } from "./PassedChecks";
 import type { RelatedLesson } from "./RelatedLesson";
 import type { ReviewFinding } from "./ReviewFinding";
 import type { ReviewVerdict } from "./ReviewVerdict";
@@ -64,6 +65,12 @@ verification: string | null,
  * The commit the checks ran on. `task_accept` merges this one, and only this one.
  */
 verified_sha: string | null, 
+/**
+ * The last commit every check of the task passed on, and those results. Kept across a
+ * rework and a new report, unlike `checks`: a report on the same commit again (nothing
+ * changed since) takes these instead of running the same checks a second time.
+ */
+passed_on?: PassedChecks | null, 
 /**
  * The hub restarted before the checks finished: nothing verified this report. Counted
  * as a failure, so accepting it takes `force`.

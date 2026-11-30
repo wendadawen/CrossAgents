@@ -170,18 +170,24 @@ function ServiceAccountCard({
   const [editError, setEditError] = useState<string>();
   const [error, setError] = useState<string>();
   const remove = useArmed();
+  const rearm = useArmed();
+  const [rearming, setRearming] = useState(false);
 
   const displayName = formatAccountLabel(account.label, account.id, perspective);
   const plan = planLabel(status.plan);
   const isChecking = checking || Boolean(selfCheck?.checking);
-  const statusTone = atRisk ? "danger" : blocked ? "warn" : status.logged_in ? "ok" : "danger";
+  // A read that could not tell (the CLI did not answer, could not run) is not a logout.
+  const unknown = !status.logged_in && Boolean(status.login_unknown);
+  const statusTone = atRisk ? "danger" : blocked || unknown ? "warn" : status.logged_in ? "ok" : "danger";
   const statusText = atRisk
     ? "风控暂停"
     : blocked
       ? "出口待确认"
       : status.logged_in
         ? "已登录"
-        : "未登录";
+        : unknown
+          ? "状态未知"
+          : "未登录";
 
   const wasLoggedIn = useRef(status.logged_in);
   useEffect(() => {
@@ -243,6 +249,19 @@ function ServiceAccountCard({
     }
   }
 
+  async function rearmAccount() {
+    setRearming(true);
+    setError(undefined);
+    try {
+      await api.rearmAccount(account.id);
+      onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRearming(false);
+    }
+  }
+
   async function startLogin() {
     setError(undefined);
     try {
@@ -286,7 +305,20 @@ function ServiceAccountCard({
         <div className="account-alert danger">
           <span className="account-alert-title"><span aria-hidden="true">✕</span> 风控暂停</span>
           <span className="account-alert-text">{atRisk}</span>
-          <span className="account-alert-hint">为避免触发风控不会自动重试，请先在厂商端完成验证。</span>
+          <span className="account-alert-hint">
+            为避免触发风控不会自动重试。先在厂商那边完成验证；处理好了，或者确认是误判，点「重新启用」。
+          </span>
+          <span className="account-alert-actions">
+            <button
+              type="button"
+              className={`ghost small ${rearm.armed ? "armed" : ""}`}
+              disabled={rearming}
+              onClick={() => rearm.click(() => void rearmAccount())}
+              title="清掉这次暂停和已记的风控信号，下次按需重新读取账号状态"
+            >
+              {rearming ? "启用中…" : rearm.armed ? "再点一次确认启用" : "重新启用"}
+            </button>
+          </span>
         </div>
       )}
       {blocked && (
@@ -462,7 +494,8 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
   const extraGroups = status.limits.slice(1).filter((g) => g.windows.length > 0);
   const hasWindows = windows.length > 0 || extraGroups.length > 0;
   const health = accountHealth(quota);
-  const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认" : !status.logged_in ? "未登录"
+  const stateLabel = atRisk ? "风控暂停" : blocked ? "出口待确认"
+    : !status.logged_in ? (status.login_unknown ? "状态未知" : "未登录")
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
 
   return (
@@ -485,7 +518,7 @@ function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspe
 
         {atRisk && (
           <p className="account-alert-line danger" title={atRisk}>
-            风控暂停：先在厂商那边完成验证，这个账号才会再用。
+            风控暂停：先在厂商那边完成验证，再到「设置 → AI 服务」点「重新启用」。
           </p>
         )}
         {blocked && !atRisk && (

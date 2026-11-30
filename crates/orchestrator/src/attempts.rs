@@ -1051,6 +1051,7 @@ mod tests {
             checks: Vec::new(),
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };

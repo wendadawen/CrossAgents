@@ -1761,6 +1761,7 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .account-alert.warn { background: var(--warn-bg); color: var(--warn-text); }
 .account-alert-title { font-weight: 600; }
 .account-alert-text, .account-alert-hint { overflow-wrap: anywhere; }
+.account-alert-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
 
 /* 对话 | 团队 run on the start page. */
 .mode-pick { margin-top: 2px; }

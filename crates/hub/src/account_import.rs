@@ -232,6 +232,7 @@ mod tests {
                 source: None,
                 as_of: None,
                 note: None,
+                login_unknown: false,
             }
         }
         async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {

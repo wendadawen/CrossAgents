@@ -231,6 +231,7 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         checks: vec![],
         checks_state: None,
         checks_snapshot: None,
+        checks_commit: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
     };

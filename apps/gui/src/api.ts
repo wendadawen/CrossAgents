@@ -628,6 +628,9 @@ export const api = {
   importAccount: (req: ImportAccountRequest) => request<Account>("POST", "/v1/accounts/import", req),
   deleteAccount: (id: string) => request<void>("DELETE", `/v1/accounts/${enc(id)}`),
   login: (id: string) => request<LoginStarted>("POST", `/v1/accounts/${enc(id)}/login`),
+  /** Turns an account paused for risk back on (the person dealt with it, or it was a false alarm). */
+  rearmAccount: (id: string) =>
+    request<{ rearmed: boolean }>("POST", `/v1/accounts/${enc(id)}/rearm`),
   setAccountEgress: (id: string, req: SetAccountEgressRequest) =>
     request<Account>("POST", `/v1/accounts/${enc(id)}/egress`, req),
   egressCandidates: () => request<EgressCandidatesResponse>("GET", "/v1/egress/candidates"),

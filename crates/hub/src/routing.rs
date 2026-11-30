@@ -609,6 +609,7 @@ mod tests {
                 source: Some(DataSource::Live),
                 as_of: Some(Utc::now()),
                 note: None,
+                login_unknown: false,
             }
         }
         async fn sessions(&self, _account: &Account) -> Result<Vec<SessionUsage>, CoreError> {
@@ -712,6 +713,7 @@ mod tests {
             source: Some(DataSource::Live),
             as_of: Some(Utc::now()),
             note: None,
+            login_unknown: false,
         };
         // The window is about to reset with 60% left: the lead is told.
         let soon =

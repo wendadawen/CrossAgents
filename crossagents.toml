@@ -8,14 +8,26 @@
 setup = [
     { command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] },
 ]
-# Run by the hub in the run's checkout before the lead lands or finishes a run that changed
-# something; all must pass. A check with `paths` runs only when the run changed one of them,
-# so a run that only touches the GUI or the docs does not wait for cargo. Checks run in order
-# and stop at the first failure: the GUI's `npm ci` puts a fresh worktree's dependencies in
+# Run by the hub before the lead lands or finishes a run that changed something; all must
+# pass. A check with `paths` runs only when the change touched one of them, so a run that only
+# touches the GUI or the docs does not wait for cargo. Checks run in order and stop at the
+# first failure: the GUI's `npm ci` puts a fresh worktree's dependencies in
 # `apps/gui/node_modules` before its typecheck and tests, whatever the setup above did, so the
 # checks compare against the lock file either way.
+#
+# Every check is told what the change touched (CROSSAGENTS_CHANGED_FILES, against
+# CROSSAGENTS_BASE): `scripts/rust-tests.py` tests only the crates it touched and the crates
+# that depend on them; `unit` and `integration` together are `cargo test --workspace` for
+# those crates. A hub that does not pass the list gets every crate tested.
+#
+# A check can also run on every task the hub verifies, in the task's worktree, with
+# `level = "task"` (the rest run once, before landing). Hubs of 0.3.65 and earlier refuse
+# that key, so it is left off here until the hubs that run this repository know it; then the
+# unit tests and the GUI's three checks take `level = "task"`, and the integration tests
+# stay for landing.
 checks = [
-    { command = "cargo test --workspace", paths = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "crossagents.toml"] },
+    { command = "python3 scripts/rust-tests.py unit", paths = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "crossagents.toml", "scripts/rust-tests.py"] },
+    { command = "python3 scripts/rust-tests.py integration", paths = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "crossagents.toml", "scripts/rust-tests.py"] },
     { command = "npm --prefix apps/gui ci", paths = ["apps/gui", "crossagents.toml"] },
     { command = "npm --prefix apps/gui run typecheck", paths = ["apps/gui", "crossagents.toml"] },
     { command = "npm --prefix apps/gui test", paths = ["apps/gui", "crossagents.toml"] },

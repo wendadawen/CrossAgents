@@ -37,6 +37,16 @@ const AWAITING_LAND: &str = "等你落地";
 /// How many times the lead's landing checks again when the checkout moved during its checks.
 const LAND_ATTEMPTS: usize = 3;
 
+/// Whether the checks on record ran on `commit` and passed every one of `commands`.
+fn passed_on(run: &Run, commit: &str, commands: &[String]) -> bool {
+    run.checks_state == Some(ChecksState::Ran)
+        && run.checks_commit.as_deref() == Some(commit)
+        && all_passed(&run.checks)
+        && commands
+            .iter()
+            .all(|c| run.checks.iter().any(|r| &r.command == c && r.passed))
+}
+
 impl Orchestrator {
     /// The run the caller leads and is still open.
     async fn led_run(&self, caller: &Agent) -> Result<Run, CoreError> {
@@ -80,19 +90,26 @@ impl Orchestrator {
         // Not checked is said as such, never left to read as passed.
         if checks.checks.is_empty() {
             return self
-                .record_checks(run.id, ChecksState::NotConfigured, Vec::new(), snapshot)
+                .record_checks(
+                    run.id,
+                    ChecksState::NotConfigured,
+                    Vec::new(),
+                    snapshot,
+                    None,
+                )
                 .await;
         }
         // What the run changes against its base, so that a check scoped to other paths is
         // skipped. Not knowing (an error) runs them all.
-        let changed = self
+        let listed = self
             .ws_for(run)
             .changed_files(&dir, &run.base_branch)
             .await
-            .unwrap_or_else(|err| {
+            .inspect_err(|err| {
                 tracing::warn!(run = %run.id, error = %err, "cannot list the run's changes; running every check");
-                Vec::new()
-            });
+            })
+            .ok();
+        let changed = listed.clone().unwrap_or_default();
         let commands = checks.commands_for(&changed);
         if commands.is_empty() {
             let declared = u32::try_from(checks.checks.len()).unwrap_or(u32::MAX);
@@ -102,14 +119,34 @@ impl Orchestrator {
                     ChecksState::NotApplicable { declared },
                     Vec::new(),
                     snapshot,
+                    None,
                 )
                 .await;
         }
+        // The same commit passed these checks already (run_land checked it, and run_finish
+        // comes after; or the lead called again with nothing changed): what they would say
+        // is what they said, so they do not run again.
+        let commit = if snapshot.is_none() {
+            self.clean_commit(run, &dir).await
+        } else {
+            None
+        };
+        if let Some(commit) = commit.as_deref()
+            && passed_on(run, commit, &commands)
+        {
+            tracing::info!(run = %run.id, commit, "the checks passed on this commit already; not running them again");
+            return Ok(());
+        }
+        let env = project::check_env(
+            project::CheckLevel::Land,
+            &run.base_branch,
+            listed.as_deref(),
+        );
         let results = self
             .verifier
-            .check_within(&dir, &commands, checks.timeout)
+            .check_with(&dir, &commands, checks.timeout, &env)
             .await;
-        self.record_checks(run.id, ChecksState::Ran, results.clone(), snapshot)
+        self.record_checks(run.id, ChecksState::Ran, results.clone(), snapshot, commit)
             .await?;
         if all_passed(&results) {
             return Ok(());
@@ -167,20 +204,35 @@ impl Orchestrator {
         )))
     }
 
+    /// The commit `dir` is at when nothing in it is uncommitted: then the commit stands for
+    /// what the checks see. `None` when something is uncommitted or it cannot be told.
+    async fn clean_commit(&self, run: &Run, dir: &std::path::Path) -> Option<String> {
+        if !run.versioned() {
+            return None;
+        }
+        let ws = self.ws_for(run);
+        if !ws.uncommitted(dir).await.ok()?.is_empty() {
+            return None;
+        }
+        ws.head(dir).await.ok().filter(|head| !head.trim().is_empty())
+    }
+
     /// Keeps on the run how its checks went, and what content they were about (`snapshot`,
-    /// for a lead in the person's own directory).
+    /// for a lead in the person's own directory; `commit`, for a checkout with commits).
     async fn record_checks(
         &self,
         id: RunId,
         state: ChecksState,
         results: Vec<CheckResult>,
         snapshot: Option<String>,
+        commit: Option<String>,
     ) -> Result<(), CoreError> {
         let _guard = self.lock(id).await;
         let mut stored = self.store.get_run(id).await?;
         stored.checks = results;
         stored.checks_state = Some(state);
         stored.checks_snapshot = snapshot;
+        stored.checks_commit = commit;
         stored.updated_at = Utc::now();
         self.store.update_run(&stored).await
     }

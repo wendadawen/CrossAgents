@@ -266,19 +266,38 @@ fn describe_checks(out: &mut String, checks: &Result<RunChecks, String>) {
             let list: Vec<String> = c
                 .checks
                 .iter()
-                .map(|c| match c.paths.as_slice() {
-                    [] => format!("`{}`", c.command),
-                    paths => format!("`{}` (when {} changes)", c.command, paths.join(", ")),
+                .map(|c| {
+                    let when = match (c.paths.as_slice(), c.level) {
+                        ([], project::CheckLevel::Land) => String::new(),
+                        ([], project::CheckLevel::Task) => " (also on every task)".to_owned(),
+                        (paths, project::CheckLevel::Land) => {
+                            format!(" (when {} changes)", paths.join(", "))
+                        }
+                        (paths, project::CheckLevel::Task) => format!(
+                            " (when {} changes; also on every task that changes it)",
+                            paths.join(", ")
+                        ),
+                    };
+                    format!("`{}`{when}", c.command)
                 })
                 .collect();
+            let tasks = if c.checks.iter().any(|c| c.level == project::CheckLevel::Task) {
+                " The ones marked for every task also run on each task the hub verifies, \
+                 after its spec.acceptance: do not repeat them there."
+            } else {
+                ""
+            };
             let _ = write!(
                 out,
                 "\nchecks ({}): before you land or finish with changes, the hub runs {} in \
                  your checkout; they must pass. It runs them itself, in your build \
                  directory: run only the tests your change needs, and let any build or test \
-                 you started finish before you call run_finish or run_land",
+                 you started finish before you call run_finish or run_land. Checks that \
+                 passed on a commit do not run again on it.{tasks} Each check gets the \
+                 changed files in {}",
                 project::FILE,
-                list.join(", ")
+                list.join(", "),
+                project::CHANGED_FILES_ENV
             );
         }
         Err(e) => {
@@ -820,6 +839,7 @@ mod tests {
             checks: vec![],
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };
@@ -931,6 +951,7 @@ mod tests {
             checks: vec![],
             checks_state: None,
             checks_snapshot: None,
+            checks_commit: None,
             created_at: now,
             updated_at: now,
         };

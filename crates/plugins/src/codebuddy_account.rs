@@ -200,12 +200,14 @@ impl CodebuddyAccounts {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let Some(command) = self.command() else {
             status.note = Some(
                 "the CodeBuddy CLI is not installed (npm install -g @tencent-ai/codebuddy-code)"
                     .into(),
             );
+            status.login_unknown = true;
             return (status, Vec::new());
         };
         let cached = self.init_cache.lock().unwrap().get(&account.home).cloned();
@@ -216,6 +218,7 @@ impl CodebuddyAccounts {
                 Ok(entry) => entry,
                 Err(err) => {
                     status.note = Some(format!("cannot ask codebuddy: {err}"));
+                    status.login_unknown = true;
                     return (status, Vec::new());
                 }
             },
@@ -283,6 +286,7 @@ impl CodebuddyAccounts {
                                 status.source = None;
                                 status.as_of = None;
                                 status.note = Some(format!("cannot ask codebuddy: {err}"));
+                                status.login_unknown = true;
                                 return (status, Vec::new());
                             }
                         }
@@ -891,6 +895,7 @@ mod tests {
             source: None,
             as_of: None,
             note: Some(NO_QUOTA.into()),
+            login_unknown: false,
         };
         read_summary(&mut status, &summary);
         assert_eq!(status.plan.as_deref(), Some("体验版"));
@@ -957,6 +962,7 @@ mod tests {
             source: None,
             as_of: None,
             note: None,
+            login_unknown: false,
         };
         let init = json!({
             "account": { "uid": "u", "type": "personal", "token": "secret" },
