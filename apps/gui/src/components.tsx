@@ -55,7 +55,9 @@ import type { AgentStatus } from "@bindings/AgentStatus";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { api, errorText } from "./api";
-import { useSharedAgents } from "./hub";
+import { executionOf, useSharedAgents, useWorks } from "./hub";
+import { useRunTree } from "./runTree";
+import { goesByName, workGroupMembers } from "./lib/workGroup";
 import { InfoTip } from "./InfoTip";
 export { InfoTip };
 import { parseBlocks, parseInline, softBreaks, type Block, type Inline, type InlineMediaKind } from "./lib/markdown";
@@ -65,7 +67,7 @@ import type { FileScope } from "./api";
 import { openFile } from "./FileViewer";
 import { useResolved } from "./fileResolve";
 import { prettyModel } from "./lib/models";
-import { relationText, sessionLabel } from "./lib/relations";
+import { relationText, sessionLabel, sessionOfOf } from "./lib/relations";
 export { relationText, sessionLabel, strengthsOf, relationKind } from "./lib/relations";
 import { full, when } from "./lib/time";
 
@@ -210,10 +212,40 @@ export function useAgents() {
   return useSharedAgents();
 }
 
+/**
+ * The name to show for `id`: the agent's, or for an execution session from before teammates did
+ * the work themselves (an old task's `w-…` / `r-…`), the teammate it ran for.
+ */
 export function agentName(agents: Agent[] | undefined, id: string | null): string {
   if (!id) return "—";
   const found = agents?.find((a) => a.id === id);
-  return found ? sessionLabel(found) : id.slice(0, 8);
+  if (found) return sessionLabel(found);
+  const of = sessionOfOf(executionOf(id));
+  return of?.name ?? id.slice(0, 8);
+}
+
+/** Who `id` stands for on the page: itself, or the teammate an old execution session ran for. */
+export const shownAgentId = (id: string): string => sessionOfOf(executionOf(id))?.id || id;
+
+/**
+ * What a reply or a status line calls the agent: its name in a work group; in a one-person
+ * conversation, which shows no name, the model it runs on.
+ */
+export function useSpeakerName(agent: Agent): string {
+  const named = goesByName(agent, useWorkGroupMembers());
+  return named ? displayName(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
+}
+
+let groupCache: { works: unknown; runs: unknown; members: Set<string> } | undefined;
+
+/** Everyone in a work group (lib/workGroup.ts), from the shared works and recent rounds. */
+export function useWorkGroupMembers(): Set<string> {
+  const works = useWorks().data;
+  const runs = useRunTree().data;
+  if (!groupCache || groupCache.works !== works || groupCache.runs !== runs) {
+    groupCache = { works, runs, members: workGroupMembers(works ?? [], runs ?? []) };
+  }
+  return groupCache.members;
 }
 
 /** A conversation's link, by id so a rename does not break it (a name still opens it). */
@@ -787,13 +819,15 @@ export function Avatar({ agent, size = 20, status = false }: { agent: Agent; siz
   const emoji = !!avatar && /\p{Extended_Pictographic}/u.test(avatar);
   const tone = agentTone(agent.status);
   const image = useAvatarImage(agent.profile?.avatar_image);
+  // A one-person conversation has no name to show: its face is its vendor's mark.
+  const vendor = !avatar && !image && !goesByName(agent, useWorkGroupMembers());
   return (
     <span
-      className={`avatar av-${colorOf(agent)} ${emoji ? "emoji" : ""}`}
+      className={vendor ? "avatar chat-avatar" : `avatar av-${colorOf(agent)} ${emoji ? "emoji" : ""}`}
       style={{ width: size, height: size, fontSize: Math.round(size * (emoji ? 0.6 : text.length > 1 ? 0.4 : 0.5)) }}
       aria-hidden="true"
     >
-      {image ? <img className="avatar-img" src={image} alt="" draggable={false} /> : text}
+      {vendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : image ? <img className="avatar-img" src={image} alt="" draggable={false} /> : text}
       {status && tone.color !== "off" && <span className={`presence ${tone.color} ${tone.live ? "live" : ""}`} />}
     </span>
   );

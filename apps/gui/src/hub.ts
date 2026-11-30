@@ -15,6 +15,7 @@ import { ResourceCache } from "./lib/resourceCache";
 import { HubCacheRegistry, type HubCacheEntryOptions } from "./lib/hubCache";
 import { catalogEvent } from "./lib/catalogEvents";
 import { clearRefusals } from "./lib/features";
+import { sessionOfOf } from "./lib/relations";
 
 export type { HubEvent };
 
@@ -257,16 +258,27 @@ export function onAgentsLoaded(listener: (agents: readonly Agent[]) => void): ()
 }
 
 const loadHubInfo = (): Promise<HubInfo> => api.info();
+/**
+ * The execution sessions a teammate was cloned into for a task, before teammates did the work
+ * themselves (`w-…` / `r-…`). They are never listed: old records that name one show the
+ * teammate it ran for (`executionOf`), and its notices go by that name.
+ */
+const executions = new Map<string, Agent>();
+export const executionOf = (id: string | null | undefined): Agent | undefined => (id ? executions.get(id) : undefined);
+
 const loadAgents = (): Promise<Agent[]> =>
-  api.listAgents().then((r) => {
+  api.listAgents(true).then((r) => {
+    const agents = r.agents.filter((a) => !sessionOfOf(a));
+    executions.clear();
+    for (const a of r.agents) if (sessionOfOf(a)) executions.set(a.id, a);
     agentsLoadedListeners.forEach((l) => {
       try {
-        l(r.agents);
+        l(agents);
       } catch {
         // ignore listener errors
       }
     });
-    return r.agents;
+    return agents;
   });
 const loadNodes = (): Promise<RemoteNodeInfo[]> => api.listNodes().then((r) => r.nodes);
 const loadWorks = async (): Promise<Work[]> => {

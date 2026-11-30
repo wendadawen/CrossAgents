@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentNameFor, chatNameFor, chatTitle, effortLabel, effortLevels, effortOf, groupModels, modelFamily, onlyModels, prettyModel, shortModelLabel, speedKept, speedLabel, speedOf, speedsOf, switchModels, vendorLabel, workerModelFor } from "./models.ts";
+import { chatTitle, effortLabel, effortLevels, effortOf, groupModels, modelFamily, onlyModels, prettyModel, shortModelLabel, speedKept, speedLabel, speedOf, speedsOf, switchModels, vendorLabel, workerModelFor } from "./models.ts";
 
 test("models fall into their family, whatever gateway prefix they carry", () => {
   const family = (m: string) => modelFamily(m).key;
@@ -67,14 +67,7 @@ test("a chip writes the model's own name, not the gateway's", () => {
   assert.equal(shortModelLabel("  Tokenhub   Deepseek V4 Pro "), "DeepSeek V4 Pro");
 });
 
-test("agent names are valid and free", () => {
-  assert.equal(agentNameFor("planner", "claude-opus-4-1", new Set()), "lead-opus-4-1");
-  assert.equal(agentNameFor("worker", "gpt-5-codex", new Set(["worker-gpt-5-codex"])), "worker-gpt-5-codex-2");
-  assert.match(agentNameFor("planner", "Some Model!", new Set()), /^[a-z][a-z0-9_-]{0,31}$/);
-});
-
-test("chats are named after the model and titled by their first line", () => {
-  assert.equal(chatNameFor("claude-sonnet-4-5", new Set(["chat-sonnet-4-5"])), "chat-sonnet-4-5-2");
+test("chats are titled by their first line", () => {
   assert.equal(chatTitle("  修一下登录页\n细节如下……"), "修一下登录页");
   assert.equal(chatTitle("a".repeat(30), 10), "aaaaaaaaa…");
 });

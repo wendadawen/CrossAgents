@@ -15,7 +15,8 @@ import type { Work } from "@bindings/Work";
 import { listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
-import { sessionLabel, sessionOfOf } from "../../lib/relations.ts";
+import { sessionOfOf } from "../../lib/relations.ts";
+import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
 import { CENTRE_MACHINE, contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
 import type { WaitItem } from "../wait/model.ts";
 import { applyOrder } from "./modelOrder.ts";
@@ -87,7 +88,7 @@ export type ConversationListInput = {
   agents: readonly Agent[];
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
-  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at">; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
+  runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
   nodes: readonly Pick<RemoteNodeInfo, "id" | "name" | "local">[];
   /** 中心电脑的名字（hub 的 hostname），没有时用「中心电脑」。 */
   hubName?: string;
@@ -169,6 +170,8 @@ export function toConversationListView(input: ConversationListInput): Conversati
       if (t.reviewer) executorIds.add(t.reviewer);
     }
   }
+  // 名字只在工作组里出现：单人对话用主题，还没主题时是「新对话」。
+  const members = workGroupMembers(works, runs);
   const isExecutor = (a: Agent) => !leadIds.has(a.id) && (executorIds.has(a.id) || !!sessionOfOf(a));
 
   const waitingAgents = new Set<string>();
@@ -229,7 +232,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       key: `agent:${a.id}`,
       kind: "agent",
       agentId: a.id,
-      title: a.topic?.trim() || sessionLabel(a),
+      title: conversationName(a, members),
       timeText: listTime(a.created_at, nowDate),
       updatedAt: a.created_at,
       dot: "none",

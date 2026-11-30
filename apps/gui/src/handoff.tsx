@@ -47,8 +47,8 @@ export const OUTCOME_TONE: Record<HandoffOutcome, string> = {
   cancelled: "",
 };
 
-/** 新开: an execution session started for the task; 本人: the session itself, with its context. */
-export const freshLabel = (h: Handoff) => (h.fresh ? "新开" : "本人");
+/** 新一段: the teammate took the task in a new segment, a clean context; 接着聊: in the conversation it had. */
+export const freshLabel = (h: Handoff) => (h.fresh ? "新一段" : "接着聊");
 
 /** How this hand went: its outcome, or 进行中. */
 export function OutcomeChip({ handoff: h }: { handoff: Handoff }) {
@@ -82,7 +82,7 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         <span className="muted">→</span>
         <Who name={h.to_name} agents={agents} />
         <span className={`chip ${KIND_TONE[h.kind]}`}>{KIND_LABEL[h.kind]}</span>
-        <span className="chip" title={h.fresh ? "为这个任务新开的执行会话，干净的上下文" : "会话本人，带着它原来的上下文"}>
+        <span className="chip" title={h.fresh ? "在队员身上开新的一段，上下文是干净的" : "接着队员现在的对话做，带着原来的上下文"}>
           {freshLabel(h)}
         </span>
         <OutcomeChip handoff={h} />

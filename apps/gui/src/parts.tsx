@@ -202,7 +202,7 @@ function TcSection({ title, tone, children }: { title: string; tone?: "warn" | "
 /**
  * What a task changed: every turn of its worker that changed files, summed, each one opening
  * its diff in the tool column; then the task's diff stat against the integration branch.
- * Worker clones are removed once a task ends, and with them their turns: only the stat stays.
+ * An old execution session's turns are not listed (it is not among the agents): only the stat stays.
  */
 export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent[]; title: (children: ReactNode) => ReactNode }) {
   const worker = task.assignee ? agents.find((a) => a.id === task.assignee) : undefined;
@@ -211,7 +211,13 @@ export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent
     [worker?.name],
     (e) => !!worker && (e.type === "agent.turn_diff" || e.type === "agent.turn_completed") && e.data.id === worker.id,
   );
-  const turns = (transcript.data?.turns ?? []).filter((t) => !!t.started_at).map((turn, i) => ({ turn, n: i + 1 }));
+  // The worker is a teammate whose conversation holds its other tasks too: only the turns of
+  // this task's segment, from its first run on it to its last one's end, are this task's.
+  const own = (task.runs ?? []).filter((r) => r.agent === worker?.id);
+  const from = own[0]?.started_at;
+  const to = own.length && own[own.length - 1].ended_at ? own[own.length - 1].ended_at! : undefined;
+  const inSegment = (sent: string) => (!from || sent >= from) && (!to || sent <= to);
+  const turns = (transcript.data?.turns ?? []).filter((t) => !!t.started_at && inSegment(t.sent_at)).map((turn, i) => ({ turn, n: i + 1 }));
   const changed = turns.filter((x) => x.turn.diff);
   const diffStat = task.report.diff_stat;
   if (!changed.length && !diffStat) return null;

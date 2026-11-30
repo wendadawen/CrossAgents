@@ -50,7 +50,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
       <div className="dialog" role="dialog" aria-modal="true" aria-label="删除 run" onMouseDown={(e) => e.stopPropagation()}>
         <h2>{live ? "取消并删除这个 run？" : "删除这个 run？"}</h2>
         <p className="setting-hint">
-          删除是彻底的：run 的记录、任务和它的工作目录都会消失。会话不删：参与过的会话留在工作区，run 自己开的执行会话归档，可以恢复。事件日志保留，可以按 run id 查。
+          删除是彻底的：这一轮的记录、任务和它的工作目录都会消失。队员和它们的对话不删。事件日志保留，可以按 run id 查。
         </p>
         <dl className="kv small">
           <dt>Leader</dt>

@@ -7,7 +7,6 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { shortcut, shortcutPlatform } from "../lib/shortcuts";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
-import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Handoff } from "@bindings/Handoff";
@@ -19,7 +18,8 @@ import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
 import { ACTIVE_RUN, navigate, useRunTree, useRunsLedBy } from "../App";
-import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
+import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, useSpeakerName, useWorkGroupMembers, vendorName } from "../components";
+import { chatTitleOf, conversationName, goesByName } from "../lib/workGroup";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
 import { ToolImages } from "../toolimages";
@@ -59,7 +59,6 @@ import { dismissNotice, useNotices } from "../notices";
 import { QuestionCards, useQuestions } from "../questions";
 import { lookupQuestion, pending } from "../lib/questionRoute";
 import { replaceNavigate } from "../router";
-import { executorOf } from "../lib/projectView";
 import "./sessiontools.css";
 import "./session-polish.css";
 import { workDecisions, type WorkDecision } from "../lib/workNotes";
@@ -70,6 +69,7 @@ import { OsIcon } from "../osIcon";
 import { ContextUsageButton } from "../contextusage";
 import { agentStateWord, answerOf, inConversation, inNextUp, questionsFrom, type AnsweredQuestion } from "../lib/conversation";
 import { sessionOfOf } from "../lib/relations";
+import { segmentAnchor, segmentsOf, type SegmentMark } from "../lib/segments";
 import { IconButton } from "../ui/IconButton";
 import { pinKey, togglePinned, usePinned } from "../lib/pins";
 import { homeOf, isChat, wsKey } from "../workspace";
@@ -131,6 +131,7 @@ export function SessionView({
   onClosePane,
   questionId,
   focusMessageId,
+  focusSegment,
   head,
   top,
   bottom,
@@ -141,6 +142,8 @@ export function SessionView({
   name: string;
   questionId?: string;
   focusMessageId?: string;
+  /** A task whose segment of this conversation to scroll to (`#/s/<agent>/segment/<task>`). */
+  focusSegment?: string;
   onClose?: () => void;
   /** Closes this conversation's half of a split; unlike `onClose`, it is still the main one. */
   onClosePane?: () => void;
@@ -157,6 +160,7 @@ export function SessionView({
   const { transcript, error, reload, loadEarlier: fetchEarlier } = useSession(name, { page: HISTORY_PAGE });
   const tree = useRunTree();
   const agents = useAgents();
+  const members = useWorkGroupMembers();
   const [draft, setDraft] = useState("");
   const agentId = transcript?.agent.id;
   const ledRuns = useRunsLedBy(agentId);
@@ -262,7 +266,7 @@ export function SessionView({
   }, [drawer]);
 
   if (!transcript) {
-    // Worker and reviewer clones are removed once their task ends.
+    // Worker and reviewer execution sessions from before teammates did the work themselves.
     const gone = !!error && /not found/i.test(error);
     const cachedAgent = agents.data?.find((a) => a.id === name || a.name.toLowerCase() === name.toLowerCase());
     return (
@@ -270,15 +274,12 @@ export function SessionView({
         {/* A work group's title does not wait for the lead's conversation. */}
         <div className="topbar">
           <NarrowBackButton />
-          <span className="title">{head?.loadingTitle ?? (cachedAgent ? sessionLabel(cachedAgent) : "加载中…")}</span>
+          <span className="title">{head?.loadingTitle ?? (cachedAgent ? conversationName(cachedAgent, members) : "加载中…")}</span>
         </div>
         <div className="page-inner">
           {gone ? (
             <div className="empty">
-              <h1>这个会话已经不在了</h1>
-              <p>
-                <code>{name}</code> 已被移除：任务结束后，run 里的 Worker 和 Reviewer 会被清理。
-              </p>
+              <h1>这个对话已经不在了</h1>
               {onClose && <button onClick={onClose}>关闭这一栏</button>}
             </div>
           ) : error ? (
@@ -310,6 +311,8 @@ export function SessionView({
   // absent; fetching every run's detail for every session and event would be too expensive.
   const associated = [...new Map([...runs, ...(ledRuns.data ?? [])].map((d) => [d.run.id, d])).values()];
   const tasks = associated.flatMap((d) => d.tasks.filter((t) => t.assignee === agent.id || t.reviewer === agent.id).map((t) => ({ run: d.run, task: t })));
+  // A teammate's tasks are segments of its own conversation, each marked where it began.
+  const segments = segmentsOf(agent.id, associated);
   // An execution session's way back to the team conversation: the task it holds now, else (its
   // claim is released once the task is delivered, reviewed or interrupted) the latest task of the
   // runs we know that names it. Not an execution session: none, so its header stays a plain one.
@@ -375,10 +378,10 @@ export function SessionView({
         />
         {head?.below}
         {/* A phone: one screen, one question; the folded list goes. */}
-        {!narrow && <WorkContext agent={agent} tasks={tasks} led={led} agents={everyone} execution={execution.data?.execution} />}
+        {!narrow && <WorkContext led={led} execution={execution.data?.execution} />}
         <NoticeBar agent={agent} />
         <LiveInfo.Provider value={live}>
-        <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} hasMore={!!transcript.has_more} olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)} fetchEarlier={fetchEarlier} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} focusMessageId={focusMessageId}>
+        <Conversation key={agent.id} agent={agent} turns={turns.filter(inConversation)} hasMore={!!transcript.has_more} olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)} fetchEarlier={fetchEarlier} switches={transcript.switches ?? []} handoffs={handoffsOf(ledRuns.data ?? [])} works={workDecisions(questions.data?.items ?? [], agent.id)} agents={everyone} tree={runs} top={top} rounds={rounds} segments={segments} focusMessageId={focusMessageId} focusSegment={focusSegment}>
           {outgoing.map((m) => (
             <Sending key={m.key} message={m} agent={agent} />
           ))}
@@ -448,15 +451,12 @@ export function SessionView({
 
 type Execution = Awaited<ReturnType<typeof api.agentExecution>>["execution"];
 
-function WorkContext({ agent, tasks, led, agents, execution: x }: { agent: Agent; tasks: { run: Run; task: RunDetail["tasks"][number] }[]; led: RunDetail[]; agents: Agent[]; execution?: Execution }) {
-  // Only a note: whose configuration a fresh execution session came from, and the lead's note.
-  const current = tasks.find(({ task }) => task.id === x?.task_id);
+function WorkContext({ led, execution: x }: { led: RunDetail[]; execution?: Execution }) {
+  // Only the lead's note: a teammate's tasks are segments of its own conversation, marked in it.
   const lead = led.find(({ run }) => run.id === x?.run_id);
-  const source = !x && current ? executorOf(current.task, agents, current.task.reviewer === agent.id ? "reviewer" : "worker") : undefined;
-  if (!source?.fresh && !lead?.run.lead_note) return null;
+  if (!lead?.run.lead_note) return null;
   return <div className="session-work-context">
-    {source?.fresh && <span>{source.template ? `使用 ${displayName(source.template)} 的配置创建` : "新建的执行会话"}</span>}
-    {lead?.run.lead_note && <span>{lead.run.lead_note}</span>}
+    <span>{lead.run.lead_note}</span>
   </div>;
 }
 
@@ -640,8 +640,10 @@ function Header({
     : undefined;
   const external = agent.plugin === "external";
   // The topic is the conversation's title when it has one; the agent's name then moves under it.
+  // A one-person conversation shows no name at all: its title is its topic, else 「新对话」.
   const titled = !!extras?.title;
-  const topic = titled ? undefined : agent.topic?.trim();
+  const named = goesByName(agent, useWorkGroupMembers());
+  const topic = titled ? undefined : agent.topic?.trim() || (named ? undefined : "新对话");
   const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
   const sub = useSideSlot().narrow ? extras?.sub : undefined;
   // A work group's page (or a run's) is the group, not the Leader: the Leader's own doors
@@ -680,10 +682,10 @@ function Header({
               title={group ? "这是和 Leader 的对话，放在工作组里看；点一下打开它自己的会话页" : driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}
               {...(group ? { role: "link", tabIndex: 0, onClick: () => navigate("s", agent.name), onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === "Enter") navigate("s", agent.name); } } : {})}
             >
-              {(topic || titled) && <AgentName agent={agent} small />}
+              {(topic || titled) && named && <AgentName agent={agent} small />}
               {model && (
-                <span className={topic || titled ? "ca-chat-model" : undefined}>
-                  {topic || titled ? "，" : ""}
+                <span className={(topic || titled) && named ? "ca-chat-model" : undefined}>
+                  {(topic || titled) && named ? "，" : ""}
                   {model}
                 </span>
               )}
@@ -970,11 +972,12 @@ function Sending({ message, agent }: { message: Outgoing; agent: Agent }) {
   // The row's state changes in place (P0-1). "Waking" is about the process; whether the message
   // waits, and why, is the hub's own delivery state (P1-4) — an external agent is never woken.
   const delivery = useDelivery(agent.id);
+  const speaker = useSpeakerName(agent);
   const state =
     message.steered ? "已插入本轮，等模型读取"
     : message.queued ? "排队"
-    : delivery?.state === "held" ? `等 ${displayName(agent)} 自己来取`
-    : delivery?.state === "starting" || agent.status === "stopped" || agent.status === "starting" || agent.status === "error" ? `正在唤起 ${displayName(agent)}…`
+    : delivery?.state === "held" ? `等 ${speaker} 自己来取`
+    : delivery?.state === "starting" || agent.status === "stopped" || agent.status === "starting" || agent.status === "error" ? `正在唤起 ${speaker}…`
     : "发送中…";
   return (
     <div className="turn sending">
@@ -1059,7 +1062,9 @@ function Conversation({
   tree,
   top,
   rounds,
+  segments,
   focusMessageId,
+  focusSegment,
   hasMore = false,
   olderCount = 0,
   fetchEarlier,
@@ -1082,8 +1087,12 @@ function Conversation({
   top?: ReactNode;
   /** A work group's rounds, marked where each began (docs/tasks/G1.md §3.5). */
   rounds?: RoundMark[];
+  /** A teammate's tasks, marked where each segment began. */
+  segments?: SegmentMark[];
   /** Cross-session search jump target: load earlier turns if needed and scroll/highlight it. */
   focusMessageId?: string;
+  /** A task whose segment to bring into view. */
+  focusSegment?: string;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1102,7 +1111,14 @@ function Conversation({
   const asked = turns.filter(fromPerson);
   const key = asked.map((t) => t.message_id).join(",");
   const entries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [key]);
-  const notes = [...switches, ...handoffs, ...works, ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id }))];
+  const notes = [
+    ...switches,
+    ...handoffs,
+    ...works,
+    ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id })),
+    ...(segments ?? []).map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
+  ];
+  const named = goesByName(agent, useWorkGroupMembers());
 
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
   const fetchingRef = useRef(false);
@@ -1182,6 +1198,32 @@ function Conversation({
     jumpTo(focusMessageId);
   }, [focusMessageId, turns]);
 
+  // A segment picked in the work group's side: its separator, loading back to it when needed.
+  const segmentDone = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const mark = focusSegment ? segments?.find((m) => m.id === focusSegment) : undefined;
+    if (!mark || segmentDone.current === focusSegment) return;
+    const el = ref.current?.querySelector<HTMLElement>(`[data-segment="${CSS.escape(mark.id)}"]`);
+    if (el) {
+      segmentDone.current = focusSegment;
+      stick.current = false;
+      el.scrollIntoView({ block: "start" });
+      el.classList.remove("turn-flash");
+      void el.offsetWidth;
+      el.classList.add("turn-flash");
+      return;
+    }
+    if (hasMore && fetchEarlier && (!turns.length || turns[0].sent_at > mark.at)) {
+      if (askedAllFor.current !== `segment:${mark.id}`) {
+        askedAllFor.current = `segment:${mark.id}`;
+        void fetchEarlier(true).catch(() => {});
+      }
+      return;
+    }
+    const index = turns.findIndex((t) => t.sent_at >= mark.at);
+    if (index >= 0 && index < first) setFirstTurn(turns[Math.max(0, index - 1)].message_id);
+  }, [focusSegment, segments, turns, first]);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -1226,7 +1268,7 @@ function Conversation({
           )}
           {turns.length === 0 && !top && (
             <div className="empty">
-              <h1>和 {displayName(agent)} 开始对话</h1>
+              <h1>{named ? `和 ${displayName(agent)} 开始对话` : chatTitleOf(agent)}</h1>
               <p>
                 <code title={agent.model ? `${agent.plugin}/${agent.model}` : agent.plugin}>{agent.cwd}</code>
               </p>
@@ -1241,6 +1283,8 @@ function Conversation({
                 <Turn key={x.message_id} turn={x} agent={agent} agents={agents} tree={tree} />
               ) : "round_id" in x ? (
                 <RoundDivider key={x.round_id} round={x} />
+              ) : "segment_id" in x ? (
+                <SegmentDivider key={x.segment_id} segment={x} />
               ) : "task_key" in x ? (
                 <HandoffLine key={x.id} handoff={x} agents={agents} />
               ) : "run_id" in x ? (
@@ -1283,7 +1327,39 @@ function byTime(turns: TranscriptTurn[], notes: Note[]): (TranscriptTurn | Note)
   return out.concat(sorted.slice(i));
 }
 
-type Note = ModelSwitch | Handoff | WorkDecision | (RoundMark & { round_id: string });
+type Note = ModelSwitch | Handoff | WorkDecision | (RoundMark & { round_id: string }) | (SegmentMark & { segment_id: string });
+
+/**
+ * A separator in a conversation: where a round of the work group began (第 N 轮), or where a
+ * teammate took a task (#key). Its label, title, state word and time, between two rules; `anchor`
+ * is what a link to it scrolls to.
+ */
+function MarkDivider({ anchor, label, href, title, state, at, tip }: { anchor: { id: string; data: Record<string, string> }; label: string; href?: string; title: string; state: { glyph: string; word: string; tone: string; detail?: string }; at: string; tip?: string }) {
+  return (
+    <div className="round-note" id={anchor.id} {...anchor.data} role="separator" aria-label={`${label} ${title}，${state.word}`}>
+      <span className="round-rule" aria-hidden="true" />
+      {href ? (
+        <a className="round-label" href={href} title={tip}>
+          {label}
+        </a>
+      ) : (
+        <span className="round-label" title={tip}>
+          {label}
+        </span>
+      )}
+      <span className="round-title" title={title}>
+        {title}
+      </span>
+      <span className={`round-state ${state.tone}`} title={state.detail}>
+        <span aria-hidden="true">{state.glyph}</span> {state.word}
+      </span>
+      <span className="round-at" title={time(at)}>
+        {clock(at)}
+      </span>
+      <span className="round-rule" aria-hidden="true" />
+    </div>
+  );
+}
 
 /**
  * Where a round of the work group began: 第 N 轮 · title · its state. The id is what the
@@ -1291,22 +1367,35 @@ type Note = ModelSwitch | Handoff | WorkDecision | (RoundMark & { round_id: stri
  */
 function RoundDivider({ round }: { round: RoundMark & { round_id?: string } }) {
   const state = runState(round.status);
+  // A round that ended well, landed or not, is 「完成」.
+  const word = state.tone === "ok" ? "完成" : state.word;
+  return <MarkDivider anchor={{ id: `round-${round.id}`, data: { "data-round": round.id } }} label={`第 ${round.n} 轮`} title={round.title} state={{ glyph: state.glyph, word, tone: state.tone }} at={round.at} />;
+}
+
+/** The glyph and colour a task's state word takes in a separator, from its tone. */
+const SEGMENT_TONE: Record<SegmentMark["word"]["tone"], { glyph: string; tone: string }> = {
+  wait: { glyph: "○", tone: "muted" },
+  act: { glyph: "●", tone: "accent" },
+  check: { glyph: "●", tone: "accent" },
+  back: { glyph: "✕", tone: "danger" },
+  ok: { glyph: "✓", tone: "ok" },
+  you: { glyph: "○", tone: "warn" },
+  off: { glyph: "✕", tone: "muted" },
+};
+
+/** Where a teammate took a task: #key · title · the task's state; a review says so on hover. */
+function SegmentDivider({ segment }: { segment: SegmentMark }) {
+  const look = SEGMENT_TONE[segment.word.tone];
   return (
-    <div className="round-note" id={`round-${round.id}`} data-round={round.id} role="separator" aria-label={`第 ${round.n} 轮 · ${round.title}`}>
-      <span className="round-rule" aria-hidden="true" />
-      <span className="round-label">第 {round.n} 轮</span>
-      <span className="round-title" title={round.title}>
-        {round.title}
-      </span>
-      <span className={`round-state ${state.tone}`}>
-        {/* A round that ended well, landed or not, is 「完成」. */}
-        <span aria-hidden="true">{state.glyph}</span> {state.tone === "ok" ? "完成" : state.word}
-      </span>
-      <span className="round-at" title={time(round.at)}>
-        {clock(round.at)}
-      </span>
-      <span className="round-rule" aria-hidden="true" />
-    </div>
+    <MarkDivider
+      anchor={{ id: segmentAnchor(segment.id), data: { "data-segment": segment.id } }}
+      label={`#${segment.key}`}
+      href={`#/runs/${segment.run_id}/tasks/${segment.id}`}
+      title={segment.title}
+      state={{ ...look, word: segment.word.word, detail: segment.word.detail }}
+      at={segment.at}
+      tip={segment.role === "reviewer" ? "检查这个任务，点开看任务详情" : "点开看任务详情"}
+    />
   );
 }
 
@@ -1345,6 +1434,7 @@ function SwitchNote({ change }: { change: ModelSwitch }) {
 const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: TranscriptTurn; agent: Agent; agents: Agent[]; tree: RunDetail[] }) {
   const running = !!turn.started_at && !turn.completed_at;
   const { showAvatars } = useContext(MessageAppearance);
+  const speaker = useSpeakerName(agent);
   // Which step the conversation shows live, as Steps reports it: the live line leaves that step's
   // command and output out, so the same lines are not written twice (see ShownLive).
   const [shownLive, setShownLive] = useState<string | null>(null);
@@ -1371,7 +1461,7 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
       {turn.items.length > 0 && (
         <div className="author ca-chat-by" title={time(turn.started_at ?? turn.sent_at)}>
           {showAvatars && <Avatar agent={agent} size={22} />}
-          <span className="who">{displayName(agent)}</span>
+          <span className="who">{speaker}</span>
         </div>
       )}
       <TurnEnded.Provider value={!!turn.completed_at}>

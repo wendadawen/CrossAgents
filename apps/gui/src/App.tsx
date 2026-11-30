@@ -61,13 +61,13 @@ export function useRunsLedBy(agent: string | undefined) {
 const SPLIT_COLLAPSE = 180;
 
 /** The routed session, and a second one beside it when one is open (single pane in mobile shell). */
-function Sessions({ primary, question, messageId, mobileShell }: { primary: string; question?: string; messageId?: string; mobileShell: boolean }) {
+function Sessions({ primary, question, messageId, segment, mobileShell }: { primary: string; question?: string; messageId?: string; segment?: string; mobileShell: boolean }) {
   const { beside, ratio } = usePanes();
   const { focus } = useLayout();
   const ref = useRef<HTMLDivElement>(null);
   const [doomed, setDoomed] = useState<"primary" | "beside" | null>(null);
-  useEffect(() => { if (question || messageId) focusSession(primary); }, [primary, question, messageId]);
-  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} />;
+  useEffect(() => { if (question || messageId || segment) focusSession(primary); }, [primary, question, messageId, segment]);
+  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} />;
 
   /** The left half goes: the one beside becomes the routed session. */
   const closePrimary = () => {
@@ -110,7 +110,7 @@ function Sessions({ primary, question, messageId, mobileShell }: { primary: stri
 
   return (
     <div className={`split ${focusedOf(primary, beside, focus) === beside ? "split-focus-beside" : "split-focus-primary"}`} ref={ref} style={{ gridTemplateColumns: `minmax(0, ${ratio}fr) 6px minmax(0, ${1 - ratio}fr)` }}>
-      <div className={`split-session split-primary ${doomed === "primary" ? "doomed" : ""}`}><SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} onClosePane={closePrimary} /><button className="split-switch" onClick={() => focusSession(beside)}>切换到另一会话</button></div>
+      <div className={`split-session split-primary ${doomed === "primary" ? "doomed" : ""}`}><SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} onClosePane={closePrimary} /><button className="split-switch" onClick={() => focusSession(beside)}>切换到另一会话</button></div>
       <div className="divider" onPointerDown={drag} onDoubleClick={() => setRatio(0.5)} title="拖动调整宽度，双击平分；拖到边上关闭那一栏" role="separator" aria-orientation="vertical" />
       <div className={`split-session split-beside ${doomed === "beside" ? "doomed" : ""}`}><SessionView key={beside} name={beside} onClose={closeBeside} /><button className="split-switch" onClick={() => focusSession(primary)}>切换到另一会话</button></div>
     </div>
@@ -254,7 +254,7 @@ export function App() {
       break;
     case "s":
       main = a ? (
-        <Sessions primary={a} question={b === "questions" ? c : undefined} messageId={b === "m" ? c : undefined} mobileShell={narrow} />
+        <Sessions primary={a} question={b === "questions" ? c : undefined} messageId={b === "m" ? c : undefined} segment={b === "segment" ? c : undefined} mobileShell={narrow} />
       ) : (
         <HomeView />
       );

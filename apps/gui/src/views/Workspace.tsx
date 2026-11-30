@@ -388,18 +388,18 @@ function Actor({
   const isRun = "planner" in work;
   const note = isRun
     ? copied
-      ? "复制的 Leader · 独立执行会话"
+      ? "复制的 Leader"
       : "这一轮的 Leader"
     : template && executor && template.id !== executor.id
-      ? `使用 ${displayName(template)} 的配置新建`
+      ? `${displayName(template)} 的任务`
       : template && !executor
         ? fresh
-          ? `由 ${displayName(template)} 的配置新建 · 会话已不在`
-          : "本人执行 · 会话记录已不在"
+          ? `${displayName(template)} 的任务 · 对话已不在`
+          : "对话已不在"
         : side === "reviewer"
           ? "本人"
           : fresh
-            ? "独立执行会话"
+            ? "新一段"
             : "本人执行";
   return (
     <a
@@ -554,7 +554,7 @@ function MemberCard({ member, runs, agents }: { member: Agent; runs: RunDetail[]
 /** How an execution session came to be, when it is not the teammate itself. */
 function executorNote(task: Task, agents: Agent[], side: "worker" | "reviewer"): string | undefined {
   const { executor, template, fresh } = executorOf(task, agents, side);
-  if (template && executor && template.id !== executor.id) return `使用 ${displayName(template)} 的配置新建`;
+  if (template && executor && template.id !== executor.id) return `${displayName(template)} 的任务`;
   if (!fresh) return side === "reviewer" ? "本人评审" : "本人执行";
   return undefined;
 }
@@ -604,7 +604,7 @@ function DutyLine({ duty, member, agents }: { duty: Duty; member: Agent; agents:
           </a>
           <span className="chip">{freshLabel(duty.hand)}</span>
           {duty.hand.outcome && <span className={`chip ${OUTCOME_TONE[duty.hand.outcome]}`}>{OUTCOME_LABEL[duty.hand.outcome]}</span>}
-          {duty.hand.fresh && duty.hand.template && <span className="muted">用 {duty.hand.template} 的配置新建</span>}
+          {duty.hand.template && <span className="muted">原定 {duty.hand.template}</span>}
         </>
       );
     case "borrowed": {
@@ -612,7 +612,7 @@ function DutyLine({ duty, member, agents }: { duty: Duty; member: Agent; agents:
       return (
         <>
           <span className="ws-duty-kind">配置</span>
-          <span>执行会话</span>
+          <span>队员</span>
           {who ? (
             <a href={sessionHref(who)} title={`${displayName(who)} 的会话`}>
               {displayName(who)}

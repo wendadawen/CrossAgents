@@ -8,6 +8,7 @@ import type { PlannedTask } from "@bindings/PlannedTask";
 import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { RunStatus } from "@bindings/RunStatus";
+import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { emptyState, type MockState, type Step } from "../dev/MockBridge";
 import { NOTES_REPO, REPO, agent, ago, planned, run, say, task, team, think, tool, transcript, turn, uid } from "../dev/fixtures";
@@ -324,4 +325,53 @@ export function workPhone(): { state: MockState; script: Step[]; route: string }
   t.turns.push(queued.turn);
   t.delivery = { state: "turn", queued: 1 };
   return { ...scene, state };
+}
+
+/**
+ * A teammate is one conversation: Rex's own chat, then each task he took as a segment of it,
+ * marked 「#a 标题 · 完成」 where it began. Beside the work group there are one-person chats (one
+ * with a topic, one still without) and an old execution session from before teammates did the
+ * work themselves, which the list never shows. `focus`: open at the second round's segment.
+ */
+export function memberSegments(focus = false): { state: MockState; script: Step[]; route: string } {
+  const scene = workRounds();
+  const { state } = scene;
+  const rex = state.agents.find((a) => a.name.toLowerCase() === "rex")!;
+  const [first, second] = state.runs;
+  const [t1] = first.tasks;
+  const [t2] = second.tasks;
+  const run = (index: number, started: number, ended: number | null, outcome: Task["runs"][number]["outcome"]) => ({
+    index,
+    started_at: ago(started),
+    ended_at: ended === null ? null : ago(ended),
+    outcome,
+    agent: rex.id,
+    message: null,
+    note: null,
+    retried: false,
+  });
+  t1.runs = [run(1, DAY * 2 - 6, DAY * 2 - 20, "reported"), run(2, DAY * 2 - 22, DAY * 2 - 30, "reported")];
+  t2.runs = [run(1, DAY - 7, DAY - 25, "reported")];
+  t1.worker_session = "sess-a";
+  t2.worker_session = "sess-b";
+  const from = (r: Run, t: Task) => ({ kind: "orchestrator" as const, run_id: r.id, task_id: t.id });
+  state.transcripts.set(
+    rex.id,
+    transcript(rex, [
+      turn({ input: "Cargo workspace 里哪些 crate 还在用 openssl？", minutesAgo: DAY * 3, took: 2, items: [tool("Grep openssl", "search"), say("只有 `auth` 和 `mailer` 还直接依赖 openssl，其余都走 rustls。")] }),
+      turn({ input: "#a OAuth 回调与令牌交换：实现 /auth/callback/{provider}。", from: from(first.run, t1), minutesAgo: DAY * 2 - 6, took: 12, items: [tool("Read src/auth/mod.rs", "read"), tool("Edit src/auth/callback.rs", "edit"), say("回调写好了，GitHub 通过；Google 的 state 校验还差一步。")] }),
+      turn({ input: "Google 的 state 没校验，补上再交。", from: from(first.run, t1), minutesAgo: DAY * 2 - 22, took: 6, items: [tool("Edit src/auth/callback.rs", "edit"), say("state 校验补上了，两个 provider 都有测试。")] }),
+      turn({ input: "#a 会话存储换 Redis：SessionStore 换成 Redis 实现，接口不变。", from: from(second.run, t2), minutesAgo: DAY - 7, took: 15, items: [tool("Edit src/auth/session.rs", "edit"), tool("Edit Cargo.toml", "edit"), say("RedisStore 实现了 SessionStore；`REDIS_URL` 没设置时回落到 MemoryStore。")] }),
+    ]),
+  );
+  // One-person chats: named by topic, else 新对话, and drawn with their vendor's mark.
+  const chat = agent({ name: "chat-sonnet-4-5", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", cwd: "/home/me/.crossagents/chats/c1", home: "/home/me/.crossagents/chats/c1", topic: "周报怎么写得短一点", createdMinutesAgo: 50 });
+  const fresh = agent({ name: "chat-gpt-5-codex", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: "/home/me/.crossagents/chats/c2", home: "/home/me/.crossagents/chats/c2", createdMinutesAgo: 5 });
+  // An execution session from before teammates did the work themselves: never listed.
+  const old = agent({ name: "w-0a1b-a", plugin: "codex", model: "gpt-5-codex", role: "worker", cwd: `${REPO}/.crossagents/worktrees/a`, createdMinutesAgo: DAY * 2, sessionOf: { id: rex.id, name: rex.name, task_key: "a" } });
+  state.agents.push(chat, fresh, old);
+  // Every finished round merged, so the list shows conversations rather than merges waiting.
+  for (const d of state.runs) if (d.run.status === "completed" && !d.run.landed) d.run.landed = { mode: "merge", by: "person", reference: "1d2e3f4", at: d.run.updated_at };
+  state.transcripts.set(fresh.id, transcript(fresh, []));
+  return { ...scene, route: focus ? `#/s/${rex.id}/segment/${t2.id}` : `#/s/${rex.id}` };
 }
