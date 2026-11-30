@@ -12,7 +12,7 @@ use chrono::Utc;
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, Envelope, EventBus,
     EventKind, LandMode, MessageId, MessageSource, Role, Run, RunConfig, RunId, RunPolicy,
-    RunStatus, SegmentPlan, SegmentSession, Store, Task, TaskId, TaskReport, TaskSpec, TaskStatus,
+    RunStatus, SegmentPlan, SegmentSession, Store, Task, TaskId, TaskSpec, TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
 use serde_json::{Value, json};
@@ -294,7 +294,6 @@ impl Fixture {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -318,7 +317,6 @@ impl Fixture {
                 worker: rex.id,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 2,
                 max_attempts: 3,
                 team: vec![rex.id, max.id, ivy.id],
                 policy: RunPolicy::default(),
@@ -327,7 +325,7 @@ impl Fixture {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -1083,140 +1081,6 @@ async fn approving_with_someone_outside_the_team_is_refused_and_nobody_is_create
     assert_eq!(
         f.store.get_run(f.run.id).await.unwrap().status,
         RunStatus::AwaitingApproval
-    );
-}
-
-// ---------------------------------------------------------------------------------------
-// Tasks that were running before keep their execution sessions
-
-/// A task from before: its worker is an execution session cloned from Rex and held as such.
-async fn legacy_task(f: &Fixture, status: TaskStatus) -> (Task, Agent) {
-    let mut clone = agent("w-abc123-old", Role::Worker, &f.run.repo);
-    clone.config = json!({ "cloned_from": f.rex.id.to_string(), "cloned_for": "old" });
-    clone.cwd = f.run.repo.join("old-worktree");
-    f.store.insert_agent(&clone).await.unwrap();
-    let task = Task {
-        id: TaskId::new(),
-        run_id: f.run.id,
-        key: "old".into(),
-        title: "task old".into(),
-        spec: TaskSpec {
-            goal: "do old".into(),
-            scope: crossagents_core::Scope {
-                allow: vec!["old/".into()],
-                ..Default::default()
-            },
-            ..TaskSpec::default()
-        },
-        depends_on: Vec::new(),
-        issuer: Some(f.lead.id),
-        assignee: Some(clone.id),
-        reviewer: None,
-        worker_template: Some(f.rex.id),
-        reviewer_template: None,
-        worker_fresh: true,
-        worker_restore: false,
-        worker_session: None,
-        reviewer_session: None,
-        model: None,
-        effort: None,
-        reviewer_fresh: true,
-        status,
-        attempts: 1,
-        runs: Vec::new(),
-        escalated: false,
-        nudges: 0,
-        branch: Some("crossagents/run-old".into()),
-        worktree: Some(f.run.repo.join("old-worktree")),
-        report: TaskReport::default(),
-        parent: None,
-        progress: None,
-        handoffs: Vec::new(),
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
-    };
-    f.store.insert_task(&task).await.unwrap();
-    f.store
-        .claim_agent(&AgentClaim::new(
-            clone.id,
-            f.run.id,
-            Some(task.id),
-            ClaimRole::Worker,
-            true,
-        ))
-        .await
-        .unwrap();
-    (task, clone)
-}
-
-#[tokio::test]
-async fn a_task_running_in_an_old_execution_session_is_finished_by_it() {
-    let f = Fixture::new().await;
-    let (task, clone) = legacy_task(&f, TaskStatus::Passed).await;
-    let before = f.agents().await;
-
-    // Sent back: the same execution session gets it, where it is. Nobody moves.
-    f.orchestrator
-        .task_rework(&f.lead, json!({ "task": "old", "notes": "fix it" }))
-        .await
-        .unwrap();
-    f.orchestrator.drain_relays().await;
-
-    assert!(
-        f.host
-            .sent_to(clone.id)
-            .await
-            .iter()
-            .any(|t| t.contains("fix it"))
-    );
-    assert!(
-        f.host.moves.lock().await.is_empty(),
-        "{:?}",
-        f.host.moves.lock().await
-    );
-    assert_eq!(f.agents().await, before);
-    let after = f.store.get_task(task.id).await.unwrap();
-    assert_eq!(
-        (after.assignee, after.status),
-        (Some(clone.id), TaskStatus::Running)
-    );
-    assert!(after.worker_session.is_none());
-
-    // It ends as it always did: the execution session is archived, nobody else is touched.
-    f.orchestrator
-        .task_cancel(&f.lead, json!({ "task": "old" }))
-        .await
-        .unwrap();
-    assert!(f.claim_of(clone.id).await.is_none());
-    assert!(
-        !f.host.moves.lock().await.contains(&Move::Home(clone.id)),
-        "an execution session is archived, not sent home"
-    );
-    // No segment was announced for it, either.
-    assert!(
-        !f.events()
-            .await
-            .iter()
-            .any(|e| matches!(e, EventKind::AgentSegmentEnded { id, .. } if *id == clone.id))
-    );
-}
-
-#[tokio::test]
-async fn a_new_task_for_the_teammate_of_an_old_one_does_not_wait_for_the_old_session() {
-    let f = Fixture::new().await;
-    let (_, clone) = legacy_task(&f, TaskStatus::Running).await;
-    // Rex is only the template of the running execution session: free for a new task.
-    f.create(json!([planned("new", "Rex", &["new/"])])).await;
-    f.orchestrator.drain_relays().await;
-
-    let new = f.task_by_key("new").await;
-    // The old task's scope is "old/", the new one's "new/": they run side by side.
-    assert_eq!(new.status, TaskStatus::Running, "{new:?}");
-    assert_eq!(new.assignee, Some(f.rex.id));
-    let old = f.task_by_key("old").await;
-    assert_eq!(
-        (old.assignee, old.status),
-        (Some(clone.id), TaskStatus::Running)
     );
 }
 

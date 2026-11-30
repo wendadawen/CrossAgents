@@ -16,7 +16,7 @@ reviewer: string | null,
 /**
  * `assignee` itself does the task, in a segment of its own on it. `true` (the default):
  * in a new CLI session, starting from a clean context. `false`: in the conversation it
- * has now (docs/tasks/S1.md §3.3).
+ * has now.
  */
 fresh: boolean, 
 /**

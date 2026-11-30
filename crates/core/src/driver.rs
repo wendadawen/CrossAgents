@@ -43,8 +43,7 @@ pub enum DriverKind {
     /// Qoder CLI (`qodercli -p --input-format stream-json --output-format stream-json`):
     /// speaks the same stream-json control protocol as Claude Code, one process per session.
     QoderNative,
-    /// Any ACP agent; the fallback for everything else. The default, so configurations
-    /// written before drivers existed keep their behaviour.
+    /// Any ACP agent; the fallback for everything else. The default.
     #[default]
     AcpGeneric,
 }

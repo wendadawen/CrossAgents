@@ -17,6 +17,6 @@ queued: boolean,
 steered: boolean, 
 /**
  * Why it waits (or why a steer did not go in), for clients to show; absent when it
- * started at once with nothing to explain (docs/tasks/DELIVERY-AUDIT.md §3).
+ * started at once with nothing to explain.
  */
 queued_reason?: QueuedReason, };

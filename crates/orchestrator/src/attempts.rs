@@ -1,4 +1,4 @@
-//! Runs (attempts) of a task, kept apart from the task itself (Multica §2.4–2.5): a run ends
+//! Runs (attempts) of a task, kept apart from the task itself: a run ends
 //! when a worker's turn does, and that is not the task ending. Each run is recorded with its
 //! start, its end and how it went; a failure is sorted into what the platform can fix by
 //! trying again (offline, a timeout, a directory that could not be prepared, the network) and
@@ -14,12 +14,12 @@ use crossagents_core::{
 use crate::brief;
 use crate::engine::Orchestrator;
 
-/// How many times the hub retries a run that failed on the platform's side (multica §2.5).
+/// How many times the hub retries a run that failed on the platform's side.
 pub const MAX_INFRA_RETRIES: u32 = 2;
 /// A network fault is worth one more try than the rest: it says the least about the task.
 pub const MAX_NETWORK_RETRIES: u32 = 3;
 
-/// Why a run failed, as far as retrying is concerned (multica §2.5).
+/// Why a run failed, as far as retrying is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Offline, a timeout, a directory that could not be prepared: worth another try.
@@ -77,7 +77,7 @@ pub enum Action {
 }
 
 /// Whether `error` reads like a fault the platform can fix (`retryable`) or not
-/// (multica §2.5). Words, not codes: a driver says what went wrong in its own words.
+///. Words, not codes: a driver says what went wrong in its own words.
 pub fn classify(error: &str) -> Fault {
     let text = error.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
@@ -94,7 +94,7 @@ pub fn classify(error: &str) -> Fault {
     ]) {
         return Fault::SessionLost;
     }
-    // Then what a retry does not fix (multica §2.5, `agent_error.*`).
+    // Then what a retry does not fix.
     if has(&[
         "agent_error",
         "unauthor",
@@ -244,7 +244,7 @@ pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>
 }
 
 /// Closes the open run: how it ended, why, and whether a retry follows. `false` when there
-/// is no open run (a duplicate event, or a task from before runs were kept).
+/// is no open run (a duplicate event).
 pub fn close(
     task: &mut Task,
     outcome: TaskRunOutcome,
@@ -281,7 +281,7 @@ fn clip(text: &str) -> String {
 impl Orchestrator {
     /// A worker's turn ended while its task still waits for a report (engine's `on_idle`).
     /// The run is recorded; a platform fault is retried, an `agent_error` stops the task and
-    /// says why (multica §2.5).
+    /// says why.
     pub(crate) async fn turn_ended(
         &self,
         run: &Run,
@@ -296,11 +296,6 @@ impl Orchestrator {
             .name_of(agent)
             .await
             .unwrap_or_else(|| agent.to_string());
-        if task.runs.is_empty() {
-            // A task recorded before runs were kept: the old rule, unchanged.
-            self.stall(run, task, &name, error, None).await;
-            return;
-        }
         if !open_run(task, agent, turn.as_ref()) {
             // A duplicate of an event already handled, or another run's turn.
             return;
@@ -502,7 +497,7 @@ impl Orchestrator {
     }
 
     /// The session is unfit to carry on (context overflow): a new one takes the task in the
-    /// same directory, and the worktree is kept as it is (multica §2.5).
+    /// same directory, and the worktree is kept as it is.
     // Retry context is already assembled by the caller and shared with this operation.
     #[allow(clippy::too_many_arguments)]
     async fn retry_new_session(
@@ -587,7 +582,7 @@ impl Orchestrator {
 }
 
 /// A run that could not start at all (its directory, say): recorded as one that failed, so
-/// the count and the reason show in the task's history (multica §2.4–2.5).
+/// the count and the reason show in the task's history.
 pub fn record_start_failure(task: &mut Task, error: &str, retried: bool) {
     let fault = classify(error);
     if let Some(open) = task.runs.last_mut()
@@ -645,7 +640,6 @@ mod tests {
             status: TaskStatus::Running,
             attempts: 1,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -765,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_from_before_runs_has_none_and_reads_them_as_none() {
+    fn a_task_with_no_runs_has_no_retries_and_closes_nothing() {
         let old = serde_json::json!({
             "id": TaskId::new(), "run_id": crossagents_core::RunId::new(),
             "key": "a", "title": "t", "spec": { "goal": "g" }, "status": "running",
@@ -979,7 +973,6 @@ mod tests {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -1001,7 +994,6 @@ mod tests {
                 worker: worker.id,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 1,
                 max_attempts: 3,
                 team: vec![worker.id],
                 policy: RunPolicy::default(),
@@ -1010,7 +1002,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -1126,7 +1118,6 @@ mod tests {
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,

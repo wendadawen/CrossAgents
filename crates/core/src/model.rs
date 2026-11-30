@@ -11,7 +11,7 @@ use crate::error::CoreError;
 use crate::ids::{AgentId, RunId, TaskId};
 use crate::state::TaskStatus;
 
-/// Deprecated as an identity: how a session was made, kept for old records and clients.
+/// Deprecated as an identity: how a session was made.
 /// What an agent is now is shown by its current relation (a claim).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -50,16 +50,13 @@ pub struct Agent {
     /// `None` means the plugin's default driver.
     pub driver: Option<String>,
     pub model: Option<String>,
-    /// Deprecated: how the agent was made (a chat, a worker or a reviewer session). Old
-    /// records still read (absent: worker); nothing new should show it, and nothing decides who
-    /// may do what by it — the run's claims do. Who an agent is
+    /// Deprecated: how the agent was made (a chat, a worker or a reviewer session). Nothing
+    /// new should show it, and nothing decides who may do what by it — the run's claims do. Who an agent is
     /// shows by its current relation (`GET /v1/agents`).
     #[serde(default)]
     pub role: Role,
     /// The workspace the agent belongs to: where it lives between
-    /// executions, and what the sidebar groups it under. Empty in records from before homes,
-    /// which read it as `cwd`.
-    #[serde(default)]
+    /// executions, and what the sidebar groups it under.
     pub home: PathBuf,
     /// Where it works now: its home, or the worktree of the task it is executing.
     pub cwd: PathBuf,
@@ -94,45 +91,20 @@ pub enum NameSource {
     Generated,
 }
 
-/// `config` key of an execution session: the teammate (template) it was cloned from. A clone
-/// of a clone names the root template, not the session in between.
-pub const CLONED_FROM: &str = "cloned_from";
-
-/// `config` key of an execution session: the key of the task it was started for, when the
-/// hub knew it.
-pub const CLONED_FOR: &str = "cloned_for";
-
 /// `config` key saying why the agent's next session cannot carry on its conversation (its
 /// driver resumes only in the directory the session ran in, and that went with a deleted
 /// run): the hub opens a new session and says so instead of resuming somewhere else
 pub const CONTEXT_LOST: &str = "context_lost";
 
 impl Agent {
-    /// Its workspace: [`Self::home`], or its cwd in a record from before homes.
+    /// Its workspace: where it lives between executions.
     pub fn home(&self) -> &std::path::Path {
-        if self.home.as_os_str().is_empty() {
-            &self.cwd
-        } else {
-            &self.home
-        }
+        &self.home
     }
 
     /// Why its next session cannot carry on its conversation ([`CONTEXT_LOST`]).
     pub fn context_lost(&self) -> Option<&str> {
         self.config.get(CONTEXT_LOST).and_then(|v| v.as_str())
-    }
-
-    /// The teammate this execution session was cloned from ([`CLONED_FROM`]).
-    pub fn cloned_from(&self) -> Option<AgentId> {
-        self.config
-            .get(CLONED_FROM)
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse().ok())
-    }
-
-    /// The task key this execution session was started for ([`CLONED_FOR`]).
-    pub fn cloned_for(&self) -> Option<&str> {
-        self.config.get(CLONED_FOR).and_then(|v| v.as_str())
     }
 
     /// Who the agent is, said at the top of its instructions: its name (so it does not
@@ -149,15 +121,10 @@ impl Agent {
 
 /// The agent's card: how it is shown (avatar, colour). `role` is how it was made and the
 /// run's claims decide its tools; what a session does comes from its task and the team notes,
-/// not from the card. Records from before took a `title` and a `persona`; they read without
-/// error and those two fields are dropped.
+/// not from the card.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AgentProfile {
-    /// From before names were for people: what was shown instead of the name. The hub folds
-    /// it into the name (or a chat's topic) when it starts; kept to read old records.
-    #[serde(default)]
-    pub display_name: Option<String>,
     /// An emoji or up to two letters; clients fall back to initials.
     #[serde(default)]
     pub avatar: Option<String>,
@@ -173,26 +140,18 @@ impl AgentProfile {
     pub const COLORS: [&'static str; 8] = [
         "indigo", "violet", "rose", "amber", "emerald", "teal", "sky", "slate",
     ];
-    const MAX_TEXT: usize = 64;
     const MAX_AVATAR: usize = 8;
 
     /// Trims fields, turns empty ones into `None` and checks lengths and the colour.
     pub fn normalized(self) -> Result<Self, CoreError> {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         let profile = Self {
-            display_name: clean(self.display_name),
             avatar: clean(self.avatar),
             avatar_image: clean(self.avatar_image),
             color: clean(self.color),
         };
         let too_long =
             |v: &Option<String>, max: usize| v.as_ref().is_some_and(|s| s.chars().count() > max);
-        if too_long(&profile.display_name, Self::MAX_TEXT) {
-            return Err(CoreError::Unsupported(format!(
-                "display name is at most {} characters",
-                Self::MAX_TEXT
-            )));
-        }
         if too_long(&profile.avatar, Self::MAX_AVATAR) {
             return Err(CoreError::Unsupported(format!(
                 "avatar is at most {} characters (an emoji or initials)",
@@ -272,10 +231,7 @@ pub enum RunStatus {
 
 impl RunStatus {
     /// Adding a terminal status here means adding it to the `runs_one_open_per_work` index
-    /// too: it spells the same three out in SQL (`crates/store-sqlite/migrations/0011_works.sql`),
-    /// and a migration that has been applied cannot be edited — sqlx checksums it — so the
-    /// new status needs a migration of its own that rebuilds the index. Until then a work
-    /// whose run ended in that status would refuse to start another round.
+    /// too: it spells the same three out in SQL (`crates/store-sqlite/migrations/0001_init.sql`).
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
     }
@@ -294,7 +250,6 @@ pub struct RunConfig {
     /// Dispatch without waiting for a human to approve the plan.
     #[serde(default)]
     pub auto_approve: bool,
-    pub max_parallel: u32,
     /// Attempts a task gets before it stalls for its issuer to decide.
     pub max_attempts: u32,
     /// Teammates the planner may assign tasks to (workers) or have them reviewed by
@@ -312,7 +267,6 @@ impl RunConfig {
         self.auto_approve || self.policy.plan_approval == PlanApproval::Auto
     }
 
-    pub const DEFAULT_MAX_PARALLEL: u32 = 3;
     pub const DEFAULT_MAX_ATTEMPTS: u32 = 3;
 }
 
@@ -341,15 +295,12 @@ pub struct Run {
     /// person's own directory: there is no branch of the hub's there.
     pub branch: String,
     /// The directory is not under version control: tasks run one at a time in it directly,
-    /// with no branches, worktrees, diffs or merges (and nothing to roll back to). Kept for
-    /// runs recorded before the meanings were split; read [`Self::versioned`] instead.
+    /// with no branches, worktrees, diffs or merges (and nothing to roll back to).
     #[serde(default)]
     pub in_place: bool,
     /// Where the lead works, whether the workspace is versioned, who owns it and whether it
-    /// is kept afterwards. Absent in runs recorded before the split,
-    /// which [`Self::mode`] reads out of `in_place`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<RunMode>,
+    /// is kept afterwards.
+    pub mode: RunMode,
     /// Why the run failed or was cancelled, or the last plan rejection.
     #[serde(default)]
     pub note: Option<String>,
@@ -379,8 +330,7 @@ pub struct Run {
     /// either way. Absent when nothing was checked, or for a run with a checkout of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_snapshot: Option<String>,
-    /// The commit those checks ran on, for a run whose checks ran in a checkout with commits
-    ///: when they all passed and the checkout is still at that
+    /// The commit those checks ran on, for a run whose checks ran in a checkout with commits: when they all passed and the checkout is still at that
     /// commit, landing or finishing does not run them again. Absent when nothing was checked,
     /// or the content had no commit to stand for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,7 +386,7 @@ pub enum Retention {
     Cleanup,
 }
 
-/// The four layers one `in_place` flag used to carry.
+/// The four layers of how a run is carried out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunMode {
@@ -473,16 +423,9 @@ impl RunMode {
 }
 
 impl Run {
-    /// How the run is carried out. Runs from before the split say it with `in_place` alone:
-    /// one flag meant a directory outside version control, with its lead and tasks in it.
+    /// How the run is carried out.
     pub fn mode(&self) -> RunMode {
-        self.mode.unwrap_or_else(|| {
-            if self.in_place {
-                RunMode::in_place(WorkspaceVcs::None)
-            } else {
-                RunMode::worktree()
-            }
-        })
+        self.mode
     }
 
     /// The lead works in the person's own directory, not in a checkout the hub made.
@@ -611,7 +554,7 @@ pub struct RunHistory {
 pub struct HistoryTask {
     pub key: String,
     pub title: String,
-    /// The worker's name; whoever the task was assigned to, or the teammate it was cloned from.
+    /// The worker's name: whoever the task was assigned to.
     #[serde(default)]
     pub assignee: Option<String>,
     #[serde(default)]
@@ -648,8 +591,7 @@ pub struct TaskSpec {
     pub result_schema: Option<serde_json::Value>,
     /// The stage the task belongs to, if any: tasks of a
     /// later stage start only once every task of an earlier stage has ended, and the lead is
-    /// woken when each stage's batch ends. `None` is no staging, as in plans written before
-    /// stages existed.
+    /// woken when each stage's batch ends. `None` is no staging.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub stage: Option<u32>,
@@ -666,8 +608,7 @@ pub struct TaskSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub on_reject: Option<String>,
-    /// How many times a review may send the task back to its worker before the lead decides
-    ///. `None` is the default of 3.
+    /// How many times a review may send the task back to its worker before the lead decides. `None` is the default of 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub max_returns: Option<u32>,
@@ -851,7 +792,7 @@ pub struct TaskReport {
     /// The reviewer's findings, most severe first (P0 before P1 before P2 before P3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<ReviewFinding>,
-    /// The reviewer's conclusion; absent in reports written before verdicts existed.
+    /// The reviewer's conclusion; absent until the reviewer concludes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ReviewVerdict>,
     /// What the issuer (or the person) wrote each time it sent the task back for rework.
@@ -905,7 +846,7 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// How one run (attempt) of a task ended. A run ends when the worker's turn does; the task
-/// does not (multica §2.4): its issuer still decides what happens to it.
+/// does not: its issuer still decides what happens to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -921,13 +862,13 @@ pub enum TaskRunOutcome {
     /// The turn ended without reporting anything.
     NoReport,
     /// The turn failed on something the platform can fix by trying again: offline, a
-    /// timeout, a directory that could not be prepared, the network (multica §2.5).
+    /// timeout, a directory that could not be prepared, the network.
     Infrastructure,
     /// The turn failed where a retry does not help (auth, quota, model): the task stops
-    /// and says why (multica §2.5).
+    /// and says why.
     AgentError,
     /// The turn failed and left its session unfit to carry on (context overflow): retried
-    /// in a new session, in the same directory (multica §2.5).
+    /// in a new session, in the same directory.
     SessionLost,
     /// The task was cancelled or dropped while this run was going.
     Cancelled,
@@ -935,7 +876,7 @@ pub enum TaskRunOutcome {
 
 /// One run (attempt) of a task, oldest first on [`Task::runs`]: when it started, when it
 /// ended and how. A task may have several (a rework, a retry after a platform fault) and
-/// ends when its issuer says so, not when a run does (multica §2.4).
+/// ends when its issuer says so, not when a run does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TaskRun {
@@ -972,7 +913,7 @@ pub struct Task {
     #[serde(default)]
     pub depends_on: Vec<String>,
     /// Who created the task and decides on its result; the run's
-    /// planner for tasks from a plan. `None` in tasks recorded before issuers existed.
+    /// planner for tasks from a plan.
     #[serde(default)]
     pub issuer: Option<AgentId>,
     /// The worker agent currently on the task.
@@ -981,17 +922,15 @@ pub struct Task {
     /// The reviewer agent while the task is in review.
     #[serde(default)]
     pub reviewer: Option<AgentId>,
-    /// The teammate workers on this task are cloned from (the plan's `assignee`).
+    /// The teammate the task is for (the plan's `assignee`).
     #[serde(default)]
     pub worker_template: Option<AgentId>,
-    /// The teammate reviewers on this task are cloned from (the plan's `reviewer`).
+    /// The teammate that reviews the task (the plan's `reviewer`).
     #[serde(default)]
     pub reviewer_template: Option<AgentId>,
     /// How `worker_template` takes the task. The teammate itself does it, in a segment of
     /// its own life on this task: `true` (the default), in a new CLI session with a clean
-    /// context; `false`, in the conversation it has now. Tasks
-    /// from before teammates did the work themselves ran in an execution session cloned
-    /// from the teammate; those keep it until they end.
+    /// context; `false`, in the conversation it has now.
     #[serde(default = "yes")]
     pub worker_fresh: bool,
     /// With `worker_fresh` false: restore it first if it is archived.
@@ -1004,8 +943,7 @@ pub struct Task {
     /// task's worktree in a new session (or took its own conversation there with
     /// `worker_fresh: false`), and this is that session's id once it started. Rework,
     /// answers and reminders rejoin it: the teammate is put back in the worktree with this
-    /// session before they reach it. `None` before the session started, and for a task done
-    /// by an execution session from before teammates did the work themselves.
+    /// session before they reach it. `None` before the session started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub worker_session: Option<String>,
@@ -1026,13 +964,9 @@ pub struct Task {
     /// Attempts by the current worker.
     pub attempts: u32,
     /// Its runs (attempts), oldest first: one per hand-over and turn, with how each ended.
-    /// A run ending is not the task ending (multica §2.4). Empty in tasks recorded before
-    /// runs were kept.
+    /// A run ending is not the task ending.
     #[serde(default)]
     pub runs: Vec<TaskRun>,
-    /// Whether the task moved to the escalation template.
-    #[serde(default)]
-    pub escalated: bool,
     /// Reminders sent because the worker ended a turn without reporting.
     #[serde(default)]
     pub nudges: u32,
@@ -1049,7 +983,7 @@ pub struct Task {
     /// The assignee's latest one-line progress (`task_progress`).
     #[serde(default)]
     pub progress: Option<String>,
-    /// Each time the task changed hands, oldest first. Empty in tasks recorded before.
+    /// Each time the task changed hands, oldest first.
     #[serde(default)]
     pub handoffs: Vec<crate::handoff::Handoff>,
     pub created_at: DateTime<Utc>,
@@ -1057,7 +991,7 @@ pub struct Task {
 }
 
 impl Task {
-    /// The agent that decides on the task: its issuer, else (older tasks) the run's planner.
+    /// The agent that decides on the task: its issuer, else the run's planner.
     pub fn issuer_or(&self, planner: AgentId) -> AgentId {
         self.issuer.unwrap_or(planner)
     }
@@ -1138,8 +1072,7 @@ impl Health {
     }
 }
 
-/// Keeps a `false` flag out of the run JSON: old records read it back as `false`, and
-/// clients see the field as optional.
+/// Keeps a `false` flag out of the run JSON: clients see the field as optional.
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1149,56 +1082,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_run_recorded_before_the_split_reads_its_layers_out_of_in_place() {
-        let now = Utc::now();
-        let old = |in_place: bool| {
-            serde_json::json!({
-                "id": RunId::new(), "title": "t", "request": "r", "planner": AgentId::new(),
-                "status": "planning",
-                "config": { "worker": AgentId::new(), "max_parallel": 1, "max_attempts": 1 },
-                "repo": "C:/work", "base_branch": if in_place { "" } else { "main" },
-                "branch": if in_place { "" } else { "crossagents/run" },
-                "in_place": in_place, "created_at": now, "updated_at": now,
-            })
-        };
-        let plain: Run = serde_json::from_value(old(false)).unwrap();
-        assert!(plain.mode.is_none() && plain.checks_snapshot.is_none());
-        assert!(!plain.leads_in_place() && plain.versioned() && plain.works_in_checkout());
-        assert_eq!(plain.owner(), WorkspaceOwner::Hub);
-        assert_eq!(plain.retention(), Retention::Keep);
-
-        let inside: Run = serde_json::from_value(old(true)).unwrap();
-        assert!(inside.leads_in_place() && !inside.versioned());
-        assert_eq!(inside.owner(), WorkspaceOwner::Person);
-        // Serialized back, the old record keeps the shape it had.
-        let json = serde_json::to_value(&inside).unwrap();
-        assert!(json.get("mode").is_none(), "{json}");
-        assert!(json.get("checks_snapshot").is_none(), "{json}");
-        assert_eq!(json["in_place"], true);
-    }
-
-    #[test]
     fn a_versioned_workspace_whose_lead_works_in_it_is_the_persons() {
         let mode = RunMode::in_place(WorkspaceVcs::Git);
         assert_eq!(mode.lead, LeadPlace::InPlace);
         assert_eq!(mode.owner, WorkspaceOwner::Person);
-    }
-
-    #[test]
-    fn tasks_recorded_before_handoffs_load_with_none() {
-        let now = Utc::now();
-        let old = serde_json::json!({
-            "id": TaskId::new(), "run_id": RunId::new(), "key": "a", "title": "t",
-            "spec": { "goal": "g" }, "status": "running", "attempts": 1,
-            "report": { "summary": "s" }, "created_at": now, "updated_at": now,
-        });
-        let task: Task = serde_json::from_value(old).unwrap();
-        assert!(task.handoffs.is_empty());
-        assert!(task.report.rework.is_empty());
-        assert!(
-            task.runs.is_empty(),
-            "a task recorded before runs were kept has none"
-        );
     }
 
     #[test]
@@ -1247,7 +1134,6 @@ mod tests {
                     retried: false,
                 },
             ],
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -1298,23 +1184,6 @@ mod tests {
             !text.contains("写个冒泡排序"),
             "the title is not the name: {text}"
         );
-    }
-
-    #[test]
-    fn an_old_card_with_a_title_and_a_persona_still_reads() {
-        // Records from before the card dropped them: read without error, and not written back.
-        let old = serde_json::json!({
-            "display_name": "Ada",
-            "title": "Security reviewer",
-            "avatar": "A",
-            "color": "rose",
-            "persona": "You harden code. Nothing else matters."
-        });
-        let card: AgentProfile = serde_json::from_value(old).unwrap();
-        assert_eq!(card.display_name.as_deref(), Some("Ada"));
-        assert_eq!(card.color.as_deref(), Some("rose"));
-        let written = serde_json::to_value(&card).unwrap();
-        assert!(written.get("title").is_none() && written.get("persona").is_none());
     }
 
     #[test]

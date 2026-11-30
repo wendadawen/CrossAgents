@@ -13,7 +13,7 @@ now?: boolean,
  */
 steer?: boolean, 
 /**
- * Files sent with the message (docs/tasks/DOGFOOD.md §3): at most
+ * Files sent with the message: at most
  * [`MAX_ATTACHMENTS`], each at most [`MAX_ATTACHMENT_BYTES`], of [`attachment_mime_ok`]
  * types.
  */
@@ -21,6 +21,5 @@ attachments?: Array<AttachmentUpload>,
 /**
  * The sender's id for this message, fixed once and reused on a retry: the hub then
  * answers a repeat with the first delivery instead of starting another turn
- * (docs/tasks/DELIVERY-AUDIT.md §4).
  */
 client_message_id?: MessageId, };

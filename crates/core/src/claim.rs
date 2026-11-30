@@ -81,10 +81,3 @@ pub struct AgentNow {
     pub task_key: Option<String>,
 }
 
-/// The teammate an execution session was cloned from, and the task it was started for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionOf {
-    pub id: AgentId,
-    pub name: String,
-    pub task_key: Option<String>,
-}

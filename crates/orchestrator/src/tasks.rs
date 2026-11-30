@@ -352,7 +352,7 @@ impl Orchestrator {
             plan::validate(&check)
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
             // A `next` or `on_reject` that names nothing, itself, or a step the stage gate
-            // could never release is refused before the task exists (multica §2.12).
+            // could never release is refused before the task exists.
             self.check_routes(&check)
                 .await
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
@@ -384,7 +384,6 @@ impl Orchestrator {
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -406,7 +405,7 @@ impl Orchestrator {
             .await;
             created.push(task.id);
         }
-        // A new task's `spec.next` says which step follows which (multica §2.12).
+        // A new task's `spec.next` says which step follows which.
         self.link_next(&run).await?;
         let not_started = self.schedule_reporting(&mut run).await?;
         // As scheduling left them: a task that started has its worker and is running. The
@@ -443,7 +442,7 @@ impl Orchestrator {
         if task.status.is_terminal() {
             return Err(CoreError::Conflict(format!("#{} has ended", task.key)));
         }
-        // Where it sends its work, checked before the change takes effect (multica §2.12).
+        // Where it sends its work, checked before the change takes effect.
         let mut check: Vec<PlannedTask> = self
             .store
             .list_tasks(run.id)
@@ -630,8 +629,7 @@ impl Orchestrator {
             }
             return Err(err);
         }
-        // The worker before: home, or archived when it was an execution session cloned for
-        // the task before teammates did the work themselves.
+        // The worker before goes home.
         if before != Some(to.id) {
             crossagents_core::Handoff::end(
                 &mut task.handoffs,
@@ -672,7 +670,7 @@ impl Orchestrator {
             .await?;
         self.notify_dispatched(caller.id, &task, &card).await;
         let opening = brief::handover(&task, &card);
-        // Handing the task over starts the new worker's run (multica §2.4).
+        // Handing the task over starts the new worker's run.
         let envelope = self.relay_envelope(caller.id, opening);
         crate::attempts::begin(&mut task, Some(worker.id), Some(envelope.id));
         self.store_task(&mut task).await?;
@@ -760,7 +758,7 @@ impl Orchestrator {
             text: a.text.clone(),
         })
         .await;
-        // The Planner's wake table (multica §2.3): a progress note that addresses nobody wakes
+        // The Planner's wake table: a progress note that addresses nobody wakes
         // the lead to evaluate it; one that addresses another teammate does not, and the lead's
         // own note never wakes it.
         self.wake_lead_on_progress(&run, &task, caller, &a.text)
@@ -859,7 +857,7 @@ impl Orchestrator {
         task.report.failure = None;
         task.report.forced = None;
         task.report.interrupted = false;
-        // The run ends here, with a report; the task does not (multica §2.4).
+        // The run ends here, with a report; the task does not.
         crate::attempts::close(&mut task, TaskRunOutcome::Reported, None, false);
         let token = uuid::Uuid::new_v4().to_string();
         task.report.verification = Some(token.clone());
@@ -1235,7 +1233,7 @@ impl Orchestrator {
         );
         task.report.question = Some(question);
         task.report.question_message = Some(message);
-        // The turn ended with a question; the answer starts the next run (multica §2.4).
+        // The turn ended with a question; the answer starts the next run.
         crate::attempts::close(&mut task, TaskRunOutcome::Asked, None, false);
         if replaces.is_some() {
             self.store_task(&mut task).await?;
@@ -1276,7 +1274,7 @@ impl Orchestrator {
         let mut queued = false;
         if let Some(worker) = task.assignee {
             queued = self.host.is_busy(worker).await;
-            // The answer starts the worker's next run (multica §2.4).
+            // The answer starts the worker's next run.
             let envelope = self.relay_envelope(
                 caller.id,
                 format!(
@@ -1839,7 +1837,7 @@ impl Orchestrator {
             &format!("#{} was accepted and merged.", task.key),
         )
         .await;
-        // Where the workflow goes next (multica §2.12): the step `spec.next` names is
+        // Where the workflow goes next: the step `spec.next` names is
         // released, or opened for the teammate it names, before the schedule pass starts it.
         let next = self.after_accept(&run, &task).await?;
         self.schedule(&mut run).await?;
@@ -1925,7 +1923,7 @@ impl Orchestrator {
             )));
         };
         // Work that keeps going back and forth stops here, before anything changes: the tool
-        // says so and the lead has been told (multica §2.12).
+        // says so and the lead has been told.
         if self.reject_stopped(&run, &task).await? {
             return Ok(json!({
                 "task": task_json(&task),
@@ -1954,7 +1952,7 @@ impl Orchestrator {
             &format!("#{} went back to its worker.", task.key),
         )
         .await;
-        // Where it goes back to (multica §2.12): `spec.on_reject` names a step or a teammate
+        // Where it goes back to: `spec.on_reject` names a step or a teammate
         // whose fresh session takes it over; unset, or naming its own worker, it goes back to
         // its worker here, exactly as before.
         if let Some(name) = self
@@ -1963,7 +1961,7 @@ impl Orchestrator {
         {
             return Ok(json!({ "task": task_json(&task), "sent_back_to": name }));
         }
-        // The rework is the worker's next run (multica §2.4).
+        // The rework is the worker's next run.
         let envelope = self.relay_envelope(
             caller.id,
             format!(

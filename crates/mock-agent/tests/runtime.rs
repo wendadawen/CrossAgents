@@ -480,21 +480,19 @@ async fn events_can_be_filtered_by_agent() {
 async fn profile_is_stored_and_updated() {
     let t = TestHub::start().await;
     let cwd = t.home.path().display().to_string();
-    // A request from before the card dropped its title and persona still goes through: the
-    // two fields are ignored, not stored and not given to the agent.
+    // Fields the card does not have are ignored, not stored and not given to the agent.
     let resp = t
         .post(
             "/v1/agents",
             json!({
                 "name": "ada", "plugin": "mock", "role": "worker", "cwd": cwd,
-                "profile": { "display_name": " Ada ", "title": "设计师", "avatar": "🎨", "color": "rose",
+                "profile": { "title": "设计师", "avatar": "🎨", "color": "rose",
                              "persona": "You care about whitespace." },
             }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let ada: Value = resp.json().await.unwrap();
-    assert_eq!(ada["profile"]["display_name"], "Ada", "trimmed");
     assert_eq!(ada["profile"]["avatar"], "🎨");
     assert!(ada["profile"].get("title").is_none(), "{ada}");
     assert!(ada["profile"].get("persona").is_none(), "{ada}");
@@ -517,7 +515,7 @@ async fn profile_is_stored_and_updated() {
         unreachable!()
     };
     assert_eq!(agent.profile.avatar.as_deref(), Some("S"));
-    assert_eq!(agent.profile.display_name, None, "replaced, not merged");
+    assert_eq!(agent.profile.color.as_deref(), Some("teal"));
     let stored: Value = t.get("/v1/agents/ada").await.json().await.unwrap();
     assert_eq!(stored["profile"]["color"], "teal");
 

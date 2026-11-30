@@ -37,8 +37,6 @@ struct SpawnArgs {
     model: Option<String>,
     #[serde(default)]
     role: Option<Role>,
-    #[serde(default)]
-    display_name: Option<String>,
 }
 
 /// A conversation's recruiting policy: its `config.policy`, else up to 3 recruits, any model
@@ -205,7 +203,6 @@ impl Orchestrator {
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             profile: AgentProfile {
-                display_name: a.display_name,
                 avatar: None,
                 avatar_image: None,
                 color: None,
@@ -358,7 +355,6 @@ impl Orchestrator {
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             profile: AgentProfile {
-                display_name: None,
                 avatar: None,
                 avatar_image: None,
                 color: None,

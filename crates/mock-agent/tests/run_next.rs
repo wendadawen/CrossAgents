@@ -365,7 +365,7 @@ async fn run_without_a_work_group_gets_one_and_carries_on() {
     let run_id = first["id"].as_str().unwrap().to_owned();
     completed(&mut w, &first).await;
 
-    // A run from before groups existed: its row has no work group.
+    // A run whose row has no work group yet.
     let home = t.restart_home().await;
     let paths = crossagents_hub::Paths::new(home.path());
     let store = crossagents_store_sqlite::SqliteStore::open(&paths.db())

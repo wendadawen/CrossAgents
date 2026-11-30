@@ -1,5 +1,4 @@
-//! A round that ends with nothing to merge is recorded as such (`nothing_to_land`), and a hub
-//! that starts on rounds recorded before that marks the empty ones — and only those.
+//! A round that ends with nothing to merge is recorded as such (`nothing_to_land`).
 
 mod common;
 
@@ -174,37 +173,4 @@ async fn finishing_without_changes_marks_the_round() {
     let ended = finish_with_a_change(&t, &changed).await;
     assert_eq!(ended["status"], "completed");
     assert_eq!(ended["nothing_to_land"], false, "{ended}");
-}
-
-/// A hub that starts on rounds recorded before the mark fixes the empty one, not the other.
-#[tokio::test]
-async fn startup_marks_old_empty_rounds_only() {
-    let (_repo, t) = setup().await;
-    let empty = start(&t).await;
-    let empty_id = empty["id"].as_str().unwrap().to_owned();
-    let resp = t
-        .post(&format!("/v1/runs/{empty_id}/finish"), json!({}))
-        .await;
-    assert_eq!(resp.status(), 200);
-    let changed = start(&t).await;
-    let changed_id = changed["id"].as_str().unwrap().to_owned();
-    finish_with_a_change(&t, &changed).await;
-
-    let home = t.restart_home().await;
-    // As recorded by an older build: no such field.
-    let db = crossagents_hub::Paths::new(home.path()).db();
-    let out = std::process::Command::new("sqlite3")
-        .arg(&db)
-        .arg("UPDATE runs SET data = json_remove(data, '$.nothing_to_land')")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let t = TestHub::start_in(home, |_| {}).await;
-    assert_eq!(run_of(&t, &empty_id).await["nothing_to_land"], true);
-    assert_eq!(run_of(&t, &changed_id).await["nothing_to_land"], false);
 }

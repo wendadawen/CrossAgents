@@ -5,11 +5,10 @@ import type { QueuedReason } from "./QueuedReason";
 export type ApiErrorBody = { code: ErrorCode, message: string, 
 /**
  * The files in the way, when the conflict is about a directory's changes (deleting a
- * run whose checkout has uncommitted work, docs/tasks/R1.md §3.2).
+ * run whose checkout has uncommitted work).
  */
 files?: Array<string>, 
 /**
  * Why a message was refused, when the error is about delivering one
- * (docs/tasks/DELIVERY-AUDIT.md §3).
  */
 reason?: QueuedReason, };

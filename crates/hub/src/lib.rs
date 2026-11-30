@@ -328,7 +328,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             locks: paths.home.join("locks"),
             shims,
             tool_dirs,
-            max_nudges: 2,
             build_cache_limit: config.build_cache_limit,
         },
     );
@@ -351,10 +350,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         tracing::warn!(error = %err, "cannot drop stale claims");
     }
     orchestrator.resume().await?;
-    let marked = orchestrator.mark_nothing_to_land().await;
-    if marked > 0 {
-        tracing::info!(marked, "marked finished rounds with nothing to merge");
-    }
 
     let started_at = Utc::now();
     let hub_file = HubFile {

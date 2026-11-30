@@ -36,8 +36,7 @@ pub struct Account {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub api: Option<AccountApi>,
     /// Whether a session on this account may reach the vendor's API without the proxy.
-    /// `None` takes [`EgressPolicy::default_for_provider`]'s answer, so accounts stored
-    /// before the policy existed read as their provider's default.
+    /// `None` takes [`EgressPolicy::default_for_provider`]'s answer.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub egress: Option<EgressPolicy>,
@@ -266,8 +265,7 @@ pub enum EgressPolicy {
     /// Never fall back to a direct connection: a proxy that cannot carry the traffic fails
     /// the session instead.
     ProxyOnly,
-    /// Fall back to a direct connection when the proxy cannot carry it, as CrossAgents did
-    /// before this policy existed.
+    /// Fall back to a direct connection when the proxy cannot carry it.
     AllowDirect,
 }
 
@@ -541,12 +539,11 @@ pub trait AccountProvider: Send + Sync {
     /// The provider name, matching the plugin it serves (e.g. `codex`).
     fn name(&self) -> &str;
     /// The CLI's own directory in the user's profile (`~/.codex`). CrossAgents never reads,
-    /// writes or deletes it and no account may use it: it is only how an account that was
-    /// registered on it by an older version is recognised and moved to a home of its own.
+    /// writes or deletes it and no account may use it.
     fn default_home(&self) -> Option<PathBuf>;
     /// Every directory of the person's own that this provider's CLI uses when nothing moves
     /// it (`~/.claude`, and a `CLAUDE_CONFIG_DIR` that is set). Same rules as
-    /// [`Self::default_home`]: only for recognising accounts that sit on one.
+    /// [`Self::default_home`]: no account may use one.
     fn user_homes(&self) -> Vec<PathBuf> {
         self.default_home().into_iter().collect()
     }
@@ -555,13 +552,6 @@ pub trait AccountProvider: Send + Sync {
     /// exactly one account, [`Self::default_home`], and a second one is refused.
     fn multi_account(&self) -> bool {
         true
-    }
-    /// The files and directories of one conversation in this account's `home`, as paths
-    /// relative to it: what the CLI needs to resume `session_id` there. Used to copy a
-    /// conversation along when an account moves off the CLI's own directory. Only that
-    /// session's own files; never a credential. Empty when the provider does not know.
-    fn session_files(&self, _home: &Path, _session_id: &str) -> Vec<PathBuf> {
-        Vec::new()
     }
     /// Login state, plan, quota and credits. Never fails: problems go into `note`.
     async fn status(&self, account: &Account) -> AccountStatus;

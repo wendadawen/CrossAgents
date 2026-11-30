@@ -221,7 +221,6 @@ impl Fixture {
                 locks: home.path().join("locks"),
                 shims: None,
                 tool_dirs: Vec::new(),
-                max_nudges: 0,
                 build_cache_limit: u64::MAX,
             },
         );
@@ -244,7 +243,6 @@ impl Fixture {
                 worker: rex.id,
                 reviewer: None,
                 auto_approve: true,
-                max_parallel: 2,
                 max_attempts: 3,
                 team: vec![rex.id, max.id],
                 policy: RunPolicy::default(),
@@ -253,7 +251,7 @@ impl Fixture {
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,
@@ -313,7 +311,6 @@ impl Fixture {
             status,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -913,8 +910,6 @@ async fn the_team_decides_how_many_tasks_run_at_once() {
         f.store.update_task(&task).await.unwrap();
     }
     let mut run = f.run.clone();
-    // Whatever the old setting says, the team (two) is the limit.
-    run.config.max_parallel = 9;
     let _ = f.orchestrator.schedule_reporting(&mut run).await;
     let tasks = f.store.list_tasks(run.id).await.unwrap();
     let started: Vec<_> = tasks

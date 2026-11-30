@@ -2,7 +2,7 @@
 
 /**
  * One account weighed for a dispatch, with why it ranks where it does: the accounts are
- * listed best first (magpie-lancer §2.8).
+ * listed best first.
  */
 export type AccountCandidate = { account: string, 
 /**

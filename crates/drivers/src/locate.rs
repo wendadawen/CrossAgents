@@ -155,8 +155,7 @@ pub fn argv_line(argv: &[String]) -> String {
 #[serde(default)]
 pub struct Install {
     /// The command that installs the CLI, e.g. `npm install -g @tencent-ai/codebuddy-code`.
-    /// Kept as a fallback for descriptions written before `methods`: what one of those says
-    /// is shown, never run.
+    /// A fallback when `methods` has none for this machine: what it says is shown, never run.
     pub hint: Option<String>,
     pub docs: Option<String>,
     /// What to do after installing (sign in), part of the "not installed" message.
@@ -516,6 +515,7 @@ fn parse_reg_path(reg: &str) -> Option<String> {
 
 /// The directories the user's and the machine's `PATH` name: `%VAR%` expanded (a name that
 /// is not set contributes nothing, as Windows does), in order, without repeats.
+#[cfg(any(windows, test))]
 fn registry_dirs(
     user: Option<&str>,
     machine: Option<&str>,
@@ -538,6 +538,7 @@ fn registry_dirs(
 }
 
 /// `text` with `%VAR%` replaced; a variable that is not set becomes nothing.
+#[cfg(any(windows, test))]
 fn expand_path_text(text: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();

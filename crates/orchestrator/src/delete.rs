@@ -259,7 +259,7 @@ impl Orchestrator {
 
         let mut done = DeletedRun::default();
         // b. What the run still holds, by its own claims only: an agent another run holds now
-        // is not touched. The teammates themselves go home; only execution sessions cloned for a task (before teammates did the work themselves) are archived.
+        // is not touched. The teammates themselves go home.
         let (gone, problems) = self.let_go_run(id).await;
         for problem in problems {
             done.warnings.push(problem);
@@ -440,8 +440,7 @@ impl Orchestrator {
         }
 
         // f. The run itself, then the word that it is gone. What it did stays in the
-        // workspace's history (history.rs): a run deleted from before that record existed
-        // leaves one now.
+        // workspace's history (history.rs).
         if delete {
             self.record_history(&run).await;
             self.store.delete_run(id).await?;
@@ -459,7 +458,7 @@ impl Orchestrator {
                 || dir == self.integration_path(run))
             && dir
                 .file_name()
-                .is_some_and(|n| n != "targets" && n != "target")
+                .is_some_and(|n| n != "targets")
     }
 
     pub(crate) async fn checkout_unused(&self, run: &Run, dir: &Path) -> Result<bool, CoreError> {

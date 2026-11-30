@@ -345,7 +345,7 @@ impl Accounts {
 
     /// The account an agent runs on: the one it names, else its provider's preferred one
     /// ([`Self::preferred_account_id`]). A vendor that only has the machine's login has just
-    /// that account, whatever the agent names (an older version could bind it to another).
+    /// that account, whatever the agent names.
     /// `None` for a plugin that has no accounts (a custom ACP agent) or a provider with none
     /// yet.
     pub async fn account_for(&self, agent: &Agent) -> Option<String> {
@@ -969,7 +969,7 @@ impl Accounts {
             .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
         let resets_at = running.iter().filter_map(|w| w.resets_at).min();
         // A window that resets soon with most of it unused is about to be lost
-        // (magpie-lancer §2.5): the run's lead can still put work on it.
+        //: the run's lead can still put work on it.
         let expiring = expiring_of(&windows);
         Fit {
             health,
@@ -983,8 +983,7 @@ impl Accounts {
     }
 
     /// Like [`Self::fit`], but an account nothing is known about is read once first, so
-    /// routing can weigh its quota instead of guessing (magpie-lancer §2.2: an account
-    /// whose quota is unknown gets one try, which also learns what it has left).
+    /// routing can weigh its quota instead of guessing.
     pub async fn weigh(&self, id: &str, model: Option<&str>) -> Fit {
         // Never probe a paused account: reading it again is a retry it must not get.
         if let Some(reason) = self.risk_reason(id) {
@@ -3489,7 +3488,7 @@ impl Health {
 pub const LOW_PERCENT: f64 = 90.0;
 
 /// How much of a window must be left, when it resets within [`EXPIRING_WITHIN`], for its
-/// quota to be worth spending on more work now (magpie-lancer §2.5).
+/// quota to be worth spending on more work now.
 ///
 /// Half: below that, the quota left is about one turn, not enough to change what the run
 /// plans, so a notice would only add noise. The reference example is 60% left.
@@ -3513,7 +3512,7 @@ pub struct Fit {
     /// When the running window that resets first is replaced (its unused quota is lost).
     pub resets_at: Option<DateTime<Utc>>,
     /// The vendor or an agent refused it since its last good reading: it goes last, but is
-    /// still a candidate (magpie-lancer §2.2).
+    /// still a candidate.
     pub failed: bool,
     /// A window that resets soon with much of it unused.
     pub expiring: Option<Expiring>,
@@ -3537,7 +3536,7 @@ impl Fit {
 }
 
 /// The running window that resets soon with the most unused quota, if any: use it or lose
-/// it (magpie-lancer §2.5).
+/// it.
 pub(crate) fn expiring_of(windows: &[crossagents_core::RateWindow]) -> Option<Expiring> {
     let now = Utc::now();
     windows
@@ -4469,10 +4468,6 @@ mod owned_accounts_tests {
         }
         fn multi_account(&self) -> bool {
             self.multi
-        }
-        fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
-            let file = PathBuf::from("sessions").join(format!("{session_id}.jsonl"));
-            home.join(&file).is_file().then_some(file).into_iter().collect()
         }
         async fn status(&self, account: &Account) -> AccountStatus {
             paused_status(String::new()).with_login(account.home.join("login").exists())

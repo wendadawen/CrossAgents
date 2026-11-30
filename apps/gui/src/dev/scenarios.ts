@@ -506,7 +506,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "leader-stopped", label: "Leader 停下了", hint: "自动唤醒次数用完：右侧「等你」里出现「Leader 停下了」和「继续」，没有别的设置", build: () => {
     const scene = oauthRun("running");
     const run = scene.state.runs[0].run;
-    run.config.policy.continuation = { max_attempts: 3, interval_seconds: 60, stuck_minutes: null };
+    run.config.policy.continuation = { max_attempts: 3, interval_seconds: 60 };
     run.continuation = { owner: run.planner, phase: "exhausted", next_step: "已达到自动唤醒次数上限。请检查任务状态，或给 Leader 发进一步指示。", attempts: 3, next_at: null, last_attempt_at: new Date().toISOString(), delivery_error: null };
     return { ...scene, script: [], route: `#/runs/${run.id}` };
   } },

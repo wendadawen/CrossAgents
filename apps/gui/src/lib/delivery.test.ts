@@ -9,7 +9,6 @@ import { QUEUED_REASONS, deliveryBusy, outcomeText, queueHeading, reasonText } f
 const ALL: QueuedReason[] = [
   "turn_running",
   "owner_queue_ahead",
-  "external_agent",
   "runtime_no_steer",
   "no_active_turn",
   "steer_write_failed",

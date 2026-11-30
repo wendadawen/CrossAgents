@@ -5,4 +5,9 @@ import type { WorkId } from "./WorkId";
 /**
  * A persistent workspace containing successive runs.
  */
-export type Work = { id: WorkId, title: string, repo: string, lead: AgentId, team: Array<AgentId>, created_at: string, updated_at: string, };
+export type Work = { id: WorkId, title: string, repo: string, lead: AgentId, 
+/**
+ * The group's team, in order: what every round starts with and what a conversation's
+ * recruits join. The default worker and rounds' own settings stay in `run.config`.
+ */
+team: Array<AgentId>, created_at: string, updated_at: string, };

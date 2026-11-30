@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_POLICY, budgetText, planWaitsForPerson, presetOf, presetPolicy, remaining } from "./policy.ts";
+import { DEFAULT_POLICY, planWaitsForPerson, presetOf, presetPolicy, remaining } from "./policy.ts";
 
 test("presets map to policies and back", () => {
   assert.equal(presetOf(DEFAULT_POLICY), "manual");
@@ -13,10 +13,7 @@ test("presets map to policies and back", () => {
   assert.equal(presetOf({ ...DEFAULT_POLICY, land: "pr" }), undefined);
 });
 
-test("budget and timeout text", () => {
-  assert.equal(budgetText({ max_usd: 5, max_tokens: null, max_minutes: 120 }), "$5 · 2 小时");
-  assert.equal(budgetText({ max_usd: null, max_tokens: 200000, max_minutes: 45 }), "200k tokens · 45 分钟");
-  assert.equal(budgetText({ max_usd: null, max_tokens: null, max_minutes: null }), "");
+test("timeout text", () => {
   const now = Date.UTC(2026, 9, 22, 10, 0);
   assert.equal(remaining(new Date(now + 12 * 60_000).toISOString(), now), "12 分钟后");
   assert.equal(remaining(new Date(now - 1000).toISOString(), now), "即将");

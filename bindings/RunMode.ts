@@ -5,7 +5,7 @@ import type { WorkspaceOwner } from "./WorkspaceOwner";
 import type { WorkspaceVcs } from "./WorkspaceVcs";
 
 /**
- * The four layers one `in_place` flag used to carry (docs/tasks/LEAD.md §11).
+ * The four layers of how a run is carried out.
  */
 export type RunMode = { 
 /**

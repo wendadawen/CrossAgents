@@ -38,7 +38,7 @@ pub use account::{
 pub use attachment::{Attachment, AttachmentKind, AttachmentSupport, Prompt};
 pub use bus::EventBus;
 pub use bus::{ViewerGuard, Viewers};
-pub use claim::{AgentClaim, AgentNow, ClaimRole, NowKind, SessionOf};
+pub use claim::{AgentClaim, AgentNow, ClaimRole, NowKind};
 pub use cli::{CliSource, CliStatus, Located};
 pub use driver::{
     AgentCommand, AgentCommandKind, Capabilities, ContextPart, Driver, DriverKind, DriverSession,

@@ -203,9 +203,6 @@ impl WebPushService {
                             Some(crossagents_core::HumanAction::Approval) => {
                                 "有一项新的审批请求等待你确认"
                             }
-                            Some(crossagents_core::HumanAction::Budget) => {
-                                "有任务触达预算阈值，等待你决定"
-                            }
                             Some(crossagents_core::HumanAction::Work) => {
                                 "有新的 Work 提案等待你确认"
                             }

@@ -415,16 +415,14 @@ export function HomeView() {
         title: null,
         planner: planner.id,
         worker: mates[0].id,
-        escalate: null,
         reviewer: null,
         auto_approve: false,
-        max_parallel: null,
         max_attempts: null,
         team: mates.map((a) => a.id),
         attachments: uploads(),
         policy: {
           ...presetPolicy(preset),
-          continuation: { max_attempts: DEFAULT_MAX_ATTEMPTS, interval_seconds: DEFAULT_INTERVAL_SECONDS, stuck_minutes: null },
+          continuation: { max_attempts: DEFAULT_MAX_ATTEMPTS, interval_seconds: DEFAULT_INTERVAL_SECONDS },
         },
       });
       sent();

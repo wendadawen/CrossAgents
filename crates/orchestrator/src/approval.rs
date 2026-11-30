@@ -225,8 +225,7 @@ impl Orchestrator {
         rx.await.unwrap_or(false)
     }
 
-    /// Who the person knows `agent` as: a task's worker is a clone named after the run and
-    /// task (`w-1a2b3c-a`), so it goes by the teammate it was cloned from, with its task.
+    /// Who the person knows `agent` as: a task's worker goes by its name, with its task.
     async fn person_name(&self, agent: &Agent, found: Option<&(Run, Task)>) -> String {
         let Some((run, task)) = found.filter(|(_, task)| task.assignee == Some(agent.id)) else {
             return agent.name.clone();

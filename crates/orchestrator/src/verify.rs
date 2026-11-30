@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use crossagents_core::CheckResult;
 use crossagents_core::exec;
-use crossagents_core::process::{self, NoWindow};
+use crossagents_core::process;
 use tokio::process::Command;
 
 use crate::workspace::worktree_env;
@@ -48,8 +48,7 @@ pub trait Verifier: Send + Sync {
 /// Runs each acceptance command in the system shell; all must exit 0. Stops at the first
 /// failure, since later checks usually depend on earlier ones.
 ///
-/// In a run's worktree the whole group holds the checkout's resources first
-///: a `cargo test` an agent started there and the hub's checks take
+/// In a run's worktree the whole group holds the checkout's resources first: a `cargo test` an agent started there and the hub's checks take
 /// turns, by waiting for the lock rather than by failing.
 #[derive(Debug, Clone)]
 pub struct ShellVerifier {

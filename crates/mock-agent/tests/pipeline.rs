@@ -143,7 +143,6 @@ async fn the_planner_accepts_what_workers_report() {
     assert_eq!(boss["now"]["run_id"], id.as_str());
     assert!(boss["now"]["run_title"].is_string(), "{boss}");
     assert!(boss["now"]["task_key"].is_null(), "{boss}");
-    assert!(boss["session_of"].is_null(), "{boss}");
     assert!(by_name(&agents, "coder")["now"].is_null());
     let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -196,7 +195,7 @@ async fn the_planner_accepts_what_workers_report() {
     // Each task was done by the teammate itself, in a segment of its own: nobody was made
     // for a task, nobody is archived, and nobody is still busy.
     let agents: Value = t
-        .get("/v1/agents?executions=true")
+        .get("/v1/agents")
         .await
         .json()
         .await
@@ -211,7 +210,6 @@ async fn the_planner_accepts_what_workers_report() {
     for a in agents["agents"].as_array().unwrap() {
         assert!(a["archived_at"].is_null(), "{a}");
         assert!(a["now"].is_null(), "{a}");
-        assert!(a["session_of"].is_null(), "{a}");
     }
     for task in detail["tasks"].as_array().unwrap() {
         assert_eq!(task["handoffs"][0]["to_name"], "coder", "{task}");
@@ -526,13 +524,9 @@ async fn a_run_outside_git_refuses_to_hand_work_to_a_worker() {
         goal("[write b.txt=beta]", &format!("wrote b {}", accept("b"))),
         &[],
     );
-    let id = start_run(&t, request(json!([a, b])), json!({ "max_parallel": 3 })).await;
+    let id = start_run(&t, request(json!([a, b])), json!({})).await;
     let run = detail(&t, &id).await["run"].clone();
     assert_eq!(run["in_place"], true, "{run}");
-    assert_eq!(
-        run["config"]["max_parallel"], 1,
-        "one directory still means one task at a time: {run}"
-    );
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -633,7 +627,7 @@ async fn planner_assigns_a_task_to_the_teammate_it_names() {
         task["handoffs"][0]["to_name"].clone()
     };
     assert_eq!((who("a"), who("b")), (json!("sec"), json!("coder")));
-    let agents: Value = t.get("/v1/agents?executions=true").await.json().await.unwrap();
+    let agents: Value = t.get("/v1/agents").await.json().await.unwrap();
     let names: Vec<&str> = agents["agents"]
         .as_array()
         .unwrap()
@@ -1162,7 +1156,7 @@ async fn the_approval_settles_policy_caps_and_who_does_each_task() {
     let resp = t
         .post(
             &format!("/v1/runs/{id}/approve"),
-            json!({ "policy": policy, "max_parallel": 1, "assignees": { "a": "helper", "b": null } }),
+            json!({ "policy": policy, "assignees": { "a": "helper", "b": null } }),
         )
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());

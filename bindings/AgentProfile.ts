@@ -3,15 +3,9 @@
 /**
  * The agent's card: how it is shown (avatar, colour). `role` is how it was made and the
  * run's claims decide its tools; what a session does comes from its task and the team notes,
- * not from the card. Records from before took a `title` and a `persona`; they read without
- * error and those two fields are dropped.
+ * not from the card.
  */
 export type AgentProfile = { 
-/**
- * From before names were for people: what was shown instead of the name. The hub folds
- * it into the name (or a chat's topic) when it starts; kept to read old records.
- */
-display_name: string | null, 
 /**
  * An emoji or up to two letters; clients fall back to initials.
  */

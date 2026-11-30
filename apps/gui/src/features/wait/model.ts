@@ -82,7 +82,6 @@ function humanText(item: HumanItem, agentWho: string): { kind: WaitKind; text: s
     return { kind: "confirm", text: command ? `${who} 要运行 ${command}` : `${who} 要你确认：${item.text.trim()}`, doneWord: "已允许", who };
   }
   if (item.action === "work") return { kind: "confirm", text: `${who} 想开始：${item.text.trim()}`, doneWord: "已确认", who };
-  if (item.action === "budget") return { kind: "confirm", text: `${who}：${item.text.trim()}`, doneWord: "已确认", who };
   return { kind: "question", text: `${who} 问：${item.text.trim()}`, doneWord: "已回答", who };
 }
 

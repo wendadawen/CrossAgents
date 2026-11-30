@@ -526,7 +526,7 @@ async fn a_recruited_teammate_works_the_task_itself_and_keeps_its_marks() {
         .unwrap();
     assert_eq!(worker["name"], "rex", "{worker}");
     let all: Value = t
-        .get("/v1/agents?executions=true")
+        .get("/v1/agents")
         .await
         .json()
         .await

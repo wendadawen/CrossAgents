@@ -3,6 +3,6 @@ import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * `POST /v1/extensions/{name}/tools/{tool}`: only the input. `caller` is not accepted
- * here — the hub works it out from the credential (docs/EXTENSIONS.md §3).
+ * here — the hub works it out from the credential.
  */
 export type ExtensionCallRequest = { input: JsonValue, };

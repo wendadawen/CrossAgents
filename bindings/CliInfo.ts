@@ -6,7 +6,7 @@
 export type CliInfo = { installed: boolean, 
 /**
  * A version probe is running now: `version` is empty until it answers, so a client says
- * "asking" rather than "unknown" (docs/DESIGN.md §9.3).
+ * "asking" rather than "unknown".
  */
 probing: boolean, 
 /**
@@ -33,7 +33,7 @@ install_hint?: string,
 docs?: string, 
 /**
  * The install method that put it here (`native`, `npm`), when its path says which one
- * did (docs/DESIGN.md §9.3).
+ * did.
  */
 installed_via?: string, 
 /**
@@ -53,7 +53,7 @@ can_upgrade: boolean,
 /**
  * `install` or `upgrade` while one is running for this plugin now; absent when nothing
  * is. The hub keeps it in memory only: after a restart nothing is running, so it is
- * empty again (docs/DESIGN.md §9.3).
+ * empty again.
  */
 installing?: string, 
 /**
@@ -62,7 +62,6 @@ installing?: string,
 described_by?: string, 
 /**
  * The oldest CLI the description accepts; absent when it names none
- * (docs/research/multica.md §2.9).
  */
 min_version?: string, 
 /**
@@ -72,7 +71,7 @@ min_version?: string,
 below_minimum: boolean, 
 /**
  * The upstream version series the driver was checked against (`"2.1"`); absent when
- * the description names none (docs/DESIGN.md §9.4).
+ * the description names none.
  */
 verified?: Array<string>, 
 /**

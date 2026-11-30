@@ -283,8 +283,8 @@ impl Orchestrator {
                 Vec::new()
             }
         };
-        // Who the person knew the worker as: the session the last handoff named, else the
-        // one it was cloned from.
+        // Who the person knew the worker as: the one the last handoff named, else the one the
+        // task was planned for.
         let from_name = match task.handoffs.last() {
             Some(last) => Some(last.to_name.clone()),
             None => {
@@ -323,8 +323,8 @@ impl Orchestrator {
     }
 
     /// Records the card on `task` and announces it. Called once `worker` has the task and
-    /// before its first message is sent. `template` is the teammate `worker` was cloned
-    /// from, `None` when `worker` took the task itself.
+    /// before its first message is sent. `template` is the teammate the task was for, `None`
+    /// when `worker` is who it was for.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hand_off(
         &self,
@@ -362,17 +362,8 @@ impl Orchestrator {
             decisions,
             open_questions: left.open_questions,
             context_tokens: left.context_tokens,
-            // How it was taken: in a new CLI session (an execution session cloned for the
-            // task, from before teammates did the work themselves, is one too), or in the
-            // conversation the teammate has.
-            fresh: if worker.cloned_from().is_some() {
-                self.store
-                    .claim_of(worker.id)
-                    .await?
-                    .is_none_or(|c| c.fresh)
-            } else {
-                crate::engine::worker_session(task) == crossagents_core::SegmentSession::New
-            },
+            // How it was taken: in a new CLI session, or in the conversation the teammate has.
+            fresh: crate::engine::worker_session(task) == crossagents_core::SegmentSession::New,
             outcome: None,
             at: Utc::now(),
         };
@@ -490,7 +481,7 @@ impl Orchestrator {
     }
 
     /// Whether `spec.on_reject` has taken this work back as often as it may: the hub stops
-    /// and leaves it as it is, rather than send it round again (multica §2.12).
+    /// and leaves it as it is, rather than send it round again.
     pub(crate) async fn reject_stopped(&self, run: &Run, task: &Task) -> Result<bool, CoreError> {
         match self.route_back(run, task).await? {
             Route::None => Ok(false),
@@ -669,7 +660,7 @@ impl Orchestrator {
     }
 
     /// Whether `spec.on_reject` would hand `task` to someone else: a step or teammate of the
-    /// run, not the one its worker was cloned from, and not one that has taken it back
+    /// run, not the one the task is for, and not one that has taken it back
     /// [`MAX_BOUNCES`] times already.
     pub(crate) async fn rejects_elsewhere(
         &self,
@@ -936,7 +927,6 @@ impl Orchestrator {
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -956,7 +946,7 @@ impl Orchestrator {
     async fn reject_route(&self, tasks: &[Task], target: &Target) -> Option<Agent> {
         let id = match target {
             Target::Teammate(name) => self.store.get_agent(&AgentKey::parse(name)).await.ok()?.id,
-            // A step goes back to the teammate its workers are cloned from.
+            // A step goes back to the teammate it is for.
             Target::Step(key) => tasks.iter().find(|t| t.key == *key)?.worker_template?,
         };
         self.store.get_agent(&AgentKey::Id(id)).await.ok()
@@ -1027,7 +1017,6 @@ mod tests {
             status: TaskStatus::Pending,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,

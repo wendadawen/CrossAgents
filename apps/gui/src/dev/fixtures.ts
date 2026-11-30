@@ -96,7 +96,8 @@ type AgentInit = {
   cwd?: string;
   /** The workspace it belongs to; its cwd unless that is a run's worktree. */
   home?: string;
-  profile?: Partial<AgentProfile>;
+  /** `display_name` is fixture-only: the name people read, where `name` is the route key. */
+  profile?: Partial<AgentProfile> & { display_name?: string };
   createdMinutesAgo?: number;
   /** A conversation title (chat mode). */
   topic?: string;
@@ -107,6 +108,11 @@ type AgentInit = {
   /** What it is doing now; left out, the mock hub works it out from runs and executions. */
   now?: AgentNow | null;
 };
+
+function omitDisplayName(profile: AgentInit["profile"]): Partial<AgentProfile> {
+  const { display_name: _unused, ...rest } = profile ?? {};
+  return rest;
+}
 
 export function agent(init: AgentInit): Agent & AgentRelations {
   return {
@@ -128,7 +134,7 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
-    profile: { avatar: null, avatar_image: null, color: null, ...init.profile, display_name: null },
+    profile: { avatar: null, avatar_image: null, color: null, ...omitDisplayName(init.profile) },
   };
 }
 
@@ -197,10 +203,8 @@ export function run(init: { title: string; request: string; planner: Agent; work
     status: init.status,
     config: {
       worker: init.worker.id,
-      escalate: null,
       reviewer: null,
       auto_approve: false,
-      max_parallel: 3,
       max_attempts: 2,
       team: init.team.map((a) => a.id),
       policy: {
@@ -209,11 +213,9 @@ export function run(init: { title: string; request: string; planner: Agent; work
         land: "manual",
         human_ask: "allow",
         ask_timeout_minutes: 30,
-        budget: { max_tokens: null, max_usd: 8, max_minutes: 120 },
         spawn: false,
         max_agents: 6,
         spawn_models: null,
-        delegate: false,
         approvals: "guard",
       },
     },
@@ -221,6 +223,7 @@ export function run(init: { title: string; request: string; planner: Agent; work
     base_branch: "main",
     branch: "crossagents/oauth-login",
     in_place: false,
+    mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
     continuation: null,
     lead_note: null,
     note: null,
@@ -254,7 +257,6 @@ export function task(r: Run, p: PlannedTask, init: { status: TaskStatus; assigne
     status: init.status,
     attempts: 1,
     runs: init.runs ?? [],
-    escalated: false,
     nudges: 0,
     branch: `crossagents/oauth-login/${p.key}`,
     worktree: `${REPO}/.crossagents/worktrees/${p.key}`,

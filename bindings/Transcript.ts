@@ -28,7 +28,6 @@ capabilities: Capabilities | null,
  * admits them into: `state` is `idle`, `starting`, `turn` or `held`, and `queued`
  * counts the messages that have not started. A client shows "busy" as
  * `state != idle` and "next" as `queued`, instead of working either out itself
- * (docs/tasks/DELIVERY-AUDIT.md §8 P1-4).
  */
 delivery: DeliveryStatus, 
 /**
@@ -45,10 +44,19 @@ usage: TranscriptUsage | null,
  */
 switches: Array<ModelSwitch>, 
 /**
- * What the conversation has spent: this agent and every teammate it recruited (chat
- * mode), as far as they report cost. `None` when none of them reports any.
+ * What the conversation has spent: this agent and every teammate on its team, as far
+ * as they report cost. `None` when none of them reports any.
  */
-conversation_cost_usd?: number, work_id?: WorkId, team: Array<AgentId>, 
+conversation_cost_usd?: number, 
+/**
+ * The work group this conversation leads (its team lives there: `PUT /v1/works/{id}/team`
+ * changes it); `None` until it has one, which its first recruit gives it.
+ */
+work_id?: WorkId, 
+/**
+ * The group's team, in order; empty without a group.
+ */
+team: Array<AgentId>, 
 /**
  * Why the agent is in error (its latest `agent.error`), while it is; also when it failed
  * before any turn, e.g. because its CLI could not be started.

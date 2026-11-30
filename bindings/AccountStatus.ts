@@ -42,6 +42,6 @@ note: string | null,
  * The read could not tell whether the account is logged in: the CLI could not run, did
  * not answer in time, or said nothing usable. `logged_in` is then `false` but says
  * nothing about the login, so it is never taken for a logout, and never for a risk
- * signal (docs/ACCOUNT-RISK.md 「风控熔断」).
+ * signal.
  */
 login_unknown: boolean, };

@@ -127,7 +127,7 @@ function AskCard({ item, agent, own = false }: { item: HumanItem; agent?: Agent;
     <form className={`ask `} onSubmit={submit}>
       <div className="ask-head">
         {who}
-        <span className="muted small">{item.action === "budget" ? "预算用完了" : item.action === "approval" ? "等你批准" : item.action === "work" ? "想在独立分支上动手" : "问你"}</span>
+        <span className="muted small">{item.action === "approval" ? "等你批准" : item.action === "work" ? "想在独立分支上动手" : "问你"}</span>
         <div className="spacer" />
         {item.timeout_at && item.status === "open" && (
           <span className="muted small" title={new Date(item.timeout_at).toLocaleString()}>

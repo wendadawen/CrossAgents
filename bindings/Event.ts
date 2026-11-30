@@ -46,7 +46,7 @@ export type Event = {
  */
 seq: number, id: string, ts: string, schema: number, } & ({ "type": "device.created", "data": { device: Device, } } | { "type": "device.revoked", "data": { device: Device, } } | { "type": "device.updated", "data": { device: Device, } } | { "type": "node.changed", "data": { id: string, } } | { "type": "hub.started", "data": { version: string, } } | { "type": "hub.stopping" } | { "type": "agent.created", "data": { agent: Agent, } } | { "type": "agent.updated", "data": { agent: Agent, } } | { "type": "agent.removed", "data": { id: AgentId, name: string, } } | { "type": "agent.status_changed", "data": { id: AgentId, from: AgentStatus, to: AgentStatus, } } | { "type": "agent.delivery_changed", "data": { id: AgentId, delivery: DeliveryStatus, } } | { "type": "agent.input", "data": { id: AgentId, message_id: MessageId, text: string, queued: boolean, 
 /**
- * Who sent it; absent in events written before the field existed (a person).
+ * Who sent it; absent for a person.
  */
 from?: MessageSource, 
 /**
@@ -62,11 +62,11 @@ thread?: MessageId,
  */
 reply_excerpt?: string, 
 /**
- * Files sent with it (docs/tasks/DOGFOOD.md §3).
+ * Files sent with it.
  */
 attachments?: Array<Attachment>, 
 /**
- * Notices that rode along with it (docs/TODO.md §二十五 第 3 条): they are in what
+ * Notices that rode along with it: they are in what
  * the agent reads, after the person's words, but not in `text`.
  */
 notices?: Array<string>, 
@@ -75,12 +75,12 @@ notices?: Array<string>,
  */
 queued_reason?: QueuedReason, } } | { "type": "agent.input_refused", "data": { id: AgentId, message_id: MessageId, text: string, reason: QueuedReason, } } | { "type": "agent.input_updated", "data": { id: AgentId, message_id: MessageId, text: string, } } | { "type": "agent.model_changed", "data": { id: AgentId, model: string | null, effort: string | null, from_model: string | null, from_effort: string | null, } } | { "type": "agent.input_withdrawn", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.steered", "data": { id: AgentId, message_id: MessageId, text: string, 
 /**
- * Who sent it; absent in events written before the field existed (a person).
+ * Who sent it; absent for a person.
  */
 from?: MessageSource, attachments?: Array<Attachment>, } } | { "type": "agent.steer_read", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.turn_started", "data": { id: AgentId, message_id: MessageId, } } | { "type": "agent.output", "data": { id: AgentId, stream: OutputStream, text: string, } } | { "type": "agent.tool_call", "data": { id: AgentId, tool_call_id: string, title: string, kind: string | null, status: ToolStatus, } } | { "type": "agent.tool_call_updated", "data": { id: AgentId, tool_call_id: string, title: string | null, status: ToolStatus | null, } } | { "type": "agent.tool_output", "data": { id: AgentId, tool_call_id: string, text: string, } } | { "type": "agent.tool_detail", "data": { id: AgentId, tool_call_id: string, detail: ToolDetail, } } | { "type": "agent.turn_diff", "data": { id: AgentId, diff: string, 
 /**
- * The turn it belongs to; absent in events written before the field existed (the
- * running turn, else the last one that started).
+ * The turn it belongs to; absent for the running turn, else the last one that
+ * started.
  */
 message_id?: MessageId, 
 /**
@@ -116,7 +116,7 @@ tokens?: TokenUsage, } } | { "type": "agent.context", "data": { id: AgentId, par
 /**
  * The turn that was running and goes on.
  */
-message_id: MessageId | null, } } | { "type": "agent.session_started", "data": { id: AgentId, session_id: string, } } | { "type": "human.asked", "data": { item: HumanItem, } } | { "type": "human.answered", "data": { item: HumanItem, } } | { "type": "human.dismissed", "data": { id: string, } } | { "type": "run.landed", "data": { id: RunId, landing: Landing, } } | { "type": "run.deleted", "data": { run_id: RunId, } } | { "type": "run.budget", "data": { id: RunId, what: string, percent: number, } } | { "type": "task.budget", "data": { run_id: RunId, id: TaskId, key: string, what: string, used: number, max: number, } } | { "type": "task.reviewer", "data": { run_id: RunId, id: TaskId, key: string, reviewer: AgentId, } } | { "type": "task.check_timed", "data": { run_id: RunId, id: TaskId, key: string, duration_ms: number, } } | { "type": "task.rework_session", "data": { run_id: RunId, id: TaskId, key: string, agent: AgentId, context_tokens: number, threshold: number, } } | { "type": "agent.segment_started", "data": { id: AgentId, run_id: RunId, task_id: TaskId, 
+message_id: MessageId | null, } } | { "type": "agent.session_started", "data": { id: AgentId, session_id: string, } } | { "type": "human.asked", "data": { item: HumanItem, } } | { "type": "human.answered", "data": { item: HumanItem, } } | { "type": "human.dismissed", "data": { id: string, } } | { "type": "run.landed", "data": { id: RunId, landing: Landing, } } | { "type": "run.deleted", "data": { run_id: RunId, } } | { "type": "task.reviewer", "data": { run_id: RunId, id: TaskId, key: string, reviewer: AgentId, } } | { "type": "task.check_timed", "data": { run_id: RunId, id: TaskId, key: string, duration_ms: number, } } | { "type": "task.rework_session", "data": { run_id: RunId, id: TaskId, key: string, agent: AgentId, context_tokens: number, threshold: number, } } | { "type": "agent.segment_started", "data": { id: AgentId, run_id: RunId, task_id: TaskId, 
 /**
  * The task's key (`#key`).
  */

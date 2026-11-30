@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous,
 };
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -83,7 +83,6 @@ impl SqliteStore {
 
     async fn migrate(pool: SqlitePool) -> Result<Self, CoreError> {
         MIGRATOR.run(&pool).await.map_err(migration_failed)?;
-        apply_data_migrations(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -119,92 +118,6 @@ fn known_migration() -> i64 {
         .map(|m| m.version)
         .max()
         .unwrap_or(0)
-}
-
-/// One-off data migrations, run after the schema migrations. Each name is recorded in
-/// `applied_migrations` in the same transaction as its change, so it runs exactly once per
-/// database: an upgrade runs what is missing, a fresh install runs it on an empty database
-/// (where it changes nothing) and then leaves it alone.
-const DATA_MIGRATIONS: &[&str] = &[HOOKS_ON];
-
-/// Hooks became opt-in in B5: a session passes `disableAllHooks`
-/// unless `config.allow_hooks` is `true`. That silently turned off hooks for everyone who
-/// already had them on, so this writes `allow_hooks: true` for the agents that never chose.
-///
-/// Every agent in the database when this runs was made before this build; agents made after
-/// the switch and before this upgrade cannot be told apart from older ones (both have no
-/// `allow_hooks` key), so they are enabled too. New agents are made after the mark is set and
-/// stay off by default, which is what the switch promises.
-const HOOKS_ON: &str = "hooks_on_for_agents_from_before_the_switch";
-
-async fn apply_data_migrations(pool: &SqlitePool) -> Result<(), CoreError> {
-    for name in DATA_MIGRATIONS {
-        // Reserve the writer before reading: this migration may update the rows it reads.
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(storage)?;
-        let applied: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM applied_migrations WHERE name = ?")
-                .bind(name)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-        if applied.is_some() {
-            tx.rollback().await.map_err(storage)?;
-            continue;
-        }
-        match *name {
-            HOOKS_ON => hooks_on_for_agents_that_never_chose(&mut tx).await?,
-            other => {
-                return Err(storage(format!(
-                    "unknown data migration {other:?}: this database comes from a newer build"
-                )));
-            }
-        }
-        // Ignore a mark another process wrote meanwhile: the change above is the same one.
-        sqlx::query("INSERT OR IGNORE INTO applied_migrations (name, applied_at) VALUES (?, ?)")
-            .bind(name)
-            .bind(Utc::now().to_rfc3339())
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        tx.commit().await.map_err(storage)?;
-    }
-    Ok(())
-}
-
-/// [`HOOKS_ON`]: claude agents whose config has no `allow_hooks` key keep the hooks they had.
-/// Any other plugin never ran hooks through this switch, and an agent that chose (even
-/// `false`) is left as it is.
-async fn hooks_on_for_agents_that_never_chose(
-    tx: &mut Transaction<'_, Sqlite>,
-) -> Result<(), CoreError> {
-    let rows = sqlx::query("SELECT id, config FROM agents WHERE plugin = 'claude'")
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(storage)?;
-    for row in rows {
-        let id: String = row.try_get("id").map_err(storage)?;
-        let raw: String = row.try_get("config").map_err(storage)?;
-        let mut config: serde_json::Value =
-            serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
-        if !config.is_object() {
-            // The same shape the settings API gives a config it cannot use.
-            config = serde_json::json!({});
-        }
-        let object = config
-            .as_object_mut()
-            .expect("config was made an object just above");
-        if object.contains_key("allow_hooks") {
-            continue;
-        }
-        object.insert("allow_hooks".into(), true.into());
-        sqlx::query("UPDATE agents SET config = ? WHERE id = ?")
-            .bind(config.to_string())
-            .bind(&id)
-            .execute(&mut **tx)
-            .await
-            .map_err(storage)?;
-    }
-    Ok(())
 }
 
 fn storage(err: impl std::fmt::Display) -> CoreError {
@@ -248,8 +161,7 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
         driver: get_opt("driver")?,
         model: get_opt("model")?,
         role: enum_from(&get("role")?)?,
-        // NULL only in a row written by something that predates the column.
-        home: PathBuf::from(get_opt("home")?.map_or_else(|| get("cwd"), Ok)?),
+        home: PathBuf::from(get("home")?),
         cwd: PathBuf::from(get("cwd")?),
         config: serde_json::from_str(&get("config")?).map_err(storage)?,
         status: enum_from(&get("status")?)?,
@@ -260,7 +172,7 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
             .as_deref()
             .map(time_from)
             .transpose()?,
-        // NULL: the hub's built-in node (rows from before nodes are not migrated).
+        // NULL: the hub's built-in node.
         node: get_opt("node")?,
     })
 }
@@ -2621,7 +2533,6 @@ mod tests {
                 worker: AgentId::new(),
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -2630,7 +2541,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/x".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,
@@ -2644,17 +2555,6 @@ mod tests {
         store.update_run(&run).await.unwrap();
         assert_eq!(store.get_run(run.id).await.unwrap(), run);
         assert_eq!(store.list_runs().await.unwrap(), vec![run.clone()]);
-
-        // Older JSON has no source field; no schema migration is required.
-        let mut old = serde_json::to_value(&run).unwrap();
-        old.as_object_mut().unwrap().remove("origin_chat_id");
-        sqlx::query("UPDATE runs SET data = ? WHERE id = ?")
-            .bind(old.to_string())
-            .bind(run.id.to_string())
-            .execute(store.pool())
-            .await
-            .unwrap();
-        assert_eq!(store.get_run(run.id).await.unwrap().origin_chat_id, None);
 
         let mut tasks = Vec::new();
         for key in ["a", "b"] {
@@ -2686,7 +2586,6 @@ mod tests {
                 status: TaskStatus::Pending,
                 attempts: 0,
                 runs: Vec::new(),
-                escalated: false,
                 nudges: 0,
                 branch: None,
                 worktree: None,
@@ -2707,7 +2606,7 @@ mod tests {
         ));
 
         // A task's runs are part of its record: when each started, ended and how it went
-        // (multica §2.4). They survive the round trip without a schema change.
+        // They survive the round trip.
         let mut with_runs = tasks[0].clone();
         with_runs.runs.push(TaskRun {
             index: 1,
@@ -2721,17 +2620,6 @@ mod tests {
         });
         store.update_task(&with_runs).await.unwrap();
         assert_eq!(store.get_task(with_runs.id).await.unwrap(), with_runs);
-
-        // Older JSON has no runs: it reads as none, and no migration is needed.
-        let mut old = serde_json::to_value(&tasks[1]).unwrap();
-        old.as_object_mut().unwrap().remove("runs");
-        sqlx::query("UPDATE tasks SET data = ? WHERE id = ?")
-            .bind(old.to_string())
-            .bind(tasks[1].id.to_string())
-            .execute(store.pool())
-            .await
-            .unwrap();
-        assert!(store.get_task(tasks[1].id).await.unwrap().runs.is_empty());
     }
 
     /// what the run owned goes with it; the log and other runs' things
@@ -2758,7 +2646,6 @@ mod tests {
                 worker: AgentId::new(),
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -2767,7 +2654,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/x".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,
@@ -2805,7 +2692,6 @@ mod tests {
             status: TaskStatus::Merged,
             attempts: 0,
             runs: Vec::new(),
-            escalated: false,
             nudges: 0,
             branch: None,
             worktree: None,
@@ -2911,10 +2797,7 @@ mod tests {
             config: serde_json::json!({ "k": 1 }),
             status: AgentStatus::Stopped,
             created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
-            profile: AgentProfile {
-                display_name: Some("Ada".into()),
-                ..AgentProfile::default()
-            },
+            profile: AgentProfile::default(),
         }
     }
 
@@ -2998,32 +2881,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stored_card_with_a_title_and_a_persona_still_reads() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let ada = agent("ada");
-        store.insert_agent(&ada).await.unwrap();
-        // What an older build wrote: the two fields the card no longer has.
-        sqlx::query("UPDATE agents SET profile = ? WHERE id = ?")
-            .bind(
-                r#"{"display_name":"Ada","title":"设计师","avatar":"🎨","color":"rose","persona":"Loves whitespace."}"#,
-            )
-            .bind(ada.id.to_string())
-            .execute(&store.pool)
-            .await
-            .unwrap();
-        let read = store.get_agent(&AgentKey::Id(ada.id)).await.unwrap();
-        assert_eq!(
-            read.profile,
-            AgentProfile {
-                display_name: Some("Ada".into()),
-                avatar: Some("🎨".into()),
-                color: Some("rose".into()),
-                ..AgentProfile::default()
-            }
-        );
-    }
-
-    #[tokio::test]
     async fn duplicate_name_conflicts() {
         let store = SqliteStore::open_in_memory().await.unwrap();
         store.insert_agent(&agent("alice")).await.unwrap();
@@ -3031,88 +2888,6 @@ mod tests {
             store.insert_agent(&agent("alice")).await,
             Err(CoreError::Conflict(_))
         ));
-    }
-
-    fn with_config(mut agent: Agent, config: serde_json::Value) -> Agent {
-        agent.config = config;
-        agent
-    }
-
-    async fn config_of(store: &SqliteStore, name: &str) -> serde_json::Value {
-        store
-            .get_agent(&AgentKey::Name(name.into()))
-            .await
-            .unwrap()
-            .config
-    }
-
-    /// The migration ran when the store opened, on an empty database. Clearing its mark is
-    /// what an upgrade from a build without it looks like, with agents already in place.
-    async fn unmark_hooks_migration(store: &SqliteStore) {
-        sqlx::query("DELETE FROM applied_migrations WHERE name = ?")
-            .bind(HOOKS_ON)
-            .execute(store.pool())
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn upgrading_keeps_hooks_on_for_claude_agents_that_never_chose() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        let chose_off = with_config(agent("chose"), serde_json::json!({ "allow_hooks": false }));
-        let codex = {
-            let mut a = with_config(agent("codex"), serde_json::json!({}));
-            a.plugin = "codex".into();
-            a
-        };
-        store.insert_agent(&agent("old")).await.unwrap();
-        store.insert_agent(&chose_off).await.unwrap();
-        store.insert_agent(&codex).await.unwrap();
-
-        unmark_hooks_migration(&store).await;
-        apply_data_migrations(store.pool()).await.unwrap();
-
-        // An agent made before the switch, whose config never named the key, keeps its hooks.
-        assert_eq!(
-            config_of(&store, "old").await,
-            serde_json::json!({ "k": 1, "allow_hooks": true })
-        );
-        // Someone who chose (even "off") is left alone, and another plugin is not ours.
-        assert_eq!(
-            config_of(&store, "chose").await,
-            serde_json::json!({ "allow_hooks": false })
-        );
-        assert_eq!(config_of(&store, "codex").await, serde_json::json!({}));
-    }
-
-    #[tokio::test]
-    async fn the_hooks_migration_runs_once_and_new_agents_stay_off() {
-        let store = SqliteStore::open_in_memory().await.unwrap();
-        // A fresh database: the mark is already there, and nothing was turned on.
-        let marked: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM applied_migrations WHERE name = ?")
-                .bind(HOOKS_ON)
-                .fetch_optional(store.pool())
-                .await
-                .unwrap();
-        assert!(marked.is_some());
-
-        // Agents made after it are new agents: off unless they turn it on themselves.
-        store.insert_agent(&agent("new")).await.unwrap();
-        apply_data_migrations(store.pool()).await.unwrap();
-        assert_eq!(
-            config_of(&store, "new").await,
-            serde_json::json!({ "k": 1 })
-        );
-
-        // Running it again does not reach back and enable anything either.
-        unmark_hooks_migration(&store).await;
-        apply_data_migrations(store.pool()).await.unwrap();
-        assert_eq!(
-            config_of(&store, "new").await,
-            serde_json::json!({ "k": 1, "allow_hooks": true }),
-            "a database that never ran the migration treats every agent in it as old"
-        );
     }
 
     #[tokio::test]
@@ -3184,42 +2959,6 @@ mod tests {
         assert!(ra.is_none() ^ rb.is_none(), "{ra:?} {rb:?}");
         let winner = if ra.is_none() { &a } else { &b };
         assert_eq!(ra.or(rb).unwrap().run_id, winner.run_id);
-        store.close().await;
-    }
-
-    #[tokio::test]
-    async fn agents_from_before_homes_get_their_cwd_as_home() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.db");
-        let options = SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(options)
-            .await
-            .unwrap();
-        MIGRATOR.run_to(8, &pool).await.unwrap();
-        let id = AgentId::new();
-        sqlx::query(
-            "INSERT INTO agents (id, name, plugin, role, cwd, status, created_at, profile)
-             VALUES (?, 'old', 'claude', 'worker', '/w/repo', 'stopped', ?, '{}')",
-        )
-        .bind(id.to_string())
-        .bind(Utc::now().to_rfc3339())
-        .execute(&pool)
-        .await
-        .unwrap();
-        pool.close().await;
-        // The next hub opens the database it left and migrates it.
-        let store = SqliteStore::open(&path).await.unwrap();
-        let old = store.get_agent(&AgentKey::Id(id)).await.unwrap();
-        assert_eq!(old.home, PathBuf::from("/w/repo"));
-        store
-            .update_agent_home(id, Path::new("/w/other"))
-            .await
-            .unwrap();
-        let old = store.get_agent(&AgentKey::Id(id)).await.unwrap();
-        assert_eq!((old.home, old.cwd), ("/w/other".into(), "/w/repo".into()));
         store.close().await;
     }
 
@@ -3300,7 +3039,6 @@ mod tests {
                 worker: AgentId::new(),
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 3,
                 max_attempts: 3,
                 team: vec![],
                 policy: Default::default(),
@@ -3309,7 +3047,7 @@ mod tests {
             base_branch: "main".into(),
             branch: "crossagents/login".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],
             checks_snapshot: None,

@@ -17,8 +17,8 @@
 //! # Programs the run worktree's PATH sends through the executor;
 //! # left out, those the enabled presets carry (Rust: `cargo`); `[]`, none.
 //! shims = ["cargo"]
-//! # Run by the hub in a fresh worktree before an agent gets it, for dependencies
-//! #. `dir` is relative to the checkout; `paths` are what the
+//! # Run by the hub in a fresh worktree before an agent gets it, for dependencies.
+//! # `dir` is relative to the checkout; `paths` are what the
 //! # worktree has to have for the command to be worth running (left out: every worktree).
 //! setup = [{ command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] }]
 //!

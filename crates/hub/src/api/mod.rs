@@ -741,11 +741,6 @@ fn hostname() -> String {
 struct ListAgentsQuery {
     #[serde(default)]
     run: Option<String>,
-    /// Also list the execution sessions cloned from a teammate for a task, from before
-    /// teammates did the work themselves (`cloned_from`). Without it they stay out: a
-    /// teammate is one agent with one conversation, and its tasks are segments of it.
-    #[serde(default)]
-    executions: bool,
 }
 
 async fn list_agents(
@@ -764,10 +759,7 @@ async fn list_agents(
     } else {
         None
     };
-    let mut agents = state.store().list_agents().await?;
-    if !query.executions {
-        agents.retain(|a| a.cloned_from().is_none());
-    }
+    let agents = state.store().list_agents().await?;
     let mut unusable = Vec::new();
     let mut unguarded = Vec::new();
     for agent in &agents {
@@ -784,23 +776,18 @@ async fn list_agents(
             .await?,
         );
     }
-    // Who each one is now: its claim, the teammate a session came from.
+    // Who each one is now: its claim.
     let relations =
-        crossagents_orchestrator::relations::Relations::of(state.store().as_ref(), &agents).await?;
+        crossagents_orchestrator::relations::Relations::of(state.store().as_ref()).await?;
     let now = agents
         .iter()
         .map(|a| relations.now.get(&a.id).cloned())
-        .collect();
-    let session_of = agents
-        .iter()
-        .map(|a| relations.session_of.get(&a.id).cloned())
         .collect();
     Ok(Json(ListAgentsResponse {
         agents,
         unusable,
         unguarded,
         now,
-        session_of,
     }))
 }
 
@@ -2065,8 +2052,7 @@ fn message_response(delivery: Delivery) -> SendMessageResponse {
 }
 
 /// `POST /v1/agents/{key}/messages/{id}/send-now`: moves a waiting message to the front of
-/// the line and interrupts the running turn, keeping its id
-///. A message that already started, or one nobody knows,
+/// the line and interrupts the running turn, keeping its id. A message that already started, or one nobody knows,
 /// is a conflict and leaves the queue as it was.
 async fn send_now_message(
     State(state): State<Arc<AppState>>,
@@ -2737,7 +2723,6 @@ async fn create_run(
             worker,
             reviewer,
             auto_approve: req.auto_approve,
-            max_parallel: req.max_parallel.unwrap_or(RunConfig::DEFAULT_MAX_PARALLEL),
             max_attempts: req.max_attempts.unwrap_or(RunConfig::DEFAULT_MAX_ATTEMPTS),
             team,
             policy: req.policy.unwrap_or_default(),
@@ -3744,8 +3729,7 @@ async fn finish_run(
     run_detail(&state, id).await
 }
 
-/// `POST /v1/runs/{key}/apply` — write the workers' results into the person's own directory
-///: three-way, once, and never a commit there. Safe to call
+/// `POST /v1/runs/{key}/apply` — write the workers' results into the person's own directory: three-way, once, and never a commit there. Safe to call
 /// again: a result already applied writes nothing.
 async fn apply_run(
     State(state): State<Arc<AppState>>,
@@ -4724,7 +4708,6 @@ mod candidate_policy_tests {
                 worker: agent.id,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: 1,
                 max_attempts: 1,
                 team: vec![agent.id],
                 policy: RunPolicy::default(),
@@ -4733,7 +4716,7 @@ mod candidate_policy_tests {
             base_branch: "main".into(),
             branch: "run/test".into(),
             in_place: false,
-            mode: None,
+            mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
             lead_note: None,

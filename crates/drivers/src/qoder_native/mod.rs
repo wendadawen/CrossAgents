@@ -243,7 +243,7 @@ fn home(env: &[(String, String)]) -> Option<PathBuf> {
 
 /// `~/.qoder`: where `qodercli` keeps its settings and transcripts when nothing moves it. It
 /// is the person's own: CrossAgents never reads or writes it, and uses this path only to
-/// recognise (and move) an account an older version registered on it.
+/// refuse an account that would sit on it.
 pub fn default_home() -> Option<PathBuf> {
     let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(user).join(".qoder"))

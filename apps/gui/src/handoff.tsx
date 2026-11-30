@@ -10,23 +10,13 @@ import type { HandoffOutcome } from "@bindings/HandoffOutcome";
 import { Avatar, List, Prose, displayName, isAgent, time } from "./components";
 import { clock } from "./lib/time";
 
-/**
- * Whether the task is now with the run's escalation teammate: its last handoff was an escalation
- * (the lead gave it to that teammate), or the hub escalated it on its own (`escalated`, which
- * nothing sets since H1-3 took automatic escalation out).
- */
-export function isEscalated(task: { escalated: boolean; handoffs: Handoff[] }): boolean {
-  return task.escalated || task.handoffs[task.handoffs.length - 1]?.kind === "escalate";
-}
-
 export const KIND_LABEL: Record<HandoffKind, string> = {
   assign: "派活",
   reassign: "改派",
   reroute: "额度改派",
-  escalate: "升级",
 };
 
-const KIND_TONE: Record<HandoffKind, string> = { assign: "", reassign: "accent", reroute: "warn", escalate: "danger" };
+const KIND_TONE: Record<HandoffKind, string> = { assign: "", reassign: "accent", reroute: "warn" };
 
 /** How an execution ended (docs/tasks/S1.md §3.5). */
 export const OUTCOME_LABEL: Record<HandoffOutcome, string> = {
@@ -92,7 +82,7 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
         </span>
       </div>
       {h.reason && (
-        <section className={`tc-section ${h.kind === "reroute" || h.kind === "escalate" ? "warn" : ""}`}>
+        <section className={`tc-section ${h.kind === "reroute" ? "warn" : ""}`}>
           <h4>为什么换手</h4>
           <div className="small">{h.reason}</div>
         </section>

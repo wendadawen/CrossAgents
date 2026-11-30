@@ -345,10 +345,6 @@ impl AccountProvider for ClaudeAccounts {
         Some(PathBuf::from(home).join(".claude"))
     }
 
-    fn session_files(&self, home: &Path, session_id: &str) -> Vec<PathBuf> {
-        crate::project_session_files(home, session_id)
-    }
-
     fn user_homes(&self) -> Vec<PathBuf> {
         let mut homes: Vec<PathBuf> = self.default_home().into_iter().collect();
         if let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR") {

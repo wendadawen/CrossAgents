@@ -3,7 +3,7 @@
 //! Opening a branch and a worktree is something the person sees, so the agent never does it
 //! on its own.
 //! `run_next` continues an existing work group immediately from the person's new request;
-//! a run that has no group yet (from before groups existed) gets the one that carries it on.
+//! a run that has no group yet gets the one that carries it on.
 
 use chrono::Utc;
 use crossagents_core::{
@@ -242,7 +242,7 @@ impl Orchestrator {
                 "run_next requires a terminal run; this run is still in progress".into(),
             ));
         }
-        // Every run belongs to a work group. One without (from before groups existed) gets
+        // Every run belongs to a work group. One without gets
         // the group that carries it on, so the next round reuses its checkout and branch.
         let work = self.work_of_run(&mut run).await?.id;
         let checkout = self.integration_path(&run);
@@ -393,8 +393,8 @@ impl Orchestrator {
         Ok(work)
     }
 
-    /// The group `run` is in, made for it when it has none (a run from before groups
-    /// existed, or one whose lead carries on from it): the round that follows then reuses
+    /// The group `run` is in, made for it when it has none (a run whose lead carries on
+    /// from it): the round that follows then reuses
     /// its checkout and branch instead of starting over from the base branch.
     /// `run` is left as the stored one, so recording the group never writes the fields a
     /// caller read earlier over what the run has become since (its status, its lead).
@@ -461,7 +461,6 @@ impl Orchestrator {
                 worker: work.lead,
                 reviewer: None,
                 auto_approve: false,
-                max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
                 max_attempts: RunConfig::DEFAULT_MAX_ATTEMPTS,
                 team: Vec::new(),
                 policy: RunPolicy::default(),
@@ -709,12 +708,11 @@ impl Orchestrator {
                         worker: proposer,
                         reviewer: None,
                         auto_approve: false,
-                        max_parallel: RunConfig::DEFAULT_MAX_PARALLEL,
                         max_attempts: RunConfig::DEFAULT_MAX_ATTEMPTS,
                         team: Vec::new(),
                         // The person said go on doing it, not on how: the lead writes what each
                         // session must do, and the person approves that plan and picks the model
-                        // for every task before anything starts (AGENT-WORKSPACE §6.1). Landing
+                        // for every task before anything starts. Landing
                         // stays automatic unless they pick 我审批 on the plan.
                         policy: RunPolicy {
                             plan_approval: PlanApproval::Required,

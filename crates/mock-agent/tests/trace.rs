@@ -143,7 +143,7 @@ async fn kept_with_its_turns(t: &TestHub, worker: AgentId) {
     assert_eq!(agent["name"], "coder", "the teammate itself: {agent}");
     assert!(agent["archived_at"].is_null(), "{agent}");
     let all: Value = t
-        .get("/v1/agents?executions=true")
+        .get("/v1/agents")
         .await
         .json()
         .await

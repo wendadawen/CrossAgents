@@ -99,7 +99,7 @@ fn is_reminder_topic(topic: &str) -> bool {
 /// reminder, not a plain notice.
 fn source_of(from: Option<&MessageSource>, reminder: bool) -> RoundSource {
     match from {
-        // Events written before the field existed were a person's.
+        // No source: a person.
         None | Some(MessageSource::Human | MessageSource::Answer { .. }) => RoundSource::Human,
         Some(MessageSource::Agent { agent_id }) => RoundSource::Teammate {
             agent_id: *agent_id,

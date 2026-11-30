@@ -256,7 +256,6 @@ async fn raw_reads_run_and_task_by_key_and_id() {
         status: TaskStatus::Pending,
         attempts: 0,
         runs: vec![],
-        escalated: false,
         nudges: 0,
         branch: None,
         worktree: Some(task_dir.path().to_path_buf()),

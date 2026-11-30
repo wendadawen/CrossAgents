@@ -387,7 +387,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
     try {
       // By id: a rename in the same save must not lose the agent.
       if (name.trim() && name.trim() !== agent.name) await api.renameAgent(agent.id, name.trim());
-      await api.updateProfile(agent.id, { ...profile, display_name: null });
+      await api.updateProfile(agent.id, profile);
       if ((modelValue.trim() || null) !== agent.model) await api.setModel(agent.id, modelValue.trim() || null);
       const settingsChanged =
         !settingsDenied &&

@@ -33,6 +33,6 @@ export function newChatRequest(choice: ChatChoice, text: string, cwd: string, ef
     role: "worker",
     cwd,
     config: { ...(choice.account ? { account: choice.account } : {}), ...(effort ? { effort } : {}), ...(speed ? { speed } : {}) },
-    profile: { display_name: null, avatar: null, avatar_image: null, color: null },
+    profile: { avatar: null, avatar_image: null, color: null },
   };
 }

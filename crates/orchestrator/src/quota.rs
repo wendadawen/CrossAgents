@@ -39,7 +39,7 @@ impl Orchestrator {
         }
         let keeps = session == SegmentSession::Keep;
         // Its own conversation keeps the vendor's prompt cache on its account, so it moves
-        // only when there is hardly any quota left (magpie-lancer §2.2); a new session
+        // only when there is hardly any quota left; a new session
         // starts wherever there is room.
         let mode = if keeps {
             RouteMode::Rework
@@ -78,7 +78,7 @@ impl Orchestrator {
             // The scheduler counts the teammate who has the task as occupied.
             task.worker_template = Some(member);
         }
-        // How this dispatch chose its account, for `run trace` (magpie-lancer §2.8).
+        // How this dispatch chose its account, for `run trace`.
         self.publish(EventKind::TaskRouted {
             run_id: run.id,
             id: task.id,
@@ -177,8 +177,7 @@ impl Orchestrator {
             Some(agent),
             crossagents_core::HandoffOutcome::Reassigned,
         );
-        // The run lets go of it: home (the teammate), or archived (a session cloned for the
-        // task before teammates did the work themselves).
+        // The run lets go of it: it goes home.
         self.let_go_task(run.id, task.id, Some(ClaimRole::Worker))
             .await;
         let (worker, cloned, rerouted) = match self
@@ -254,7 +253,7 @@ impl Orchestrator {
 }
 
 /// A task that came back for rework keeps its worker's conversation (and prompt cache), so
-/// routing holds on to its account longer (magpie-lancer §2.2).
+/// routing holds on to its account longer.
 fn route_mode(task: &Task) -> RouteMode {
     if task.attempts > 1 || !task.report.rework.is_empty() {
         RouteMode::Rework

@@ -692,8 +692,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Picks up where the previous hub left off, at hub start before anything else runs
-    ///: takes over the agent processes it left running in
+    /// Picks up where the previous hub left off, at hub start before anything else runs: takes over the agent processes it left running in
     /// runtime hosts, closes the turns lost with it as `interrupted`, queues again the
     /// messages that never started, and marks every other agent stopped. `since`: the
     /// event seq to look back from (`None`: nothing to pick up but processes).
@@ -4437,7 +4436,7 @@ mod tests {
         let bus = EventBus::new(store.clone());
         let agent: Agent = serde_json::from_value(serde_json::json!({
             "id": AgentId::new(), "name": "Hazel", "plugin": "codebuddy", "driver": null,
-            "model": "deepseek-v4.1-flash-sg", "role": "worker", "cwd": ".", "config": {"account": "site"},
+            "model": "deepseek-v4.1-flash-sg", "role": "worker", "home": ".", "cwd": ".", "config": {"account": "site"},
             "status": "idle", "created_at": chrono::Utc::now()
         })).unwrap();
         learn_model_result(&bus, Some(&agent), StopReason::Error, Some(INCIDENT)).await;

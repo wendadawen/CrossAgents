@@ -3,4 +3,4 @@
 /**
  * Why the task changed hands.
  */
-export type HandoffKind = "assign" | "reassign" | "reroute" | "escalate";
+export type HandoffKind = "assign" | "reassign" | "reroute";

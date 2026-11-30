@@ -819,7 +819,7 @@ async fn two_workers_in_an_in_place_run_start_from_a_snapshot_and_land_in_the_di
             "/v1/runs",
             json!({
                 "request": request, "planner": "boss", "worker": "coder",
-                "lead_place": "in_place", "max_parallel": 2,
+                "lead_place": "in_place", 
                 "policy": { "plan_approval": "auto" },
             }),
         )
@@ -865,7 +865,7 @@ async fn two_workers_in_an_in_place_run_start_from_a_snapshot_and_land_in_the_di
     w.find("a merged", task_is("a", TaskStatus::Merged)).await;
     w.find("b merged", task_is("b", TaskStatus::Merged)).await;
     // The results are in the hub's integration workspace, not yet in the directory; the run
-    // page can show what is waiting there (LEAD §6).
+    // page can show what is waiting there.
     assert!(!repo.path().join("a.txt").exists());
     assert!(!repo.path().join("b.txt").exists());
     let resp = t.get(&format!("/v1/runs/{id}/integration")).await;
@@ -1222,7 +1222,7 @@ async fn an_unlanded_branch_outlives_the_checkout() {
     assert!(branches(repo.path()).contains(&branch));
 }
 
-/// S1 §7: restoring a copied lead whose unlanded run branch was deleted gets it a checkout
+/// Restoring a copied lead whose unlanded run branch was deleted gets it a checkout
 /// from the base: the conversation is back, the run's code is not, and the person is told.
 #[tokio::test]
 async fn restoring_a_lead_whose_branch_is_gone_says_the_code_did_not_come_back() {

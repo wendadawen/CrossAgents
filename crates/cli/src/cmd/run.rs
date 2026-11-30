@@ -138,7 +138,6 @@ pub async fn run(ctx: &Context, args: RunArgs) -> Result<()> {
             worker: start.worker,
             reviewer: start.reviewer,
             auto_approve: start.no_approve,
-            max_parallel: None,
             max_attempts: start.max_attempts,
             team: (!start.team.is_empty()).then_some(start.team),
             policy: start
@@ -430,11 +429,7 @@ fn print_tasks(tasks: &[Task]) {
             vec![
                 t.key.clone(),
                 enum_name(&t.status),
-                format!(
-                    "{}{}",
-                    t.attempts,
-                    if t.escalated { " (escalated)" } else { "" }
-                ),
+                t.attempts.to_string(),
                 t.title.clone(),
                 note.lines().next().unwrap_or_default().to_owned(),
             ]
@@ -560,7 +555,7 @@ fn print_trace(ctx: &Context, trace: &RunTrace) -> Result<()> {
         for reason in &task.rerouted {
             println!("  rerouted: {reason}");
         }
-        // Each dispatch and the accounts weighed for it, best first (magpie-lancer §2.8).
+        // Each dispatch and the accounts weighed for it, best first.
         for dispatch in &task.dispatches {
             println!(
                 "  account: {}",
