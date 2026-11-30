@@ -14,12 +14,12 @@ import type { Task } from "@bindings/Task";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { BackgroundReminder } from "@bindings/BackgroundReminder";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
-import type { BackgroundWatch } from "@bindings/BackgroundWatch";
-import type { VerifyingTask } from "@bindings/VerifyingTask";
 import { api, errorText } from "./api";
 import { BrowserBody } from "./browser";
 import { Avatar, ErrorBox, Icon, displayName, isAgent, sessionHref, useAgents } from "./components";
-import { board, countdown, elapsed, watchOn, withoutReminder, type Split } from "./lib/background";
+import { countdown, elapsed, watchOn, withoutReminder } from "./lib/background";
+import { visibleTabs } from "./lib/browserTabs";
+import { scopedBackground } from "./features/tools/backgroundScope";
 import { CommitGraphView } from "./commitgraph";
 import { ChangeStat, DiffView } from "./diffview";
 import { useEventLog } from "./eventlog";
@@ -27,7 +27,7 @@ import { FilesPane } from "./FileViewer";
 import type { HubEvent } from "./hub";
 import { parseDiff } from "./lib/diff";
 import { clock, full } from "./lib/time";
-import { clearTarget, closeBottom, isExtTab, isPaneKind, isTermTab, isWebTab, paneLabel, useLayout, type PaneKind, type TabId, type Target } from "./panes";
+import { clearTarget, closeBottom, isExtTab, isPaneKind, isTermTab, isWebTab, paneLabel, setViewer, useLayout, webOwner, type PaneKind, type TabId, type Target } from "./panes";
 import { ExtensionTabBody } from "./extensions/ui";
 import { shownTab, type Dock, type DockId } from "./lib/docks";
 import { TabRow } from "./tabs";
@@ -57,7 +57,12 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
   const all: Dock<TabId> = narrow ? { tabs: [...right.tabs, ...bottom.tabs], active: floatTab ?? right.active, open: true } : state.docks[dock];
   // Another project's terminals keep their place in the row, out of sight.
   const shows = useTabShows();
-  const shown = { ...all, tabs: all.tabs.filter(shows) };
+  // A browser tab is only in the toolbar of the conversation it belongs to (lib/browserTabs.ts).
+  const agents = useAgents();
+  const viewer = agents.data?.find((a) => follow && isAgent(a, follow))?.id ?? null;
+  useEffect(() => setViewer(viewer), [viewer]);
+  const mine = visibleTabs(all.tabs, viewer, (t) => (isWebTab(t) ? webOwner(t) : undefined));
+  const shown = { ...all, tabs: mine.filter(shows) };
   const kind = shownTab(shown);
   return (
     <div className={`tool-column ${narrow ? "narrow" : ""}`} data-tabdock={dock}>
@@ -314,7 +319,7 @@ function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun?: stri
     for (const id of gone) out = withoutReminder(out, id);
     return out;
   }, [loaded.data, gone]);
-  const split = useMemo(() => (bg ? board(bg, { agent: agentId, run: routeRun }) : undefined), [bg, agentId, routeRun]);
+  const scoped = useMemo(() => (bg ? scopedBackground(bg, { agent: agentId, run: agentId ? undefined : routeRun }) : undefined), [bg, agentId, routeRun]);
 
   const cancel = (r: BackgroundReminder) => {
     setFailed(undefined);
@@ -334,30 +339,18 @@ function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun?: stri
     );
   };
 
-  if (!bg || !split) return loaded.error ? <ErrorBox error={loaded.error} /> : <Blank text="加载中…" />;
-  const total = bg.reminders.length + bg.watches.length + bg.verifying.length;
-  if (!total) return <Blank text="后台现在没有东西：没有 agent 设的提醒或关注，也没有正在验收的任务。" />;
-  const others = split.reminders.other.length + split.watches.other.length + split.verifying.other.length;
+  if (!scoped) return loaded.error ? <ErrorBox error={loaded.error} /> : <Blank text="加载中…" />;
+  const total = scoped.reminders.length + scoped.watches.length + scoped.verifying.length;
   return (
     <div className="bg-pane">
       {failed && <ErrorBox error={failed} />}
-      {others === total ? <p className="muted small">当前对话没有后台条目。</p> : <BgSections board={split} pick="near" now={now} onCancel={cancel} />}
-      {others > 0 && (
-        <details className="bg-others">
-          <summary className="small muted">其他对话的 {others} 项</summary>
-          <BgSections board={split} pick="other" now={now} onCancel={cancel} />
-        </details>
-      )}
+      {total ? <BgSections board={scoped} now={now} onCancel={cancel} /> : <p className="muted small tool-blank">没有后台任务</p>}
     </div>
   );
 }
 
-type Picked = { reminders: Split<BackgroundReminder>; watches: Split<BackgroundWatch>; verifying: Split<VerifyingTask> };
-
-function BgSections({ board, pick, now, onCancel }: { board: Picked; pick: "near" | "other"; now: Date; onCancel: (r: BackgroundReminder) => void }) {
-  const reminders = board.reminders[pick];
-  const watches = board.watches[pick];
-  const verifying = board.verifying[pick];
+function BgSections({ board, now, onCancel }: { board: BackgroundResponse; now: Date; onCancel: (r: BackgroundReminder) => void }) {
+  const { reminders, watches, verifying } = board;
   return (
     <>
       {reminders.length > 0 && (
