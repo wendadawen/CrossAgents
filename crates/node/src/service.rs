@@ -612,6 +612,7 @@ fn make_spec(
         instructions: wire.instructions,
         env: wire.env,
         events,
+        context_windows: Default::default(),
     };
     if let Some(rewrite) = &shared.spec_rewriter {
         rewrite(&mut spec);

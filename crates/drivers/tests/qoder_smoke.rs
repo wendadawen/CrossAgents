@@ -67,6 +67,7 @@ fn spec(
             .map(|dir| vec![("QODER_CONFIG_DIR".to_owned(), dir)])
             .unwrap_or_default(),
         events: tx,
+        context_windows: Default::default(),
     };
     (spec, rx)
 }

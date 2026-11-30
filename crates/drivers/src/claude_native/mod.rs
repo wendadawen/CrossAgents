@@ -365,7 +365,11 @@ impl Shared {
             writer_gate: Mutex::new(()),
             pending: Mutex::default(),
             turn: Mutex::default(),
-            translator: Mutex::new(Translator::with_model(flavor, spec.agent.model.clone())),
+            translator: Mutex::new(Translator::with_known_windows(
+                flavor,
+                spec.agent.model.clone(),
+                spec.context_windows.clone(),
+            )),
             commands: Mutex::default(),
             turn_ends: Mutex::default(),
             events: spec.events.clone(),
@@ -2349,6 +2353,7 @@ mod launch_tests {
             instructions: None,
             env: vec![],
             events,
+            context_windows: Default::default(),
         }
     }
 

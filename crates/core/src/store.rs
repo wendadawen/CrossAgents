@@ -94,6 +94,26 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("unavailable models".into()))
     }
 
+    /// Context windows the CLI reported for this account, by model name.
+    async fn context_windows(
+        &self,
+        plugin: &str,
+        account: &str,
+    ) -> Result<std::collections::HashMap<String, u64>, CoreError> {
+        let _ = (plugin, account);
+        Ok(Default::default())
+    }
+    async fn record_context_window(
+        &self,
+        plugin: &str,
+        account: &str,
+        model: &str,
+        size: u64,
+    ) -> Result<(), CoreError> {
+        let _ = (plugin, account, model, size);
+        Err(CoreError::Unsupported("context windows".into()))
+    }
+
     /// Fails with [`CoreError::Conflict`] if the name is taken.
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError>;
     async fn get_agent(&self, key: &AgentKey) -> Result<Agent, CoreError>;
