@@ -28,8 +28,6 @@ import type { ConnectInfo } from "@bindings/ConnectInfo";
 import type { CouncilRecord } from "@bindings/CouncilRecord";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
-import type { ImportAccountRequest } from "@bindings/ImportAccountRequest";
-import type { ImportAccountsResponse } from "@bindings/ImportAccountsResponse";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { InitRepoRequest } from "@bindings/InitRepoRequest";
 import type { LandMode } from "@bindings/LandMode";
@@ -631,8 +629,6 @@ export const api = {
     request<Account>("POST", `/v1/accounts/${enc(id)}/update`, req),
   selfCheckAccount: (id: string) =>
     request<void>("POST", `/v1/accounts/${enc(id)}/self-check`),
-  importCandidates: () => request<ImportAccountsResponse>("GET", "/v1/accounts/import"),
-  importAccount: (req: ImportAccountRequest) => request<Account>("POST", "/v1/accounts/import", req),
   deleteAccount: (id: string) => request<void>("DELETE", `/v1/accounts/${enc(id)}`),
   login: (id: string) => request<LoginStarted>("POST", `/v1/accounts/${enc(id)}/login`),
   /** Turns an account paused for risk back on (the person dealt with it, or it was a false alarm). */

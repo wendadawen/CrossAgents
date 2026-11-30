@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  autoDiscoverHint,
   cliSectionTitle,
   egressScanTitle,
   formatAccountLabel,
   formatEgressLabel,
   hubSubject,
   projectDirPlaceholder,
-  scanLoginHint,
 } from "./perspective.ts";
 
 const LOCAL = { remote: false, hubName: "m5pro" };
@@ -24,8 +22,6 @@ test("hubSubject adapts between local and remote", () => {
 test("section titles and hints never call remote hub '本机'", () => {
   assert.equal(cliSectionTitle(LOCAL), "本机的 CLI");
   assert.equal(cliSectionTitle(REMOTE), "m5pro 的 CLI");
-  assert.match(autoDiscoverHint(REMOTE), /m5pro已登录/);
-  assert.doesNotMatch(scanLoginHint(REMOTE), /本机/);
   assert.doesNotMatch(egressScanTitle(REMOTE), /本机/);
   assert.doesNotMatch(projectDirPlaceholder(REMOTE), /本机/);
 });
@@ -36,6 +32,8 @@ test("formatAccountLabel rewrites legacy local labels for remote view and preser
   assert.equal(formatAccountLabel("本机 Claude 登录", "claude", LOCAL), "Claude（本机）");
   assert.equal(formatAccountLabel("工作主号", "claude-work", REMOTE), "工作主号");
   assert.equal(formatAccountLabel(null, "codex", REMOTE), "codex");
+  assert.equal(formatAccountLabel("本机登录", "cursor", LOCAL), "本机登录");
+  assert.equal(formatAccountLabel("本机登录", "cursor", REMOTE), "m5pro 的登录");
 });
 
 test("formatEgressLabel makes Hub egress unambiguous on phone", () => {

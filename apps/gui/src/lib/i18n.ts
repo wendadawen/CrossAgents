@@ -57,7 +57,6 @@ const zhCN = {
   "home.model": "模型",
   "home.effort": "推理强度",
   "home.effortDefault": "默认",
-  "home.defaultLogin": "默认登录",
   "home.noProject": "不选项目",
   "home.noProjectHint": "为本次对话创建独立目录",
   "home.send": "发送",
