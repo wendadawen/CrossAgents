@@ -20,7 +20,9 @@ import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../api";
 import { ApplyButton } from "../apply";
 import { Avatar, Icon, displayName, firstSentence, isAgent } from "../components";
-import { memberOf, createTeammate } from "../teamAgents";
+import { memberOf, createAgentOn, createTeammate } from "../teamAgents";
+import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../lib/permission";
+import { PermissionPicks, applyPermission } from "../permissionPicks";
 import { MemberRow, TeamFoot } from "../team";
 import { nextMember, type Member } from "../lib/team";
 import { useNodePlugins } from "../nodes";
@@ -493,6 +495,10 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
   const plugins = useNodePlugins();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The 队员权限 last picked here: shown until every teammate has it, and what a teammate added
+  // or swapped in afterwards starts with.
+  const [picked, setPicked] = useState<PermissionChoice>();
+  useEffect(() => setPicked(undefined), [run.id]);
   const workId = run.work_id;
   if (!workId || !agents) return null;
   const members = run.config.team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
@@ -512,6 +518,9 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
       setBusy(false);
     }
   }
+  /** A new teammate like `member`: the permission picked here, else the one `like` has. */
+  const makeMate = (member: Member, like: Agent) =>
+    picked === undefined ? createTeammate(member, run.repo, like) : createAgentOn("worker", member, run.repo, member.effort || undefined, picked);
   /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
   const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
     const worker = run.config.worker === swap?.from ? swap.to : ids.includes(run.config.worker) ? run.config.worker : ids[0];
@@ -524,18 +533,48 @@ function TeamSettings({ run, agents }: { run: Run; agents?: Agent[] }) {
         await api.setModel(agent.id, next.model, next.effort);
         return;
       }
-      const made = await createTeammate(next, run.repo, agent);
+      const made = await makeMate(next, agent);
       await setTeam(members.map((a) => (a.id === agent.id ? made.id : a.id)), { from: agent.id, to: made.id });
     });
   const add = () =>
     apply(async () => {
-      const made = await createTeammate(nextMember(members.map(memberOf), memberOf(like)), run.repo, like);
+      const made = await makeMate(nextMember(members.map(memberOf), memberOf(like)), like);
       await setTeam([...members.map((a) => a.id), made.id]);
     });
   const remove = (agent: Agent) => apply(() => setTeam(members.filter((a) => a.id !== agent.id).map((a) => a.id)));
 
+  // 队员权限: one value when the teammates agree; when they do not, the picker is blank (a value
+  // none of its options has, so any pick is a change) and the tooltip says who has what. A pick
+  // shows at once and goes to each teammate, keeping the Claude settings it loads (the hub
+  // clears `setting_sources` when the request leaves it out).
+  const perms = members.map(permissionOf);
+  const pending = picked !== undefined && !error && (busy || perms.some((p) => p !== picked));
+  const mixed = !pending && new Set(perms).size > 1;
+  const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
+  const shown: PermissionChoice = pending ? picked : mixed ? ("mixed" as unknown as PermissionChoice) : (perms[0] ?? null);
+  const setPermission = (p: PermissionChoice) => {
+    setPicked(p);
+    void apply(() => Promise.all(members.map((a) => applyPermission(a, p))));
+  };
+  const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
+
   return (
     <section className="ca-work-set ca-work-team" aria-label="团队">
+      {members.length > 0 && (
+        <div className="ca-work-set-row">
+          <span title={permTitle}>
+            队员权限{mixed && <span className="dim"> · 不一致</span>}
+          </span>
+          <PermissionPicks
+            variant="compact"
+            label="队员权限"
+            value={shown}
+            onChange={setPermission}
+            disabled={busy}
+            plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
+          />
+        </div>
+      )}
       <div className="ca-work-set-row">
         <span>团队</span>
       </div>

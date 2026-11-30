@@ -6,29 +6,30 @@
 import { useEffect, useRef } from "react";
 import { agentName, sessionHref, useAgents } from "./components";
 import { onHubEvent } from "./hub";
+import { noticeText, noticeWho } from "./lib/notify";
+import { useRunTree } from "./runTree";
 
 /**
  * Says when a turn ends, and opens the conversation the person clicks. Mounted once, by `App`.
  */
 export function useSystemNotices() {
   const agents = useAgents();
-  // Read at event time, so a name that arrives later is still the one shown.
+  const runs = useRunTree();
+  // Read at event time, so a name (or a round) that arrives later is still the one used.
   const names = useRef(agents.data);
   names.current = agents.data;
+  const rounds = useRef(runs.data);
+  rounds.current = runs.data;
 
   useEffect(
     () =>
       onHubEvent((event) => {
         if (event.type !== "agent.turn_completed") return;
         const { id, stop_reason } = event.data;
-        // The person cancelled it: they know, and they are why it stopped.
-        if (stop_reason === "cancelled") return;
-        const failed = stop_reason === "error" || stop_reason === "interrupted";
-        window.crossagents?.notify?.({
-          title: agentName(names.current, id),
-          body: failed ? "这一轮出错了，需要你看一下" : "跑完了",
-          agentId: id,
-        });
+        // Leader, teammate or a one-person chat: the person cares most which one finished.
+        const role = names.current?.find((a) => a.id === id)?.role;
+        const notice = noticeText(agentName(names.current, id), noticeWho(id, role, rounds.current ?? []), stop_reason);
+        if (notice) window.crossagents?.notify?.({ ...notice, agentId: id });
       }),
     [],
   );

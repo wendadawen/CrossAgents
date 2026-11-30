@@ -21,7 +21,7 @@ import { configWithPermission, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks } from "../permissionPicks";
 import { createAgentOn } from "../teamAgents";
 import * as draft from "../lib/draft";
-import { presetPolicy, type Preset } from "../lib/policy";
+import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
 import { defaultTeam, parseTeam, teamOffered, type Choice, type Member } from "../lib/team";
 import { sameChoice, useModelChoices } from "../modelChoices";
 import { HomeWorkOptions } from "./HomeWorkOptions";
@@ -157,8 +157,8 @@ export function HomeView() {
   // 危险操作怎么处理, for the chat's agent. Left alone it follows whoever is chosen (a new
   // chat follows the default).
   const [chatPerm, setChatPerm] = useState<PermissionChoice>();
-  // A work group's options: how far it goes alone (remembered here), what its teammates may
-  // do, and the team.
+  // A work group's 托管 (a chip in the composer, remembered here), and behind the options button
+  // what its teammates may do and the team.
   const [preset, setPresetState] = useState<Preset>(() => load<Preset>(PRESET_KEY, "manual", (v) => v === "manual" || v === "semi" || v === "full"));
   const setPreset = (p: Preset) => {
     setPresetState(p);
@@ -549,6 +549,18 @@ export function HomeView() {
     setDirPickerOpen(false);
     setManualPath("");
   };
+  const presetNow = PRESETS.find((p) => p.key === preset) ?? PRESETS[0];
+  const presetItems: MenuItem[] = [
+    { kind: "header", key: "preset", label: "托管" },
+    ...PRESETS.map((p): MenuItem => ({
+      kind: "item",
+      key: `preset:${p.key}`,
+      label: <span title={p.hint}>{p.label}</span>,
+      searchText: p.label,
+      on: p.key === preset,
+      onPick: () => setPreset(p.key),
+    })),
+  ];
   const nodeItems: MenuItem[] =
     remoteNodes.length > 0
       ? [
@@ -830,10 +842,21 @@ export function HomeView() {
                   up
                 />
               )}
+              {mode === "run" && (
+                // How far the group goes alone; each level's sentence is its tooltip.
+                <ChipMenu
+                  className={`chip-preset ${styles.shrink}`}
+                  icon={<Icon name="rocket" size={14} />}
+                  label={presetNow.label}
+                  title={`托管 · ${presetNow.hint}`}
+                  items={presetItems}
+                  up
+                />
+              )}
             </div>
             <div className="bar-actions">
               {/* Both modes keep their options behind this button: a chat's permission and
-                  worktree, a work group's 托管 and team. */}
+                  worktree, a work group's teammates' permission and team. */}
               {optionsButton}
               <button
                 className="primary send"
@@ -883,8 +906,6 @@ export function HomeView() {
         {options && mode === "run" && (
           <HomeWorkOptions
             plugins={plugins.data}
-            preset={preset}
-            onPreset={setPreset}
             permission={workPerm ?? null}
             onPermission={setWorkPerm}
             team={team}
