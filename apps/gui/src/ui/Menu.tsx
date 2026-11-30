@@ -36,16 +36,20 @@ export function Menu({ anchorRef, items, onClose, align = "end" }: MenuProps) {
     setPos({ top: p.top, left: p.left });
   }, [anchorRef, align, items.length]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, []);
+  useEffect(() => {
     const away = (e: PointerEvent) => {
       const target = e.target as Node;
       if (ref.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      onClose();
+      onCloseRef.current();
     };
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
-  }, [anchorRef, onClose]);
+  }, [anchorRef]);
 
   const close = (refocus: boolean) => {
     onClose();
