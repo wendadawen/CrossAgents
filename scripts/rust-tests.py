@@ -15,6 +15,12 @@ script), every crate is tested: never fewer tests than the change needs.
 `unit` plus `integration` together are `cargo test --workspace` for the crates they pick.
 """
 
+# Every cargo here is the CrossAgents shim in a run worktree, and the check that runs this
+# script already holds the build directory: the lock's handle is inherited, and the shim
+# takes it as held only when it gets that handle too. Python closes inherited handles in its
+# children unless told not to (`close_fds=False`); without it every cargo here waited for the
+# lock its own check held, and timed out.
+
 import json
 import os
 import subprocess
@@ -45,6 +51,7 @@ def metadata():
         cwd=ROOT,
         check=True,
         stdout=subprocess.PIPE,
+        close_fds=False,
     ).stdout
     return json.loads(out)
 
@@ -145,7 +152,7 @@ def main(argv):
         print("$ " + " ".join("'*'" if part == "*" else part for part in command), flush=True)
         if dry:
             continue
-        code = subprocess.run(command, cwd=ROOT).returncode
+        code = subprocess.run(command, cwd=ROOT, close_fds=False).returncode
         if code != 0:
             return code
     return 0
