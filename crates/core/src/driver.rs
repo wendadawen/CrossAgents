@@ -6,7 +6,7 @@
 //! vendor protocol. Callers check capabilities before using optional operations; a driver
 //! answers an operation it lacks with [`CoreError::Unsupported`] rather than faking it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -219,6 +219,9 @@ pub struct SessionSpec {
     pub env: Vec<(String, String)>,
     /// Where the session reports what happens.
     pub events: mpsc::UnboundedSender<SessionEvent>,
+    /// Context windows this session's account reported before, by model name (the CLI's own
+    /// id and the name the hub launched with). Empty when unknown.
+    pub context_windows: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,6 +506,12 @@ pub enum SessionEventKind {
     TurnDiff {
         turn_id: Option<String>,
         diff: String,
+    },
+    /// The CLI reported the context window of `model` (a `modelUsage` key). Internal to the
+    /// hub, which remembers it per account; never shown.
+    ContextWindow {
+        model: String,
+        size: u64,
     },
     Usage {
         /// Context tokens in use and the window size (0 when unknown).

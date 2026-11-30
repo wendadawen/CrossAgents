@@ -1246,6 +1246,7 @@ mod tests {
                 instructions: None,
                 env: vec![],
                 events,
+                context_windows: Default::default(),
             },
             rx,
         )

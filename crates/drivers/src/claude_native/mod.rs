@@ -365,7 +365,11 @@ impl Shared {
             writer_gate: Mutex::new(()),
             pending: Mutex::default(),
             turn: Mutex::default(),
-            translator: Mutex::new(Translator::with_model(flavor, spec.agent.model.clone())),
+            translator: Mutex::new(Translator::with_known_windows(
+                flavor,
+                spec.agent.model.clone(),
+                spec.context_windows.clone(),
+            )),
             commands: Mutex::default(),
             turn_ends: Mutex::default(),
             events: spec.events.clone(),
@@ -923,6 +927,18 @@ impl ClaudeSession {
         }
     }
 
+    /// The CLI accepted a new model: its window is no longer the previous one's.
+    fn note_model_switched(&self, model: &str) {
+        if self.flavor != Flavor::Claude {
+            return;
+        }
+        self.shared
+            .translator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .model_switched(model);
+    }
+
     fn set_compacting(&self, on: bool) {
         self.shared
             .translator
@@ -1367,6 +1383,7 @@ impl DriverSession for ClaudeSession {
                     request["reasoning_effort"] = json!(effort);
                 }
                 self.shared.control(request, REQUEST_TIMEOUT).await?;
+                self.note_model_switched(model);
                 return Ok(());
             }
             if let Some(effort) = effort {
@@ -1383,6 +1400,7 @@ impl DriverSession for ClaudeSession {
                     REQUEST_TIMEOUT,
                 )
                 .await?;
+            self.note_model_switched(model);
         }
         if let Some(effort) = effort.filter(|e| !e.is_empty()) {
             self.shared
@@ -2349,6 +2367,7 @@ mod launch_tests {
             instructions: None,
             env: vec![],
             events,
+            context_windows: Default::default(),
         }
     }
 

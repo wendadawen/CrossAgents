@@ -457,6 +457,36 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    async fn context_windows(
+        &self,
+        plugin: &str,
+        account: &str,
+    ) -> Result<std::collections::HashMap<String, u64>, CoreError> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT model, size FROM context_windows WHERE plugin = ? AND account = ?",
+        )
+        .bind(plugin)
+        .bind(account)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(rows
+            .into_iter()
+            .map(|(model, size)| (model, size.max(0) as u64))
+            .collect())
+    }
+    async fn record_context_window(
+        &self,
+        plugin: &str,
+        account: &str,
+        model: &str,
+        size: u64,
+    ) -> Result<(), CoreError> {
+        sqlx::query("INSERT INTO context_windows (plugin, account, model, size, observed_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(plugin, account, model) DO UPDATE SET observed_at = excluded.observed_at, size = excluded.size")
+            .bind(plugin).bind(account).bind(model).bind(size as i64).bind(Utc::now().to_rfc3339()).execute(&self.pool).await.map_err(storage)?;
+        Ok(())
+    }
+
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError> {
         let result = sqlx::query(
             "INSERT INTO agents (id, name, plugin, driver, model, role, cwd, config, status, created_at, profile, name_source, topic, archived_at, home, node)
@@ -2375,6 +2405,12 @@ impl Store for SqliteStore {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
+        sqlx::query("UPDATE OR REPLACE context_windows SET account = ? WHERE account = ?")
+            .bind(account.id.clone())
+            .bind(old_id.to_owned())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
         let agent_rows = sqlx::query("SELECT id, config FROM agents")
             .fetch_all(&mut *tx)
             .await
@@ -2438,6 +2474,11 @@ impl Store for SqliteStore {
                 id: id.to_owned(),
             });
         }
+        sqlx::query("DELETE FROM context_windows WHERE account = ?")
+            .bind(id.to_owned())
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?;
         Ok(())
     }
 
@@ -3038,6 +3079,69 @@ fn scope_name(scope: NoteScope) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[tokio::test]
+    async fn context_windows_are_written_overwritten_and_dropped_with_the_account() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        assert!(
+            store
+                .context_windows("claude", "a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        store
+            .record_context_window("claude", "a", "opus", 200_000)
+            .await
+            .unwrap();
+        store
+            .record_context_window("claude", "a", "claude-opus-5-5", 1_000_000)
+            .await
+            .unwrap();
+        store
+            .record_context_window("claude", "a", "opus", 1_000_000)
+            .await
+            .unwrap();
+        store
+            .record_context_window("claude", "b", "opus", 5)
+            .await
+            .unwrap();
+        let got = store.context_windows("claude", "a").await.unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got["opus"], 1_000_000);
+        assert_eq!(got["claude-opus-5-5"], 1_000_000);
+        assert_eq!(
+            store.context_windows("claude", "b").await.unwrap()["opus"],
+            5
+        );
+        assert!(
+            store
+                .context_windows("codex", "a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let account = Account {
+            id: "a".into(),
+            provider: "claude".into(),
+            label: "A".into(),
+            home: PathBuf::from("/tmp/a"),
+            codebuddy_site: None,
+            egress: None,
+            proxy: None,
+            created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
+        };
+        store.insert_account(&account).await.unwrap();
+        store.delete_account("a").await.unwrap();
+        assert!(
+            store
+                .context_windows("claude", "a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.context_windows("claude", "b").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn egress_records_survive_reopening_and_are_account_scoped() {
         use super::*;
         let dir = tempfile::tempdir().unwrap();
@@ -3097,6 +3201,10 @@ mod tests {
             .record_unavailable_model("claude", "old-id", "claude-3-5", "quota")
             .await
             .unwrap();
+        store
+            .record_context_window("claude", "old-id", "opus", 1_000_000)
+            .await
+            .unwrap();
         let agent_id = AgentId::new();
         let agent = Agent {
             node: None,
@@ -3137,6 +3245,17 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some("quota")
+        );
+        assert_eq!(
+            store.context_windows("claude", "new-id").await.unwrap()["opus"],
+            1_000_000
+        );
+        assert!(
+            store
+                .context_windows("claude", "old-id")
+                .await
+                .unwrap()
+                .is_empty()
         );
         let reloaded = store.get_agent(&AgentKey::Id(agent_id)).await.unwrap();
         assert_eq!(reloaded.config["account"], "new-id");

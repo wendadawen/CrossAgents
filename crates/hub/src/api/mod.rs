@@ -4310,14 +4310,9 @@ async fn self_check_account(
             kind: "plugin",
             id: account.provider.clone(),
         })?;
-    let model = state
-        .models
-        .filter(
-            &account.provider,
-            crate::models::available(registry, &state.accounts, &account.provider).await,
-        )
-        .into_iter()
-        .find(|model| model.contains("haiku") || model.contains("mini"));
+    // Only the default model: the CLI picks it by itself, and its window is what the
+    // account's sessions will most likely run on.
+    let model: Option<String> = None;
     let started = state
         .self_check
         .start_for_account(

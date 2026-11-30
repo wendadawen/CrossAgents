@@ -75,6 +75,7 @@ fn spec(
         ),
         env: vec![],
         events: tx,
+        context_windows: Default::default(),
     };
     (spec, rx)
 }

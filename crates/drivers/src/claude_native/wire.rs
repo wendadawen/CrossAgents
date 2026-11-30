@@ -740,6 +740,24 @@ pub struct Translator {
     /// request's `message_start`. Claude Code says the window only in a turn's `result`, so
     /// until then the window is the model's best-known one (crate::context_window).
     model: Option<String>,
+    /// The name the session was launched with (`opus`), which `system/init` replaces in
+    /// `model` by the CLI's own id.
+    launch_model: Option<String>,
+    /// The CLI has said a model id (`system/init`, `message_start`): the launch name only
+    /// stands in until then, and for that id.
+    cli_named: bool,
+    /// Windows this account's CLI reported before, by model name (Claude Code only).
+    known_windows: HashMap<String, u64>,
+}
+
+/// A model name for comparing: lower case, without a trailing `[...]` (`sonnet[1m]`).
+fn model_key(name: &str) -> String {
+    let name = name.trim();
+    let name = match name.rfind('[') {
+        Some(i) if name.ends_with(']') => &name[..i],
+        _ => name,
+    };
+    name.trim().to_ascii_lowercase()
 }
 
 /// CodeBuddy's usage, which is not Claude Code's although the frames look alike (verified
@@ -794,8 +812,21 @@ impl Translator {
 
     /// A translator that already knows the model the session was launched on.
     pub fn with_model(flavor: Flavor, model: Option<String>) -> Self {
+        Self::with_known_windows(flavor, model, HashMap::new())
+    }
+
+    /// Like [`Self::with_model`], also knowing the windows this account's CLI reported
+    /// before (by model name), which the window falls back on until the CLI says it again.
+    pub fn with_known_windows(
+        flavor: Flavor,
+        model: Option<String>,
+        known_windows: HashMap<String, u64>,
+    ) -> Self {
+        let model = model.filter(|m| !m.trim().is_empty());
         Self {
-            model: model.filter(|m| !m.trim().is_empty()),
+            launch_model: model.clone(),
+            model,
+            known_windows,
             ..Self::new(flavor)
         }
     }
@@ -805,13 +836,35 @@ impl Translator {
         self.context_size
     }
 
-    /// The window to report: the one the CLI said, else (Claude Code only; Qoder and
-    /// CodeBuddy recover theirs their own way) the model's best-known one, else 0.
+    /// The window to report. Claude Code (Qoder and CodeBuddy recover theirs their own way):
+    /// the one this process's CLI said for the current model, else the one this account's CLI
+    /// reported before for that model (or for the launch name), else the model's best-known
+    /// one, else 0.
     fn window(&self) -> u64 {
-        if self.context_size > 0 || self.flavor != Flavor::Claude {
+        if self.flavor != Flavor::Claude {
             return self.context_size;
         }
-        crate::context_window::context_window_for(self.model.as_deref()).unwrap_or(0)
+        if self.context_size > 0 {
+            return self.context_size;
+        }
+        let known = |name: Option<&str>| {
+            let name = name?;
+            let key = model_key(name);
+            self.known_windows
+                .get(name)
+                .or_else(|| {
+                    self.known_windows
+                        .iter()
+                        .find(|(k, _)| model_key(k) == key)
+                        .map(|(_, v)| v)
+                })
+                .copied()
+                .filter(|&w| w > 0)
+        };
+        known(self.model.as_deref())
+            .or_else(|| known(self.launch_model.as_deref()))
+            .or_else(|| crate::context_window::context_window_for(self.model.as_deref()))
+            .unwrap_or(0)
     }
 
     fn note_model(&mut self, model: Option<&Value>) {
@@ -819,8 +872,60 @@ impl Translator {
             .and_then(Value::as_str)
             .filter(|m| !m.trim().is_empty())
         {
+            // Another model has another window: what this process's CLI reported for the
+            // previous one no longer applies.
+            if self.flavor == Flavor::Claude {
+                let changed = self
+                    .model
+                    .as_deref()
+                    .is_some_and(|old| model_key(old) != model_key(model));
+                if changed {
+                    self.context_size = 0;
+                    // The CLI named one model and now another: the launch name is not
+                    // this one's.
+                    if self.cli_named {
+                        self.launch_model = None;
+                    }
+                }
+                self.cli_named = true;
+            }
             self.model = Some(model.to_owned());
         }
+    }
+
+    /// The session switched model (`set_model` succeeded): the new name is both the model
+    /// and the name its window is looked up by until the CLI says its id.
+    pub fn model_switched(&mut self, model: &str) {
+        let model = model.trim();
+        if model.is_empty() {
+            return;
+        }
+        self.model = Some(model.to_owned());
+        self.launch_model = Some(model.to_owned());
+        self.cli_named = false;
+        self.context_size = 0;
+    }
+
+    /// Claude Code's `modelUsage` entry for the session's own model: the exact key, else the
+    /// same name ignoring case and a trailing `[...]`, else the only entry. `None` when it
+    /// cannot tell (the background haiku is not the session's model).
+    fn own_usage<'a>(
+        &self,
+        usage: &'a serde_json::Map<String, Value>,
+    ) -> Option<(&'a String, &'a Value)> {
+        if let Some(model) = self.model.as_deref() {
+            if let Some(found) = usage.get_key_value(model) {
+                return Some(found);
+            }
+            let key = model_key(model);
+            if let Some(found) = usage.iter().find(|(k, _)| model_key(k) == key) {
+                return Some(found);
+            }
+        }
+        if usage.len() == 1 {
+            return usage.iter().next();
+        }
+        None
     }
 
     /// Qoder writes `contextWindow: 0` in `modelUsage` but includes
@@ -1207,15 +1312,27 @@ impl Translator {
             })
             .or(last_request)
             .unwrap_or(input + output);
-        let size = result
-            .get("modelUsage")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|m| m.values())
-            .filter_map(|m| m.get("contextWindow").and_then(Value::as_u64))
-            .filter(|&w| w > 0)
-            .max()
-            .unwrap_or(self.context_size);
+        let model_usage = result.get("modelUsage").and_then(Value::as_object);
+        let window_of = |m: &Value| {
+            m.get("contextWindow")
+                .and_then(Value::as_u64)
+                .filter(|&w| w > 0)
+        };
+        let own = if self.flavor == Flavor::Claude {
+            model_usage.and_then(|u| self.own_usage(u))
+        } else {
+            None
+        };
+        let reported = own.and_then(|(name, m)| window_of(m).map(|w| (name.clone(), w)));
+        let size = match &reported {
+            Some((_, w)) => *w,
+            None => model_usage
+                .into_iter()
+                .flat_map(|m| m.values())
+                .filter_map(window_of)
+                .max()
+                .unwrap_or(self.context_size),
+        };
         self.context_used = used;
         self.context_size = size;
         let size = self.window();
@@ -1232,6 +1349,9 @@ impl Translator {
                 cost_usd,
                 tokens: Some(self.tokens.clone()),
             });
+        }
+        if let Some((model, size)) = reported {
+            events.push(SessionEventKind::ContextWindow { model, size });
         }
         let subtype = result.get("subtype").and_then(Value::as_str).unwrap_or("");
         let stop_reason = if interrupted {
@@ -2401,6 +2521,124 @@ mod tests {
         assert_eq!(size_of(&t.translate(&delta)), 0);
     }
 
+    fn window_delta(output: u64) -> Value {
+        json!({ "type": "stream_event", "event": { "type": "message_delta",
+            "usage": { "input_tokens": 50_000, "output_tokens": output } } })
+    }
+
+    fn window_size(events: &[SessionEventKind]) -> u64 {
+        match &events[0] {
+            SessionEventKind::Usage { size, .. } => *size,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_result_window_of_the_session_s_own_model_wins_over_a_background_haiku() {
+        let mut t = Translator::with_model(Flavor::Claude, Some("opus".into()));
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        let (_, end) = t.turn_end(
+            &json!({ "type": "result", "usage": { "input_tokens": 50_000, "output_tokens": 10 },
+                "modelUsage": {
+                    "claude-haiku-5-5": { "contextWindow": 200_000 },
+                    "claude-opus-5-5": { "contextWindow": 1_000_000 } } }),
+            false,
+        );
+        assert_eq!(window_size(&end), 1_000_000);
+        assert!(end.contains(&SessionEventKind::ContextWindow {
+            model: "claude-opus-5-5".into(),
+            size: 1_000_000
+        }));
+
+        // The haiku alone is not the session's model: its window is not remembered.
+        let mut t = Translator::with_model(Flavor::Claude, Some("claude-opus-5-5".into()));
+        let (_, end) = t.turn_end(
+            &json!({ "type": "result", "usage": { "input_tokens": 50_000, "output_tokens": 10 },
+                "modelUsage": {
+                    "claude-haiku-5-5": { "contextWindow": 200_000 },
+                    "claude-sonnet-5-5": { "contextWindow": 1_000_000 } } }),
+            false,
+        );
+        assert!(
+            !end.iter()
+                .any(|e| matches!(e, SessionEventKind::ContextWindow { .. }))
+        );
+
+        // A `[1m]` launch name matches the CLI's id; a single entry is the model's.
+        let mut t = Translator::with_model(Flavor::Claude, Some("Sonnet[1m]".into()));
+        let (_, end) = t.turn_end(
+            &json!({ "type": "result", "usage": { "input_tokens": 1, "output_tokens": 1 },
+                "modelUsage": { "sonnet": { "contextWindow": 1_000_000 } } }),
+            false,
+        );
+        assert!(end.contains(&SessionEventKind::ContextWindow {
+            model: "sonnet".into(),
+            size: 1_000_000
+        }));
+    }
+
+    #[test]
+    fn a_known_window_stands_in_until_the_cli_says_it_and_a_model_change_drops_it() {
+        let known = HashMap::from([("claude-opus-5-5".to_owned(), 1_000_000)]);
+        let mut t =
+            Translator::with_known_windows(Flavor::Claude, Some("opus".into()), known.clone());
+        // Before init: the launch name is not known, so the guess.
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 200_000);
+        // After init: the CLI's id is in the record.
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 1_000_000);
+
+        // Known by the launch name.
+        let t2 = Translator::with_known_windows(
+            Flavor::Claude,
+            Some("opus".into()),
+            HashMap::from([("opus".to_owned(), 1_000_000)]),
+        );
+        assert_eq!(t2.window(), 1_000_000);
+
+        // What this process's CLI reported wins, until the model changes.
+        let (_, _) = t.turn_end(
+            &json!({ "type": "result", "usage": { "input_tokens": 1, "output_tokens": 1 },
+                "modelUsage": { "claude-opus-5-5": { "contextWindow": 500_000 } } }),
+            false,
+        );
+        assert_eq!(window_size(&t.translate(&window_delta(30))), 500_000);
+        t.translate(
+            &json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-sonnet-5-5" } } }),
+        );
+        assert_eq!(window_size(&t.translate(&window_delta(40))), 200_000);
+    }
+
+    #[test]
+    fn a_model_change_does_not_keep_the_launch_name_s_window() {
+        let mut t = Translator::with_known_windows(
+            Flavor::Claude,
+            Some("opus".into()),
+            HashMap::from([("opus".to_owned(), 1_000_000)]),
+        );
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 1_000_000);
+        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+
+        // `set_model`: the new name is looked up by itself, then the CLI's id takes over.
+        let mut t = Translator::with_known_windows(
+            Flavor::Claude,
+            Some("opus".into()),
+            HashMap::from([("opus".to_owned(), 1_000_000), ("sonnet".to_owned(), 400_000)]),
+        );
+        t.translate(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-5" }));
+        t.model_switched("sonnet");
+        assert_eq!(window_size(&t.translate(&window_delta(10))), 400_000);
+        t.model_switched("haiku");
+        assert_eq!(window_size(&t.translate(&window_delta(20))), 200_000);
+        t.translate(&json!({ "type": "stream_event", "event": { "type": "message_start",
+            "message": { "id": "m", "model": "claude-haiku-5-5" } } }));
+        assert_eq!(window_size(&t.translate(&window_delta(30))), 200_000);
+    }
+
     /// The GUI reads the turn's output rate from usage events: the deltas of a streaming turn
     /// report each message's count, and the result must not count them again.
     #[test]
@@ -2722,6 +2960,18 @@ mod tests {
             "modelUsage": { "claude-haiku-5-5": { "contextWindow": 1000000 } } })
         };
         let (stop, events) = t.turn_end(&result(0.5, "success"), false);
+        // The window the result reported goes to the hub's records, after the usage.
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEventKind::ContextWindow {
+                size: 1_000_000,
+                ..
+            }
+        )));
+        let events: Vec<_> = events
+            .into_iter()
+            .filter(|e| !matches!(e, SessionEventKind::ContextWindow { .. }))
+            .collect();
         assert_eq!(stop, StopReason::EndTurn);
         let SessionEventKind::Usage {
             used,
@@ -2745,6 +2995,10 @@ mod tests {
         );
 
         let (_, events) = t.turn_end(&result(0.75, "success"), false);
+        let events: Vec<_> = events
+            .into_iter()
+            .filter(|e| !matches!(e, SessionEventKind::ContextWindow { .. }))
+            .collect();
         let SessionEventKind::Usage {
             cost_usd, tokens, ..
         } = &events[0]

@@ -82,6 +82,7 @@ fn spec(opts: Opts<'_>) -> (SessionSpec, mpsc::UnboundedReceiver<SessionEvent>) 
         instructions: Some("You are w1.".into()),
         env: vec![("CODEX_HOME".into(), opts.home.display().to_string())],
         events: tx,
+        context_windows: Default::default(),
     };
     (spec, rx)
 }

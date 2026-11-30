@@ -47,6 +47,12 @@ pub trait SessionSetup: Send + Sync {
     ) {
         (None, None)
     }
+
+    /// The account the agent runs on and the context windows its CLI reported before on that
+    /// account, by model name. Also for sessions taken over.
+    async fn context_windows(&self, _agent: &Agent) -> (Option<String>, HashMap<String, u64>) {
+        (None, HashMap::new())
+    }
 }
 
 #[derive(Default, Clone)]
@@ -515,6 +521,8 @@ enum Control {
 
 /// A session's event and control channels.
 struct Channels {
+    /// The account the session's agent runs on, to file the windows its CLI reports under.
+    account: Option<String>,
     events: mpsc::UnboundedReceiver<SessionEvent>,
     control_tx: mpsc::UnboundedSender<Control>,
     control_rx: mpsc::UnboundedReceiver<Control>,
@@ -869,6 +877,10 @@ impl Runtime {
             Some(setup) => setup.permissions(agent).await,
             None => (None, None),
         };
+        let (account, context_windows) = match &self.setup {
+            Some(setup) => setup.context_windows(agent).await,
+            None => (None, HashMap::new()),
+        };
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
@@ -881,6 +893,7 @@ impl Runtime {
             instructions: None,
             env,
             events: events_tx,
+            context_windows,
         };
         let Some(session) = resolved
             .driver
@@ -896,6 +909,7 @@ impl Runtime {
             agent.id,
             Arc::from(session),
             Channels {
+                account,
                 events: events_rx,
                 control_tx,
                 control_rx,
@@ -1137,6 +1151,10 @@ impl Runtime {
             },
             None => SessionExtras::default(),
         };
+        let (account, context_windows) = match &self.setup {
+            Some(setup) => setup.context_windows(&agent).await,
+            None => (None, HashMap::new()),
+        };
         let (mut events_tx, mut events_rx) = mpsc::unbounded_channel();
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
@@ -1150,6 +1168,7 @@ impl Runtime {
             instructions: extras.instructions.clone(),
             env: extras.env.clone(),
             events: events.clone(),
+            context_windows: context_windows.clone(),
         };
         // Carry on the agent's last conversation when the driver can, unless it is known
         // not to carry on from where the agent is now.
@@ -1250,6 +1269,7 @@ impl Runtime {
             agent.id,
             session,
             Channels {
+                account,
                 events: events_rx,
                 control_tx,
                 control_rx,
@@ -1609,6 +1629,7 @@ impl Runtime {
         steer: bool,
     ) -> Arc<Inbox> {
         let Channels {
+            account,
             events,
             control_tx,
             control_rx,
@@ -1648,6 +1669,7 @@ impl Runtime {
             generation,
             rules,
             witness,
+            account,
         ));
         if adopted.is_some() {
             inbox.busy.store(true, Ordering::SeqCst);
@@ -3472,6 +3494,41 @@ async fn learn_model_result(
     }
 }
 
+/// Files a context window the CLI reported under the agent's plugin and account, by the
+/// CLI's own model id and, when it differs, by the model name the agent launches with.
+async fn remember_context_window(
+    bus: &EventBus,
+    id: AgentId,
+    account: Option<&str>,
+    model: &str,
+    size: u64,
+) {
+    if size == 0 {
+        return;
+    }
+    let Ok(agent) = bus.store().get_agent(&AgentKey::Id(id)).await else {
+        return;
+    };
+    let account = account.unwrap_or("");
+    let mut names = vec![model];
+    if let Some(launch) = agent
+        .model
+        .as_deref()
+        .filter(|m| !m.is_empty() && *m != model)
+    {
+        names.push(launch);
+    }
+    for name in names {
+        if let Err(err) = bus
+            .store()
+            .record_context_window(&agent.plugin, account, name, size)
+            .await
+        {
+            tracing::warn!(error = %err, "cannot record context window");
+        }
+    }
+}
+
 /// Turns session events and turn control into published events, coalescing output text.
 #[allow(clippy::too_many_arguments)]
 async fn forward_events(
@@ -3483,6 +3540,7 @@ async fn forward_events(
     generation: u64,
     mut rules: StreamRules,
     mut witness: Option<crate::cli_runs::Witness>,
+    account: Option<String>,
 ) {
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
@@ -3496,6 +3554,10 @@ async fn forward_events(
             // be out, and its output must be read after the announcement, not before.
             event = events.recv(), if events_open && control.is_empty() => match event {
                 Some(event) => {
+                    if let SessionEventKind::ContextWindow { model, size } = &event.kind {
+                        remember_context_window(&bus, id, account.as_deref(), model, *size).await;
+                        continue;
+                    }
                     if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                     if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                     let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
@@ -3516,6 +3578,10 @@ async fn forward_events(
                 // turn before.
                 if !matches!(ctl, Some(Control::TurnStarted(..))) {
                     while let Ok(event) = events.try_recv() {
+                        if let SessionEventKind::ContextWindow { model, size } = &event.kind {
+                            remember_context_window(&bus, id, account.as_deref(), model, *size).await;
+                            continue;
+                        }
                         if let Some(witness) = witness.as_mut() { witness.observe(&event); }
                         if let SessionEventKind::Error { message } | SessionEventKind::Exited { message, .. } = &event.kind && unavailable_model_error(message) { turn_error = Some(message.clone()); }
                         let reason = if matches!(&event.kind, SessionEventKind::Exited { cause: Some(crossagents_core::ExitCause::Killed), .. }) { StopReason::Cancelled } else { StopReason::Error };
@@ -3705,6 +3771,8 @@ async fn handle_session_event(
             cost_usd,
             tokens,
         },
+        // Kept by `forward_events`; not for the interface.
+        SessionEventKind::ContextWindow { .. } => return false,
         SessionEventKind::TurnDiff { diff, .. } => EventKind::AgentTurnDiff {
             id,
             diff,
@@ -4224,6 +4292,7 @@ fn tail(text: String, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossagents_core::Driver;
 
     fn queued(inbox: &Inbox) -> usize {
         inbox.waiting.lock().unwrap().len()
@@ -4325,6 +4394,113 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    struct WindowDriver {
+        seen: std::sync::Mutex<Vec<HashMap<String, u64>>>,
+    }
+
+    #[async_trait]
+    impl Driver for WindowDriver {
+        fn name(&self) -> &str {
+            "claude"
+        }
+        fn kind(&self) -> crossagents_core::DriverKind {
+            crossagents_core::DriverKind::ClaudeNative
+        }
+        fn capabilities(&self) -> crossagents_core::Capabilities {
+            Default::default()
+        }
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn open(
+            &self,
+            spec: SessionSpec,
+        ) -> Result<Box<dyn crossagents_core::DriverSession>, CoreError> {
+            self.seen.lock().unwrap().push(spec.context_windows.clone());
+            let _ = spec
+                .events
+                .send(SessionEvent::from(SessionEventKind::ContextWindow {
+                    model: "claude-opus-5-5".into(),
+                    size: 1_000_000,
+                }));
+            Ok(Box::new(HoldSession {
+                entered: std::sync::atomic::AtomicBool::new(false),
+                hold: tokio::sync::Notify::new(),
+            }))
+        }
+    }
+
+    struct WrapWith(Arc<WindowDriver>);
+
+    impl crossagents_plugins::DriverWrap for WrapWith {
+        fn wrap(
+            &self,
+            _plugin: &str,
+            _kind: crossagents_core::DriverKind,
+            _local: Arc<dyn Driver>,
+        ) -> Arc<dyn Driver> {
+            self.0.clone()
+        }
+    }
+
+    struct KnownSetup;
+
+    #[async_trait]
+    impl SessionSetup for KnownSetup {
+        async fn prepare(&self, _agent: &Agent) -> Result<SessionExtras, CoreError> {
+            Ok(SessionExtras::default())
+        }
+        async fn context_windows(&self, _agent: &Agent) -> (Option<String>, HashMap<String, u64>) {
+            (
+                Some("acct".into()),
+                HashMap::from([("claude-opus-5-5".to_owned(), 1_000_000)]),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_starts_with_the_known_windows_and_the_reported_one_is_filed_by_account() {
+        let store = Arc::new(
+            crossagents_store_sqlite::SqliteStore::open_in_memory()
+                .await
+                .unwrap(),
+        );
+        let driver = Arc::new(WindowDriver {
+            seen: Default::default(),
+        });
+        let runtime = Runtime::new(
+            Arc::new(EventBus::new(store.clone())),
+            PluginRegistry::with_config(&BTreeMap::new())
+                .with_wrap(Arc::new(WrapWith(driver.clone()))),
+        )
+        .with_setup(Arc::new(KnownSetup));
+        let mut agent = external("wendy");
+        agent.plugin = "claude".into();
+        agent.model = Some("opus".into());
+        // No `config.account`: the account comes from the setup.
+        store.insert_agent(&agent).await.unwrap();
+        runtime.start(&AgentKey::Id(agent.id)).await.unwrap();
+
+        assert_eq!(
+            driver.seen.lock().unwrap().as_slice(),
+            [HashMap::from([("claude-opus-5-5".to_owned(), 1_000_000)])]
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let windows = store.context_windows("claude", "acct").await.unwrap();
+            if windows.len() == 2 {
+                assert_eq!(windows["claude-opus-5-5"], 1_000_000);
+                assert_eq!(windows["opus"], 1_000_000);
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "not recorded: {windows:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn delivery(id: MessageId) -> Delivery {
@@ -5026,6 +5202,7 @@ mod tests {
                 agent.id,
                 session.clone(),
                 Channels {
+                    account: None,
                     events: events_rx,
                     control_tx,
                     control_rx,

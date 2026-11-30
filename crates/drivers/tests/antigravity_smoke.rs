@@ -73,6 +73,7 @@ fn spec(cwd: &Path) -> (SessionSpec, mpsc::UnboundedReceiver<SessionEvent>) {
         ),
         env: vec![],
         events: tx,
+        context_windows: Default::default(),
     };
     (spec, rx)
 }

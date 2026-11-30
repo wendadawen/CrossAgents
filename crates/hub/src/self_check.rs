@@ -355,6 +355,10 @@ async fn check(
         .flatten();
 
     let (events, mut rx) = mpsc::unbounded_channel();
+    let window_store = accounts.store().clone();
+    let window_plugin = plugin.clone();
+    let window_account = account_id.clone().unwrap_or_default();
+    let window_launch_model = agent.model.clone().filter(|m| !m.is_empty());
     let spec = SessionSpec {
         agent,
         mcp_servers: Vec::new(),
@@ -364,6 +368,7 @@ async fn check(
         instructions: None,
         env,
         events,
+        context_windows: Default::default(),
     };
 
     let watcher = tokio::spawn(async move {
@@ -376,6 +381,20 @@ async fn check(
                 }
                 SessionEventKind::Error { message } => {
                     errors.push(message);
+                }
+                SessionEventKind::ContextWindow { model, size } if size > 0 => {
+                    let mut names = vec![model.clone()];
+                    if let Some(launch) = window_launch_model.as_ref().filter(|m| **m != model) {
+                        names.push(launch.clone());
+                    }
+                    for name in names {
+                        if let Err(err) = window_store
+                            .record_context_window(&window_plugin, &window_account, &name, size)
+                            .await
+                        {
+                            tracing::warn!(error = %err, "cannot record context window");
+                        }
+                    }
                 }
                 SessionEventKind::Exited {
                     message,
