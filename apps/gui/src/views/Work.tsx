@@ -1,15 +1,15 @@
 // A work group (docs/design/v4 §2.1): the conversation with its Leader, plus one column for
 // 「这一轮做到哪了」. The header is the Leader's own (SessionView's Header: the Leader's name and
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
-// round's state word only while it is 在做 / 等你 / 失败, and the group's few doors in ⋯: 设置
-// (计划 / 合并), 改名, 看改动, 删除这一轮. Beside the conversation sits the selected round's side
+// round's state word only while it is 在做 / 等你 / 失败, and in ⋯ only 看改动 beside the Leader's
+// 中断 / 停止 (no 名片 / 终端恢复 / Council / 提交图: those are the Leader's own, on its session page;
+// the Leader's name under the title opens that page). 设置 lives in the side; no delete here. Beside the conversation sits the selected round's side
 // (RunSide.tsx); a phone gets the progress under the title, in the header, and it opens the same side.
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
 import { ErrorBox, FileScopeProvider, time, useAgents } from "../components";
-import { DeleteRunDialog } from "../deleteRun";
 import { useHubData } from "../hub";
 import { openInRun } from "../notices";
 import { openTool } from "../panes";
@@ -22,7 +22,7 @@ import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 import { roundEndTitle } from "../lib/endingBanner";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
-import { ProgressStrip, RunNeeds, RunSide, WorkSettingsPanel, headWord, runWord, stClass } from "./RunSide";
+import { ProgressStrip, RunNeeds, RunSide, headWord, runWord, stClass } from "./RunSide";
 import { SessionView, type HeaderMenuItem, type RoundMark } from "./Session";
 import "../work.css";
 
@@ -96,9 +96,7 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   );
   const agents = useAgents();
   const questions = useQuestions();
-  const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const [settings, setSettings] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -145,29 +143,13 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   const tasks = runDetail.data?.tasks ?? [];
   const asks = currentRun ? openInRun(questions.data?.items ?? [], currentRun) : [];
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-  const isLastRound = !!selected && rounds[rounds.length - 1]?.id === selected.id;
-  const activeRun = !!currentRun && ["planning", "awaiting_approval", "running", "paused"].includes(currentRun.status);
   const reloadAll = () => {
     detail.reload();
     runDetail.reload();
   };
 
   const menu: HeaderMenuItem[] = [
-    ...(currentRun ? [{ key: "settings", label: "设置", sub: "计划和合并：手动还是自动", icon: "sliders" as const, onPick: () => setSettings(true) }] : []),
-    { key: "rename", label: "改名", onPick: () => setRenaming(true) },
     ...(currentRun && !currentRun.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
-    ...(currentRun && isLastRound
-      ? [
-          {
-            key: "delete",
-            label: activeRun ? "取消并删除这一轮" : "删除这一轮",
-            sub: activeRun ? "先取消，再删除这一轮" : "删除这一轮、它的任务和工作区",
-            icon: "close" as const,
-            danger: true,
-            onPick: () => setDeleting(true),
-          },
-        ]
-      : []),
   ];
 
   const title = renaming ? (
@@ -248,16 +230,6 @@ export function WorkView({ workId, roundId, selectedTask }: { workId: string; ro
   return (
     <FileScopeProvider value={{ kind: "run", run: currentRun.id }}>
       {page}
-      {settings && <WorkSettingsPanel key={currentRun.id} run={currentRun} onClose={() => setSettings(false)} onDone={reloadAll} />}
-      {deleting && runDetail.data && (
-        <DeleteRunDialog
-          detail={runDetail.data}
-          onClose={() => {
-            setDeleting(false);
-            reloadAll();
-          }}
-        />
-      )}
     </FileScopeProvider>
   );
 }

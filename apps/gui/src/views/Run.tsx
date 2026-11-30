@@ -52,7 +52,7 @@ import { openTool } from "../panes";
 import { RelatedLessons } from "../lessons/RunIssues";
 import { useQuota } from "../lib/quotaStore";
 import { SessionView, type HeaderMenuItem } from "./Session";
-import { ProgressStrip, RunNeeds, RunSide, WorkSettingsPanel, headWord } from "./RunSide";
+import { ProgressStrip, RunNeeds, RunSide, headWord } from "./RunSide";
 import { WorkView } from "./Work";
 
 function concerns(runId: string, e: HubEvent): boolean {
@@ -77,7 +77,6 @@ export function useRun(runId: string) {
   return useHubData(() => api.getRun(runId), [runId], (e) => concerns(runId, e));
 }
 
-const ACTIVE = ["planning", "awaiting_approval", "running", "paused"];
 
 /**
  * A run is its Leader's conversation (docs/design/v4 §2.1). A round of a work group is shown as
@@ -97,7 +96,6 @@ export function RunView({
   const detail = useRun(runId);
   const agents = useAgents();
   const [deleting, setDeleting] = useState(false);
-  const [settings, setSettings] = useState(false);
   // What waits on the person here, like the strip above the composer: it also stands where it
   // happened, in the timeline (docs/research/magpie-lancer.md §2.6).
   const questions = useQuestions();
@@ -136,15 +134,7 @@ export function RunView({
   const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
 
   const menu: HeaderMenuItem[] = [
-    { key: "settings", label: "设置", sub: "计划和合并：手动还是自动", icon: "sliders", onPick: () => setSettings(true) },
     ...(!run.in_place ? [{ key: "graph", label: "看改动", sub: "在右侧看这一轮的分支和提交", icon: "branch" as const, onPick: () => openTool("graph") }] : []),
-    {
-      key: "delete",
-      label: ACTIVE.includes(run.status) ? "取消并删除" : "删除",
-      sub: ACTIVE.includes(run.status) ? "先取消，再删除它的一切" : "删除这一轮、它的任务和工作区",
-      danger: true,
-      onPick: () => setDeleting(true),
-    },
   ];
   const title = (
     <span className="title ca-chat-title" title={run.request}>
@@ -176,7 +166,6 @@ export function RunView({
         side={side}
         sideLabel="这一轮"
       />
-      {settings && <WorkSettingsPanel run={run} onClose={() => setSettings(false)} onDone={detail.reload} />}
       {deleting && (
         <DeleteRunDialog
           detail={detail.data}

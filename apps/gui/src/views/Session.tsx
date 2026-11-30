@@ -20,7 +20,7 @@ import { api, errorText } from "../api";
 import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox, type Outgoing } from "../outbox";
-import { ACTIVE_RUN, useRunTree, useRunsLedBy } from "../App";
+import { ACTIVE_RUN, navigate, useRunTree, useRunsLedBy } from "../App";
 import { AgentImageContext, Avatar, ErrorBox, FileScopeProvider, Icon, type IconName, loadAgentImage, type ImageLoad, OneLine, agentTitle, beyondFirstLine, displayName, firstLine, firstSentence, relationKind, sessionLabel, time, useAgents, useFileScope, vendorName } from "../components";
 import { Image as ImageIcon } from "lucide-react";
 import { extractToolImagePaths, extractToolImages } from "../lib/toolimages";
@@ -34,7 +34,7 @@ import { fields, plainText, toolChanges, toolError, toolFailed, toolShowsStat } 
 import { effortLabel, prettyModel } from "../lib/models";
 import { useChatProfile } from "../lib/chatProfile";
 import { clock, range } from "../lib/time";
-import { InfoRail, RAIL_ROOM, SIDE_ROOM, useRail } from "../rail";
+import { InfoRail, RAIL_ROOM, SIDE_ROOM, toggleRail, useRail } from "../rail";
 import { ScrollThumb } from "../scrollthumb";
 import { TurnMap, type MapEntry } from "../turnmap";
 import { focusSession, isTermTab, openTool, toggleTools, useLayout } from "../panes";
@@ -42,7 +42,7 @@ import { useToolCards } from "../extensions/defaults";
 import { cardFor } from "../extensions/toolcards";
 import { ToolCardView } from "../extensions/ui";
 import { shownTab } from "../lib/docks";
-import { terminalsAvailable, toggleTerminal, useTabShows } from "../terminal";
+import { terminalsAvailable, toggleTerminal, useTabShows, useTerminalScope } from "../terminal";
 import { useWidths } from "../lib/widths";
 import { useSidebar } from "../titlebar";
 import { useIsNarrow } from "../lib/layout";
@@ -50,7 +50,7 @@ import { planWaitsForPerson } from "../lib/policy";
 import { runState, taskState } from "../lib/taskState";
 import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveKey, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
 import { LiveExtras, type LiveTurn } from "../liveTurn";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronRight, Ellipsis, PanelRight } from "lucide-react";
 import { PeerMessage, useArmed } from "../parts";
 import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
@@ -101,10 +101,11 @@ function rankTask(status: RunDetail["tasks"][number]["status"]): number {
  * that carries the run's facts uses this for its 面板 button; nothing is moved back into the
  * conversation when the rail does not fit.
  */
-const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void }>({
+const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => void; canShowRail: boolean }>({
   narrow: false,
   open: false,
   toggle: () => {},
+  canShowRail: false,
 });
 
 export const useSideSlot = () => useContext(SideSlot);
@@ -344,7 +345,7 @@ export function SessionView({
 
   return (
     <CiteContext.Provider value={agent.archived_at ? undefined : citeText}>
-    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d) }}>
+    <SideSlot.Provider value={{ narrow: !rail, open: drawer, toggle: () => setDrawer((d) => !d), canShowRail: railOff && !toolsOpen && width >= (side ? SIDE_ROOM : RAIL_ROOM) }}>
       <section className={`pane ca-chat ${rail ? "with-rail" : ""} ${side ? "run-side ca-work-pane" : ""}`} ref={measure} onPointerDownCapture={() => focusSession(name)} onFocusCapture={() => focusSession(name)}>
         <Header
           agent={agent}
@@ -623,6 +624,9 @@ function Header({
   const topic = titled ? undefined : agent.topic?.trim();
   const model = external ? agentTitle(agent) : agent.model ? prettyModel(agent.model) : vendorName(agent.plugin);
   const sub = useSideSlot().narrow ? extras?.sub : undefined;
+  // A work group's page (or a run's) is the group, not the Leader: the Leader's own doors
+  // (名片, 终端恢复, Council, 提交图) stay on its own conversation page.
+  const group = titled;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -651,7 +655,11 @@ function Header({
             <AgentName agent={agent} />
           )}
           {sub ?? (
-            <span className="ca-chat-who" title={driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}>
+            <span
+              className={`ca-chat-who ${group ? "ca-chat-who-link" : ""}`}
+              title={group ? "这是和 Leader 的对话，放在工作组里看；点一下打开它自己的会话页" : driver ? `${vendorName(agent.plugin)}，driver ${driver}` : undefined}
+              {...(group ? { role: "link", tabIndex: 0, onClick: () => navigate("s", agent.name), onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === "Enter") navigate("s", agent.name); } } : {})}
+            >
               {(topic || titled) && <AgentName agent={agent} small />}
               {model && (
                 <span className={topic || titled ? "ca-chat-model" : undefined}>
@@ -703,9 +711,10 @@ function Header({
           extra={extras?.menu}
           stop={agent.status !== "stopped" ? (close) => stop.click(() => { close(); void run(() => api.stopAgent(agent.id)); }) : undefined}
           toggleResume={() => setResume(!resume)}
-          graph={!external ? () => openTool("graph", { agent: agent.name }) : undefined}
-          council={onOpenCouncil}
-          profile={!external ? () => setProfile(!profile) : undefined}
+          graph={!external && !group ? () => openTool("graph", { agent: agent.name }) : undefined}
+          council={group ? undefined : onOpenCouncil}
+          profile={!external && !group ? () => setProfile(!profile) : undefined}
+          noResume={group}
         />
         {onClose && (
           <button className="v3-ib split-close" onClick={onClose} title="关闭这一栏" aria-label="关闭这一栏">
@@ -713,11 +722,7 @@ function Header({
           </button>
         )}
       </div>
-      {profile && (
-        <div className="profile-pop">
-          <ProfileEditor agent={agent} onDone={() => setProfile(false)} />
-        </div>
-      )}
+      {profile && <ProfileDialog agent={agent} onClose={() => setProfile(false)} />}
       {resume && <ResumePanel agent={agent} onClose={() => setResume(false)} />}
       {error && (
         <div style={{ padding: "8px 20px 0" }}>
@@ -725,6 +730,28 @@ function Header({
         </div>
       )}
     </>
+  );
+}
+
+/** 名片: a small dialog over the page (a bottom sheet on a phone); Esc or a click outside closes it. */
+function ProfileDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  useBackHandler(true, onClose);
+  return (
+    <div className="profile-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="profile-pop" role="dialog" aria-modal="true" aria-label="名片">
+        <ProfileEditor agent={agent} onDone={onClose} />
+      </div>
+    </div>
   );
 }
 
@@ -746,8 +773,10 @@ function MoreMenu({
   graph,
   council,
   profile,
+  noResume,
   extra,
 }: {
+  noResume?: boolean;
   busy: boolean;
   stopArmed: boolean;
   resume: boolean;
@@ -852,13 +881,15 @@ function MoreMenu({
             </button>
           ))}
           {!!extra?.length && <div className="more-sep" role="separator" />}
-          <button role="menuitem" onClick={pick(toggleResume)}>
-            <Icon name="terminal" size={13} />
-            <span className="more-text">
-              <span>{resume ? "收起终端恢复" : "终端恢复"}</span>
-              <small>复制原生恢复命令，在终端里用同一个 session id 接着聊</small>
-            </span>
-          </button>
+          {!noResume && (
+            <button role="menuitem" onClick={pick(toggleResume)}>
+              <Icon name="terminal" size={13} />
+              <span className="more-text">
+                <span>{resume ? "收起终端恢复" : "终端恢复"}</span>
+                <small>复制原生恢复命令，在终端里用同一个 session id 接着聊</small>
+              </span>
+            </button>
+          )}
           {profile && (
             <button role="menuitem" onClick={pick(profile)}>
               <Icon name="account" size={13} />
@@ -1689,12 +1720,20 @@ function ToolsToggle() {
   const { docked } = useSidebar();
   const float = useWidths(docked).float;
   const shows = useTabShows();
+  const termScope = useTerminalScope();
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);
   const below = shownTab({ ...bottom, tabs: bottom.tabs.filter(shows) });
+  const { hidden: railHidden } = useRail();
+  const { canShowRail } = useSideSlot();
   return (
     <>
+      {railHidden && canShowRail && (
+        <button className="v3-ib ca-chat-tool" onClick={toggleRail} title="打开侧栏" aria-label="打开侧栏">
+          <PanelRight size={16} aria-hidden="true" />
+        </button>
+      )}
       {/* Only what is folded. Open, a dock's own header has the button that folds it away: one place, like Codex. */}
-      {terminalsAvailable() && !bottomShows && (
+      {terminalsAvailable() && !!termScope && !bottomShows && (
         <button className="v3-ib ca-chat-tool" onClick={() => toggleTerminal(below && isTermTab(below) ? below : null, bottomShows)} title={`终端（${shortcut(shortcutPlatform, "Ctrl+`", true)}）`} aria-label="终端">
           <Icon name="terminal" size={16} />
         </button>
