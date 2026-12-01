@@ -1,0 +1,38 @@
+.retryBtn {
+  margin-top: var(--space-3);
+}
+
+.resumeBtnRow {
+  gap: var(--space-1);
+}
+
+.headerError {
+  padding: var(--space-2) var(--space-5) 0;
+}
+
+.turnNoteEnd {
+  align-self: flex-end;
+  gap: var(--space-2);
+}
+
+.ticks {
+  display: flex;
+}
+
+.ticks > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.member:hover {
+  text-decoration: underline;
+}
