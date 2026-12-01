@@ -1,6 +1,7 @@
 // What a new Chat is made as, and the names of a session's states. Pure, so the request body
 // is tested without a page (sessionChoice.test.ts).
 
+import type { AgentProfile } from "@bindings/AgentProfile";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
 import type { Key } from "./i18n";
 import { chatTitle } from "./models.ts";
@@ -33,6 +34,6 @@ export function newChatRequest(choice: ChatChoice, text: string, cwd: string, ef
     role: "worker",
     cwd,
     config: { ...(choice.account ? { account: choice.account } : {}), ...(effort ? { effort } : {}), ...(speed ? { speed } : {}) },
-    profile: { avatar: null, avatar_image: null, color: null },
+    profile: { avatar: null, color: null } as AgentProfile,
   };
 }

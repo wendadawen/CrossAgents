@@ -2,6 +2,7 @@
 // work group, the work group's side makes one when a teammate changes vendor or is added.
 
 import type { Agent } from "@bindings/Agent";
+import type { AgentProfile } from "@bindings/AgentProfile";
 import { api } from "./api";
 import { accountOf, effortOf, speedOf } from "./lib/models";
 import { configWithPermission, permissionOf, type PermissionChoice } from "./lib/permission";
@@ -23,7 +24,7 @@ export function createAgentOn(role: "planner" | "worker", choice: Choice, dir: s
     role,
     cwd: dir,
     config: permission === undefined ? configFor(choice, effort, speed) : configWithPermission(configFor(choice, effort, speed), permission),
-    profile: { avatar: null, avatar_image: null, color: null },
+    profile: { avatar: null, color: null } as AgentProfile,
   });
 }
 

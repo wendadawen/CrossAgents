@@ -22,7 +22,7 @@ const TEXT_PREVIEW_LIMIT = 512 * 1024;
 const cache = new Map<string, LoadedMedia>();
 const inFlight = new Map<string, Promise<LoadedMedia>>();
 
-export function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
+function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(b64);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) {

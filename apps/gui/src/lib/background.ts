@@ -20,7 +20,7 @@ const watchedAgent = (w: BackgroundWatch) => (w.watch.target.kind === "agent" ? 
  * The runs the focus touches: the routed run, and the runs of whatever the followed agent set,
  * watches, is watched by or has in verification.
  */
-export function focusRuns(bg: BackgroundResponse, focus: Focus): Set<string> {
+function focusRuns(bg: BackgroundResponse, focus: Focus): Set<string> {
   const runs = new Set<string>();
   if (focus.run) runs.add(focus.run);
   if (!focus.agent) return runs;

@@ -23,7 +23,6 @@ import { RunRedirect } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
 import { WorkView } from "./views/Work";
-import { ExtensionPageView } from "./extensions/page/Host";
 import { useFeatureSupport } from "./lib/features";
 import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
@@ -261,10 +260,6 @@ export function App() {
       break;
     case "settings":
       main = <SettingsView page={a} rest={route.slice(2)} />;
-      break;
-    // A page an extension registered, laid out like 设置 → 扩展.
-    case "ext":
-      main = <SettingsView page="extensions">{a && b ? <ExtensionPageView extension={a} id={b} /> : undefined}</SettingsView>;
       break;
     default:
       main = <HomeView />;

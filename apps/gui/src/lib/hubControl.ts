@@ -1,6 +1,6 @@
 // The local hub as the desktop sees it (`bridge.hub`): one shared snapshot, polled while someone
 // looks at it. Remote mode and a plain browser have no local hub to control: `local` is false.
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { HubStatus } from "../bridge";
 import { isRemoteRefusal } from "../features/settings/hubModel.ts";
 
@@ -29,7 +29,7 @@ function failed(err: unknown) {
   set(isRemoteRefusal(message) ? { local: false, error: undefined } : { error: message });
 }
 
-export async function refreshHub(): Promise<void> {
+async function refreshHub(): Promise<void> {
   const hub = window.crossagents?.hub;
   if (!hub) return set({ local: false });
   try {
@@ -68,11 +68,4 @@ function subscribe(l: () => void) {
 
 export function useHubControl(): HubSnapshot {
   return useSyncExternalStore(subscribe, () => snap);
-}
-
-/** Re-asks as soon as the hub connection changes, instead of at the next poll. */
-export function useRefreshOn(key: string) {
-  useEffect(() => {
-    void refreshHub();
-  }, [key]);
 }

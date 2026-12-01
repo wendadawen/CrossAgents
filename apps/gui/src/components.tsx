@@ -1,6 +1,5 @@
 import { writeClipboard } from "./lib/clipboard";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useAvatarImage } from "./avatarImages";
 import { MermaidBlock } from "./mermaid";
 import { modelFamily } from "./lib/modelFamily";
 import { MODEL_ICONS, VENDOR_ICONS, type BrandIcon } from "./modelIcons";
@@ -52,7 +51,6 @@ import {
 } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { AgentStatus } from "@bindings/AgentStatus";
-import type { RunStatus } from "@bindings/RunStatus";
 import type { TaskStatus } from "@bindings/TaskStatus";
 import { api, errorText } from "./api";
 import { useSharedAgents, useWorks } from "./hub";
@@ -82,16 +80,6 @@ const AGENT_TONE: Record<AgentStatus, Tone> = {
   error: { color: "danger" },
 };
 
-const RUN_TONE: Record<RunStatus, Tone> = {
-  planning: { color: "accent", live: true },
-  awaiting_approval: { color: "warn" },
-  running: { color: "accent", live: true },
-  paused: { color: "warn" },
-  completed: { color: "ok" },
-  failed: { color: "danger" },
-  cancelled: { color: "off" },
-};
-
 const TASK_TONE: Record<TaskStatus, Tone> = {
   pending: { color: "off" },
   running: { color: "accent", live: true },
@@ -108,7 +96,6 @@ const TASK_TONE: Record<TaskStatus, Tone> = {
 };
 
 export const agentTone = (s: AgentStatus) => AGENT_TONE[s] ?? { color: "" };
-export const runTone = (s: RunStatus) => RUN_TONE[s] ?? { color: "" };
 export const taskTone = (s: TaskStatus) => TASK_TONE[s] ?? { color: "" };
 
 // Every status of an agent, a run and a task, in the words the sidebar and the task list use.
@@ -640,43 +627,6 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return <Glyph size={size} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />;
 }
 
-/**
- * The sidebar's node language: shape says what a thing is (◆ planner, ● worker, ■ reviewer,
- * ◯ run), colour says its state, and a live state breathes.
- */
-export type MarkShape = "planner" | "worker" | "reviewer" | "run";
-
-export function Mark({ shape, tone, size = 10, title }: { shape: MarkShape; tone: Tone; size?: number; title?: string }) {
-  const hollow = tone.color === "off" || !tone.color;
-  const fill = hollow ? "none" : "currentColor";
-  const stroke = { stroke: "currentColor", strokeWidth: hollow ? 1.6 : 0 };
-  let body;
-  switch (shape) {
-    case "planner":
-      body = <path d="M5 0.9 9.1 5 5 9.1 0.9 5Z" fill={fill} {...stroke} strokeLinejoin="round" />;
-      break;
-    case "reviewer":
-      body = <rect x="1.3" y="1.3" width="7.4" height="7.4" rx="1.6" fill={fill} {...stroke} />;
-      break;
-    case "run":
-      body = (
-        <>
-          <circle cx="5" cy="5" r="3.8" fill="none" stroke="currentColor" strokeWidth={1.8} />
-          {!hollow && <circle cx="5" cy="5" r="1.4" fill="currentColor" />}
-        </>
-      );
-      break;
-    default:
-      body = <circle cx="5" cy="5" r={hollow ? 3.4 : 3.8} fill={fill} {...stroke} />;
-  }
-  return (
-    <svg className={`mark ${tone.color} ${tone.live ? "live" : ""}`} width={size} height={size} viewBox="0 0 10 10" aria-label={title} role="img">
-      {title && <title>{title}</title>}
-      {body}
-    </svg>
-  );
-}
-
 /** 「Mira 2 · opus · 空闲」: who the session is, the model, and what it is doing now. */
 export function agentLine(agent: Agent): string {
   return [agent.name, agentModel(agent), relationText(agent)].filter(Boolean).join(" · ");
@@ -715,7 +665,7 @@ export function colorOf(agent: Agent): string {
 type Vendor = "claude" | "codex" | "codebuddy" | "antigravity" | "cursor" | "gemini" | "qoder" | "other";
 
 /** Which vendor runs a plugin (or account provider). */
-export function vendorOf(plugin: string): Vendor {
+function vendorOf(plugin: string): Vendor {
   const p = plugin.toLowerCase();
   if (p.startsWith("claude")) return "claude";
   if (p.startsWith("codex")) return "codex";
@@ -809,16 +759,15 @@ export function Avatar({ agent, size = 20, status = false }: { agent: Agent; siz
   const text = avatar || Array.from(displayName(agent))[0]?.toUpperCase() || "?";
   const emoji = !!avatar && /\p{Extended_Pictographic}/u.test(avatar);
   const tone = agentTone(agent.status);
-  const image = useAvatarImage(agent.profile?.avatar_image);
   // A one-person conversation has no name to show: its face is its vendor's mark.
-  const vendor = !avatar && !image && !goesByName(agent, useWorkGroupMembers());
+  const vendor = !avatar && !goesByName(agent, useWorkGroupMembers());
   return (
     <span
       className={vendor ? "avatar chat-avatar" : `avatar av-${colorOf(agent)} ${emoji ? "emoji" : ""}`}
       style={{ width: size, height: size, fontSize: Math.round(size * (emoji ? 0.6 : text.length > 1 ? 0.4 : 0.5)) }}
       aria-hidden="true"
     >
-      {vendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : image ? <img className="avatar-img" src={image} alt="" draggable={false} /> : text}
+      {vendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : text}
       {status && tone.color !== "off" && <span className={`presence ${tone.color} ${tone.live ? "live" : ""}`} />}
     </span>
   );

@@ -14,7 +14,7 @@ export type AgentRelations = {
 const KINDS: readonly RelationKind[] = ["lead", "working", "reviewing"];
 
 /** The agent's `now`, when the hub sent a well-formed one; null for idle, undefined when absent. */
-export function nowOf(agent: unknown): AgentNow | null | undefined {
+function nowOf(agent: unknown): AgentNow | null | undefined {
   const raw = (agent as { now?: unknown } | null | undefined)?.now;
   if (raw === null) return null;
   if (!raw || typeof raw !== "object") return undefined;

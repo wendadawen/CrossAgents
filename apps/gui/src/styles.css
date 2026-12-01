@@ -442,9 +442,7 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .mermaid-toggle { position: absolute; top: 6px; right: 6px; z-index: 1; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
 .mermaid-block:hover .mermaid-toggle, .mermaid-toggle:focus-visible { opacity: 1; }
 @media (hover: none) {
-  .mermaid-toggle,
-  .gallery-remove { opacity: 1; }
-  .gallery-remove { min-width: 28px; min-height: 28px; top: -8px; right: -8px; }
+  .mermaid-toggle { opacity: 1; }
 }
 .prose code { font-size: 0.85em; }
 .thought summary { cursor: pointer; color: var(--muted); font-size: 13px; list-style: none; display: flex; gap: 6px; align-items: center; }
@@ -675,23 +673,9 @@ a.button.primary:hover { background: var(--accent-hover); }
   background: var(--hue);
   color: #ffffff;
 }
-.avatar-img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .avatar.chat-avatar {
   background: var(--accent-bg); color: var(--accent-text); border: 1px solid var(--border);
 }
-.gallery-img { display: block; border-radius: var(--radius); object-fit: cover; background: var(--surface-sunk); }
-.setting-card > .gallery-note { margin: 0; padding: 0 16px 10px; }
-.setting-card > .gallery-grid { margin: 0; padding: 2px 16px 16px; }
-.gallery-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.gallery-grid.compact { gap: 4px; margin-top: 6px; max-height: 84px; overflow: auto; }
-.gallery-item { position: relative; }
-.gallery-remove { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--border); opacity: 0; }
-.gallery-item:hover .gallery-remove, .gallery-remove:focus-visible { opacity: 1; }
-.gallery-pick { padding: 2px; border: none; border-radius: var(--radius); background: none; box-shadow: inset 0 0 0 2px transparent; }
-.gallery-pick:hover:not(:disabled) { background: var(--hover); }
-.gallery-pick.on { box-shadow: inset 0 0 0 2px var(--accent); }
-.avatar-choice-actions { display: flex; gap: 6px; }
-.avatar-choice-actions button { height: 26px; padding: 0 8px; font-size: 12px; }
 .avatar.emoji { font-weight: 400; background: color-mix(in srgb, var(--hue) 22%, var(--surface)); }
 /* v3 avatar fills: muted, earthy, white letters stay readable on each (≥ 4.5:1). */
 .av-indigo { --hue: #1d5c8a; }
@@ -2160,107 +2144,6 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 /* What waits for you is the one block with a colour of its own. */
 .flat-sidebar .needs-you-group { margin: 8px 0 0; padding: 2px 2px 4px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .flat-sidebar .needs-you-group .group-head { padding-left: 6px; }
-
-/* ---- E3: 扩展 page — the list, one extension's approval screen, registered pages ------- */
-.ext-page { display: flex; flex-direction: column; gap: 18px; max-width: 900px; }
-.ext-page .settings-lead { margin: 0; }
-.ext-detail { display: flex; flex-direction: column; gap: 18px; max-width: 900px; }
-.ext-back { align-self: flex-start; font-size: 12.5px; color: var(--muted); }
-.ext-back:hover { color: var(--text); text-decoration: none; }
-.ext-head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.ext-title { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
-.ext-badges { display: flex; flex-wrap: wrap; gap: 6px; }
-.ext-source { color: var(--muted); overflow-wrap: anywhere; }
-
-/* Safe mode: a banner, not a toast — it stays as long as the window does. */
-.ext-safe { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--warn-bg); color: var(--warn-text); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
-.ext-safe-head { display: flex; align-items: center; gap: 7px; font-size: 13.5px; }
-.ext-safe-text { margin: 0; font-size: 12.5px; line-height: 1.65; }
-.ext-safe code { font-family: var(--font-mono); font-size: 11.5px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 12%, transparent); }
-
-/* 让 agent 做一个插件 */
-.ext-make { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.ext-make-text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.ext-make-text p { margin: 0; line-height: 1.6; }
-.ext-make-form { flex: 1 1 300px; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.ext-make-form input { flex: 1 1 180px; min-width: 0; }
-.ext-make-form button { flex: none; display: inline-flex; align-items: center; gap: 6px; }
-
-/* The list */
-.ext-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.ext-row-main { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.ext-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.ext-name { font-weight: 600; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
-.ext-name:hover { text-decoration: none; color: var(--accent-text); }
-.ext-row-desc { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
-.ext-row-meta { overflow-wrap: anywhere; }
-.ext-row-error { color: var(--danger-text); background: var(--danger-bg); border-radius: var(--radius); padding: 4px 8px; overflow-wrap: anywhere; }
-.ext-error-raw { display: block; margin-top: 2px; opacity: 0.75; font-family: var(--font-mono); font-size: 11px; }
-.ext-row-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
-.ext-link { font-size: 12.5px; color: var(--accent-text); white-space: nowrap; }
-.ext-link:hover { text-decoration: underline; }
-.ext-empty { padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); }
-.ext-empty p { margin: 0 0 6px; line-height: 1.65; }
-
-/* A block: the approval screen's parts, the switches, the logs */
-.ext-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); min-width: 0; }
-.ext-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
-.ext-card-head h2 { margin: 0; font-size: 14px; }
-.ext-version { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ext-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 18px; margin: 0; }
-.ext-facts dt { font-size: 11.5px; color: var(--muted); }
-.ext-facts dd { margin: 2px 0 0; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
-.ext-desc { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
-.ext-list-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ext-list-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
-.ext-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ext-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 8px; border-radius: var(--radius); background: var(--surface-sunk); min-width: 0; }
-.ext-item .mono { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.ext-item-desc { flex: 1 1 220px; min-width: 0; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
-.ext-item-meta { flex: none; }
-.ext-command { display: block; flex: 1 1 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
-.ext-service-status { overflow-wrap: anywhere; }
-
-/* Enable / disable / auto-trust, each with the words that say what it means */
-.ext-actions { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.ext-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.ext-action-trust { flex: 1 1 320px; align-items: flex-start; }
-.ext-hint-block { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ext-hint-title { font-size: 13px; }
-.ext-hint { font-size: 12px; color: var(--muted); line-height: 1.55; min-width: 0; overflow-wrap: anywhere; }
-.ext-hint.on { color: var(--accent-text); }
-.ext-notice { display: flex; align-items: center; gap: 7px; margin: 0; padding: 8px 12px; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok-text); font-size: 12.5px; }
-
-/* The approval screen: what changes, and the one button */
-.ext-approve { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
-.ext-stale { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-text); font-size: 12.5px; line-height: 1.6; }
-.ext-approve-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.ext-access-change { padding: 9px 12px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-text); font-size: 12.5px; line-height: 1.6; }
-.ext-diff { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.ext-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
-.ext-files li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12.5px; min-width: 0; }
-.ext-change { flex: none; font-size: 11px; padding: 0 6px; line-height: 17px; border-radius: 999px; background: var(--surface-sunk); color: var(--text-2); }
-.ext-change.added { background: var(--ok-bg); color: var(--ok-text); }
-.ext-change.removed { background: var(--danger-bg); color: var(--danger-text); }
-.ext-diff-text, .ext-log { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; border-radius: var(--radius); background: var(--surface-sunk); color: var(--text-2); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; white-space: pre; }
-
-/* Logs */
-.ext-logs .ext-card-head { gap: 10px; }
-.ext-log-block { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.ext-log-title { color: var(--muted); }
-.ext-log { max-height: 220px; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-/* A page or settings block an extension registered: its title is inside it */
-.ext-host { max-width: 900px; }
-.ext-panel { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); min-width: 0; overflow: hidden; }
-.ext-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-sunk); min-width: 0; }
-.ext-panel-title { font-weight: 600; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
-.ext-panel-body { padding: 14px; min-width: 0; }
-
-@media (max-width: 700px) {
-  .ext-row-actions { margin-left: 0; }
-  .ext-facts { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* 设置 → 连接 (docs/ARCHITECTURE.md): the pairing form and the tunnel's steps */
 .conn-form { padding: 14px 16px 16px; }

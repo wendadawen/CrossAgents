@@ -6,7 +6,6 @@ import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { AVATAR_COLORS, Avatar, CopyCommand, ErrorBox, Field, InfoTip, VendorMark } from "../components";
 import { recordInstallJobError, useInstallJobs, usePlugins, type InstallJobProgress } from "../hub";
 import { useArmed } from "../parts";
-import { AvatarChoice } from "./AvatarGallery";
 import { prettyModel, vendorLabel } from "../lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
 import { permissionOf, type PermissionChoice } from "../lib/permission";
@@ -419,15 +418,9 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder="Luna" />
             </Field>
             <Field label="头像" hint="emoji 或两个字母">
-              <input value={profile.avatar ?? ""} onChange={(e) => set(e.target.value.trim() ? { avatar: e.target.value, avatar_image: null } : { avatar: e.target.value })} placeholder="🎨" maxLength={8} />
+              <input value={profile.avatar ?? ""} onChange={(e) => set({ avatar: e.target.value })} placeholder="🎨" maxLength={8} />
             </Field>
           </div>
-          {/* Text with no picture also keeps the next upload from handing this session one. */}
-          <AvatarChoice
-            current={profile.avatar_image}
-            onChoose={(id) => set({ avatar_image: id })}
-            onText={() => set({ avatar_image: null, avatar: profile.avatar || Array.from(name.trim() || agent.name)[0]?.toUpperCase() || null })}
-          />
           <div className="swatches" role="radiogroup" aria-label="头像颜色">
             {AVATAR_COLORS.map((c) => (
               <button

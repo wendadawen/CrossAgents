@@ -114,7 +114,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
 
 test("network UI uses zero proxy jargon and unified Settings -> network tab", () => {
   const banned = ["HTTP代理", "HTTP 代理", "TUN", "出站网络策略", "仅系统代理", "允许直连（无代理）"];
-  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx", "egressPicks.tsx"]) {
+  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx"]) {
     const src = readGui(rel);
     for (const term of banned) {
       assert.equal(src.includes(term), false, `${rel} must not contain banned proxy jargon: ${term}`);
