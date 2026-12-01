@@ -1,0 +1,134 @@
+import type { ModelSwitch } from "@bindings/ModelSwitch";
+import type { RunDetail } from "@bindings/RunDetail";
+import { Icon, firstLine, time } from "../../components";
+import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
+import { segmentAnchor, type SegmentMark } from "../../lib/segments";
+import { runState } from "../../lib/taskState";
+import { clock } from "../../lib/time";
+import type { WorkDecision } from "../../lib/workNotes";
+import type { Execution, RoundMark } from "./types";
+
+export type { RoundMark };
+
+/** Only the lead's note: a teammate's tasks are segments of its own conversation, marked in it. */
+export function WorkContext({ led, execution: x }: { led: RunDetail[]; execution?: Execution }) {
+  const lead = led.find(({ run }) => run.id === x?.run_id);
+  if (!lead?.run.lead_note) return null;
+  return (
+    <div className="session-work-context">
+      <span>{lead.run.lead_note}</span>
+    </div>
+  );
+}
+
+function MarkDivider({
+  anchor,
+  label,
+  href,
+  title,
+  state,
+  at,
+  tip,
+}: {
+  anchor: { id: string; data: Record<string, string> };
+  label: string;
+  href?: string;
+  title: string;
+  state: { glyph: string; word: string; tone: string; detail?: string };
+  at: string;
+  tip?: string;
+}) {
+  return (
+    <div className="round-note" id={anchor.id} {...anchor.data} role="separator" aria-label={`${label} ${title}，${state.word}`}>
+      <span className="round-rule" aria-hidden="true" />
+      {href ? (
+        <a className="round-label" href={href} title={tip}>
+          {label}
+        </a>
+      ) : (
+        <span className="round-label" title={tip}>
+          {label}
+        </span>
+      )}
+      <span className="round-title" title={title}>
+        {title}
+      </span>
+      <span className={`round-state ${state.tone}`} title={state.detail}>
+        <span aria-hidden="true">{state.glyph}</span> {state.word}
+      </span>
+      <span className="round-at" title={time(at)}>
+        {clock(at)}
+      </span>
+      <span className="round-rule" aria-hidden="true" />
+    </div>
+  );
+}
+
+/** Where a round of the work group began: 第 N 轮 · title · its state. */
+export function RoundDivider({ round }: { round: RoundMark & { round_id?: string } }) {
+  const state = runState(round.status);
+  const word = state.tone === "ok" ? "完成" : state.word;
+  return (
+    <MarkDivider
+      anchor={{ id: `round-${round.id}`, data: { "data-round": round.id } }}
+      label={`第 ${round.n} 轮`}
+      title={round.title}
+      state={{ glyph: state.glyph, word, tone: state.tone }}
+      at={round.at}
+    />
+  );
+}
+
+const SEGMENT_TONE: Record<SegmentMark["word"]["tone"], { glyph: string; tone: string }> = {
+  wait: { glyph: "○", tone: "muted" },
+  act: { glyph: "●", tone: "accent" },
+  check: { glyph: "●", tone: "accent" },
+  back: { glyph: "✕", tone: "danger" },
+  ok: { glyph: "✓", tone: "ok" },
+  you: { glyph: "○", tone: "warn" },
+  off: { glyph: "✕", tone: "muted" },
+};
+
+/** Where a teammate took a task: #key · title · the task's state. */
+export function SegmentDivider({ segment }: { segment: SegmentMark }) {
+  const look = SEGMENT_TONE[segment.word.tone];
+  return (
+    <MarkDivider
+      anchor={{ id: segmentAnchor(segment.id), data: { "data-segment": segment.id } }}
+      label={`#${segment.key}`}
+      href={`#/runs/${segment.run_id}/tasks/${segment.id}`}
+      title={segment.title}
+      state={{ ...look, word: segment.word.word, detail: segment.word.detail }}
+      at={segment.at}
+      tip={segment.role === "reviewer" ? "检查这个任务，点开看任务详情" : "点开看任务详情"}
+    />
+  );
+}
+
+/** A Work this conversation proposed: started (a link to its run) or not. */
+export function WorkNote({ work }: { work: WorkDecision }) {
+  const title = firstLine(work.title);
+  return (
+    <div className="switch-note" title={`${time(work.at)} · 下一条消息会告诉 agent`}>
+      <Icon name="branch" size={13} />
+      {work.run_id ? <a href={`#/runs/${work.run_id}`}>开始了一轮「{title}」</a> : <span>没有开始一轮「{title}」</span>}
+      <span className="switch-at">{clock(work.at)}</span>
+    </div>
+  );
+}
+
+/** "模型 Haiku → Sonnet · 推理 Default → Low": only what changed. */
+export function SwitchNote({ change }: { change: ModelSwitch }) {
+  const model = (m: string | null) => (m ? prettyModel(m) : "默认模型");
+  const effort = (e: string | null) => (e ? effortLabel(e) : DEFAULT_EFFORT_LABEL);
+  const parts: string[] = [];
+  if (change.model !== change.from_model) parts.push(`模型 ${model(change.from_model)} → ${model(change.model)}`);
+  if (change.effort !== change.from_effort) parts.push(`推理 ${effort(change.from_effort)} → ${effort(change.effort)}`);
+  return (
+    <div className="switch-note" title={`${time(change.at)} · 下一条消息会告诉 agent 这次切换`}>
+      <Icon name="brain" size={13} />
+      <span>{parts.join("，")}</span>
+      <span className="switch-at">{clock(change.at)}</span>
+    </div>
+  );
+}
