@@ -26,32 +26,22 @@ mod wasm_api {
     };
 
     const MAX_HELLO_LINE: usize = 16 * 1024;
-    /// How long to wait for `endpoint.online()` (HTTPS `/ping` + WebSocket upgrade) before
-    /// starting the QUIC handshake. Slightly above iroh's 5s `OVERALL_REPORT_TIMEOUT` so a normal
-    /// relay WebSocket finishes BEFORE the QUIC handshake timer begins.
+    /// Wait for `endpoint.online()` (HTTPS `/ping` + WS upgrade) before QUIC handshake.
     const ONLINE_WAIT_PRIMARY: Duration = Duration::from_millis(5_500);
     const ONLINE_WAIT_FALLBACK: Duration = Duration::from_millis(4_500);
-    /// Happy-Eyeballs head start given to the last-known relay before racing the top backup
-    /// n0 relays in parallel. High enough (4.5s) that a healthy primary relay (~3.5-4s) finishes
-    /// cleanly with only 1 Endpoint in iOS Safari, yet fast enough to catch a hub relay switch
-    /// (`usw1-1 <-> euc1-1`) without waiting out the full 18s serial timeout.
+    /// Happy-Eyeballs head start for the last-known relay before fanning out to backups.
     const PRIMARY_HEAD_START: Duration = Duration::from_millis(4_500);
-    /// Maximum backup relays launched in the initial Happy-Eyeballs fan-out (caps peak concurrent
-    /// `iroh::Endpoint` instances at 3 in single-threaded mobile Safari WASM).
+    /// Backup relays launched in wave 1 (caps peak concurrent Endpoints at 3 in mobile Safari).
     const FALLBACK_WAVE_SIZE: usize = 2;
-    /// Maximum time allowed for the QUIC handshake on a single relay (after `online()`).
-    /// Bounds stale-relay detection so fallback across n0 relays completes promptly instead of
-    /// waiting out QUIC's full 30s idle timeout.
+    /// Per-relay QUIC handshake timeout after `online()`.
     const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
     /// Browser-over-relay QUIC initial RTT (prevents premature PTO bursts across WAN relays).
     const BROWSER_INITIAL_RTT: Duration = Duration::from_millis(450);
-    /// Periodic QUIC ping keeps the relay WebSocket + QUIC path warm while the user reads messages.
+    /// Periodic QUIC ping keeps the relay WebSocket + QUIC path warm.
     const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
-    /// Receive buffer size for pipelined tunnel HTTP/SSE reads (64 KiB reduces read syscalls on
-    /// larger `/v1/agents` and `/v1/agents/{id}/transcript` JSON payloads).
+    /// Receive buffer size for pipelined tunnel HTTP/SSE reads.
     const TUNNEL_READ_BUF: usize = 64 * 1024;
-    /// Per-request timeout over iroh QUIC streams so a rate-limited or half-open relay stream
-    /// fails cleanly instead of hanging session loading forever.
+    /// Per-request timeout over iroh QUIC streams.
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
     #[wasm_bindgen(start)]
@@ -121,11 +111,7 @@ mod wasm_api {
             .initial_rtt(BROWSER_INITIAL_RTT)
             .keep_alive_interval(QUIC_KEEP_ALIVE)
             .build();
-        // Use `presets::Minimal` instead of `presets::N0`:
-        // 1. Skips `PkarrPublisher`/`PkarrResolver` calls to `https://dns.iroh.link/pkarr`,
-        //    which fail with TLS EOF on restricted networks and add latency.
-        // 2. Pins `RelayMode::custom([relay])` to a single trailing-dot-free relay so Safari
-        //    only opens 1 WebSocket and never wastes time probing unreachable relays.
+        // `presets::Minimal` skips Pkarr lookups and pins a single trailing-dot-free relay.
         Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::custom([relay]))
             .transport_config(transport)
@@ -163,10 +149,7 @@ mod wasm_api {
             }
         };
 
-        // Wait for the home relay WebSocket to finish connecting before starting QUIC `connect`,
-        // so slow TLS / WebSocket handshakes don't eat into `noq`'s 10s QUIC handshake budget.
-        // If `net_report`'s 3s `/ping` probe times out, we still proceed to `endpoint.connect`,
-        // because `ActiveRelayActor` dials the relay WebSocket directly on outgoing datagrams.
+        // Wait for the home relay WebSocket before starting QUIC `connect`.
         let cancelled_before_connect = if let Some(rx) = cancel_rx.as_mut() {
             tokio::select! {
                 biased;
@@ -244,10 +227,7 @@ mod wasm_api {
             });
         };
 
-        // Happy Eyeballs across n0 relays: start the hub's last-known relay immediately, and if
-        // it hasn't connected within `PRIMARY_HEAD_START` (e.g. hub switched `usw1-1 <-> euc1-1`
-        // while the phone screen was locked), start racing the remaining relays in parallel while
-        // keeping the primary attempt alive. First relay to finish wins and cancels all losers.
+        // Happy Eyeballs across n0 relays: try primary first, then fan out backups.
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let mut race = FuturesUnordered::new();
         race.push(dial_one_relay(
@@ -348,7 +328,7 @@ mod wasm_api {
             Err(DialFailure {
                 code: "hub_offline",
                 message: format!(
-                    "已连上中继但未收到中心电脑响应（请确认中心在线、内置打洞为「在线」，或中心刚切换了中继）：{details}"
+                    "已连上中继但未收到主机响应（请确认主机在线、内置打洞为「在线」，或主机刚切换了中继）：{details}"
                 ),
             })
         }
@@ -370,11 +350,11 @@ mod wasm_api {
             .take(MAX_HELLO_LINE as u64)
             .read_until(b'\n', &mut line)
             .await
-            .map_err(|e| format!("读取中心握手应答失败：{e}"))?;
+            .map_err(|e| format!("读取主机握手应答失败：{e}"))?;
         if line.last() != Some(&b'\n') {
-            return Err("中心在完成握手前关闭了连接".into());
+            return Err("主机在完成握手前关闭了连接".into());
         }
-        serde_json::from_slice(&line).map_err(|e| format!("中心返回了无效的 JSON 应答：{e}"))
+        serde_json::from_slice(&line).map_err(|e| format!("主机返回了无效的 JSON 应答：{e}"))
     }
 
     async fn redeem_inner(
@@ -390,7 +370,7 @@ mod wasm_api {
         if invite.expires <= now_secs {
             return Err(DialFailure {
                 code: "bad_config",
-                message: "这个配对码已经过期，请在中心电脑重新生成一个".into(),
+                message: "这个配对码已经过期，请在主机重新生成一个".into(),
             });
         }
         let (endpoint_id, preferred_relay, custom_relay) =
@@ -426,11 +406,11 @@ mod wasm_api {
             if !reply.ok {
                 return Err(reply
                     .error
-                    .unwrap_or_else(|| "中心拒绝了该配对码".into()));
+                    .unwrap_or_else(|| "主机拒绝了该配对码".into()));
             }
             let mut paired = reply
                 .paired
-                .ok_or_else(|| "中心配对回复中缺少设备凭据".to_owned())?;
+                .ok_or_else(|| "主机配对回复中缺少设备凭据".to_owned())?;
             paired["host"] = invite.host.clone().into();
             paired["endpoint"] = invite.endpoint.clone().into();
             paired["relay"] = active_relay.to_string().into();
@@ -537,7 +517,7 @@ mod wasm_api {
                 let code = reply.code.as_deref().unwrap_or("error");
                 let msg = reply
                     .error
-                    .unwrap_or_else(|| "中心拒绝了隧道请求".into());
+                    .unwrap_or_else(|| "主机拒绝了隧道请求".into());
                 return Err(js_err(code, &msg));
             }
             Ok((send, recv))
@@ -583,7 +563,7 @@ mod wasm_api {
             if response.status == 401 {
                 return Err(js_err(
                     "unauthorized",
-                    "设备授权已失效或被中心吊销，请重新扫码配对",
+                    "设备授权已失效或被主机吊销，请重新扫码配对",
                 ));
             }
             Ok(json!({

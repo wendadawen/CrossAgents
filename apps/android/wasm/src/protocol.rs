@@ -54,7 +54,7 @@ impl Invite {
         invite
             .endpoint
             .parse::<EndpointId>()
-            .map_err(|e| format!("配对码中不包含有效的中心公钥：{e}"))?;
+            .map_err(|e| format!("配对码中不包含有效的主机公钥：{e}"))?;
         Ok(invite)
     }
 
@@ -114,7 +114,7 @@ pub fn parse_target(
     let id = endpoint
         .trim()
         .parse::<EndpointId>()
-        .map_err(|e| format!("无效的中心公钥：{e}"))?;
+        .map_err(|e| format!("无效的主机公钥：{e}"))?;
     let relay_url = match relay.map(str::trim).filter(|r| !r.is_empty()) {
         Some(raw) => Some(sanitize_relay_url(raw)?),
         None => None,
@@ -136,7 +136,7 @@ pub fn candidate_relays(
 ) -> Result<Vec<RelayUrl>, String> {
     if custom_relay {
         let relay = preferred.ok_or_else(|| {
-            "中心配置了自建中继，但配对信息里缺少中继地址，请重新扫码配对".to_owned()
+            "主机配置了自建中继，但配对信息里缺少中继地址，请重新扫码配对".to_owned()
         })?;
         return Ok(vec![relay]);
     }
