@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Hole-punched connections to a CrossAgents hub (iroh): the hub's side and the client's local forward"
 
 [lib]

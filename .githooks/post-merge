@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# 合并进 main 后升补丁版本（hub 落地的 merge --no-verify 也算），见 bump-after。
+# AUTO_BUMP=1 时，合并进 main 后升补丁版本（hub 落地的 merge --no-verify 也算），见 bump-after。
 # $1 = 1 是 --squash：还没提交，等那次提交的 post-commit 再升。
 [ "${1:-0}" = "1" ] && exit 0
 exec "$(dirname "$0")/bump-after" ORIG_HEAD

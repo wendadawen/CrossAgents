@@ -59,7 +59,59 @@
 - **Android**：安装 `.apk` 后直接点 **扫码配对**（扫中心页面上的二维码）或粘贴配对码。
 - **iPhone / 电脑浏览器**：打开 [wendadawen.github.io/CrossAgents](https://wendadawen.github.io/CrossAgents/)，扫码或粘贴配对码即刻进入完整工作台。
 
-## 小贴士与许可证
+## 小贴士与权限
 
 - **设备权限**：通过配对码新接入的设备默认为读写权限，可正常对话和派发任务；若需远程开终端、修改 Agent 权限或管理其他设备，请在中心电脑的 **设置 → 设备** 中把该设备调整为「管理」。
-- **开源许可**：本项目基于 [Apache License 2.0](LICENSE) 开源，版权声明见 [NOTICE](NOTICE)。
+
+## 架构概览
+
+CrossAgents 采用「中心 Hub + 执行 Node + 多端统一客户端」的分层架构：
+
+- **中心 Hub（`crossagents-hub`）**：持有全局状态与 SQLite 存储（`crossagents-store-sqlite`），对外提供本地 HTTP/SSE API（`crossagents-api-types` 并通过 `ts-rs` 导出 `bindings/`），并负责内置终端、Git 差异与工作区管理。
+- **执行节点与驱动（`crossagents-node` / `crossagents-drivers` / `crossagents-plugins`）**：在中心本机或远程 Linux/macOS/Windows 机器上以统一协议运行各类 AI CLI（`claude_native`、`codex_native`、`cursor_native`、`antigravity_native`、`codebuddy_native`、`qoder_native` 与通用 `acp`），完成账号隔离、代理与额度探测。
+- **多 Agent 编排（`crossagents-orchestrator`）**：调度多 Agent 协作任务、隔离工作区、自动化校验与合入流程。
+- **端到端加密直连（`crossagents-link` / `crossagents-link-wasm`）**：基于 `iroh` QUIC 打洞与中继，让桌面端（`apps/gui/src-tauri`）、Android 端（`apps/android`）及浏览器 / iOS PWA（`apps/gui`）安全连回中心 Hub。
+
+## 从源码构建与开发
+
+环境要求：[`rust-toolchain.toml`](rust-toolchain.toml) 指定的 Rust 工具链（`1.99`）与 **Node.js 24**。
+
+```sh
+# 1. 检查全工作区 Rust 编译（含测试目标）
+cargo check --workspace --tests --locked
+
+# 2. 构建命令行版 Hub/Node 与 Link 二进制
+cargo build --release --locked -p crossagents-cli -p crossagents-link
+
+# 3. 安装并启动前端界面（Mock 数据预览，无需启动本地 Hub）
+cd apps/gui
+npm ci
+npm run preview:mock
+
+# 4. 前端类型检查、单测与 UI 指标检查
+npm run typecheck
+npm test
+
+# 5. 修改 crates/api-types 后同步重新生成 bindings/
+cargo test -p crossagents-api-types --lib --locked
+```
+
+更多本地开发、macOS 测试注意事项与多端打包方式请参考 [开发指南](docs/DEVELOPMENT.md)。
+
+## 文档
+
+- [架构设计（Architecture）](docs/ARCHITECTURE.md)
+- [开发与构建指南（Development）](docs/DEVELOPMENT.md)
+- [CLI 驱动与账号隔离（CLI Drivers）](docs/CLI-DRIVERS.md)
+- [安全模型与权限边界（Security Model）](docs/SECURITY-MODEL.md)
+- [更新日志（Changelog）](CHANGELOG.md)
+
+## 参与贡献与安全
+
+- 欢迎阅读 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md) 与 [行为准则（CODE_OF_CONDUCT.md）](CODE_OF_CONDUCT.md) 后提交 Issue 或 Pull Request。
+- 如发现安全漏洞，**请勿**在公开 Issue 中披露，请按照 [安全策略（SECURITY.md）](SECURITY.md) 通过 GitHub Security Advisories 私密报告。
+
+## 开源许可与致谢
+
+- 本项目基于 [Apache License 2.0](LICENSE) 开源，完整版权声明见 [NOTICE](NOTICE)。
+- 上游原始版权归属：`Copyright 2026 L1nkkkk`（Apache-2.0）。

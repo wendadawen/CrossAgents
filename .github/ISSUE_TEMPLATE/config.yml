@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private)
+    url: https://github.com/wendadawen/CrossAgents/security/advisories/new
+    about: Please report security issues privately via GitHub Security Advisories instead of a public issue.
+  - name: Documentation
+    url: https://github.com/wendadawen/CrossAgents/tree/main/docs
+    about: Architecture, development, CLI driver, and security model documentation.

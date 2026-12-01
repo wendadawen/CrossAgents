@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Core domain models, events, policies, and traits for CrossAgents"
 
 [features]
 # Derive ts-rs bindings for types that cross the local API.

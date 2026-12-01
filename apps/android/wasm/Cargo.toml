@@ -5,6 +5,7 @@ name = "crossagents-link-wasm"
 version = "0.3.10"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/wendadawen/CrossAgents"
 description = "Browser WASM iroh client bridging CrossAgents mobile PWA directly to a CrossAgents hub over E2EE relays"
 
 [lib]

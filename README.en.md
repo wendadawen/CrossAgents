@@ -59,7 +59,59 @@ Installers are published on [GitHub Releases](https://github.com/wendadawen/Cros
 - **Android**: Install the `.apk` and tap **Scan QR Code** (or paste the code).
 - **iPhone / Desktop Browser**: Open [wendadawen.github.io/CrossAgents](https://wendadawen.github.io/CrossAgents/) and scan or paste your pairing code.
 
-## Tips & License
+## Tips & Device Permissions
 
 - **Device Permissions**: Newly paired devices start with read/write access (chat, dispatch runs, edit code). To open remote terminals, change agent permissions, or manage devices from a remote client, promote that device to `admin` on your center machine under **Settings → Devices**.
-- **License**: [Apache License 2.0](LICENSE) — see [NOTICE](NOTICE).
+
+## Architecture Overview
+
+CrossAgents is structured around a central Hub, execution Nodes, and a unified client across five platforms:
+
+- **Center Hub (`crossagents-hub`)**: Owns persistent state in SQLite (`crossagents-store-sqlite`), exposes the local HTTP/SSE API (`crossagents-api-types`, exported to TypeScript via `ts-rs` into `bindings/`), and manages PTY terminals, Git diffs, and workspaces.
+- **Nodes & CLI Drivers (`crossagents-node`, `crossagents-drivers`, `crossagents-plugins`)**: Runs AI coding CLIs locally or on remote hosts (`claude_native`, `codex_native`, `cursor_native`, `antigravity_native`, `codebuddy_native`, `qoder_native`, and generic `acp`) with account isolation, proxy/egress controls, and quota probing.
+- **Multi-Agent Orchestration (`crossagents-orchestrator`)**: Coordinates team runs, isolated workspaces, verification steps, and user-approved landing/merges.
+- **Encrypted Remote Access (`crossagents-link`, `crossagents-link-wasm`)**: Uses `iroh` QUIC hole-punching and relays to connect Desktop Tauri (`apps/gui/src-tauri`), Android (`apps/android`), and Web / iOS PWA (`apps/gui`) clients to your Hub.
+
+## Building from Source & Development
+
+Prerequisites: Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (`1.99`) and **Node.js 24**.
+
+```sh
+# 1. Typecheck and compile-check the full Rust workspace (including tests)
+cargo check --workspace --tests --locked
+
+# 2. Build the headless CLI and link binaries
+cargo build --release --locked -p crossagents-cli -p crossagents-link
+
+# 3. Install GUI dependencies and run the mock preview (no Hub required)
+cd apps/gui
+npm ci
+npm run preview:mock
+
+# 4. Run GUI typecheck, unit tests, and UI metric ratchet checks
+npm run typecheck
+npm test
+
+# 5. Regenerate TypeScript bindings in bindings/ after editing crates/api-types
+cargo test -p crossagents-api-types --lib --locked
+```
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for platform packaging details and testing guidance.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Development Guide](docs/DEVELOPMENT.md)
+- [CLI Drivers & Account Isolation](docs/CLI-DRIVERS.md)
+- [Security Model](docs/SECURITY-MODEL.md)
+- [Changelog](CHANGELOG.md)
+
+## Contributing & Security
+
+- Contributions are welcome! Please review [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a pull request.
+- **Security**: Please do not disclose security vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md) to report vulnerabilities privately via GitHub Security Advisories.
+
+## License & Attribution
+
+- Licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for full copyright notices.
+- Upstream attribution: `Copyright 2026 L1nkkkk` (Apache-2.0).

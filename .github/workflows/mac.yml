@@ -1,5 +1,5 @@
-# 推送/合入 main 分支、推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
-# 在云端自动编译并打包 Apple 芯片 Mac（arm64）与 Windows（x64）桌面客户端（内置本地 Hub），
+# 推送 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
+# 在云端自动编译并打包 Apple 芯片 Mac（arm64）、Windows（x64）桌面客户端（内置本地 Hub）与 Linux 无头发行包，
 # 上传到本仓库 GitHub Releases。
 #
 # 默认使用工作流自带的 GITHUB_TOKEN 直接发布到当前仓库（无需额外 PAT）；
@@ -12,7 +12,6 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:

@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust Check, Clippy & Bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: Workspace compile check
+        run: cargo check --workspace --tests --locked
+
+      - name: Clippy check
+        run: cargo clippy --workspace --locked
+
+      - name: Verify ts-rs bindings are up to date
+        run: |
+          cargo test -p crossagents-api-types --lib --locked
+          git diff --exit-code bindings/
+
+  gui:
+    name: GUI Typecheck & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/gui/package-lock.json
+
+      - run: npm --prefix apps/gui ci
+      - run: npm --prefix apps/gui run typecheck
+      - run: npm --prefix apps/gui test

@@ -5,6 +5,8 @@ name = "crossagents-android"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/wendadawen/CrossAgents"
+description = "CrossAgents Android Tauri client with native iroh QUIC tunnel to a Hub"
 publish = false
 
 [lib]
