@@ -11,10 +11,10 @@
     "widthDistinctValues": 14,
     "width1180OutsideFrame": 0,
     "duplicateSelectors": 12,
-    "dataImportComponents": 41,
-    "apiCallsOutsidePages": 122,
-    "platformChecks": 49,
-    "inlineStyles": 61
+    "dataImportComponents": 36,
+    "apiCallsOutsidePages": 96,
+    "platformChecks": 32,
+    "inlineStyles": 47
   },
   "newDirs": {}
 }

@@ -37,7 +37,7 @@ test("Quota keeps card view only and removes legacy list switcher", () => {
 });
 
 test("Home composer removes verbose remote path placeholder chip copy", () => {
-  const homeTsx = readGui("views/Home.tsx");
+  const homeTsx = readGui("features/home/HomePage.tsx") + readGui("features/home/HomeComposer.tsx");
   assert.equal(homeTsx.includes("输入中心上的路径"), false);
 });
 
@@ -75,7 +75,7 @@ test("every CSS custom property referenced without a fallback is defined", () =>
 });
 
 test("navigation replaces transient #/new route and uses semantic stepBack", () => {
-  const homeTsx = readGui("views/Home.tsx");
+  const homeTsx = readGui("features/home/HomePage.tsx");
   const backButtonTsx = readGui("shell/BackButton.tsx");
   assert.equal(homeTsx.includes('replaceNavigate("s"'), true);
   assert.equal(homeTsx.includes('replaceNavigate("runs"'), true);
@@ -92,14 +92,14 @@ test("remoteBridge syncs device.updated metadata and handles POST outcome_unknow
 test("mobile focus guards suppress unwanted keyboard popups on touchscreens", () => {
   const menuTsx = readGui("menu.tsx");
   const composerTsx = readGui("views/SessionComposer.tsx");
-  const homeTsx = readGui("views/Home.tsx");
+  const homeTsx = readGui("features/home/HomeComposer.tsx");
   assert.equal(menuTsx.includes("!touch"), true);
   assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
   assert.equal(homeTsx.includes("autoFocus={!touch}"), true);
 });
 
 test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
-  const homeTsx = readGui("views/Home.tsx");
+  const homeTsx = readGui("features/home/HomeComposer.tsx");
   const stylesCss = readGui("styles.css");
   const mainTsx = readGui("main.tsx");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
@@ -146,7 +146,7 @@ test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/qu
 
 test("P2P fallback hint avoids hardcoded Windows copy and wraps cleanly on mobile", () => {
   const webrtcTs = readGui("remote/webrtc.ts");
-  const connectionTsx = readGui("views/Connection.tsx");
+  const connectionTsx = readGui("features/connection/TunnelStatus.tsx");
   const stylesCss = readGui("styles.css");
 
   assert.equal(webrtcTs.includes("Windows 防火墙"), false);

@@ -316,6 +316,10 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   // 1c. No Deep Imports (Public Barrel Encapsulation)
   const barrels = [
     { name: "features/browser", prefix: "apps/gui/src/features/browser/", allowed: new Set(["apps/gui/src/features/browser/index.ts"]) },
+    { name: "features/files", prefix: "apps/gui/src/features/files/", allowed: new Set(["apps/gui/src/features/files/index.ts"]) },
+    { name: "features/session", prefix: "apps/gui/src/features/session/", allowed: new Set(["apps/gui/src/features/session/index.ts"]) },
+    { name: "features/home", prefix: "apps/gui/src/features/home/", allowed: new Set(["apps/gui/src/features/home/index.ts"]) },
+    { name: "features/connection", prefix: "apps/gui/src/features/connection/", allowed: new Set(["apps/gui/src/features/connection/index.ts"]) },
     { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
   ];
   for (const barrel of barrels) {
@@ -444,10 +448,10 @@ function checkAxis3(root, ratchet, guiGraph) {
 
   // 3a. 4-Way API Route & Verb Consistency
   const routes = JSON.parse(readFileSync(resolve(root, "apps/gui/shared/hub-routes.json"), "utf8"));
-  const webrtcSrc = readFileSync(resolve(root, "crates/hub/src/webrtc.rs"), "utf8");
+  const webrtcSrc = readFileSync(resolve(root, "crates/hub/src/transport/webrtc.rs"), "utf8");
   const rpcFnMatch = webrtcSrc.match(/fn validate_rpc_target[\s\S]*?^\}/m);
   if (!rpcFnMatch) {
-    failures.push("Route parity: cannot locate fn validate_rpc_target in crates/hub/src/webrtc.rs");
+    failures.push("Route parity: cannot locate fn validate_rpc_target in crates/hub/src/transport/webrtc.rs");
   } else {
     const rpcBody = rpcFnMatch[0];
     const supportedMethods = new Set([...rpcBody.matchAll(/Method::(GET|POST|PUT|PATCH|DELETE)/g)].map((m) => m[1]));

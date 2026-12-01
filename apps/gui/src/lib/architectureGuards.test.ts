@@ -71,7 +71,7 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   const mcpCmd = readRepo("crates/cli/src/cmd/mcp.rs");
   assert.equal(mcpCmd.includes(".no_proxy()"), true);
 
-  const hubLink = readRepo("crates/hub/src/link.rs");
+  const hubLink = readRepo("crates/hub/src/transport/link.rs");
   assert.equal(hubLink.includes('eq_ignore_ascii_case("direct")'), true);
   assert.equal(hubLink.includes("socks5_bridge::resolve_cli_proxy"), true);
   assert.equal(hubLink.includes("reload_for_network"), true);
@@ -80,10 +80,10 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   assert.equal(linkLib.includes('eq_ignore_ascii_case("direct")'), true);
   assert.equal(linkLib.includes("redact_proxy_in_err"), true);
 
-  const hubInstall = readRepo("crates/hub/src/install.rs");
+  const hubInstall = readRepo("crates/hub/src/plugins/install.rs");
   assert.equal(hubInstall.includes("run_with_proxy"), true);
 
-  const webPush = readRepo("crates/hub/src/web_push.rs");
+  const webPush = readRepo("crates/hub/src/transport/web_push.rs");
   assert.equal(webPush.includes("http_client_for_proxy_async"), true);
 
   const processModRs = readRepo("crates/drivers/src/process/mod.rs");
