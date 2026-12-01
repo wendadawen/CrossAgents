@@ -75,17 +75,50 @@ export type TunnelState = {
 };
 /** How the remote hub is reached: the built-in hole punching (a pairing code), or direct HTTPS. */
 export type Via = "link" | "direct";
+export type HostKind = "local" | "remote";
+export type HostLinkStatus = "connected" | "connecting" | "offline" | "revoked";
+export type HostOs = "macos" | "windows" | "linux";
+export type HostSummary = {
+  /** `"local"` for the desktop's own hub, or a stable unique id for each paired remote host. */
+  id: string;
+  kind: HostKind;
+  /** Display name (custom alias if set, otherwise cleaned hostname without `.local`). */
+  name: string;
+  /** Raw host string from the hub or pairing record. */
+  rawHost: string;
+  /** Optional user-defined nickname. */
+  alias?: string;
+  os?: HostOs;
+  status: HostLinkStatus;
+  /** `"local"` for local hub, `"direct"` for P2P / direct HTTPS, `"relay"` for relayed link. */
+  path?: "local" | "direct" | "relay";
+  rttMs?: number;
+  reason?: string;
+  stopped?: boolean;
+  /** Real-time count of items waiting for the user (approvals + questions) on this host. */
+  waitingCount: number;
+  /** Real-time count of active running tasks/agents on this host. */
+  runningCount: number;
+  via?: Via;
+  deviceName?: string;
+  deviceId?: string;
+  pairedAt?: string;
+};
 /** Local mode (this machine's hub) or remote mode (a paired hub elsewhere). Never carries the token. */
 export type ConnectionState = {
   mode: "local" | "remote";
   /** Packaged: the hub executable is present; development: true. */
   bundledHub: boolean;
+  /** Active host id in Multi-Hub mode (`"local"` or a paired remote host id). */
+  activeHostId?: string;
+  /** All known hosts in the pool (desktop always includes `"local"` first; mobile lists paired remotes). */
+  hosts?: HostSummary[];
   remote?: { target: RemoteTarget; via: Via; deviceName: string; deviceId: string; pairedAt: string };
   tunnel?: TunnelState;
   defaultDeviceName: string;
-  /** In remote mode, also register this machine as an execution node so its local CLIs are usable. */
+  /** Legacy field kept optional for backward compatibility; Multi-Hub no longer registers desktop as a subordinate node. */
   shareNode?: boolean;
-  /** Local execution node status in remote mode ("connecting" | "connected" | "disabled" | "offline" | "unsupported" | "missing" | ...). */
+  /** Legacy field kept optional for backward compatibility. */
   nodeStatus?: string;
 };
 /** Pairing goes: redeem the code on the hub, open the tunnel/forward, check the device token. */
@@ -185,12 +218,21 @@ export interface CrossAgentsBridge {
    */
   connection?: {
     get(): Promise<ConnectionState>;
-    /** Pairs by a one-time code made on the hub's machine (hole punching). */
+    /** Pairs a new remote host by a one-time code made on that host (hole punching), adding it to the pool and activating it. */
     pairCode(code: string, deviceName: string): Promise<ConnectionState>;
+    /** Legacy single-remote switch (`"local"` switches to local host; `"remote"` switches to first remote host). */
     use(mode: "local" | "remote"): Promise<ConnectionState>;
+    /** Switches the active host in-place without reloading the window. */
+    switchHost?(hostId: string): Promise<ConnectionState>;
+    /** Sets or clears a user-chosen display alias for a host (`""` clears the alias). */
+    renameHost?(hostId: string, alias: string): Promise<ConnectionState>;
+    /** Reconnects a specific remote host tunnel (or the active remote host when omitted). */
+    reconnectHost?(hostId: string): Promise<ConnectionState>;
+    /** Forgets a specific remote host pairing from this device only. */
+    forgetHost?(hostId: string): Promise<ConnectionState>;
     setShareNode?(enabled: boolean): Promise<ConnectionState>;
     reconnect(): Promise<ConnectionState>;
-    /** Forgets the pairing here only; the device stays on the hub until revoked there. */
+    /** Forgets the active remote pairing here only; the device stays on the hub until revoked there. */
     forget(): Promise<ConnectionState>;
     onState(listener: (state: ConnectionState) => void): () => void;
     onPairStep(listener: (step: PairStep) => void): () => void;
@@ -263,6 +305,10 @@ export interface CrossAgentsBridge {
 export type RemotePhase = "unpaired" | "connecting" | "connected" | "offline" | "revoked";
 
 export interface RemotePairingRecord {
+  /** Stable unique profile id for Multi-Hub storage (defaults to `deviceId` during migration). */
+  id?: string;
+  /** Optional user-defined nickname for this host. */
+  alias?: string;
   mode: "iroh" | "direct";
   endpoint?: string;
   relay?: string | null;
@@ -296,6 +342,8 @@ export interface RemoteClientSnapshot {
   phase: RemotePhase;
   detail: string;
   pairing: RemotePairingRecord | null;
+  activeHostId?: string;
+  hosts?: HostSummary[];
   linkStatus?: RemoteLinkStatus;
   connectedRelay?: string;
 }
@@ -320,6 +368,10 @@ export interface RemoteClientBridge {
   getSnapshot(): RemoteClientSnapshot;
   onSnapshot(listener: (snapshot: RemoteClientSnapshot) => void): () => void;
   pairWithRecord(record: RemotePairingRecord): Promise<void>;
+  switchHost?(hostId: string): Promise<void>;
+  renameHost?(hostId: string, alias: string): Promise<void>;
+  reconnectHost?(hostId: string): Promise<void>;
+  forgetHost?(hostId: string): Promise<void>;
   reconnectNow(): Promise<void>;
   retryP2p(): Promise<void>;
   pingP2p(): Promise<number | null>;
