@@ -100,4 +100,4 @@ Every PR and `main` push enforces architectural invariants via `node scripts/arc
 4. **Axis 4 (Runtime & Concurrency)**: No naked `reqwest::Client::new()`, production `.unwrap()` ratchets, no `.reset()`/`.resetAll()` in event callbacks, `floating.ts` `window.innerHeight` guard, and Cargo Clippy deny lints.
 5. **Axis 5 (Data & Migration Safety)**: Immutable SQLite migration SHA-256 locks and `WHERE json_extract` ratchet.
 6. **Axis 6 (Cross-Platform UI & CSP)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, and no persistent `will-change: transform` in `AppShell.module.css`.
-7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling, tracked binary size limit, and `.github/CODEOWNERS`.
+7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling and tracked binary size limit.

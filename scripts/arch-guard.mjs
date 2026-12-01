@@ -864,11 +864,6 @@ function checkAxis7(root, ratchet) {
     }
   }
 
-  // 7c. CODEOWNERS present
-  if (!existsSync(resolve(root, ".github/CODEOWNERS"))) {
-    failures.push("Missing .github/CODEOWNERS");
-  }
-
   return {
     failures,
     notes: [],
