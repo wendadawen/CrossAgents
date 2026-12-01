@@ -24,7 +24,64 @@ export function installTauriBridge() {
   const pairListeners = new Set<(step: PairStep) => void>();
   let connectionPoll: ReturnType<typeof setInterval> | undefined;
   let latestConnection = "";
+  let activeHostId: string | undefined;
+  let started = false;
+  let lastId: string | null = null;
+  let relayEpoch = 0;
+  let wakeSleep: (() => void) | undefined;
+  const setStatus = (status: string) => statuses.forEach((listener) => listener(status));
+
+  async function relayLoop(epoch: number) {
+    while (epoch === relayEpoch) {
+      setStatus("connecting");
+      const frames = new Channel<StreamFrame>((frame) => {
+        if (epoch !== relayEpoch) return;
+        if (frame.type === "connected") {
+          setStatus("connected");
+        } else {
+          if (frame.id) lastId = frame.id;
+          events.forEach((listener) => listener(frame.data));
+        }
+      });
+      try {
+        await invoke("hub_events", { lastId, frames });
+        if (epoch !== relayEpoch) return;
+        setStatus("offline: event stream ended");
+      } catch (error) {
+        if (epoch !== relayEpoch) return;
+        setStatus(`offline: ${String(error)}`);
+      }
+      if (epoch !== relayEpoch) return;
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (wakeSleep === finish) wakeSleep = undefined;
+          resolve();
+        };
+        const timer = setTimeout(finish, 2000);
+        wakeSleep = finish;
+      });
+    }
+  }
+
+  function restartRelay() {
+    relayEpoch += 1;
+    lastId = null;
+    wakeSleep?.();
+    if (started) void relayLoop(relayEpoch);
+  }
+
+  const hostIdOf = (state: ConnectionState): string =>
+    state.activeHostId ?? (state.mode === "remote" ? state.remote?.deviceId ?? "remote" : "local");
+
   const emitConnection = (state: ConnectionState) => {
+    const nextHostId = hostIdOf(state);
+    const switched = activeHostId !== undefined && activeHostId !== nextHostId;
+    activeHostId = nextHostId;
+    if (switched) restartRelay();
     const key = JSON.stringify(state);
     if (key !== latestConnection) {
       latestConnection = key;
@@ -37,6 +94,15 @@ export function installTauriBridge() {
     const state = emitConnection(await invoke<ConnectionState>(command, args));
     if (reload) location.reload();
     return state;
+  };
+  const switchConnection = async (command: string, args: Record<string, unknown>) => {
+    const prevHostId = activeHostId;
+    const state = await invoke<ConnectionState>(command, args);
+    const nextHostId = hostIdOf(state);
+    if (prevHostId === undefined && nextHostId !== "local") {
+      activeHostId = "__initial__";
+    }
+    return emitConnection(state);
   };
   const steps = () => new Channel<PairStep>((step) => pairListeners.forEach((listener) => listener(step)));
   const browserLinks = new Set<(url: string) => void>();
@@ -61,30 +127,6 @@ export function installTauriBridge() {
     return invoke<T>("browser_action", { id, action });
   }
   let noticesRegistered = false;
-  let started = false;
-  let lastId: string | null = null;
-  const setStatus = (status: string) => statuses.forEach((listener) => listener(status));
-
-  async function relay() {
-    for (;;) {
-      setStatus("connecting");
-      const frames = new Channel<StreamFrame>((frame) => {
-        if (frame.type === "connected") {
-          setStatus("connected");
-        } else {
-          if (frame.id) lastId = frame.id;
-          events.forEach((listener) => listener(frame.data));
-        }
-      });
-      try {
-        await invoke("hub_events", { lastId, frames });
-        setStatus("offline: event stream ended");
-      } catch (error) {
-        setStatus(`offline: ${String(error)}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-  }
 
   const bridge: CrossAgentsBridge = {
     updates: {
@@ -162,11 +204,15 @@ export function installTauriBridge() {
     },
     connection: {
       get: getConnection,
-      pairCode: (code, deviceName) => changeConnection("connection_pair_code", { code, deviceName, steps: steps() }, true),
-      use: (mode) => changeConnection("connection_use", { mode }, true),
+      pairCode: (code, deviceName) => switchConnection("connection_pair_code", { code, deviceName, steps: steps() }),
+      use: (mode) => switchConnection("connection_use", { mode }),
+      switchHost: (hostId) => switchConnection("connection_switch_host", { hostId }),
+      renameHost: (hostId, alias) => changeConnection("connection_rename_host", { hostId, alias }, false),
+      reconnectHost: (hostId) => changeConnection("connection_reconnect_host", { hostId }, false),
+      forgetHost: (hostId) => switchConnection("connection_forget_host", { hostId }),
       setShareNode: (enabled) => changeConnection("connection_set_share_node", { enabled }, false),
       reconnect: () => changeConnection("connection_reconnect", {}, false),
-      forget: async () => changeConnection("connection_forget", {}, (await getConnection()).mode === "remote"),
+      forget: () => switchConnection("connection_forget", {}),
       onState(listener) {
         connectionListeners.add(listener);
         connectionPoll ??= setInterval(() => { void getConnection().catch(console.warn); }, 2000);
@@ -187,7 +233,7 @@ export function installTauriBridge() {
     startEvents() {
       if (started) return;
       started = true;
-      void relay();
+      void relayLoop(relayEpoch);
     },
     onEvent(listener) {
       events.add(listener);

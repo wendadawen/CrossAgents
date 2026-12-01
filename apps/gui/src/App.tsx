@@ -10,8 +10,7 @@ import { BrowserHost } from "./features/browser";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
-import { buildHash } from "./lib/routes";
-import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
+import { buildHash, navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPage } from "./features/conversation-list";
 import { useRunTree } from "./runTree";
 import { NarrowBackButton } from "./shell/BackButton";
@@ -32,6 +31,16 @@ import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from
 import { HubDown } from "./features/settings";
 import { startHub, useHubControl } from "./lib/hubControl";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
+import {
+  consumeProgrammaticHostSwitch,
+  getSavedHostRoute,
+  hostIndexFromShortcut,
+  isHostScopedRoute,
+  pendingHostSwitchTarget,
+  saveHostRoute,
+  switchHostWithRoute,
+  useHosts,
+} from "./lib/useHosts";
 
 export { navigate };
 
@@ -177,6 +186,41 @@ export function App() {
     if (redirect) replaceNavigate(...redirect);
   }, [redirect?.join("/")]);
 
+  const { hosts, activeHostId } = useHosts();
+  const hostsRef = useRef({ hosts, activeHostId });
+  hostsRef.current = { hosts, activeHostId };
+  const trackedHostRouteRef = useRef<{ hostId: string; hash: string }>({
+    hostId: activeHostId,
+    hash: window.location.hash || "#/",
+  });
+
+  useEffect(() => {
+    const onHash = () => {
+      const hostId = pendingHostSwitchTarget() ?? hostsRef.current.activeHostId;
+      const nextHash = window.location.hash || "#/";
+      trackedHostRouteRef.current = { hostId, hash: nextHash };
+      saveHostRoute(hostId, nextHash);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    const currentHash = window.location.hash || "#/";
+    const prev = trackedHostRouteRef.current;
+    if (prev.hostId && prev.hostId !== activeHostId) {
+      saveHostRoute(prev.hostId, prev.hash);
+      const handled = consumeProgrammaticHostSwitch(activeHostId);
+      if (!handled && isHostScopedRoute(currentHash)) {
+        const dest = getSavedHostRoute(activeHostId) ?? "#/";
+        if (window.location.hash !== dest) window.location.replace(dest);
+      }
+    }
+    const nextHash = window.location.hash || "#/";
+    trackedHostRouteRef.current = { hostId: activeHostId, hash: nextHash };
+    saveHostRoute(activeHostId, nextHash);
+  }, [activeHostId]);
+
   const shows = useTabShows();
   const docks = state.docks;
   const bottomShows = docks.bottom.open && docks.bottom.tabs.some(shows);
@@ -185,10 +229,19 @@ export function App() {
   terminalKey.current = () => toggleTerminal(bottomTab ?? null, bottomShows);
 
   // Ctrl+N (Cmd+N): new chat; Ctrl+B: toggle conversation list; Ctrl+I: the info rail;
-  // Ctrl+`: the terminal; Ctrl+K: search; Alt+←/→: history.
+  // Ctrl+`: the terminal; Ctrl+K: search; Cmd/Ctrl+1..9: switch hosts; Alt+←/→: history.
   const listShownRef = useRef(true);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const hostIdx = hostIndexFromShortcut(e);
+      if (hostIdx !== null) {
+        const { hosts: list } = hostsRef.current;
+        if (list.length >= 2 && hostIdx < list.length) {
+          e.preventDefault();
+          void switchHostWithRoute(list[hostIdx].id);
+          return;
+        }
+      }
       const mod = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
       if (mod && e.key === "`") {
         e.preventDefault();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConnectionState, TunnelState } from "../bridge";
-import { connectionWords, markWords, targetWords, tunnelWords } from "./connection.ts";
+import type { ConnectionState, HostSummary, RemoteClientSnapshot, TunnelState } from "../bridge";
+import { connectionPill, connectionWords, markWords, targetWords, tunnelWords } from "./connection.ts";
 
 const target = { host: "centre.example" };
 
@@ -94,4 +94,64 @@ test("the sidebar mark is red whenever the remote tunnel is not up", () => {
   assert.equal(down.text, "远程 centre.example · 未连接");
   assert.equal(down.tone, "danger");
   assert.match(down.title, /隧道断开了/);
+});
+
+test("connectionPill resolves activeHostId and HostSummary aliases on desktop and mobile", () => {
+  const hosts: HostSummary[] = [
+    {
+      id: "local",
+      kind: "local",
+      name: "MacBook-Pro.local",
+      rawHost: "MacBook-Pro.local",
+      status: "connected",
+      path: "local",
+      waitingCount: 0,
+      runningCount: 0,
+    },
+    {
+      id: "h-gpu",
+      kind: "remote",
+      name: "gpu-box.local",
+      rawHost: "gpu-box.local",
+      alias: "训练机",
+      status: "connected",
+      path: "relay",
+      via: "link",
+      waitingCount: 2,
+      runningCount: 1,
+    },
+  ];
+  const localPill = connectionPill({
+    mode: "local",
+    bundledHub: true,
+    activeHostId: "local",
+    hosts,
+    defaultDeviceName: "MacBook-Pro",
+  }, undefined);
+  assert.equal(localPill.label, "本机");
+  assert.match(localPill.title, /MacBook-Pro/);
+
+  const remotePill = connectionPill({
+    mode: "remote",
+    bundledHub: true,
+    activeHostId: "h-gpu",
+    hosts,
+    defaultDeviceName: "MacBook-Pro",
+  }, undefined);
+  assert.equal(remotePill.label, "经中继");
+  assert.equal(remotePill.tone, "warn");
+  assert.match(remotePill.title, /远程 训练机/);
+
+  const mobileSnap: RemoteClientSnapshot = {
+    platform: "android",
+    phase: "connected",
+    detail: "",
+    activeHostId: "h-gpu",
+    hosts,
+    pairing: null,
+    linkStatus: { kind: "p2p", p2pState: "active" },
+  };
+  const mobilePill = connectionPill(undefined, mobileSnap);
+  assert.equal(mobilePill.label, "经中继");
+  assert.match(mobilePill.title, /远程 训练机/);
 });

@@ -8,13 +8,15 @@ import type { Event as HubEvent } from "@bindings/Event";
 import type { HubInfo } from "@bindings/HubInfo";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
+import type { PluginInfo } from "@bindings/PluginInfo";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { Work } from "@bindings/Work";
 import { api, errorText, getBridge, refuseRequests } from "./api";
 import { ResourceCache } from "./lib/resourceCache";
 import { HubCacheRegistry, type HubCacheEntryOptions } from "./lib/hubCache";
 import { catalogEvent } from "./lib/catalogEvents";
-import { clearRefusals } from "./lib/features";
+import { clearRefusals, forgetHub, noteHub } from "./lib/features";
+import { HostSnapshotPark, hostCacheIdentity } from "./lib/hosts";
 
 export type { HubEvent };
 
@@ -112,6 +114,54 @@ function dispatch(data: string) {
   eventListeners.forEach((l) => l(event));
 }
 
+const hostPark = new HostSnapshotPark();
+
+function parkCurrentHost(hostId: string) {
+  const resources = new Map<string, unknown>();
+  const keys = new Set([HUB_INFO_KEY, AGENTS_KEY, NODES_KEY, WORKS_KEY, QUESTIONS_KEY, QUOTA_KEY, NETWORK_KEY, ...fallbackPredicates.keys()]);
+  for (const key of keys) {
+    const data = hubCache.peek(key)?.snapshot().data;
+    if (data !== undefined) resources.set(key, data);
+  }
+  hostPark.save(hostId, { resources, plugins: pluginCatalog.snapshot().data, seq: latestSeq });
+}
+
+function switchHostCache(nextHostId: string) {
+  const prevHostId = hostPark.currentHostId;
+  hostPark.currentHostId = nextHostId;
+  if (prevHostId !== undefined && prevHostId !== nextHostId) parkCurrentHost(prevHostId);
+  clearTimeout(pluginRefresh);
+  pluginRefresh = undefined;
+  connectionEpoch++;
+  latestSeq = 0;
+  mismatch = undefined;
+  refuseRequests(undefined);
+  clearRefusals();
+  forgetHub();
+  pluginCatalog.reset();
+  hubCache.resetAll();
+
+  const parked = hostPark.get(nextHostId);
+  if (parked) {
+    latestSeq = parked.seq;
+    if (parked.plugins !== undefined) {
+      pluginCatalog.seed(parked.plugins as PluginInfo[]);
+      pluginCatalog.invalidate();
+    }
+    const coreLoaders: Record<string, () => Promise<unknown>> = {
+      [HUB_INFO_KEY]: loadHubInfo, [AGENTS_KEY]: loadAgents, [NODES_KEY]: loadNodes,
+      [WORKS_KEY]: loadWorks, [QUESTIONS_KEY]: loadQuestions, [NETWORK_KEY]: loadNetwork,
+    };
+    for (const [key, data] of parked.resources) {
+      const existing = hubCache.peek(key);
+      if (existing) { existing.seed(data); existing.invalidate(); }
+      else if (coreLoaders[key]) { hubCache.seed(key, data, coreLoaders[key], { pinned: true }); hubCache.invalidate(key); }
+      if (key === HUB_INFO_KEY && (data as HubInfo)?.features) noteHub((data as HubInfo).features);
+    }
+  }
+  setTransport(transport);
+}
+
 /** Opens the event stream once per page load. */
 export function startEvents() {
   if (started) return;
@@ -119,31 +169,34 @@ export function startEvents() {
   // A CLI installed or removed in a terminal has no hub event. Re-read on return
   // to the window; this does not force CLI version or quota probes.
   window.addEventListener("focus", schedulePlugins);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") schedulePlugins();
-  });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schedulePlugins(); });
   const bridge = getBridge();
   if (bridge) {
-    let identity: string | undefined;
-    let identityUpdates = 0;
-    const identify = (state: import("./bridge").ConnectionState) => {
-      // Mutable display labels (`target.host`, `deviceName`) must not trigger a hub switch cache wipe.
-      const next = JSON.stringify([state.mode, state.remote?.deviceId, state.remote?.pairedAt]);
-      const hadIdentity = identity !== undefined;
-      if (identity !== next) {
-        identity = next;
-        if (hadIdentity) {
-          connectionEpoch++;
-          pluginCatalog.reset();
-          hubCache.resetAll();
-          setTransport(transport);
-        }
-      }
+    const onHostIdentity = (nextId: string, validIds?: readonly string[]) => {
+      hostPark.prune(validIds);
+      if (hostPark.currentHostId === undefined) hostPark.currentHostId = nextId;
+      else if (hostPark.currentHostId !== nextId) switchHostCache(nextId);
     };
     if (bridge.connection) {
-      bridge.connection.onState((next) => { identityUpdates++; identify(next); });
-      const before = identityUpdates;
-      void bridge.connection.get().then((next) => { if (before === identityUpdates) identify(next); }, () => {});
+      let connUpdates = 0;
+      bridge.connection.onState((next) => {
+        connUpdates++;
+        onHostIdentity(hostCacheIdentity(next), next.hosts?.map((h) => h.id));
+      });
+      const before = connUpdates;
+      void bridge.connection.get().then(
+        (next) => { if (before === connUpdates) onHostIdentity(hostCacheIdentity(next), next.hosts?.map((h) => h.id)); },
+        () => {},
+      );
+    }
+    if (bridge.remoteClient) {
+      let snapUpdates = 0;
+      bridge.remoteClient.onSnapshot((snap) => {
+        snapUpdates++;
+        onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
+      });
+      const snap = bridge.remoteClient.getSnapshot();
+      if (snapUpdates === 0) onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
     }
     // Subscribe before starting the relay so no event is missed.
     bridge.onStatus(setTransport);
@@ -208,35 +261,14 @@ export function onHubEvent(listener: (event: HubEvent) => void): () => void {
   return () => eventListeners.delete(listener);
 }
 
-export function useConnectionStatus(): ConnectionStatus {
-  return useSyncExternalStore(
-    (l) => {
-      statusListeners.add(l);
-      return () => statusListeners.delete(l);
-    },
-    () => status,
-  );
-}
-
+const subscribeStatus = (l: () => void) => { statusListeners.add(l); return () => statusListeners.delete(l); };
+export const useConnectionStatus = (): ConnectionStatus => useSyncExternalStore(subscribeStatus, () => status);
 /** Set while the hub speaks another API version than this GUI. */
-export function useVersionMismatch(): VersionMismatch | undefined {
-  return useSyncExternalStore(
-    (l) => {
-      statusListeners.add(l);
-      return () => statusListeners.delete(l);
-    },
-    () => mismatch,
-  );
-}
-
+export const useVersionMismatch = (): VersionMismatch | undefined => useSyncExternalStore(subscribeStatus, () => mismatch);
 
 export type Loaded<T> = { data?: T; error?: string; loading: boolean; reload: () => void };
 
-export type SharedResourceOptions = HubCacheEntryOptions & {
-  enabled?: boolean;
-  canLoad?: () => boolean;
-  debounceMs?: number;
-};
+export type SharedResourceOptions = HubCacheEntryOptions & { enabled?: boolean; canLoad?: () => boolean; debounceMs?: number };
 
 export const HUB_INFO_KEY = "hubInfo";
 export const AGENTS_KEY = "agents";
@@ -247,23 +279,11 @@ export const QUOTA_KEY = "quota";
 export const NETWORK_KEY = "network";
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
-const isAgentEvent = (e: HubEvent) =>
-  e.type === "agent.created" ||
-  e.type === "agent.updated" ||
-  e.type === "agent.removed" ||
-  e.type === "agent.status_changed";
-const isNodeEvent = (e: HubEvent) =>
-  e.type === "node.changed" ||
-  e.type === "device.created" ||
-  e.type === "device.updated" ||
-  e.type === "device.revoked";
+const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
+const isNodeEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "device.created" || e.type === "device.updated" || e.type === "device.revoked";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
-const isNetworkEvent = (e: HubEvent) =>
-  e.type === "network.changed" ||
-  e.type === "account.created" ||
-  e.type === "account.updated" ||
-  e.type === "account.removed";
+const isNetworkEvent = (e: HubEvent) => e.type === "network.changed" || e.type === "account.created" || e.type === "account.updated" || e.type === "account.removed";
 
 const loadNetwork = (): Promise<NetworkOverview> => api.network();
 
@@ -346,37 +366,24 @@ onHubEvent((e) => {
   if (e.type === "cli.install.started") {
     const { plugin, action } = e.data;
     clearInstallDismissTimer(plugin);
-    installJobsSnapshot = {
-      ...installJobsSnapshot,
-      [plugin]: { plugin, action, lines: [], dropped: 0 },
-    };
+    installJobsSnapshot = { ...installJobsSnapshot, [plugin]: { plugin, action, lines: [], dropped: 0 } };
     emitInstallJobs();
   } else if (e.type === "cli.install.output") {
     const { plugin, line, dropped } = e.data;
     const job = installJobsSnapshot[plugin];
     if (!job) return;
     // Only the tail is kept: an installer may print thousands of lines.
-    installJobsSnapshot = {
-      ...installJobsSnapshot,
-      [plugin]: { ...job, lines: [...job.lines, line].slice(-200), dropped },
-    };
+    installJobsSnapshot = { ...installJobsSnapshot, [plugin]: { ...job, lines: [...job.lines, line].slice(-200), dropped } };
     emitInstallJobs();
   } else if (e.type === "cli.install.finished") {
     const { plugin, ok, reason, code } = e.data;
     clearInstallDismissTimer(plugin);
     const job = installJobsSnapshot[plugin];
     if (!job) return;
-    installJobsSnapshot = {
-      ...installJobsSnapshot,
-      [plugin]: { ...job, done: { ok, reason: reason ?? undefined, code: code ?? undefined } },
-    };
+    installJobsSnapshot = { ...installJobsSnapshot, [plugin]: { ...job, done: { ok, reason: reason ?? undefined, code: code ?? undefined } } };
     emitInstallJobs();
     if (ok) {
-      const timer = setTimeout(() => {
-        installDismissTimers.delete(plugin);
-        dismissInstallJob(plugin);
-      }, 5000);
-      installDismissTimers.set(plugin, timer);
+      installDismissTimers.set(plugin, setTimeout(() => { installDismissTimers.delete(plugin); dismissInstallJob(plugin); }, 5000));
     }
   }
 });
@@ -633,42 +640,16 @@ export function usePlugins() {
 }
 
 /** Shared hub metadata that reloads automatically when the hub name changes or reconnects. */
-export function useHubInfo(_deps: unknown[] = [], canLoad?: () => boolean) {
-  return useSharedHubResource<HubInfo>(HUB_INFO_KEY, loadHubInfo, isHubInfoEvent, {
-    canLoad,
-    pinned: true,
-  });
-}
-
+export const useHubInfo = (_deps: unknown[] = [], canLoad?: () => boolean) =>
+  useSharedHubResource<HubInfo>(HUB_INFO_KEY, loadHubInfo, isHubInfoEvent, { canLoad, pinned: true });
 /** Shared work groups list, enabled only when the hub supports `work`. */
-export function useWorks(enabled = true) {
-  return useSharedHubResource<Work[]>(WORKS_KEY, loadWorks, isWorkEvent, {
-    enabled,
-    pinned: true,
-  });
-}
-
+export const useWorks = (enabled = true) =>
+  useSharedHubResource<Work[]>(WORKS_KEY, loadWorks, isWorkEvent, { enabled, pinned: true });
 /** Canonical shared hooks used across multiple views. */
-export function useSharedAgents() {
-  return useSharedHubResource<Agent[]>(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
-}
-
-export function useSharedNodes() {
-  return useSharedHubResource<RemoteNodeInfo[]>(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
-}
-
-export function useSharedQuestions() {
-  return useSharedHubResource<ListQuestionsResponse>(QUESTIONS_KEY, loadQuestions, isQuestionEvent, {
-    pinned: true,
-  });
-}
-
-export function useSharedNetwork() {
-  return useSharedHubResource<NetworkOverview>(NETWORK_KEY, loadNetwork, isNetworkEvent, {
-    pinned: true,
-  });
-}
-
+export const useSharedAgents = () => useSharedHubResource<Agent[]>(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
+export const useSharedNodes = () => useSharedHubResource<RemoteNodeInfo[]>(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
+export const useSharedQuestions = () => useSharedHubResource<ListQuestionsResponse>(QUESTIONS_KEY, loadQuestions, isQuestionEvent, { pinned: true });
+export const useSharedNetwork = () => useSharedHubResource<NetworkOverview>(NETWORK_KEY, loadNetwork, isNetworkEvent, { pinned: true });
 export function seedNetworkOverview(data: NetworkOverview): void {
   fallbackPredicates.set(NETWORK_KEY, isNetworkEvent);
   hubCache.seed(NETWORK_KEY, data, loadNetwork, { pinned: true });
@@ -713,39 +694,25 @@ export function useHubData<T>(
     reload();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline: number | undefined;
-    const schedule = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      const now = Date.now();
-      if (deadline === undefined) deadline = now + 400;
-      const remaining = deadline - now;
-      if (remaining <= 0) {
-        deadline = undefined;
-        reload();
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = undefined;
-        deadline = undefined;
-        reload();
-      }, Math.min(250, remaining));
-    };
-    const offEvent = onHubEvent((e) => relevantRef.current(e) && schedule());
-    const offReset = onHubReset(() => {
+    const clearPending = () => {
       clearTimeout(timer);
       timer = undefined;
       deadline = undefined;
-      applied.current = generation.current;
-      setState({ loading: true });
-    });
+    };
+    const schedule = () => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      const now = Date.now();
+      if (deadline === undefined) deadline = now + 400;
+      const remaining = deadline - now;
+      if (remaining <= 0) { deadline = undefined; reload(); return; }
+      timer = setTimeout(() => { clearPending(); reload(); }, Math.min(250, remaining));
+    };
+    const offEvent = onHubEvent((e) => relevantRef.current(e) && schedule());
+    const offReset = onHubReset(() => { clearPending(); applied.current = generation.current; setState({ loading: true }); });
     let prev = status;
     const onStatus = () => {
       if (status !== "connected") {
-        clearTimeout(timer);
-        timer = undefined;
-        deadline = undefined;
+        clearPending();
         applied.current = generation.current;
         // Keep rendered data across transient mobile disconnects; onHubReset wipes on hub switch.
         setState((s) => (s.data !== undefined ? s : { loading: true }));
