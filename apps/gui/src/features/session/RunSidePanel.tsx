@@ -10,7 +10,7 @@ import { Avatar, Icon, displayName, firstSentence } from "../../components";
 import { InlineNeeds } from "../../inlineask";
 import { canReset, isExhausted } from "../../lib/continuation";
 import { stClass, type Word } from "../../lib/taskWord";
-import { linesOf, runWord } from "./model";
+import { linesOf, runWord, summarizeRunDiff } from "./runModel";
 import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
 import styles from "./Session.module.css";
@@ -318,6 +318,8 @@ export function RunSideView({
   teamPanel,
   onContinue,
   onSavePolicy,
+  onOpenChanges,
+  onOpenFiles,
 }: {
   run: Run;
   tasks: Task[];
@@ -330,11 +332,31 @@ export function RunSideView({
   teamPanel: ReactNode;
   onContinue: () => Promise<void>;
   onSavePolicy: (body: { plan_approval?: PlanApproval; land?: LandPolicy }) => Promise<Run["config"]["policy"]>;
+  onOpenChanges?: () => void;
+  onOpenFiles?: () => void;
 }) {
   const { narrow } = useSideSlot();
   const [all, setAll] = useState(false);
   const lines = linesOf(run, tasks, agents);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
+  const diffInfo = summarizeRunDiff(run, tasks);
+  const filesRow =
+    (diffInfo.hasDiff && onOpenChanges) || (diffInfo.hasRepo && onOpenFiles) ? (
+      <div className={styles.runFilesRow}>
+        {diffInfo.hasDiff && onOpenChanges && (
+          <button type="button" className={styles.runFilesBtn} onClick={onOpenChanges} title="查看这一轮的分支与代码改动">
+            <Icon name="diff" size={13} />
+            <span>{diffInfo.changedTaskCount > 0 ? `改动 (${diffInfo.changedTaskCount})` : "查看改动"}</span>
+          </button>
+        )}
+        {diffInfo.hasRepo && onOpenFiles && (
+          <button type="button" className={styles.runFilesBtn} onClick={onOpenFiles} title="浏览工作区文件">
+            <Icon name="folder" size={13} />
+            <span>浏览文件</span>
+          </button>
+        )}
+      </div>
+    ) : null;
 
   if (narrow) {
     const word = runWord(run, tasks);
@@ -364,6 +386,7 @@ export function RunSideView({
           <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
         )}
         <RoundSettings run={run} onSavePolicy={onSavePolicy} />
+        {filesRow}
         {teamPanel}
       </div>
     );
@@ -380,6 +403,7 @@ export function RunSideView({
       <RunNeedsView run={run} asks={asks} agents={agents} place="side" onContinue={onContinue} />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} onSavePolicy={onSavePolicy} />
+      {filesRow}
       {teamPanel}
     </div>
   );

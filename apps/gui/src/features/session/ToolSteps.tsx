@@ -9,9 +9,10 @@ import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { duration, failed, stepLine, type ActionTool, type Step } from "../../lib/workGroups";
 import { StepProducts } from "../../stepproducts";
 import { ToolImages } from "../../toolimages";
-import { actionCardModel, needsToolDetail } from "./model";
+import { actionCardModel, needsToolDetail, summarizeProcessSteps } from "./model";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
+import styles from "./Session.module.css";
 
 const LIVE_LINES = 4;
 const OPEN_LINES = 400;
@@ -102,17 +103,18 @@ export function Steps({
     live?.(shown);
   }, [live, shown]);
   const bad = steps.some(failed);
+  const summary = useMemo(() => summarizeProcessSteps(steps), [steps]);
   return (
     <div className="steps ca-proc">
       <button
         type="button"
-        className={`ca-proc-toggle ${bad ? "bad" : ""}`}
+        className={`ca-proc-toggle ${styles.procToggle} ${bad ? "bad" : ""}`}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        title={bad ? "有一步没有成功，展开看原因" : "工具调用、命令和读写的文件"}
+        title={bad ? `${summary}（有一步没有成功，展开看原因）` : summary}
       >
         <ChevronRight size={14} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="ca-proc-chev" />
-        过程
+        <span className={styles.procSummary}>{summary}</span>
       </button>
       {open && (
         <div className="ca-proc-list">

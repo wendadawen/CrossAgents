@@ -9,6 +9,7 @@ import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache } from "../../hub";
 import { failureText, resetBody } from "../../lib/continuation";
 import { useNodePlugins } from "../../nodes";
+import { openTool } from "../../panes";
 import { applyPermission } from "../../permissionPicks";
 import { isRunActive, stopProjectRun, useStoppingRun } from "../../runTree";
 import { createAgentOn, createTeammate } from "../../teamAgents";
@@ -194,6 +195,8 @@ export function RunSide({
       }
       onContinue={() => resetContinuation(run.id)}
       onSavePolicy={(body) => savePolicy(run.id, body)}
+      onOpenChanges={() => openTool("graph", { run: run.id })}
+      onOpenFiles={() => openTool("files", { run: run.id })}
     />
   );
 }

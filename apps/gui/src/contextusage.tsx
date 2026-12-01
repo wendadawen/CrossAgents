@@ -252,7 +252,7 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
         <p className="ctx-menu-empty">还没有报告用量：{displayName(agent)} 跑完一轮后才有上下文数据。</p>
       )}
       <div className="ctx-menu-act">
-        <button className="small" disabled={compact.busy || !!compact.blocked} onClick={() => void compact.compact()} title={compact.blocked ?? "让 agent 把历史压缩成摘要，腾出上下文"}>
+        <button type="button" className="small" disabled={compact.busy || !!compact.blocked} onClick={() => void compact.compact()} title={compact.blocked ?? "让 agent 把历史压缩成摘要，腾出上下文"}>
           {compact.busy ? "压缩中…" : "压缩上下文"}
         </button>
         {why && <span className="ctx-why">{why}</span>}

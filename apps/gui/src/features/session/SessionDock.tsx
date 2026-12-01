@@ -16,6 +16,7 @@ import { replaceNavigate } from "../../router";
 import { NeedsYouStrip, RunStrip } from "../../strips";
 import { Composer, QueuePanel } from "../../views/SessionComposer";
 import { SessionModeration } from "../../views/SessionModeration";
+import styles from "./Session.module.css";
 
 /** Bottom dock of a conversation: pending questions, strips, queue, error/moderation bars, and composer. */
 export function SessionDock({
@@ -115,7 +116,7 @@ export function SessionDock({
   }, [questionId, questions.data, agent.id, touch]);
 
   return (
-    <div className="dock">
+    <div className={`dock ${styles.dock}`}>
       {!hasOnClose && !hasSide && (
         <div className="dock-asks" ref={questionArea}>
           <QuestionCards agents={everyone} from={agent.id} />
