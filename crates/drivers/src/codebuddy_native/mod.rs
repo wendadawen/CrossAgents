@@ -20,18 +20,18 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, EgressPolicy,
-    SessionSpec,
+    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, SessionSpec,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use crate::claude_native::ClaudeNativeDriver;
-use crate::claude_native::dialect::StreamJsonHooks;
+use crate::claude_native::dialect::{
+    StreamJsonHooks, adopt_project_transcript, check_cli_available, find_project_transcript,
+    prepare_flavor_command, prepare_flavor_env, withheld_env_for,
+};
 use crate::claude_native::wire::{self, Flavor, Start};
 use crate::locate::Cli;
-use crate::process::{check_proxy, hide_console, system_proxy_env_for, without_internal_env};
 
 /// How long [`probe`] waits for the CLI to answer `initialize`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -92,14 +92,7 @@ impl CodebuddyNativeDriver {
     /// spawn `codebuddy`. Asked per session: the CLI may have been installed (or removed)
     /// since the hub started.
     fn check(&self, spec: &SessionSpec) -> Result<(), CoreError> {
-        if spec.command.is_none() && !self.inner.installed() {
-            let message = self
-                .missing
-                .clone()
-                .unwrap_or_else(|| format!("the {} CLI is not installed", self.inner.name()));
-            return Err(CoreError::Agent(message));
-        }
-        Ok(())
+        check_cli_available(&self.inner, self.missing.as_deref(), spec)
     }
 }
 
@@ -248,28 +241,12 @@ pub fn cached_model_efforts(
 /// from wherever it is; a session already there is left alone. `env` is the session's
 /// own, which may move the home.
 pub(crate) fn adopt_transcript(session_id: &str, cwd: &Path, env: &[(String, String)]) {
-    let Some(projects) = home(env).map(|home| home.join("projects")) else {
-        return;
-    };
-    let target = projects
-        .join(project_folder(cwd))
-        .join(format!("{session_id}.jsonl"));
-    if target.is_file() {
-        return;
-    }
-    let Some(source) = find_transcript(&projects, session_id) else {
-        return;
-    };
-    let copied = target
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::copy(&source, &target));
-    if let Err(err) = copied {
-        tracing::warn!(
-            "cannot copy CodeBuddy session {session_id} to {}: {err}",
-            target.display()
-        );
-    }
+    adopt_project_transcript(
+        home(env).map(|home| home.join("projects")),
+        project_folder(cwd),
+        session_id,
+        "CodeBuddy",
+    );
 }
 
 /// Writes session `from`, up to and including its message `at` (all of it without one), as
@@ -285,7 +262,7 @@ pub(crate) fn fork_transcript(
     let projects = home(env)
         .map(|home| home.join("projects"))
         .ok_or_else(|| CoreError::Agent("cannot find CodeBuddy's home".into()))?;
-    let source = find_transcript(&projects, from).ok_or_else(|| CoreError::NotFound {
+    let source = find_project_transcript(&projects, from).ok_or_else(|| CoreError::NotFound {
         kind: "codebuddy session",
         id: from.to_owned(),
     })?;
@@ -323,17 +300,6 @@ pub(crate) fn fork_transcript(
         .map_err(|e| CoreError::Agent(format!("cannot write {}: {e}", target.display())))
 }
 
-/// `<projects>/<any folder>/<session_id>.jsonl`.
-fn find_transcript(projects: &Path, session_id: &str) -> Option<PathBuf> {
-    let file = format!("{session_id}.jsonl");
-    std::fs::read_dir(projects)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path().join(&file))
-        .find(|path| path.is_file())
-}
-
 /// CodeBuddy's home for a session with environment `env`: its `CODEBUDDY_CONFIG_DIR`, else
 /// [`default_home`] (of its user's home, when `env` moves that). An inherited
 /// `CODEBUDDY_CONFIG_DIR` does not count: sessions are started without it.
@@ -364,10 +330,7 @@ pub fn default_home() -> Option<PathBuf> {
 /// The inherited variables a CodeBuddy process is started without (see
 /// [`Flavor::withholds`]), for processes this module does not start itself.
 pub fn withheld_env() -> Vec<String> {
-    std::env::vars_os()
-        .map(|(key, _)| key.to_string_lossy().into_owned())
-        .filter(|key| Flavor::Codebuddy.withholds(key))
-        .collect()
+    withheld_env_for(Flavor::Codebuddy)
 }
 
 /// Prepare a CodeBuddy child's environment. Empty auth overrides mean "use this
@@ -375,18 +338,11 @@ pub fn withheld_env() -> Vec<String> {
 /// explicit credential. Remove those variables, including inherited values,
 /// rather than passing empty strings. Nonempty credentials remain supported.
 pub fn prepare_env(env: &mut Vec<(String, String)>) -> Vec<String> {
-    let mut remove = withheld_env();
-    env.retain(|(key, value)| {
-        let empty_auth = value.is_empty()
-            && ["CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"]
-                .iter()
-                .any(|auth| key.eq_ignore_ascii_case(auth));
-        if empty_auth {
-            remove.push(key.clone());
-        }
-        !empty_auth
-    });
-    remove
+    prepare_flavor_env(
+        Flavor::Codebuddy,
+        &["CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"],
+        env,
+    )
 }
 
 /// The arguments that make the CLI serve its web UI on `port` of this machine without a
@@ -406,42 +362,27 @@ pub fn serve_args(port: u16) -> Vec<String> {
 /// `env` is added to what it inherits, of which the enclosing session's `CODEBUDDY_*` is
 /// withheld as for sessions.
 pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value, CoreError> {
-    let (program, extra) = command
-        .split_first()
-        .ok_or_else(|| CoreError::Agent("empty codebuddy launch command".into()))?;
-    // The CLI cannot answer `initialize` without reaching its API through the proxy.
-    let api_host = Flavor::Codebuddy.api_host(env);
-    // The hub passes the account's policy in `env`; a CodeBuddy login is domestic and keeps
-    // the direct fallback unless the account says otherwise.
-    let egress = EgressPolicy::from_env(env)
-        .unwrap_or_else(|| EgressPolicy::default_for_provider(Flavor::Codebuddy.program()));
-    let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    process_env.extend(direct);
-    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-    let mut child = Command::new(program);
-    for key in prepare_env(&mut process_env) {
-        child.env_remove(key);
-    }
-    child.args(extra).args([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--strict-mcp-config",
-    ]);
-    child.env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
-    crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
-    child.current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    hide_console(&mut child);
+    let program = command.first().map(String::as_str).unwrap_or_default();
+    let mut child = prepare_flavor_command(
+        Flavor::Codebuddy,
+        &["CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN"],
+        command,
+        env,
+        true,
+        "empty codebuddy launch command",
+    )
+    .await?;
+    child
+        .args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--strict-mcp-config",
+        ])
+        .stdin(Stdio::piped());
     let mut child = child
         .spawn()
         .map_err(|e| CoreError::Agent(format!("cannot start {program}: {e}")))?;

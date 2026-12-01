@@ -110,11 +110,10 @@ impl QoderAccounts {
         if !status.logged_in {
             return (status, Vec::new());
         }
-        let (models_res, usage_res) = tokio::join!(
-            qoder_native::list_models(&command, &env),
-            qoder_native::probe_usage(&command, &env),
-        );
-        let models = match models_res {
+        // Upstream `qodercli >= 1.1.101` does not support `get_usage_info` in headless
+        // stream-json mode; skip the doomed 3s probe and keep status + model discovery fast.
+        status.note = Some("Qoder CLI 暂不支持读取额度".into());
+        let models = match qoder_native::list_models(&command, &env).await {
             Ok(list) => list
                 .into_iter()
                 .map(|(id, name)| ModelInfo {
@@ -130,31 +129,6 @@ impl QoderAccounts {
                 .collect(),
             Err(_) => Vec::new(),
         };
-        match usage_res {
-            Ok(usage) => {
-                if let Some(limits) = wire::qoder_usage_limits(&usage) {
-                    status.rate_limits = limits.windows;
-                    status.limit_reached = limits.reached.is_some();
-                    status.credits = limits.credits;
-                    status.limits = limits.by_limit;
-                    status.plan = status.plan.or(limits.plan);
-                } else if let Some(err) = usage.get("usage_error").and_then(Value::as_str) {
-                    status.note = Some(err.to_owned());
-                }
-                if status.subscription_until.is_none() {
-                    status.subscription_until = wire::qoder_subscription_until(&usage);
-                }
-                status.source = Some(DataSource::Live);
-                status.as_of = Some(Utc::now());
-            }
-            Err(err) => {
-                if err.to_string().contains("did not answer") {
-                    status.note = Some("Qoder CLI 当前版本暂未开放独立额度查询".into());
-                } else {
-                    status.note = Some(format!("cannot read quota: {err}"));
-                }
-            }
-        }
         (status, models)
     }
 }
@@ -562,5 +536,67 @@ mod tests {
         assert_eq!(usage.totals.reasoning_output_tokens, 10);
         assert!((usage.totals.credits - 0.5).abs() < 1e-9);
         assert!(scan_transcript(&dir.join("empty.jsonl")).is_none());
+    }
+
+    #[tokio::test]
+    async fn status_skips_headless_usage_probe_and_reports_unsupported_note_fast() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("mock-qodercli.sh");
+        #[cfg(not(windows))]
+        let cmd = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(
+                &script,
+                r#"#!/bin/sh
+if [ "$1" = "status" ]; then
+  printf '{"logged_in":true,"login_method":"browser","email":"u@example.com","plan":"Pro"}\n'
+  exit 0
+fi
+if [ "$1" = "--list-models" ]; then
+  printf 'MODEL\nAuto\nUltimate\n'
+  exit 0
+fi
+sleep 10
+exit 2
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            vec![script.display().to_string()]
+        };
+        #[cfg(windows)]
+        let cmd = {
+            let ps = dir.path().join("mock-qodercli.ps1");
+            std::fs::write(
+                &ps,
+                r#"
+if ($args[0] -eq 'status') { Write-Output '{"logged_in":true,"login_method":"browser","email":"u@example.com","plan":"Pro"}'; exit 0 }
+if ($args[0] -eq '--list-models') { Write-Output "MODEL`nAuto`nUltimate"; exit 0 }
+Start-Sleep -Seconds 10; exit 2
+"#,
+            )
+            .unwrap();
+            vec![
+                "powershell".into(),
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-File".into(),
+                ps.display().to_string(),
+            ]
+        };
+        let provider = QoderAccounts::new(Some(cmd));
+        let acct = account(dir.path().to_path_buf());
+        let started = std::time::Instant::now();
+        let status = provider.status(&acct).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(status.logged_in);
+        assert_eq!(status.plan.as_deref(), Some("Pro"));
+        assert_eq!(status.note.as_deref(), Some("Qoder CLI 暂不支持读取额度"));
+        let models = provider.models(&acct).await;
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["auto", "ultimate"]
+        );
     }
 }

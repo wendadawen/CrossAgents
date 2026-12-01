@@ -16,23 +16,20 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, EgressPolicy,
-    SessionSpec,
+    Capabilities, CliStatus, CoreError, Driver, DriverKind, DriverSession, SessionSpec,
 };
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use serde_json::Value;
 
 use crate::claude_native::ClaudeNativeDriver;
-use crate::claude_native::dialect::StreamJsonHooks;
-use crate::claude_native::wire::{self, Flavor};
+use crate::claude_native::dialect::{
+    StreamJsonHooks, adopt_project_transcript, check_cli_available, prepare_flavor_command,
+    prepare_flavor_env, withheld_env_for,
+};
+use crate::claude_native::wire::Flavor;
 use crate::locate::Cli;
-use crate::process::{check_proxy, hide_console, system_proxy_env_for, without_internal_env};
 
 /// How long `qodercli status -o json` and `qodercli --list-models` may take.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(12);
-/// How long [`probe_usage`] waits for `initialize` and `get_usage_info`.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct QoderHooks;
 
@@ -102,14 +99,7 @@ impl QoderNativeDriver {
     }
 
     fn check(&self, spec: &SessionSpec) -> Result<(), CoreError> {
-        if spec.command.is_none() && !self.inner.installed() {
-            let message = self
-                .missing
-                .clone()
-                .unwrap_or_else(|| format!("the {} CLI is not installed", self.inner.name()));
-            return Err(CoreError::Agent(message));
-        }
-        Ok(())
+        check_cli_available(&self.inner, self.missing.as_deref(), spec)
     }
 }
 
@@ -197,38 +187,12 @@ impl Driver for QoderNativeDriver {
 /// forking into another working directory (such as a run worktree) may not find a transcript
 /// written in the original directory. Copy it into the new directory's folder when absent.
 pub(crate) fn adopt_transcript(session_id: &str, cwd: &Path, env: &[(String, String)]) {
-    let Some(projects) = home(env).map(|home| home.join("projects")) else {
-        return;
-    };
-    let target = projects
-        .join(project_folder(cwd))
-        .join(format!("{session_id}.jsonl"));
-    if target.is_file() {
-        return;
-    }
-    let Some(source) = find_transcript(&projects, session_id) else {
-        return;
-    };
-    let copied = target
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::copy(&source, &target));
-    if let Err(err) = copied {
-        tracing::warn!(
-            "cannot copy Qoder session {session_id} to {}: {err}",
-            target.display()
-        );
-    }
-}
-
-fn find_transcript(projects: &Path, session_id: &str) -> Option<PathBuf> {
-    let file = format!("{session_id}.jsonl");
-    std::fs::read_dir(projects)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path().join(&file))
-        .find(|path| path.is_file())
+    adopt_project_transcript(
+        home(env).map(|home| home.join("projects")),
+        project_folder(cwd),
+        session_id,
+        "Qoder",
+    );
 }
 
 /// Qoder's config directory for a session with environment `env`: its `QODER_CONFIG_DIR`.
@@ -251,27 +215,13 @@ pub fn default_home() -> Option<PathBuf> {
 
 /// The inherited variables a Qoder process is started without (see [`Flavor::withholds`]).
 pub fn withheld_env() -> Vec<String> {
-    std::env::vars_os()
-        .map(|(key, _)| key.to_string_lossy().into_owned())
-        .filter(|key| Flavor::Qoder.withholds(key))
-        .collect()
+    withheld_env_for(Flavor::Qoder)
 }
 
 /// Prepare a Qoder child's environment: withhold enclosing `QODER_*` session variables and
 /// convert empty credential overrides into `env_remove` so saved logins win cleanly.
 pub fn prepare_env(env: &mut Vec<(String, String)>) -> Vec<String> {
-    let mut remove = withheld_env();
-    env.retain(|(key, value)| {
-        let empty_auth = value.is_empty()
-            && AUTH_ENV_VARS
-                .iter()
-                .any(|auth| key.eq_ignore_ascii_case(auth));
-        if empty_auth {
-            remove.push(key.clone());
-        }
-        !empty_auth
-    });
-    remove
+    prepare_flavor_env(Flavor::Qoder, &AUTH_ENV_VARS, env)
 }
 
 /// The folder name `qodercli` uses under `projects/` for `cwd`: matches `tf(cwd)` in
@@ -312,30 +262,17 @@ fn base36(mut n: u64) -> String {
 /// Runs `qodercli status -o json` for an account's environment. `None` when `qodercli`
 /// cannot run or prints non-JSON output.
 pub async fn auth_status(command: &[String], env: &[(String, String)]) -> Option<Value> {
-    let (program, extra) = command.split_first()?;
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    if crate::socks5_bridge::rewrite_proxy_env(&mut process_env)
-        .await
-        .is_err()
-    {
-        return None;
-    }
-    let remove = prepare_env(&mut process_env);
-    let mut cmd = Command::new(program);
-    for key in remove {
-        cmd.env_remove(key);
-    }
-    cmd.args(extra).args(["status", "-o", "json"]);
-    cmd.env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
-    crate::process::apply_cli_path_with_env(&mut cmd, Path::new(program), &process_env);
-    cmd.current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    hide_console(&mut cmd);
+    let mut cmd = prepare_flavor_command(
+        Flavor::Qoder,
+        &AUTH_ENV_VARS,
+        command,
+        env,
+        false,
+        "empty qodercli launch command",
+    )
+    .await
+    .ok()?;
+    cmd.args(["status", "-o", "json"]);
     let output = tokio::time::timeout(QUERY_TIMEOUT, cmd.output())
         .await
         .ok()?
@@ -348,27 +285,17 @@ pub async fn list_models(
     command: &[String],
     env: &[(String, String)],
 ) -> Result<Vec<(String, String)>, CoreError> {
-    let (program, extra) = command
-        .split_first()
-        .ok_or_else(|| CoreError::Agent("empty qodercli launch command".into()))?;
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-    let remove = prepare_env(&mut process_env);
-    let mut cmd = Command::new(program);
-    for key in remove {
-        cmd.env_remove(key);
-    }
-    cmd.args(extra).arg("--list-models");
-    cmd.env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut cmd, &process_env);
-    crate::process::apply_cli_path_with_env(&mut cmd, Path::new(program), &process_env);
-    cmd.current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    hide_console(&mut cmd);
+    let program = command.first().map(String::as_str).unwrap_or_default();
+    let mut cmd = prepare_flavor_command(
+        Flavor::Qoder,
+        &AUTH_ENV_VARS,
+        command,
+        env,
+        false,
+        "empty qodercli launch command",
+    )
+    .await?;
+    cmd.arg("--list-models").stderr(Stdio::piped());
     let output = tokio::time::timeout(QUERY_TIMEOUT, cmd.output())
         .await
         .map_err(|_| CoreError::Agent("qodercli --list-models timed out".into()))?
@@ -453,92 +380,17 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Queries Qoder's live account quota without starting a conversation: spawns headless
-/// stream-json, sends `initialize` + `get_usage_info`, and returns the `get_usage_info` answer.
-pub async fn probe_usage(command: &[String], env: &[(String, String)]) -> Result<Value, CoreError> {
-    let (program, extra) = command
-        .split_first()
-        .ok_or_else(|| CoreError::Agent("empty qodercli launch command".into()))?;
-    let api_host = Flavor::Qoder.api_host(env);
-    let egress = EgressPolicy::from_env(env)
-        .unwrap_or_else(|| EgressPolicy::default_for_provider(Flavor::Qoder.program()));
-    let direct = check_proxy(env, Some(&api_host), egress).await?;
-    let mut process_env = system_proxy_env_for(env);
-    process_env.extend(without_internal_env(env));
-    process_env.extend(direct);
-    crate::socks5_bridge::rewrite_proxy_env(&mut process_env).await?;
-    let remove = prepare_env(&mut process_env);
-    let mut child = Command::new(program);
-    for key in remove {
-        child.env_remove(key);
-    }
-    child.args(extra).args([
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--strict-mcp-config",
-        "--setting-sources",
-        wire::DEFAULT_SETTING_SOURCES,
-    ]);
-    child.env("DISABLE_AUTOUPDATER", "1");
-    crate::process::apply_env_with_proxy_overrides(&mut child, &process_env);
-    crate::process::apply_cli_path_with_env(&mut child, Path::new(program), &process_env);
-    child.current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    hide_console(&mut child);
-    let mut child = child
-        .spawn()
-        .map_err(|e| CoreError::Agent(format!("cannot start {program}: {e}")))?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let ask = async {
-        for (id, request) in [
-            ("init", json!({ "subtype": "initialize" })),
-            ("usage", json!({ "subtype": "get_usage_info" })),
-        ] {
-            let mut line = wire::control_request(id, request).to_string();
-            line.push('\n');
-            stdin.write_all(line.as_bytes()).await?;
-        }
-        stdin.flush().await?;
-        let mut lines = BufReader::new(stdout).lines();
-        let (mut init_ok, mut usage) = (false, None);
-        while let Some(line) = lines.next_line().await? {
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            match wire::control_answer(&message) {
-                Some((id, Ok(_))) if id == "init" => init_ok = true,
-                Some((id, Err(err))) if id == "init" => {
-                    return Ok::<_, std::io::Error>(Err(err));
-                }
-                Some((id, answer)) if id == "usage" => usage = Some(answer),
-                _ => {}
-            }
-            if init_ok && let Some(usage) = &usage {
-                return Ok(usage.clone());
-            }
-        }
-        Err(std::io::Error::other("qodercli exited before answering"))
-    };
-    let answer = tokio::time::timeout(PROBE_TIMEOUT, ask).await;
-    let _ = child.start_kill();
-    match answer {
-        Ok(Ok(Ok(usage))) => Ok(usage),
-        Ok(Ok(Err(err))) => Err(CoreError::Agent(err)),
-        Ok(Err(err)) => Err(CoreError::Agent(err.to_string())),
-        Err(_) => Err(CoreError::Agent("qodercli did not answer".into())),
-    }
+/// Upstream `qodercli >= 1.1.101` does not support `get_usage_info` in headless
+/// `-p --input-format stream-json` mode, so skip spawning a doomed 3s probe and return
+/// immediately.
+pub async fn probe_usage(_command: &[String], _env: &[(String, String)]) -> Result<Value, CoreError> {
+    Err(CoreError::Agent("Qoder CLI 暂不支持读取额度".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn empty_auth_overrides_remove_credentials_instead_of_setting_empty_values() {

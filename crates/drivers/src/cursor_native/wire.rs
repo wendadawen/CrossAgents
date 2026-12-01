@@ -9,6 +9,8 @@ use crossagents_core::{
 };
 use serde_json::Value;
 
+use crate::stream_turn::TextEmissionTracker;
+
 pub struct ChatArgs<'a> {
     pub session_id: &'a str,
     pub cwd: &'a Path,
@@ -62,6 +64,7 @@ pub struct Turn {
     /// Raw `usage` object from the terminal `result` event. Present in both
     /// installed CLI versions; the per-turn token source in headless mode.
     pub usage: Option<Value>,
+    text_emitted: TextEmissionTracker,
     tools: HashMap<String, Value>,
 }
 
@@ -84,13 +87,15 @@ impl Turn {
             "assistant"
                 if raw.get("timestamp_ms").is_some() && raw.get("model_call_id").is_none() =>
             {
-                for content in raw["message"]["content"].as_array().into_iter().flatten() {
-                    if let Some(text) = content["text"].as_str().filter(|s| !s.is_empty()) {
-                        events.push(SessionEventKind::Output {
-                            stream: OutputStream::Text,
-                            text: text.into(),
-                        });
-                    }
+                if emit_assistant_content(&raw, &mut events) {
+                    self.text_emitted.mark_emitted();
+                }
+            }
+            "assistant" if !self.text_emitted.has_emitted() => {
+                // Fallback for models (e.g. Grok 4.7) that omit `timestamp_ms` or emit only
+                // a `model_call_id` assistant payload without prior streaming deltas.
+                if emit_assistant_content(&raw, &mut events) {
+                    self.text_emitted.mark_emitted();
                 }
             }
             "tool_call" => events = self.tool(&raw),
@@ -107,6 +112,13 @@ impl Turn {
                     events.push(SessionEventKind::Error {
                         message: text(&raw, "result")
                             .unwrap_or_else(|| "Cursor reported an error".into()),
+                    });
+                } else if let Some(fallback) =
+                    self.text_emitted.take_fallback(raw["result"].as_str())
+                {
+                    events.push(SessionEventKind::Output {
+                        stream: OutputStream::Text,
+                        text: fallback.into(),
                     });
                 }
                 // `result` repeats all deltas; `duration_ms` is not token usage,
@@ -252,6 +264,20 @@ impl Turn {
     }
 }
 
+fn emit_assistant_content(raw: &Value, events: &mut Vec<SessionEventKind>) -> bool {
+    let mut emitted = false;
+    for content in raw["message"]["content"].as_array().into_iter().flatten() {
+        if let Some(text) = content["text"].as_str().filter(|s| !s.is_empty()) {
+            events.push(SessionEventKind::Output {
+                stream: OutputStream::Text,
+                text: text.into(),
+            });
+            emitted = true;
+        }
+    }
+    emitted
+}
+
 fn text(value: &Value, key: &str) -> Option<String> {
     value[key].as_str().map(str::to_owned)
 }
@@ -293,7 +319,10 @@ mod tests {
             turn.session_id.as_deref(),
             Some("c6b62c6f-7ead-4fd6-9922-e952131177ff")
         );
-        assert_eq!(turn.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"duration_api_ms":5234,"is_error":false,"result":"all text","session_id":"chat","request_id":"request"}"#), Line::Skip);
+        assert_eq!(
+            output(turn.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"duration_api_ms":5234,"is_error":false,"result":"all text","session_id":"chat","request_id":"request"}"#)),
+            "all text"
+        );
         assert_eq!(turn.stop_reason, Some(StopReason::EndTurn));
         assert_eq!(turn.session_id.as_deref(), Some("chat"));
         assert_eq!(turn.request_id.as_deref(), Some("request"));
@@ -310,8 +339,8 @@ mod tests {
         // must not be mistaken for usage.
         let mut with_usage = Turn::default();
         assert_eq!(
-            with_usage.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"duration_api_ms":5234,"is_error":false,"result":"ok","session_id":"chat","usage":{"inputTokens":7730,"outputTokens":22,"cacheReadTokens":3968,"cacheWriteTokens":0,"reasoningTokens":21}}"#),
-            Line::Skip
+            output(with_usage.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"duration_api_ms":5234,"is_error":false,"result":"ok","session_id":"chat","usage":{"inputTokens":7730,"outputTokens":22,"cacheReadTokens":3968,"cacheWriteTokens":0,"reasoningTokens":21}}"#)),
+            "ok"
         );
         let usage = with_usage.usage.expect("usage captured");
         assert_eq!(usage["inputTokens"], json!(7730));
@@ -321,8 +350,8 @@ mod tests {
 
         let mut without_usage = Turn::default();
         assert_eq!(
-            without_usage.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"is_error":false,"result":"ok","session_id":"chat"}"#),
-            Line::Skip
+            output(without_usage.line(r#"{"type":"result","subtype":"success","duration_ms":5234,"is_error":false,"result":"ok","session_id":"chat"}"#)),
+            "ok"
         );
         assert!(without_usage.usage.is_none());
     }
@@ -445,5 +474,64 @@ mod tests {
         assert_eq!(detail.command.as_deref(), Some("cargo test"));
         assert_eq!(detail.output.as_deref(), Some("ok\n"));
         assert_eq!(detail.exit_code, Some(0));
+    }
+
+    #[test]
+    fn non_timestamped_assistant_and_result_only_turns_emit_fallback_without_duplication() {
+        // Case 1: Grok-like non-timestamped assistant followed by result -> emits once.
+        let mut turn = Turn::default();
+        assert_eq!(
+            output(turn.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"grok reply"}]}}"#)),
+            "grok reply"
+        );
+        assert_eq!(
+            turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"grok reply"}"#),
+            Line::Skip
+        );
+        assert_eq!(turn.stop_reason, Some(StopReason::EndTurn));
+
+        // Case 2: `model_call_id` assistant without prior deltas -> emits once, skips summary & result.
+        let mut turn = Turn::default();
+        assert_eq!(
+            output(turn.line(r#"{"type":"assistant","timestamp_ms":1,"model_call_id":"m1","message":{"content":[{"type":"text","text":"call flush"}]}}"#)),
+            "call flush"
+        );
+        assert_eq!(
+            turn.line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"call flush"}]}}"#),
+            Line::Skip
+        );
+        assert_eq!(
+            turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"call flush"}"#),
+            Line::Skip
+        );
+
+        // Case 3: Result-only turn with non-empty text emits fallback; empty result skips.
+        let mut turn = Turn::default();
+        assert_eq!(
+            output(turn.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"only in result"}"#)),
+            "only in result"
+        );
+        let mut empty_result = Turn::default();
+        assert_eq!(
+            empty_result.line(r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#),
+            Line::Skip
+        );
+        assert_eq!(empty_result.stop_reason, Some(StopReason::EndTurn));
+    }
+
+    #[test]
+    fn error_result_emits_error_and_never_text_fallback() {
+        let mut turn = Turn::default();
+        let Line::Events(events) = turn.line(
+            r#"{"type":"result","subtype":"error","is_error":true,"result":"quota exceeded"}"#,
+        ) else {
+            panic!("expected error event");
+        };
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0].kind,
+            SessionEventKind::Error { message } if message == "quota exceeded"
+        ));
+        assert_eq!(turn.stop_reason, Some(StopReason::Error));
     }
 }

@@ -33,9 +33,13 @@ use crate::process::{
     apply_cli_path_with_env, apply_env_with_proxy_overrides, check_proxy, system_proxy_env_for,
     without_internal_env,
 };
+use crate::stream_turn::{TurnTermination, read_turn_lines};
 use wire::{ChatArgs, Line, Turn};
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
+/// Cursor CLI can keep stdout pipes open after printing `"type": "result"`; drain briefly
+/// for trailing lines, then kill the process tree instead of hanging the turn.
+const RESULT_GRACE: Duration = Duration::from_millis(150);
 
 fn validate_platform_permission(
     windows: bool,
@@ -239,7 +243,8 @@ pub struct CursorSession {
     instructions: Mutex<Option<String>>,
     tokens: Mutex<TokenUsage>,
     /// Context windows the CLI's own model list names (`--list-models`), fetched once.
-    windows: tokio::sync::OnceCell<std::collections::HashMap<String, u64>>,
+    windows: Arc<tokio::sync::OnceCell<std::collections::HashMap<String, u64>>>,
+    windows_started: AtomicBool,
     bypass: bool,
     events: mpsc::UnboundedSender<SessionEvent>,
     turn: tokio::sync::Mutex<()>,
@@ -271,7 +276,8 @@ impl CursorSession {
             model: Mutex::new(spec.agent.model.filter(|m| !m.is_empty())),
             instructions: Mutex::new(spec.instructions),
             tokens: Mutex::new(TokenUsage::default()),
-            windows: tokio::sync::OnceCell::new(),
+            windows: Arc::new(tokio::sync::OnceCell::new()),
+            windows_started: AtomicBool::new(false),
             bypass: spec.permission == PermissionPolicy::Bypass,
             events: spec.events,
             turn: tokio::sync::Mutex::new(()),
@@ -341,6 +347,27 @@ impl CursorSession {
         });
     }
 
+    /// Populates [`Self::windows`] asynchronously so `--list-models` (up to 10s) never
+    /// blocks `TurnCompleted`.
+    fn maybe_spawn_windows_fetch(&self, env: Vec<(String, String)>) {
+        if self.windows.initialized()
+            || self
+                .windows_started
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
+            return;
+        }
+        let windows = Arc::clone(&self.windows);
+        let command = self.command.clone();
+        let cwd = self.cwd.clone();
+        tokio::spawn(async move {
+            let _ = windows
+                .get_or_init(|| fetch_windows(&command, &cwd, &env))
+                .await;
+        });
+    }
+
     async fn run(&self, prompt: &Prompt) -> Result<TurnOutcome, CoreError> {
         let _guard = self.turn.lock().await;
         if self.closed.load(Ordering::SeqCst) {
@@ -403,10 +430,14 @@ impl CursorSession {
         }
         let mut turn = Turn::default();
         let mut text_lines = Vec::new();
-        let mut lines = BufReader::new(stdout).lines();
-        loop {
-            match lines.next_line().await {
-                Ok(Some(line)) => match turn.line(&line) {
+        let killed_after_result = match read_turn_lines(
+            stdout,
+            &process,
+            TurnTermination::KillAfterResult {
+                grace: RESULT_GRACE,
+            },
+            |line| {
+                match turn.line(line) {
                     Line::Events(events) => {
                         for event in events {
                             let _ = self.events.send(event);
@@ -414,15 +445,24 @@ impl CursorSession {
                     }
                     Line::Text(text) if text_lines.len() < 20 => text_lines.push(text),
                     _ => {}
-                },
-                Ok(None) => break,
-                Err(err) => {
-                    text_lines.push(format!("Cursor output: {err}"));
-                    break;
                 }
+                turn.stop_reason.is_some()
+            },
+        )
+        .await
+        {
+            Ok(killed) => killed,
+            Err(err) => {
+                text_lines.push(format!("Cursor output: {err}"));
+                false
             }
-        }
-        let exit = process.exit_within(PROCESS_TIMEOUT).await;
+        };
+        let exit_wait = if killed_after_result {
+            Duration::from_secs(5)
+        } else {
+            PROCESS_TIMEOUT
+        };
+        let exit = process.exit_within(exit_wait).await;
         if exit.is_none() {
             process.start_kill();
         }
@@ -446,11 +486,9 @@ impl CursorSession {
             StopReason::Error
         };
         // Emit one cumulative Usage event from `result.usage` before signalling
-        // the turn is complete.
+        // the turn is complete, without letting `--list-models` stall TurnCompleted.
         if turn.usage.is_some() && !self.cancelled.load(Ordering::SeqCst) {
-            self.windows
-                .get_or_init(|| fetch_windows(&self.command, &self.cwd, &list_env))
-                .await;
+            self.maybe_spawn_windows_fetch(list_env);
         }
         self.emit_usage(turn.usage.as_ref());
         let turn_id = turn.request_id;
@@ -1414,6 +1452,88 @@ printf '%s\n' '{"type":"assistant","timestamp_ms":1,"message":{"content":[{"text
             .unwrap();
         session.prompt("three").await.unwrap();
         assert_eq!(drain_usage(&mut rx)[0].1, 0);
+        session.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn lingering_turn_and_grok_fallback_complete_promptly_without_hanging() {
+        let root = tempfile::tempdir().unwrap();
+        let pid_file = root.path().join("turn-pid.txt");
+        let command = mock_cli(
+            root.path(),
+            r#"
+Set-Content -LiteralPath $env:CROSSAGENTS_CURSOR_TEST_PID -Value $PID
+Write-Output '{"type":"assistant","message":{"content":[{"text":"grok fallback reply"}]}}'
+Write-Output '{"type":"result","subtype":"success","is_error":false,"result":"grok fallback reply","session_id":"chat"}'
+Start-Sleep -Seconds 60
+"#,
+            r#"
+echo $$ > "$CROSSAGENTS_CURSOR_TEST_PID"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"text":"grok fallback reply"}]}}' '{"type":"result","subtype":"success","is_error":false,"result":"grok fallback reply","session_id":"chat"}'
+sleep 60
+"#,
+        );
+        let (mut spec, mut rx) = spec(root.path());
+        spec.env.push((
+            "CROSSAGENTS_CURSOR_TEST_PID".into(),
+            pid_file.display().to_string(),
+        ));
+        let session = CursorSession::new("chat".into(), command, spec).unwrap();
+        let started = std::time::Instant::now();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), session.prompt("hi"))
+            .await
+            .expect("turn must not wait for lingering stdout EOF")
+            .unwrap();
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        let mut text = String::new();
+        while let Ok(event) = rx.try_recv() {
+            if let SessionEventKind::Output { text: part, .. } = event.kind {
+                text.push_str(&part);
+            }
+        }
+        assert_eq!(text, "grok fallback reply");
+
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(&pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "lingering turn process {pid} is still alive"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        session.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn slow_list_models_does_not_stall_turn_completed() {
+        let root = tempfile::tempdir().unwrap();
+        let command = mock_cli(
+            root.path(),
+            r#"
+if ($args -contains '--list-models') { Start-Sleep -Seconds 60; exit 0 }
+Write-Output '{"type":"result","subtype":"success","is_error":false,"result":"fast answer","session_id":"chat","usage":{"inputTokens":10,"outputTokens":5}}'
+"#,
+            r#"
+case " $* " in *' --list-models '*) sleep 60; exit 0;; esac
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"fast answer","session_id":"chat","usage":{"inputTokens":10,"outputTokens":5}}'
+"#,
+        );
+        let (spec, mut rx) = spec(root.path());
+        let session = CursorSession::new("chat".into(), command, spec).unwrap();
+        let started = std::time::Instant::now();
+        let outcome = tokio::time::timeout(Duration::from_secs(3), session.prompt("hi"))
+            .await
+            .expect("TurnCompleted must not block on --list-models")
+            .unwrap();
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(drain_usage(&mut rx).len(), 1);
         session.shutdown().await;
     }
 }
