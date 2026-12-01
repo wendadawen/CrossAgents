@@ -3,8 +3,8 @@
 /* A card in 设置 → Git: a fixed-height viewport; when the room is narrow the card grows with its
    three parts stacked (the container is .git-wrap, so the card itself can change). */
 .git-wrap { container-type: inline-size; }
-.git-card { display: flex; flex-direction: column; overflow: hidden; height: min(640px, calc(100dvh - 160px)); min-height: 420px; }
-.git-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); flex: none; }
+.git-card { display: flex; flex-direction: column; overflow: visible; height: min(640px, calc(100dvh - 160px)); min-height: 420px; }
+.git-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; flex: none; }
 .git-project { max-width: min(360px, 100%); min-width: 0; font-family: var(--font-mono); font-size: 12px; }
 .git-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 0; }
 .git-ab { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); }
@@ -12,7 +12,7 @@
 .git-dirty { font-size: 12px; padding: 2px 10px; border-radius: 12px; }
 .git-dirty.dirty { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; font-weight: 600; }
 .git-dirty.clean { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
-.git-dirty-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: min(320px, calc(100vw - 32px)); max-width: min(520px, calc(100vw - 24px)); max-height: 300px; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 4px 16px #0004; }
+.git-dirty-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-menu); min-width: min(280px, calc(100cqw - 24px)); max-width: min(520px, calc(100cqw - 24px), calc(100vw - 24px)); max-height: min(300px, 55dvh); overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-float); }
 .git-dirty-item { display: flex; align-items: center; gap: 8px; padding: 3px 4px; white-space: nowrap; }
 .git-dirty-item code { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .git-state { flex: none; width: 48px; font-size: 11px; text-align: center; border-radius: 4px; padding: 0 4px; background: var(--hover); color: var(--text-2); }
@@ -21,7 +21,7 @@
 .git-state.deleted, .git-state.conflicted, .git-state.unmerged { color: var(--danger-text); background: var(--danger-bg); }
 .git-empty, .git-error { padding: 24px 16px; }
 
-.git-body { display: grid; grid-template-columns: 220px minmax(0, 1.25fr) minmax(0, 1fr); flex: 1; min-height: 0; }
+.git-body { display: grid; grid-template-columns: 220px minmax(0, 1.25fr) minmax(0, 1fr); flex: 1; min-height: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); overflow: hidden; }
 .git-col { min-height: 0; min-width: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .git-col + .git-col { border-left: 1px solid var(--border); }
 .git-col-title { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: none; }
@@ -68,6 +68,7 @@
 
 @container (max-width: 700px) {
   .git-card { height: auto; }
+  .git-top { padding: 10px 12px; gap: 8px; }
   .git-body { grid-template-columns: minmax(0, 1fr); }
   .git-col { overflow: visible; }
   .git-branches { max-height: 220px; overflow: auto; }

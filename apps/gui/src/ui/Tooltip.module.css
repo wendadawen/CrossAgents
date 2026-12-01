@@ -1,6 +1,6 @@
 .wrap { display: inline-flex; }
 .tip {
-  position: fixed; z-index: var(--z-menu); max-width: calc(100vw - var(--space-4)); pointer-events: none;
+  position: fixed; z-index: var(--z-tooltip); max-width: calc(100vw - var(--space-4)); overflow-y: auto; pointer-events: none;
   padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
   background: var(--color-text); color: var(--color-canvas);
   font-size: var(--text-xs); line-height: var(--leading-tight);

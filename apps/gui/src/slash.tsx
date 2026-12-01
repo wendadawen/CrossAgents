@@ -3,10 +3,11 @@
 // the same look as `@` (src/mention.tsx). CrossAgents' own commands come first; the second
 // group is whatever the agent's CLI brings, which the composer can pass in.
 
-import { useEffect, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type KeyboardEvent, type RefObject } from "react";
 import { matchCommands, type SlashCommand, type SlashGroup } from "./lib/slash";
 import { dedupeGroups } from "./lib/slashDedupe";
 import { isImeEvent } from "./lib/ime";
+import { getVisualViewportBox } from "./ui/floating";
 
 /**
  * A command the menu can offer. With `run` it happens on pick (and the input clears); without
@@ -47,6 +48,28 @@ export function useSlash(ref: RefObject<HTMLTextAreaElement | null>, setValue: (
   const at = Math.min(cursor, Math.max(0, shown.length - 1));
   const label = (key: string) => groups.find((g) => g.key === key)?.label ?? key;
   const idOf = (c: SlashCommand) => `${SLASH_MENU_ID}-${c.key.replace(/[^\w-]/g, "-")}`;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const fit = () => {
+      const menuEl = document.getElementById(SLASH_MENU_ID);
+      if (!menuEl) return;
+      const vv = getVisualViewportBox();
+      const anchorTop = ref.current?.getBoundingClientRect().top ?? vv.offsetTop + vv.height;
+      const avail = Math.max(80, Math.floor(anchorTop - vv.offsetTop - 12));
+      menuEl.style.maxHeight = `${Math.min(320, Math.floor(vv.height * 0.42), avail)}px`;
+    };
+    fit();
+    const vv = window.visualViewport;
+    window.addEventListener("resize", fit);
+    vv?.addEventListener("resize", fit);
+    vv?.addEventListener("scroll", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+      vv?.removeEventListener("resize", fit);
+      vv?.removeEventListener("scroll", fit);
+    };
+  }, [open, ref, shown.length]);
 
   // Keep the active row in view by scrolling the menu alone (scrollIntoView would also scroll the
   // page and the chat behind it). The menu is the item's offsetParent, being position: absolute.

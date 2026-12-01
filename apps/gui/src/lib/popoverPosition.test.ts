@@ -56,3 +56,14 @@ test("centers cleanly on wide desktop viewport", () => {
   assert.equal(pos.top, 224);
   assert.equal(pos.arrowLeft, 110);
 });
+
+test("clamps maxHeight and respects visualViewport offsets when keyboard shrinks space", () => {
+  const pos = computePopoverPosition({
+    anchor: { left: 180, top: 120, right: 196, bottom: 136, width: 16, height: 16 },
+    bubble: { width: 220, height: 300 },
+    viewport: { width: 390, height: 320, offsetLeft: 0, offsetTop: 10 },
+  });
+  assert.equal(pos.placement, "bottom");
+  assert.equal(pos.top, 144);
+  assert.equal(pos.maxHeight, 174);
+});

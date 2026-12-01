@@ -4,12 +4,17 @@
 // the info rail's 上下文 card; the agent's own status says why it cannot run right now, and a
 // failure is the hub's own sentence, not a silent no-op.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { api, errorText } from "./api";
 import { Icon, displayName } from "./components";
 import { contextMeter, hasContextUsage, NO_WINDOW_NOTE } from "./features/context/contextView";
+import { useBackHandler } from "./lib/useBackHandler";
+import { usePlatform } from "./platform";
+import { AdaptiveSheet } from "./shell/AdaptiveSheet";
+import { getVisualViewportBox, placeFloating, type Placement } from "./ui/floating";
 
 /** Why 压缩上下文 cannot start now, in the words on screen; undefined when it can. */
 export function compactBlocked(agent: Agent): string | undefined {
@@ -49,46 +54,81 @@ const pctOf = (u: TranscriptUsage) => Math.min(100, Math.round((u.used / u.size)
  * says so and still offers to compact.
  */
 export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; usage: TranscriptUsage | null; variant: "topbar" | "rail" }) {
+  const { layout } = usePlatform();
+  const narrow = layout === "narrow";
   const [open, setOpen] = useState(false);
-  // Fixed to the window, not to the box: the rail scrolls and would clip it.
-  const [place, setPlace] = useState<{ right: number; top?: number; bottom?: number }>();
+  const [place, setPlace] = useState<Placement | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const compact = useCompact(agent);
   const has = hasContextUsage(usage);
   const known = has && usage.size > 0;
   const pct = known ? pctOf(usage) : 0;
   const meter = contextMeter(usage);
 
-  const anchor = () => {
-    const el = ref.current?.querySelector("button");
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const right = Math.max(8, window.innerWidth - r.right);
-    // Below the trigger unless that would run off the bottom and there is room above.
-    const up = r.bottom + 360 > window.innerHeight && r.top > 360;
-    setPlace(up ? { right, bottom: window.innerHeight - r.top + 6 } : { right, top: r.bottom + 6 });
-  };
+  const reposition = useCallback(() => {
+    const trigger = ref.current?.querySelector("button");
+    const pop = popRef.current;
+    if (!trigger || !pop) return;
+    const r = trigger.getBoundingClientRect();
+    const vv = getVisualViewportBox();
+    if (r.bottom < vv.offsetTop || r.top > vv.offsetTop + vv.height || r.right < vv.offsetLeft || r.left > vv.offsetLeft + vv.width) {
+      setOpen(false);
+      return;
+    }
+    const next = placeFloating(
+      { top: r.top, left: r.left, width: r.width, height: r.height },
+      { width: pop.offsetWidth, height: pop.scrollHeight },
+      vv,
+      { align: "end", gap: 6, margin: 8 },
+    );
+    setPlace((old) =>
+      old && old.top === next.top && old.left === next.left && old.maxWidth === next.maxWidth && old.maxHeight === next.maxHeight ? old : next,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || narrow) {
+      setPlace(null);
+      return;
+    }
+    reposition();
+  }, [open, narrow, reposition, has, usage?.used, usage?.size, compact.busy, compact.blocked, compact.error]);
+
+  useBackHandler(open && !narrow, () => setOpen(false));
 
   useEffect(() => {
-    if (!open) return;
-    anchor();
-    const close = (e: MouseEvent) => {
-      const menu = document.querySelector(".ctx-menu");
-      if (ref.current?.contains(e.target as Node) || menu?.contains(e.target as Node)) return;
+    if (!open || narrow) return;
+    const close = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (ref.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
     };
     const escape = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", escape);
-    window.addEventListener("resize", anchor);
-    window.addEventListener("scroll", anchor, true);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", anchor);
-      window.removeEventListener("scroll", anchor, true);
+    const follow = (e: Event) => {
+      if (e.target instanceof Node && popRef.current?.contains(e.target)) return;
+      reposition();
     };
-  }, [open]);
+    const vv = window.visualViewport;
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow, true);
+    vv?.addEventListener("resize", follow);
+    vv?.addEventListener("scroll", follow);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", follow);
+      window.removeEventListener("scroll", follow, true);
+      vv?.removeEventListener("resize", follow);
+      vv?.removeEventListener("scroll", follow);
+    };
+  }, [open, narrow, reposition]);
+
+  const popStyle: CSSProperties = place
+    ? { position: "fixed", top: place.top, left: place.left, maxWidth: place.maxWidth, maxHeight: place.maxHeight }
+    : { position: "fixed", top: 0, left: 0, visibility: "hidden" };
 
   return (
     // Not the bare variant name as a class: `rail` is the info rail's own class (absolute, top
@@ -138,12 +178,26 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           <Icon name="chevron" size={12} />
         </button>
       )}
-      {open && place && <ContextPop agent={agent} usage={has ? usage : null} compact={compact} place={place} />}
+      {open && narrow && (
+        <AdaptiveSheet open title="上下文用量与压缩" onClose={() => setOpen(false)}>
+          <div className="ctx-sheet-body">
+            <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
+          </div>
+        </AdaptiveSheet>
+      )}
+      {open &&
+        !narrow &&
+        createPortal(
+          <div ref={popRef} className="menu pop ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
+            <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
 
-function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: TranscriptUsage | null; compact: ReturnType<typeof useCompact>; place: { right: number; top?: number; bottom?: number } }) {
+function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: TranscriptUsage | null; compact: ReturnType<typeof useCompact> }) {
   const known = !!usage && usage.size > 0;
   const pct = known ? pctOf(usage) : 0;
   const t = usage?.tokens;
@@ -162,7 +216,7 @@ function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: Tra
   const why = compact.busy ? undefined : compact.blocked;
 
   return (
-    <div className="menu ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={{ position: "fixed", ...place }}>
+    <>
       {usage ? (
         <>
           {known ? (
@@ -208,7 +262,7 @@ function ContextPop({ agent, usage, compact, place }: { agent: Agent; usage: Tra
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }
 

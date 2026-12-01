@@ -3,7 +3,7 @@
 // Tab picks, Escape closes. The pick is plain text in the message; the agent's guide says what
 // `@` means (crates/orchestrator/src/protocol.rs).
 
-import { useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { Avatar, VendorMark, agentModel, displayName } from "./components";
@@ -11,6 +11,7 @@ import { prettyModel, vendorLabel } from "./lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import { unusableOf } from "./lib/unusable";
 import { isImeEvent } from "./lib/ime";
+import { getVisualViewportBox } from "./ui/floating";
 
 export type Mention = { key: string; token: string; search: string; label: ReactNode; sub?: ReactNode; icon?: ReactNode; group: string; /** Why this machine cannot hand work to it: greyed out, unselectable. */ unusable?: string };
 
@@ -59,6 +60,7 @@ const SHOWN = 10;
 export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue: (v: string) => void, candidates: Mention[]) {
   const [at, setAt] = useState<{ start: number; query: string }>();
   const [cursor, setCursor] = useState(0);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const sync = () => {
     const el = ref.current;
@@ -74,6 +76,28 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
   const q = at?.query.toLowerCase() ?? "";
   const shown = at ? candidates.filter((c) => !q || c.search.includes(q) || c.token.toLowerCase().includes(q)).slice(0, SHOWN) : [];
   const open = !!at && shown.length > 0;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const fit = () => {
+      const el = menuRef.current;
+      if (!el) return;
+      const vv = getVisualViewportBox();
+      const anchorTop = ref.current?.getBoundingClientRect().top ?? vv.offsetTop + vv.height;
+      const avail = Math.max(80, Math.floor(anchorTop - vv.offsetTop - 12));
+      el.style.maxHeight = `${Math.min(320, Math.floor(vv.height * 0.42), avail)}px`;
+    };
+    fit();
+    const vv = window.visualViewport;
+    window.addEventListener("resize", fit);
+    vv?.addEventListener("resize", fit);
+    vv?.addEventListener("scroll", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+      vv?.removeEventListener("resize", fit);
+      vv?.removeEventListener("scroll", fit);
+    };
+  }, [open, ref, shown.length]);
 
   const pick = (c: Mention) => {
     // Unusable entries stay listed so the reason can be read, but cannot be named.
@@ -114,7 +138,7 @@ export function useMention(ref: RefObject<HTMLTextAreaElement | null>, setValue:
   };
 
   const menu = open ? (
-    <div className="menu up left mention-menu" role="listbox" aria-label="点名协作者或模型">
+    <div ref={menuRef} className="menu up left mention-menu" role="listbox" aria-label="点名协作者或模型">
       {shown.map((c, i) => (
         <div key={c.key} style={{ display: "contents" }}>
           {(i === 0 || shown[i - 1].group !== c.group) && <div className="menu-head">{c.group}</div>}

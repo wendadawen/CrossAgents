@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
 import { computePopoverPosition, type PopoverPosition } from "./lib/popoverPosition";
+import { getVisualViewportBox } from "./ui/floating";
 
 type DismissListener = () => void;
 const activeTips = new Set<DismissListener>();
@@ -67,8 +68,9 @@ export function InfoTip({
       const bubble = bubbleRef.current;
       if (!trigger || !bubble) return;
       const anchor = trigger.getBoundingClientRect();
+      const vv = getVisualViewportBox();
       // Trigger scrolled out of sight: dismiss cleanly instead of floating in nowhere.
-      if (anchor.bottom < 0 || anchor.top > window.innerHeight || anchor.right < 0 || anchor.left > window.innerWidth) {
+      if (anchor.bottom < vv.offsetTop || anchor.top > vv.offsetTop + vv.height || anchor.right < vv.offsetLeft || anchor.left > vv.offsetLeft + vv.width) {
         setPinnedOpen(false);
         setHoverOpen(false);
         return;
@@ -76,13 +78,14 @@ export function InfoTip({
       const next = computePopoverPosition({
         anchor,
         bubble: { width: bubble.offsetWidth, height: bubble.offsetHeight },
-        viewport: { width: window.innerWidth, height: window.innerHeight },
+        viewport: vv,
       });
       setPos((prev) =>
         prev &&
         prev.left === next.left &&
         prev.top === next.top &&
         prev.maxWidth === next.maxWidth &&
+        prev.maxHeight === next.maxHeight &&
         prev.placement === next.placement &&
         prev.arrowLeft === next.arrowLeft
           ? prev
@@ -171,8 +174,8 @@ export function InfoTip({
             className={`info-tip-portal ${pos ? `place-${pos.placement}` : "measuring"}`}
             style={
               pos
-                ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth }
-                : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, window.innerWidth - 24)), visibility: "hidden" }
+                ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }
+                : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, getVisualViewportBox().width - 24)), visibility: "hidden" }
             }
           >
             {pos && (

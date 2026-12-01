@@ -7,7 +7,7 @@ const size = { width: 200, height: 100 };
 
 test("below the anchor, left edges lined up", () => {
   const p = placeFloating({ top: 100, left: 50, width: 32, height: 32 }, size, viewport);
-  assert.deepEqual(p, { top: 136, left: 50, side: "below" });
+  assert.deepEqual(p, { top: 136, left: 50, maxWidth: 384, maxHeight: 456, side: "below" });
 });
 
 test("align end lines the right edges up", () => {
@@ -19,6 +19,7 @@ test("flips above when there is no room below", () => {
   const p = placeFloating({ top: 560, left: 50, width: 32, height: 32 }, size, viewport);
   assert.equal(p.side, "above");
   assert.equal(p.top, 456);
+  assert.equal(p.maxHeight, 548);
 });
 
 test("clamped inside the viewport at the edges", () => {
@@ -26,4 +27,18 @@ test("clamped inside the viewport at the edges", () => {
   assert.equal(p.left, 192);
   const q = placeFloating({ top: 100, left: -20, width: 32, height: 32 }, size, viewport, { align: "end" });
   assert.equal(q.left, 8);
+});
+
+test("clamps oversized floating layers and respects visualViewport offsets", () => {
+  const p = placeFloating(
+    { top: 120, left: 300, width: 40, height: 30 },
+    { width: 500, height: 400 },
+    { width: 390, height: 320, offsetLeft: 10, offsetTop: 20 },
+    { align: "end" },
+  );
+  assert.equal(p.maxWidth, 374);
+  assert.equal(p.left, 18);
+  assert.equal(p.side, "below");
+  assert.equal(p.top, 154);
+  assert.equal(p.maxHeight, 178);
 });

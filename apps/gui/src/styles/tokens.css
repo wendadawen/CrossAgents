@@ -60,6 +60,10 @@
   --panel-width: 480px;
   --gutter-wide: 24px;
   --gutter-narrow: 16px;     /* 手机两侧边距 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   --bp-narrow: 720px;        /* 容器宽度小于它：手机布局（只在容器查询里用，写在这里备查） */
   --bp-overlay-panel: 1180px;/* 容器宽度小于它：面板盖在对话上，不再并排 */
 
@@ -68,6 +72,8 @@
   --z-sheet: 20;
   --z-menu: 30;
   --z-toast: 40;
+  --z-modal: 50;
+  --z-tooltip: 60;
 
   /* 颜色：亮 */
   --color-canvas: #ffffff;          /* 对话主区 */
