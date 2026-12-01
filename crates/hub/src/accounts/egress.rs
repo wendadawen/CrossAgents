@@ -37,9 +37,10 @@ impl Accounts {
         }
         self.store().update_account(&account).await?;
         self.statuses.lock().unwrap().remove(id);
-        self.model_reads.lock().unwrap().entries.remove(id);
+        self.invalidate_model_reads(id);
         if let Ok(provider) = self.provider(&account.provider).cloned() {
-            provider.forget_status(&account);
+            provider.forget_status(&self.with_effective_proxy(&account));
+            self.refresh_models(account.clone(), provider.clone());
             self.refresh_status(account.clone(), provider);
         }
         let store = self.store().clone();
