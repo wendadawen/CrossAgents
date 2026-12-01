@@ -22,15 +22,18 @@ function readRailCollapsed(): boolean {
   }
 }
 
+function subscribeRail(listener: () => void) {
+  railListeners.add(listener);
+  return () => railListeners.delete(listener);
+}
+
+function getRailCollapsed(): boolean {
+  return railCollapsed;
+}
+
 /** Returns whether the far-left 54px desktop host rail is currently collapsed. */
 export function useHostRailCollapsed(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      railListeners.add(listener);
-      return () => railListeners.delete(listener);
-    },
-    () => railCollapsed,
-  );
+  return useSyncExternalStore(subscribeRail, getRailCollapsed);
 }
 
 /** Persists and broadcasts whether the far-left desktop host rail is collapsed. */
@@ -72,16 +75,19 @@ export function closeAddHostModal(): void {
   modalListeners.forEach((listener) => listener());
 }
 
+function subscribeModal(listener: () => void) {
+  ensureWindowOpenListener();
+  modalListeners.add(listener);
+  return () => modalListeners.delete(listener);
+}
+
+function getAddHostOpen(): boolean {
+  return addHostOpen;
+}
+
 /** Subscribes to the in-app host pairing modal open state. */
 export function useAddHostModalOpen(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      ensureWindowOpenListener();
-      modalListeners.add(listener);
-      return () => modalListeners.delete(listener);
-    },
-    () => addHostOpen,
-  );
+  return useSyncExternalStore(subscribeModal, getAddHostOpen);
 }
 
 /** Keeps each host's last visited hash route saved and restores it on host switches. */

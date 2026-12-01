@@ -10,9 +10,18 @@ type ConnectionBridge = NonNullable<NonNullable<ReturnType<typeof getBridge>>["c
 
 let activeBridge: ConnectionBridge | undefined;
 let cachedState: ConnectionState | undefined;
+let cachedKey = "";
 let unsubBridge: (() => void) | undefined;
 let fetched = false;
 const listeners = new Set<() => void>();
+
+function applyState(next: ConnectionState) {
+  const key = JSON.stringify(next);
+  if (key === cachedKey) return;
+  cachedKey = key;
+  cachedState = next;
+  listeners.forEach((listener) => listener());
+}
 
 function ensureBound(bridge: ConnectionBridge | undefined) {
   if (bridge === activeBridge) return;
@@ -20,47 +29,45 @@ function ensureBound(bridge: ConnectionBridge | undefined) {
   unsubBridge = undefined;
   activeBridge = bridge;
   cachedState = undefined;
+  cachedKey = "";
   fetched = false;
   if (!bridge) return;
   unsubBridge = bridge.onState((next) => {
-    cachedState = next;
     fetched = true;
-    listeners.forEach((listener) => listener());
+    applyState(next);
   });
+}
+
+function currentBridge(): ConnectionBridge | undefined {
+  return getBridge()?.connection;
+}
+
+function subscribeConnection(listener: () => void) {
+  const bridge = currentBridge();
+  ensureBound(bridge);
+  listeners.add(listener);
+  if (bridge && !fetched) {
+    fetched = true;
+    bridge.get().then(
+      (next) => {
+        if (activeBridge === bridge) applyState(next);
+      },
+      () => {
+        fetched = false;
+      },
+    );
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getConnectionSnapshot(): ConnectionState | undefined {
+  ensureBound(currentBridge());
+  return cachedState;
 }
 
 /** The connection state, or `undefined` where the bridge has none (a plain browser). */
 export function useConnectionState(): ConnectionState | undefined {
-  const bridge = getBridge()?.connection;
-  ensureBound(bridge);
-  return useSyncExternalStore(
-    (listener) => {
-      ensureBound(bridge);
-      listeners.add(listener);
-      if (bridge && !fetched) {
-        fetched = true;
-        bridge.get().then(
-          (next) => {
-            if (activeBridge === bridge) {
-              cachedState = next;
-              listeners.forEach((l) => l());
-            }
-          },
-          () => {
-            fetched = false;
-          },
-        );
-      }
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) {
-          unsubBridge?.();
-          unsubBridge = undefined;
-          activeBridge = undefined;
-          fetched = false;
-        }
-      };
-    },
-    () => (activeBridge === bridge ? cachedState : undefined),
-  );
+  return useSyncExternalStore(subscribeConnection, getConnectionSnapshot);
 }

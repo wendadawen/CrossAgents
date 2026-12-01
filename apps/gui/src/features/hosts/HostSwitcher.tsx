@@ -368,7 +368,7 @@ export function HostSwitcher() {
             </span>
           </span>
           <span className={styles.triggerMeta}>
-            {totalOtherWaiting > 0 && (
+            {totalOtherWaiting > 0 && (narrow || railCollapsed) && (
               <span className={styles.otherWaitPill}>他机 {totalOtherWaiting}</span>
             )}
             <ChevronDown
