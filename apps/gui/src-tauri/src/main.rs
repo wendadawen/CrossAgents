@@ -96,6 +96,7 @@ struct HubResponse {
 
 #[tauri::command]
 async fn hub_request(
+    app: tauri::AppHandle,
     client: State<'_, Client>,
     remote: State<'_, remote::Remote>,
     method: String,
@@ -119,13 +120,20 @@ async fn hub_request(
         .await
         .map_err(|err| err.without_url().to_string())?;
     let status = response.status().as_u16();
-    if status == 401 {
-        remote.unauthorized(&hub);
+    if status == 401 && remote.unauthorized(&hub) {
+        desktop::refresh_tray(&app);
     }
     let body = response
         .text()
         .await
         .map_err(|err| err.without_url().to_string())?;
+    if method == Method::POST
+        && url.path() == "/v1/hub/name"
+        && (200..300).contains(&status)
+        && remote.note_hub_name_updated(&hub, &body)
+    {
+        desktop::refresh_tray(&app);
+    }
     Ok(HubResponse { status, body })
 }
 
@@ -243,7 +251,7 @@ async fn hub_logs(lines: Option<usize>) -> Result<serde_json::Value, String> {
         let logs = tauri::async_runtime::spawn_blocking(move || startup::logs(lines))
             .await
             .map_err(|err| err.to_string())??;
-        return serde_json::to_value(logs).map_err(|err| err.to_string());
+        serde_json::to_value(logs).map_err(|err| err.to_string())
     }
     #[cfg(not(feature = "bundled-hub"))]
     {
@@ -271,8 +279,7 @@ async fn hub_events(
         if !remote.is_remote() {
             relay.startup.ensure_running(&client).await?;
         }
-        let _ = app;
-        stream_hub_events(&client, &remote, last_id, frames).await
+        stream_hub_events(&app, &client, &remote, last_id, frames).await
     };
     Abortable::new(
         async move {
@@ -287,7 +294,23 @@ async fn hub_events(
     .unwrap_or(Ok(()))
 }
 
+#[derive(Deserialize)]
+struct RevokedDeviceRef {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct RevokedEventData {
+    device: RevokedDeviceRef,
+}
+
+#[derive(Deserialize)]
+struct RevokedEventEnvelope {
+    data: RevokedEventData,
+}
+
 async fn stream_hub_events(
+    app: &tauri::AppHandle,
     client: &Client,
     remote: &remote::Remote,
     last_id: Option<String>,
@@ -311,8 +334,8 @@ async fn stream_hub_events(
         .await
         .map_err(|_| "Timed out opening the Hub event stream")?
         .map_err(|err| err.without_url().to_string())?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        remote.unauthorized(&hub);
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED && remote.unauthorized(&hub) {
+        desktop::refresh_tray(app);
     }
     let response = response
         .error_for_status()
@@ -323,6 +346,10 @@ async fn stream_hub_events(
     let mut events = response.bytes_stream().eventsource();
     while let Some(event) = events.next().await {
         let event = event.map_err(|err| err.to_string())?;
+        let revoked_self = event.event == "device.revoked"
+            && hub.remote_host_id.is_some()
+            && serde_json::from_str::<RevokedEventEnvelope>(&event.data)
+                .is_ok_and(|env| hub.remote_host_id.as_deref() == Some(env.data.device.id.as_str()));
         if frames
             .send(StreamFrame::Event {
                 data: event.data,
@@ -330,6 +357,12 @@ async fn stream_hub_events(
             })
             .is_err()
         {
+            break;
+        }
+        if revoked_self {
+            if remote.unauthorized(&hub) {
+                desktop::refresh_tray(app);
+            }
             break;
         }
     }
@@ -362,7 +395,7 @@ fn main() {
         remote::connection_rename_host,
         remote::connection_reconnect_host,
         remote::connection_forget_host,
-        remote::connection_set_share_node,
+        remote::connection_dismiss_revoked_notice,
         remote::connection_reconnect,
         remote::connection_forget,
         hub_status,
