@@ -1,11 +1,13 @@
 //! Which models the GUI offers per plugin, chosen on the settings page and kept in
-//! `<home>/models.json` (`{ "<plugin>": ["<model id>", …] }`). A plugin without an entry
-//! offers every model it has; the hub's own choices (e.g. a worker's model) stay within it.
+//! `<home>/models.json` (`{ "<plugin>": { "mode": "none" | "selected", ... } }`).
+//! A plugin without an entry offers every model it has (`ModelSelection::All`); the hub's
+//! own choices (e.g. a worker's model) stay within it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::RwLock;
 
+use crossagents_api_types::ModelSelection;
 use crossagents_core::CoreError;
 use crossagents_plugins::PluginRegistry;
 
@@ -13,13 +15,13 @@ use crate::accounts::Accounts;
 
 pub struct ModelChoice {
     path: PathBuf,
-    shown: RwLock<BTreeMap<String, Vec<String>>>,
+    selections: RwLock<BTreeMap<String, ModelSelection>>,
 }
 
 impl ModelChoice {
-    /// Reads `path`; a missing or unreadable file means every model is offered.
+    /// Reads `path`; a missing or unreadable file means every model is offered (`All`).
     pub fn load(path: PathBuf) -> Self {
-        let shown = match std::fs::read_to_string(&path) {
+        let selections = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
                 tracing::warn!("ignoring {}: {err}", path.display());
                 BTreeMap::new()
@@ -28,32 +30,49 @@ impl ModelChoice {
         };
         Self {
             path,
-            shown: RwLock::new(shown),
+            selections: RwLock::new(selections),
         }
     }
 
-    /// The models picked for `plugin`, or `None` when all are offered.
-    pub fn shown(&self, plugin: &str) -> Option<Vec<String>> {
-        self.shown.read().unwrap().get(plugin).cloned()
+    /// The selection configured for `plugin` (defaults to [`ModelSelection::All`]).
+    pub fn selection(&self, plugin: &str) -> ModelSelection {
+        self.selections
+            .read()
+            .unwrap()
+            .get(plugin)
+            .cloned()
+            .unwrap_or(ModelSelection::All)
     }
 
-    /// Offers only `models` of `plugin` from now on; `None` offers all again.
-    pub fn set(&self, plugin: &str, models: Option<Vec<String>>) -> Result<(), CoreError> {
-        let mut shown = self.shown.write().unwrap();
-        let mut next = shown.clone();
-        match models {
-            Some(models) if models.is_empty() => {
-                return Err(CoreError::Conflict(
-                    "pick at least one model, or show them all".into(),
-                ));
-            }
-            Some(mut models) => {
-                let mut seen = std::collections::HashSet::new();
+    /// Updates which models `plugin` offers. Deduplicates `Selected`, normalizes an empty
+    /// `Selected` to `None`, and removes the entry for `All`.
+    pub fn set_selection(
+        &self,
+        plugin: &str,
+        selection: ModelSelection,
+    ) -> Result<(), CoreError> {
+        let normalized = match selection {
+            ModelSelection::All => ModelSelection::All,
+            ModelSelection::None => ModelSelection::None,
+            ModelSelection::Selected(mut models) => {
+                let mut seen = HashSet::new();
                 models.retain(|m| seen.insert(m.clone()));
-                next.insert(plugin.to_owned(), models);
+                if models.is_empty() {
+                    ModelSelection::None
+                } else {
+                    ModelSelection::Selected(models)
+                }
             }
-            None => {
+        };
+
+        let mut selections = self.selections.write().unwrap();
+        let mut next = selections.clone();
+        match normalized {
+            ModelSelection::All => {
                 next.remove(plugin);
+            }
+            other => {
+                next.insert(plugin.to_owned(), other);
             }
         }
         let text =
@@ -64,19 +83,19 @@ impl ModelChoice {
             .map_err(|e| {
                 CoreError::Storage(format!("cannot write {}: {e}", self.path.display()))
             })?;
-        *shown = next;
+        *selections = next;
         Ok(())
     }
 
-    /// `all` narrowed to the models picked for `plugin`, in `all`'s order. Everything when
-    /// none are picked, or when none of the picked ones is in `all` any more (a login that
-    /// changed its models must not leave the plugin with nothing to run).
+    /// `all` narrowed by the selection for `plugin`, preserving `all`'s order.
     pub fn filter(&self, plugin: &str, all: Vec<String>) -> Vec<String> {
-        let Some(shown) = self.shown(plugin) else {
-            return all;
-        };
-        let kept: Vec<String> = all.iter().filter(|m| shown.contains(m)).cloned().collect();
-        if kept.is_empty() { all } else { kept }
+        match self.selection(plugin) {
+            ModelSelection::All => all,
+            ModelSelection::None => Vec::new(),
+            ModelSelection::Selected(picked) => {
+                all.into_iter().filter(|m| picked.contains(m)).collect()
+            }
+        }
     }
 }
 
@@ -105,27 +124,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_are_kept_on_disk_and_narrow_the_list() {
+    fn selections_persist_and_filter_without_unexpected_fallbacks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("models.json");
         let all = || vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
 
         let choice = ModelChoice::load(path.clone());
+        assert_eq!(choice.selection("codebuddy"), ModelSelection::All);
         assert_eq!(choice.filter("codebuddy", all()), all());
+
         choice
-            .set("codebuddy", Some(vec!["c".into(), "a".into(), "a".into()]))
+            .set_selection(
+                "codebuddy",
+                ModelSelection::Selected(vec!["c".into(), "a".into(), "a".into()]),
+            )
             .unwrap();
-        // The list's own order, not the order picked.
+        // Kept in `all`'s order, deduplicated.
         assert_eq!(choice.filter("codebuddy", all()), ["a", "c"]);
         assert_eq!(choice.filter("codex", all()), all());
 
         let again = ModelChoice::load(path.clone());
-        assert_eq!(again.shown("codebuddy").unwrap(), ["c", "a"]);
-        // Picks that no longer exist fall back to everything.
-        assert_eq!(again.filter("codebuddy", vec!["x".into()]), ["x"]);
+        assert_eq!(
+            again.selection("codebuddy"),
+            ModelSelection::Selected(vec!["c".into(), "a".into()])
+        );
+        // Selected models absent from `all` stay filtered out rather than falling back to all.
+        assert!(again.filter("codebuddy", vec!["x".into()]).is_empty());
 
-        assert!(again.set("codebuddy", Some(Vec::new())).is_err());
-        again.set("codebuddy", None).unwrap();
-        assert_eq!(ModelChoice::load(path).shown("codebuddy"), None);
+        // Empty Selected normalizes to None and never returns 409/Conflict.
+        again
+            .set_selection("codebuddy", ModelSelection::Selected(Vec::new()))
+            .unwrap();
+        assert_eq!(again.selection("codebuddy"), ModelSelection::None);
+        assert!(again.filter("codebuddy", all()).is_empty());
+
+        let reloaded_none = ModelChoice::load(path.clone());
+        assert_eq!(reloaded_none.selection("codebuddy"), ModelSelection::None);
+        assert!(reloaded_none.filter("codebuddy", all()).is_empty());
+
+        // Setting back to All removes the entry.
+        reloaded_none
+            .set_selection("codebuddy", ModelSelection::All)
+            .unwrap();
+        assert_eq!(
+            ModelChoice::load(path).selection("codebuddy"),
+            ModelSelection::All
+        );
     }
 }

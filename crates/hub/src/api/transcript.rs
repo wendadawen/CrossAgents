@@ -1,0 +1,383 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use crossagents_api_types::{
+    AttachmentContent, AttachmentUpload, ErrorCode, QueuedReason, SendMessageRequest,
+    SendMessageResponse, ToolCallDetailResponse, Transcript, TurnDiffResponse,
+};
+use crossagents_core::{
+    AgentId, AgentKey, Attachment, AttachmentSupport, CoreError, Envelope, MessageId,
+    MessageSource,
+};
+use serde::Deserialize;
+
+use super::{ApiResult, AppError, AppState, EVENT_PAGE};
+use crate::runtime::{Delivery, SteerFailure};
+
+/// The agent's conversation folded from its stored events, brought up to date: the cached fold
+/// (`AppState::folds`) plus the events after the seq it had read. The slot stays locked while
+/// the guard lives, so callers read it and let it go.
+async fn fold_agent(
+    state: &AppState,
+    agent: AgentId,
+) -> Result<tokio::sync::OwnedMutexGuard<crate::transcript::FoldSlot>, AppError> {
+    let mut slot = state.folds.lock(agent).await;
+    // Every event committed by now has a seq up to `head`: once those are folded, the next
+    // request starts after it (events are committed in seq order).
+    let head = state.store().latest_event_seq().await?;
+    let before = slot.fold.last_seq;
+    let fresh = slot.scanned == 0;
+    loop {
+        let after = slot.scanned.max(slot.fold.last_seq);
+        let page = match state.store().agent_events(agent, after, EVENT_PAGE).await {
+            Ok(page) => page,
+            Err(err) => {
+                // A fold read halfway is still whole up to its `last_seq`, but start clean.
+                *slot = Default::default();
+                return Err(err.into());
+            }
+        };
+        if page.is_empty() {
+            break;
+        }
+        page.iter().for_each(|e| slot.fold.push(e));
+    }
+    slot.scanned = head.max(slot.fold.last_seq).max(slot.scanned);
+    if fresh || slot.fold.last_seq != before {
+        state.folds.sized(agent, slot.fold.approx_bytes());
+    }
+    Ok(slot)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct TranscriptQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    before: Option<MessageId>,
+    #[serde(default)]
+    slim: Option<bool>,
+}
+
+/// Rebuilds the agent's conversation from its stored events.
+/// Supports optional progressive pagination (`limit`, `before`) and `slim=true` (omits heavy tool
+/// outputs/diffs so mobile clients open huge sessions in <1s and expand tools lazily).
+pub(super) async fn transcript(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Query(query): Query<TranscriptQuery>,
+) -> ApiResult<Json<Transcript>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let driver_kind = state.runtime.driver_kind(&agent).await;
+    // Clients follow the global stream from `last_seq`. Read the head first: every event
+    // of this agent up to it is then folded in, and later ones arrive on the stream.
+    let head = state.store().latest_event_seq().await?;
+    let slot = fold_agent(&state, agent.id).await?;
+    let fold = &slot.fold;
+    let slim = query.slim.unwrap_or(false);
+    let paginated = query.limit.is_some() || query.before.is_some() || slim;
+    let (turns, total_turns, has_more) = if paginated {
+        let (turns, total, more) = fold.page(query.limit, query.before, slim);
+        (turns, Some(total), Some(more))
+    } else {
+        (fold.turns.clone(), None, None)
+    };
+    // The work group the conversation leads, and its team.
+    let work = state
+        .store()
+        .list_works()
+        .await?
+        .into_iter()
+        .find(|w| w.lead == agent.id);
+    let team = work.as_ref().map(|w| w.team.clone()).unwrap_or_default();
+    let work_id = work.as_ref().map(|w| w.id);
+    // The conversation's spend includes its teammates': nothing is spent out of sight.
+    // Skip scanning recruits on `slim=true` progressive mobile requests to keep latency minimal.
+    let conversation_cost_usd = if slim {
+        fold.usage.as_ref().and_then(|u| u.cost_usd)
+    } else {
+        let mut costs = vec![fold.usage.as_ref().and_then(|u| u.cost_usd)];
+        for member in &team {
+            let member = fold_agent(&state, *member).await?;
+            costs.push(member.fold.usage.as_ref().and_then(|u| u.cost_usd));
+        }
+        costs
+            .iter()
+            .any(Option::is_some)
+            .then(|| costs.iter().flatten().sum())
+    };
+    let in_error = agent.status == crossagents_core::AgentStatus::Error;
+    let error = in_error.then(|| fold.last_error.clone()).flatten();
+    let exit = in_error.then(|| fold.last_exit.clone()).flatten();
+    let capabilities = state.runtime.capabilities(&agent).await;
+    // What the session does with messages, from the hub's inbox: one answer for "busy" and
+    // "next".
+    let delivery = state.runtime.delivery_state(&agent).await;
+    Ok(Json(Transcript {
+        agent,
+        driver: driver_kind,
+        capabilities,
+        delivery,
+        turns,
+        usage: fold.usage.clone(),
+        switches: fold.switches.clone(),
+        conversation_cost_usd,
+        work_id,
+        team,
+        error,
+        exit,
+        last_seq: head.max(fold.last_seq),
+        total_turns,
+        has_more,
+    }))
+}
+
+/// Full output & structured detail of a single tool call (lazy load for `slim=true` transcripts).
+pub(super) async fn tool_call_detail(
+    State(state): State<Arc<AppState>>,
+    Path((key, tool_call_id)): Path<(String, String)>,
+) -> ApiResult<Json<ToolCallDetailResponse>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let slot = fold_agent(&state, agent.id).await?;
+    let (output, detail) = slot.fold.tool_call(&tool_call_id).ok_or_else(|| {
+        AppError::new(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            format!("tool call {tool_call_id} not found for {}", agent.name),
+        )
+    })?;
+    Ok(Json(ToolCallDetailResponse {
+        tool_call_id,
+        output,
+        detail,
+    }))
+}
+
+/// What one turn changed, as a unified diff.
+pub(super) async fn turn_diff(
+    State(state): State<Arc<AppState>>,
+    Path((key, message_id)): Path<(String, String)>,
+) -> ApiResult<Json<TurnDiffResponse>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let message_id: MessageId = message_id
+        .parse()
+        .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
+    let slot = fold_agent(&state, agent.id).await?;
+    let fold = &slot.fold;
+    let not_found = || {
+        AppError::new(
+            StatusCode::NOT_FOUND,
+            ErrorCode::NotFound,
+            format!("turn {message_id} of {} changed nothing", agent.name),
+        )
+    };
+    let stat = fold
+        .turns
+        .iter()
+        .find(|t| t.message_id == message_id)
+        .and_then(|t| t.diff.clone())
+        .ok_or_else(not_found)?;
+    let diff = fold.diffs.get(&message_id).cloned().ok_or_else(not_found)?;
+    Ok(Json(TurnDiffResponse {
+        message_id,
+        diff,
+        stat,
+    }))
+}
+
+/// Takes back a message that is still waiting for its turn.
+pub(super) async fn withdraw_message(
+    State(state): State<Arc<AppState>>,
+    Path((key, message_id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let message_id: MessageId = message_id
+        .parse()
+        .map_err(|_| AppError::bad_request("invalid message id"))?;
+    state
+        .runtime
+        .withdraw(&AgentKey::parse(&key), message_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn send_message(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<SendMessageRequest>,
+) -> ApiResult<(StatusCode, Json<SendMessageResponse>)> {
+    let uploads = req.attachments.unwrap_or_default();
+    if req.text.trim().is_empty() && uploads.is_empty() {
+        return Err(
+            AppError::bad_request("text must not be empty").with_reason(QueuedReason::Empty)
+        );
+    }
+    let key = AgentKey::parse(&key);
+    // Archived and refused files are said with their reason, before the message is made.
+    let stored = state.store().get_agent(&key).await?;
+    if stored.archived_at.is_some() {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            ErrorCode::Conflict,
+            format!(
+                "{} is archived; its conversation has to be restored before it gets messages",
+                stored.name
+            ),
+        )
+        .with_reason(QueuedReason::Archived));
+    }
+    let attachments = store_uploads(&state, &key, uploads).await?;
+    let envelope = Envelope {
+        attachments,
+        ..Envelope::new(MessageSource::Human, req.text)
+    };
+    let client_message_id = req.client_message_id;
+    let delivery = if req.now == Some(true) {
+        state
+            .runtime
+            .send_now_envelope_from(&key, envelope, client_message_id)
+            .await
+            .map_err(AppError::from)?
+    } else if req.steer == Some(true) {
+        match state
+            .runtime
+            .steer_envelope_from(&key, envelope, client_message_id)
+            .await
+        {
+            Ok(delivery) => delivery,
+            Err(SteerFailure::Refused {
+                reason, error: why, ..
+            }) => {
+                return Err(
+                    AppError::new(StatusCode::BAD_GATEWAY, ErrorCode::AgentError, why)
+                        .with_reason(reason),
+                );
+            }
+            // The write timed out: it may or may not have arrived. The GUI shows this code
+            // as "不确定发没发出去，先别重发".
+            Err(SteerFailure::Unknown { error: why, .. }) => {
+                return Err(AppError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    ErrorCode::OutcomeUnknown,
+                    why,
+                ));
+            }
+            Err(SteerFailure::Error(err)) => return Err(err.into()),
+        }
+    } else {
+        state
+            .runtime
+            .send_envelope_from(&key, envelope, client_message_id)
+            .await
+            .map_err(AppError::from)?
+    };
+    Ok((StatusCode::ACCEPTED, Json(message_response(delivery))))
+}
+
+/// The reply for a delivered message, saying why it waits when it does.
+fn message_response(delivery: Delivery) -> SendMessageResponse {
+    SendMessageResponse {
+        message_id: delivery.message_id,
+        queued: delivery.queued,
+        steered: delivery.steered,
+        queued_reason: delivery.queued_reason,
+    }
+}
+
+/// `POST /v1/agents/{key}/messages/{id}/send-now`: moves a waiting message to the front of
+/// the line and interrupts the running turn, keeping its id. A message that already started,
+/// or one nobody knows, is a conflict and leaves the queue as it was.
+pub(super) async fn send_now_message(
+    State(state): State<Arc<AppState>>,
+    Path((key, message_id)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<SendMessageResponse>)> {
+    let message_id: MessageId = message_id
+        .parse()
+        .map_err(|_| AppError::bad_request("invalid message id"))?;
+    let key = AgentKey::parse(&key);
+    let stored = state.store().get_agent(&key).await?;
+    if stored.archived_at.is_some() {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            ErrorCode::Conflict,
+            format!("{} is archived", stored.name),
+        )
+        .with_reason(QueuedReason::Archived));
+    }
+    let delivery = state
+        .runtime
+        .promote(&key, message_id)
+        .await
+        .map_err(|err| match err {
+            CoreError::Conflict(why) => {
+                AppError::new(StatusCode::CONFLICT, ErrorCode::Conflict, why)
+                    .with_reason(QueuedReason::AlreadyStarted)
+            }
+            other => other.into(),
+        })?;
+    Ok((StatusCode::ACCEPTED, Json(message_response(delivery))))
+}
+
+/// Checks `uploads` against what the agent takes and stores them for it; nothing to do
+/// without uploads.
+pub(super) async fn store_uploads(
+    state: &AppState,
+    key: &AgentKey,
+    uploads: Vec<AttachmentUpload>,
+) -> ApiResult<Vec<Attachment>> {
+    if uploads.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agent = state.store().get_agent(key).await?;
+    // Refuse a kind the agent does not take, before storing anything; an
+    // ACP agent declares its kinds when its session starts.
+    let support = state
+        .runtime
+        .attachment_support(&agent)
+        .await?
+        .unwrap_or(AttachmentSupport::TEXT_ONLY);
+    let driver = state
+        .runtime
+        .plugins()
+        .driver(&agent.plugin, agent.driver.as_deref())
+        .map(|resolved| resolved.driver.kind().as_str())
+        .unwrap_or("unknown");
+    crate::attachments::check_support(&uploads, support, &agent.name, driver).map_err(
+        |refused| AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused),
+    )?;
+    crate::attachments::store(&state.home, agent.id, uploads).map_err(|refused| {
+        AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused)
+    })
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(super) struct ChunkQuery {
+    #[serde(default)]
+    offset: Option<u64>,
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+/// One file sent to the agent, for clients to show (supports optional `?offset=&limit=` chunks).
+pub(super) async fn get_attachment(
+    State(state): State<Arc<AppState>>,
+    Path((key, id)): Path<(String, String)>,
+    Query(chunk): Query<ChunkQuery>,
+) -> ApiResult<Json<AttachmentContent>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let home = state.home.clone();
+    let id_for_task = id.clone();
+    let content = tokio::task::spawn_blocking(move || {
+        crate::attachments::read_range(&home, agent.id, &id_for_task, chunk.offset, chunk.limit)
+    })
+    .await
+    .map_err(|e| AppError::from(CoreError::Agent(format!("attachment read failed: {e}"))))?;
+    content.map(Json).ok_or_else(|| {
+        CoreError::NotFound {
+            kind: "attachment",
+            id,
+        }
+        .into()
+    })
+}

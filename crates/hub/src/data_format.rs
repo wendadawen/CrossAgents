@@ -18,19 +18,22 @@ pub const DATA_FORMAT: u32 = 2;
 pub const MARK_FILE: &str = "data-format";
 
 /// Entries of the data directory that stay where they are on a fresh start: the installed hub
-/// programs, the running hub's lock, the hand-written config and the network and proxy
-/// settings (read as they are; a file of the wrong shape is an error for the person to fix).
-pub const KEEP: [&str; 5] = [
+/// programs, the running hub's lock, the hand-written config, logs, shadow executables, and the
+/// network and proxy settings (read as they are; a file of the wrong shape is an error for the
+/// person to fix).
+pub const KEEP: [&str; 7] = [
     "bin",
     "hub.lock",
     "config.toml",
     "network.json",
     "egress-proxies.json",
+    "logs",
+    "shadow",
 ];
 
 /// Entries that do not count as data when deciding whether the directory is blank.
 fn is_data(name: &str) -> bool {
-    !KEEP.contains(&name) && name != MARK_FILE
+    !KEEP.contains(&name) && name != MARK_FILE && !name.starts_with('.')
 }
 
 /// What a fresh start did.
@@ -128,4 +131,57 @@ pub async fn stop_old_hosts(runtimes: PathBuf) {
     host::discover().await;
     host::release_unclaimed().await;
     host::disable();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fresh_dir_with_logs_shadow_and_hidden_os_files_does_not_trigger_fresh_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(".crossagents");
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        std::fs::create_dir_all(home.join("shadow")).unwrap();
+        std::fs::write(home.join("logs/hub.log.2026-12-01"), "startup").unwrap();
+        std::fs::write(home.join("shadow/crossagents"), "bin").unwrap();
+        std::fs::write(home.join(".DS_Store"), [0u8, 1, 2]).unwrap();
+
+        let res = ensure_at(&home, "20261201-120000".into(), || async {
+            panic!("stop_agents must not run for a fresh directory");
+        })
+        .await
+        .unwrap();
+        assert_eq!(res, None);
+        assert_eq!(
+            std::fs::read_to_string(home.join(MARK_FILE)).unwrap().trim(),
+            DATA_FORMAT.to_string()
+        );
+        assert!(home.join("logs/hub.log.2026-12-01").is_file());
+        assert!(home.join("shadow/crossagents").is_file());
+        assert!(home.join(".DS_Store").is_file());
+        assert!(!dir.path().join(".crossagents-backup-20261201-120000").exists());
+    }
+
+    #[tokio::test]
+    async fn old_data_keeps_logs_shadow_and_hidden_files_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join(".crossagents");
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        std::fs::create_dir_all(home.join("shadow")).unwrap();
+        std::fs::write(home.join("logs/hub.log"), "keep").unwrap();
+        std::fs::write(home.join("shadow/exe"), "keep").unwrap();
+        std::fs::write(home.join(".DS_Store"), "keep").unwrap();
+        std::fs::write(home.join("state.db"), "old-db").unwrap();
+
+        let res = ensure_at(&home, "20261201-120001".into(), || async {})
+            .await
+            .unwrap()
+            .expect("old state.db should trigger FreshStart");
+        assert!(res.backup.join("state.db").is_file());
+        assert!(!home.join("state.db").exists());
+        assert!(home.join("logs/hub.log").is_file());
+        assert!(home.join("shadow/exe").is_file());
+        assert!(home.join(".DS_Store").is_file());
+    }
 }

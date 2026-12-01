@@ -121,6 +121,7 @@ pub struct AccountSelfCheck {
 pub struct AccountQuota {
     pub account: crossagents_core::Account,
     pub status: crossagents_core::AccountStatus,
+    #[serde(default)]
     pub models: Vec<crossagents_core::ModelInfo>,
     /// Agents that run on this account (named in their config, or using the provider's
     /// own login).
