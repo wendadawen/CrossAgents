@@ -29,6 +29,7 @@ mod updates;
 struct Hub {
     base: Url,
     token: String,
+    remote_host_id: Option<String>,
     remote_generation: Option<u64>,
 }
 
@@ -63,6 +64,7 @@ impl Hub {
             Ok(Self {
                 base,
                 token: token.trim().into(),
+                remote_host_id: None,
                 remote_generation: None,
             })
         })
@@ -141,7 +143,8 @@ struct HubRelay {
     startup: startup::BundledHub,
 }
 
-const NO_LOCAL_HUB: &str = "远程模式下没有本机 Hub 可管理";
+#[cfg(not(feature = "bundled-hub"))]
+const NO_LOCAL_HUB: &str = "当前构建未内置本机 Hub";
 
 #[cfg(feature = "bundled-hub")]
 type HubStatus = startup::HubStatus;
@@ -154,15 +157,17 @@ async fn hub_status(
     app: tauri::AppHandle,
     client: State<'_, Client>,
     relay: State<'_, HubRelay>,
-    remote: State<'_, remote::Remote>,
 ) -> Result<HubStatus, String> {
     #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
+    {
         let ui = app.package_info().version.to_string();
         return Ok(relay.startup.status(&client, &ui).await);
     }
-    let _ = (app, client, relay, remote);
-    Err(NO_LOCAL_HUB.into())
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = (app, client, relay);
+        Err(NO_LOCAL_HUB.into())
+    }
 }
 
 /// Start the local Hub (also allows automatic starts again). Returns the new status.
@@ -171,17 +176,19 @@ async fn hub_start(
     app: tauri::AppHandle,
     client: State<'_, Client>,
     relay: State<'_, HubRelay>,
-    remote: State<'_, remote::Remote>,
 ) -> Result<HubStatus, String> {
     #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
+    {
         relay.startup.start(&client).await?;
         desktop::refresh_tray(&app);
         let ui = app.package_info().version.to_string();
         return Ok(relay.startup.status(&client, &ui).await);
     }
-    let _ = (app, client, relay, remote);
-    Err(NO_LOCAL_HUB.into())
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = (app, client, relay);
+        Err(NO_LOCAL_HUB.into())
+    }
 }
 
 /// Stop the local Hub; `agents` also stops the agents (`crossagents hub stop --agents`).
@@ -191,18 +198,20 @@ async fn hub_stop(
     app: tauri::AppHandle,
     client: State<'_, Client>,
     relay: State<'_, HubRelay>,
-    remote: State<'_, remote::Remote>,
     agents: Option<bool>,
 ) -> Result<HubStatus, String> {
     #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
+    {
         relay.startup.stop(agents.unwrap_or(false)).await?;
         desktop::refresh_tray(&app);
         let ui = app.package_info().version.to_string();
         return Ok(relay.startup.status(&client, &ui).await);
     }
-    let _ = (app, client, relay, remote, agents);
-    Err(NO_LOCAL_HUB.into())
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = (app, client, relay, agents);
+        Err(NO_LOCAL_HUB.into())
+    }
 }
 
 /// Stop the Hub and start the bundled version ("restart to update"). Returns the new status.
@@ -211,34 +220,36 @@ async fn hub_restart(
     app: tauri::AppHandle,
     client: State<'_, Client>,
     relay: State<'_, HubRelay>,
-    remote: State<'_, remote::Remote>,
 ) -> Result<HubStatus, String> {
     #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
+    {
         relay.startup.restart().await?;
         desktop::refresh_tray(&app);
         let ui = app.package_info().version.to_string();
         return Ok(relay.startup.status(&client, &ui).await);
     }
-    let _ = (app, client, relay, remote);
-    Err(NO_LOCAL_HUB.into())
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = (app, client, relay);
+        Err(NO_LOCAL_HUB.into())
+    }
 }
 
 /// The last `lines` (default 200, at most 2000) of the newest Hub log, credentials masked.
 #[tauri::command]
-async fn hub_logs(
-    remote: State<'_, remote::Remote>,
-    lines: Option<usize>,
-) -> Result<serde_json::Value, String> {
+async fn hub_logs(lines: Option<usize>) -> Result<serde_json::Value, String> {
     #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
+    {
         let logs = tauri::async_runtime::spawn_blocking(move || startup::logs(lines))
             .await
             .map_err(|err| err.to_string())??;
         return serde_json::to_value(logs).map_err(|err| err.to_string());
     }
-    let _ = (remote, lines);
-    Err(NO_LOCAL_HUB.into())
+    #[cfg(not(feature = "bundled-hub"))]
+    {
+        let _ = lines;
+        Err(NO_LOCAL_HUB.into())
+    }
 }
 
 #[tauri::command]
@@ -254,13 +265,22 @@ async fn hub_events(
     if let Some(previous) = relay.abort.lock().expect("Hub relay").replace(abort) {
         previous.abort();
     }
-    #[cfg(feature = "bundled-hub")]
-    if !remote.is_remote() {
-        relay.startup.ensure_running(&client).await?;
-    }
-    let _ = app;
+    let mut switch_rx = remote.subscribe_active_switch();
+    let task = async {
+        #[cfg(feature = "bundled-hub")]
+        if !remote.is_remote() {
+            relay.startup.ensure_running(&client).await?;
+        }
+        let _ = app;
+        stream_hub_events(&client, &remote, last_id, frames).await
+    };
     Abortable::new(
-        stream_hub_events(&client, &remote, last_id, frames),
+        async move {
+            tokio::select! {
+                res = task => res,
+                _ = switch_rx.changed() => Ok(()),
+            }
+        },
         registration,
     )
     .await
@@ -338,6 +358,10 @@ fn main() {
         remote::connection_get,
         remote::connection_pair_code,
         remote::connection_use,
+        remote::connection_switch_host,
+        remote::connection_rename_host,
+        remote::connection_reconnect_host,
+        remote::connection_forget_host,
         remote::connection_set_share_node,
         remote::connection_reconnect,
         remote::connection_forget,

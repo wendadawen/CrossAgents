@@ -266,29 +266,24 @@ fn build_tray_menu(
     let sep2 = PredefinedMenuItem::separator(app)?;
     menu.append(&sep2)?;
 
-    if remote_summary.is_some() {
-        let quit = MenuItem::with_id(app, "quit", "退出界面", true, None::<&str>)?;
-        menu.append(&quit)?;
-    } else {
-        let quit = MenuItem::with_id(
+    let quit = MenuItem::with_id(
+        app,
+        "quit",
+        "退出界面（后台继续运行）",
+        !stopping,
+        None::<&str>,
+    )?;
+    menu.append(&quit)?;
+    #[cfg(feature = "bundled-hub")]
+    {
+        let stop = MenuItem::with_id(
             app,
-            "quit",
-            "退出界面（后台继续运行）",
+            "stop-background",
+            "停止后台并退出",
             !stopping,
             None::<&str>,
         )?;
-        menu.append(&quit)?;
-        #[cfg(feature = "bundled-hub")]
-        {
-            let stop = MenuItem::with_id(
-                app,
-                "stop-background",
-                "停止后台并退出",
-                !stopping,
-                None::<&str>,
-            )?;
-            menu.append(&stop)?;
-        }
+        menu.append(&stop)?;
     }
     Ok(menu)
 }
@@ -359,9 +354,6 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg(feature = "bundled-hub")]
 fn stop_background(app: &AppHandle) {
     use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
-    if app.state::<Remote>().is_remote() {
-        return;
-    }
     let app = app.clone();
     app.clone()
         .dialog()
@@ -374,9 +366,6 @@ fn stop_background(app: &AppHandle) {
                 return;
             }
             tauri::async_runtime::spawn(async move {
-                if app.state::<Remote>().is_remote() {
-                    return;
-                }
                 match app.state::<crate::HubRelay>().startup.stop_all().await {
                     Ok(()) => app.exit(0),
                     Err(error) => app
