@@ -22,9 +22,9 @@
 .git-mobile-tabs > button.active { background: var(--color-raised); color: var(--color-text); box-shadow: var(--shadow-raised); }
 .git-body { display: flex; flex-direction: row; flex: 1 1 0; min-height: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); overflow: hidden; }
 .git-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-.git-pane-branches { flex: 0 0 auto; width: var(--git-branches-width); max-width: 45%; }
-.git-pane-graph { flex: 1 1 0; min-width: 180px; }
-.git-pane-detail { flex: 0 0 auto; width: var(--git-detail-width); max-width: 55%; }
+.git-pane-branches { flex: 0 1 var(--git-branches-width); width: var(--git-branches-width); min-width: 140px; max-width: 45%; }
+.git-pane-graph { flex: 1 1 200px; min-width: 160px; }
+.git-pane-detail { flex: 0 1 var(--git-detail-width); width: var(--git-detail-width); min-width: 200px; max-width: 52%; }
 .git-pane.git-pane-fill { flex: 1 1 0; width: auto; max-width: none; }
 .git-pane.is-collapsed { flex: 0 0 32px; width: 32px; max-width: 32px; min-width: 32px; background: var(--color-sunken); border-right: 1px solid var(--border); }
 .git-pane-detail.is-collapsed { border-right: 0; border-left: 1px solid var(--border); }

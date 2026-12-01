@@ -98,8 +98,14 @@ function Progress({
       >
         {(narrow || statusNote) && (
           <p className="ca-work-now-say" title={statusNote ?? word.detail}>
-            <StateWordV3 word={word} />
-            <span className="ca-work-now-text">{statusNote ?? firstSentence(word.detail)}</span>
+            {statusNote ? (
+              <span className="ca-work-now-text">{statusNote}</span>
+            ) : (
+              <>
+                <StateWordV3 word={word} />{" "}
+                <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
+              </>
+            )}
           </p>
         )}
         {lines.length > 0 && (
