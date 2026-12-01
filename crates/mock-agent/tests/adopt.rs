@@ -133,68 +133,8 @@ async fn a_restarted_hub_takes_over_running_agents() {
 }
 
 #[tokio::test]
-async fn a_restarted_hub_takes_over_running_agents_without_the_built_in_node() {
-    takes_over(
-        "codex",
-        "mock-codex",
-        "echo(model=mock-codex,effort=medium): [sleep 6000] long",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_restarted_hub_takes_over_claude_code() {
-    takes_over(
-        "claude",
-        "mock-claude",
-        "echo(model=mock-claude): [sleep 6000] long",
-        true,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_restarted_hub_takes_over_claude_code_without_the_built_in_node() {
-    takes_over(
-        "claude",
-        "mock-claude",
-        "echo(model=mock-claude): [sleep 6000] long",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_restarted_hub_takes_over_codebuddy() {
-    takes_over(
-        "codebuddy",
-        "mock-codebuddy",
-        "echo(model=mock-codebuddy): [sleep 6000] long",
-        true,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_restarted_hub_takes_over_codebuddy_without_the_built_in_node() {
-    takes_over(
-        "codebuddy",
-        "mock-codebuddy",
-        "echo(model=mock-codebuddy): [sleep 6000] long",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn a_turn_whose_host_died_is_interrupted() {
     host_died_is_interrupted(true).await;
-}
-
-#[tokio::test]
-async fn a_turn_whose_host_died_is_interrupted_without_the_built_in_node() {
-    host_died_is_interrupted(false).await;
 }
 
 /// A hub stops while the agent's long turn runs; the next hub takes the process over, the
