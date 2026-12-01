@@ -25,6 +25,13 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustc --version
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 7-Axis Architecture & Anti-Rot Guard
+        run: node scripts/arch-guard.mjs --require-cargo
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
@@ -52,6 +59,9 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
+
+      - name: 7-Axis Architecture & Anti-Rot Guard (fast fail)
+        run: node scripts/arch-guard.mjs
 
       - run: npm --prefix apps/gui ci
       - run: npm --prefix apps/gui run typecheck

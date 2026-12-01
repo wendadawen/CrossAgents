@@ -1,0 +1,836 @@
+#!/usr/bin/env node
+/**
+ * CrossAgents 7-Axis Industrial CI Anti-Rot Guard Engine.
+ * Zero external dependencies (pure Node 22+ built-ins).
+ *
+ * Usage:
+ *   node scripts/arch-guard.mjs [--require-cargo] [--json]
+ */
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, posix, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Recursively walks `dir` returning repo-relative POSIX paths matching `pred`. */
+function walkFiles(root, relDir, pred) {
+  const start = resolve(root, relDir);
+  if (!existsSync(start)) return [];
+  const out = [];
+  const visit = (absDir, curRel) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const nextRel = curRel ? `${curRel}/${entry.name}` : entry.name;
+      const nextAbs = resolve(absDir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules" || entry.name === "target" || entry.name.startsWith(".")) continue;
+        visit(nextAbs, nextRel);
+      } else if (!pred || pred(nextRel)) {
+        out.push(nextRel);
+      }
+    }
+  };
+  visit(start, relDir);
+  return out.sort();
+}
+
+function isRustTestFile(rel) {
+  return (
+    /\/tests\//.test(rel) ||
+    /\/tests\.rs$/.test(rel) ||
+    /\/tests_[^/]+\.rs$/.test(rel)
+  );
+}
+
+/** Returns only production Rust code before the first `#[cfg(test)]` module/block. */
+function rustProdCode(src) {
+  const match = src.match(/^\s*#\[cfg\(test\)\]/m);
+  return match ? src.slice(0, match.index) : src;
+}
+
+// Strips line and block comments from Rust/TS source while preserving string literals.
+function stripComments(src, { lineComments = true, blockComments = true, backticks = false } = {}) {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (lineComments && ch === "/" && next === "/") {
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (blockComments && ch === "/" && next === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] === "\n") out += "\n";
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || (backticks && ch === "`")) {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < n) {
+        const c = src[i];
+        out += c;
+        if (c === "\\" && i + 1 < n) {
+          out += src[i + 1];
+          i += 2;
+          continue;
+        }
+        i++;
+        if (c === quote) break;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function resolveTsImport(fileSet, fromFile, spec) {
+  if (!spec.startsWith(".")) return null;
+  const base = posix.normalize(posix.join(posix.dirname(fromFile), spec));
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    if (fileSet.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function parseTsImports(src, fileSet, fromFile) {
+  const clean = stripComments(src, { backticks: true });
+  const deps = new Set();
+  const importRe = /(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
+  let m;
+  while ((m = importRe.exec(clean)) !== null) {
+    const spec = m[1] || m[2];
+    const target = resolveTsImport(fileSet, fromFile, spec);
+    if (target && target !== fromFile) deps.add(target);
+  }
+  return deps;
+}
+
+function loadCrateGraph(root, requireCargo) {
+  try {
+    const raw = execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const meta = JSON.parse(raw);
+    const wsIds = new Set(meta.workspace_members);
+    const graph = new Map();
+    for (const pkg of meta.packages) {
+      if (!wsIds.has(pkg.id)) continue;
+      const normal = new Set();
+      const all = new Set();
+      for (const dep of pkg.dependencies) {
+        if (!dep.path) continue;
+        all.add(dep.name);
+        if (!dep.kind || dep.kind === "normal") normal.add(dep.name);
+      }
+      graph.set(pkg.name, { normal, all });
+    }
+    return { source: "cargo-metadata", graph };
+  } catch (err) {
+    if (requireCargo || err?.code !== "ENOENT") {
+      throw new Error(`cargo metadata failed: ${err?.message ?? err}`);
+    }
+    // Fallback for JS-only CI runners without Rust toolchain installed.
+    const graph = new Map();
+    const tomls = walkFiles(root, "crates", (p) => /^crates\/[^/]+\/Cargo\.toml$/.test(p));
+    for (const rel of tomls) {
+      const txt = readFileSync(resolve(root, rel), "utf8");
+      const nameMatch = txt.match(/^\s*name\s*=\s*"([^"]+)"/m);
+      if (!nameMatch) continue;
+      const normal = new Set();
+      const all = new Set();
+      let section = "";
+      for (const line of txt.split("\n")) {
+        const sec = line.match(/^\s*\[([^\]]+)\]/);
+        if (sec) {
+          section = sec[1];
+          continue;
+        }
+        const dep = line.match(/^\s*(crossagents-[a-z0-9-]+)\s*=/);
+        if (!dep) continue;
+        if (section === "dependencies") {
+          normal.add(dep[1]);
+          all.add(dep[1]);
+        } else if (section === "dev-dependencies" || section === "build-dependencies") {
+          all.add(dep[1]);
+        }
+      }
+      graph.set(nameMatch[1], { normal, all });
+    }
+    return { source: "cargo-toml-fallback", graph };
+  }
+}
+
+function checkMapRatchet(failures, notes, label, currentMap, limitMap, floorThreshold) {
+  for (const [file, now] of Object.entries(currentMap)) {
+    const limit = limitMap[file];
+    if (limit === undefined) {
+      failures.push(`${label}: new file '${file}' (${now}) exceeds threshold ${floorThreshold}`);
+    } else if (now > limit) {
+      failures.push(`${label}: '${file}' grew from ${limit} to ${now} (down-only ratchet)`);
+    } else if (now < limit) {
+      notes.push(`${label}: '${file}' improved ${limit} -> ${now}`);
+    }
+  }
+  for (const [file, limit] of Object.entries(limitMap)) {
+    if (!(file in currentMap)) {
+      notes.push(`${label}: '${file}' dropped below ${floorThreshold} (was ${limit}, can remove from ratchet)`);
+    }
+  }
+}
+
+function checkScalarRatchet(failures, notes, label, now, limit) {
+  if (now > limit) {
+    failures.push(`${label}: ${now} exceeds ratchet limit ${limit}`);
+  } else if (now < limit) {
+    notes.push(`${label}: improved ${limit} -> ${now}`);
+  }
+}
+
+function buildGuiGraph(root) {
+  const allTsFiles = walkFiles(root, "apps/gui/src", (p) => /\.tsx?$/.test(p));
+  const fileSet = new Set(allTsFiles);
+  const adj = new Map();
+  const rev = new Map();
+  for (const f of allTsFiles) {
+    adj.set(f, new Set());
+    rev.set(f, new Set());
+  }
+  for (const f of allTsFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    const deps = parseTsImports(src, fileSet, f);
+    for (const target of deps) {
+      adj.get(f).add(target);
+      rev.get(target).add(f);
+    }
+  }
+  return { allTsFiles, adj, rev };
+}
+
+function tarjanScc(nodes, adj, prodSet) {
+  let index = 0;
+  const indices = new Map();
+  const lowlink = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const sccs = [];
+
+  const strongconnect = (v) => {
+    indices.set(v, index);
+    lowlink.set(v, index);
+    index++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) || []) {
+      if (!prodSet.has(w)) continue;
+      if (!indices.has(w)) {
+        strongconnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
+      }
+    }
+    if (lowlink.get(v) === indices.get(v)) {
+      const comp = [];
+      let w;
+      do {
+        w = stack.pop();
+        onStack.delete(w);
+        comp.push(w);
+      } while (w !== v);
+      if (comp.length > 1) sccs.push(comp.sort());
+    }
+  };
+
+  for (const v of nodes) {
+    if (!indices.has(v)) strongconnect(v);
+  }
+  return sccs;
+}
+
+function checkAxis1(root, ratchet, guiGraph, requireCargo) {
+  const failures = [];
+  const notes = [];
+
+  // 1a. Rust Crate DAG check
+  const { source, graph } = loadCrateGraph(root, requireCargo);
+  for (const isolated of ["crossagents-core", "crossagents-link"]) {
+    const entry = graph.get(isolated);
+    if (!entry) {
+      failures.push(`Rust DAG: missing workspace crate '${isolated}'`);
+    } else if (entry.all.size > 0) {
+      failures.push(`Rust DAG: '${isolated}' must have 0 workspace deps, found [${[...entry.all].join(", ")}]`);
+    }
+  }
+  for (const crate of [
+    "crossagents-api-types",
+    "crossagents-store-sqlite",
+    "crossagents-orchestrator",
+    "crossagents-drivers",
+    "crossagents-plugins",
+    "crossagents-node-proto",
+    "crossagents-node",
+  ]) {
+    const entry = graph.get(crate);
+    if (entry?.all.has("crossagents-hub")) {
+      failures.push(`Rust DAG: '${crate}' must NEVER depend on 'crossagents-hub'`);
+    }
+  }
+  // Cycle check on normal crate dependencies
+  const visiting = new Set();
+  const visited = new Set();
+  const dfsCrate = (name, trail) => {
+    if (visiting.has(name)) {
+      failures.push(`Rust DAG cycle: ${[...trail, name].join(" -> ")}`);
+      return;
+    }
+    if (visited.has(name)) return;
+    visiting.add(name);
+    for (const dep of graph.get(name)?.normal || []) {
+      dfsCrate(dep, [...trail, name]);
+    }
+    visiting.delete(name);
+    visited.add(name);
+  };
+  for (const name of graph.keys()) dfsCrate(name, []);
+
+  // 1b. TS/TSX Tarjan Cycle Detector (production graph)
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  const prodSet = new Set(prodFiles);
+  const sccs = tarjanScc(prodFiles, guiGraph.adj, prodSet);
+  checkScalarRatchet(failures, notes, "TS Tarjan SCC cycles", sccs.length, ratchet.axis1.tsCycles);
+
+  // 1c. No Deep Imports (Public Barrel Encapsulation)
+  const barrels = [
+    { name: "features/browser", prefix: "apps/gui/src/features/browser/", allowed: new Set(["apps/gui/src/features/browser/index.ts"]) },
+    { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
+  ];
+  for (const barrel of barrels) {
+    let count = 0;
+    const hits = [];
+    for (const f of prodFiles) {
+      if (f.startsWith(barrel.prefix)) continue;
+      for (const target of guiGraph.adj.get(f) || []) {
+        if (target.startsWith(barrel.prefix) && !barrel.allowed.has(target)) {
+          count++;
+          hits.push(`${f} -> ${target}`);
+        }
+      }
+    }
+    const limit = ratchet.axis1.deepImports[barrel.name] ?? 0;
+    if (count > limit) {
+      failures.push(`Deep imports into ${barrel.name} (${count} > ${limit}): ${hits.join(", ")}`);
+    } else if (count < limit) {
+      notes.push(`Deep imports into ${barrel.name}: improved ${limit} -> ${count}`);
+    }
+  }
+
+  // 1d. Rust pub(super) Encapsulation check in crates/hub/src/{api,runtime,accounts}
+  const pubDeclRe = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
+  const pubSummary = {};
+  for (const dom of ["api", "runtime", "accounts"]) {
+    const files = walkFiles(root, `crates/hub/src/${dom}`, (p) => p.endsWith(".rs") && !p.endsWith("/mod.rs") && !isRustTestFile(p));
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      count += (prod.match(pubDeclRe) || []).length;
+    }
+    pubSummary[dom] = count;
+    checkScalarRatchet(failures, notes, `Hub '${dom}' bare pub leaks`, count, ratchet.axis1.hubPubLeaks[dom] ?? 0);
+  }
+
+  // 1e. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
+  const maxFanOut = ratchet.axis1.tsMaxFanOut;
+  const fanOutOver = {};
+  for (const f of prodFiles) {
+    const count = [...(guiGraph.adj.get(f) || [])].filter((t) => prodSet.has(t)).length;
+    if (count > maxFanOut) fanOutOver[f] = count;
+  }
+  checkMapRatchet(failures, notes, `TS fan-out > ${maxFanOut}`, fanOutOver, ratchet.axis1.tsFanOutOver12, maxFanOut);
+
+  const maxFeatureFanIn = ratchet.axis1.tsMaxFeatureFanIn;
+  const featureFanInOver = {};
+  for (const f of prodFiles) {
+    const m = f.match(/^apps\/gui\/src\/features\/([^/]+)\//);
+    if (!m) continue;
+    const feat = m[1];
+    const callers = [...(guiGraph.rev.get(f) || [])].filter((c) => {
+      if (!prodSet.has(c)) return false;
+      const cm = c.match(/^apps\/gui\/src\/features\/([^/]+)\//);
+      return !cm || cm[1] !== feat;
+    });
+    if (callers.length > maxFeatureFanIn) featureFanInOver[f] = callers.length;
+  }
+  checkMapRatchet(
+    failures,
+    notes,
+    `Cross-feature fan-in > ${maxFeatureFanIn}`,
+    featureFanInOver,
+    ratchet.axis1.tsFeatureFanInOver2,
+    maxFeatureFanIn,
+  );
+
+  return {
+    failures,
+    notes,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, pubLeaks=${JSON.stringify(pubSummary)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+  };
+}
+
+function checkAxis2(root, ratchet, guiGraph) {
+  const failures = [];
+  const notes = [];
+
+  // 2a. Rust non-test file size budget (> 650 LOC)
+  const rustMax = ratchet.axis2.rustMaxLoc;
+  const rustOver = {};
+  const rsFiles = walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p));
+  for (const f of rsFiles) {
+    const prod = rustProdCode(readFileSync(resolve(root, f), "utf8"));
+    const loc = prod.split("\n").length;
+    if (loc > rustMax) rustOver[f] = loc;
+  }
+  checkMapRatchet(failures, notes, `Rust LOC > ${rustMax}`, rustOver, ratchet.axis2.rustOversizedFiles, rustMax);
+
+  // 2b. TS/TSX non-test file size budget (> 500 LOC)
+  const tsMax = ratchet.axis2.tsMaxLoc;
+  const tsOver = {};
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  for (const f of prodFiles) {
+    const loc = readFileSync(resolve(root, f), "utf8").split("\n").length;
+    if (loc > tsMax) tsOver[f] = loc;
+  }
+  checkMapRatchet(failures, notes, `TS LOC > ${tsMax}`, tsOver, ratchet.axis2.tsOversizedFiles, tsMax);
+
+  // 2c. Export surface budget (> 12 exports)
+  const maxExports = ratchet.axis2.tsMaxExports;
+  const exportsOver = {};
+  for (const f of prodFiles) {
+    const src = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
+    const declMatches = src.match(/^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|const|let|var|class|type|interface|enum)\b/gm) || [];
+    const reExportMatches = src.match(/^\s*export\s*\{([^}]+)\}/gm) || [];
+    let count = declMatches.length;
+    for (const block of reExportMatches) {
+      const inner = block.replace(/^[^\{]*\{|\}[^}]*$/g, "");
+      count += inner.split(",").map((s) => s.trim()).filter(Boolean).length;
+    }
+    if (count > maxExports) exportsOver[f] = count;
+  }
+  checkMapRatchet(failures, notes, `TS exports > ${maxExports}`, exportsOver, ratchet.axis2.tsExportsOver12, maxExports);
+
+  return {
+    failures,
+    notes,
+    summary: `rust>${rustMax}=${Object.keys(rustOver).length}, ts>${tsMax}=${Object.keys(tsOver).length}, exports>${maxExports}=${Object.keys(exportsOver).length}`,
+  };
+}
+
+function checkAxis3(root, ratchet, guiGraph) {
+  const failures = [];
+  const notes = [];
+
+  // 3a. 4-Way API Route & Verb Consistency
+  const routes = JSON.parse(readFileSync(resolve(root, "apps/gui/shared/hub-routes.json"), "utf8"));
+  const webrtcSrc = readFileSync(resolve(root, "crates/hub/src/webrtc.rs"), "utf8");
+  const rpcFnMatch = webrtcSrc.match(/fn validate_rpc_target[\s\S]*?^\}/m);
+  if (!rpcFnMatch) {
+    failures.push("Route parity: cannot locate fn validate_rpc_target in crates/hub/src/webrtc.rs");
+  } else {
+    const rpcBody = rpcFnMatch[0];
+    const supportedMethods = new Set([...rpcBody.matchAll(/Method::(GET|POST|PUT|PATCH|DELETE)/g)].map((m) => m[1]));
+    for (const r of routes) {
+      if (!supportedMethods.has(r.method)) {
+        failures.push(`Route parity: hub-routes.json method '${r.method}' for '${r.path}' is unsupported in webrtc.rs:validate_rpc_target`);
+      }
+      if (!r.path.startsWith("^/v1/")) {
+        failures.push(`Route parity: hub-routes.json path '${r.path}' must start with '^/v1/'`);
+      }
+    }
+  }
+
+  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/];
+  for (const r of routes) {
+    for (const re of forbiddenRoutes) {
+      if (re.test(r.path)) {
+        failures.push(`Route parity: deleted endpoint '${r.path}' returned in hub-routes.json`);
+      }
+    }
+  }
+  const routeCheckFiles = [
+    "apps/gui/src/api.ts",
+    ...walkFiles(root, "crates/hub/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
+  for (const f of routeCheckFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    const checkSrc = f.endsWith(".rs") ? rustProdCode(src) : src;
+    for (const re of forbiddenRoutes) {
+      if (re.test(checkSrc)) {
+        failures.push(`Route parity: deleted endpoint matching ${re} found in ${f}`);
+      }
+    }
+  }
+
+  // 3b. TS Type Escape Hatch Ratchet
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  const hatches = { any: 0, tsIgnore: 0, tsExpectError: 0, asUnknownAs: 0 };
+  for (const f of prodFiles) {
+    const clean = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
+    hatches.any += (clean.match(/:\s*any\b/g) || []).length;
+    hatches.asUnknownAs += (clean.match(/\bas\s+unknown\s+as\b/g) || []).length;
+    // Comments stripped above, so check raw source for @ts-ignore / @ts-expect-error directives.
+    const raw = readFileSync(resolve(root, f), "utf8");
+    hatches.tsIgnore += (raw.match(/@ts-ignore\b/g) || []).length;
+    hatches.tsExpectError += (raw.match(/@ts-expect-error\b/g) || []).length;
+  }
+  for (const [k, now] of Object.entries(hatches)) {
+    checkScalarRatchet(failures, notes, `TS escape hatch '${k}'`, now, ratchet.axis3.tsEscapeHatches[k] ?? 0);
+  }
+
+  // 3c. Orphan File Detector
+  const seeds = guiGraph.allTsFiles.filter(
+    (f) =>
+      f === "apps/gui/src/main.tsx" ||
+      f.endsWith(".d.ts") ||
+      /\.test\.tsx?$/.test(f) ||
+      f === "apps/gui/src/remote/wasmStub.ts",
+  );
+  const visited = new Set();
+  const queue = [...seeds];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const nxt of guiGraph.adj.get(cur) || []) {
+      if (!visited.has(nxt)) queue.push(nxt);
+    }
+  }
+  const orphans = guiGraph.allTsFiles.filter((f) => !visited.has(f));
+  checkScalarRatchet(failures, notes, "TS orphan files", orphans.length, ratchet.axis3.tsOrphanFiles);
+
+  return {
+    failures,
+    notes,
+    summary: `routes=${routes.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}`,
+  };
+}
+
+function countEventCallbackResets(src) {
+  const triggerRe = /\b(?:onHubEvent|onEvent|addEventListener|subscribe)\s*\(/g;
+  let resetCount = 0;
+  let resetAllCount = 0;
+  let m;
+  while ((m = triggerRe.exec(src)) !== null) {
+    let i = m.index + m[0].length;
+    let depth = 1;
+    const start = i;
+    while (i < src.length && depth > 0) {
+      const ch = src[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      i++;
+    }
+    const callBody = src.slice(start, i);
+    resetAllCount += (callBody.match(/\.resetAll\s*\(/g) || []).length;
+    resetCount += (callBody.match(/\.reset\s*\(/g) || []).length;
+  }
+  return { resetCount, resetAllCount };
+}
+
+function checkAxis4(root, ratchet, guiGraph) {
+  const failures = [];
+  const notes = [];
+
+  // 4a. No naked reqwest::Client::new() in hub/drivers
+  const reqwestSummary = {};
+  for (const crateDir of ["crates/hub/src", "crates/drivers/src"]) {
+    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      count += (prod.match(/reqwest::Client::new\s*\(/g) || []).length;
+    }
+    reqwestSummary[crateDir] = count;
+    checkScalarRatchet(
+      failures,
+      notes,
+      `Naked reqwest::Client::new() in ${crateDir}`,
+      count,
+      ratchet.axis4.nakedReqwestClientNew[crateDir] ?? 0,
+    );
+  }
+
+  // 4b. Production .unwrap() ratchet
+  const unwrapSummary = {};
+  for (const crateDir of ["crates/hub/src", "crates/orchestrator/src", "crates/drivers/src"]) {
+    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      count += (prod.match(/\.unwrap\(\)/g) || []).length;
+    }
+    unwrapSummary[crateDir] = count;
+    checkScalarRatchet(
+      failures,
+      notes,
+      `Production .unwrap() in ${crateDir}`,
+      count,
+      ratchet.axis4.rustProdUnwraps[crateDir] ?? 0,
+    );
+  }
+
+  // 4c. No reset() / resetAll() inside event callbacks
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  let totalEventReset = 0;
+  let totalEventResetAll = 0;
+  for (const f of prodFiles) {
+    const clean = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
+    const { resetCount, resetAllCount } = countEventCallbackResets(clean);
+    totalEventReset += resetCount;
+    totalEventResetAll += resetAllCount;
+  }
+  checkScalarRatchet(
+    failures,
+    notes,
+    "GUI event callback .reset()",
+    totalEventReset,
+    ratchet.axis4.guiEventCallbackReset,
+  );
+  checkScalarRatchet(
+    failures,
+    notes,
+    "GUI event callback .resetAll()",
+    totalEventResetAll,
+    ratchet.axis4.guiEventCallbackResetAll,
+  );
+
+  // 4d. No window.innerHeight in ui/floating.ts placeFloating
+  const floatingSrc = stripComments(readFileSync(resolve(root, "apps/gui/src/ui/floating.ts"), "utf8"), { backticks: true });
+  const placeMatch = floatingSrc.match(/export function placeFloating[\s\S]*?\n\}/);
+  if (!placeMatch) {
+    failures.push("floating.ts: cannot locate export function placeFloating");
+  } else if (/\bwindow\.innerHeight\b/.test(placeMatch[0])) {
+    failures.push("floating.ts: placeFloating must never read window.innerHeight directly");
+  }
+  const innerHeightHits = (floatingSrc.match(/\bwindow\.innerHeight\b/g) || []).length;
+  checkScalarRatchet(
+    failures,
+    notes,
+    "floating.ts window.innerHeight fallback",
+    innerHeightHits,
+    ratchet.axis4.floatingWindowInnerHeight,
+  );
+
+  // 4e. Workspace Rust Clippy Lints in Cargo.toml
+  const cargoToml = readFileSync(resolve(root, "Cargo.toml"), "utf8");
+  for (const lint of ["await_holding_lock", "dbg_macro", "todo", "unimplemented"]) {
+    const re = new RegExp(`^\\s*${lint}\\s*=\\s*"deny"`, "m");
+    if (!re.test(cargoToml)) {
+      failures.push(`Cargo.toml [workspace.lints.clippy] missing ${lint} = "deny"`);
+    }
+  }
+
+  return {
+    failures,
+    notes,
+    summary: `reqwestNew=${JSON.stringify(reqwestSummary)}, unwraps=${JSON.stringify(unwrapSummary)}, eventReset=${totalEventReset}`,
+  };
+}
+
+function checkAxis5(root, ratchet) {
+  const failures = [];
+  const notes = [];
+
+  // 5a. Immutable SQLite Migrations SHA-256 lock
+  const migrationFiles = walkFiles(root, "crates/store-sqlite/migrations", (p) => p.endsWith(".sql")).map((p) =>
+    posix.basename(p),
+  );
+  for (const [name, expectedHash] of Object.entries(ratchet.axis5.migrationsSha256)) {
+    const abs = resolve(root, "crates/store-sqlite/migrations", name);
+    if (!existsSync(abs)) {
+      failures.push(`SQLite migration missing: ${name}`);
+      continue;
+    }
+    const actualHash = createHash("sha256").update(readFileSync(abs)).digest("hex");
+    if (actualHash !== expectedHash) {
+      failures.push(`Immutable SQLite migration '${name}' was modified! expected=${expectedHash.slice(0, 12)} actual=${actualHash.slice(0, 12)}`);
+    }
+  }
+
+  // 5b. No unindexed WHERE json_extract regression in crates/store-sqlite/src/
+  const sqliteSrcFiles = walkFiles(root, "crates/store-sqlite/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let whereJsonExtract = 0;
+  for (const f of sqliteSrcFiles) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+    whereJsonExtract += (prod.match(/\bWHERE\b[^;"\n]*\bjson_extract\s*\(/gi) || []).length;
+  }
+  checkScalarRatchet(
+    failures,
+    notes,
+    "store-sqlite WHERE json_extract",
+    whereJsonExtract,
+    ratchet.axis5.storeSqliteWhereJsonExtract,
+  );
+
+  return {
+    failures,
+    notes,
+    summary: `lockedMigrations=${Object.keys(ratchet.axis5.migrationsSha256).length} (total=${migrationFiles.length}), whereJsonExtract=${whereJsonExtract}`,
+  };
+}
+
+function checkAxis6(root) {
+  const failures = [];
+
+  // 6a. Forbidden legacy mobile CSS files
+  for (const legacy of ["apps/gui/src/phone.css", "apps/gui/src/mobile.css"]) {
+    if (existsSync(resolve(root, legacy))) {
+      failures.push(`Legacy mobile CSS file must not exist: ${legacy}`);
+    }
+  }
+
+  // 6b. Strict CSP in apps/gui/index.html
+  const indexHtml = readFileSync(resolve(root, "apps/gui/index.html"), "utf8");
+  const cspMatch = indexHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+  if (!cspMatch) {
+    failures.push("apps/gui/index.html missing Content-Security-Policy meta tag");
+  } else {
+    const csp = cspMatch[1];
+    if (csp.includes("crossagents-ext:")) {
+      failures.push("apps/gui/index.html CSP must not allow crossagents-ext:");
+    }
+    for (const directive of ["default-src", "script-src"]) {
+      const dm = csp.match(new RegExp(`${directive}\\s+([^;]+)`));
+      if (dm && /(?:^|\s)\*(?:\s|$)/.test(dm[1])) {
+        failures.push(`apps/gui/index.html CSP ${directive} must not use wildcard '*'`);
+      }
+    }
+  }
+
+  // 6c. No persistent will-change: transform in AppShell.module.css
+  const appShellCss = stripComments(readFileSync(resolve(root, "apps/gui/src/app/AppShell.module.css"), "utf8"), {
+    lineComments: false,
+    blockComments: true,
+  });
+  if (/will-change\s*:\s*[^;]*transform/i.test(appShellCss)) {
+    failures.push("apps/gui/src/app/AppShell.module.css must not use persistent will-change: transform");
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: "no phone/mobile.css, strict CSP, no AppShell will-change: transform",
+  };
+}
+
+function checkAxis7(root, ratchet) {
+  const failures = [];
+
+  // 7a. Heavy Test Pyramid Ceiling: crates/mock-agent/tests/*.rs
+  const mockTests = walkFiles(root, "crates/mock-agent/tests", (p) => /^crates\/mock-agent\/tests\/[^/]+\.rs$/.test(p));
+  let totalLoc = 0;
+  for (const f of mockTests) {
+    totalLoc += readFileSync(resolve(root, f), "utf8").split("\n").length;
+  }
+  if (mockTests.length > ratchet.axis7.mockAgentTestMaxFiles) {
+    failures.push(`mock-agent tests count ${mockTests.length} exceeds ceiling ${ratchet.axis7.mockAgentTestMaxFiles}`);
+  }
+  if (totalLoc > ratchet.axis7.mockAgentTestMaxLoc) {
+    failures.push(`mock-agent tests LOC ${totalLoc} exceeds ceiling ${ratchet.axis7.mockAgentTestMaxLoc}`);
+  }
+
+  // 7b. No large tracked binaries (> 500KB) outside allowlisted brand/icon assets
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+    .split("\0")
+    .filter(Boolean);
+  const allowlistedAssets = new Set(ratchet.axis7.allowlistedLargeAssets ?? []);
+  let largeCount = 0;
+  for (const rel of tracked) {
+    if (allowlistedAssets.has(rel)) continue;
+    const abs = resolve(root, rel);
+    if (!existsSync(abs)) continue;
+    const size = statSync(abs).size;
+    if (size > ratchet.axis7.maxTrackedBinaryBytes) {
+      largeCount++;
+      failures.push(`Tracked file '${rel}' is ${(size / 1024).toFixed(1)}KB (> ${(ratchet.axis7.maxTrackedBinaryBytes / 1024).toFixed(0)}KB limit)`);
+    }
+  }
+
+  // 7c. CODEOWNERS present
+  if (!existsSync(resolve(root, ".github/CODEOWNERS"))) {
+    failures.push("Missing .github/CODEOWNERS");
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: `mockTests=${mockTests.length}/${ratchet.axis7.mockAgentTestMaxFiles} (${totalLoc}/${ratchet.axis7.mockAgentTestMaxLoc} LOC), largeTracked=${largeCount}`,
+  };
+}
+
+export function runArchGuard({ root = DEFAULT_ROOT, requireCargo = false, quiet = false } = {}) {
+  const t0 = performance.now();
+  const ratchet = JSON.parse(readFileSync(resolve(root, "scripts/arch-ratchet.json"), "utf8"));
+  const guiGraph = buildGuiGraph(root);
+
+  const axes = [
+    ["Axis 1 (Boundaries & Coupling)", () => checkAxis1(root, ratchet, guiGraph, requireCargo)],
+    ["Axis 2 (Size & Export Budgets)", () => checkAxis2(root, ratchet, guiGraph)],
+    ["Axis 3 (Parity, Types & Dead Code)", () => checkAxis3(root, ratchet, guiGraph)],
+    ["Axis 4 (Runtime & Concurrency)", () => checkAxis4(root, ratchet, guiGraph)],
+    ["Axis 5 (Data & Migration Safety)", () => checkAxis5(root, ratchet)],
+    ["Axis 6 (Cross-Platform UI & CSP)", () => checkAxis6(root)],
+    ["Axis 7 (Test Pyramid & Hygiene)", () => checkAxis7(root, ratchet)],
+  ];
+
+  const allFailures = [];
+  const results = [];
+  for (const [name, fn] of axes) {
+    const start = performance.now();
+    const res = fn();
+    const ms = Math.round(performance.now() - start);
+    results.push({ name, ms, ...res });
+    for (const f of res.failures) allFailures.push(`[${name}] ${f}`);
+  }
+  const totalMs = Math.round(performance.now() - t0);
+
+  if (!quiet) {
+    for (const r of results) {
+      const status = r.failures.length === 0 ? "PASS" : "FAIL";
+      console.log(`[${status}] ${r.name} (${r.ms}ms) — ${r.summary}`);
+      for (const note of r.notes) console.log(`  note: ${note}`);
+    }
+    if (allFailures.length > 0) {
+      console.error(`\nArch-Guard FAILED (${allFailures.length} violations, ${totalMs}ms):`);
+      for (const f of allFailures) console.error(`  - ${f}`);
+    } else {
+      console.log(`\nArch-Guard: all 7 axes PASS in ${totalMs}ms.`);
+    }
+  }
+
+  return { ok: allFailures.length === 0, totalMs, results, failures: allFailures };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const args = new Set(process.argv.slice(2));
+  const res = runArchGuard({
+    requireCargo: args.has("--require-cargo"),
+    quiet: args.has("--json"),
+  });
+  if (args.has("--json")) {
+    console.log(JSON.stringify(res, null, 2));
+  }
+  if (!res.ok) process.exit(1);
+}
