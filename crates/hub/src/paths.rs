@@ -602,7 +602,7 @@ impl HubConfig {
             event_log: false,
             build_cache_limit: crossagents_orchestrator::DEFAULT_BUILD_CACHE_LIMIT,
             terminal_shell: None,
-            terminal_idle: crate::terminal::DEFAULT_IDLE,
+            terminal_idle: crate::workspace::terminal::DEFAULT_IDLE,
             notice_batch_quiet: std::time::Duration::from_secs(60),
             notice_batch_max: std::time::Duration::from_secs(180),
             builtin_node: true,
@@ -677,7 +677,7 @@ impl HubConfig {
             terminal_idle: config
                 .hub
                 .terminal_idle_minutes
-                .map_or(crate::terminal::DEFAULT_IDLE, |minutes| {
+                .map_or(crate::workspace::terminal::DEFAULT_IDLE, |minutes| {
                     std::time::Duration::from_secs(minutes * 60)
                 }),
             notice_batch_quiet: std::time::Duration::from_secs(

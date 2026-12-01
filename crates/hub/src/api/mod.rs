@@ -15,21 +15,24 @@ use tokio_util::sync::CancellationToken;
 use tower_http::compression::CompressionLayer;
 
 use crate::accounts::Accounts;
-use crate::collab::AgentTokens;
 use crate::runtime::Runtime;
+use crate::runtime::collab::AgentTokens;
 
 mod accounts;
 mod agents;
 mod background;
+pub mod bytes;
 mod devices;
 mod error;
 mod events;
 mod files;
 mod git_graph;
 mod network;
+pub mod nodes;
 mod plugins;
 mod runs;
 mod system;
+pub mod terminal;
 mod transcript;
 mod works;
 
@@ -51,12 +54,12 @@ const MESSAGE_BODY_LIMIT: usize =
     crossagents_api_types::MAX_ATTACHMENTS_TOTAL / 3 * 4 + 1024 * 1024;
 
 pub struct AppState {
-    pub devices: crate::devices::Devices,
+    pub devices: crate::transport::devices::Devices,
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<Orchestrator>,
     pub accounts: Arc<Accounts>,
-    pub models: Arc<crate::models::ModelChoice>,
+    pub models: Arc<crate::plugins::models::ModelChoice>,
     pub tokens: Arc<AgentTokens>,
     pub token: String,
     /// The read-only token (`<home>/token-read`).
@@ -73,28 +76,28 @@ pub struct AppState {
     pub mcp_command: Vec<String>,
     pub url: String,
     /// Runs the description's install and upgrade commands, one job per plugin at a time.
-    pub installer: Arc<crate::install::Installer>,
+    pub installer: Arc<crate::plugins::install::Installer>,
     /// Looks for the CLIs again and asks their versions, in the background; one probe per
     /// plugin at a time.
-    pub refresher: Arc<crate::refresh::Refresher>,
+    pub refresher: Arc<crate::plugins::refresh::Refresher>,
     /// What each CLI version did when it ran (`<home>/cli-runs.json`).
-    pub cli_runs: Arc<crate::cli_runs::CliRuns>,
+    pub cli_runs: Arc<crate::plugins::cli_runs::CliRuns>,
     /// One short session per plugin on request, to see whether its CLI still talks.
-    pub self_check: Arc<crate::self_check::SelfCheck>,
+    pub self_check: Arc<crate::plugins::self_check::SelfCheck>,
     /// The person's terminals on this machine.
-    pub terminals: Arc<crate::terminal::Terminals>,
+    pub terminals: Arc<crate::workspace::terminal::Terminals>,
     /// The built-in hole-punching entrance.
-    pub link: Arc<crate::link::LinkService>,
+    pub link: Arc<crate::transport::link::LinkService>,
     /// Unified network defaults, exit probes, and anti-CN direct protection.
     pub network: Arc<crate::network::NetworkService>,
     /// Connected remote execution nodes (`crossagents node run`).
-    pub remote_nodes: Arc<crate::remote_nodes::RemoteNodes>,
+    pub remote_nodes: Arc<crate::nodes::remote::RemoteNodes>,
     /// Free Web Push (VAPID) notifications for Home-Screen mobile PWAs.
-    pub web_push: Arc<crate::web_push::WebPushService>,
+    pub web_push: Arc<crate::transport::web_push::WebPushService>,
     /// Pure-Rust WebRTC DataChannel P2P gateway (`POST /v1/link/webrtc/offer`).
-    pub webrtc: Arc<crate::webrtc::WebRtcService>,
+    pub webrtc: Arc<crate::transport::webrtc::WebRtcService>,
     /// Each agent's conversation as last folded: a request reads only the events after it.
-    pub folds: crate::transcript::FoldCache,
+    pub folds: crate::runtime::transcript::FoldCache,
 }
 
 impl AppState {
@@ -272,12 +275,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/git/graph", get(git_graph::git_graph))
         .route("/v1/events", get(events::events))
         .route("/v1/shutdown", post(system::shutdown))
-        .merge(crate::api_terminal::router())
-        .merge(crate::api_nodes::control_router())
-        .merge(crate::browser::router())
-        .merge(crate::api_bytes::router())
-        .merge(crate::web_push::router())
-        .merge(crate::webrtc::router())
+        .merge(terminal::router())
+        .merge(nodes::control_router())
+        .merge(crate::workspace::browser::router())
+        .merge(bytes::router())
+        .merge(crate::transport::web_push::router())
+        .merge(crate::transport::webrtc::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             error::require_token,
@@ -291,7 +294,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             error::require_agent_token,
         ));
-    let node_channel = crate::api_nodes::node_channel_router(state.clone());
+    let node_channel = nodes::node_channel_router(state.clone());
     Router::new()
         .route("/v1/health", get(system::health))
         .merge(authed)

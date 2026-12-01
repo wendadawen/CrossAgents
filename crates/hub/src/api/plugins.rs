@@ -25,7 +25,7 @@ pub(super) async fn list_plugins(
         .node
         .as_deref()
         .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL))
+        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL))
     {
         let plugins = state.remote_nodes.remote_plugins(node).await?;
         return Ok(Json(ListPluginsResponse { plugins }));
@@ -249,7 +249,7 @@ pub(super) async fn self_check_plugin(
         .models
         .filter(
             &name,
-            crate::models::available(registry, &state.accounts, &name).await,
+            crate::plugins::models::available(registry, &state.accounts, &name).await,
         )
         .into_iter()
         .find(|model| model.contains("haiku") || model.contains("mini"));
@@ -285,7 +285,7 @@ pub(super) async fn install_plugin(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> ApiResult<(StatusCode, Json<CliInstallAccepted>)> {
-    run_cli_job(&state, &name, crate::install::Action::Install).await
+    run_cli_job(&state, &name, crate::plugins::install::Action::Install).await
 }
 
 /// `POST /v1/plugins/{name}/upgrade`: the same for the upgrade command, when the description
@@ -294,13 +294,13 @@ pub(super) async fn upgrade_plugin(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> ApiResult<(StatusCode, Json<CliInstallAccepted>)> {
-    run_cli_job(&state, &name, crate::install::Action::Upgrade).await
+    run_cli_job(&state, &name, crate::plugins::install::Action::Upgrade).await
 }
 
 async fn run_cli_job(
     state: &AppState,
     name: &str,
-    action: crate::install::Action,
+    action: crate::plugins::install::Action,
 ) -> ApiResult<(StatusCode, Json<CliInstallAccepted>)> {
     let registry = state.runtime.plugins();
     let not_found = || CoreError::NotFound {
@@ -313,19 +313,19 @@ async fn run_cli_job(
         AppError::bad_request(format!("{name} launches no CLI that this machine installs"))
     })?;
     let argv = match action {
-        crate::install::Action::Install => status.install_command.clone(),
-        crate::install::Action::Upgrade => status.upgrade_command.clone(),
+        crate::plugins::install::Action::Install => status.install_command.clone(),
+        crate::plugins::install::Action::Upgrade => status.upgrade_command.clone(),
     }
     .ok_or_else(|| match action {
-        crate::install::Action::Install => AppError::bad_request(format!(
+        crate::plugins::install::Action::Install => AppError::bad_request(format!(
             "the description of {name} says no way to install it on this machine"
         )),
-        crate::install::Action::Upgrade => AppError::from(CoreError::Conflict(format!(
+        crate::plugins::install::Action::Upgrade => AppError::from(CoreError::Conflict(format!(
             "{name} cannot be upgraded here: {}",
             why_not_upgradable(&status)
         ))),
     })?;
-    let job = crate::install::JobSpec {
+    let job = crate::plugins::install::JobSpec {
         plugin: name.to_owned(),
         action,
         argv: argv.clone(),

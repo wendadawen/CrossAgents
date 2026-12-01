@@ -215,7 +215,7 @@ pub(super) async fn create_agent(
         .node
         .as_deref()
         .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL));
+        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL));
     let remote_node = match target_node {
         Some(node_key) => Some(
             state
@@ -240,11 +240,11 @@ pub(super) async fn create_agent(
     {
         return Err(AppError::bad_request(CURSOR_WINDOWS_GUARD_ERROR));
     }
-    let (name, name_source) = crate::identity::free_name(
+    let (name, name_source) = crate::transport::identity::free_name(
         state.store().as_ref(),
         req.name.as_deref(),
         false,
-        &crate::identity::denied_words(state.runtime.plugins()),
+        &crate::transport::identity::denied_words(state.runtime.plugins()),
     )
     .await?;
     if let Some(node) = &remote_node {
@@ -633,7 +633,7 @@ pub(super) async fn delete_agent(
     }
     state.store().delete_agent(agent.id).await?;
     state.folds.forget(agent.id);
-    if let Err(err) = crate::attachments::remove(&state.home, agent.id) {
+    if let Err(err) = crate::workspace::attachments::remove(&state.home, agent.id) {
         tracing::warn!(agent = %agent.name, error = %err, "cannot remove the agent's attachments");
     }
     state

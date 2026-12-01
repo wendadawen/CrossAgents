@@ -24,7 +24,7 @@ use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint;
 use web_push_native::p256::{PublicKey, SecretKey};
 use web_push_native::{Auth, WebPushBuilder};
 
-use crate::access::Grant;
+use crate::transport::access::Grant;
 use crate::api::{ApiResult, AppError, AppState};
 
 const VAPID_SUBJECT: &str = "mailto:crossagents-hub@localhost.invalid";
@@ -270,8 +270,8 @@ impl WebPushService {
             let proxy = self
                 .network
                 .as_ref()
-                .and_then(|n| crate::link::resolve_proxy(n.default_proxy().as_deref()))
-                .or_else(crate::link::hub_proxy);
+                .and_then(|n| crate::transport::link::resolve_proxy(n.default_proxy().as_deref()))
+                .or_else(crate::transport::link::hub_proxy);
             match crossagents_plugins::http_client_for_proxy_async(
                 proxy.as_deref(),
                 Duration::from_secs(15),
@@ -343,7 +343,7 @@ impl WebPushService {
 
 fn build_http_client() -> reqwest::Client {
     let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
-    if let Some(proxy_url) = crate::link::hub_proxy()
+    if let Some(proxy_url) = crate::transport::link::hub_proxy()
         && !crossagents_drivers::process::is_socks_proxy_url(&proxy_url)
         && let Ok(proxy) = reqwest::Proxy::all(&proxy_url)
     {

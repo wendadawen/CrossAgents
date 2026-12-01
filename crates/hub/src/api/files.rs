@@ -76,7 +76,7 @@ pub(super) async fn agent_files_tree(
 ) -> ApiResult<Json<FileTreeResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_tree(&state, &agent, q.path(), q.all).await;
+        return crate::api::nodes::remote_agent_files_tree(&state, &agent, q.path(), q.all).await;
     }
     files_tree(&state, FilesScope::Agent(&agent), q).await
 }
@@ -107,13 +107,13 @@ pub(super) async fn agent_files_content(
 ) -> ApiResult<Json<FileContentResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_content(&state, &agent, q.path()).await;
+        return crate::api::nodes::remote_agent_files_content(&state, &agent, q.path()).await;
     }
     files_content(&state, FilesScope::Agent(&agent), q).await
 }
 
 /// `GET /v1/agents/{key}/files/image?path=`: an image a tool call named by path, base64 like
-/// an attachment, so a client can show it as a `data:` URL (`crate::image` says what is
+/// an attachment, so a client can show it as a `data:` URL (`crate::workspace::image` says what is
 /// allowed; anything else is the usual error body with the reason).
 pub(super) async fn agent_files_image(
     State(state): State<Arc<AppState>>,
@@ -132,8 +132,8 @@ pub(super) async fn agent_files_image(
         .files_root(FilesScope::Agent(&agent))
         .await?;
     crate::paths::refuse_remote(&root, input)?;
-    let abs = crate::image::locate(&root, input)?;
-    let (kind, bytes) = crate::image::load(&abs, input).await?;
+    let abs = crate::workspace::image::locate(&root, input)?;
+    let (kind, bytes) = crate::workspace::image::load(&abs, input).await?;
     Ok(Json(ImageContent {
         path: abs.display().to_string(),
         mime: kind.content_type().to_owned(),
@@ -169,7 +169,7 @@ pub(super) async fn agent_files_media(
         ));
     }
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_media(
+        return crate::api::nodes::remote_agent_files_media(
             &state,
             &agent,
             &input,
@@ -182,14 +182,14 @@ pub(super) async fn agent_files_media(
         .orchestrator
         .files_root(FilesScope::Agent(&agent))
         .await?;
-    let normalized = crate::media::normalize_input_path(&input);
+    let normalized = crate::workspace::media::normalize_input_path(&input);
     crate::paths::refuse_remote(&root, &normalized)?;
     let attachments_dir = state.home.join("attachments").join(agent.id.to_string());
-    let abs = crate::media::locate(&root, Some(&attachments_dir), &input)?;
+    let abs = crate::workspace::media::locate(&root, Some(&attachments_dir), &input)?;
     let offset = q.offset;
     let limit = q.limit;
     let content = tokio::task::spawn_blocking(move || {
-        crate::media::load_chunk(&abs, &input, offset, limit)
+        crate::workspace::media::load_chunk(&abs, &input, offset, limit)
     })
     .await
     .map_err(|e| AppError::from(CoreError::Agent(format!("media read failed: {e}"))))??;
@@ -221,7 +221,7 @@ pub(super) async fn agent_files_status(
 ) -> ApiResult<Json<FileStatusResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_status(&state, &agent).await;
+        return crate::api::nodes::remote_agent_files_status(&state, &agent).await;
     }
     files_status(&state, FilesScope::Agent(&agent)).await
 }
@@ -250,7 +250,7 @@ pub(super) async fn agent_files_search(
 ) -> ApiResult<Json<FileSearchResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_search(&state, &agent, &q.q, q.all).await;
+        return crate::api::nodes::remote_agent_files_search(&state, &agent, &q.q, q.all).await;
     }
     files_search(&state, FilesScope::Agent(&agent), q).await
 }
@@ -281,7 +281,7 @@ pub(super) async fn agent_files_resolve(
 ) -> ApiResult<Json<ResolvePathsResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if crate::runtime::is_remote_agent(&agent) {
-        return crate::api_nodes::remote_agent_files_resolve(&state, &agent, req).await;
+        return crate::api::nodes::remote_agent_files_resolve(&state, &agent, req).await;
     }
     files_resolve(&state, FilesScope::Agent(&agent), req).await
 }

@@ -10,7 +10,7 @@ use crossagents_core::{
 };
 use tokio::sync::mpsc;
 
-use crate::stream_rules::{Injection, StreamRules};
+use crate::runtime::stream_rules::{Injection, StreamRules};
 
 use super::inbox::Inbox;
 use super::notices::NoticeState;
@@ -54,7 +54,7 @@ pub(super) async fn run_turns(
         // Before the turn is announced: an interrupt that follows the announcement must find
         // the prompt already running.
         let base = match &diff_dir {
-            Some(dir) => crate::snapshot::take(dir).await,
+            Some(dir) => crate::workspace::snapshot::take(dir).await,
             None => None,
         };
         let _ = control.send(Control::TurnStarted(message_id));
@@ -64,8 +64,8 @@ pub(super) async fn run_turns(
             .map(|outcome| outcome.stop_reason)
             .map_err(|e| e.to_string());
         let diff = match (&diff_dir, base) {
-            (Some(dir), Some(base)) => match crate::snapshot::take(dir).await {
-                Some(head) => crate::snapshot::diff(dir, &base, &head).await,
+            (Some(dir), Some(base)) => match crate::workspace::snapshot::take(dir).await {
+                Some(head) => crate::workspace::snapshot::diff(dir, &base, &head).await,
                 None => None,
             },
             _ => None,
@@ -238,7 +238,7 @@ pub(super) async fn forward_events(
     live: LiveMap,
     generation: u64,
     mut rules: StreamRules,
-    mut witness: Option<crate::cli_runs::Witness>,
+    mut witness: Option<crate::plugins::cli_runs::Witness>,
     account: Option<String>,
 ) {
     let mut out = Coalescer::default();

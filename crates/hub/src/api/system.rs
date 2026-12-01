@@ -137,7 +137,7 @@ pub(super) async fn my_tools(
     Extension(agent): Extension<Agent>,
 ) -> Json<ListToolsResponse> {
     let mut tools = state.orchestrator.tools_for(&agent).await;
-    tools.extend(crate::api_nodes::mcp_tools());
+    tools.extend(crate::api::nodes::mcp_tools());
     Json(ListToolsResponse { tools })
 }
 
@@ -157,7 +157,7 @@ pub(super) async fn call_tool(
     let (id, tool) = (agent.id, name.clone());
     let call = tokio::spawn(async move {
         let result = if let Some(res) =
-            crate::api_nodes::call_mcp_tool(&state_for_task, &name, input.clone()).await
+            crate::api::nodes::call_mcp_tool(&state_for_task, &name, input.clone()).await
         {
             res
         } else {
@@ -195,7 +195,7 @@ pub(super) async fn usage(
     Query(query): Query<UsageQuery>,
 ) -> ApiResult<Json<UsageResponse>> {
     Ok(Json(
-        crate::usage::compute(state.store().as_ref(), query.by, &state.home).await?,
+        crate::workspace::usage::compute(state.store().as_ref(), query.by, &state.home).await?,
     ))
 }
 

@@ -18,7 +18,7 @@ use super::lifecycle::Live;
 use super::notices::excerpt;
 use super::stream::{forward_events, run_turns};
 use super::{Channels, Runtime, publish, set_status};
-use crate::stream_rules::{self, StreamRules};
+use crate::runtime::stream_rules::{self, StreamRules};
 
 enum DeliveryTarget {
     Live(Arc<Live>),
@@ -27,7 +27,7 @@ enum DeliveryTarget {
 
 impl Runtime {
     /// Follows turns that answer a teammate's message, and forwards the answer when the agent
-    /// only wrote it (crate::replies). Agents on a run's task are left out: they report
+    /// only wrote it (crate::runtime::replies). Agents on a run's task are left out: they report
     /// through the task tools, and their turn texts are not meant for the lead.
     pub fn watch_replies(self: &Arc<Self>) {
         let this = self.clone();
@@ -54,7 +54,7 @@ impl Runtime {
         });
     }
 
-    async fn forward_reply(&self, forward: crate::replies::Forward) {
+    async fn forward_reply(&self, forward: crate::runtime::replies::Forward) {
         for id in [forward.from, forward.to] {
             if matches!(self.store().claim_of(id).await, Ok(Some(_))) {
                 return;

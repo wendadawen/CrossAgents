@@ -1,4 +1,4 @@
-//! The terminal routes (`crate::terminal`). All admin (`crate::access`): whoever reaches them runs
+//! The terminal routes (`crate::workspace::terminal`). All admin (`crate::transport::access`): whoever reaches them runs
 //! commands as this machine's user. Output is one long SSE stream and input ordinary requests, so
 //! they pass the same token check and the same relay as everything else, with no socket of their
 //! own. Mounted under the authed router in [`crate::api`].
@@ -24,7 +24,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::api::{ApiResult, AppState};
-use crate::terminal::{Attached, Terminals};
+use crate::workspace::terminal::{Attached, Terminals};
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -63,10 +63,10 @@ async fn list_terminals(
 
 async fn create_terminal(
     State(state): State<Arc<AppState>>,
-    axum::Extension(grant): axum::Extension<crate::access::Grant>,
+    axum::Extension(grant): axum::Extension<crate::transport::access::Grant>,
     Json(req): Json<CreateTerminalRequest>,
 ) -> ApiResult<(StatusCode, Json<TerminalInfo>)> {
-    let owner = if let crate::access::Grant::Device { id, .. } = grant {
+    let owner = if let crate::transport::access::Grant::Device { id, .. } = grant {
         let cancel = state
             .devices
             .cancellation(&id)

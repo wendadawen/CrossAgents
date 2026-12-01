@@ -36,7 +36,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::access::Grant;
+use crate::transport::access::Grant;
 use crate::api::{ApiResult, AppError, AppState};
 
 /// DataChannel label opened by the mobile PWA.

@@ -13,7 +13,7 @@ use axum::{Extension, Json, Router};
 use crossagents_api_types::{BrowserClaimResponse, BrowserResultRequest};
 use crossagents_orchestrator::browser::Answer;
 
-use crate::access::Grant;
+use crate::transport::access::Grant;
 use crate::api::{ApiResult, AppState};
 
 pub fn router() -> Router<Arc<AppState>> {

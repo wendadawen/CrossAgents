@@ -180,7 +180,7 @@ impl SessionSetup for CollabSetup {
             // either: the same gate `POST /v1/agents` puts on new ones, for agents made before it
             //. A CLI that has not answered its version starts as
             // before.
-            crate::version_gate::check(agent, &self.plugins).await?;
+            crate::plugins::version_gate::check(agent, &self.plugins).await?;
             self.accounts.verify_session_exit(agent).await?;
             let agent_env = self.agent_env(agent).await?;
             self.accounts.check_fingerprint(agent, &agent_env).await?;
@@ -246,7 +246,7 @@ impl SessionSetup for CollabSetup {
         Option<crossagents_core::PermissionPolicy>,
         Option<Arc<dyn crossagents_core::PermissionHandler>>,
     ) {
-        let guard = Arc::new(crate::guard::Guard {
+        let guard = Arc::new(crate::transport::guard::Guard {
             orchestrator: self.orchestrator.clone(),
             agent: agent.clone(),
         });
@@ -271,7 +271,7 @@ fn instructions(
     let guide = crossagents_orchestrator::protocol::guide_for(agent, groups);
     let mut text = format!("{}\n\n{guide}", agent.identity());
     let local_rules = (!crate::runtime::is_remote_agent(agent))
-        .then(|| crate::rules::for_agent(agent))
+        .then(|| crate::runtime::rules::for_agent(agent))
         .flatten();
     if let Some(section) = local_rules.as_deref() {
         text.push_str("\n\n");
@@ -285,7 +285,7 @@ pub struct HubHost {
     pub runtime: Arc<Runtime>,
     pub bus: Arc<EventBus>,
     pub accounts: Arc<crate::accounts::Accounts>,
-    pub models: Arc<crate::models::ModelChoice>,
+    pub models: Arc<crate::plugins::models::ModelChoice>,
     /// The hub's home, for files kept per agent (attachments).
     pub home: PathBuf,
 }
@@ -354,7 +354,7 @@ impl AgentHost for HubHost {
         limited: Option<AgentId>,
         mode: RouteMode,
     ) -> RouteDecision {
-        crate::routing::route(self, template, team, limited, mode)
+        crate::runtime::routing::route(self, template, team, limited, mode)
             .await
             .unwrap_or_default()
     }
@@ -367,7 +367,7 @@ impl AgentHost for HubHost {
                 self.runtime.plugins().names().join(", ")
             )));
         }
-        let (name, name_source) = crate::identity::free_name(
+        let (name, name_source) = crate::transport::identity::free_name(
             self.bus.store().as_ref(),
             Some(agent.name.as_str()),
             true,
@@ -454,7 +454,7 @@ impl AgentHost for HubHost {
     }
 
     fn denied_name_words(&self) -> Vec<String> {
-        crate::identity::denied_words(self.runtime.plugins())
+        crate::transport::identity::denied_words(self.runtime.plugins())
     }
 
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError> {
@@ -466,8 +466,8 @@ impl AgentHost for HubHost {
     async fn usage_report(&self, run: Option<RunId>) -> Result<serde_json::Value, CoreError> {
         use crossagents_api_types::UsageGroup;
         let store = self.bus.store().as_ref();
-        let by_run = crate::usage::compute(store, UsageGroup::Run, &self.home).await?;
-        let by_agent = crate::usage::compute(store, UsageGroup::Agent, &self.home).await?;
+        let by_run = crate::workspace::usage::compute(store, UsageGroup::Run, &self.home).await?;
+        let by_agent = crate::workspace::usage::compute(store, UsageGroup::Agent, &self.home).await?;
         let spent = match run {
             Some(run) => {
                 serde_json::to_value(by_run.rows.iter().find(|r| r.key == run.to_string()))

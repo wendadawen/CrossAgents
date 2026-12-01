@@ -17,7 +17,7 @@ use crossagents_core::{
 };
 use std::path::Path;
 
-use crate::task_cost::{TaskLedger, TaskSpend};
+use crate::workspace::task_cost::{TaskLedger, TaskSpend};
 
 #[derive(serde::Deserialize)]
 pub struct Price {

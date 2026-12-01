@@ -22,7 +22,7 @@ use crate::runtime::{Delivery, SteerFailure};
 async fn fold_agent(
     state: &AppState,
     agent: AgentId,
-) -> Result<tokio::sync::OwnedMutexGuard<crate::transcript::FoldSlot>, AppError> {
+) -> Result<tokio::sync::OwnedMutexGuard<crate::runtime::transcript::FoldSlot>, AppError> {
     let mut slot = state.folds.lock(agent).await;
     // Every event committed by now has a seq up to `head`: once those are folded, the next
     // request starts after it (events are committed in seq order).
@@ -343,10 +343,10 @@ pub(super) async fn store_uploads(
         .driver(&agent.plugin, agent.driver.as_deref())
         .map(|resolved| resolved.driver.kind().as_str())
         .unwrap_or("unknown");
-    crate::attachments::check_support(&uploads, support, &agent.name, driver).map_err(
+    crate::workspace::attachments::check_support(&uploads, support, &agent.name, driver).map_err(
         |refused| AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused),
     )?;
-    crate::attachments::store(&state.home, agent.id, uploads).map_err(|refused| {
+    crate::workspace::attachments::store(&state.home, agent.id, uploads).map_err(|refused| {
         AppError::bad_request(refused.0).with_reason(QueuedReason::AttachmentRefused)
     })
 }
@@ -369,7 +369,7 @@ pub(super) async fn get_attachment(
     let home = state.home.clone();
     let id_for_task = id.clone();
     let content = tokio::task::spawn_blocking(move || {
-        crate::attachments::read_range(&home, agent.id, &id_for_task, chunk.offset, chunk.limit)
+        crate::workspace::attachments::read_range(&home, agent.id, &id_for_task, chunk.offset, chunk.limit)
     })
     .await
     .map_err(|e| AppError::from(CoreError::Agent(format!("attachment read failed: {e}"))))?;

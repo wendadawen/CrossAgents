@@ -1,52 +1,23 @@
 //! The CrossAgents hub: owns all state and serves the local API.
 
-pub mod access;
 pub mod accounts;
 pub mod api;
-pub mod api_bytes;
-pub mod api_nodes;
-pub mod api_terminal;
-pub mod attachments;
-pub mod browser;
-pub mod builtin_node;
-pub mod cli_runs;
-pub mod collab;
 pub mod data_format;
-pub mod devices;
-pub mod egress;
-pub mod event_log;
-pub mod guard;
-pub mod identity;
-pub mod image;
-pub mod install;
-pub mod link;
-pub mod media;
-pub mod models;
 pub mod network;
-pub mod notices;
+pub mod nodes;
 pub mod paths;
-pub mod prices;
-pub mod refresh;
-pub mod remote_nodes;
-pub mod replies;
-pub mod resume;
-pub mod rounds;
-pub mod routing;
-pub mod rules;
+pub mod plugins;
 pub mod runtime;
-pub mod self_check;
 pub mod shadow;
-pub mod shims;
-pub mod snapshot;
-pub mod stream_rules;
-pub mod task_cost;
-pub mod terminal;
-pub mod trace;
-pub mod transcript;
-pub mod usage;
-pub mod version_gate;
-pub mod web_push;
-pub mod webrtc;
+pub mod transport;
+pub mod workspace;
+
+// Crate-root compatibility re-exports for external callers and integration tests.
+pub use api::{bytes as api_bytes, nodes as api_nodes, terminal as api_terminal};
+pub use plugins::shims;
+pub use runtime::{collab, event_log, routing, transcript};
+pub use transport::devices;
+pub use workspace::{media, trace};
 
 use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
@@ -62,7 +33,7 @@ use crossagents_orchestrator::{GitWorkspaces, Orchestrator, OrchestratorConfig, 
 use crossagents_store_sqlite::SqliteStore;
 
 use crate::accounts::Accounts;
-use crate::collab::{AgentTokens, CollabSetup, HubHost};
+use crate::runtime::collab::{AgentTokens, CollabSetup, HubHost};
 use crossagents_plugins::antigravity_account::AntigravityAccounts;
 use crossagents_plugins::claude_account::ClaudeAccounts;
 use crossagents_plugins::codebuddy_account::CodebuddyAccounts;
@@ -123,7 +94,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     // `cargo` in a run worktree is this executable. Failing to
     // place the shims is not fatal: the worktrees then run the real programs directly, which
     // is what happened before them.
-    let shims = match shims::ensure(&paths) {
+    let shims = match plugins::shims::ensure(&paths) {
         Ok(dir) => Some(dir),
         Err(err) => {
             tracing::warn!(error = %err, "cannot install the shims; run worktrees will not hold their resources for plain commands");
@@ -140,13 +111,13 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     // window open. The sink holds the writer, so it lives as long as the bus.
     let mut bus = EventBus::new(store.clone() as Arc<dyn Store>);
     if config.event_log {
-        bus = bus.with_sink(event_log::EventLog::spawn(paths.logs()) as Arc<dyn EventSink>);
+        bus = bus.with_sink(runtime::event_log::EventLog::spawn(paths.logs()) as Arc<dyn EventSink>);
     }
     // Each turn's round (`agent.round`) is written from the events themselves (rounds.rs).
-    let (round_sink, rounds) = rounds::RoundSink::new();
+    let (round_sink, rounds) = runtime::rounds::RoundSink::new();
     bus = bus.with_sink(round_sink as Arc<dyn EventSink>);
     let bus = Arc::new(bus);
-    rounds::publish_rounds(Arc::downgrade(&bus), rounds);
+    runtime::rounds::publish_rounds(Arc::downgrade(&bus), rounds);
     // Where this hub's events begin; the previous hub's are before.
     let start_seq = store.latest_event_seq().await?;
     let hosted = config.runtime_host.is_some();
@@ -215,7 +186,7 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     // B1.2: with the built-in node on, every driver the hub uses runs on it; off, the
     // registry hands out its drivers directly (the path before the node).
     let plugins = match config.builtin_node {
-        true => builtin_node::serve(plugins),
+        true => nodes::builtin::serve(plugins),
         false => plugins,
     };
     let setup = Arc::new(CollabSetup {
@@ -235,8 +206,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         tool_dirs: tool_dirs.clone(),
         orchestrator: Arc::new(OnceLock::new()),
     });
-    let cli_runs = Arc::new(cli_runs::CliRuns::load(paths.cli_runs()));
-    let remote_nodes = Arc::new(remote_nodes::RemoteNodes::with_bus(Arc::downgrade(&bus)));
+    let cli_runs = Arc::new(plugins::cli_runs::CliRuns::load(paths.cli_runs()));
+    let remote_nodes = Arc::new(nodes::remote::RemoteNodes::with_bus(Arc::downgrade(&bus)));
     let runtime = Arc::new(
         Runtime::new(bus.clone(), plugins)
             .with_remote_nodes(remote_nodes.clone())
@@ -253,8 +224,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     for driver in runtime.plugins().defaults() {
         tokio::spawn(async move { driver.probe_cli().await });
     }
-    let refresher = Arc::new(refresh::Refresher::new());
-    let model_choice = Arc::new(models::ModelChoice::load(paths.models()));
+    let refresher = Arc::new(plugins::refresh::Refresher::new());
+    let model_choice = Arc::new(plugins::models::ModelChoice::load(paths.models()));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", config.port))
         .await
         .with_context(|| format!("cannot bind 127.0.0.1:{}", config.port))?;
@@ -364,22 +335,22 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         }
     });
     let stop_agents = Arc::new(AtomicBool::new(!hosted));
-    Arc::new(notices::Notices {
+    Arc::new(runtime::notice_loop::Notices {
         bus: bus.clone(),
         runtime: runtime.clone(),
         orchestrator: orchestrator.clone(),
     })
     .start(shutdown.clone());
-    let terminals = terminal::Terminals::new(config.terminal_shell.clone(), config.terminal_idle);
+    let terminals = workspace::terminal::Terminals::new(config.terminal_shell.clone(), config.terminal_idle);
     crossagents_drivers::launch::set_system_host_observer(terminals.clone());
     terminals.start_reclaiming(shutdown.clone());
     let agent_tokens = tokens.clone();
-    let web_push = Arc::new(web_push::WebPushService::with_network(
+    let web_push = Arc::new(transport::web_push::WebPushService::with_network(
         &paths.home,
         network.clone(),
     ));
     web_push.clone().watch(bus.clone(), shutdown.clone());
-    let webrtc = Arc::new(webrtc::WebRtcService::new());
+    let webrtc = Arc::new(transport::webrtc::WebRtcService::new());
     let state = Arc::new(api::AppState {
         devices: Default::default(),
         bus: bus.clone(),
@@ -397,12 +368,12 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         stop_agents: stop_agents.clone(),
         mcp_command: setup.mcp_command.clone(),
         url: format!("http://{addr}"),
-        installer: Arc::new(install::Installer::new()),
+        installer: Arc::new(plugins::install::Installer::new()),
         refresher,
         cli_runs,
-        self_check: Arc::new(self_check::SelfCheck::new()),
+        self_check: Arc::new(plugins::self_check::SelfCheck::new()),
         terminals: terminals.clone(),
-        link: Arc::new(link::LinkService::with_network(&paths.home, network.clone())),
+        link: Arc::new(transport::link::LinkService::with_network(&paths.home, network.clone())),
         network,
         remote_nodes,
         web_push,

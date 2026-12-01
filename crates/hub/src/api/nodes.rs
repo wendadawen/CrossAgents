@@ -41,7 +41,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiResult, AppError, AppState, VERSION};
-use crate::remote_nodes::NodeStreamMsg;
+use crate::nodes::remote::NodeStreamMsg;
 
 const FILE_OP_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 60;
