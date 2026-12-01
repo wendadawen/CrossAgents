@@ -1,4 +1,4 @@
-// A screenshot of the GUI's mock preview (docs/tasks/DOGFOOD.md §3), so an agent can see what
+// Capture a screenshot of the GUI's mock preview, so a contributor or agent can inspect what
 // its GUI change looks like: Vite serves `preview:mock` on a free port, headless Chrome / Edge
 // opens a scenario over CDP and saves a PNG, then both stop. Needs no hub.
 //
