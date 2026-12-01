@@ -16,7 +16,24 @@
     "allowImportingTsExtensions": true,
     "types": ["node"],
     "baseUrl": ".",
-    "paths": { "@bindings/*": ["../../bindings/*"] }
+    "paths": {
+      "@bindings/*": ["../../bindings/*"],
+      "@crossagents/protocol": ["../../packages/protocol/src/index.ts"],
+      "@crossagents/core": ["../../packages/core/src/index.ts"],
+      "@crossagents/core/*": ["../../packages/core/src/*"],
+      "@crossagents/ui": ["../../packages/ui/src/index.ts"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/*": ["./node_modules/@types/react/*"]
+    }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../../packages/protocol/src",
+    "../../packages/core/src",
+    "../../packages/ui/src",
+    "../../apps/desktop/src",
+    "../../apps/mobile/src",
+    "../../apps/web/src"
+  ]
 }

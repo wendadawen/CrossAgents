@@ -17,7 +17,9 @@ export function getPlatform(): Platform {
 }
 
 export { BP_NARROW, BP_OVERLAY_PANEL } from "./breakpoints.ts";
+export { activeHost, resolvePlatformHost } from "./host.ts";
 export { registerShellRoot } from "./layout.ts";
 export type { Layout } from "./layout.ts";
 export type { InputMode } from "./input.ts";
 export type { Can } from "./capabilities.ts";
+export type { HostCapabilities, HostKind, PlatformHost, TransportMode } from "../../../../packages/core/src/host.ts";
