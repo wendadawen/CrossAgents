@@ -91,7 +91,7 @@
       "apps/gui/src/views/Agents.tsx": 582,
       "apps/gui/src/views/Quota.tsx": 792,
       "apps/gui/src/views/Run.tsx": 641,
-      "apps/gui/src/views/Settings.tsx": 553
+      "apps/gui/src/views/Settings.tsx": 550
     },
     "tsMaxExports": 12,
     "tsExportsOver12": {
