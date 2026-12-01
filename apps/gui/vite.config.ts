@@ -176,7 +176,15 @@ export default defineConfig(({ command, mode }) => {
         dev: command === "serve",
       }),
     },
-    resolve: { alias: { "@bindings": fileURLToPath(new URL("../../bindings", import.meta.url)) } },
+    resolve: {
+      alias: [
+        { find: "@bindings", replacement: fileURLToPath(new URL("../../bindings", import.meta.url)) },
+        { find: "@crossagents/protocol", replacement: fileURLToPath(new URL("../../packages/protocol/src/index.ts", import.meta.url)) },
+        { find: /^@crossagents\/core$/, replacement: fileURLToPath(new URL("../../packages/core/src/index.ts", import.meta.url)) },
+        { find: "@crossagents/core", replacement: fileURLToPath(new URL("../../packages/core/src", import.meta.url)) },
+        { find: "@crossagents/ui", replacement: fileURLToPath(new URL("../../packages/ui/src/index.ts", import.meta.url)) },
+      ],
+    },
     clearScreen: false,
     server: { port: 1420, strictPort: !mock, watch: { ignored: ["**/src-tauri/target/**", "**/release/**"] } },
     build: { target: "es2022" },

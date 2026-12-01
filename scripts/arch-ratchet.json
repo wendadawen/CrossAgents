@@ -123,7 +123,7 @@
       "tsExpectError": 0,
       "asUnknownAs": 6
     },
-    "tsOrphanFiles": 1
+    "tsOrphanFiles": 0
   },
   "axis4": {
     "nakedReqwestClientNew": {

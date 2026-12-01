@@ -1,0 +1,11 @@
+{
+  "name": "@crossagents/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./host": "./src/host.ts",
+    "./modelPicker": "./src/modelPicker.ts"
+  }
+}

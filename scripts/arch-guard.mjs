@@ -103,17 +103,106 @@ function resolveTsImport(fileSet, fromFile, spec) {
   return null;
 }
 
-function parseTsImports(src, fileSet, fromFile) {
+function extractImportSpecifiers(src) {
   const clean = stripComments(src, { backticks: true });
-  const deps = new Set();
+  const specs = [];
   const importRe = /(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
   let m;
   while ((m = importRe.exec(clean)) !== null) {
     const spec = m[1] || m[2];
+    if (spec) specs.push(spec);
+  }
+  return { clean, specs };
+}
+
+function parseTsImports(src, fileSet, fromFile) {
+  const { specs } = extractImportSpecifiers(src);
+  const deps = new Set();
+  for (const spec of specs) {
     const target = resolveTsImport(fileSet, fromFile, spec);
     if (target && target !== fromFile) deps.add(target);
   }
   return deps;
+}
+
+function checkMultiPlatformBoundaries(root, failures) {
+  const resolveSpec = (fromFile, spec) => (spec.startsWith(".") ? posix.normalize(posix.join(posix.dirname(fromFile), spec)) : spec);
+  const isReact = (spec) => spec === "react" || spec.startsWith("react/") || spec === "react-dom" || spec.startsWith("react-dom/");
+  const isTauri = (spec) => spec === "@tauri-apps" || spec.startsWith("@tauri-apps/");
+  const isApps = (spec, resolved) => spec.startsWith("apps/") || resolved.startsWith("apps/");
+  const isPkg = (pkg, spec, resolved) =>
+    spec === `@crossagents/${pkg}` ||
+    spec.startsWith(`@crossagents/${pkg}/`) ||
+    resolved === `packages/${pkg}` ||
+    resolved.startsWith(`packages/${pkg}/`);
+
+  let violations = 0;
+  const fail = (msg) => {
+    violations++;
+    failures.push(msg);
+  };
+
+  const pkgRules = [
+    {
+      dir: "packages/protocol/src",
+      noDom: true,
+      checkSpec: (f, spec, resolved) => {
+        if (isReact(spec)) fail(`Layer boundary: ${f} must not import React ('${spec}')`);
+        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
+        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
+        if (isPkg("core", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/core ('${spec}')`);
+        if (isPkg("ui", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/ui ('${spec}')`);
+      },
+    },
+    {
+      dir: "packages/core/src",
+      noDom: true,
+      checkSpec: (f, spec, resolved) => {
+        if (isReact(spec)) fail(`Layer boundary: ${f} must not import React ('${spec}')`);
+        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
+        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
+        if (isPkg("ui", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/ui ('${spec}')`);
+      },
+    },
+    {
+      dir: "packages/ui/src",
+      noDom: false,
+      checkSpec: (f, spec, resolved) => {
+        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
+        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
+      },
+    },
+  ];
+
+  for (const rule of pkgRules) {
+    for (const f of walkFiles(root, rule.dir, (p) => /\.tsx?$/.test(p))) {
+      const { clean, specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+      for (const spec of specs) {
+        rule.checkSpec(f, spec, resolveSpec(f, spec));
+      }
+      if (rule.noDom && /\b(?:window|document)\./.test(clean)) {
+        fail(`Layer boundary: ${f} must not reference DOM globals (window./document.)`);
+      }
+    }
+  }
+
+  const shells = ["desktop", "mobile", "web"];
+  for (const self of shells) {
+    for (const f of walkFiles(root, `apps/${self}`, (p) => /\.(?:ts|tsx|js|mjs)$/.test(p))) {
+      const { specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+      for (const spec of specs) {
+        const resolved = resolveSpec(f, spec);
+        for (const other of shells) {
+          if (other === self) continue;
+          if (spec.startsWith(`apps/${other}/`) || resolved.startsWith(`apps/${other}/`)) {
+            fail(`Shell boundary: ${f} must not cross-import apps/${other} ('${spec}')`);
+          }
+        }
+      }
+    }
+  }
+
+  return violations;
 }
 
 function loadCrateGraph(root, requireCargo) {
@@ -342,7 +431,10 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     }
   }
 
-  // 1d. Rust pub(super) Encapsulation check in crates/hub/src/{api,runtime,accounts}
+  // 1d. Multi-Platform Monorepo Layer Boundaries (packages/{protocol,core,ui} + apps/{desktop,mobile,web})
+  const multiPlatformViolations = checkMultiPlatformBoundaries(root, failures);
+
+  // 1e. Rust pub(super) Encapsulation check in crates/hub/src/{api,runtime,accounts}
   const pubDeclRe = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
   const pubSummary = {};
   for (const dom of ["api", "runtime", "accounts"]) {
@@ -356,7 +448,7 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     checkScalarRatchet(failures, notes, `Hub '${dom}' bare pub leaks`, count, ratchet.axis1.hubPubLeaks[dom] ?? 0);
   }
 
-  // 1e. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
+  // 1f. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
   const maxFanOut = ratchet.axis1.tsMaxFanOut;
   const fanOutOver = {};
   for (const f of prodFiles) {
@@ -390,7 +482,7 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   return {
     failures,
     notes,
-    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, pubLeaks=${JSON.stringify(pubSummary)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, pubLeaks=${JSON.stringify(pubSummary)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
   };
 }
 
