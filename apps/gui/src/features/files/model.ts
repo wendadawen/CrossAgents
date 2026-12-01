@@ -1,0 +1,60 @@
+import type { FileContentResponse } from "@bindings/FileContentResponse";
+import type { FileEntry } from "@bindings/FileEntry";
+
+/** Structural mirror of the hub's file scope, keeping pure model helpers decoupled from api.ts. */
+export type FileScope =
+  | { kind: "agent"; agent: string }
+  | { kind: "run"; run: string }
+  | { kind: "task"; run: string; task: string };
+
+export type OpenFile = { scope: FileScope; path: string; line?: number };
+export type DirState = FileEntry[] | "loading" | { error: string };
+export type FileState = FileContentResponse | "loading" | { error: string } | null;
+
+export function scopeLabel(scope: FileScope): string {
+  switch (scope.kind) {
+    case "agent":
+      return "会话工作目录";
+    case "run":
+      return "这一轮的集成分支";
+    case "task":
+      return "任务工作树";
+  }
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function parentDirs(path: string): string[] {
+  const parts = path.split("/");
+  return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
+export function loadedOf(file: FileState): FileContentResponse | null {
+  return file && file !== "loading" && !("error" in file) ? file : null;
+}
+
+export function rootLabel(root: string): string {
+  return root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "文件";
+}
+
+export function addTab(tabs: string[], path: string): string[] {
+  return tabs.includes(path) ? tabs : [...tabs, path];
+}
+
+export function closeTabState(
+  tabs: string[],
+  active: string | null,
+  closing: string,
+): { tabs: string[]; active: string | null } {
+  const at = tabs.indexOf(closing);
+  const nextTabs = tabs.filter((tab) => tab !== closing);
+  if (active !== closing) return { tabs: nextTabs, active };
+  return {
+    tabs: nextTabs,
+    active: nextTabs[Math.min(at, nextTabs.length - 1)] ?? null,
+  };
+}
