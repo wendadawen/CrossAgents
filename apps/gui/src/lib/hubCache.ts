@@ -26,6 +26,7 @@ export class HubCacheRegistry {
   private readonly formatError: (err: unknown) => string;
   private readonly entries = new Map<string, CacheEntry>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly deadlines = new Map<string, number>();
   private readonly resetHooks = new Set<() => void>();
 
   constructor(options: HubCacheOptions = {}) {
@@ -102,19 +103,39 @@ export class HubCacheRegistry {
     return entry ? entry.cache.refresh() : Promise.resolve();
   }
 
-  scheduleRefresh(key: string, debounceMs = 250): void {
+  scheduleRefresh(key: string, debounceMs = 250, maxWaitMs = 400): void {
     const entry = this.entries.get(key);
     if (!entry) return;
-    this.clearTimer(key);
     if (debounceMs <= 0) {
+      this.clearTimer(key);
       void entry.cache.refresh();
       return;
     }
+    const existing = this.timers.get(key);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      this.timers.delete(key);
+    }
+    const now = Date.now();
+    const cap = Math.max(debounceMs, maxWaitMs);
+    let deadline = this.deadlines.get(key);
+    if (deadline === undefined) {
+      deadline = now + cap;
+      this.deadlines.set(key, deadline);
+    }
+    const remaining = deadline - now;
+    if (remaining <= 0) {
+      this.deadlines.delete(key);
+      void entry.cache.refresh();
+      return;
+    }
+    const delay = Math.min(debounceMs, remaining);
     const timer = setTimeout(() => {
       this.timers.delete(key);
+      this.deadlines.delete(key);
       const current = this.entries.get(key);
       if (current) void current.cache.refresh();
-    }, debounceMs);
+    }, delay);
     this.timers.set(key, timer);
   }
 
@@ -160,11 +181,13 @@ export class HubCacheRegistry {
       clearTimeout(timer);
       this.timers.delete(key);
     }
+    this.deadlines.delete(key);
   }
 
   private clearAllTimers(): void {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.deadlines.clear();
   }
 
   private evictIfNeeded(protectKey?: string): void {

@@ -37,6 +37,14 @@ let transport: ConnectionStatus = "connecting";
 /** Numbers each check, so one for a stream that has since dropped is ignored. */
 let checks = 0;
 let connectionEpoch = 0;
+let latestSeq = 0;
+
+/** Records the highest known event sequence number from snapshots or SSE so early reconnects use `since=`. */
+export function noteKnownSeq(seq: number): void {
+  if (Number.isFinite(seq) && seq > latestSeq) {
+    latestSeq = seq;
+  }
+}
 
 function setStatus(next: ConnectionStatus) {
   status = next;
@@ -99,6 +107,7 @@ function dispatch(data: string) {
     return;
   }
   if (!event || typeof event !== "object" || typeof event.type !== "string") return;
+  if (typeof event.seq === "number") noteKnownSeq(event.seq);
   if (event.type === "device.updated") clearRefusals();
   eventListeners.forEach((l) => l(event));
 }
@@ -148,12 +157,17 @@ export function startEvents() {
 /** Reads the SSE stream with `fetch` (EventSource drops named events it does not know). */
 async function webEvents() {
   let last: string | undefined;
+  onHubReset(() => {
+    last = undefined;
+  });
   for (;;) {
     setTransport("connecting");
     try {
-      // First connection: live events only (views load state over REST); reconnects resume.
-      const response = await fetch(last ? "/v1/events" : "/v1/events?live=true", {
-        headers: last ? { "last-event-id": last, accept: "text/event-stream" } : { accept: "text/event-stream" },
+      // Resume from the SSE cursor or the latest snapshot seq so early disconnects never lose events.
+      const resumeFrom = last ?? (latestSeq > 0 ? String(latestSeq) : undefined);
+      const url = resumeFrom ? `/v1/events?since=${encodeURIComponent(resumeFrom)}` : "/v1/events?live=true";
+      const response = await fetch(url, {
+        headers: resumeFrom ? { "last-event-id": resumeFrom, accept: "text/event-stream" } : { accept: "text/event-stream" },
       });
       if (!response.ok || !response.body) throw new Error(`hub answered ${response.status}`);
       setTransport("connected");
@@ -172,8 +186,11 @@ async function webEvents() {
             const i = line.indexOf(":");
             const field = i < 0 ? line : line.slice(0, i);
             const value = i < 0 ? "" : line.slice(i + 1).replace(/^ /, "");
-            if (field === "id") last = value;
-            else if (field === "data") data.push(value);
+            if (field === "id") {
+              last = value;
+              const seq = Number(value);
+              if (Number.isFinite(seq)) noteKnownSeq(seq);
+            } else if (field === "data") data.push(value);
           }
           if (data.length) dispatch(data.join("\n"));
         }
@@ -306,10 +323,21 @@ export type InstallJobProgress = {
 
 const installJobListeners = new Set<() => void>();
 let installJobsSnapshot: Record<string, InstallJobProgress> = {};
+const installDismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function clearInstallDismissTimer(plugin: string): void {
+  const timer = installDismissTimers.get(plugin);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    installDismissTimers.delete(plugin);
+  }
+}
 function emitInstallJobs() {
   installJobListeners.forEach((l) => l());
 }
 onHubReset(() => {
+  latestSeq = 0;
+  for (const timer of installDismissTimers.values()) clearTimeout(timer);
+  installDismissTimers.clear();
   if (Object.keys(installJobsSnapshot).length === 0) return;
   installJobsSnapshot = {};
   emitInstallJobs();
@@ -317,6 +345,7 @@ onHubReset(() => {
 onHubEvent((e) => {
   if (e.type === "cli.install.started") {
     const { plugin, action } = e.data;
+    clearInstallDismissTimer(plugin);
     installJobsSnapshot = {
       ...installJobsSnapshot,
       [plugin]: { plugin, action, lines: [], dropped: 0 },
@@ -334,6 +363,7 @@ onHubEvent((e) => {
     emitInstallJobs();
   } else if (e.type === "cli.install.finished") {
     const { plugin, ok, reason, code } = e.data;
+    clearInstallDismissTimer(plugin);
     const job = installJobsSnapshot[plugin];
     if (!job) return;
     installJobsSnapshot = {
@@ -341,6 +371,13 @@ onHubEvent((e) => {
       [plugin]: { ...job, done: { ok, reason: reason ?? undefined, code: code ?? undefined } },
     };
     emitInstallJobs();
+    if (ok) {
+      const timer = setTimeout(() => {
+        installDismissTimers.delete(plugin);
+        dismissInstallJob(plugin);
+      }, 5000);
+      installDismissTimers.set(plugin, timer);
+    }
   }
 });
 
@@ -356,6 +393,7 @@ export function useInstallJobs(): Record<string, InstallJobProgress> {
 }
 
 export function recordInstallJobError(plugin: string, action: string, reason: string): void {
+  clearInstallDismissTimer(plugin);
   installJobsSnapshot = {
     ...installJobsSnapshot,
     [plugin]: { plugin, action, lines: [], dropped: 0, done: { ok: false, reason } },
@@ -364,6 +402,7 @@ export function recordInstallJobError(plugin: string, action: string, reason: st
 }
 
 export function dismissInstallJob(plugin: string): void {
+  clearInstallDismissTimer(plugin);
   if (!(plugin in installJobsSnapshot)) return;
   const next = { ...installJobsSnapshot };
   delete next[plugin];
@@ -371,20 +410,63 @@ export function dismissInstallJob(plugin: string): void {
   emitInstallJobs();
 }
 
+export function peekHubResource<T>(key: string): T | undefined {
+  return hubCache.peek<T>(key)?.snapshot().data;
+}
+
+export function patchHubResource<T>(key: string, updater: (current: T | undefined) => T | undefined): void {
+  hubCache.peek<T>(key)?.patch(updater);
+}
+
 export function upsertAgentInCache(agent: Agent): void {
-  const entry = hubCache.peek<Agent[]>(AGENTS_KEY);
-  if (!entry) return;
-  entry.patch((list) => {
-    const current = list ?? [];
-    const idx = current.findIndex((a) => a.id === agent.id);
-    if (idx < 0) return [agent, ...current];
-    const next = current.slice();
+  patchHubResource<Agent[]>(AGENTS_KEY, (list) => {
+    if (!list) return undefined;
+    const idx = list.findIndex((a) => a.id === agent.id);
+    if (idx < 0) return [agent, ...list];
+    const next = list.slice();
     next[idx] = agent;
     return next;
   });
 }
 
+export function patchWorkInCache(work: Work): void {
+  patchHubResource<Work[]>(WORKS_KEY, (list) => {
+    if (!list) return undefined;
+    const idx = list.findIndex((w) => w.id === work.id);
+    const next = idx < 0 ? [work, ...list] : list.map((w, i) => (i === idx ? work : w));
+    return next.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  });
+}
+
 onHubEvent((event) => {
+  // Fold agent and work SSE payloads directly into shared caches for 0ms sidebar/panel updates.
+  switch (event.type) {
+    case "agent.created":
+    case "agent.updated":
+      upsertAgentInCache(event.data.agent);
+      break;
+    case "agent.status_changed":
+      patchHubResource<Agent[]>(AGENTS_KEY, (list) => {
+        if (!list) return undefined;
+        const idx = list.findIndex((a) => a.id === event.data.id);
+        if (idx < 0 || list[idx].status === event.data.to) return undefined;
+        const next = list.slice();
+        next[idx] = { ...next[idx], status: event.data.to, updated_at: event.ts };
+        return next;
+      });
+      break;
+    case "agent.removed":
+      patchHubResource<Agent[]>(AGENTS_KEY, (list) => {
+        if (!list) return undefined;
+        const next = list.filter((a) => a.id !== event.data.id);
+        return next.length === list.length ? undefined : next;
+      });
+      break;
+    case "work.created":
+    case "work.updated":
+      patchWorkInCache(event.data.work);
+      break;
+  }
   for (const key of fallbackPredicates.keys()) {
     const entry = hubCache.peek(key);
     if (!entry) continue;
@@ -621,16 +703,35 @@ export function useHubData<T>(
   useEffect(() => {
     // Responses to requests made for the previous `deps` no longer apply.
     applied.current = generation.current;
-    setState({ loading: true });
+    // Keep stale data rendered while revalidating on the same hub; only onHubReset blanks.
+    setState((s) => (s.data !== undefined ? { data: s.data, loading: true } : { loading: true }));
     reload();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: number | undefined;
     const schedule = () => {
-      clearTimeout(timer);
-      timer = setTimeout(reload, 250);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      const now = Date.now();
+      if (deadline === undefined) deadline = now + 400;
+      const remaining = deadline - now;
+      if (remaining <= 0) {
+        deadline = undefined;
+        reload();
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        deadline = undefined;
+        reload();
+      }, Math.min(250, remaining));
     };
     const offEvent = onHubEvent((e) => relevantRef.current(e) && schedule());
     const offReset = onHubReset(() => {
       clearTimeout(timer);
+      timer = undefined;
+      deadline = undefined;
       applied.current = generation.current;
       setState({ loading: true });
     });
@@ -638,6 +739,8 @@ export function useHubData<T>(
     const onStatus = () => {
       if (status !== "connected") {
         clearTimeout(timer);
+        timer = undefined;
+        deadline = undefined;
         applied.current = generation.current;
         // Keep rendered data across transient mobile disconnects; onHubReset wipes on hub switch.
         setState((s) => (s.data !== undefined ? s : { loading: true }));

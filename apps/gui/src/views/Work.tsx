@@ -23,7 +23,7 @@ import { WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { WORK_RENAMED_TOAST } from "../lib/workTitle";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
-import { ProgressStrip, RunNeeds, RunSide, headWord, runWord, stClass } from "./RunSide";
+import { ProgressStrip, RunNeeds, RunSide, StopRunButton, headWord, runWord, stClass } from "./RunSide";
 import { SessionView, type HeaderMenuItem, type RoundMark } from "./Session";
 import "../work.css";
 
@@ -223,6 +223,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
         loadingTitle: work.title,
         state: word,
         pin: pinKey.work(work.id),
+        actions: currentRun ? <StopRunButton run={currentRun} compact onStopped={reloadAll} onError={setToast} /> : undefined,
         menu,
         below,
         sub: currentRun ? <ProgressStrip run={currentRun} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,

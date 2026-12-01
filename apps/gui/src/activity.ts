@@ -339,10 +339,11 @@ export const pulseKnown = (agentId: string) => {
  * (only time on this page counts); otherwise quiet starts now. A pulse the stream already knows
  * the start of is left alone.
  */
-export function noteTurn(agentId: string, since: number, items: TranscriptItem[]) {
+export function noteTurn(agentId: string, since: number, items: TranscriptItem[], lastOutputAt?: number) {
   const p = pulses.get(agentId);
   if (p && (p.over || p.since !== undefined)) return;
-  pulses.set(agentId, { since, at: p?.at ?? Date.now(), items: items.slice(-PULSE_ITEMS), over: false });
+  const baseline = lastOutputAt !== undefined && Number.isFinite(lastOutputAt) ? lastOutputAt : since;
+  pulses.set(agentId, { since, at: p?.at ?? baseline, items: items.slice(-PULSE_ITEMS), over: false });
   changed();
 }
 

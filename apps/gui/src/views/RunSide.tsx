@@ -10,7 +10,7 @@
 // rows (RoundSettings), saved at once. Everything else the hub does — continuation, phase models, parallelism, budgets — runs on its defaults
 // and is not on the page.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -20,6 +20,8 @@ import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../api";
 import { ApplyButton } from "../apply";
 import { Avatar, Icon, displayName, firstSentence, isAgent, sessionHref } from "../components";
+import { patchWorkInCache, upsertAgentInCache } from "../hub";
+import { isRunActive, stopProjectRun, useStoppingRun } from "../runTree";
 import { memberOf, createAgentOn, createTeammate } from "../teamAgents";
 import { PERMISSION_OPTIONS, permissionOf, type PermissionChoice } from "../lib/permission";
 import { PermissionPicks, applyPermission } from "../permissionPicks";
@@ -152,16 +154,59 @@ function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
   }));
 }
 
+/** Explicit 1-click button to cancel an active project run with immediate optimistic feedback. */
+export function StopRunButton({
+  run,
+  compact = false,
+  onStopped,
+  onError,
+}: {
+  run: Run;
+  compact?: boolean;
+  onStopped?: () => void;
+  onError?: (message: string) => void;
+}) {
+  const stopping = useStoppingRun(run.id);
+  const [error, setError] = useState<string>();
+  if (!isRunActive(run.status)) return null;
+
+  async function stop() {
+    if (stopping) return;
+    setError(undefined);
+    try {
+      await stopProjectRun(run.id);
+      onStopped?.();
+    } catch (err) {
+      const msg = errorText(err);
+      setError(msg);
+      onError?.(msg);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className={compact ? "ghost small danger" : "v3-btn danger"}
+      disabled={stopping}
+      onClick={() => void stop()}
+      title={error ?? "立即停止这一轮项目及所有队员任务"}
+    >
+      {stopping ? "正在停止…" : "停止项目"}
+    </button>
+  );
+}
+
 /**
  * The top of the side, two small lines: the round picker (the header's 侧栏 button folds the
  * side away), then 「3 / 5 完成」 and one thin tick per row in its state's colour.
  */
-function Progress({ lines, picker }: { lines: Line[]; picker?: ReactNode }) {
+function Progress({ lines, picker, stop }: { lines: Line[]; picker?: ReactNode; stop?: ReactNode }) {
   const done = lines.filter((l) => l.word.tone === "ok").length;
   return (
     <div className="ca-work-prog">
       <div className="ca-work-prog-top">
         <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
+        {stop}
       </div>
       {lines.length > 0 && (
         <>
@@ -299,11 +344,18 @@ const NARROW_TASKS = 6;
  */
 function NarrowSide({ run, tasks, agents, lines, picker, selected }: { run: Run; tasks: Task[]; agents?: Agent[]; lines: Line[]; picker?: ReactNode; selected?: string }) {
   const [all, setAll] = useState(false);
+  const [cancelError, setCancelError] = useState<string>();
+  useEffect(() => setCancelError(undefined), [run.id, run.status]);
   const word = runWord(run, tasks);
   const shown = all ? lines : lines.slice(0, NARROW_TASKS);
   return (
     <div className="ca-work-side narrow">
-      <Progress lines={lines} picker={picker} />
+      <Progress lines={lines} picker={picker} stop={<StopRunButton run={run} compact onError={setCancelError} />} />
+      {cancelError && (
+        <p className="ca-work-foot-err" role="alert" title={cancelError}>
+          {cancelError}
+        </p>
+      )}
       <p className="ca-work-now-say" title={word.detail}>
         <StateWordV3 word={word} />
         <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
@@ -346,12 +398,19 @@ export function RunSide({
   selectedTask?: string;
 }) {
   const { narrow } = useSideSlot();
+  const [cancelError, setCancelError] = useState<string>();
+  useEffect(() => setCancelError(undefined), [run.id, run.status]);
   const lines = linesOf(run, tasks, agents);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
   if (narrow) return <NarrowSide run={run} tasks={tasks} agents={agents} lines={lines} picker={picker} selected={selected} />;
   return (
     <div className="ca-work-side">
-      <Progress lines={lines} picker={picker} />
+      <Progress lines={lines} picker={picker} stop={<StopRunButton run={run} compact onError={setCancelError} />} />
+      {cancelError && (
+        <p className="ca-work-foot-err" role="alert" title={cancelError}>
+          {cancelError}
+        </p>
+      )}
       <RunNeeds run={run} asks={asks} agents={agents} place="side" />
       <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} />
@@ -487,68 +546,184 @@ export function TeamPanel({
   spend?: number | null;
 }) {
   const plugins = useNodePlugins();
-  const [busy, setBusy] = useState(false);
+  const [permBusy, setPermBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [confirmedIds, setConfirmedIds] = useState<string[] | null>(null);
+  const [localAgents, setLocalAgents] = useState<Record<string, Agent>>({});
+  const [pendingAdds, setPendingAdds] = useState<{ tempId: string; member: Member }[]>([]);
+  const [pendingRemoves, setPendingRemoves] = useState<string[]>([]);
+  const [pendingMembers, setPendingMembers] = useState<Record<string, Member>>({});
+  const [busyIds, setBusyIds] = useState<string[]>([]);
   // The 队员权限 last picked here: shown until every teammate has it, and what a teammate added
   // or swapped in afterwards starts with.
   const [picked, setPicked] = useState<PermissionChoice>();
-  useEffect(() => setPicked(undefined), [resetKey]);
+
+  const teamKey = team.join("\u0000");
+  const latestIdsRef = useRef<string[]>(team);
+  const queueRef = useRef(Promise.resolve());
+  const inFlightOpsRef = useRef(0);
+
+  useEffect(() => {
+    setPicked(undefined);
+    setConfirmedIds(null);
+    setLocalAgents({});
+    setPendingAdds([]);
+    setPendingRemoves([]);
+    setPendingMembers({});
+    setBusyIds([]);
+    setError(undefined);
+    latestIdsRef.current = team;
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (inFlightOpsRef.current === 0) {
+      latestIdsRef.current = team;
+      setConfirmedIds(null);
+    }
+  }, [teamKey]);
+
   if (!workId || !agents) return null;
-  const members = team.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
+
+  const findAgent = (id: string) => localAgents[id] ?? agents.find((a) => a.id === id);
+  const baseIds = confirmedIds ?? team;
+  const visibleIds = baseIds.filter((id) => !pendingRemoves.includes(id));
+  const members = visibleIds.map(findAgent).filter((a): a is Agent => !!a);
   // No teammate yet (a group started without one): its tasks go to copies of the Leader, one at
   // a time, and the first one added starts out like the Leader.
-  const like = members[members.length - 1] ?? agents.find((a) => a.id === lead);
+  const like = members[members.length - 1] ?? findAgent(lead ?? "");
   if (!like) return null;
 
-  async function apply(change: () => Promise<unknown>) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await change();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-      onChanged?.();
-    }
-  }
+  const enqueueTeam = (work: () => Promise<void>) => {
+    inFlightOpsRef.current++;
+    const next = queueRef.current.then(work, work).finally(() => {
+      inFlightOpsRef.current = Math.max(0, inFlightOpsRef.current - 1);
+    });
+    queueRef.current = next;
+    return next;
+  };
+
   /** A new teammate like `member`: the permission picked here, else the one `like` has. */
-  const makeMate = (member: Member, like: Agent) =>
-    picked === undefined ? createTeammate(member, repo, like) : createAgentOn("worker", member, repo, member.effort || undefined, picked, member.speed || undefined);
+  const makeMate = (member: Member, likeAgent: Agent) =>
+    picked === undefined ? createTeammate(member, repo, likeAgent) : createAgentOn("worker", member, repo, member.effort || undefined, picked, member.speed || undefined);
+
   /** The team as ids, then the hub's answer; the worker stays as it is while that member does. */
   const setTeam = (ids: string[], swap?: { from: string; to: string }) => {
-    const next = swap && worker === swap.from ? swap.to : worker && ids.includes(worker) ? worker : ids[0];
-    return api.setWorkTeam(workId!, { members: ids, worker: next });
+    const nextWorker = swap && worker === swap.from ? swap.to : worker && ids.includes(worker) ? worker : ids[0];
+    return api.setWorkTeam(workId!, { members: ids, worker: nextWorker });
   };
-  const change = (agent: Agent, next: Member) =>
-    apply(async () => {
-      const was = memberOf(agent);
-      if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
-        await api.setModel(agent.id, next.model, next.effort, next.speed ?? "");
-        return;
+
+  const change = (agent: Agent, next: Member) => {
+    setError(undefined);
+    setPendingMembers((prev) => ({ ...prev, [agent.id]: next }));
+    setBusyIds((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+    const was = memberOf(agent);
+    if (next.plugin === was.plugin && (next.account ?? "") === (was.account ?? "")) {
+      void api.setModel(agent.id, next.model, next.effort, next.speed ?? "")
+        .then((updated) => {
+          upsertAgentInCache(updated);
+          setLocalAgents((prev) => ({ ...prev, [updated.id]: updated }));
+          onChanged?.();
+        })
+        .catch((err) => setError(errorText(err)))
+        .finally(() => {
+          setPendingMembers((prev) => {
+            const copy = { ...prev };
+            delete copy[agent.id];
+            return copy;
+          });
+          setBusyIds((prev) => prev.filter((id) => id !== agent.id));
+        });
+      return;
+    }
+    const createPromise = makeMate(next, agent);
+    void enqueueTeam(async () => {
+      try {
+        const made = await createPromise;
+        upsertAgentInCache(made);
+        setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
+        const nextIds = latestIdsRef.current.map((id) => (id === agent.id ? made.id : id));
+        latestIdsRef.current = nextIds;
+        const updatedWork = await setTeam(nextIds, { from: agent.id, to: made.id });
+        patchWorkInCache(updatedWork);
+        setConfirmedIds(updatedWork.team);
+        onChanged?.();
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setPendingMembers((prev) => {
+          const copy = { ...prev };
+          delete copy[agent.id];
+          return copy;
+        });
+        setBusyIds((prev) => prev.filter((id) => id !== agent.id));
       }
-      const made = await makeMate(next, agent);
-      await setTeam(members.map((a) => (a.id === agent.id ? made.id : a.id)), { from: agent.id, to: made.id });
     });
-  const add = () =>
-    apply(async () => {
-      const made = await makeMate(nextMember(members.map(memberOf), memberOf(like)), like);
-      await setTeam([...members.map((a) => a.id), made.id]);
+  };
+
+  const add = () => {
+    setError(undefined);
+    const currentMembers = [...members.map(memberOf), ...pendingAdds.map((p) => p.member)];
+    const memberSpec = nextMember(currentMembers, memberOf(like));
+    const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setPendingAdds((prev) => [...prev, { tempId, member: memberSpec }]);
+    const createPromise = makeMate(memberSpec, like);
+    void enqueueTeam(async () => {
+      try {
+        const made = await createPromise;
+        upsertAgentInCache(made);
+        setLocalAgents((prev) => ({ ...prev, [made.id]: made }));
+        const nextIds = latestIdsRef.current.includes(made.id) ? latestIdsRef.current : [...latestIdsRef.current, made.id];
+        latestIdsRef.current = nextIds;
+        const updatedWork = await setTeam(nextIds);
+        patchWorkInCache(updatedWork);
+        setConfirmedIds(updatedWork.team);
+        onChanged?.();
+      } catch (err) {
+        setError(errorText(err));
+      } finally {
+        setPendingAdds((prev) => prev.filter((p) => p.tempId !== tempId));
+      }
     });
-  const remove = (agent: Agent) => apply(() => setTeam(members.filter((a) => a.id !== agent.id).map((a) => a.id)));
+  };
+
+  const remove = (agent: Agent) => {
+    setError(undefined);
+    setPendingRemoves((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+    void enqueueTeam(async () => {
+      const prevIds = latestIdsRef.current;
+      const nextIds = prevIds.filter((id) => id !== agent.id);
+      latestIdsRef.current = nextIds;
+      try {
+        const updatedWork = await setTeam(nextIds);
+        patchWorkInCache(updatedWork);
+        setConfirmedIds(updatedWork.team);
+        onChanged?.();
+      } catch (err) {
+        latestIdsRef.current = prevIds;
+        setError(errorText(err));
+      } finally {
+        setPendingRemoves((prev) => prev.filter((id) => id !== agent.id));
+      }
+    });
+  };
 
   // 队员权限: one value when the teammates agree; when they do not, the picker is blank (a value
   // none of its options has, so any pick is a change) and the tooltip says who has what. A pick
   // shows at once and goes to each teammate, keeping the Claude settings it loads (the hub
   // clears `setting_sources` when the request leaves it out).
   const perms = members.map(permissionOf);
-  const pending = picked !== undefined && !error && (busy || perms.some((p) => p !== picked));
+  const pending = picked !== undefined && !error && (permBusy || perms.some((p) => p !== picked));
   const mixed = !pending && new Set(perms).size > 1;
   const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
   const shown: PermissionChoice = pending ? picked : mixed ? ("mixed" as unknown as PermissionChoice) : (perms[0] ?? null);
   const setPermission = (p: PermissionChoice) => {
     setPicked(p);
-    void apply(() => Promise.all(members.map((a) => applyPermission(a, p))));
+    setPermBusy(true);
+    setError(undefined);
+    void Promise.all(members.map((a) => applyPermission(a, p)))
+      .then(() => onChanged?.())
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setPermBusy(false));
   };
   const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
 
@@ -564,7 +739,7 @@ export function TeamPanel({
             label="队员权限"
             value={shown}
             onChange={setPermission}
-            disabled={busy}
+            disabled={permBusy}
             plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
           />
         </div>
@@ -576,7 +751,7 @@ export function TeamPanel({
         <MemberRow
           key={a.id}
           plugins={plugins.data}
-          value={memberOf(a)}
+          value={pendingMembers[a.id] ?? memberOf(a)}
           who={
             <>
               <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
@@ -585,12 +760,26 @@ export function TeamPanel({
               </a>
             </>
           }
-          disabled={busy}
-          onChange={(next) => void change(a, next)}
-          onRemove={members.length > 1 ? () => void remove(a) : undefined}
+          disabled={busyIds.includes(a.id)}
+          onChange={(next) => change(a, next)}
+          onRemove={members.length > 1 ? () => remove(a) : undefined}
         />
       ))}
-      <TeamFoot size={members.length} adding={busy} onAdd={() => void add()} />
+      {pendingAdds.map((p) => (
+        <MemberRow
+          key={p.tempId}
+          plugins={plugins.data}
+          value={p.member}
+          who={
+            <span className={styles.member} title="正在加入团队…">
+              <span className="truncate muted">添加中…</span>
+            </span>
+          }
+          disabled
+          onChange={() => {}}
+        />
+      ))}
+      <TeamFoot size={members.length + pendingAdds.length} onAdd={add} />
       {spend != null && (
         <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
           <span>对话花费</span>
