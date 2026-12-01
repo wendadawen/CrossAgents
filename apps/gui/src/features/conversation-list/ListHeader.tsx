@@ -5,6 +5,7 @@ import type { RefObject } from "react";
 import type { Tone } from "../../lib/connection";
 import { Dot } from "../../ui/Dot";
 import { IconButton } from "../../ui/IconButton";
+import { BrandMark } from "../../ui/Marks";
 import type { Status } from "../../ui/Status";
 import type { MachineOption } from "./model";
 import styles from "./ListHeader.module.css";
@@ -29,7 +30,10 @@ export function ListHeader({ query, onQuery, machines, machine, onMachine, conne
   return (
     <>
       <div className={styles.head}>
-        <span className={styles.brand}>CrossAgents</span>
+        <span className={styles.brand}>
+          <BrandMark size={18} />
+          <span className={styles.brandName}>CrossAgents</span>
+        </span>
         <button
           type="button"
           className={`${styles.connPill} ${styles[connection.tone]}`}

@@ -52,8 +52,8 @@ const zhCN = {
   "continuation.forbidden": "需要写入权限才能改这一轮的设置。",
 
   "home.greeting": "今天要做什么？",
-  "home.placeholder": "今天要做什么？",
-  "home.runPlaceholder": "描述要做的事，比如：把登录页改成 OAuth，旧的密码登录保留",
+  "home.placeholder": "描述想做的事，@ 引用文件，/ 调出指令，支持粘贴截图…",
+  "home.runPlaceholder": "描述项目目标，Leader 会先拆解计划再协作推进…",
   "home.chatHint": "单会话直接处理，可随时用 @ 协作；无需先选项目",
   "home.run": "团队",
   "home.chatPlaceholder": "有什么可以帮你？输入 @ 点名协作者或模型",

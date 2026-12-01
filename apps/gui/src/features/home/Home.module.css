@@ -31,6 +31,9 @@
   align-items: center;
   gap: var(--space-2);
 }
+.brandRow :global(.brand-mark) {
+  color: var(--color-accent);
+}
 .wordmark {
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
@@ -47,25 +50,98 @@
   color: var(--color-text);
 }
 
+/* Concentric Apple Liquid Glass composer card. */
+.composer:global(.home-composer) {
+  border-radius: var(--radius-xl, var(--radius-lg));
+  background: var(--glass-bg-strong, var(--color-raised));
+  backdrop-filter: var(--glass-blur, blur(22px) saturate(180%));
+  -webkit-backdrop-filter: var(--glass-blur, blur(22px) saturate(180%));
+  border: 1px solid var(--glass-border, var(--color-line));
+  box-shadow: var(--shadow-composer, var(--shadow-overlay)), var(--glass-specular, inset 0 1px 0 transparent);
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.composer:global(.home-composer):focus-within {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-composer, var(--shadow-overlay)), 0 0 0 2px var(--color-accent-soft);
+}
+
 /* One row that always scrolls sideways when room is short across desktop and mobile. */
 .composer .bar .chips {
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
+  padding-right: var(--space-4);
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  mask-image: var(--mask-fade-x, none);
+  -webkit-mask-image: var(--mask-fade-x, none);
 }
 .composer .bar .chips::-webkit-scrollbar { display: none; }
 
-/* 单人 / 团队: a compact two-way switch the height of the chips beside it. */
-.composer .bar .mode { flex: none; }
-.composer .bar .mode > button {
-  height: 26px;
-  padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  white-space: nowrap;
+/* 单人 / 团队: Apple segmented pill track & raised thumb the height of the chips beside it. */
+.composer .bar .mode {
+  flex: none;
+  padding: 1px;
+  gap: 1px;
+  border: 1px solid var(--glass-border, var(--color-line));
+  border-radius: var(--radius-full);
+  background: var(--color-sunken);
 }
-.composer .bar .narrow .mode > button { height: 28px; }
+.composer .bar .mode > button {
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+.composer .bar .mode > button + button { border-left: 0; }
+.composer .bar .mode > button:hover:not(:disabled):not(:global(.on)) { color: var(--color-text); }
+.composer .bar .mode > button:global(.on),
+.composer .bar .mode > button:global(.on):hover:not(:disabled) {
+  background: var(--color-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-raised);
+  font-weight: var(--weight-strong);
+}
+.composer .bar .narrow .mode > button { height: calc(var(--space-5) + var(--space-1)); }
+
+/* Rounded pill chips and circular Send CTA. */
+.composer .bar :global(.chip-pick) {
+  border-radius: var(--radius-full);
+  border-color: var(--glass-border, var(--color-line));
+  background: var(--glass-bg, transparent);
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.composer .bar :global(.chip-pick):hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-line-strong);
+}
+.composer .bar .actions .send {
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+.composer .bar .actions .send:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+.composer .bar .actions .send:active:not(:disabled) {
+  transform: scale(0.95);
+}
 
 /* The workspace and the machine give way after the model when room is short. */
 .composer .bar .chips > .shrink { flex: 0 1 auto; min-width: 3.5rem; }

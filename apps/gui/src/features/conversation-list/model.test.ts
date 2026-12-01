@@ -215,3 +215,14 @@ test("分组超过 3 条时默认折叠并优先保留当前路由、状态点�
   assert.equal(expanded.hiddenCount, 0);
   assert.equal(expanded.rows.length, 5);
 });
+
+test("modelLabel 格式化 agent 与团队 Leader 的模型名，未设置时为空", () => {
+  const lead = agent("lead", { model: "claude-opus-4-1" });
+  const a = agent("a", { model: "gpt-5.3-codex" });
+  const b = agent("b", { model: null });
+  const works = [{ id: "w1", title: "团队任务", repo: "/code/alpha", lead: "lead", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:30:00") }];
+  const rows = toConversationListView(base({ agents: [lead, a, b], works })).groups.flatMap((g) => g.rows);
+  assert.equal(rows.find((r) => r.key === "team:w1")!.modelLabel, "Opus 4.1");
+  assert.equal(rows.find((r) => r.agentId === "a")!.modelLabel, "GPT 5.3 Codex");
+  assert.equal(rows.find((r) => r.agentId === "b")!.modelLabel, "");
+});

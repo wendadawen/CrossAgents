@@ -53,6 +53,8 @@ export type ConversationRow = {
   machineKey: string;
   /** 能不能拖到别的项目里：只有普通对话，团队对话的 Leader 跟着它的轮。 */
   movable: boolean;
+  /** 展示用模型名（如 Claude Opus 4.1）；没有模型时为空。 */
+  modelLabel: string;
 };
 
 export type ConversationGroup = {
@@ -214,6 +216,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       projectPath: w.repo || "",
       machineKey: mKey,
       movable: false,
+      modelLabel: lead?.model ? prettyModel(lead.model) : "",
     };
     if (!row.archived) {
       const waiting = waitingRoutes.has(route) || (!!lead && waitingAgents.has(lead.id));
@@ -233,6 +236,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const project = inProject ? wsName(homeOf(a)) : "";
     const route = path("s", a.id);
     const updatedAt = a.updated_at || a.created_at;
+    const modelLabel = a.model ? prettyModel(a.model) : "";
     const row: ConversationRow = {
       key: `agent:${a.id}`,
       kind: "agent",
@@ -252,6 +256,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       projectPath: inProject ? homeOf(a) : "",
       machineKey: mKey,
       movable: !a.archived_at,
+      modelLabel,
     };
     if (!row.archived) {
       row.dot = dotFor({
@@ -262,7 +267,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       });
     }
     agentRows.push(row);
-    rows.push({ row, text: [a.name, a.model ? prettyModel(a.model) : "", a.plugin, machineName(mKey)].join(" ") });
+    rows.push({ row, text: [a.name, modelLabel, a.plugin, machineName(mKey)].join(" ") });
   }
 
   for (const { row } of rows) row.dotWord = row.dot === "none" ? "" : DOT_WORD[row.dot];

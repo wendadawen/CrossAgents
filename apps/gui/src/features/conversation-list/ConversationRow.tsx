@@ -11,6 +11,7 @@ import type { ConversationDot, ConversationRow as RowModel } from "./model";
 import styles from "./ConversationRow.module.css";
 
 const DOT_STATUS: Record<Exclude<ConversationDot, "none">, Status> = { wait: "wait", failed: "bad", busy: "doing" };
+const DOT_CLASS: Record<Exclude<ConversationDot, "none">, string> = { wait: styles.dotWait, failed: styles.dotFailed, busy: styles.dotBusy };
 
 export type ConversationRowProps = {
   row: RowModel;
@@ -30,6 +31,11 @@ export type ConversationRowProps = {
 
 export function ConversationRow({ row, selected, editing, dragging, dropMark, gesture, onNudge, onMenu, onRename, onEndRename }: ConversationRowProps) {
   const cls = [styles.row, selected ? styles.selected : "", dragging ? styles.dragging : "", dropMark ? styles[dropMark] : ""].filter(Boolean).join(" ");
+  const subParts: string[] = [];
+  if (row.kind === "team") subParts.push("团队");
+  if (row.pinned && row.projectName) subParts.push(row.projectName);
+  if (row.modelLabel) subParts.push(row.modelLabel);
+  const subtitle = subParts.join(" · ");
   const more = (e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     onMenu(row, e.currentTarget);
@@ -55,9 +61,19 @@ export function ConversationRow({ row, selected, editing, dragging, dropMark, ge
       ) : (
         <>
           <a className={styles.open} href={row.route} draggable={false} aria-current={selected ? "page" : undefined} title={row.title}>
-            <span className={styles.title}>{row.title}</span>
+            <span className={styles.main}>
+              <span className={styles.title}>{row.title}</span>
+              {subtitle && <span className={styles.sub}>{subtitle}</span>}
+            </span>
             <span className={styles.mark}>
-              {row.dot !== "none" ? <Dot status={DOT_STATUS[row.dot]} label={row.dotWord} /> : <time className={styles.time} dateTime={row.updatedAt} title={row.updatedAt}>{row.timeText}</time>}
+              {row.dot !== "none" ? (
+                <span className={`${styles.dotBadge} ${DOT_CLASS[row.dot]}`}>
+                  <Dot status={DOT_STATUS[row.dot]} label={row.dotWord} />
+                  <span className={styles.dotWord}>{row.dotWord}</span>
+                </span>
+              ) : (
+                <time className={styles.time} dateTime={row.updatedAt} title={row.updatedAt}>{row.timeText}</time>
+              )}
             </span>
           </a>
           <button type="button" className={styles.more} onClick={more} aria-label={`更多：${row.title}`} aria-haspopup="menu">

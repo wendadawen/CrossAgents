@@ -3,6 +3,7 @@
 // view-model and callbacks and fetches nothing. Rows are dragged to reorder them or to move them
 // into another project (useRowGestures).
 import { useState } from "react";
+import { SquarePen } from "lucide-react";
 import { storedSet } from "../../lib/pins";
 import { markParts } from "../../lib/sidebarTree";
 import { ConversationRow } from "./ConversationRow";
@@ -35,6 +36,8 @@ export type ConversationListProps = {
   onReorderGroup: (groupKey: string, to: number) => void;
   /** Row `key` was dropped on another project (`group.kind` project or none). */
   onMoveToProject: (key: string, group: ConversationGroup) => void;
+  /** Opens a new conversation (shown as a thumb-friendly floating pill on narrow screens). */
+  onNew?: () => void;
 };
 
 function Snippet({ text, terms }: { text: string; terms: string[] }) {
@@ -221,6 +224,13 @@ export function ConversationList(p: ConversationListProps) {
         <div ref={ghost} className={styles.ghost} aria-hidden="true">
           {drag.title}
         </div>
+      )}
+
+      {p.onNew && (
+        <button type="button" className={styles.fabNew} onClick={p.onNew} aria-label="新对话" title="新对话">
+          <SquarePen size={16} strokeWidth={1.75} aria-hidden="true" />
+          <span>新对话</span>
+        </button>
       )}
     </div>
   );
