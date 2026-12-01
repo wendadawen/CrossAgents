@@ -263,9 +263,7 @@ fn build_tray_menu(
         menu.append(&item)?;
     }
 
-    let safe_mode = MenuItem::with_id(app, "safe-mode", "以安全模式重启", !stopping, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    menu.append(&safe_mode)?;
     menu.append(&sep2)?;
 
     if remote_summary.is_some() {
@@ -320,13 +318,6 @@ pub fn refresh_tray(app: &AppHandle) {
     }
 }
 
-fn restart_safe_mode(app: &AppHandle) {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("--safe-mode").spawn();
-        app.exit(0);
-    }
-}
-
 pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
@@ -339,7 +330,6 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             "show" => show_window(app),
             "update-check" => crate::updates::check_from_tray(app.clone()),
             "update-install" => crate::updates::install_from_tray(app.clone()),
-            "safe-mode" => restart_safe_mode(app),
             "quit" => app.exit(0),
             #[cfg(feature = "bundled-hub")]
             "stop-background" => stop_background(app),

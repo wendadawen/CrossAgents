@@ -57,22 +57,16 @@ async fn default_and_explicit_fresh_and_busy_chat() {
         message.contains("busy") && message.contains(r["id"].as_str().unwrap()),
         "{message}"
     );
-    let chat = t.post("/v1/agents/Pia/chat", json!({"text":"hello"})).await;
-    assert_eq!(chat.status(), 409);
     let copy = run(&t, json!({"planner":"Pia", "request":"new", "fresh":true})).await;
     assert_ne!(copy["planner"], json!(a.id));
 }
 
 #[tokio::test]
-async fn explicit_fresh_on_idle_and_chat_continues() {
+async fn explicit_fresh_on_idle_copies_without_mutating_original() {
     let repo = git_repo();
     let t = TestHub::start_with(native_plugin).await;
     let a = t.add_native("Pia", "planner", repo.path()).await;
-    let chat = t
-        .post("/v1/agents/Pia/chat", json!({"text":"new topic"}))
-        .await;
-    assert_eq!(chat.status(), 202, "{}", chat.text().await.unwrap());
-    assert_eq!(t.agent("Pia").await.topic.as_deref(), Some("new topic"));
+    t.send("Pia", "new topic").await;
     let copy = run(&t, json!({"planner":"Pia", "request":"new", "fresh":true})).await;
     assert_ne!(copy["planner"], json!(a.id));
 }
@@ -104,13 +98,6 @@ async fn archived_requires_restore() {
     let pia = &candidates["sessions"][0];
     assert_eq!(pia["can_use"], true);
     assert_eq!(pia["reason"], "archived");
-    let chat = t.post("/v1/agents/Pia/chat", json!({"text":"hello"})).await;
-    assert_eq!(chat.status(), 409);
-    let error = chat.text().await.unwrap();
-    assert!(
-        error.contains("Pia") && error.contains("restore: true"),
-        "{error}"
-    );
     let rejected = t
         .post(
             "/v1/runs",

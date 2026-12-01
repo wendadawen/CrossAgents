@@ -37,12 +37,11 @@ const ENDED_LIMIT: usize = 4_096;
 /// the shared notes' state, sends a message, asks a person, submits a plan, lands work, and so
 /// on. A round in which none did is a round without a decision.
 ///
-/// Only the tools listed here count. Every other tool counts for nothing, extension tools
-/// (`<ext>__<tool>`) included, so a turn that changed state only through one of those is
-/// recorded as undecided: that miss is accepted. A new hub tool that changes state is listed
-/// here when it is added. Reads (`task_list`, `workspace_read`, ...), progress reports
-/// (`task_progress`), and checks (`checks_run`, `workspace_run`) that only record what they saw
-/// do not count.
+/// Only the tools listed here count. Every other tool counts for nothing, so a turn that
+/// changed state only through an unlisted tool is recorded as undecided: that miss is
+/// accepted. A new hub tool that changes state is listed here when it is added. Reads
+/// (`task_list`, `workspace_read`, ...), progress reports (`task_progress`), and checks
+/// (`checks_run`, `workspace_run`) that only record what they saw do not count.
 pub fn decides(tool: &str) -> bool {
     matches!(
         tool,
@@ -86,7 +85,6 @@ pub fn decides(tool: &str) -> bool {
             | "agent_retire"
             | "agent_set_model"
             | "agent_interrupt"
-            | "extension_request_enable"
     )
 }
 

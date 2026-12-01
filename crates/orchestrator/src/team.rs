@@ -204,7 +204,6 @@ impl Orchestrator {
             created_at: Utc::now(),
             profile: AgentProfile {
                 avatar: None,
-                avatar_image: None,
                 color: None,
             },
         };
@@ -356,7 +355,6 @@ impl Orchestrator {
             created_at: Utc::now(),
             profile: AgentProfile {
                 avatar: None,
-                avatar_image: None,
                 color: None,
             },
         };

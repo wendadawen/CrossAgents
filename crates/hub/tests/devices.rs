@@ -222,18 +222,6 @@ async fn client_levels_follow_routes_and_device_management() {
                 StatusCode::FORBIDDEN
             }
         );
-        // Client write/admin can reach the human extension caller; an unknown tool is 404.
-        let res = t
-            .request(
-                Method::POST,
-                "/v1/extensions/unknown/tools/unknown",
-                &d.token,
-            )
-            .json(&json!({"args":{}}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status() == StatusCode::FORBIDDEN, !write);
     }
     assert_eq!(
         t.request(Method::GET, "/v1/devices", "cad_invalid")
@@ -257,7 +245,6 @@ async fn node_tokens_are_for_the_node_channel_only() {
             (Method::DELETE, "/v1/devices/x"),
             (Method::GET, "/v1/events"),
             (Method::GET, "/v1/terminals"),
-            (Method::POST, "/v1/extensions/x/tools/y"),
         ] {
             let res = t
                 .request(method, path, &d.token)

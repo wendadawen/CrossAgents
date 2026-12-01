@@ -18,7 +18,6 @@ mod browser;
 mod browser_bookmarks;
 mod chrome;
 mod desktop;
-mod extensions;
 mod file_preview;
 mod remote;
 mod routes;
@@ -336,9 +335,6 @@ fn main() {
         desktop::window_command,
         desktop::notify,
         desktop::listen_for_notice,
-        extensions::extension_safe_mode,
-        extensions::extension_loading,
-        extensions::extension_ready,
         remote::connection_get,
         remote::connection_pair_code,
         remote::connection_use,
@@ -409,21 +405,6 @@ fn main() {
                 });
             },
         )
-        .register_asynchronous_uri_scheme_protocol("crossagents-ext", |context, request, reply| {
-            if context.webview_label() != "main" {
-                reply.respond(
-                    tauri::http::Response::builder()
-                        .status(403)
-                        .body(Vec::new())
-                        .unwrap(),
-                );
-                return;
-            }
-            let app = context.app_handle().clone();
-            tauri::async_runtime::spawn(async move {
-                reply.respond(extensions::serve(app, request).await);
-            });
-        })
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -445,7 +426,6 @@ fn main() {
         })
         .setup(|app| {
             let app_handle = app.handle().clone();
-            app.manage(extensions::Extensions::new(&app_handle)?);
             app.manage(remote::Remote::new(&app_handle)?);
             app.manage(file_preview::Previews::new(&app_handle)?);
             chrome::Chrome::setup(&app_handle)?;
@@ -495,7 +475,6 @@ fn main() {
                             Some(
                                 "tauri.localhost"
                                     | "ipc.localhost"
-                                    | "crossagents-ext.localhost"
                                     | "crossagents-preview.localhost"
                             )
                         )

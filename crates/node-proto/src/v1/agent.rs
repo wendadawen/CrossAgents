@@ -209,15 +209,12 @@ pub struct WireAgentProfile {
     #[serde(default)]
     pub avatar: Option<String>,
     #[serde(default)]
-    pub avatar_image: Option<String>,
-    #[serde(default)]
     pub color: Option<String>,
 }
 impl From<&core::AgentProfile> for WireAgentProfile {
     fn from(v: &core::AgentProfile) -> Self {
         Self {
             avatar: v.avatar.clone(),
-            avatar_image: v.avatar_image.clone(),
             color: v.color.clone(),
         }
     }
@@ -226,7 +223,6 @@ impl From<WireAgentProfile> for core::AgentProfile {
     fn from(v: WireAgentProfile) -> Self {
         Self {
             avatar: v.avatar,
-            avatar_image: v.avatar_image,
             color: v.color,
         }
     }

@@ -27,7 +27,7 @@ fn claimer(grant: &Grant) -> Option<String> {
     match grant {
         Grant::Device { id, name, .. } => Some(format!("{name} ({id})")),
         Grant::Level(_) => Some("the person".into()),
-        Grant::Agent | Grant::Extension { .. } => None,
+        Grant::Agent => None,
     }
 }
 
