@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { PanelRightClose, PanelRightOpen, RefreshCw } from "lucide-react";
 import type { FileStatusEntry } from "@bindings/FileStatusEntry";
 import { api, errorText, scopeKey, scopePath } from "../../api";
 import { useResolved } from "../../fileResolve";
@@ -7,6 +7,7 @@ import { changeIndex, outlineOf } from "../../lib/files";
 import { langOf } from "../../lib/highlight";
 import { usePlatform } from "../../platform";
 import "../../files.css";
+import styles from "./FilesPane.module.css";
 import { CodePreview } from "./CodePreview";
 import { FileCrumbs, FileTabs } from "./FilesPaneHeader";
 import {
@@ -23,6 +24,36 @@ import { FilesTree } from "./TreeView";
 
 /** Below this width the tree and the file take turns; above it they stand side by side. */
 const WIDE_PANE = 660;
+const TREE_WIDTH_KEY = "crossagents.files.treeWidth";
+const TREE_COLLAPSED_KEY = "crossagents.files.treeCollapsed";
+const TREE_MIN = 160;
+const TREE_MAX = 480;
+
+function readTreeWidth(): number | null {
+  try {
+    const n = Number(localStorage.getItem(TREE_WIDTH_KEY));
+    return Number.isFinite(n) && n >= TREE_MIN && n <= TREE_MAX ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeTreeWidth(value: number | null) {
+  try {
+    if (value === null) localStorage.removeItem(TREE_WIDTH_KEY);
+    else localStorage.setItem(TREE_WIDTH_KEY, String(Math.round(value)));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function readTreeCollapsed(): boolean {
+  try {
+    return localStorage.getItem(TREE_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** What the 文件 pane had open for a scope: switching dock tabs or conversations unmounts it. */
 type PaneSaved = { tabs: string[]; active: string | null; open: Set<string>; showAll: boolean };
@@ -214,6 +245,8 @@ export function FilesPane({ scope }: { scope: FileScope }) {
   const [saved] = useState(() => remembered.get(key));
   const b = usePaneBrowser(scope, saved);
   const [wide, setWide] = useState(false);
+  const [treeWidth, setTreeWidth] = useState<number | null>(readTreeWidth);
+  const [treeCollapsed, setTreeCollapsed] = useState(readTreeCollapsed);
   const box = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState<Record<string, boolean>>({});
   const [outline, setOutline] = useState(true);
@@ -237,6 +270,43 @@ export function FilesPane({ scope }: { scope: FileScope }) {
   }, []);
 
   useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (!wide || treeCollapsed || treeWidth === null) el.style.removeProperty("--fp-tree-width");
+    else el.style.setProperty("--fp-tree-width", `${treeWidth}px`);
+  }, [wide, treeCollapsed, treeWidth]);
+
+  const setCollapsed = (next: boolean) => {
+    setTreeCollapsed(next);
+    try {
+      localStorage.setItem(TREE_COLLAPSED_KEY, next ? "1" : "0");
+    } catch {
+      // Ignore storage failures.
+    }
+  };
+
+  const onTreeResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = box.current;
+    if (!el || e.button !== 0) return;
+    e.preventDefault();
+    const rect = el.getBoundingClientRect();
+    document.body.classList.add("col-resizing");
+    const move = (ev: PointerEvent) => {
+      const max = Math.min(TREE_MAX, Math.max(TREE_MIN, rect.width - 220));
+      const next = Math.min(max, Math.max(TREE_MIN, rect.right - ev.clientX));
+      setTreeWidth(next);
+      writeTreeWidth(next);
+    };
+    const up = () => {
+      document.body.classList.remove("col-resizing");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  useEffect(() => {
     remembered.set(key, { tabs: b.tabs, active: b.active, open: b.open, showAll: b.showAll });
   }, [key, b.tabs, b.active, b.open, b.showAll]);
 
@@ -251,12 +321,25 @@ export function FilesPane({ scope }: { scope: FileScope }) {
     </button>
   );
 
+  const collapseButton = wide ? (
+    <button
+      type="button"
+      className={`ghost icon ${styles.collapseBtn}`}
+      onClick={() => setCollapsed(true)}
+      title="收起文件树"
+      aria-label="收起文件树"
+    >
+      <PanelRightClose size={14} aria-hidden="true" />
+    </button>
+  ) : null;
+
   const tree = (
     <FilesTree
       root={b.root}
       showAll={b.showAll}
       onShowAll={b.setShowAll}
       refresh={b.active ? null : refresh}
+      collapseButton={collapseButton}
       dirs={b.dirs}
       open={b.open}
       selected={b.active}
@@ -321,7 +404,9 @@ export function FilesPane({ scope }: { scope: FileScope }) {
     </div>
   ) : (
     <div className="fp-main fp-blank">
-      <div className="fv-empty">从{wide ? "右侧" : "文件列表"}打开一个文件。</div>
+      <div className="fv-empty">
+        从{wide ? (treeCollapsed ? "右上角展开文件树后" : "右侧") : "文件列表"}打开一个文件。
+      </div>
     </div>
   );
 
@@ -330,7 +415,35 @@ export function FilesPane({ scope }: { scope: FileScope }) {
       {wide ? (
         <>
           {main}
-          <aside className="fp-tree">{tree}</aside>
+          {!treeCollapsed ? (
+            <>
+              <div
+                className={styles.resizer}
+                role="separator"
+                aria-orientation="vertical"
+                title="拖动调整文件树宽度，双击还原"
+                onPointerDown={onTreeResizeDown}
+                onDoubleClick={() => {
+                  setTreeWidth(null);
+                  writeTreeWidth(null);
+                }}
+              />
+              <aside className={`fp-tree ${styles.treeAside}`}>{tree}</aside>
+            </>
+          ) : (
+            <aside className={styles.collapsedRail} aria-label="文件树已收起">
+              <button
+                type="button"
+                className={styles.railButton}
+                onClick={() => setCollapsed(false)}
+                title="展开文件树"
+                aria-label="展开文件树"
+              >
+                <PanelRightOpen size={14} aria-hidden="true" />
+              </button>
+              <span className={styles.railLabel}>文件树</span>
+            </aside>
+          )}
         </>
       ) : b.active ? (
         main

@@ -3,7 +3,7 @@
 // `cgraph-*` classes), with the repository's refs — HEAD, local and remote branches, tags —
 // labelled on their commits.
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GitGraph } from "@bindings/GitGraph";
 import type { GitRefKind } from "@bindings/GitRefKind";
 import type { GraphRef } from "@bindings/GraphRef";
@@ -22,6 +22,7 @@ const color = (c: number) => (c < 0 ? "x" : String(c));
 const KIND_WORD: Record<GitRefKind, string> = { head: "HEAD", local: "本地分支", remote: "远程分支", tag: "标签" };
 /** Labels on a commit: HEAD first, then local branches, remote ones, tags. */
 const KIND_ORDER: Record<GitRefKind, number> = { head: 0, local: 1, remote: 2, tag: 3 };
+const COMPACT_WIDTH = 560;
 
 /**
  * The graph's refs as the layout knows them: HEAD gets the accent lane, every other ref is a
@@ -39,19 +40,45 @@ export function GitGraphView({ graph, picked, onPick }: { graph: GitGraph; picke
     const { refs, kinds } = graphRefs(graph);
     return { layout: layoutGraph({ refs, commits: graph.commits }), kinds };
   }, [graph]);
+  const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
 
-  // A commit picked elsewhere (a branch on the left, a parent on the right) scrolls into view.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const w = root.getBoundingClientRect().width;
+      if (w > 0) setCompact(w < COMPACT_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [layout.rows.length]);
+
+  // A commit picked elsewhere (a branch on the left, a parent on the right) scrolls ONLY the list container.
   useEffect(() => {
     if (!picked) return;
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-sha="${picked}"]`);
-    el?.scrollIntoView({ block: "nearest" });
+    const list = listRef.current;
+    if (!list) return;
+    const el = list.querySelector<HTMLElement>(`[data-sha="${picked}"]`);
+    if (!el) return;
+    const listRect = list.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const relTop = elRect.top - listRect.top;
+    const relBottom = elRect.bottom - listRect.top;
+    if (relTop < 0) {
+      list.scrollTop += relTop;
+    } else if (relBottom > list.clientHeight) {
+      list.scrollTop += relBottom - list.clientHeight;
+    }
   }, [picked, layout]);
 
   if (!layout.rows.length) return <p className="muted small">还没有提交。</p>;
   const width = x(Math.max(layout.lanes, 1) - 1) + PAD;
   return (
-    <div className="cgraph git-graph">
+    <div ref={rootRef} className={`cgraph git-graph${compact ? " compact" : ""}`}>
       <div className="cgraph-list" ref={listRef} role="listbox" aria-label="提交">
         {layout.rows.map((row) => (
           <Row key={row.commit.sha} row={row} kinds={kinds} width={width} active={picked === row.commit.sha} onPick={() => onPick(row.commit.sha)} />
@@ -67,14 +94,17 @@ function Row({ row, kinds, width, active, onPick }: { row: GraphRow; kinds: Map<
   const cx = x(row.lane);
   const refs = [...row.refs].sort((a, b) => KIND_ORDER[kinds.get(a.name) ?? "local"] - KIND_ORDER[kinds.get(b.name) ?? "local"]);
   const head = refs.some((ref) => kinds.get(ref.name) === "head");
+  const refsSummary = refs.length ? refs.map((r) => `${r.name} (${KIND_WORD[kinds.get(r.name) ?? "local"]})`).join(" · ") : undefined;
+  const rowTitle = [commit.subject, refsSummary, `${commit.author} · ${time(commit.time)}`, commit.sha].filter(Boolean).join("\n");
   return (
     <button
+      type="button"
       className={`cgraph-row ${active ? "active" : ""} ${row.merge ? "merge" : ""} ${head ? "git-head-row" : ""}`}
       data-sha={commit.sha}
       onClick={onPick}
       role="option"
       aria-selected={active}
-      title={`${commit.subject}\n${commit.author} \u00b7 ${time(commit.time)}\n${commit.sha}`}
+      title={rowTitle}
     >
       <svg className="cgraph-lanes" width={width} height={ROW} viewBox={`0 0 ${width} ${ROW}`} aria-hidden>
         {row.top.map((e, i) => <Edge key={`t${i}`} edge={e} y0={0} y1={MID} />)}
@@ -86,7 +116,7 @@ function Row({ row, kinds, width, active, onPick }: { row: GraphRow; kinds: Map<
         {refs.map((ref) => {
           const kind = kinds.get(ref.name) ?? "local";
           return (
-            <span key={ref.name} className={`cgraph-ref git-ref g-c${color(row.color)} k-${kind}`} title={`${ref.name} · ${KIND_WORD[kind]}`}>
+            <span key={ref.name} className={`cgraph-ref git-ref g-c${color(row.color)} k-${kind}`}>
               {ref.name}
             </span>
           );
@@ -95,7 +125,7 @@ function Row({ row, kinds, width, active, onPick }: { row: GraphRow; kinds: Map<
         <span className="cgraph-subject">{commit.subject || "（无标题）"}</span>
       </span>
       <span className="cgraph-author muted small">{commit.author}</span>
-      <span className="cgraph-time muted small" title={time(commit.time)}>
+      <span className="cgraph-time muted small">
         <span className="cgraph-time-full">{ago(commit.time)}</span><span className="cgraph-time-short">{shortTime(commit.time)}</span>
       </span>
       <code className="cgraph-sha">{commit.sha.slice(0, 7)}</code>

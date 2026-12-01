@@ -71,8 +71,17 @@ export function TitleTipLayer() {
     const onPointerOver = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
       const host = tipHost(e.target);
-      if (host) begin(host, true);
-      else if (current?.hover) end();
+      if (host) {
+        if (current?.hover) {
+          if (current.el === host) return;
+          if (current.el.contains(host) && !host.matches("button,a,input,select,textarea,[role='button'],[role='menuitem']")) {
+            return;
+          }
+        }
+        begin(host, true);
+      } else if (current?.hover && !(e.target instanceof Node && current.el.contains(e.target))) {
+        end();
+      }
     };
     const onPointerOut = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" || !current?.hover) return;

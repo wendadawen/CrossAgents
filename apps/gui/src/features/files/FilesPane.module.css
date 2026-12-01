@@ -1,0 +1,73 @@
+.treeAside {
+  --fp-tree-width: calc(var(--space-7) * 5);
+  width: var(--fp-tree-width);
+  max-width: 60%;
+  border-left: 0;
+}
+
+.resizer {
+  flex: 0 0 auto;
+  width: var(--space-1);
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--color-sunken);
+  border-left: 1px solid var(--glass-border);
+  border-right: 1px solid var(--glass-border);
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.resizer:hover,
+:global(body.col-resizing) .resizer {
+  background: var(--color-accent-soft);
+  border-left-color: var(--color-accent);
+  border-right-color: var(--color-accent);
+}
+
+.collapsedRail {
+  flex: 0 0 auto;
+  width: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-left: 1px solid var(--glass-border);
+  background: var(--color-sunken);
+}
+
+.railButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.railButton:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.railLabel {
+  writing-mode: vertical-rl;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.collapseBtn {
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+}

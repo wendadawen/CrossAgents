@@ -107,7 +107,7 @@
   .frame[data-panel="open"] .frame-scrim { display: none; }
 }
 
-/* Drag bars on the list and panel edges: only on the wide layout (AppShell renders them there). */
+/* Drag bars on the list and panel edges: active on all desktop widths (≥ 720px). */
 .frame-resize {
   position: absolute;
   top: 0;
@@ -132,5 +132,11 @@ body.col-resizing .frame-resize::after { background: var(--color-accent); }
 .frame-resize-list { left: calc(var(--sidebar-width) - 4px); }
 .frame-resize-panel { right: calc(var(--panel-width) - 4px); }
 @container app (max-width: 1179px) {
+  .frame-resize-panel {
+    z-index: calc(var(--z-panel) + 1);
+    right: min(calc(var(--panel-width) - 4px), calc(100% - var(--space-2)));
+  }
+}
+@container app (max-width: 719px) {
   .frame-resize { display: none; }
 }

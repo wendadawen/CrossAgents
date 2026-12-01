@@ -8,7 +8,7 @@ import type { ResetCredit } from "@bindings/ResetCredit";
 import { api, errorText } from "../api";
 import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { ErrorBox, Field, VendorMark, vendorName } from "../components";
-import { usePlugins } from "../hub";
+import { usePlugins, useSharedNodes } from "../hub";
 import { parseModelList, RELAY_VENDORS, relayHint } from "../lib/accounts";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
@@ -31,22 +31,21 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 /** 用量: one card per account — what is left in each limit window and when it resets. */
 export function QuotaSection() {
   const quota = useQuota();
+  const nodes = useSharedNodes();
   const perspective = useHubPerspective();
   const accounts = quota.data?.accounts ?? [];
+  const hasRemoteNodes = (nodes.data ?? []).some((n) => !n.local);
 
   return (
     <section className="quota-section">
+      {hasRemoteNodes && <p className="muted small">当前显示托管在中心 Hub 上的账号额度。</p>}
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
-        <p className="muted quota-empty">
-          还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a>
-        </p>
+        <p className="muted quota-empty">还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>
       )}
       {accounts.length > 0 && (
         <div className="accounts accounts-deck">
-          {accounts.map((a, i) => (
-            <AccountRow key={a.account.id} quota={a} perspective={perspective} color={seriesColor(i)} />
-          ))}
+          {accounts.map((a, i) => <AccountRow key={a.account.id} quota={a} perspective={perspective} color={seriesColor(i)} />)}
         </div>
       )}
     </section>

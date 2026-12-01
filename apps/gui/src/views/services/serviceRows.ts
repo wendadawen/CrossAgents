@@ -51,16 +51,25 @@ export function leadAccount(accounts: readonly AccountQuota[]): AccountQuota | u
 }
 
 /** Pure view-model for a single AI service row in 设置 → AI 服务. */
-export function buildServiceRowInfo(plugin: PluginInfo | undefined, accounts: readonly AccountQuota[]): ServiceRowInfo {
+export function buildServiceRowInfo(
+  plugin: PluginInfo | undefined,
+  accounts: readonly AccountQuota[],
+  options?: { remote?: boolean },
+): ServiceRowInfo {
+  const remote = Boolean(options?.remote);
   const cli = plugin?.cli;
   const notInstalled = Boolean((cli && !cli.installed) || (!plugin && !accounts.length));
   const cliTooOld = Boolean(cli?.installed && cli.below_minimum);
   const hasHealthyAccount = accounts.some((a) => a.status.logged_in && !a.at_risk);
   const allModels = mergedVendorModels(plugin, accounts);
-  const enabledModelsCount = plugin ? resolvedEnabledSet(allModels, plugin.selection).size : 0;
+  const enabledModelsCount = plugin
+    ? remote && plugin.selection.mode === "all" && plugin.models.length < plugin.all_models.length
+      ? plugin.models.length
+      : resolvedEnabledSet(allModels, plugin.selection).size
+    : 0;
 
   let dotStatus: Status = "ok";
-  let statusWord = "可用";
+  let statusWord = remote ? (cli?.installed ? "已安装" : "可用") : "可用";
   let statusHint: string | undefined;
   let quickAction: { label: string; tab: ServiceTab } | undefined;
 
@@ -68,23 +77,24 @@ export function buildServiceRowInfo(plugin: PluginInfo | undefined, accounts: re
     dotStatus = "idle";
     statusWord = "未安装";
     statusHint = "CLI 尚未安装";
-    quickAction = { label: "安装", tab: "cli" };
+    if (!remote) quickAction = { label: "安装", tab: "cli" };
   } else if (cliTooOld) {
     dotStatus = "wait";
     statusWord = "需更新";
     statusHint = "CLI 版本过旧";
-    quickAction = { label: "更新", tab: "cli" };
-  } else if (!hasHealthyAccount) {
+    if (!remote) quickAction = { label: "更新", tab: "cli" };
+  } else if (!remote && !hasHealthyAccount) {
     dotStatus = "wait";
     statusWord = "待登录";
     statusHint = "需要登录或检查账号";
     quickAction = { label: "登录", tab: "accounts" };
   }
 
-  const lead = leadAccount(accounts);
+  const lead = remote ? undefined : leadAccount(accounts);
   const others = lead ? accounts.filter((a) => a !== lead) : [];
   const leadLabel = lead ? (lead.status.email ?? lead.account.label ?? lead.account.id) : undefined;
   const accountText = leadLabel ? (others.length > 0 ? `${leadLabel} +${others.length}` : leadLabel) : undefined;
+  const cliVersionText = remote && cli?.installed && cli.version ? `CLI ${cli.version}` : undefined;
   const modelText =
     enabledModelsCount > 0
       ? `已启用 ${enabledModelsCount} 个模型`
@@ -92,7 +102,7 @@ export function buildServiceRowInfo(plugin: PluginInfo | undefined, accounts: re
         ? "未启用模型"
         : undefined;
 
-  const summaryParts = [accountText, modelText].filter(Boolean) as string[];
+  const summaryParts = [cliVersionText, accountText, modelText].filter(Boolean) as string[];
   const summaryText = summaryParts.length > 0 ? summaryParts.join(" · ") : (statusHint ?? "已就绪");
   const summaryTitle =
     others.length > 0 && leadLabel

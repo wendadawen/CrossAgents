@@ -5,7 +5,7 @@
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Bot,
   Cable,
@@ -18,6 +18,8 @@ import {
   Network,
   NotebookPen,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Server,
   type LucideIcon,
 } from "lucide-react";
@@ -82,6 +84,20 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
   },
 ];
 
+const NAV_WIDTH_KEY = "crossagents.settings.navWidth";
+const NAV_COLLAPSED_KEY = "crossagents.settings.navCollapsed";
+const NAV_MIN = 160;
+const NAV_MAX = 300;
+const readNavWidth = (): number | null => {
+  try {
+    const n = Number(localStorage.getItem(NAV_WIDTH_KEY));
+    return Number.isFinite(n) && n >= NAV_MIN && n <= NAV_MAX ? n : null;
+  } catch { return null; }
+};
+const readNavCollapsed = (): boolean => {
+  try { return localStorage.getItem(NAV_COLLAPSED_KEY) === "1"; } catch { return false; }
+};
+
 /**
  * `page` is the section (`#/settings/<page>`), `rest` what follows it (a project for Git).
  */
@@ -101,9 +117,50 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
   const normalizedPage = routePage === "proxy" ? "network" : routePage;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
+  const isWide = current.key === "git";
+  const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
+  const [navWidth, setNavWidth] = useState<number | null>(readNavWidth);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const route = useRoute();
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
+
+  const setCollapsed = (next: boolean) => {
+    setNavCollapsed(next);
+    try { localStorage.setItem(NAV_COLLAPSED_KEY, next ? "1" : "0"); } catch { /* ignore */ }
+  };
+  const saveNavWidth = (w: number | null) => {
+    setNavWidth(w);
+    try {
+      if (w === null) localStorage.removeItem(NAV_WIDTH_KEY);
+      else localStorage.setItem(NAV_WIDTH_KEY, String(Math.round(w)));
+    } catch { /* ignore */ }
+  };
+  useEffect(() => {
+    const el = layoutRef.current;
+    if (!el) return;
+    if (isNarrow || navCollapsed || navWidth === null) el.style.removeProperty("--settings-nav-width");
+    else el.style.setProperty("--settings-nav-width", `${navWidth}px`);
+  }, [isNarrow, navCollapsed, navWidth]);
+
+  const onNavResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const navEl = navRef.current;
+    if (!navEl || e.button !== 0) return;
+    e.preventDefault();
+    const left = navEl.getBoundingClientRect().left;
+    document.body.classList.add("col-resizing");
+    const move = (ev: PointerEvent) => {
+      saveNavWidth(Math.min(NAV_MAX, Math.max(NAV_MIN, ev.clientX - left)));
+    };
+    const up = () => {
+      document.body.classList.remove("col-resizing");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const plugins = usePlugins();
   // The phone list's right-hand values: only facts that are cheap and certain.
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
@@ -148,53 +205,66 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
       {isNarrow && (
         <div className={`topbar ca-pg-phhead ${styles.phHead}`}>
           <NarrowBackButton onClick={() => stepBack(route)} label={isSubpage ? "返回设置" : "返回对话列表"} />
-          <h1 className="title" title={isSubpage ? current.hint : undefined}>
-            {isSubpage ? current.label : "设置"}
-          </h1>
+          <h1 className="title" title={isSubpage ? current.hint : undefined}>{isSubpage ? current.label : "设置"}</h1>
         </div>
       )}
       {/* Below 720 the list and the section are two pages: `sub` says which one shows. */}
       <div className={`${styles.root}${isSubpage ? ` ${styles.sub}` : ""}`}>
-        <div className={styles.layout}>
-          <nav className={styles.nav} aria-label="设置分类">
-            {groups.map((g) =>
-              g.pages.length === 0 ? null : (
-                <section key={g.key} className={styles.group} aria-label={g.label}>
-                  <h2 className={styles.groupLabel}>{g.label}</h2>
-                  <div className={styles.list}>
-                    {g.pages.map((p) => {
-                      const off = p.key === "devices" && devices.disabled;
-                      const isActive = p.key === activeKey;
-                      const value = isNarrow ? valueOf(p.key) : undefined;
-                      const Icon = p.icon;
-                      return (
-                        <button
-                          key={p.key}
-                          type="button"
-                          className={styles.row}
-                          aria-current={isActive ? "page" : undefined}
-                          aria-disabled={off || undefined}
-                          title={off ? devices.reason : p.hint}
-                          disabled={off}
-                          onClick={() => navigate("settings", p.key)}
-                        >
-                          <Icon className={styles.icon} strokeWidth={1.75} aria-hidden="true" />
-                          <span className={styles.label}>{p.label}</span>
-                          {value && <span className={styles.value}>{value}</span>}
-                          <ChevronRight className={styles.chev} aria-hidden="true" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              ),
-            )}
-          </nav>
+        <div ref={layoutRef} className={`${styles.layout}${isWide ? ` ${styles.layoutWide}` : ""}${!isNarrow && navCollapsed ? ` ${styles.layoutCollapsed}` : ""}`}>
+          {(isNarrow || !navCollapsed) && (
+            <nav ref={navRef} className={styles.nav} aria-label="设置分类">
+              {!isNarrow && (
+                <div className={styles.navHead}>
+                  <button type="button" className={styles.navToggle} onClick={() => setCollapsed(true)} title="收起分类" aria-label="收起分类">
+                    <PanelLeftClose size={14} aria-hidden="true" />
+                    <span>收起分类</span>
+                  </button>
+                </div>
+              )}
+              {groups.map((g) =>
+                g.pages.length === 0 ? null : (
+                  <section key={g.key} className={styles.group} aria-label={g.label}>
+                    <h2 className={styles.groupLabel}>{g.label}</h2>
+                    <div className={styles.list}>
+                      {g.pages.map((p) => {
+                        const off = p.key === "devices" && devices.disabled;
+                        const isActive = p.key === activeKey;
+                        const value = isNarrow ? valueOf(p.key) : undefined;
+                        const Icon = p.icon;
+                        return (
+                          <button
+                            key={p.key} type="button" className={styles.row}
+                            aria-current={isActive ? "page" : undefined} aria-disabled={off || undefined}
+                            title={off ? devices.reason : p.hint} disabled={off}
+                            onClick={() => navigate("settings", p.key)}
+                          >
+                            <Icon className={styles.icon} strokeWidth={1.75} aria-hidden="true" />
+                            <span className={styles.label}>{p.label}</span>
+                            {value && <span className={styles.value}>{value}</span>}
+                            <ChevronRight className={styles.chev} aria-hidden="true" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ),
+              )}
+              {!isNarrow && (
+                <div className={styles.navResize} role="separator" aria-orientation="vertical" title="拖动调整分类栏宽度，双击还原" onPointerDown={onNavResizeDown} onDoubleClick={() => saveNavWidth(null)} />
+              )}
+            </nav>
+          )}
           <div className={styles.content}>
             {!isNarrow && (
-              <h1 className={styles.title} title={current.hint}>
-                {current.label}
-              </h1>
+              <div className={styles.contentHead}>
+                {navCollapsed && (
+                  <button type="button" className={styles.navExpand} onClick={() => setCollapsed(false)} title="展开分类" aria-label="展开分类">
+                    <PanelLeftOpen size={14} aria-hidden="true" />
+                    <span>展开分类</span>
+                  </button>
+                )}
+                <h1 className={styles.title} title={current.hint}>{current.label}</h1>
+              </div>
             )}
             <SettingsBody page={current.key} rest={rest} />
           </div>
@@ -206,28 +276,17 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
 
 function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
   switch (page) {
-    case "services":
-      return <ServicesPage />;
-    case "network":
-      return <NetworkPage />;
-    case "connection":
-      return <ConnectionPage />;
-    case "devices":
-      return <DevicesPage />;
-    case "about":
-      return <AboutPage />;
-    case "usage":
-      return <QuotaSection />;
-    case "git":
-      return <GitView path={rest[0]} />;
-    case "notes":
-      return <NotesPage />;
-    case "hub":
-      return <HubPage />;
-    case "nodes":
-      return <NodesView />;
-    default:
-      return <AppearancePage />;
+    case "services": return <ServicesPage />;
+    case "network": return <NetworkPage />;
+    case "connection": return <ConnectionPage />;
+    case "devices": return <DevicesPage />;
+    case "about": return <AboutPage />;
+    case "usage": return <QuotaSection />;
+    case "git": return <GitView path={rest[0]} />;
+    case "notes": return <NotesPage />;
+    case "hub": return <HubPage />;
+    case "nodes": return <NodesView />;
+    default: return <AppearancePage />;
   }
 }
 
@@ -346,41 +405,28 @@ function UpdateCard() {
     if (!bridge?.getAutoInstall) return;
     let live = true;
     void bridge.getAutoInstall().then((on) => live && setAutoInstall(on), () => {});
-    return () => {
-      live = false;
-    };
+    return () => { live = false; };
   }, [bridge]);
 
   useEffect(() => {
     if (!bridge?.getMirrorConfig) return;
     let live = true;
     void bridge.getMirrorConfig().then(
-      (cfg) => {
-        if (!live) return;
-        setMirrorCfg(cfg);
-        setCustomDraft(cfg.customUrl);
-      },
+      (cfg) => { if (live) { setMirrorCfg(cfg); setCustomDraft(cfg.customUrl); } },
       () => {},
     );
-    return () => {
-      live = false;
-    };
+    return () => { live = false; };
   }, [bridge]);
 
   if (state === undefined) return null;
   const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { hour12: false });
   const triggerInstall = () => {
     setInstallError(undefined);
-    void Promise.resolve(bridge?.install()).catch((err) => {
-      setInstallError(err instanceof Error ? err.message : String(err));
-    });
+    void Promise.resolve(bridge?.install()).catch((err) => setInstallError(err instanceof Error ? err.message : String(err)));
   };
   let text: string;
   let action: { label: string; run: () => void; primary?: boolean } | undefined;
-  const check = {
-    label: "检查更新",
-    run: () => void bridge?.check().then((next) => next && setState(next), () => {}),
-  };
+  const check = { label: "检查更新", run: () => void bridge?.check().then((next) => next && setState(next), () => {}) };
   const saveMirror = async (mode: UpdateMirrorMode, url: string) => {
     if (!bridge?.setMirrorConfig) return;
     setMirrorSaving(true);
@@ -396,51 +442,25 @@ function UpdateCard() {
     }
   };
   switch (state?.state) {
-    case "manual":
-      text = state.reason;
-      break;
-    case undefined:
-      text = "开发版与网页版不支持自动更新。";
-      break;
-    case "idle":
-      text = "尚未检查。";
-      action = check;
-      break;
-    case "checking":
-      text = "正在检查…";
-      break;
-    case "latest":
-      text = `已是最新版本（${at(state.checked_at)} 检查）。`;
-      action = check;
-      break;
+    case "manual": text = state.reason; break;
+    case undefined: text = "开发版与网页版不支持自动更新。"; break;
+    case "idle": text = "尚未检查。"; action = check; break;
+    case "checking": text = "正在检查…"; break;
+    case "latest": text = `已是最新版本（${at(state.checked_at)} 检查）。`; action = check; break;
     case "available": {
       const sizeText = formatApkSize(state.size);
       text = `发现新版本 v${state.version}${sizeText ? `（${sizeText}）` : ""}。`;
-      action = {
-        label: "立即更新",
-        run: () => (bridge?.download ? bridge.download() : triggerInstall()),
-        primary: true,
-      };
+      action = { label: "立即更新", run: () => (bridge?.download ? bridge.download() : triggerInstall()), primary: true };
       break;
     }
     case "downloading":
-      text = isAndroid
-        ? `正在下载 v${state.version}（${state.percent}%）…`
-        : `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
+      text = isAndroid ? `正在下载 v${state.version}（${state.percent}%）…` : `发现 ${state.version}，正在后台下载（${state.percent}%）…`;
       break;
-    case "installing":
-      text = `正在安装 v${state.version}，即将重启…`;
-      break;
+    case "installing": text = `正在安装 v${state.version}，即将重启…`; break;
     case "ready":
       if (isAndroid) {
-        text = state.permission_needed
-          ? "请允许安装未知来源应用，返回后自动继续。"
-          : `v${state.version} 已下载，点击即可安装。`;
-        action = {
-          label: state.permission_needed ? "去开启权限" : "立即安装",
-          run: triggerInstall,
-          primary: true,
-        };
+        text = state.permission_needed ? "请允许安装未知来源应用，返回后自动继续。" : `v${state.version} 已下载，点击即可安装。`;
+        action = { label: state.permission_needed ? "去开启权限" : "立即安装", run: triggerInstall, primary: true };
       } else {
         text = typeof state.restart_in === "number"
           ? `${state.version} 将在 ${state.restart_in} 秒后重启安装（后台会话不中断）。`
@@ -450,16 +470,9 @@ function UpdateCard() {
         action = { label: "重启并安装", run: triggerInstall, primary: true };
       }
       break;
-    case "error":
-      text = `更新出错（${at(state.checked_at)}）：${state.message}`;
-      action = { label: "重试", run: check.run };
-      break;
+    case "error": text = `更新出错（${at(state.checked_at)}）：${state.message}`; action = { label: "重试", run: check.run }; break;
   }
-  const updateHint = isAndroid
-    ? "启动时自动检查更新，点击即可下载安装。"
-    : state && state.state !== "manual"
-      ? "启动时与每 20 分钟自动检查，也可在托盘菜单手动检查。"
-      : undefined;
+  const updateHint = isAndroid ? "启动时自动检查更新，点击即可下载安装。" : state && state.state !== "manual" ? "启动时与每 20 分钟自动检查，也可在托盘菜单手动检查。" : undefined;
   return (
     <div className="setting-card">
       <div className="setting-line">
@@ -467,29 +480,20 @@ function UpdateCard() {
           <SettingLabel label="更新" hint={updateHint} />
           <div className="setting-hint">{installError || text}</div>
         </div>
-        {action && (
-          <button className={action.primary ? "primary small" : "ghost small"} onClick={action.run}>
-            {action.label}
-          </button>
-        )}
+        {action && <button className={action.primary ? "primary small" : "ghost small"} onClick={action.run}>{action.label}</button>}
       </div>
       {autoInstall !== undefined && bridge?.setAutoInstall && state !== null && state.state !== "manual" && (
         <div className="setting-line">
           <SettingLabel label="自动安装更新" hint="下载好后，在你几分钟没有操作时自动重启安装，退出应用时也会安装。" />
           <button
-            type="button"
-            role="switch"
-            aria-checked={autoInstall}
-            aria-label="自动安装更新"
+            type="button" role="switch" aria-checked={autoInstall} aria-label="自动安装更新"
             className={`toggle${autoInstall ? " on" : ""}`}
             onClick={() => {
               const next = !autoInstall;
               setAutoInstall(next);
               void bridge.setAutoInstall?.(next).then(setAutoInstall, () => setAutoInstall(!next));
             }}
-          >
-            <span />
-          </button>
+          ><span /></button>
         </div>
       )}
       {mirrorCfg && bridge?.setMirrorConfig && state !== null && state.state !== "manual" && (
@@ -499,24 +503,11 @@ function UpdateCard() {
             {mirrorCfg.mode === "custom" && (
               <div className={`row ${styles.mirrorForm}`}>
                 <input
-                  value={customDraft}
-                  onChange={(e) => setCustomDraft(e.target.value)}
-                  placeholder="https://镜像域名/"
-                  className={styles.mirrorInput}
-                  disabled={mirrorSaving}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !isImeEvent(e)) {
-                      e.preventDefault();
-                      void saveMirror("custom", customDraft);
-                    }
-                  }}
+                  value={customDraft} onChange={(e) => setCustomDraft(e.target.value)}
+                  placeholder="https://镜像域名/" className={styles.mirrorInput} disabled={mirrorSaving}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !isImeEvent(e)) { e.preventDefault(); void saveMirror("custom", customDraft); } }}
                 />
-                <button
-                  type="button"
-                  className="ghost small"
-                  disabled={mirrorSaving || !customDraft.trim()}
-                  onClick={() => void saveMirror("custom", customDraft)}
-                >
+                <button type="button" className="ghost small" disabled={mirrorSaving || !customDraft.trim()} onClick={() => void saveMirror("custom", customDraft)}>
                   {mirrorSaving ? "保存中…" : "保存"}
                 </button>
               </div>
@@ -524,17 +515,10 @@ function UpdateCard() {
             {mirrorError && <div className="setting-hint danger">{mirrorError}</div>}
           </div>
           <select
-            value={mirrorCfg.mode}
-            disabled={mirrorSaving}
-            className={styles.mirrorSelect}
-            aria-label="更新下载加速模式"
+            value={mirrorCfg.mode} disabled={mirrorSaving} className={styles.mirrorSelect} aria-label="更新下载加速模式"
             onChange={(e) => {
               const nextMode = e.target.value as UpdateMirrorMode;
-              if (nextMode === "custom" && !customDraft.trim()) {
-                setMirrorError(undefined);
-                setMirrorCfg({ ...mirrorCfg, mode: "custom" });
-                return;
-              }
+              if (nextMode === "custom" && !customDraft.trim()) { setMirrorError(undefined); setMirrorCfg({ ...mirrorCfg, mode: "custom" }); return; }
               void saveMirror(nextMode, customDraft);
             }}
           >

@@ -39,10 +39,11 @@ export function AppShell(p: AppShellProps) {
   const { layout } = usePlatform();
   const narrow = layout === "narrow";
   const wide = layout === "wide";
+  const desktop = !narrow;
   const covering = !wide && p.panelOpen;
   const panelRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const resize = useColumnResize(frameRef, wide);
+  const resize = useColumnResize(frameRef, desktop);
 
   // The covering panel (medium) and the panel page (narrow): Esc and the system Back close it.
   useEffect(() => {
@@ -80,7 +81,7 @@ export function AppShell(p: AppShellProps) {
         >
           {p.list}
         </div>
-        {wide && !p.listHidden && (
+        {desktop && !p.listHidden && (
           <div className="frame-resize frame-resize-list" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
         )}
         <div key={p.pageKey} ref={swipe.ref} className={`frame-main ${motion}`.trim()} {...swipe.handlers}>
@@ -92,7 +93,7 @@ export function AppShell(p: AppShellProps) {
             {p.panel}
           </aside>
         ) : null}
-        {wide && p.panel && p.panelOpen && (
+        {desktop && p.panel && p.panelOpen && (
           <div className="frame-resize frame-resize-panel" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
         )}
       </div>

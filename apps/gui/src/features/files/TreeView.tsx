@@ -8,6 +8,7 @@ export function FilesTree({
   showAll,
   onShowAll,
   refresh,
+  collapseButton,
   dirs,
   open,
   selected,
@@ -25,6 +26,7 @@ export function FilesTree({
   showAll: boolean;
   onShowAll: (update: (v: boolean) => boolean) => void;
   refresh: ReactNode;
+  collapseButton?: ReactNode;
   dirs: Map<string, DirState>;
   open: Set<string>;
   selected: string | null;
@@ -59,6 +61,7 @@ export function FilesTree({
           </button>
         </div>
         {refresh}
+        {collapseButton}
       </div>
       <div className="fp-filter">
         <Search size={13} />
