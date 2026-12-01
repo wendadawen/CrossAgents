@@ -127,8 +127,8 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
   }, [open, narrow, reposition]);
 
   const popStyle: CSSProperties = place
-    ? { position: "fixed", top: place.top, left: place.left, maxWidth: place.maxWidth, maxHeight: place.maxHeight }
-    : { position: "fixed", top: 0, left: 0, visibility: "hidden" };
+    ? { position: "fixed", top: place.top, left: place.left, bottom: "auto", maxWidth: place.maxWidth, maxHeight: place.maxHeight }
+    : { position: "fixed", top: 0, left: 0, bottom: "auto", visibility: "hidden" };
 
   return (
     // Not the bare variant name as a class: `rail` is the info rail's own class (absolute, top
@@ -147,6 +147,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           {/* A phone shows the ring + percentage/count without the verbose 「上下文」 label; the words are in the panel it opens. */}
           {meter?.kind === "count" ? (
             <>
+              <Ring pct={0} neutral />
               <span className="ca-ctx-text">上下文</span>
               <span className="ca-ctx-num">{meter.count}</span>
             </>
@@ -194,7 +195,7 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
       {open &&
         !narrow &&
         createPortal(
-          <div ref={popRef} className="menu pop ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
+          <div ref={popRef} className="menu ctx-menu" role="dialog" aria-label="上下文用量与压缩" style={popStyle}>
             <ContextPopBody agent={agent} usage={has ? usage : null} compact={compact} />
           </div>,
           document.body,
@@ -273,12 +274,13 @@ function ContextPopBody({ agent, usage, compact }: { agent: Agent; usage: Transc
 }
 
 /** How full the context is, as the header's 18px ring. */
-function Ring({ pct }: { pct: number }) {
+function Ring({ pct, neutral = false }: { pct: number; neutral?: boolean }) {
   const r = 7;
   const c = 2 * Math.PI * r;
   return (
     <svg className="ca-ctx-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
       <circle className="track" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" />
+      {neutral && <circle className="dot" cx="9" cy="9" r="2.2" />}
       {pct > 0 && <circle className="fill" cx="9" cy="9" r={r} fill="none" strokeWidth="2.4" strokeDasharray={`${((c * pct) / 100).toFixed(1)} ${c.toFixed(1)}`} transform="rotate(-90 9 9)" strokeLinecap="round" />}
     </svg>
   );

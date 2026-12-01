@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
@@ -7,6 +10,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import {
   actionCardModel,
   byTime,
+  clampRailWidth,
   formatInspectorPath,
   moderationTurn,
   needsToolDetail,
@@ -15,7 +19,7 @@ import {
   summarizeSessionChanges,
   turnStopNote,
 } from "./model.ts";
-import { awaitsLanding, headWord, linesOf, runWord, summarizeRunDiff } from "./runModel.ts";
+import { awaitsLanding, headWord, linesOf, runWord, summarizeRunDiff, terminalRunNote } from "./runModel.ts";
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -331,4 +335,43 @@ test("summarizeRunDiff reports repo and diff readiness for team runs", () => {
     changedTaskCount: 0,
     mergedCount: 0,
   });
+});
+
+test("clampRailWidth keeps rail between 220px and 520px and within 55% of pane", () => {
+  assert.equal(clampRailWidth(120, 1200), 220);
+  assert.equal(clampRailWidth(640, 1200), 520);
+  assert.equal(clampRailWidth(480, 700), 385);
+  assert.equal(clampRailWidth(340, 1000), 340);
+});
+
+test("terminalRunNote localizes cancelled runs and surfaces failure notes without leaking into 等你", () => {
+  assert.equal(terminalRunNote(makeRun({ status: "cancelled", note: "cancelled" })), "本轮已取消");
+  assert.equal(terminalRunNote(makeRun({ status: "cancelled", note: null })), "本轮已取消");
+  assert.equal(terminalRunNote(makeRun({ status: "failed", note: "构建失败" })), "构建失败");
+  assert.equal(terminalRunNote(makeRun({ status: "running", note: null })), undefined);
+});
+
+test("session/rail v0.4.1 UX guards: stop disambiguation, ctx-menu fix, presets, and rail controls", () => {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  const read = (rel: string) => readFileSync(join(here, rel), "utf8");
+  const composer = read("../../views/SessionComposer.tsx");
+  const moreMenu = read("./SessionMoreMenu.tsx");
+  const runSide = read("./RunSidePanel.tsx");
+  const roundSettings = read("./RoundSettings.tsx");
+  const ctx = read("../../contextusage.tsx");
+
+  assert.equal(composer.includes('aria-label="停止回复"'), true);
+  assert.equal(composer.includes("打断 AI 当前这轮输出，保留会话与排队消息（Esc）"), true);
+  assert.equal(moreMenu.includes("重启会话进程…"), true);
+  assert.equal(moreMenu.includes("重启进程"), true);
+  assert.equal(moreMenu.includes("卡死时强停并重置后台进程，同时撤回排队消息"), true);
+  assert.equal(moreMenu.includes("more-menu"), true);
+  assert.equal(runSide.includes("终止团队任务"), true);
+  assert.equal(runSide.includes("浏览文件"), false);
+  assert.equal(runSide.includes("failedNote"), false);
+  assert.equal(roundSettings.includes("PRESETS"), true);
+  assert.equal(roundSettings.includes("自定义规则"), true);
+  assert.equal(ctx.includes("menu pop ctx-menu"), false);
+  assert.equal(ctx.includes("menu ctx-menu"), true);
+  assert.equal(ctx.includes("<Ring pct={0} neutral />"), true);
 });

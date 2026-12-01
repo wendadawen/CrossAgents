@@ -598,11 +598,12 @@ button.ca-ctx.high { color: var(--color-danger); }
 svg.ca-ctx-ring { flex: none; display: block; }
 svg.ca-ctx-ring .track { stroke: var(--color-line-strong); }
 svg.ca-ctx-ring .fill { stroke: var(--color-accent); }
+svg.ca-ctx-ring .dot { fill: var(--color-text-tertiary); }
 button.ca-ctx.high svg.ca-ctx-ring .fill { stroke: var(--color-danger); }
 .ctx-rail-btn { width: 100%; border: none; background: transparent; color: inherit; text-align: left; border-radius: 6px; }
 .ctx-rail-btn:hover, .ctx-rail-btn.open { background: var(--hover); }
 .ctx-rail-btn > svg:last-child { color: var(--muted); flex-shrink: 0; }
-.ctx-menu { width: min(320px, calc(100vw - var(--space-4))); max-width: calc(100vw - var(--space-4)); overflow-y: auto; }
+.ctx-menu { bottom: auto; width: min(320px, calc(100vw - var(--space-4))); max-width: calc(100vw - var(--space-4)); overflow-y: auto; background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); box-shadow: var(--shadow-float), var(--glass-specular); }
 .ctx-sheet-body { padding: var(--space-3) var(--space-4); overflow-y: auto; }
 .ctx-menu-head { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px 4px; font-size: 13px; }
 .ctx-menu-head .small { margin-left: auto; }
@@ -1643,10 +1644,11 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 
 /* The info inspector on the right of a conversation (src/rail.tsx): unified with Team right rail. */
 .pane { position: relative; }
-.pane.with-rail .convo, .pane.with-rail .dock { padding-right: 268px; }
+.pane.with-rail { --rail-width: 300px; --run-side-w: var(--rail-width); }
+.pane.with-rail .convo, .pane.with-rail .dock { padding-right: var(--rail-width, 300px); }
 /* Header pop-outs center in the same space left of the rail. */
-.pane.with-rail .resume-pop { position: relative; left: -134px; max-width: min(820px, calc(100% - 300px)); }
-.rail { position: absolute; top: 0; right: 0; bottom: 0; width: 268px; overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
+.pane.with-rail .resume-pop { position: relative; left: calc(var(--rail-width, 300px) / -2); max-width: min(820px, calc(100% - var(--rail-width, 300px) - 32px)); }
+.rail { position: absolute; top: 0; right: 0; bottom: 0; width: var(--rail-width, 300px); overflow: auto; display: flex; flex-direction: column; gap: 0; z-index: 2; background: var(--color-canvas); border-left: 1px solid var(--glass-border); }
 .pane > .topbar ~ .rail { top: var(--hdr-h); max-height: none; }
 .rail-card { background: transparent; border: 0; border-bottom: 1px solid var(--glass-border); border-radius: 0; padding: var(--space-2) var(--space-3) var(--space-3); box-shadow: none; }
 .rail-card:last-child { border-bottom: 0; }
@@ -1730,7 +1732,7 @@ html, body { overscroll-behavior: none; }
 .convo-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .turn { scroll-margin-top: 16px; }
 .turn-map { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; align-items: center; }
-.pane.with-rail .turn-map { right: 270px; }
+.pane.with-rail .turn-map { right: calc(var(--rail-width, 300px) + 12px); }
 .turn-ticks { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; padding: 8px 4px; max-height: 60vh; overflow: hidden; }
 .turn-map .tick { display: block; width: 10px; height: 2px; padding: 0; border: none; border-radius: 1px; background: color-mix(in srgb, var(--text) 28%, transparent); flex-shrink: 0; }
 .turn-map .tick.on { width: 16px; background: var(--text); }
@@ -1800,9 +1802,9 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 /* ---- A run's rail (views/Run.tsx): the run's structure beside its conversation -------------- */
 /* Wider than the info rail: task rows carry a handoff chain, and the plan carries specs. The
    conversation steps aside by just that much. */
-.rail.rail-run { width: 320px; }
-.pane.with-rail.run-side .convo, .pane.with-rail.run-side .dock { padding-right: 350px; }
-.pane.with-rail.run-side .turn-map { right: 340px; }
+.rail.rail-run { width: var(--rail-width, 300px); }
+.pane.with-rail.run-side .convo, .pane.with-rail.run-side .dock { padding-right: var(--rail-width, 300px); }
+.pane.with-rail.run-side .turn-map { right: calc(var(--rail-width, 300px) + 12px); }
 /* Panels inside a panel: no second border, no second title. */
 .rail .board { border: none; border-radius: 0; background: none; }
 .rail .board-group { margin-bottom: 10px; }
@@ -1964,8 +1966,8 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .live-bar.quiet .busy-dots i { animation: none; opacity: 0.45; }
 /* The rail floats at the right from under the topbar: the bars stay left of it, like the
    conversation and the composer do (`.pane.with-rail .convo`). */
-.pane.with-rail > .live-bar, .pane.with-rail > .notice-bar { margin-right: 296px; }
-.pane.with-rail.run-side > .live-bar, .pane.with-rail.run-side > .notice-bar { margin-right: 366px; }
+.pane.with-rail > .live-bar, .pane.with-rail > .notice-bar { margin-right: calc(var(--rail-width, 300px) + 16px); }
+.pane.with-rail.run-side > .live-bar, .pane.with-rail.run-side > .notice-bar { margin-right: calc(var(--rail-width, 300px) + 16px); }
 
 .row-live {
   max-width: 100%;

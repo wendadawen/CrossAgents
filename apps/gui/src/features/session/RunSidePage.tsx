@@ -196,7 +196,6 @@ export function RunSide({
       onContinue={() => resetContinuation(run.id)}
       onSavePolicy={(body) => savePolicy(run.id, body)}
       onOpenChanges={() => openTool("graph", { run: run.id })}
-      onOpenFiles={() => openTool("files", { run: run.id })}
     />
   );
 }

@@ -101,3 +101,14 @@ export function summarizeRunDiff(run: Run, tasks: Task[]) {
   const hasDiff = !run.in_place && !run.nothing_to_land && (changedTaskCount > 0 || run.status === "completed" || run.status === "running");
   return { hasRepo, hasDiff, changedTaskCount, mergedCount };
 }
+
+/** Localized terminal summary shown in the round header/progress area (never inside `等你`). */
+export function terminalRunNote(run: Run): string | undefined {
+  if (run.status === "cancelled") {
+    return run.note && run.note.trim().toLowerCase() !== "cancelled" ? run.note : "本轮已取消";
+  }
+  if (run.status === "failed") {
+    return run.note ?? "本轮执行失败";
+  }
+  return undefined;
+}

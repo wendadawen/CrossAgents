@@ -8,6 +8,7 @@ import { nextMember, type Member } from "../../lib/team";
 import { PermissionPicks } from "../../permissionPicks";
 import { MemberRow, TeamFoot } from "../../team";
 import { memberOf } from "../../teamAgents";
+import { RailSection } from "./RailSection";
 import styles from "./Session.module.css";
 
 /**
@@ -210,67 +211,81 @@ export function TeamPanelView({
   const permTitle = `${mixed ? `不一致：${members.map((a, i) => `${displayName(a)} ${permWord(perms[i])}`).join("，")}。` : ""}空闲的队员下次启动生效，忙的做完这次再生效；之后加的队员也用它`;
 
   return (
-    <section className="ca-work-set ca-work-team" aria-label="团队">
+    <div className={styles.inspectorRail}>
       {members.length > 0 && (
-        <div className="ca-work-set-row">
-          <span title={permTitle}>
-            队员权限{mixed && <span className="dim"> · 不一致</span>}
-          </span>
-          <PermissionPicks
-            variant="compact"
-            label="队员权限"
-            value={shown}
-            onChange={setPermission}
-            disabled={permBusy}
-            plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
-          />
-        </div>
-      )}
-      <div className="ca-work-set-row">
-        <span>团队</span>
-      </div>
-      {members.map((a) => (
-        <MemberRow
-          key={a.id}
-          plugins={plugins}
-          value={pendingMembers[a.id] ?? memberOf(a)}
-          who={
-            <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
-              <Avatar agent={a} size={18} />
-              <span className="truncate">{displayName(a)}</span>
-            </a>
-          }
-          disabled={busyIds.includes(a.id)}
-          onChange={(next) => change(a, next)}
-          onRemove={members.length > 1 ? () => remove(a) : undefined}
-        />
-      ))}
-      {pendingAdds.map((p) => (
-        <MemberRow
-          key={p.tempId}
-          plugins={plugins}
-          value={p.member}
-          who={
-            <span className={styles.member} title="正在加入团队…">
-              <span className="truncate muted">添加中…</span>
+        <RailSection
+          id="team-permission"
+          title={
+            <span title={permTitle}>
+              队员权限{mixed && <span className="dim"> · 不一致</span>}
             </span>
           }
-          disabled
-          onChange={() => {}}
-        />
-      ))}
-      <TeamFoot size={members.length + pendingAdds.length} onAdd={add} />
-      {spend != null && (
-        <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
-          <span>对话花费</span>
-          <span>${spend.toFixed(2)}</span>
+          aside={mixed ? "不一致" : permWord(shown)}
+          defaultOpen
+        >
+          <div className="ca-work-set-row">
+            <PermissionPicks
+              variant="compact"
+              label="队员权限"
+              value={shown}
+              onChange={setPermission}
+              disabled={permBusy}
+              plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
+            />
+          </div>
+        </RailSection>
+      )}
+      <RailSection
+        id="team-members"
+        title="团队成员"
+        aside={`${members.length + pendingAdds.length} 人`}
+        defaultOpen
+      >
+        <div className={styles.teamBody}>
+          {members.map((a) => (
+            <MemberRow
+              key={a.id}
+              plugins={plugins}
+              value={pendingMembers[a.id] ?? memberOf(a)}
+              who={
+                <a className={styles.member} href={sessionHref(a)} title={`打开 ${displayName(a)} 的对话`}>
+                  <Avatar agent={a} size={18} />
+                  <span className="truncate">{displayName(a)}</span>
+                </a>
+              }
+              disabled={busyIds.includes(a.id)}
+              onChange={(next) => change(a, next)}
+              onRemove={members.length > 1 ? () => remove(a) : undefined}
+            />
+          ))}
+          {pendingAdds.map((p) => (
+            <MemberRow
+              key={p.tempId}
+              plugins={plugins}
+              value={p.member}
+              who={
+                <span className={styles.member} title="正在加入团队…">
+                  <span className="truncate muted">添加中…</span>
+                </span>
+              }
+              disabled
+              onChange={() => {}}
+            />
+          ))}
+          <TeamFoot size={members.length + pendingAdds.length} onAdd={add} />
+          {spend != null && (
+            <div className="ca-work-set-row" title="这个对话和团队一共花了多少（各自报告的费用之和）">
+              <span>对话花费</span>
+              <span>${spend.toFixed(2)}</span>
+            </div>
+          )}
+          {error && (
+            <p className="ca-work-foot-err" role="alert" title={error}>
+              {error}
+            </p>
+          )}
         </div>
-      )}
-      {error && (
-        <p className="ca-work-foot-err" role="alert" title={error}>
-          {error}
-        </p>
-      )}
-    </section>
+      </RailSection>
+    </div>
   );
 }

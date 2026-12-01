@@ -247,6 +247,15 @@ export function needsToolDetail(step: ToolCall): boolean {
 const REFUSAL_PREFIX_RE = /^(conflict|not found|invalid|unsupported)\s*:\s*/i;
 const REFUSAL_TEST_RE = /^(conflict|not found|invalid|unsupported)|not recruited/i;
 
+const RAIL_WIDTH_MIN = 220;
+const RAIL_WIDTH_MAX = 520;
+
+/** Clamps rail width to `220..520` px and at most 55% of the pane so conversation keeps room. */
+export function clampRailWidth(v: number, paneWidth: number): number {
+  const maxByPane = paneWidth > 0 ? Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, paneWidth * 0.55)) : RAIL_WIDTH_MAX;
+  return Math.round(Math.min(maxByPane, Math.max(RAIL_WIDTH_MIN, v)));
+}
+
 /** Pure presentation model for an ActionCard tool call. */
 export function actionCardModel(action: ActionTool, call: ToolCall) {
   const args = fields(call.detail?.arguments);

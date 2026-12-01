@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import { PanelRightClose } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { RunDetail } from "@bindings/RunDetail";
@@ -11,9 +12,11 @@ import { runHash } from "../../lib/routes";
 import { taskState } from "../../lib/taskState";
 import { openTool } from "../../panes";
 import { StateWord } from "../../parts";
+import { toggleRail } from "../../rail";
 import { ResizeBar } from "../../ui/ResizeBar";
-import { useRunSideResize } from "../../views/useRailResize";
+import { RailSection } from "./RailSection";
 import { formatInspectorPath, summarizeSessionChanges } from "./model";
+import { useRailWidth } from "./useRailWidth";
 import styles from "./Session.module.css";
 
 const MAX_CHANGED_FILES = 6;
@@ -58,9 +61,13 @@ function SingleSessionInspector({
     .find((r) => !r.in_place && r.branch && wsKey(agent.cwd).includes(`/${r.branch.split("/").pop()}/integration`));
 
   return (
-    <aside className={`rail ${styles.inspectorRail}`} aria-label="对话详情">
-      <section className={styles.inspectorSection} aria-label="改动与文件">
-        <h3 className={styles.inspectorTitle}>改动与文件</h3>
+    <div className={styles.inspectorRail}>
+      <RailSection
+        id="inspector-changes"
+        title="改动与文件"
+        aside={changes.files.length > 0 ? `${changes.files.length} 个` : undefined}
+        defaultOpen
+      >
         {changes.files.length > 0 ? (
           <>
             <button
@@ -115,10 +122,14 @@ function SingleSessionInspector({
             <span className={styles.inspectorMain}>浏览文件</span>
           </button>
         )}
-      </section>
+      </RailSection>
 
-      <section className={styles.inspectorSection} aria-label="环境">
-        <h3 className={styles.inspectorTitle}>环境</h3>
+      <RailSection
+        id="inspector-env"
+        title="环境与参数"
+        aside={agent.model ?? undefined}
+        defaultOpen
+      >
         {chatOnly ? (
           <div className={styles.inspectorRow}>
             <Icon name="chat" size={14} />
@@ -155,11 +166,10 @@ function SingleSessionInspector({
             <span className={styles.inspectorMain}>{account}</span>
           </div>
         )}
-      </section>
+      </RailSection>
 
       {tasks.length > 0 && (
-        <section className={styles.inspectorSection} aria-label="任务">
-          <h3 className={styles.inspectorTitle}>任务</h3>
+        <RailSection id="inspector-tasks" title="任务" aside={`${tasks.length} 个`} defaultOpen>
           {tasks.map(({ run, task }) => (
             <a key={task.id} className={`${styles.inspectorRow} ${styles.inspectorRowBtn}`} href={runHash(run, task.id)} title={`${task.title} · ${run.title}`}>
               <code className="bare">#{task.key}</code>
@@ -167,12 +177,11 @@ function SingleSessionInspector({
               <StateWord state={taskState(task)} />
             </a>
           ))}
-        </section>
+        </RailSection>
       )}
 
       {team.length > 0 && (
-        <section className={styles.inspectorSection} aria-label="团队">
-          <h3 className={styles.inspectorTitle}>团队</h3>
+        <RailSection id="inspector-team" title="团队成员" aside={`${team.length} 人`} defaultOpen>
           {team.map(({ agent: a, task, run }) => (
             <a key={task.id} className={`${styles.inspectorRow} ${styles.inspectorRowBtn}`} href={sessionHref(a)} title={`${task.title} · ${run.title}`}>
               <Avatar agent={a} size={16} />
@@ -182,9 +191,9 @@ function SingleSessionInspector({
               <Dot tone={agentTone(a.status)} title={statusLabel(a.status)} />
             </a>
           ))}
-        </section>
+        </RailSection>
       )}
-    </aside>
+    </div>
   );
 }
 
@@ -218,24 +227,37 @@ export function SessionRail({
   led: RunDetail[];
   everyone: Agent[];
 }) {
-  const sideResize = useRunSideResize(paneRef, rail && Boolean(side));
+  const railResize = useRailWidth(paneRef, rail);
   return (
     <>
-      {rail && side && (
-        <aside className="rail rail-run" aria-label={sideLabel}>
-          <ResizeBar onPointerDown={sideResize.onPointerDown} onDoubleClick={sideResize.onDoubleClick} />
-          {side}
+      {rail && (
+        <aside className={`rail ${side ? "rail-run" : ""} ${styles.railShell}`.trim()} aria-label={side ? sideLabel : "对话详情"}>
+          <ResizeBar onPointerDown={railResize.onPointerDown} onDoubleClick={railResize.onDoubleClick} />
+          <div className={styles.railHeader}>
+            <span className={styles.railHeaderTitle}>{side ? sideLabel : "对话详情"}</span>
+            <button
+              type="button"
+              className="v3-ib sm"
+              onClick={toggleRail}
+              title="收起右侧栏"
+              aria-label="收起右侧栏"
+            >
+              <PanelRightClose size={14} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" />
+            </button>
+          </div>
+          <div className={styles.railScroll}>
+            {side ?? (
+              <SingleSessionInspector
+                agent={agent}
+                plugins={plugins}
+                turns={turns}
+                tasks={tasks}
+                led={led}
+                everyone={everyone}
+              />
+            )}
+          </div>
         </aside>
-      )}
-      {rail && !side && (
-        <SingleSessionInspector
-          agent={agent}
-          plugins={plugins}
-          turns={turns}
-          tasks={tasks}
-          led={led}
-          everyone={everyone}
-        />
       )}
       {!rail && side && drawer && (
         <>
@@ -248,7 +270,7 @@ export function SessionRail({
                 <Icon name="close" size={14} />
               </button>
             </div>
-            {side}
+            <div className={styles.railScroll}>{side}</div>
           </aside>
         </>
       )}

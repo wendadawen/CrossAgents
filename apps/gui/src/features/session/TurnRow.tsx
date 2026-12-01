@@ -15,13 +15,14 @@ import { SteerItem, TurnEnded } from "../../views/SessionSteer";
 import { LiveLine, TurnFoot, WaitingTurn } from "./LiveStatus";
 import { ActionCard, Steps } from "./ToolSteps";
 import { ShownLive } from "./sessionContext";
+import styles from "./Session.module.css";
 
 function AnswerNote({ answer, at }: { answer: AnsweredQuestion; at: string }) {
   return (
-    <div className="ca-chat-qa" title={time(at)}>
-      <div className="ca-chat-q">{answer.question}</div>
-      <div className="ca-chat-a">你的回答：{answer.answer}</div>
-      {answer.defaulted && <div className="ca-chat-qa-late">回答前已按默认「{answer.defaulted}」继续</div>}
+    <div className={`ca-chat-qa ${styles.qa}`} title={time(at)}>
+      <div className={`ca-chat-q ${styles.qaQ}`}>{answer.question}</div>
+      <div className={`ca-chat-a ${styles.qaA}`}>你的回答：{answer.answer}</div>
+      {answer.defaulted && <div className={`ca-chat-qa-late ${styles.qaLate}`}>回答前已按默认「{answer.defaulted}」继续</div>}
     </div>
   );
 }
@@ -69,7 +70,7 @@ function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
   return (
     <button
       type="button"
-      className="v3-link ca-chat-changes"
+      className={`v3-link ca-chat-changes ${styles.chatChanges}`}
       onClick={() => openTool("changes", { agent: agent.name, turn: turn.message_id })}
       title={files.map((f) => f.path).join("\n")}
     >
@@ -114,7 +115,7 @@ export const TurnRow = memo(function TurnRow({
         <PeerMessage turn={turn} agents={agents} tree={tree} />
       )}
       {turn.items.length > 0 && (
-        <div className="author ca-chat-by" title={time(turn.started_at ?? turn.sent_at)}>
+        <div className={`author ca-chat-by ${styles.chatBy}`} title={time(turn.started_at ?? turn.sent_at)}>
           <Avatar agent={agent} size={22} />
           <span className="who">{speaker}</span>
         </div>

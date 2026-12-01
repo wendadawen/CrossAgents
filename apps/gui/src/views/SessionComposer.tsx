@@ -346,7 +346,7 @@ export function Composer({
             {agent.plugin !== "external" && files.picker}
             {/* One button: stop while it works and nothing is typed, else send (which queues). */}
             {canInterrupt && !draft.trim() && !files.held.length ? (
-              <button type="button" className="primary send" onClick={interrupt} title="中断本轮（Esc）" aria-label="中断本轮">
+              <button type="button" className="primary send" onClick={interrupt} title="打断 AI 当前这轮输出，保留会话与排队消息（Esc）" aria-label="停止回复">
                 <Icon name="stop" size={14} />
               </button>
             ) : (

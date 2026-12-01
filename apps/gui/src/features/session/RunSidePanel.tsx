@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -10,17 +11,14 @@ import { Avatar, Icon, displayName, firstSentence } from "../../components";
 import { InlineNeeds } from "../../inlineask";
 import { canReset, isExhausted } from "../../lib/continuation";
 import { stClass, type Word } from "../../lib/taskWord";
-import { linesOf, runWord, summarizeRunDiff } from "./runModel";
+import { RailSection } from "./RailSection";
+import { RoundSettings } from "./RoundSettings";
+import { linesOf, runWord, summarizeRunDiff, terminalRunNote } from "./runModel";
 import { useSideSlot } from "./sessionContext";
 import type { Line } from "./types";
 import styles from "./Session.module.css";
 
 const NARROW_TASKS = 6;
-
-const MANUAL_AUTO = [
-  { key: "manual", label: "手动" },
-  { key: "auto", label: "自动" },
-] as const;
 
 function StateWordV3({ word, className = "" }: { word: Word; className?: string }) {
   return (
@@ -30,40 +28,7 @@ function StateWordV3({ word, className = "" }: { word: Word; className?: string 
   );
 }
 
-function Seg<T extends string>({
-  value,
-  options,
-  onChange,
-  disabled,
-  label,
-}: {
-  value: T;
-  options: { key: T; label: string; title?: string }[];
-  onChange: (v: T) => void;
-  disabled?: boolean;
-  label: string;
-}) {
-  return (
-    <div className="v3-seg" role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.key}
-          type="button"
-          role="radio"
-          aria-checked={value === o.key}
-          className={value === o.key ? "on" : ""}
-          title={o.title}
-          disabled={disabled}
-          onClick={() => onChange(o.key)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** Explicit 1-click button view to cancel an active project run. */
+/** Explicit 1-click button view to cancel an active multi-agent team run. */
 export function StopRunButtonView({
   active,
   stopping,
@@ -84,43 +49,82 @@ export function StopRunButtonView({
       className={compact ? "ghost small danger" : "v3-btn danger"}
       disabled={stopping}
       onClick={onStop}
-      title={error ?? "立即停止这一轮项目及所有队员任务"}
+      title={error ?? "立即终止整个多智能体团队任务（不只是打断当前回复）"}
     >
-      {stopping ? "正在停止…" : "停止项目"}
+      {stopping ? "正在终止…" : "终止团队任务"}
     </button>
   );
 }
 
-function Progress({ lines, picker, stop }: { lines: Line[]; picker?: ReactNode; stop?: ReactNode }) {
+function Progress({
+  run,
+  word,
+  lines,
+  picker,
+  stop,
+  cancelError,
+  narrow,
+}: {
+  run: Run;
+  word: Word;
+  lines: Line[];
+  picker?: ReactNode;
+  stop?: ReactNode;
+  cancelError?: string;
+  narrow: boolean;
+}) {
   const done = lines.filter((l) => l.word.tone === "ok").length;
+  const terminal = ["completed", "failed", "cancelled"].includes(run.status);
+  const rawNote = terminalRunNote(run);
+  const statusNote = rawNote ? firstSentence(rawNote) : undefined;
   return (
     <div className="ca-work-prog">
       <div className="ca-work-prog-top">
         <div className="ca-work-prog-pick">{picker ?? <span className="ca-work-prog-title">这一轮</span>}</div>
+        {terminal && <StateWordV3 word={word} />}
         {stop}
       </div>
-      {lines.length > 0 && (
-        <>
-          <div className="ca-work-prog-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
-            {done} / {lines.length} 完成
-          </div>
-          <div className={`ca-work-ticks ${styles.ticks}`}>
-            {lines.map((l) =>
-              l.href ? (
-                <a
-                  key={l.key}
-                  className={`ca-work-tick ${l.word.tone}`}
-                  href={l.href}
-                  title={`${l.title}：${l.word.word}`}
-                  aria-label={`${l.title}，${l.word.word}`}
-                />
-              ) : (
-                <span key={l.key} className={`ca-work-tick ${l.word.tone}`} title={`${l.title}：${l.word.word}`} />
-              ),
-            )}
-          </div>
-        </>
+      {cancelError && (
+        <p className="ca-work-foot-err" role="alert" title={cancelError}>
+          {cancelError}
+        </p>
       )}
+      <RailSection
+        id="run-progress"
+        title="本轮状态"
+        aside={lines.length > 0 ? `${done} / ${lines.length}` : word.word}
+        defaultOpen
+        className={styles.railSubSection}
+      >
+        {(narrow || statusNote) && (
+          <p className="ca-work-now-say" title={statusNote ?? word.detail}>
+            <StateWordV3 word={word} />
+            <span className="ca-work-now-text">{statusNote ?? firstSentence(word.detail)}</span>
+          </p>
+        )}
+        {lines.length > 0 && (
+          <>
+            <div className="ca-work-prog-n" aria-label={`完成 ${done} 个，共 ${lines.length} 个`}>
+              {done} / {lines.length} 完成
+            </div>
+            <div className={`ca-work-ticks ${styles.ticks}`}>
+              {lines.map((l) =>
+                l.href ? (
+                  <a
+                    key={l.key}
+                    className={`ca-work-tick ${l.word.tone}`}
+                    href={l.href}
+                    title={`${l.title}：${l.word.word}`}
+                    aria-label={`${l.title}，${l.word.word}`}
+                  />
+                ) : (
+                  <span key={l.key} className={`ca-work-tick ${l.word.tone}`} title={`${l.title}：${l.word.word}`} />
+                ),
+              )}
+            </div>
+          </>
+        )}
+      </RailSection>
     </div>
   );
 }
@@ -209,13 +213,30 @@ export function RunNeedsView({
   onContinue: () => Promise<void>;
 }) {
   const { narrow } = useSideSlot();
+  const [open, setOpen] = useState(true);
   if ((place === "top") !== narrow) return null;
   const paused = run.status === "paused";
-  const failedNote = run.note && ["failed", "cancelled"].includes(run.status) ? run.note : "";
+  const allowApply = !["cancelled", "failed"].includes(run.status);
   return (
     <section className={`ca-work-needs ${place}`} aria-label="等你">
-      {place === "side" && <h3>等你</h3>}
-      <div className="ca-work-needs-body">
+      {place === "side" && (
+        <button
+          type="button"
+          className={styles.railSectionToggle}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          <ChevronRight
+            size={13}
+            strokeWidth={1.75}
+            absoluteStrokeWidth
+            aria-hidden="true"
+            className={styles.railSectionChev}
+          />
+          <h3>等你</h3>
+        </button>
+      )}
+      <div className={`ca-work-needs-body ${place === "side" && !open ? styles.needsCollapsed : ""}`.trim()}>
         {paused && (
           <div className="v3-ask">
             <div className="q">
@@ -226,86 +247,13 @@ export function RunNeedsView({
         )}
         <LeaderStopped run={run} onContinue={onContinue} />
         {asks.length > 0 && <InlineNeeds items={asks} agents={agents ?? []} />}
-        <ApplyButton run={run} />
-        {failedNote && (
-          <p className="ca-work-note" title={failedNote}>
-            {firstSentence(failedNote)}
-          </p>
-        )}
+        {allowApply && <ApplyButton run={run} />}
       </div>
     </section>
   );
 }
 
-function RoundSettings({
-  run,
-  onSavePolicy,
-}: {
-  run: Run;
-  onSavePolicy: (body: { plan_approval?: PlanApproval; land?: LandPolicy }) => Promise<Run["config"]["policy"]>;
-}) {
-  const [policy, setPolicy] = useState(run.config.policy);
-  useEffect(() => setPolicy(run.config.policy), [run.id, run.config.policy]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const plan: "manual" | "auto" = policy.plan_approval === "auto" ? "auto" : "manual";
-  const land = policy.land;
-
-  async function save(body: { plan_approval?: PlanApproval; land?: LandPolicy }) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const next = await onSavePolicy(body);
-      setPolicy(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="ca-work-set" aria-label="设置">
-      <div className="ca-work-set-row">
-        <span title={plan === "auto" ? "Leader 拆好就开始" : "等你批准再开始"}>计划</span>
-        <Seg
-          label="计划"
-          value={plan}
-          options={[...MANUAL_AUTO]}
-          disabled={busy}
-          onChange={(v) => v !== plan && void save({ plan_approval: v === "auto" ? "auto" : "required" })}
-        />
-      </div>
-      <div className="ca-work-set-row">
-        <span
-          title={
-            land === "auto"
-              ? `做完 Leader 自己合并到 ${run.base_branch}`
-              : land === "pr"
-                ? "做完 Leader 开一个 PR"
-                : `做完等你合并到 ${run.base_branch}`
-          }
-        >
-          合并
-        </span>
-        <Seg<string>
-          label="合并"
-          value={land}
-          options={land === "pr" ? [...MANUAL_AUTO, { key: "pr", label: "PR" }] : [...MANUAL_AUTO]}
-          disabled={busy}
-          onChange={(v) => v !== land && void save({ land: v as LandPolicy })}
-        />
-      </div>
-      {error && (
-        <p className="ca-work-foot-err" role="alert" title={error}>
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** The round's side: progress, what waits on the person, tasks, settings, and team panel. */
+/** The round's side: progress, what waits on the person, tasks, settings, changes, and team panel. */
 export function RunSideView({
   run,
   tasks,
@@ -319,7 +267,6 @@ export function RunSideView({
   onContinue,
   onSavePolicy,
   onOpenChanges,
-  onOpenFiles,
 }: {
   run: Run;
   tasks: Task[];
@@ -333,77 +280,58 @@ export function RunSideView({
   onContinue: () => Promise<void>;
   onSavePolicy: (body: { plan_approval?: PlanApproval; land?: LandPolicy }) => Promise<Run["config"]["policy"]>;
   onOpenChanges?: () => void;
-  onOpenFiles?: () => void;
 }) {
   const { narrow } = useSideSlot();
   const [all, setAll] = useState(false);
   const lines = linesOf(run, tasks, agents);
+  const word = runWord(run, tasks);
   const selected = tasks.find((t) => t.id === selectedTask || t.key === selectedTask)?.id;
   const diffInfo = summarizeRunDiff(run, tasks);
-  const filesRow =
-    (diffInfo.hasDiff && onOpenChanges) || (diffInfo.hasRepo && onOpenFiles) ? (
-      <div className={styles.runFilesRow}>
-        {diffInfo.hasDiff && onOpenChanges && (
-          <button type="button" className={styles.runFilesBtn} onClick={onOpenChanges} title="查看这一轮的分支与代码改动">
-            <Icon name="diff" size={13} />
-            <span>{diffInfo.changedTaskCount > 0 ? `改动 (${diffInfo.changedTaskCount})` : "查看改动"}</span>
-          </button>
-        )}
-        {diffInfo.hasRepo && onOpenFiles && (
-          <button type="button" className={styles.runFilesBtn} onClick={onOpenFiles} title="浏览工作区文件">
-            <Icon name="folder" size={13} />
-            <span>浏览文件</span>
-          </button>
-        )}
-      </div>
-    ) : null;
-
-  if (narrow) {
-    const word = runWord(run, tasks);
-    const shown = all ? lines : lines.slice(0, NARROW_TASKS);
-    return (
-      <div className="ca-work-side narrow">
-        <Progress lines={lines} picker={picker} stop={stopButton} />
-        {cancelError && (
-          <p className="ca-work-foot-err" role="alert" title={cancelError}>
-            {cancelError}
-          </p>
-        )}
-        <p className="ca-work-now-say" title={word.detail}>
-          <StateWordV3 word={word} />
-          <span className="ca-work-now-text">{firstSentence(word.detail)}</span>
-        </p>
-        {lines.length > 0 ? (
-          <>
-            <TaskLines lines={shown} selected={selected} />
-            {lines.length > shown.length && (
-              <button type="button" className="ca-work-more" onClick={() => setAll(true)}>
-                还有 {lines.length - shown.length} 个任务
-              </button>
-            )}
-          </>
-        ) : (
-          <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
-        )}
-        <RoundSettings run={run} onSavePolicy={onSavePolicy} />
-        {filesRow}
-        {teamPanel}
-      </div>
-    );
-  }
+  const showChanges = diffInfo.hasDiff && (diffInfo.changedTaskCount > 0 || run.status === "completed") && Boolean(onOpenChanges);
+  const shown = narrow && !all ? lines.slice(0, NARROW_TASKS) : lines;
 
   return (
-    <div className="ca-work-side">
-      <Progress lines={lines} picker={picker} stop={stopButton} />
-      {cancelError && (
-        <p className="ca-work-foot-err" role="alert" title={cancelError}>
-          {cancelError}
-        </p>
+    <div className={`ca-work-side ${narrow ? "narrow" : ""}`.trim()}>
+      <Progress
+        run={run}
+        word={word}
+        lines={lines}
+        picker={picker}
+        stop={stopButton}
+        cancelError={cancelError}
+        narrow={narrow}
+      />
+      {!narrow && <RunNeedsView run={run} asks={asks} agents={agents} place="side" onContinue={onContinue} />}
+      {(lines.length > 0 || narrow) && (
+        <RailSection id="run-tasks" title="任务" aside={lines.length > 0 ? `${lines.length} 个` : undefined} defaultOpen>
+          {lines.length > 0 ? (
+            <>
+              <TaskLines lines={shown} selected={selected} />
+              {narrow && lines.length > shown.length && (
+                <button type="button" className="ca-work-more" onClick={() => setAll(true)}>
+                  还有 {lines.length - shown.length} 个任务
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="ca-work-empty">{run.status === "planning" ? "Leader 在拆计划，任务还没出来" : "这一轮没有任务"}</p>
+          )}
+        </RailSection>
       )}
-      <RunNeedsView run={run} asks={asks} agents={agents} place="side" onContinue={onContinue} />
-      <TaskLines lines={lines} selected={selected} />
       <RoundSettings run={run} onSavePolicy={onSavePolicy} />
-      {filesRow}
+      {showChanges && (
+        <RailSection
+          id="run-changes"
+          title="改动与文件"
+          aside={diffInfo.changedTaskCount > 0 ? `${diffInfo.changedTaskCount} 个任务` : undefined}
+          defaultOpen
+        >
+          <button type="button" className={styles.runFilesBtn} onClick={onOpenChanges} title="查看这一轮的分支与代码改动">
+            <Icon name="diff" size={13} />
+            <span>{diffInfo.changedTaskCount > 0 ? `查看改动 (${diffInfo.changedTaskCount})` : "查看改动"}</span>
+          </button>
+        </RailSection>
+      )}
       {teamPanel}
     </div>
   );

@@ -616,10 +616,51 @@ function checkAxis3(root, ratchet, guiGraph) {
   const orphans = guiGraph.allTsFiles.filter((f) => !visited.has(f));
   checkScalarRatchet(failures, notes, "TS orphan files", orphans.length, ratchet.axis3.tsOrphanFiles);
 
+  // Scan all .css / .module.css files under apps/gui/src/ to catch unimported stylesheet rot.
+  const allCssFiles = walkFiles(root, "apps/gui/src", (p) => p.endsWith(".css"));
+  const cssSet = new Set(allCssFiles);
+  const importedCss = new Set();
+  for (const f of visited) {
+    const { specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+    for (const rawSpec of specs) {
+      const spec = rawSpec.replace(/[?#].*$/, "");
+      if (!spec.startsWith(".") || !spec.endsWith(".css")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(f), spec));
+      if (cssSet.has(target)) importedCss.add(target);
+    }
+  }
+  const indexHtmlPath = resolve(root, "apps/gui/index.html");
+  if (existsSync(indexHtmlPath)) {
+    const html = readFileSync(indexHtmlPath, "utf8");
+    for (const m of html.matchAll(/(?:href|src)=["']([^"']+\.css)["']/g)) {
+      const clean = m[1].replace(/^\//, "");
+      const target = posix.normalize(posix.join("apps/gui", clean));
+      if (cssSet.has(target)) importedCss.add(target);
+    }
+  }
+  const cssQueue = [...importedCss];
+  while (cssQueue.length > 0) {
+    const cur = cssQueue.shift();
+    const cssSrc = readFileSync(resolve(root, cur), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const m of cssSrc.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?/g)) {
+      const spec = m[1].replace(/[?#].*$/, "");
+      if (!spec.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(cur), spec));
+      if (cssSet.has(target) && !importedCss.has(target)) {
+        importedCss.add(target);
+        cssQueue.push(target);
+      }
+    }
+  }
+  const cssOrphans = allCssFiles.filter((f) => !importedCss.has(f));
+  for (const f of cssOrphans) {
+    failures.push(`CSS orphan file: ${f} is not imported anywhere in apps/gui/src/`);
+  }
+
   return {
     failures,
     notes,
-    summary: `routes=${routes.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}`,
+    summary: `routes=${routes.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }
 

@@ -11,6 +11,7 @@ import { deriveSessionViewState } from "./sessionViewModel";
 import type { HeaderExtras, RoundMark } from "./types";
 import { useSessionData } from "./useSessionData";
 import { useSessionShell } from "./useSessionShell";
+import "../../views/sessiontools.css";
 
 /**
  * A conversation with one agent. A work group page builds on this view by passing `head`,
