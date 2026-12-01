@@ -4,6 +4,7 @@ import type { PermissionPolicy } from "@bindings/PermissionPolicy";
 import { api } from "./api";
 import { useOperation } from "./lib/features";
 import { CURSOR_GUARD_REFUSED, PERMISSION_OPTIONS, cursorCannotGuard, permissionHint, type PermissionChoice } from "./lib/permission";
+import type { MenuItem } from "./menu";
 
 /** `config.setting_sources`, kept as it is when only the permission changes. */
 export function settingSourcesOf(agent: Pick<Agent, "config">): string | null {
@@ -17,6 +18,39 @@ export function settingSourcesOf(agent: Pick<Agent, "config">): string | null {
  */
 export async function applyPermission(agent: Pick<Agent, "id" | "config">, choice: PermissionChoice): Promise<Agent> {
   return api.agentSettings(agent.id, { setting_sources: settingSourcesOf(agent), permission: choice });
+}
+
+/** Menu items for inline permission selection inside a composer ChipMenu. */
+export function permissionMenuItems({
+  value,
+  onChange,
+  plugin,
+  header = "权限",
+}: {
+  value: PermissionChoice;
+  onChange: (choice: PermissionChoice) => void;
+  plugin?: string;
+  header?: string;
+}): MenuItem[] {
+  const blocked = !!plugin && cursorCannotGuard({ plugin });
+  return [
+    { kind: "header", key: "permission", label: header },
+    ...PERMISSION_OPTIONS.map((option): MenuItem => {
+      const cursorOff = option.value === "guard" && blocked;
+      const tip = cursorOff ? CURSOR_GUARD_REFUSED : option.hint;
+      return {
+        kind: "item",
+        key: `perm:${option.value ?? "default"}`,
+        label: <span title={tip}>{option.short}</span>,
+        sub: tip,
+        subDir: "ltr",
+        searchText: `${option.label} ${option.short}`,
+        disabled: cursorOff,
+        on: option.value === value,
+        onPick: () => onChange(option.value),
+      };
+    }),
+  ];
 }
 
 /**

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useAutoHeight } from "./composer/autoHeight";
+import type { AccountQuota } from "@bindings/AccountQuota";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "../api";
 import { HeldFiles, useHeld } from "../attach";
+import { upsertAgentInCache } from "../hub";
 import { sendMessage } from "../outbox";
 import { replaceNavigate } from "../router";
 import { useIsTouch } from "../lib/useInputMode";
 import { useIsNarrow } from "../lib/layout";
-import { ErrorBox, Field, Icon, VendorMark, hueOf, useAgents } from "../components";
+import { BrandMark, ErrorBox, Icon, VendorMark, hueOf, useAgents } from "../components";
 import { CENTRE_MACHINE } from "../lib/sidebarTree";
 import { agentMachineKey, normalizeNodeOs, selectNode, useNodePlugins, useNodes, useSelectedNode } from "../nodes";
 import { OsIcon } from "../osIcon";
@@ -18,10 +20,12 @@ import { isImeEvent } from "../lib/ime";
 import { cursorMode, reasoningChoices, reasoningText, usesVariantReasoning } from "../lib/reasoning";
 import { reasoningFooter } from "../reasoningRows";
 import { ModelChipLabel } from "../modelChipLabel";
+import { preferredAccount } from "../lib/accounts";
 import { effortLevels, effortOf, accountOf, speedKept, speedOf, speedsOf } from "../lib/models";
+import { useQuota } from "../lib/quotaStore";
 import { newChatRequest } from "../lib/sessionChoice";
-import { configWithPermission, type PermissionChoice } from "../lib/permission";
-import { PermissionPicks } from "../permissionPicks";
+import { PERMISSION_OPTIONS, configWithPermission, type PermissionChoice } from "../lib/permission";
+import { permissionMenuItems } from "../permissionPicks";
 import { createAgentOn } from "../teamAgents";
 import * as draft from "../lib/draft";
 import { PRESETS, presetPolicy, type Preset } from "../lib/policy";
@@ -225,6 +229,7 @@ export function HomeView() {
   };
 
   const { offered, modelMenu, choiceLabel, chipLabel } = useModelChoices(plugins.data, narrow);
+  const quota = useQuota();
   const [chatWorktree, setChatWorktree] = useState(false);
   const [modelOpenSignal, setModelOpenSignal] = useState(0);
   useEffect(() => {
@@ -237,25 +242,48 @@ export function HomeView() {
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, []);
-  // Who leads: the remembered model if the hub still offers it, else the first. The Leader is
-  // always a new agent on it, working in the workspace picked.
-  const lead: Lead | undefined =
-    picked && offered.some((p) => p.name === picked.plugin && p.models.includes(picked.model))
-      ? picked
-      : offered[0]
-        ? { plugin: offered[0].name, model: offered[0].models[0] }
-        : undefined;
+
+  // Validate persisted choices against offered models AND usable accounts (falling back when a
+  // previously remembered account/agent has since logged out or become unavailable).
+  const quotaAccounts = !isRemoteNode && quota.data ? quota.data.accounts : undefined;
+  const isUsableAccount = (a: AccountQuota) => a.status.logged_in && !a.at_risk && !a.egress_block;
+  const isUsableChoice = (c: Choice): boolean => {
+    const plugin = offered.find((p) => p.name === c.plugin && p.models.includes(c.model));
+    if (!plugin) return false;
+    if (!quotaAccounts) return true;
+    const logins = quotaAccounts.filter((a) => a.account.provider === c.plugin);
+    if (logins.length === 0) return true;
+    if (c.account) {
+      const match = logins.find((a) => a.account.id === c.account);
+      return !!match && isUsableAccount(match);
+    }
+    return logins.some(isUsableAccount);
+  };
+  const firstUsableChoice = ((): Choice | undefined => {
+    for (const p of offered) {
+      if (!quotaAccounts) return { plugin: p.name, model: p.models[0] };
+      const logins = quotaAccounts.filter((a) => a.account.provider === p.name);
+      if (logins.length === 0) return { plugin: p.name, model: p.models[0] };
+      const usable = logins.filter(isUsableAccount);
+      if (usable.length === 0) continue;
+      const chosen = logins.length > 1 ? preferredAccount(usable) : undefined;
+      const model =
+        chosen && !p.models_pinned && chosen.models.length > 0
+          ? (p.models.find((m) => chosen.models.some((cm) => cm.id === m)) ?? p.models[0])
+          : p.models[0];
+      return { plugin: p.name, model, ...(chosen ? { account: chosen.account.id } : {}) };
+    }
+    return offered[0] ? { plugin: offered[0].name, model: offered[0].models[0] } : undefined;
+  })();
+
+  // Who leads: the remembered model if still usable, else the first usable choice.
+  const lead: Lead | undefined = picked && isUsableChoice(picked) ? picked : firstUsableChoice;
   const leadPlugin = lead?.plugin;
   const leadModel = lead?.model;
   const where = cwd;
 
-  // A chat needs only a model: the remembered one if the hub still offers it, else the first.
-  const chatModel =
-    chatPick && offered.some((p) => p.name === chatPick.plugin && p.models.includes(chatPick.model))
-      ? chatPick
-      : offered[0]
-        ? { plugin: offered[0].name, model: offered[0].models[0] }
-        : undefined;
+  // A chat needs only a model: the remembered one if still usable, else the first usable choice.
+  const chatModel: Choice | undefined = chatPick && isUsableChoice(chatPick) ? chatPick : firstUsableChoice;
   const ready = !busy && !!request.trim() && (mode === "chat" ? !!chatModel : !!lead && !!where);
   // Effort levels of the vendor and model picked: the chat's model, or the run's lead. A
   // model the CLI reports levels for takes exactly those; one it does not name takes the
@@ -273,10 +301,10 @@ export function HomeView() {
   const activePlugin = plugins.data?.find((p) => p.name === activeChoice?.plugin);
   // The permission in force: the person's pick, else the default (a new agent follows it).
   const chatPermission: PermissionChoice = chatPerm ?? null;
-  // The team a work group starts with: what was remembered here if the hub still offers it,
+  // The team a work group starts with: what was remembered here if still offered & usable,
   // else two on the Leader's login and the cheaper sibling of its model.
   const defaults = activeChoice ? defaultTeam(activeChoice, plugins.data?.find((p) => p.name === activeChoice.plugin)?.models ?? []) : [];
-  const team = teamPick && teamOffered(teamPick, offered) ? teamPick : defaults;
+  const team = teamPick && teamOffered(teamPick, offered) && teamPick.every(isUsableChoice) ? teamPick : defaults;
   const setTeam = (next: Member[]) => {
     setTeamPick(next);
     save(TEAM_KEY, next);
@@ -287,7 +315,9 @@ export function HomeView() {
     const newEffort = effort && effortOf(agent.config) !== effort ? effort : undefined;
     const newSpeed = speed && speedOf(agent.config) !== speed ? speed : undefined;
     if (!newEffort && !newSpeed) return agent;
-    return api.setModel(agent.id, agent.model, newEffort, newSpeed);
+    const updated = await api.setModel(agent.id, agent.model, newEffort, newSpeed);
+    upsertAgentInCache(updated);
+    return updated;
   }
 
   useAutoHeight(ref, 320, [request]);
@@ -305,7 +335,9 @@ export function HomeView() {
     // The picked session leads this run: it cannot also be reused as the default worker.
     const found = reuse && everyone.find((a) => a.role === role && a.plugin === plugin && a.model === model && accountOf(a) === account && wsKey(a.cwd) === wsKey(dir));
     if (found) return withReasoning(found, effort, speed);
-    return createAgentOn(role, choice, dir, effort, permission, speed);
+    const created = await createAgentOn(role, choice, dir, effort, permission, speed);
+    upsertAgentInCache(created);
+    return created;
   }
 
   /**
@@ -383,6 +415,7 @@ export function HomeView() {
         ...(!isRemoteNode && chatWorktree && cwd ? { worktree: true } : {}),
         ...(isRemoteNode ? { node: activeRemote.id } : {}),
       });
+      upsertAgentInCache(agent);
       // Into the conversation at once; the message shows there while the agent starts.
       void sendMessage(agent.id, text, { attachments: uploads() }).catch(() => {});
       sent();
@@ -571,6 +604,13 @@ export function HomeView() {
       onPick: () => setPreset(p.key),
     })),
   ];
+  const chatPermNow = PERMISSION_OPTIONS.find((o) => o.value === chatPermission) ?? PERMISSION_OPTIONS[0];
+  const chatPermItems = permissionMenuItems({
+    value: chatPermission,
+    onChange: setChatPerm,
+    plugin: chatModel?.plugin,
+    header: t("home.permission"),
+  });
   const nodeItems: MenuItem[] =
     remoteNodes.length > 0
       ? [
@@ -687,9 +727,15 @@ export function HomeView() {
   );
 
   return (
-    <div className="page ca-home-page">
-      <div className="page-inner home ca-home">
-        <h1 className="ca-home-title">新对话</h1>
+    <div className={`page ca-home-page ${styles.page}`}>
+      <div className={`page-inner home ca-home ${styles.home}`}>
+        <header className={styles.hero}>
+          <div className={styles.brandRow}>
+            <BrandMark size={22} />
+            <span className={styles.wordmark}>CrossAgents</span>
+          </div>
+          <h1 className={`ca-home-title ${styles.greeting}`}>{t("home.greeting")}</h1>
+        </header>
 
         <div className={`composer home-composer ${styles.composer}`} onDrop={files.onDrop} onDragOver={files.onDragOver}>
           {mention.menu}
@@ -706,7 +752,7 @@ export function HomeView() {
             }}
             onClick={mention.sync}
             onKeyDown={(e) => mention.onKeyDown(e) || onKey(e)}
-            placeholder={mode === "chat" ? "要做什么？" : t("home.placeholder")}
+            placeholder={mode === "chat" ? t("home.placeholder") : t("home.runPlaceholder")}
             title={t("home.chatPlaceholder")}
             autoFocus={!touch}
           />
@@ -757,7 +803,6 @@ export function HomeView() {
               pinned to the bottom right. */}
           <div className={`bar ${styles.bar}`}>
             <div className={`bar-chips ${styles.chips} ${narrow ? styles.narrow : ""}`}>
-              {files.picker}
               <div className={`v3-seg mode-pick ${styles.mode}`} role="radiogroup" aria-label="方式">
                 <button type="button" className={mode === "chat" ? "on" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => setMode("chat")} title={t("home.chatHint")}>
                   单人
@@ -793,6 +838,26 @@ export function HomeView() {
                   up
                 />
               )}
+              {mode === "chat" && (
+                <ChipMenu
+                  className={styles.shrink}
+                  icon={<Icon name="shield" size={14} />}
+                  label={chatPermNow.short}
+                  title={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}
+                  items={chatPermItems}
+                  up
+                />
+              )}
+              {mode === "chat" && !isRemoteNode && !!cwd && (
+                <label
+                  className={`chip-pick ${styles.worktreeChip} ${chatWorktree ? styles.worktreeOn : ""}`}
+                  title="在独立 Git worktree 中开启，不改动当前分支"
+                >
+                  <input type="checkbox" checked={chatWorktree} onChange={(e) => setChatWorktree(e.target.checked)} />
+                  <Icon name="branch" size={13} />
+                  <span>worktree</span>
+                </label>
+              )}
               {mode === "run" && (
                 // How far the group goes alone; each level's sentence is its tooltip.
                 <ChipMenu
@@ -806,9 +871,8 @@ export function HomeView() {
               )}
             </div>
             <div className="bar-actions">
-              {/* Both modes keep their options behind this button: a chat's permission and
-                  worktree, a work group's teammates' permission and team. */}
-              {optionsButton}
+              {mode === "run" && optionsButton}
+              {files.picker}
               <button
                 className="primary send"
                 disabled={!ready}
@@ -830,30 +894,6 @@ export function HomeView() {
           ) : null}
         </div>
 
-        {options && mode === "chat" && (
-          // A chat's options: how its agent may act. The pick is the chat's own when one is
-          // chosen, else the agent a new chat would create.
-          <div className="card form home-options">
-            <Field label={t("home.permission")}>
-              <PermissionPicks
-                variant="compact"
-                label={t("home.permission")}
-                value={chatPermission}
-                onChange={setChatPerm}
-                plugin={chatModel?.plugin}
-              />
-            </Field>
-            {!isRemoteNode && cwd && (
-              <div className="field">
-                <span>分支隔离</span>
-                <label className="field-check" title="在独立 Git worktree 中开启，不改动当前分支">
-                  <input type="checkbox" checked={chatWorktree} onChange={(e) => setChatWorktree(e.target.checked)} />
-                  独立 worktree
-                </label>
-              </div>
-            )}
-          </div>
-        )}
         {options && mode === "run" && (
           <HomeWorkOptions
             plugins={plugins.data}
