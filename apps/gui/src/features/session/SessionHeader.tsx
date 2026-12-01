@@ -87,6 +87,8 @@ export function SessionHeader({
   const model = agentModel(agent);
   const sub = narrow ? extras?.sub : undefined;
   const group = titled;
+  // When the Run right rail is open side-by-side on desktop (`!narrow`), RunSidePanel already renders StopRunButton at its top.
+  const stopAction = extras?.actions ? (narrow ? extras.actions : null) : stopRunAction;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -102,9 +104,9 @@ export function SessionHeader({
 
   return (
     <>
-      <div className="topbar ca-chat-head">
+      <div className={`topbar ca-chat-head ${styles.chatHead}`}>
         <NarrowBackButton label="返回对话列表" />
-        <span className="who-block ca-chat-titles">
+        <span className={`who-block ca-chat-titles ${styles.chatTitles}`}>
           {titled ? (
             extras!.title
           ) : topic ? (
@@ -116,7 +118,7 @@ export function SessionHeader({
           )}
           {sub ?? (
             <span
-              className={`ca-chat-who ${group ? "ca-chat-who-link" : ""}`}
+              className={`ca-chat-who ${styles.chatWho} ${group ? "ca-chat-who-link" : ""}`}
               title={
                 group
                   ? "这是和 Leader 的对话，放在团队里看；点一下打开它自己的会话页"
@@ -162,8 +164,7 @@ export function SessionHeader({
           )
         )}
         {isRemote && <RemoteNodeChip nodeId={agent.node ?? ""} node={remoteNode} os={remoteOs} />}
-        <div className="spacer" />
-        {extras?.actions ?? stopRunAction}
+        {stopAction && <span className={styles.topbarStop}>{stopAction}</span>}
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         {toggles.map((t) => (
           <button
