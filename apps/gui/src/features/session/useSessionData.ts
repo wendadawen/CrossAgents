@@ -4,7 +4,7 @@ import { view } from "../../activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../components";
 import { useHubData } from "../../hub";
-import { isRemoteNodeId, normalizeNodeOs, useNodes } from "../../nodes";
+import { isRemoteNodeId, normalizeNodeOs, useNodePlugins, useNodes } from "../../nodes";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../outbox";
 import { useQuestions } from "../../questions";
 import { useSession, useToolCallDetail } from "../../session";
@@ -20,6 +20,7 @@ export function useSessionData(name: string) {
   const questions = useQuestions();
   const nodes = useNodes();
   const agentId = transcript?.agent.id;
+  const plugins = useNodePlugins(transcript?.agent.node);
   const ledRuns = useRunsLedBy(agentId);
   const outgoing = useOutbox(agentId, transcript?.turns);
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -89,6 +90,7 @@ export function useSessionData(name: string) {
     remoteNode,
     remoteOs: normalizeNodeOs(remoteNode?.os),
     homeDir: agent ? homeOf(agent) : "",
+    plugins: plugins.data,
     resumeOpen,
     toggleResume: () => setResumeOpen((v) => !v),
     resumeData: resume.data,

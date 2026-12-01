@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { AppWindow, PanelRight } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
@@ -171,9 +172,16 @@ export function SessionHeader({
             className={`v3-ib view-toggle ${t.on ? "on" : ""}`}
             onClick={t.onPick}
             title={t.tip}
+            aria-label={t.tip}
             aria-pressed={t.on}
           >
-            <Icon name={t.icon} size={16} />
+            {t.key === "rail" ? (
+              <PanelRight size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />
+            ) : t.key === "tools" ? (
+              <AppWindow size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="icon" />
+            ) : (
+              <Icon name={t.icon} size={16} />
+            )}
           </button>
         ))}
         <SessionMoreMenu

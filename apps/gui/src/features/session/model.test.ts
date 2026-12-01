@@ -6,16 +6,17 @@ import type { Task } from "@bindings/Task";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import {
   actionCardModel,
-  awaitsLanding,
   byTime,
-  headWord,
-  linesOf,
+  formatInspectorPath,
   moderationTurn,
   needsToolDetail,
-  runWord,
   selectWorkingTask,
+  summarizeProcessSteps,
+  summarizeSessionChanges,
   turnStopNote,
 } from "./model.ts";
+import { awaitsLanding, headWord, linesOf, runWord, summarizeRunDiff } from "./runModel.ts";
+import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
 function makeTurn(partial: Partial<TranscriptTurn> & { message_id: string; sent_at: string }): TranscriptTurn {
@@ -216,4 +217,118 @@ test("actionCardModel and needsToolDetail detect slim calls and refusals", () =>
   assert.equal(card.what, "想加 bob（gpt-5）");
   assert.equal(card.reason, "already exists");
   assert.equal(card.hasDetail, true);
+});
+
+function makeStepTool(kind: string | null, overrides: Partial<ToolCall> = {}): Step {
+  return {
+    type: "tool_call",
+    tool_call_id: "tc",
+    title: kind ?? "tool",
+    kind,
+    status: "completed",
+    ...overrides,
+  };
+}
+
+test("summarizeProcessSteps builds Cursor-style summaries across reasoning, reads, edits, commands, searches, and errors", () => {
+  assert.equal(summarizeProcessSteps([]), "过程");
+  assert.equal(summarizeProcessSteps([{ type: "output", stream: "thought", text: "hmm" }]), "思考");
+  assert.equal(
+    summarizeProcessSteps([{ type: "output", stream: "thought", text: "hmm" }], { durationMs: 4200 }),
+    "思考 4s",
+  );
+  assert.equal(
+    summarizeProcessSteps([
+      { type: "output", stream: "thought", text: "plan" },
+      makeStepTool("read"),
+      makeStepTool("read"),
+      makeStepTool("read"),
+      makeStepTool("edit"),
+      makeStepTool("delete"),
+      makeStepTool("execute"),
+      makeStepTool("search"),
+    ], { durationMs: 4000 }),
+    "思考 4s · 读 3 个文件 · 改 2 个文件 · 跑 1 条命令 · 查 1 次",
+  );
+  assert.equal(
+    summarizeProcessSteps([
+      makeStepTool("execute", { detail: { duration_ms: 2400, changes: [] } }),
+      makeStepTool("execute", { status: "failed" }),
+    ]),
+    "跑 2 条命令 · 2s · 1 个失败",
+  );
+  assert.equal(summarizeProcessSteps([makeStepTool(null), makeStepTool("other")]), "2 步过程");
+  assert.equal(summarizeProcessSteps([makeStepTool("fetch")]), "查 1 次");
+  assert.equal(summarizeProcessSteps([{ type: "permission", kind: "exec", title: "cargo test", decision: "allow" }]), "1 次授权");
+});
+
+test("formatInspectorPath normalizes Windows and Unix home paths cleanly", () => {
+  assert.deepEqual(formatInspectorPath("C:\\Users\\alice\\code\\CrossAgents\\"), {
+    name: "CrossAgents",
+    parent: "~/code",
+    full: "~/code/CrossAgents",
+  });
+  assert.deepEqual(formatInspectorPath("/Users/alice/CrossAgents"), {
+    name: "CrossAgents",
+    parent: "~",
+    full: "~/CrossAgents",
+  });
+  assert.deepEqual(formatInspectorPath("C:\\work\\app"), {
+    name: "app",
+    parent: "C:/work",
+    full: "C:/work/app",
+  });
+});
+
+test("summarizeSessionChanges aggregates per-file diffs with newest turn link first", () => {
+  const turns = [
+    makeTurn({
+      message_id: "t1",
+      sent_at: "2026-12-01T10:00:00Z",
+      diff: {
+        source: "driver",
+        added: 10,
+        removed: 2,
+        files: [
+          { path: "src/a.ts", added: 8, removed: 1 },
+          { path: "src/b.ts", added: 2, removed: 1 },
+        ],
+      },
+    }),
+    makeTurn({
+      message_id: "t2",
+      sent_at: "2026-12-01T10:01:00Z",
+      diff: {
+        source: "driver",
+        added: 5,
+        removed: 0,
+        files: [{ path: "src/a.ts", added: 5, removed: 0 }],
+      },
+    }),
+  ];
+  const summary = summarizeSessionChanges(turns);
+  assert.equal(summary.totalAdded, 15);
+  assert.equal(summary.totalRemoved, 2);
+  assert.deepEqual(summary.files, [
+    { path: "src/a.ts", name: "a.ts", added: 13, removed: 1, turnId: "t2" },
+    { path: "src/b.ts", name: "b.ts", added: 2, removed: 1, turnId: "t1" },
+  ]);
+});
+
+test("summarizeRunDiff reports repo and diff readiness for team runs", () => {
+  const run = makeRun({ in_place: false, nothing_to_land: false, status: "running" });
+  const t1 = makeTask({ id: "t1", status: "merged" });
+  assert.deepEqual(summarizeRunDiff(run, [t1]), {
+    hasRepo: true,
+    hasDiff: true,
+    changedTaskCount: 1,
+    mergedCount: 1,
+  });
+  const inPlace = makeRun({ in_place: true, repo: "/tmp/repo" });
+  assert.deepEqual(summarizeRunDiff(inPlace, []), {
+    hasRepo: true,
+    hasDiff: false,
+    changedTaskCount: 0,
+    mergedCount: 0,
+  });
 });

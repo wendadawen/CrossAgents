@@ -28,12 +28,18 @@ export function useViewItems(pin: string): { narrow: boolean; toggles: ViewToggl
   const toolsOpen = right.open || (float && peek);
   const toggles: ViewToggle[] = [];
   if (!narrow || canShowRail) {
-    toggles.push({ key: "rail", tip: "侧栏", icon: "sidebar", on: !narrow, onPick: toggleRail });
+    toggles.push({
+      key: "rail",
+      tip: !narrow ? "收起详情" : "详情与改动",
+      icon: "panel",
+      on: !narrow,
+      onPick: toggleRail,
+    });
   }
   toggles.push({
     key: "tools",
-    tip: "工具",
-    icon: "panel",
+    tip: "工具与浏览器",
+    icon: "open",
     on: toolsOpen,
     onPick: toolsOpen ? closeTools : toggleTools,
   });

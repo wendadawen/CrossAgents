@@ -188,11 +188,6 @@ export function Composer({
   const note = supportNote(support, driver);
   const touch = useIsTouch();
   const narrow = useIsNarrow();
-  // A phone: one line, the input and send, until the person starts on a
-  // message; model, reasoning and attach come with focus or a draft. A tap on those keeps it
-  // open: a blur right after a press inside the composer is that press, not leaving it.
-  const [focused, setFocused] = useState(false);
-  const pressedInside = useRef(0);
 
   useAutoHeight(ref, 240, [draft, plan]);
 
@@ -294,8 +289,6 @@ export function Composer({
     void send(action === "interrupt-send" ? "now" : action === "steer" ? "steer" : "queue");
   }
 
-  const collapsed = narrow && touch && !focused && !draft.trim() && !files.held.length;
-
   if (plan) {
     return <PlanDock key={plan.run.id} run={plan.run} onDone={onPlanDone} onReply={() => setDeferred([...deferred, plan.run.id])} />;
   }
@@ -305,7 +298,7 @@ export function Composer({
       {error && <ErrorBox error={error} />}
       {compact.error && <ErrorBox error={compact.error} />}
       {plans.length > 0 && (
-        <button className="dock-recall" onClick={() => setDeferred([])}>
+        <button type="button" className="dock-recall" onClick={() => setDeferred([])}>
           <span className="disclosure" aria-hidden="true">
             ▴
           </span>
@@ -313,20 +306,9 @@ export function Composer({
         </button>
       )}
       <div
-        className={`composer ${collapsed ? "composer-collapsed" : ""}`.trim()}
+        className="composer"
         onDrop={files.onDrop}
         onDragOver={files.onDragOver}
-        onPointerDown={() => (pressedInside.current = Date.now())}
-        onFocus={() => setFocused(true)}
-        onBlur={(e) => {
-          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-          const box = e.currentTarget;
-          // Let a press inside finish first (iOS does not focus a tapped button).
-          window.setTimeout(() => {
-            if (Date.now() - pressedInside.current < 400 || box.contains(document.activeElement)) return;
-            setFocused(false);
-          }, 200);
-        }}
       >
         {slash.menu}
         {mention.menu}
@@ -364,11 +346,11 @@ export function Composer({
             {agent.plugin !== "external" && files.picker}
             {/* One button: stop while it works and nothing is typed, else send (which queues). */}
             {canInterrupt && !draft.trim() && !files.held.length ? (
-              <button className="primary send" onClick={interrupt} title="中断本轮（Esc）" aria-label="中断本轮">
+              <button type="button" className="primary send" onClick={interrupt} title="中断本轮（Esc）" aria-label="中断本轮">
                 <Icon name="stop" size={14} />
               </button>
             ) : (
-              <button className="primary send" disabled={busy || (!draft.trim() && !files.held.length)} onClick={() => send()} aria-label="发送">
+              <button type="button" className="primary send" disabled={busy || (!draft.trim() && !files.held.length)} onClick={() => send()} title="发送" aria-label="发送">
                 <Icon name="send" size={16} />
               </button>
             )}

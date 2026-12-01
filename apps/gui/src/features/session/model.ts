@@ -1,16 +1,14 @@
 import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
-import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Task } from "@bindings/Task";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { isModerationError } from "../../lib/moderation.ts";
 import { taskState } from "../../lib/taskState.ts";
-import { taskWord, type Word } from "../../lib/taskWord.ts";
 import { range } from "../../lib/time.ts";
 import { fields, plainText, toolError, toolFailed } from "../../lib/toolcall.ts";
-import type { ActionTool } from "../../lib/workGroups.ts";
-import type { Line, Note, ToolCall } from "./types.ts";
+import { failed, type ActionTool, type Step } from "../../lib/workGroups.ts";
+import type { Note, ToolCall } from "./types.ts";
 
 export const HISTORY_PAGE = 50;
 
@@ -82,91 +80,162 @@ export function turnStopNote(turn: TranscriptTurn): { text: string; danger: bool
   };
 }
 
-/** Whether a round's result still has to be merged by the person. */
-export const awaitsLanding = (run: Run): boolean =>
-  run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
-
-/**
- * A round in one word, for the round picker: 在做 while the Leader plans, works or wraps up;
- * 等你 while the plan, a pause or the merge waits on the person; 完成, 失败, 取消 once it ended.
- */
-export function runWord(run: Run, tasks: Task[] = []): Word {
-  const allEnded = tasks.length > 0 && tasks.every((t) => ["merged", "failed", "cancelled"].includes(t.status));
-  switch (run.status) {
-    case "planning":
-      return { word: "在做", tone: "act", detail: "Leader 在拆计划" };
-    case "awaiting_approval":
-      return { word: "等你", tone: "you", detail: "计划等你批准" };
-    case "running":
-      return allEnded
-        ? { word: "在做", tone: "act", detail: "任务都结束了，Leader 在收尾" }
-        : { word: "在做", tone: "act", detail: "任务在做" };
-    case "paused":
-      return { word: "等你", tone: "you", detail: run.note ?? "已暂停，等你决定" };
-    case "completed":
-      if (awaitsLanding(run)) return { word: "等你", tone: "you", detail: `做完了，等你合并到 ${run.base_branch}` };
-      return {
-        word: "完成",
-        tone: "ok",
-        detail: run.landed
-          ? `已经在 ${run.base_branch} 上`
-          : run.nothing_to_land
-            ? "没有改动"
-            : run.in_place
-              ? "改动已直接写在文件夹里"
-              : "完成",
-      };
-    case "failed":
-      return { word: "失败", tone: "back", detail: run.note ?? "失败" };
-    case "cancelled":
-      return { word: "取消", tone: "off", detail: "已取消" };
-  }
+function formatShortSeconds(ms: number): string {
+  if (ms < 1000) return "<1s";
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem ? `${min}m ${rem}s` : `${min}m`;
 }
 
 /**
- * The round's word for the header: only 在做, 等你 and 失败. A round
- * that ended well, or was cancelled, says nothing there: it is not a state anyone acts on.
+ * Summarizes a collapsed process block (reasoning + tool calls + permissions) into a
+ * concise Cursor-style one-liner, e.g. `思考 4s · 读 3 个文件 · 改 2 个文件 · 跑 1 条命令`.
  */
-export function headWord(run: Run, tasks: Task[] = []): Word | undefined {
-  const word = runWord(run, tasks);
-  return word.tone === "act" || word.tone === "you" || word.word === "失败" ? word : undefined;
-}
+export function summarizeProcessSteps(steps: Step[], options?: { durationMs?: number }): string {
+  if (!steps.length) return "过程";
 
-function doerOf(task: Task, agents?: Agent[]): Agent | undefined {
-  const find = (id: string | null) => (id ? agents?.find((a) => a.id === id) : undefined);
-  return find(task.worker_template) ?? find(task.assignee);
-}
+  let thoughts = 0;
+  let reads = 0;
+  let edits = 0;
+  let commands = 0;
+  let searches = 0;
+  let others = 0;
+  let permissions = 0;
+  let failures = 0;
+  let toolDurationMs = 0;
 
-function matchesAgentRef(agent: Agent, ref: string): boolean {
-  return agent.id === ref || agent.name.toLowerCase() === ref.toLowerCase();
-}
-
-/** Builds the rows shown in RunSide: tasks once created, else planned tasks waiting to start. */
-export function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
-  if (tasks.length) {
-    return tasks.map((task) => {
-      const word = taskWord(task, tasks);
-      const going = !["merged", "failed", "cancelled"].includes(task.status);
-      const tip = [task.title, going && task.progress ? task.progress : word.detail].filter(Boolean).join("\n");
-      const who = doerOf(task, agents);
-      const href =
-        who && task.runs?.some((r) => r.agent === who.id)
-          ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}`
-          : `#/runs/${run.id}/tasks/${task.id}`;
-      return { key: task.id, title: task.title, word, who, href, tip };
-    });
+  for (const step of steps) {
+    if (failed(step)) failures++;
+    if (step.type === "output") {
+      thoughts++;
+      continue;
+    }
+    if (step.type === "permission") {
+      permissions++;
+      continue;
+    }
+    if (typeof step.detail?.duration_ms === "number" && step.detail.duration_ms > 0) {
+      toolDurationMs += step.detail.duration_ms;
+    }
+    switch (step.kind) {
+      case "read":
+        reads++;
+        break;
+      case "edit":
+      case "delete":
+      case "move":
+        edits++;
+        break;
+      case "execute":
+        commands++;
+        break;
+      case "search":
+      case "fetch":
+        searches++;
+        break;
+      case "think":
+        thoughts++;
+        break;
+      default:
+        others++;
+        break;
+    }
   }
-  const waiting = run.status === "awaiting_approval";
-  const fallback = agents?.find((a) => a.id === run.config.worker);
-  return run.plan.map((p): Line => ({
-    key: p.key,
-    title: p.title,
-    word: waiting
-      ? { word: "等你", tone: "you", detail: "计划等你批准" }
-      : { word: "排队", tone: "wait", detail: "还没开始" },
-    who: (p.assignee ? agents?.find((a) => matchesAgentRef(a, p.assignee!)) : undefined) ?? fallback,
-    tip: [p.title, p.spec.goal].filter(Boolean).join("\n"),
-  }));
+
+  const explicitDurationMs = typeof options?.durationMs === "number" && options.durationMs > 0 ? options.durationMs : 0;
+  const parts: string[] = [];
+
+  if (thoughts > 0) {
+    if (explicitDurationMs > 0) parts.push(`思考 ${formatShortSeconds(explicitDurationMs)}`);
+    else if (reads + edits + commands + searches + others === 0) parts.push(thoughts > 1 ? `思考 ${thoughts} 段` : "思考");
+    else parts.push("思考");
+  }
+  if (reads > 0) parts.push(`读 ${reads} 个文件`);
+  if (edits > 0) parts.push(`改 ${edits} 个文件`);
+  if (commands > 0) parts.push(`跑 ${commands} 条命令`);
+  if (searches > 0) parts.push(`查 ${searches} 次`);
+
+  if (parts.length > 0 && others > 0) parts.push(`${others} 次工具`);
+  if (parts.length === 0 && permissions > 0 && others === 0) parts.push(`${permissions} 次授权`);
+
+  if (parts.length > 0) {
+    if (explicitDurationMs >= 1000 && thoughts === 0) {
+      parts.push(formatShortSeconds(explicitDurationMs));
+    } else if (toolDurationMs >= 1000 && explicitDurationMs === 0) {
+      parts.push(formatShortSeconds(toolDurationMs));
+    }
+  } else {
+    parts.push(`${steps.length} 步过程`);
+    if (explicitDurationMs >= 1000) parts.push(formatShortSeconds(explicitDurationMs));
+    else if (toolDurationMs >= 1000) parts.push(formatShortSeconds(toolDurationMs));
+  }
+
+  if (failures > 0) parts.push(`${failures} 个失败`);
+  return parts.join(" · ");
+}
+
+/** Normalizes workspace paths for clean display in the right-hand inspector (`C:\Users\me\repo` → `~/repo`). */
+export function formatInspectorPath(rawPath: string): { name: string; parent: string; full: string } {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/\/+/g, "/");
+  const trimmed = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+  if (/^[A-Za-z]:$/.test(trimmed)) {
+    const drive = `${trimmed}/`;
+    return { name: drive, parent: "", full: drive };
+  }
+  const homeNormalized = trimmed.replace(/^[A-Za-z]:\/Users\/[^/]+|^\/(?:home|Users)\/[^/]+/, "~");
+  if (homeNormalized === "~" || homeNormalized === "/") {
+    return { name: homeNormalized, parent: "", full: homeNormalized };
+  }
+  const parts = homeNormalized.split("/");
+  const name = parts.pop() || homeNormalized;
+  const parent = parts.join("/");
+  return { name, parent, full: homeNormalized };
+}
+
+/** Aggregates per-file diffs across a session's turns for the inspector's 改动 section (newest touched first). */
+export function summarizeSessionChanges(turns: TranscriptTurn[]): {
+  files: { path: string; name: string; added: number; removed: number; turnId: string }[];
+  totalAdded: number;
+  totalRemoved: number;
+} {
+  const byPath = new Map<string, { path: string; name: string; added: number; removed: number; turnId: string; seq: number }>();
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  let seq = 0;
+
+  for (const turn of turns) {
+    if (!turn.diff) continue;
+    totalAdded += turn.diff.added;
+    totalRemoved += turn.diff.removed;
+    for (const f of turn.diff.files) {
+      const normalized = f.path.replace(/\\/g, "/");
+      const name = normalized.split("/").pop() || normalized;
+      const prev = byPath.get(normalized);
+      if (prev) {
+        prev.added += f.added;
+        prev.removed += f.removed;
+        prev.turnId = turn.message_id;
+        prev.seq = ++seq;
+      } else {
+        byPath.set(normalized, {
+          path: f.path,
+          name,
+          added: f.added,
+          removed: f.removed,
+          turnId: turn.message_id,
+          seq: ++seq,
+        });
+      }
+    }
+  }
+
+  const files = [...byPath.values()]
+    .sort((a, b) => b.seq - a.seq)
+    .map(({ path, name, added, removed, turnId }) => ({ path, name, added, removed, turnId }));
+
+  return { files, totalAdded, totalRemoved };
 }
 
 /** Whether a slim-loaded tool call still needs its detail fetched on expansion. */

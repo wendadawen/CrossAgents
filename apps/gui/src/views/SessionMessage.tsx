@@ -96,12 +96,12 @@ export function Bubble({ turn, tree }: { turn: TranscriptTurn; tree: RunDetail[]
       </div>
       <div className="bubble-foot">
         {request !== undefined && (
-          <button className="tools-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="tools-more" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? "收起这一轮的上下文 ▾" : "已附上这一轮的上下文（成员、校验、会话）▸"}
           </button>
         )}
         {long && (
-          <button className="tools-more" onClick={() => setOpen(!open)}>
+          <button type="button" className="tools-more" onClick={() => setOpen(!open)}>
             {open ? "收起" : `展开全部（${turn.input.length} 字）`}
           </button>
         )}

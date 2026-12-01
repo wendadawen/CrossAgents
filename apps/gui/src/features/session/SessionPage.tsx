@@ -75,7 +75,7 @@ export function SessionPage({
         members={data.members}
         head={head}
         onReload={data.reload}
-        onClose={onClose}
+        onClose={onClose ?? onClosePane}
       />
     );
   }
@@ -173,7 +173,7 @@ export function SessionPage({
               sideLabel={sideLabel}
               onCloseDrawer={shell.closeDrawer}
               agent={agent}
-              usage={usage}
+              plugins={data.plugins}
               turns={turns}
               tasks={view.tasks}
               led={led}
