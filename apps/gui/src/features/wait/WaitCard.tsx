@@ -73,65 +73,84 @@ export function WaitCard({ item, from = "conversation", result, busy, error, onA
     if (text) onAnswer(text);
   };
 
+  const actions =
+    item.kind === "plan" ? (
+      <div className={styles.acts}>
+        <Button size="sm" variant="primary" onClick={() => onOpen(item.route)}>
+          看计划
+        </Button>
+      </div>
+    ) : item.kind === "merge" ? (
+      <div className={styles.acts}>
+        <span className={styles.shrink}>
+          <Button size="sm" variant="primary" disabled={busy} onClick={onMerge}>
+            <span className={styles.label} title={mergeLabel}>
+              {mergeLabel}
+            </span>
+          </Button>
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => onOpen(item.route)}>
+          看看
+        </Button>
+      </div>
+    ) : (
+      <Options
+        item={item}
+        busy={busy}
+        onAnswer={onAnswer}
+        extra={
+          item.canWrite ? (
+            <Button size="sm" variant={item.options.length ? "ghost" : "primary"} disabled={busy} onClick={() => setWriting(true)}>
+              {item.options.length ? "自己写" : "回答"}
+            </Button>
+          ) : null
+        }
+      />
+    );
+
   return (
     <article className={`${styles.card} ${done ? styles.done : ""}`} data-wait={item.id} data-kind={item.kind}>
-      {from === "conversation" ? (
-        <button type="button" className={styles.from} onClick={() => onOpen(item.conversation.route)} aria-label={`打开对话：${item.conversation.title}`}>
-          {fromLine}
-        </button>
-      ) : (
-        <div className={styles.from}>{fromLine}</div>
-      )}
-      <p className={styles.what}>
-        <WhatText item={item} />
-      </p>
+      <div className={styles.top}>
+        {from === "conversation" ? (
+          <button type="button" className={styles.from} onClick={() => onOpen(item.conversation.route)} aria-label={`打开对话：${item.conversation.title}`}>
+            {fromLine}
+          </button>
+        ) : (
+          <div className={styles.from}>{fromLine}</div>
+        )}
+        {done && (
+          <div className={styles.result} role="status">
+            <Check size={13} aria-hidden="true" />
+            <span>{result}</span>
+          </div>
+        )}
+      </div>
       {done ? (
-        <div className={styles.result} role="status">
-          <Check size={14} aria-hidden="true" />
-          <span>{result}</span>
-        </div>
+        <p className={styles.what}>
+          <WhatText item={item} />
+        </p>
       ) : writing ? (
-        <form className={styles.reply} onSubmit={send}>
-          <input className={styles.input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus />
-          <Button type="submit" size="sm" variant="primary" disabled={busy || !draft.trim()}>
-            发送
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setWriting(false)}>
-            取消
-          </Button>
-        </form>
-      ) : item.kind === "plan" ? (
-        <div className={styles.acts}>
-          <Button size="sm" variant="primary" onClick={() => onOpen(item.route)}>
-            看计划
-          </Button>
-        </div>
-      ) : item.kind === "merge" ? (
-        <div className={styles.acts}>
-          <span className={styles.shrink}>
-            <Button size="sm" variant="primary" disabled={busy} onClick={onMerge}>
-              <span className={styles.label} title={mergeLabel}>
-                {mergeLabel}
-              </span>
+        <>
+          <p className={styles.what}>
+            <WhatText item={item} />
+          </p>
+          <form className={styles.reply} onSubmit={send}>
+            <input className={styles.input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus />
+            <Button type="submit" size="sm" variant="primary" disabled={busy || !draft.trim()}>
+              发送
             </Button>
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => onOpen(item.route)}>
-            看看
-          </Button>
-        </div>
+            <Button size="sm" variant="ghost" onClick={() => setWriting(false)}>
+              取消
+            </Button>
+          </form>
+        </>
       ) : (
-        <Options
-          item={item}
-          busy={busy}
-          onAnswer={onAnswer}
-          extra={
-            item.canWrite ? (
-              <Button size="sm" variant={item.options.length ? "ghost" : "primary"} disabled={busy} onClick={() => setWriting(true)}>
-                {item.options.length ? "自己写" : "回答"}
-              </Button>
-            ) : null
-          }
-        />
+        <div className={styles.row2}>
+          <p className={styles.what}>
+            <WhatText item={item} />
+          </p>
+          {actions}
+        </div>
       )}
       {error ? <p className={styles.error}>{error}</p> : null}
     </article>

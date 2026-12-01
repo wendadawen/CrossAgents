@@ -324,6 +324,11 @@ export function ConversationListPage() {
     return items;
   };
 
+  const openNew = () => {
+    selectWorkspace("");
+    navigate("new");
+  };
+
   return (
     <div className={styles.page}>
       <ListHeader
@@ -334,10 +339,7 @@ export function ConversationListPage() {
         onMachine={setMachine}
         connection={connPill}
         onConnection={() => navigate("settings", "connection")}
-        onNew={() => {
-          selectWorkspace("");
-          navigate("new");
-        }}
+        onNew={openNew}
         onSettings={() => navigate("settings")}
         settingsOn={route[0] === "settings"}
         searchRef={searchRef}
@@ -357,6 +359,7 @@ export function ConversationListPage() {
           onReorder={reorder}
           onReorderGroup={reorderGroup}
           onMoveToProject={dropOnProject}
+          onNew={openNew}
           />
       </div>
       {toast && <ListToast text={toast.text} onUndo={toast.undo} />}

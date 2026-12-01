@@ -301,11 +301,11 @@ export function HomeComposer({
             />
           )}
         </div>
-        <div className="bar-actions">
+        <div className={`bar-actions ${styles.actions}`}>
           {mode === "run" && optionsButton}
           {filesPicker}
           <button
-            className="primary send"
+            className={`primary send ${styles.send}`}
             disabled={!ready}
             onClick={onSubmit}
             aria-label={t(mode === "chat" ? "home.send" : "home.start")}
