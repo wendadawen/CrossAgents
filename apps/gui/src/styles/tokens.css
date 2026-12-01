@@ -33,10 +33,11 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  /* 圆角 3 档：控件 / 卡片 / 浮层与输入框 */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
+  /* 圆角：Apple 同心圆角体系 */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
   --radius-full: 999px;
 
   /* 动效 3 档：悬停与按下 / 展开与切换 / 抽屉与整页 */
@@ -76,10 +77,10 @@
   --z-tooltip: 60;
 
   /* 颜色：亮 */
-  --color-canvas: #ffffff;          /* 对话主区 */
-  --color-sidebar: #f4f5f7;         /* 对话列表、设置导航 */
+  --color-canvas: #fbfbfd;          /* 对话主区 */
+  --color-sidebar: #f3f4f7;         /* 对话列表、设置导航 */
   --color-raised: #ffffff;          /* 卡片、输入框、浮层 */
-  --color-sunken: #f1f3f5;          /* 你的消息、代码、输入控件底 */
+  --color-sunken: #eef0f4;          /* 你的消息、代码、输入控件底 */
   --color-hover: rgba(23, 26, 31, 0.05);
   --color-selected: rgba(23, 26, 31, 0.08);
   --color-line: #e4e7eb;
@@ -87,9 +88,9 @@
   --color-text: #1a1d21;
   --color-text-secondary: #4d545c;
   --color-text-tertiary: #80878f;
-  --color-accent: #2f5bd3;          /* 主按钮、链接、在做 */
-  --color-accent-hover: #2549b0;
-  --color-accent-soft: #e9effc;
+  --color-accent: #0071e3;          /* 主按钮、链接、在做 */
+  --color-accent-hover: #005bb5;
+  --color-accent-soft: rgba(0, 113, 227, 0.11);
   --color-on-accent: #ffffff;
   --color-wait: #b25d06;            /* 只给「等你」用：等你回答、确认、批准、合并 */
   --color-wait-soft: #fdf2e3;
@@ -98,13 +99,22 @@
   --color-ok-soft: #e5f3eb;
   --color-danger: #c2352b;
   --color-danger-soft: #fbe9e7;
-  --color-focus: rgba(47, 91, 211, 0.45);
+  --color-focus: rgba(0, 113, 227, 0.42);
   --color-scrim: rgba(18, 21, 26, 0.32);
   --color-diff-add: #e3f4e9;
   --color-diff-del: #fce8e6;
 
-  --shadow-raised: 0 1px 2px rgba(18, 21, 26, 0.06), 0 2px 8px rgba(18, 21, 26, 0.04);
-  --shadow-overlay: 0 8px 28px rgba(18, 21, 26, 0.14), 0 1px 3px rgba(18, 21, 26, 0.08);
+  /* Liquid Glass 质感与动效遮罩 */
+  --glass-bg: rgba(251, 251, 253, 0.78);
+  --glass-bg-strong: rgba(255, 255, 255, 0.86);
+  --glass-border: rgba(15, 23, 42, 0.08);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --glass-blur: blur(22px) saturate(180%);
+  --shadow-composer: 0 8px 28px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --mask-fade-x: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+
+  --shadow-raised: 0 1px 3px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --shadow-overlay: 0 12px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
 
   color-scheme: light;
 }
@@ -116,21 +126,21 @@
 /* 颜色：暗（跟随系统） */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-canvas: #17181b;
-    --color-sidebar: #121315;
-    --color-raised: #1e2024;
-    --color-sunken: #23262b;
-    --color-hover: rgba(232, 236, 241, 0.05);
-    --color-selected: rgba(232, 236, 241, 0.09);
-    --color-line: #2b2e34;
-    --color-line-strong: #3b3f47;
+    --color-canvas: #131417;
+    --color-sidebar: #0e0f12;
+    --color-raised: #1c1e24;
+    --color-sunken: #23262e;
+    --color-hover: rgba(232, 236, 241, 0.06);
+    --color-selected: rgba(232, 236, 241, 0.10);
+    --color-line: #272a32;
+    --color-line-strong: #383c47;
     --color-text: #e8eaed;
     --color-text-secondary: #b3b8c0;
     --color-text-tertiary: #82888f;
-    --color-accent: #84a2f7;
-    --color-accent-hover: #a2b9fa;
-    --color-accent-soft: #1f2842;
-    --color-on-accent: #0e1424;
+    --color-accent: #3b82f6;
+    --color-accent-hover: #60a5fa;
+    --color-accent-soft: rgba(59, 130, 246, 0.18);
+    --color-on-accent: #ffffff;
     --color-wait: #f0a54b;
     --color-wait-soft: #2d2213;
     --color-wait-line: #5a4220;
@@ -138,33 +148,40 @@
     --color-ok-soft: #15291e;
     --color-danger: #f07a6e;
     --color-danger-soft: #331a18;
-    --color-focus: rgba(132, 162, 247, 0.5);
+    --color-focus: rgba(59, 130, 246, 0.48);
     --color-scrim: rgba(0, 0, 0, 0.5);
     --color-diff-add: #15291e;
     --color-diff-del: #331a18;
-    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-overlay: 0 10px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --glass-bg: rgba(19, 20, 23, 0.74);
+    --glass-bg-strong: rgba(28, 30, 36, 0.84);
+    --glass-border: rgba(255, 255, 255, 0.10);
+    --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    --glass-blur: blur(24px) saturate(180%);
+    --shadow-composer: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
+    --mask-fade-x: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+    --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.36);
+    --shadow-overlay: 0 14px 38px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.06);
     color-scheme: dark;
   }
 }
 
 /* 颜色：暗（手动选择，与上面同值） */
 :root[data-theme="dark"] {
-  --color-canvas: #17181b;
-  --color-sidebar: #121315;
-  --color-raised: #1e2024;
-  --color-sunken: #23262b;
-  --color-hover: rgba(232, 236, 241, 0.05);
-  --color-selected: rgba(232, 236, 241, 0.09);
-  --color-line: #2b2e34;
-  --color-line-strong: #3b3f47;
+  --color-canvas: #131417;
+  --color-sidebar: #0e0f12;
+  --color-raised: #1c1e24;
+  --color-sunken: #23262e;
+  --color-hover: rgba(232, 236, 241, 0.06);
+  --color-selected: rgba(232, 236, 241, 0.10);
+  --color-line: #272a32;
+  --color-line-strong: #383c47;
   --color-text: #e8eaed;
   --color-text-secondary: #b3b8c0;
   --color-text-tertiary: #82888f;
-  --color-accent: #84a2f7;
-  --color-accent-hover: #a2b9fa;
-  --color-accent-soft: #1f2842;
-  --color-on-accent: #0e1424;
+  --color-accent: #3b82f6;
+  --color-accent-hover: #60a5fa;
+  --color-accent-soft: rgba(59, 130, 246, 0.18);
+  --color-on-accent: #ffffff;
   --color-wait: #f0a54b;
   --color-wait-soft: #2d2213;
   --color-wait-line: #5a4220;
@@ -172,12 +189,19 @@
   --color-ok-soft: #15291e;
   --color-danger: #f07a6e;
   --color-danger-soft: #331a18;
-  --color-focus: rgba(132, 162, 247, 0.5);
+  --color-focus: rgba(59, 130, 246, 0.48);
   --color-scrim: rgba(0, 0, 0, 0.5);
   --color-diff-add: #15291e;
   --color-diff-del: #331a18;
-  --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-overlay: 0 10px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --glass-bg: rgba(19, 20, 23, 0.74);
+  --glass-bg-strong: rgba(28, 30, 36, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --glass-blur: blur(24px) saturate(180%);
+  --shadow-composer: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --mask-fade-x: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --shadow-overlay: 0 14px 38px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.06);
   color-scheme: dark;
 }
 

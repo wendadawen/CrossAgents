@@ -1,8 +1,10 @@
 .wrap { display: inline-flex; }
 .tip {
   position: fixed; z-index: var(--z-tooltip); max-width: calc(100vw - var(--space-4)); overflow-y: auto; pointer-events: none;
-  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm);
-  background: var(--color-text); color: var(--color-canvas);
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg);
+  background: var(--glass-bg-strong); color: var(--color-text);
+  backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border); box-shadow: var(--shadow-overlay), var(--glass-specular);
   font-size: var(--text-xs); line-height: var(--leading-tight);
   animation: tip-in var(--duration-fast) var(--ease-standard);
 }
