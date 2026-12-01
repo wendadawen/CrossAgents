@@ -144,16 +144,22 @@ export function ContextUsageButton({ agent, usage, variant }: { agent: Agent; us
           title={meter ? meter.title : "还没有用量"}
           aria-label={meter ? meter.aria : "上下文"}
         >
-          {/* A phone shows the ring alone (or, with no window to fill one, the count); the words are in the panel it opens. */}
+          {/* A phone shows the ring + percentage/count without the verbose 「上下文」 label; the words are in the panel it opens. */}
           {meter?.kind === "count" ? (
             <>
               <span className="ca-ctx-text">上下文</span>
               <span className="ca-ctx-num">{meter.count}</span>
             </>
+          ) : meter ? (
+            <>
+              <Ring pct={meter.pct} />
+              <span className="ca-ctx-text">上下文</span>
+              <span className="ca-ctx-num">{meter.pct}%</span>
+            </>
           ) : (
             <>
-              <Ring pct={meter?.pct ?? 0} />
-              <span className="ca-ctx-text">{meter ? meter.text : "上下文"}</span>
+              <Ring pct={0} />
+              <span className="ca-ctx-text">上下文</span>
             </>
           )}
         </button>

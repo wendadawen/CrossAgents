@@ -71,13 +71,7 @@
 
 .inspectorRail {
   gap: 0;
-  padding: var(--space-2) 0;
-  border-radius: var(--radius-lg);
-  background: var(--glass-bg, var(--color-sidebar));
-  backdrop-filter: var(--glass-blur, blur(16px));
-  -webkit-backdrop-filter: var(--glass-blur, blur(16px));
-  border: 1px solid var(--glass-border, var(--color-line));
-  box-shadow: var(--shadow-raised);
+  padding: var(--space-1) 0;
 }
 
 .inspectorSection {
@@ -187,8 +181,92 @@
   color: var(--color-text);
 }
 
+.proc {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
 .procToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: flex-start;
+  width: auto;
   max-width: 100%;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  text-align: left;
+}
+
+.procToggle:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.procToggleBad {
+  color: var(--color-danger);
+}
+
+.procChev {
+  flex-shrink: 0;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.procToggle[aria-expanded="true"] .procChev {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .procChev {
+    transition: none;
+  }
+}
+
+.procList {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-bottom: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-left: 1px solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-text-secondary);
+}
+
+.procList :global(.tool) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+.procList :global(.tool:hover:not(:disabled)) {
+  background: transparent;
+  color: var(--color-text);
+}
+
+.procList :global(.tool .dot.ok) {
+  display: none;
+}
+
+.procList :global(.thought summary) {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 
 .procSummary {
@@ -196,4 +274,112 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chatHead {
+  gap: var(--space-2);
+}
+
+.chatHead > :global(.ca-only-narrow) {
+  display: none;
+}
+
+.chatTitles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chatTitles :global(.title),
+.chatTitles :global(.ca-work-title-btn),
+.chatTitles > :global(.name-button) {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.chatWho {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--color-text-tertiary);
+}
+
+.chatWho :global(.ca-chat-name) {
+  display: inline;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: inherit;
+  font-weight: var(--weight-medium);
+  line-height: inherit;
+  white-space: nowrap;
+}
+
+.chatWho :global(.ca-chat-name:hover:not(:disabled)) {
+  background: transparent;
+  color: var(--color-text);
+}
+
+.chatWho :global(.ca-chat-model) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbarStop {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+@container app (max-width: 719px) {
+  .chatHead {
+    padding: 0 var(--space-1) 0 0;
+    gap: var(--space-1);
+  }
+
+  .chatHead > :global(.ca-only-narrow) {
+    display: inline-grid;
+  }
+
+  .chatHead :global(.v3-ib) {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
+  .chatTitles :global(.ca-work-strip.inline) {
+    gap: var(--space-1);
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .chatTitles :global(.ca-work-strip.inline .ca-work-mini) {
+    display: none;
+  }
+
+  .topbarStop :global(button) {
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
 }

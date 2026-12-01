@@ -105,19 +105,19 @@ export function Steps({
   const bad = steps.some(failed);
   const summary = useMemo(() => summarizeProcessSteps(steps), [steps]);
   return (
-    <div className="steps ca-proc">
+    <div className={`steps ca-proc ${styles.proc}`}>
       <button
         type="button"
-        className={`ca-proc-toggle ${styles.procToggle} ${bad ? "bad" : ""}`}
+        className={`ca-proc-toggle ${styles.procToggle} ${bad ? `bad ${styles.procToggleBad}` : ""}`}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         title={bad ? `${summary}（有一步没有成功，展开看原因）` : summary}
       >
-        <ChevronRight size={14} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className="ca-proc-chev" />
+        <ChevronRight size={14} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" className={`ca-proc-chev ${styles.procChev}`} />
         <span className={styles.procSummary}>{summary}</span>
       </button>
       {open && (
-        <div className="ca-proc-list">
+        <div className={`ca-proc-list ${styles.procList}`}>
           {steps.map((s, i) => (
             <StepRow key={i} step={s} cwd={cwd} />
           ))}

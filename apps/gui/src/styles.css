@@ -513,21 +513,12 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
   box-shadow: var(--shadow-composer), var(--glass-specular); padding: var(--space-3) var(--space-3) var(--space-2); display: flex; flex-direction: column; gap: var(--space-2);
   transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
-.composer:focus-within { border-color: var(--color-accent); box-shadow: var(--shadow-composer), var(--glass-specular), 0 0 0 2px var(--color-accent-soft); }
+.composer:focus-within { border-color: var(--color-line-strong); box-shadow: var(--shadow-composer), 0 0 0 3px var(--color-accent-soft); }
 .composer textarea { border: none; padding: 2px 2px; resize: none; background: transparent; max-height: 240px; min-height: 24px; line-height: 1.5; }
 .composer textarea:focus { outline: none; }
 .composer .bar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 .composer-bar-chips {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .composer-bar-chips::-webkit-scrollbar { display: none; }
 .composer-bar-chips > * { flex-shrink: 0; }
 .composer-bar-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
@@ -601,6 +592,13 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 /* Over half full the meter is the conspicuous way in on a narrow topbar (the labeled button folds). */
 .meter-btn.attention { border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn-text); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .meter-btn.attention > svg:last-child { color: var(--warn-text); }
+button.ca-ctx { display: inline-flex; align-items: center; gap: var(--space-1); height: var(--hit); padding: 0 var(--space-2); border: 1px solid transparent; border-radius: var(--radius-full); background: transparent; color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--weight-medium); white-space: nowrap; font-variant-numeric: tabular-nums; }
+button.ca-ctx:hover:not(:disabled), button.ca-ctx.open { background: var(--color-hover); color: var(--color-text); }
+button.ca-ctx.high { color: var(--color-danger); }
+svg.ca-ctx-ring { flex: none; display: block; }
+svg.ca-ctx-ring .track { stroke: var(--color-line-strong); }
+svg.ca-ctx-ring .fill { stroke: var(--color-accent); }
+button.ca-ctx.high svg.ca-ctx-ring .fill { stroke: var(--color-danger); }
 .ctx-rail-btn { width: 100%; border: none; background: transparent; color: inherit; text-align: left; border-radius: 6px; }
 .ctx-rail-btn:hover, .ctx-rail-btn.open { background: var(--hover); }
 .ctx-rail-btn > svg:last-child { color: var(--muted); flex-shrink: 0; }
@@ -760,7 +758,7 @@ a.who-chip:hover { text-decoration: none; background: var(--selected); }
   background: var(--glass-bg-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border); box-shadow: var(--shadow-composer), var(--glass-specular);
 }
-.home-composer:focus-within { border-color: var(--color-accent); box-shadow: var(--shadow-composer), var(--glass-specular), 0 0 0 2px var(--color-accent-soft); }
+.home-composer:focus-within { border-color: var(--color-line-strong); box-shadow: var(--shadow-composer), 0 0 0 3px var(--color-accent-soft); }
 .home-composer textarea { font-size: var(--text-md); min-height: var(--space-7); }
 /* A chip that opens a menu (src/menu.tsx). */
 .chip-menu { position: relative; }
@@ -1693,12 +1691,12 @@ button.ghost.icon, .icon-btn { background: transparent; border-color: transparen
 .topbar .who-block { min-width: 0; }
 .topbar .title, .topbar .who-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A name that has to give room to the status and buttons ends in an ellipsis, not under them. */
-.topbar .who-block .name-button { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .who-block > .name-button { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar > * { flex-shrink: 0; }
 .topbar > .who-block, .topbar > .spacer, .topbar > h1, .topbar > .title { flex-shrink: 1; min-width: 0; }
 /* The name is how you know whose conversation this is: it keeps room for a short name, and only
    a long one is cut. Everything else in the topbar gives way first. */
-.topbar > .who-block { min-width: 60px; }
+.topbar > .who-block { min-width: 0; }
 /* A topbar short of room folds the secondary buttons to their icons (title and aria-label still
    say what they are) and the meter to its percentage, before the name loses its room. */
 @media (max-width: 1260px) { .topbar-label { display: none; } }
@@ -1823,7 +1821,7 @@ button.oneline-main:hover:not(:disabled) { background: var(--hover); }
 .rail-head-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .rail-head-aside { flex-shrink: 0; max-width: 60%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* A run's header keeps its title when it gets crowded; the chips around it give way. */
-.topbar .title { min-width: 84px; }
+.topbar .title { min-width: 0; }
 
 /* No room beside the conversation: the same panels over it, from the header's button. */
 .rail-scrim { position: absolute; inset: 0; z-index: var(--z-panel); background: rgba(0, 0, 0, 0.28); }
@@ -2823,7 +2821,7 @@ a.ca-row-menu-item { text-decoration: none; }
 .v3-tip { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }
 
 /* Inline link-like action. */
-.v3-link { padding: 0; border: 0; background: transparent; color: var(--act); font-size: var(--fs-ui); cursor: pointer; }
+.v3-link { align-self: flex-start; width: auto; text-align: left; padding: 0; border: 0; background: transparent; color: var(--act); font-size: var(--fs-ui); cursor: pointer; }
 .v3-link:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 
 /* "Waits for you" bar above a composer: question, approval, merge. */
@@ -2873,7 +2871,9 @@ a.ca-row-menu-item { text-decoration: none; }
 
   .main > .topbar { padding: var(--space-2) var(--space-3); gap: var(--space-2); height: auto; min-height: var(--hit); flex-wrap: wrap; }
   .pane > .topbar { padding: var(--space-1) var(--space-2); gap: var(--space-1); height: var(--header-height); min-height: var(--header-height); flex-wrap: nowrap; }
-  .pane > .topbar .who-block { flex: 1 1 0; min-width: var(--space-7); }
+  .pane > .topbar .who-block { flex: 1 1 0%; min-width: 0; overflow: hidden; }
+  .ctx-pop-topbar .ca-ctx-text { display: none; }
+  .ctx-pop-topbar button.ca-ctx { padding: 0 var(--space-2); gap: var(--space-1); }
   .pane > .topbar .spacer { display: none; }
   .pane > .topbar .status { padding: 2px var(--space-2); font-size: var(--text-xs); }
   .pane > .topbar .meter-btn { padding: 2px var(--space-1); font-size: var(--text-xs); }
