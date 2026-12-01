@@ -14,7 +14,6 @@ import { prettyModel } from "../lib/models";
 import { useCompact } from "../contextusage";
 import { useHubData } from "../hub";
 import { useNodePlugins } from "../nodes";
-import { supportNote } from "../lib/attachments";
 // `draft` is this file's word for the text being typed, so the module keeps the plural.
 import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
@@ -185,7 +184,6 @@ export function Composer({
   const plan = plans.find((d) => !deferred.includes(d.run.id));
   const support = capabilities?.attachments ?? null;
   const files = useHeld(setError, support, driver);
-  const note = supportNote(support, driver);
   const touch = useIsTouch();
   const narrow = useIsNarrow();
 
@@ -358,20 +356,14 @@ export function Composer({
         </div>
       </div>
       {(() => {
-        // A phone says only what is wrong or under way (a note, 压缩中): how sending queues is
-        // already the placeholder's line.
+        // A phone says only what is under way (压缩中): how sending queues is already in the placeholder.
         const hintText = compact.busy
           ? "压缩中…"
           : narrow && touch
             ? ""
             : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
-        if (!note && !hintText) return null;
-        return (
-          <div className="composer-hint">
-            {note && <span>{note}{hintText ? "。" : ""}</span>}
-            {hintText}
-          </div>
-        );
+        if (!hintText) return null;
+        return <div className="composer-hint">{hintText}</div>;
       })()}
     </div>
   );

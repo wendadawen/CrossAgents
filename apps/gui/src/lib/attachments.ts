@@ -261,15 +261,14 @@ export function acceptFor(support?: AttachmentSupport | null): string {
   return mimes.join(",");
 }
 
-/** Why some kinds cannot be sent, when the agent takes only part of them; else undefined. */
-export function supportNote(support?: AttachmentSupport | null, driver?: string | null): string | undefined {
+/** Short capability label for the paperclip tooltip when the agent takes only part of attachment kinds; else undefined. */
+export function supportNote(support?: AttachmentSupport | null, _driver?: string | null): string | undefined {
   if (!support) return undefined;
   const missing = SUPPORT_KINDS.filter((kind) => !support[kind]);
   if (!missing.length) return undefined;
   const what = takes(support);
-  const tail = driver ? `（${driver}）` : "";
-  if (!what) return `这个 agent 什么文件都不收${tail}`;
-  return `这个 agent 只收${what}，${missing.map((kind) => KIND_NAMES[kind]).join("和")} 发不了${tail}`;
+  if (!what) return "当前不支持添加附件";
+  return `添加附件（支持${what}）`;
 }
 
 /** "图片和文本", "图片、PDF 和文本", or undefined when it takes none. */

@@ -128,11 +128,12 @@ export function useHeld(onError: (why: string | undefined) => void, support?: At
     picker: (
       <>
         <button
+          type="button"
           className="ghost icon"
           onClick={() => input.current?.click()}
           disabled={!canAttach}
-          title={canAttach ? (note ?? "附加图片、音频、视频、PDF 或文本文件（可粘贴或拖入）") : (note ?? "这个 agent 不收文件")}
-          aria-label={canAttach ? "附加文件" : "附加文件（不可用）"}
+          title={canAttach ? (note ?? "添加附件（支持图片、音频、视频、PDF 和文本，可粘贴或拖入）") : (note ?? "当前不支持添加附件")}
+          aria-label={canAttach ? (note ?? "添加附件") : (note ?? "当前不支持添加附件")}
         >
           <Icon name="attach" size={15} />
         </button>

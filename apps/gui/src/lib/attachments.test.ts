@@ -103,10 +103,11 @@ test("the picker offers only the kinds the agent takes", () => {
   assert.equal(acceptFor(ALL), acceptFor(null));
 });
 
-test("a partial agent says what it misses", () => {
-  assert.equal(supportNote(NO_PDF, "acp-generic"), "这个 agent 只收图片和文本，PDF 发不了（acp-generic）");
+test("a partial agent gives a concise tooltip note without raw driver IDs", () => {
+  assert.equal(supportNote(NO_PDF, "antigravity-native"), "添加附件（支持图片和文本）");
+  assert.equal(supportNote({ image: true, pdf: false, text: false }, "acp-generic"), "添加附件（支持图片）");
   assert.equal(supportNote(null, "acp-generic"), undefined);
   assert.equal(supportNote(undefined), undefined);
   assert.equal(supportNote(ALL, "claude-native"), undefined);
-  assert.match(supportNote({ image: false, pdf: false, text: false }, "mock")!, /什么文件都不收/);
+  assert.equal(supportNote({ image: false, pdf: false, text: false }, "mock"), "当前不支持添加附件");
 });
