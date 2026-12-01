@@ -41,8 +41,12 @@ test("shared desktop Hub route allowlist validates cleanly and blocks sensitive 
   const allowed = (method, path) => compiled.some((r) => r.method === method && r.re.test(path));
 
   assert.ok(allowed("POST", "/v1/agents"));
+  assert.ok(allowed("GET", "/v1/dirs"));
+  assert.ok(allowed("POST", "/v1/hub/name"));
   assert.ok(allowed("POST", "/v1/browser/requests/abc/claim"));
   assert.ok(allowed("POST", "/v1/browser/requests/abc/result"));
+  assert.ok(!allowed("GET", "/v1/nodes"));
+  assert.ok(!allowed("POST", "/v1/nodes"));
   assert.ok(!allowed("GET", "/v1/browser/requests/abc/claim"));
   assert.ok(!allowed("POST", "/v1/browser/requests"));
   assert.ok(!allowed("POST", "/v1/shutdown"));

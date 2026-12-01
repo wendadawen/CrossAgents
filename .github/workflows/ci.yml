@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   rust:
-    name: Rust Check, Clippy & Bindings
+    name: Rust Check, Clippy, Hub & Android Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -29,8 +29,11 @@ jobs:
         with:
           node-version: 24
 
-      - name: 7-Axis Architecture & Anti-Rot Guard
+      - name: 8-Axis Architecture & Anti-Rot Guard
         run: node scripts/arch-guard.mjs --require-cargo
+
+      - name: Arch-Guard self-tests
+        run: node --test scripts/arch-guard.test.mjs
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -47,10 +50,52 @@ jobs:
           cargo test -p crossagents-api-types --lib --locked
           git diff --exit-code packages/protocol/bindings/
 
-  gui:
-    name: GUI Typecheck & Tests
+      - name: Hub unit & contract tests
+        run: |
+          cargo test -p crossagents-hub --lib compute_hub_summary --locked
+          cargo test -p crossagents-hub --test hub_purify --test devices --locked
+
+      - name: Android native pool & WASM tests
+        run: |
+          cargo test --manifest-path apps/android/src-tauri/Cargo.toml
+          cargo test --manifest-path apps/android/wasm/Cargo.toml
+
+  tauri-desktop:
+    name: Desktop Tauri Check & Multi-Hub Pool Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/gui/src-tauri
+
+      - name: Desktop Tauri check
+        run: cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+
+      - name: Desktop Tauri multi-host pool tests
+        run: cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+
+  gui:
+    name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -60,9 +105,15 @@ jobs:
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
 
-      - name: 7-Axis Architecture & Anti-Rot Guard (fast fail)
+      - name: 8-Axis Architecture & Anti-Rot Guard (fast fail)
         run: node scripts/arch-guard.mjs
+
+      - name: Arch-Guard self-tests
+        run: node --test scripts/arch-guard.test.mjs
 
       - run: npm --prefix apps/gui ci
       - run: npm --prefix apps/gui run typecheck
       - run: npm --prefix apps/gui test
+      - run: npm --prefix apps/gui run build
+      - run: npm --prefix apps/gui run build:android
+      - run: npm --prefix apps/gui run test:e2e

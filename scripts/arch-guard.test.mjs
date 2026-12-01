@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  checkLegacyTerminology,
+  checkTauriIpcContracts,
+  checkUseSyncExternalStoreStability,
+  runArchGuard,
+} from "./arch-guard.mjs";
+
+function makeTempRepo(files) {
+  const root = mkdtempSync(join(tmpdir(), "arch-guard-test-"));
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = join(root, rel);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    writeFileSync(abs, content, "utf8");
+  }
+  return root;
+}
+
+test("checkTauriIpcContracts passes on the real repository", () => {
+  const res = checkTauriIpcContracts();
+  assert.equal(res.ok, true, `unexpected IPC violations:\n${res.failures.join("\n")}`);
+  assert.ok(res.checkedCalls >= 50, `expected >= 50 checked IPC calls, got ${res.checkedCalls}`);
+  assert.ok(res.counts.desktop.registered >= 40, "expected desktop commands registered");
+  assert.ok(res.counts.android.registered >= 8, "expected android commands registered");
+});
+
+test("checkTauriIpcContracts catches missing required param, unknown command, and unknown param", () => {
+  const root = makeTempRepo({
+    "apps/gui/src-tauri/src/main.rs": `
+      #[tauri::command]
+      pub async fn connection_switch_host(
+        app: AppHandle,
+        window: Window,
+        webview: Webview,
+        state: State<'_, Remote>,
+        host_id: String,
+        optional_flag: Option<bool>,
+      ) -> Result<(), String> { Ok(()) }
+
+      fn main() {
+        let _ = tauri::generate_handler![connection_switch_host];
+      }
+    `,
+    "apps/gui/src/tauriBridge.ts": `
+      export function install() {
+        void switchConnection("connection_switch_host", { hostId: "h1" });
+        void invoke("connection_switch_host", { hostId: "h1", extraBogus: true });
+        void invoke("does_not_exist", {});
+      }
+    `,
+    "apps/android/src-tauri/src/lib.rs": `
+      #[tauri::command]
+      async fn link_request(
+        state: State<'_, LinkPool>,
+        session_id: u64,
+        method: String,
+        path: String,
+        body: Option<String>,
+      ) -> Result<(), String> { Ok(()) }
+
+      pub fn run() {
+        tauri::Builder::default().invoke_handler(tauri::generate_handler![link_request]);
+      }
+    `,
+    "apps/gui/src/remote/nativeBridge.ts": `
+      export async function call(tauri: any) {
+        // Missing required sessionId!
+        return tauri.invoke("link_request", { method: "GET", path: "/v1/info" });
+      }
+    `,
+  });
+
+  try {
+    const res = checkTauriIpcContracts(root);
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.failures.some((f) => f.includes("link_request") && f.includes("missing required param 'sessionId'")),
+      `expected missing sessionId failure, got:\n${res.failures.join("\n")}`,
+    );
+    assert.ok(
+      res.failures.some((f) => f.includes("does_not_exist") && f.includes("not registered")),
+      `expected unknown command failure, got:\n${res.failures.join("\n")}`,
+    );
+    assert.ok(
+      res.failures.some((f) => f.includes("connection_switch_host") && f.includes("unknown param 'extraBogus'")),
+      `expected unknown param failure, got:\n${res.failures.join("\n")}`,
+    );
+    assert.equal(res.failures.length, 3, `expected exactly 3 failures, got:\n${res.failures.join("\n")}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkUseSyncExternalStoreStability catches inline functions and allows stable subscribes", () => {
+  const badArrow = `
+    export function useBad() {
+      return useSyncExternalStore((l) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      }, getSnap);
+    }
+  `;
+  assert.equal(checkUseSyncExternalStoreStability(badArrow, "bad.ts").length, 1);
+
+  const badGenericArrow = `
+    const s = useSyncExternalStore<Snap>(l => subscribe(l), getSnap);
+  `;
+  assert.equal(checkUseSyncExternalStoreStability(badGenericArrow, "bad2.ts").length, 1);
+
+  const badFnExpr = `
+    const s = useSyncExternalStore(function(l) { return () => {}; }, getSnap);
+  `;
+  assert.equal(checkUseSyncExternalStoreStability(badFnExpr, "bad3.ts").length, 1);
+
+  const goodStable = `
+    // useSyncExternalStore((l) => {}, getSnap)
+    const a = useSyncExternalStore(subscribe, () => snap);
+    const b = useSyncExternalStore<Snap>(cache ? cache.subscribe : NOOP, () => snap);
+    const c = useSyncExternalStore(subscribeMedia(query), () => matchMedia(query).matches);
+  `;
+  assert.deepEqual(checkUseSyncExternalStoreStability(goodStable, "good.ts"), []);
+});
+
+test("checkLegacyTerminology catches legacy strings/JSX while ignoring comments and Rust #[cfg(test)]", () => {
+  const badTs = `
+    // 旧中心注释应该被忽略
+    /* 远端执行节点 块注释也应忽略 */
+    export const label = "正在连接中心";
+    export const jsx = <span>远端执行节点 · 0 在线</span>;
+  `;
+  const tsHits = checkLegacyTerminology(badTs, "bad.tsx", { isRust: false });
+  assert.equal(tsHits.length, 2, `expected 2 hits, got: ${tsHits.join("; ")}`);
+
+  const cleanTs = `
+    // 旧中心迁移到主机术语
+    /* 远端执行节点已删除 */
+    export const label = "正在连接主机";
+  `;
+  assert.deepEqual(checkLegacyTerminology(cleanTs, "clean.ts", { isRust: false }), []);
+
+  const rustWithLifetimeAndTest = `
+    // 旧中心注释
+    pub fn ok<'a>(state: State<'_, Remote>) -> &'a str {
+      "主机在线"
+    }
+    #[cfg(test)]
+    mod tests {
+      #[test]
+      fn no_legacy() {
+        assert!(!"主机在线".contains("中心"));
+      }
+    }
+  `;
+  assert.deepEqual(checkLegacyTerminology(rustWithLifetimeAndTest, "ok.rs", { isRust: true }), []);
+
+  const badRust = `
+    pub fn bad(state: State<'_, Remote>) -> &'static str {
+      "正在连接中心"
+    }
+  `;
+  assert.equal(checkLegacyTerminology(badRust, "bad.rs", { isRust: true }).length, 1);
+});
+
+test("runArchGuard passes all 8 axes with cargo metadata on the real repository", () => {
+  const res = runArchGuard({ requireCargo: true, quiet: true });
+  assert.equal(res.results.length, 8, "expected 8 axes");
+  assert.equal(res.ok, true, `arch-guard failed:\n${res.failures.join("\n")}`);
+});

@@ -182,10 +182,10 @@ test("Guard 5: GUI shared stores, catalog events, and extracted modules stay int
   assert.equal(settingRowTsx.includes("./SettingRow.module.css"), true);
 });
 
-test("Guard 6: 7-axis CI anti-rot engine passes all structural, complexity, parity, runtime, migration, security, and hygiene checks", () => {
+test("Guard 6: 8-axis CI anti-rot engine passes all structural, complexity, parity, runtime, migration, security, hygiene, and CI wiring checks", () => {
   const out = execFileSync(process.execPath, [join(repoRoot, "scripts/arch-guard.mjs")], {
     cwd: repoRoot,
     encoding: "utf8",
   });
-  assert.equal(out.includes("all 7 axes PASS"), true, out);
+  assert.equal(out.includes("all 8 axes PASS"), true, out);
 });

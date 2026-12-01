@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CrossAgents 7-Axis Industrial CI Anti-Rot Guard Engine.
+ * CrossAgents 8-Axis Industrial CI Anti-Rot Guard Engine.
  * Zero external dependencies (pure Node 22+ built-ins).
  *
  * Usage:
@@ -51,7 +51,7 @@ function rustProdCode(src) {
 }
 
 // Strips line and block comments from Rust/TS source while preserving string literals.
-function stripComments(src, { lineComments = true, blockComments = true, backticks = false } = {}) {
+function stripComments(src, { lineComments = true, blockComments = true, backticks = false, rust = false } = {}) {
   let out = "";
   let i = 0;
   const n = src.length;
@@ -63,15 +63,58 @@ function stripComments(src, { lineComments = true, blockComments = true, backtic
       continue;
     }
     if (blockComments && ch === "/" && next === "*") {
+      let depth = 1;
       i += 2;
-      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+      while (i < n && depth > 0) {
+        if (rust && src[i] === "/" && src[i + 1] === "*") {
+          depth++;
+          i += 2;
+          continue;
+        }
+        if (src[i] === "*" && src[i + 1] === "/") {
+          depth--;
+          i += 2;
+          continue;
+        }
         if (src[i] === "\n") out += "\n";
         i++;
       }
-      i += 2;
       continue;
     }
-    if (ch === '"' || ch === "'" || (backticks && ch === "`")) {
+    if (rust && ch === "r" && (next === '"' || next === "#")) {
+      let j = i + 1;
+      while (j < n && src[j] === "#") j++;
+      if (src[j] === '"') {
+        const hashes = j - (i + 1);
+        const endSeq = `"${"#".repeat(hashes)}`;
+        const endIdx = src.indexOf(endSeq, j + 1);
+        if (endIdx !== -1) {
+          out += src.slice(i, endIdx + endSeq.length);
+          i = endIdx + endSeq.length;
+          continue;
+        }
+      }
+    }
+    if (rust && ch === "'") {
+      // Only treat Rust char literals ('x' or '\n' / '\u{...}') as quoted, never lifetimes ('a, '_).
+      if (next === "\\") {
+        let j = i + 2;
+        while (j < n && src[j] !== "'" && src[j] !== "\n" && j - i < 12) j++;
+        if (src[j] === "'") {
+          out += src.slice(i, j + 1);
+          i = j + 1;
+          continue;
+        }
+      } else if (next && next !== "\n" && src[i + 2] === "'") {
+        out += src.slice(i, i + 3);
+        i += 3;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '"' || (!rust && ch === "'") || (backticks && ch === "`")) {
       const quote = ch;
       out += ch;
       i++;
@@ -370,12 +413,28 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     "crossagents-orchestrator",
     "crossagents-drivers",
     "crossagents-plugins",
-    "crossagents-node-proto",
-    "crossagents-node",
   ]) {
     const entry = graph.get(crate);
     if (entry?.all.has("crossagents-hub")) {
       failures.push(`Rust DAG: '${crate}' must NEVER depend on 'crossagents-hub'`);
+    }
+  }
+  // Forbidden resurrection check for deleted subordinate-node cluster
+  for (const legacyPath of [
+    "crates/node",
+    "crates/node-proto",
+    "crates/hub/src/nodes",
+    "crates/hub/src/api/nodes.rs",
+    "crates/cli/src/cmd/node.rs",
+    "apps/gui/src/nodes.ts",
+  ]) {
+    if (existsSync(resolve(root, legacyPath))) {
+      failures.push(`Forbidden legacy resurrection: '${legacyPath}' must not exist (subordinate-node architecture deleted)`);
+    }
+  }
+  for (const legacyCrate of ["crossagents-node", "crossagents-node-proto"]) {
+    if (graph.has(legacyCrate)) {
+      failures.push(`Forbidden legacy resurrection: workspace crate '${legacyCrate}' must not exist`);
     }
   }
   // Cycle check on normal crate dependencies
@@ -409,6 +468,10 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     { name: "features/session", prefix: "apps/gui/src/features/session/", allowed: new Set(["apps/gui/src/features/session/index.ts"]) },
     { name: "features/home", prefix: "apps/gui/src/features/home/", allowed: new Set(["apps/gui/src/features/home/index.ts"]) },
     { name: "features/connection", prefix: "apps/gui/src/features/connection/", allowed: new Set(["apps/gui/src/features/connection/index.ts"]) },
+    { name: "features/hosts", prefix: "apps/gui/src/features/hosts/", allowed: new Set(["apps/gui/src/features/hosts/index.ts"]) },
+    { name: "features/conversation-list", prefix: "apps/gui/src/features/conversation-list/", allowed: new Set(["apps/gui/src/features/conversation-list/index.ts"]) },
+    { name: "features/wait", prefix: "apps/gui/src/features/wait/", allowed: new Set(["apps/gui/src/features/wait/index.ts"]) },
+    { name: "features/settings", prefix: "apps/gui/src/features/settings/", allowed: new Set(["apps/gui/src/features/settings/index.ts"]) },
     { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
   ];
   for (const barrel of barrels) {
@@ -441,7 +504,7 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     const files = walkFiles(root, `crates/hub/src/${dom}`, (p) => p.endsWith(".rs") && !p.endsWith("/mod.rs") && !isRustTestFile(p));
     let count = 0;
     for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
       count += (prod.match(pubDeclRe) || []).length;
     }
     pubSummary[dom] = count;
@@ -490,10 +553,15 @@ function checkAxis2(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
 
-  // 2a. Rust non-test file size budget (> 650 LOC)
+  // 2a. Rust non-test file size budget (> 650 LOC) across ALL Rust crates (zero blind spots)
   const rustMax = ratchet.axis2.rustMaxLoc;
   const rustOver = {};
-  const rsFiles = walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p));
+  const rsFiles = [
+    ...walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
   for (const f of rsFiles) {
     const prod = rustProdCode(readFileSync(resolve(root, f), "utf8"));
     const loc = prod.split("\n").length;
@@ -534,6 +602,383 @@ function checkAxis2(root, ratchet, guiGraph) {
   };
 }
 
+function snakeToCamel(name) {
+  return name.replace(/^_+/, "").replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase());
+}
+
+function splitTopLevel(src, sep = ",", { trackAngles = false, rust = false } = {}) {
+  const parts = [];
+  let start = 0;
+  let parens = 0;
+  let braces = 0;
+  let brackets = 0;
+  let angles = 0;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"' || (!rust && (ch === "'" || ch === "`"))) {
+      const q = ch;
+      i++;
+      while (i < src.length) {
+        if (src[i] === "\\" && i + 1 < src.length) {
+          i += 2;
+          continue;
+        }
+        if (src[i] === q) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "(") parens++;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (ch === "{") braces++;
+    else if (ch === "}") braces = Math.max(0, braces - 1);
+    else if (ch === "[") brackets++;
+    else if (ch === "]") brackets = Math.max(0, brackets - 1);
+    else if (trackAngles && ch === "<") angles++;
+    else if (trackAngles && ch === ">" && src[i - 1] !== "=") angles = Math.max(0, angles - 1);
+    else if (ch === sep && parens === 0 && braces === 0 && brackets === 0 && angles === 0) {
+      parts.push(src.slice(start, i));
+      start = i + 1;
+    }
+    i++;
+  }
+  parts.push(src.slice(start));
+  return parts;
+}
+
+function findMatchingDelim(src, openIdx, openCh, closeCh, { rust = false, ignoreArrowGt = false } = {}) {
+  let depth = 0;
+  let i = openIdx;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '"' || (!rust && (ch === "'" || ch === "`"))) {
+      const q = ch;
+      i++;
+      while (i < src.length) {
+        if (src[i] === "\\" && i + 1 < src.length) {
+          i += 2;
+          continue;
+        }
+        if (src[i] === q) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === openCh) depth++;
+    else if (ch === closeCh && !(ignoreArrowGt && src[i - 1] === "=")) {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+function parseRustTauriCommands(root, rustSrcDir) {
+  const files = walkFiles(root, rustSrcDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  const registered = new Set();
+  const commands = new Map();
+
+  for (const f of files) {
+    const clean = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+
+    // Registered commands in tauri::generate_handler![ ... ]
+    const handlerRe = /tauri::generate_handler!\s*\[([\s\S]*?)\]/g;
+    let hm;
+    while ((hm = handlerRe.exec(clean)) !== null) {
+      for (const rawEntry of hm[1].split(",")) {
+        const entry = rawEntry.trim();
+        if (!entry) continue;
+        const cmdName = entry.split("::").pop()?.trim();
+        if (cmdName) registered.add(cmdName);
+      }
+    }
+
+    // #[tauri::command] fn definitions
+    const cmdAttrRe = /#\[tauri::command(?:\(([^)]*)\))?\]/g;
+    let am;
+    while ((am = cmdAttrRe.exec(clean)) !== null) {
+      const attrArgs = am[1] ?? "";
+      const keepSnake = /rename_all\s*=\s*"snake_case"/.test(attrArgs);
+      let pos = am.index + am[0].length;
+      // Skip whitespace and any intervening #[...] attributes
+      while (pos < clean.length) {
+        while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+        if (clean[pos] === "#" && clean[pos + 1] === "[") {
+          const endAttr = findMatchingDelim(clean, pos + 1, "[", "]", { rust: true });
+          if (endAttr === -1) break;
+          pos = endAttr + 1;
+          continue;
+        }
+        break;
+      }
+      const fnMatch = clean
+        .slice(pos)
+        .match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:<[^>]*>)?\s*\(/);
+      if (!fnMatch) continue;
+      const fnName = fnMatch[1];
+      const openParen = pos + fnMatch[0].length - 1;
+      const closeParen = findMatchingDelim(clean, openParen, "(", ")", { rust: true });
+      if (closeParen === -1) continue;
+
+      const paramList = clean.slice(openParen + 1, closeParen);
+      const params = new Map();
+      for (const rawParam of splitTopLevel(paramList, ",", { trackAngles: true, rust: true })) {
+        let p = rawParam.trim();
+        if (!p) continue;
+        // Strip leading parameter attributes like #[allow(...)]
+        while (p.startsWith("#[")) {
+          const end = findMatchingDelim(p, 1, "[", "]", { rust: true });
+          if (end === -1) break;
+          p = p.slice(end + 1).trim();
+        }
+        const colonIdx = p.indexOf(":");
+        if (colonIdx === -1) continue;
+        const rustName = p.slice(0, colonIdx).trim().replace(/^mut\s+/, "").trim();
+        const rustType = p.slice(colonIdx + 1).trim();
+        const cleanType = rustType.replace(/^&(?:'[a-zA-Z0-9_]+\s+)?(?:mut\s+)?/, "").trim();
+        if (/^(?:(?:tauri::)?(?:ipc::)?)(?:State|AppHandle|Window|Webview|WebviewWindow|Request)\b/.test(cleanType)) {
+          continue;
+        }
+        const optional = /^(?:(?:std|core)::option::)?Option\s*</.test(cleanType);
+        const jsName = keepSnake ? rustName : snakeToCamel(rustName);
+        params.set(jsName, { rustName, optional, type: rustType });
+      }
+      commands.set(fnName, { file: f, params });
+    }
+  }
+
+  return { registered, commands };
+}
+
+function parseTsIpcCalls(src, fnNames) {
+  const clean = stripComments(src, { backticks: true });
+  const calls = [];
+  const fnRe = new RegExp(`\\b(${fnNames.join("|")})\\b`, "g");
+  let m;
+  while ((m = fnRe.exec(clean)) !== null) {
+    // Skip function declarations like `function switchConnection(...)`
+    const before = clean.slice(Math.max(0, m.index - 20), m.index);
+    if (/\bfunction\s+$/.test(before)) continue;
+
+    let pos = m.index + m[0].length;
+    while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    if (clean[pos] === "<") {
+      const endGeneric = findMatchingDelim(clean, pos, "<", ">", { ignoreArrowGt: true });
+      if (endGeneric === -1) continue;
+      pos = endGeneric + 1;
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    }
+    if (clean[pos] !== "(") continue;
+    const closeParen = findMatchingDelim(clean, pos, "(", ")");
+    if (closeParen === -1) continue;
+
+    const args = splitTopLevel(clean.slice(pos + 1, closeParen), ",").map((s) => s.trim());
+    const cmdMatch = args[0]?.match(/^["']([^"']+)["']$/);
+    if (!cmdMatch) continue;
+    const command = cmdMatch[1];
+
+    const second = args[1] ?? "";
+    const keys = new Set();
+    let hasSpread = false;
+    if (second === "") {
+      // No args object passed (equivalent to {})
+    } else if (second.startsWith("{") && second.endsWith("}")) {
+      const entries = splitTopLevel(second.slice(1, -1), ",");
+      for (const rawEntry of entries) {
+        const entry = rawEntry.trim();
+        if (!entry) continue;
+        if (entry.startsWith("...")) {
+          hasSpread = true;
+          continue;
+        }
+        const kv = entry.match(/^(?:["']([^"']+)["']|([A-Za-z_$][A-Za-z0-9_$]*))\s*:/);
+        if (kv) {
+          keys.add(kv[1] || kv[2]);
+          continue;
+        }
+        const short = entry.match(/^([A-Za-z_$][A-Za-z0-9_$]*)$/);
+        if (short) keys.add(short[1]);
+      }
+    } else {
+      // Forwarding wrapper with a dynamic args identifier
+      continue;
+    }
+
+    calls.push({ fn: m[1], command, keys, hasSpread });
+  }
+  return calls;
+}
+
+/**
+ * Axis 3d: Statically verifies TS->Rust Tauri IPC command names and parameter contracts
+ * across both Desktop (`tauriBridge.ts` <-> `apps/gui/src-tauri/src`) and Android
+ * (`nativeBridge.ts` <-> `apps/android/src-tauri/src`).
+ */
+export function checkTauriIpcContracts(root = DEFAULT_ROOT) {
+  const pairs = [
+    {
+      label: "desktop",
+      rustDir: "apps/gui/src-tauri/src",
+      tsFile: "apps/gui/src/tauriBridge.ts",
+      fnNames: ["invoke", "switchConnection", "changeConnection"],
+    },
+    {
+      label: "android",
+      rustDir: "apps/android/src-tauri/src",
+      tsFile: "apps/gui/src/remote/nativeBridge.ts",
+      fnNames: ["invoke"],
+    },
+  ];
+
+  const failures = [];
+  let checkedCalls = 0;
+  const counts = {};
+
+  for (const pair of pairs) {
+    const absRust = resolve(root, pair.rustDir);
+    const absTs = resolve(root, pair.tsFile);
+    if (!existsSync(absRust) || !existsSync(absTs)) {
+      failures.push(`IPC contract (${pair.label}): missing '${!existsSync(absRust) ? pair.rustDir : pair.tsFile}'`);
+      continue;
+    }
+    const { registered, commands } = parseRustTauriCommands(root, pair.rustDir);
+    const tsSrc = readFileSync(absTs, "utf8");
+    const calls = parseTsIpcCalls(tsSrc, pair.fnNames);
+    counts[pair.label] = { registered: registered.size, calls: calls.length };
+
+    if (registered.size === 0) {
+      failures.push(`IPC contract (${pair.label}): no commands found in tauri::generate_handler! under ${pair.rustDir}`);
+    }
+    if (calls.length === 0) {
+      failures.push(`IPC contract (${pair.label}): no static IPC calls found in ${pair.tsFile}`);
+    }
+
+    for (const cmd of registered) {
+      if (!commands.has(cmd)) {
+        failures.push(`IPC contract (${pair.label}): handler '${cmd}' in generate_handler! has no matching #[tauri::command] fn`);
+      }
+    }
+
+    for (const call of calls) {
+      checkedCalls++;
+      if (!registered.has(call.command)) {
+        failures.push(`IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}', which is not registered in tauri::generate_handler!`);
+        continue;
+      }
+      const def = commands.get(call.command);
+      if (!def || call.hasSpread) continue;
+
+      for (const [jsName, param] of def.params) {
+        if (!param.optional && !call.keys.has(jsName)) {
+          failures.push(
+            `IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}' missing required param '${jsName}' (Rust: ${param.rustName}: ${param.type})`,
+          );
+        }
+      }
+      for (const key of call.keys) {
+        if (!def.params.has(key)) {
+          failures.push(
+            `IPC contract (${pair.label}): ${pair.tsFile} invokes '${call.command}' with unknown param '${key}' (expected: [${[...def.params.keys()].join(", ")}])`,
+          );
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures, checkedCalls, counts };
+}
+
+/**
+ * Axis 4d: Ensures every React 19 `useSyncExternalStore(...)` passes a stable subscribe
+ * reference (never an inline arrow function or `function` literal as its 1st argument).
+ */
+export function checkUseSyncExternalStoreStability(src, file = "<input>") {
+  const clean = stripComments(src, { backticks: true });
+  const violations = [];
+  const re = /\buseSyncExternalStore\b/g;
+  let m;
+  while ((m = re.exec(clean)) !== null) {
+    let pos = m.index + m[0].length;
+    while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    if (clean[pos] === "<") {
+      const endGeneric = findMatchingDelim(clean, pos, "<", ">", { ignoreArrowGt: true });
+      if (endGeneric === -1) continue;
+      pos = endGeneric + 1;
+      while (pos < clean.length && /\s/.test(clean[pos])) pos++;
+    }
+    if (clean[pos] !== "(") continue;
+    const closeParen = findMatchingDelim(clean, pos, "(", ")");
+    if (closeParen === -1) continue;
+    const args = splitTopLevel(clean.slice(pos + 1, closeParen), ",");
+    const firstArg = (args[0] ?? "").trim();
+    if (!firstArg) continue;
+
+    let unstable = /^(?:async\s+)?function\b/.test(firstArg);
+    if (!unstable) {
+      // Detect any top-level arrow `=>` (depth 0 outside (), [], {}, strings) in arg 1.
+      let p = 0;
+      let b = 0;
+      let k = 0;
+      for (let i = 0; i < firstArg.length - 1; i++) {
+        const ch = firstArg[i];
+        if (ch === '"' || ch === "'" || ch === "`") {
+          const q = ch;
+          i++;
+          while (i < firstArg.length) {
+            if (firstArg[i] === "\\" && i + 1 < firstArg.length) {
+              i += 2;
+              continue;
+            }
+            if (firstArg[i] === q) break;
+            i++;
+          }
+          continue;
+        }
+        if (ch === "(") p++;
+        else if (ch === ")") p = Math.max(0, p - 1);
+        else if (ch === "{") b++;
+        else if (ch === "}") b = Math.max(0, b - 1);
+        else if (ch === "[") k++;
+        else if (ch === "]") k = Math.max(0, k - 1);
+        else if (ch === "=" && firstArg[i + 1] === ">" && p === 0 && b === 0 && k === 0) {
+          unstable = true;
+          break;
+        }
+      }
+    }
+    if (unstable) {
+      const line = clean.slice(0, m.index).split("\n").length;
+      violations.push(`React 19 useSyncExternalStore unstable inline subscribe in ${file}:${line}`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * Axis 6d: Detects banned legacy subordinate-node/hub copy (`中心`, `远端执行节点`) in
+ * comment-stripped production TS/TSX or Rust source.
+ */
+export function checkLegacyTerminology(src, file = "<input>", { isRust = false } = {}) {
+  const prod = isRust ? rustProdCode(src) : src;
+  const clean = stripComments(prod, { backticks: !isRust, rust: isRust });
+  const violations = [];
+  const bannedRe = /中心|远端执行节点/g;
+  let m;
+  while ((m = bannedRe.exec(clean)) !== null) {
+    const line = clean.slice(0, m.index).split("\n").length;
+    violations.push(`Legacy terminology '${m[0]}' in ${file}:${line}`);
+  }
+  return violations;
+}
+
 function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
@@ -557,7 +1002,7 @@ function checkAxis3(root, ratchet, guiGraph) {
     }
   }
 
-  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/];
+  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/, /\/v1\/nodes\b/];
   for (const r of routes) {
     for (const re of forbiddenRoutes) {
       if (re.test(r.path)) {
@@ -657,10 +1102,25 @@ function checkAxis3(root, ratchet, guiGraph) {
     failures.push(`CSS orphan file: ${f} is not imported anywhere in apps/gui/src/`);
   }
 
+  // 3d. Cross-Boundary Tauri IPC Contract Parity (Desktop + Android)
+  const ipc = checkTauriIpcContracts(root);
+  failures.push(...ipc.failures);
+
+  // 3e. No Raw serde_json::Value Hub Payload Guessing in apps/gui/src-tauri/src/remote/
+  const remoteRsFiles = walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let rawJsonValueHits = 0;
+  for (const f of remoteRsFiles) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    if (/\bserde_json::Value\b/.test(prod) || /use\s+serde_json::\{[^}]*\bValue\b/.test(prod)) {
+      rawJsonValueHits++;
+      failures.push(`Typed boundary: ${f} must not parse Hub payloads via raw serde_json::Value`);
+    }
+  }
+
   return {
     failures,
     notes,
-    summary: `routes=${routes.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `routes=${routes.length}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }
 
@@ -696,7 +1156,7 @@ function checkAxis4(root, ratchet, guiGraph) {
     const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
     let count = 0;
     for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
       count += (prod.match(/reqwest::Client::new\s*\(/g) || []).length;
     }
     reqwestSummary[crateDir] = count;
@@ -715,7 +1175,7 @@ function checkAxis4(root, ratchet, guiGraph) {
     const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
     let count = 0;
     for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
       count += (prod.match(/\.unwrap\(\)/g) || []).length;
     }
     unwrapSummary[crateDir] = count;
@@ -753,7 +1213,17 @@ function checkAxis4(root, ratchet, guiGraph) {
     ratchet.axis4.guiEventCallbackResetAll,
   );
 
-  // 4d. No window.innerHeight in ui/floating.ts placeFloating
+  // 4d. React 19 useSyncExternalStore Stable Subscribe Guard
+  let unstableSyncStores = 0;
+  for (const f of prodFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    if (!src.includes("useSyncExternalStore")) continue;
+    const hits = checkUseSyncExternalStoreStability(src, f);
+    unstableSyncStores += hits.length;
+    failures.push(...hits);
+  }
+
+  // 4e. No window.innerHeight in ui/floating.ts placeFloating
   const floatingSrc = stripComments(readFileSync(resolve(root, "apps/gui/src/ui/floating.ts"), "utf8"), { backticks: true });
   const placeMatch = floatingSrc.match(/export function placeFloating[\s\S]*?\n\}/);
   if (!placeMatch) {
@@ -770,7 +1240,7 @@ function checkAxis4(root, ratchet, guiGraph) {
     ratchet.axis4.floatingWindowInnerHeight,
   );
 
-  // 4e. Workspace Rust Clippy Lints in Cargo.toml
+  // 4f. Workspace Rust Clippy Lints in Cargo.toml
   const cargoToml = readFileSync(resolve(root, "Cargo.toml"), "utf8");
   for (const lint of ["await_holding_lock", "dbg_macro", "todo", "unimplemented"]) {
     const re = new RegExp(`^\\s*${lint}\\s*=\\s*"deny"`, "m");
@@ -782,7 +1252,7 @@ function checkAxis4(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `reqwestNew=${JSON.stringify(reqwestSummary)}, unwraps=${JSON.stringify(unwrapSummary)}, eventReset=${totalEventReset}`,
+    summary: `reqwestNew=${JSON.stringify(reqwestSummary)}, unwraps=${JSON.stringify(unwrapSummary)}, eventReset=${totalEventReset}, unstableSyncStores=${unstableSyncStores}`,
   };
 }
 
@@ -810,7 +1280,7 @@ function checkAxis5(root, ratchet) {
   const sqliteSrcFiles = walkFiles(root, "crates/store-sqlite/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
   let whereJsonExtract = 0;
   for (const f of sqliteSrcFiles) {
-    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")));
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
     whereJsonExtract += (prod.match(/\bWHERE\b[^;"\n]*\bjson_extract\s*\(/gi) || []).length;
   }
   checkScalarRatchet(
@@ -828,7 +1298,7 @@ function checkAxis5(root, ratchet) {
   };
 }
 
-function checkAxis6(root) {
+function checkAxis6(root, guiGraph) {
   const failures = [];
 
   // 6a. Forbidden legacy mobile CSS files
@@ -865,10 +1335,34 @@ function checkAxis6(root) {
     failures.push("apps/gui/src/app/AppShell.module.css must not use persistent will-change: transform");
   }
 
+  // 6d. Zero legacy "中心" / "远端执行节点" user-facing strings across prod TS/TSX & Rust
+  let legacyTermHits = 0;
+  const prodTsFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  for (const f of prodTsFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    if (!/中心|远端执行节点/.test(src)) continue;
+    const hits = checkLegacyTerminology(src, f, { isRust: false });
+    legacyTermHits += hits.length;
+    failures.push(...hits);
+  }
+  const prodRustFiles = [
+    ...walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
+  for (const f of prodRustFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    if (!/中心|远端执行节点/.test(src)) continue;
+    const hits = checkLegacyTerminology(src, f, { isRust: true });
+    legacyTermHits += hits.length;
+    failures.push(...hits);
+  }
+
   return {
     failures,
     notes: [],
-    summary: "no phone/mobile.css, strict CSP, no AppShell will-change: transform",
+    summary: `no phone/mobile.css, strict CSP, no AppShell will-change: transform, legacyTerms=${legacyTermHits}`,
   };
 }
 
@@ -925,6 +1419,71 @@ function checkAxis7(root, ratchet) {
   };
 }
 
+function checkAxis8(root) {
+  const failures = [];
+
+  // 8a. Critical contract test files must exist
+  const requiredTests = [
+    "crates/hub/tests/hub_purify.rs",
+    "apps/gui/src-tauri/src/remote/tests.rs",
+    "apps/android/src-tauri/src/pool.rs",
+    "apps/gui/src/lib/hostScope.test.ts",
+    "apps/gui/src/remote/slotMachine.test.ts",
+    "apps/gui/src/remote/remoteBridge.test.ts",
+    "apps/gui/scripts/e2e-multihost.mjs",
+    "scripts/arch-guard.test.mjs",
+  ];
+  let presentTests = 0;
+  for (const rel of requiredTests) {
+    if (existsSync(resolve(root, rel))) {
+      presentTests++;
+    } else {
+      failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
+    }
+  }
+
+  // 8b. apps/gui/package.json must wire remote tests & E2E script
+  const pkgPath = resolve(root, "apps/gui/package.json");
+  if (!existsSync(pkgPath)) {
+    failures.push("Baseline test pyramid: missing apps/gui/package.json");
+  } else {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const testScript = String(pkg.scripts?.test ?? "");
+    if (!testScript.includes("src/remote/*.test.ts")) {
+      failures.push("Baseline test pyramid: apps/gui/package.json scripts.test must include 'src/remote/*.test.ts'");
+    }
+    if (!pkg.scripts?.["test:e2e"]) {
+      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e']");
+    }
+  }
+
+  // 8c. .github/workflows/ci.yml must run Hub, Android, Desktop Tauri, GUI, and E2E tests
+  const ciPath = resolve(root, ".github/workflows/ci.yml");
+  if (!existsSync(ciPath)) {
+    failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
+  } else {
+    const ci = readFileSync(ciPath, "utf8");
+    const requiredChecks = [
+      { label: "Hub tests", re: /cargo\s+test\s+-p\s+crossagents-hub\b/ },
+      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
+      { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
+      { label: "E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
+    ];
+    for (const check of requiredChecks) {
+      if (!check.re.test(ci)) {
+        failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
+      }
+    }
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: `contractTests=${presentTests}/${requiredTests.length}, ciWired=${failures.length === 0}`,
+  };
+}
+
 export function runArchGuard({ root = DEFAULT_ROOT, requireCargo = false, quiet = false } = {}) {
   const t0 = performance.now();
   const ratchet = JSON.parse(readFileSync(resolve(root, "scripts/arch-ratchet.json"), "utf8"));
@@ -933,11 +1492,12 @@ export function runArchGuard({ root = DEFAULT_ROOT, requireCargo = false, quiet 
   const axes = [
     ["Axis 1 (Boundaries & Coupling)", () => checkAxis1(root, ratchet, guiGraph, requireCargo)],
     ["Axis 2 (Size & Export Budgets)", () => checkAxis2(root, ratchet, guiGraph)],
-    ["Axis 3 (Parity, Types & Dead Code)", () => checkAxis3(root, ratchet, guiGraph)],
-    ["Axis 4 (Runtime & Concurrency)", () => checkAxis4(root, ratchet, guiGraph)],
+    ["Axis 3 (Parity, Types, IPC & Dead Code)", () => checkAxis3(root, ratchet, guiGraph)],
+    ["Axis 4 (Runtime, Concurrency & React-19)", () => checkAxis4(root, ratchet, guiGraph)],
     ["Axis 5 (Data & Migration Safety)", () => checkAxis5(root, ratchet)],
-    ["Axis 6 (Cross-Platform UI & CSP)", () => checkAxis6(root)],
+    ["Axis 6 (Cross-Platform UI, CSP & Copy)", () => checkAxis6(root, guiGraph)],
     ["Axis 7 (Test Pyramid & Hygiene)", () => checkAxis7(root, ratchet)],
+    ["Axis 8 (Baseline Test Pyramid & CI Wiring)", () => checkAxis8(root)],
   ];
 
   const allFailures = [];
@@ -961,7 +1521,7 @@ export function runArchGuard({ root = DEFAULT_ROOT, requireCargo = false, quiet 
       console.error(`\nArch-Guard FAILED (${allFailures.length} violations, ${totalMs}ms):`);
       for (const f of allFailures) console.error(`  - ${f}`);
     } else {
-      console.log(`\nArch-Guard: all 7 axes PASS in ${totalMs}ms.`);
+      console.log(`\nArch-Guard: all 8 axes PASS in ${totalMs}ms.`);
     }
   }
 
