@@ -337,6 +337,7 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
         config: serde_json::json!({ "account": account.id }),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         profile: Default::default(),
         topic: None,
         archived_at: None,

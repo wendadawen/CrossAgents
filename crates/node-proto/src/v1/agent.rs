@@ -291,6 +291,7 @@ impl From<WireAgent> for core::Agent {
             config: v.config,
             status: v.status.into(),
             created_at: v.created_at,
+            updated_at: v.created_at,
             profile: v.profile.into(),
             topic: v.topic,
             archived_at: v.archived_at,

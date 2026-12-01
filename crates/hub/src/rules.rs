@@ -97,6 +97,7 @@ mod tests {
             config,
             status: AgentStatus::Stopped,
             created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
             profile: AgentProfile::default(),
             topic: None,
             archived_at: None,

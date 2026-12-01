@@ -64,6 +64,8 @@ pub struct Agent {
     pub config: serde_json::Value,
     pub status: AgentStatus,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub updated_at: DateTime<Utc>,
     /// Who the agent is to people and to itself.
     #[serde(default)]
     pub profile: AgentProfile,
@@ -455,6 +457,10 @@ pub struct Work {
     pub team: Vec<AgentId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Set while the work group is archived; restoring clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub archived_at: Option<DateTime<Utc>>,
 }
 
 /// Whether the project's checks verified a run: no results is
@@ -1144,6 +1150,7 @@ mod tests {
 
     #[test]
     fn identity_names_the_agent_and_its_model() {
+        let now = Utc::now();
         let agent = Agent {
             node: None,
             id: AgentId::new(),
@@ -1157,7 +1164,8 @@ mod tests {
             cwd: PathBuf::from("."),
             config: serde_json::Value::Null,
             status: AgentStatus::Stopped,
-            created_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
             profile: AgentProfile::default(),
             topic: Some("写个冒泡排序".into()),
             archived_at: None,

@@ -46,7 +46,7 @@ cwd: string,
 /**
  * Plugin-private settings; core never interprets them.
  */
-config: JsonValue, status: AgentStatus, created_at: string, 
+config: JsonValue, status: AgentStatus, created_at: string, updated_at: string, 
 /**
  * Who the agent is to people and to itself.
  */

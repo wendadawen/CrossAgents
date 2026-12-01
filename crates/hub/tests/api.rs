@@ -1211,6 +1211,7 @@ async fn run_history_outlives_the_run() {
         team: Vec::new(),
         created_at: now,
         updated_at: now,
+        archived_at: None,
     };
     store.insert_work(&work).await.unwrap();
     let run = Run {

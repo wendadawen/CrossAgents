@@ -122,6 +122,7 @@ impl Orchestrator {
             config = serde_json::json!({});
         }
         config["spawned_by_run"] = serde_json::json!(run);
+        let now = Utc::now();
         let copy = self
             .host
             .spawn_agent(Agent {
@@ -133,7 +134,8 @@ impl Orchestrator {
                 cwd: dir.to_path_buf(),
                 config,
                 status: AgentStatus::Stopped,
-                created_at: Utc::now(),
+                created_at: now,
+                updated_at: now,
                 topic: None,
                 archived_at: None,
                 home: planner.home().to_path_buf(),

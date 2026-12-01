@@ -12,6 +12,12 @@ use crate::{SqliteStore, enum_from, enum_str, not_found, storage, time_from};
 fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
     let get = |col: &str| row.try_get::<String, _>(col).map_err(storage);
     let get_opt = |col: &str| row.try_get::<Option<String>, _>(col).map_err(storage);
+    let created_at = time_from(&get("created_at")?)?;
+    let updated_at = get_opt("updated_at")?
+        .as_deref()
+        .map(time_from)
+        .transpose()?
+        .unwrap_or(created_at);
     Ok(Agent {
         id: get("id")?.parse().map_err(storage)?,
         name: get("name")?,
@@ -24,7 +30,8 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
         cwd: PathBuf::from(get("cwd")?),
         config: serde_json::from_str(&get("config")?).map_err(storage)?,
         status: enum_from(&get("status")?)?,
-        created_at: time_from(&get("created_at")?)?,
+        created_at,
+        updated_at,
         profile: serde_json::from_str(&get("profile")?).map_err(storage)?,
         topic: get_opt("topic")?,
         archived_at: get_opt("archived_at")?
@@ -74,7 +81,6 @@ impl SqliteStore {
     }
 
     pub(super) async fn insert_agent_impl(&self, agent: &Agent) -> Result<(), CoreError> {
-        let created_at = agent.created_at.to_rfc3339();
         let result = sqlx::query(
             "INSERT INTO agents (id, name, plugin, driver, model, role, cwd, config, status, created_at, updated_at, profile, name_source, topic, archived_at, home, node)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -88,8 +94,8 @@ impl SqliteStore {
         .bind(agent.cwd.to_string_lossy().into_owned())
         .bind(serde_json::to_string(&agent.config).map_err(storage)?)
         .bind(enum_str(&agent.status)?)
-        .bind(&created_at)
-        .bind(&created_at)
+        .bind(agent.created_at.to_rfc3339())
+        .bind(agent.updated_at.to_rfc3339())
         .bind(serde_json::to_string(&agent.profile).map_err(storage)?)
         .bind(enum_str(&agent.name_source)?)
         .bind(&agent.topic)

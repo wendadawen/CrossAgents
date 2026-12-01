@@ -1,54 +1,68 @@
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use crossagents_core::{CoreError, Run, RunHistory, RunId, Task, TaskId, Work, WorkId};
 
 use crate::{SqliteStore, enum_str, storage, time_from};
 
+fn work_from_row(data: &str, archived_at: Option<&str>) -> Result<Work, CoreError> {
+    let mut work: Work = serde_json::from_str(data).map_err(storage)?;
+    work.archived_at = archived_at.map(time_from).transpose()?;
+    Ok(work)
+}
+
 impl SqliteStore {
     pub(super) async fn insert_work_impl(&self, work: &Work) -> Result<(), CoreError> {
-        sqlx::query("INSERT INTO works (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)")
-            .bind(work.id.to_string())
-            .bind(work.created_at.to_rfc3339())
-            .bind(work.updated_at.to_rfc3339())
-            .bind(serde_json::to_string(work).map_err(storage)?)
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
+        sqlx::query(
+            "INSERT INTO works (id, created_at, updated_at, archived_at, data) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(work.id.to_string())
+        .bind(work.created_at.to_rfc3339())
+        .bind(work.updated_at.to_rfc3339())
+        .bind(work.archived_at.map(|t| t.to_rfc3339()))
+        .bind(serde_json::to_string(work).map_err(storage)?)
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
         Ok(())
     }
 
     pub(super) async fn get_work_impl(&self, id: WorkId) -> Result<Work, CoreError> {
-        let data: Option<String> = sqlx::query_scalar("SELECT data FROM works WHERE id = ?")
-            .bind(id.to_string())
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(storage)?;
-        let data = data.ok_or_else(|| CoreError::NotFound {
+        let row: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT data, archived_at FROM works WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?;
+        let (data, archived_at) = row.ok_or_else(|| CoreError::NotFound {
             kind: "work",
             id: id.to_string(),
         })?;
-        serde_json::from_str(&data).map_err(storage)
+        work_from_row(&data, archived_at.as_deref())
     }
 
     pub(super) async fn list_works_impl(&self) -> Result<Vec<Work>, CoreError> {
-        let rows: Vec<String> =
-            sqlx::query_scalar("SELECT data FROM works ORDER BY updated_at DESC, id DESC")
+        let rows: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT data, archived_at FROM works ORDER BY updated_at DESC, id DESC")
                 .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?;
         rows.iter()
-            .map(|d| serde_json::from_str(d).map_err(storage))
+            .map(|(d, archived_at)| work_from_row(d, archived_at.as_deref()))
             .collect()
     }
 
     pub(super) async fn update_work_impl(&self, work: &Work) -> Result<(), CoreError> {
-        let result = sqlx::query("UPDATE works SET updated_at = ?, data = ? WHERE id = ?")
-            .bind(work.updated_at.to_rfc3339())
-            .bind(serde_json::to_string(work).map_err(storage)?)
-            .bind(work.id.to_string())
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
+        let result = sqlx::query(
+            "UPDATE works SET updated_at = ?, archived_at = ?, data = ? WHERE id = ?",
+        )
+        .bind(work.updated_at.to_rfc3339())
+        .bind(work.archived_at.map(|t| t.to_rfc3339()))
+        .bind(serde_json::to_string(work).map_err(storage)?)
+        .bind(work.id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
         if result.rows_affected() == 0 {
             return Err(CoreError::NotFound {
                 kind: "work",
@@ -56,6 +70,40 @@ impl SqliteStore {
             });
         }
         Ok(())
+    }
+
+    pub(super) async fn archive_work_impl(
+        &self,
+        id: WorkId,
+        archived_at: Option<DateTime<Utc>>,
+    ) -> Result<Work, CoreError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let data: Option<String> = sqlx::query_scalar("SELECT data FROM works WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let data = data.ok_or_else(|| CoreError::NotFound {
+            kind: "work",
+            id: id.to_string(),
+        })?;
+        let mut work: Work = serde_json::from_str(&data).map_err(storage)?;
+        work.archived_at = archived_at;
+        work.updated_at = Utc::now();
+        sqlx::query("UPDATE works SET updated_at = ?, archived_at = ?, data = ? WHERE id = ?")
+            .bind(work.updated_at.to_rfc3339())
+            .bind(work.archived_at.map(|t| t.to_rfc3339()))
+            .bind(serde_json::to_string(&work).map_err(storage)?)
+            .bind(work.id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(work)
     }
 
     pub(super) async fn insert_run_impl(&self, run: &Run) -> Result<(), CoreError> {

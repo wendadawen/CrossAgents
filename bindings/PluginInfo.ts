@@ -2,12 +2,12 @@
 import type { Capabilities } from "./Capabilities";
 import type { CliInfo } from "./CliInfo";
 import type { DriverKind } from "./DriverKind";
+import type { ModelSelection } from "./ModelSelection";
 import type { ModelSpeed } from "./ModelSpeed";
 
 export type PluginInfo = { name: string, 
 /**
- * The models offered: [`Self::all_models`] narrowed to those picked on the settings
- * page (all of them when none are).
+ * The models offered: [`Self::all_models`] narrowed by [`Self::selection`].
  */
 models: Array<string>, 
 /**
@@ -16,9 +16,9 @@ models: Array<string>,
  */
 all_models: Array<string>, 
 /**
- * The models picked on the settings page; `None` when all are offered.
+ * Which models of this plugin are offered (`All`, `None`, or `Selected`).
  */
-shown: Array<string> | null, 
+selection: ModelSelection, 
 /**
  * `all_models` is the list set in `config.toml`, not what the logins report; each
  * login is then offered this list too.

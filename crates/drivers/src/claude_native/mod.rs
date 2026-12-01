@@ -2358,6 +2358,7 @@ mod launch_tests {
                 config,
                 status: AgentStatus::Stopped,
                 created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
                 profile: Default::default(),
             },
             mcp_servers: vec![],

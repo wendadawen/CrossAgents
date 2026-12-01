@@ -10,4 +10,8 @@ export type Work = { id: WorkId, title: string, repo: string, lead: AgentId,
  * The group's team, in order: what every round starts with and what a conversation's
  * recruits join. The default worker and rounds' own settings stay in `run.config`.
  */
-team: Array<AgentId>, created_at: string, updated_at: string, };
+team: Array<AgentId>, created_at: string, updated_at: string, 
+/**
+ * Set while the work group is archived; restoring clears it.
+ */
+archived_at?: string, };

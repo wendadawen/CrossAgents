@@ -290,6 +290,7 @@ async fn check(
         Some(id) => serde_json::json!({ "account": id }),
         None => serde_json::json!({}),
     };
+    let now = Utc::now();
     let agent = Agent {
         node: None,
         id: AgentId::new(),
@@ -303,7 +304,8 @@ async fn check(
         cwd: cwd.clone(),
         config,
         status: AgentStatus::Stopped,
-        created_at: Utc::now(),
+        created_at: now,
+        updated_at: now,
         profile: Default::default(),
         topic: None,
         archived_at: None,

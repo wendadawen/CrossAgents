@@ -221,6 +221,7 @@ mod tests {
             team: Vec::new(),
             created_at: now,
             updated_at: now,
+            archived_at: None,
         }
     }
 

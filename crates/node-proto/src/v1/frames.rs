@@ -414,6 +414,7 @@ mod tests {
 
     fn agent() -> Agent {
         use crossagents_core::{AgentId, AgentStatus, NameSource, Role};
+        let now = chrono::Utc::now();
         Agent {
             id: AgentId::new(),
             name: "mocky".into(),
@@ -427,7 +428,8 @@ mod tests {
             cwd: PathBuf::from("/tmp"),
             config: serde_json::Value::Null,
             status: AgentStatus::Idle,
-            created_at: chrono::Utc::now(),
+            created_at: now,
+            updated_at: now,
             profile: Default::default(),
             topic: None,
             archived_at: None,

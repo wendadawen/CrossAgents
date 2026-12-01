@@ -126,6 +126,7 @@ impl Runtime {
             .await?;
         let from = std::mem::replace(&mut agent.name, name.to_owned());
         agent.name_source = NameSource::Chosen;
+        agent.updated_at = chrono::Utc::now();
         if from != agent.name {
             let note = format!(
                 "[CrossAgents] You have been renamed: you are {} now (was {from}). People and teammates call you {}.",
@@ -157,6 +158,7 @@ impl Runtime {
             .update_agent_topic(agent.id, topic.as_deref())
             .await?;
         agent.topic = topic;
+        agent.updated_at = chrono::Utc::now();
         publish(
             &self.inner.bus,
             EventKind::AgentUpdated {

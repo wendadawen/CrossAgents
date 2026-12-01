@@ -40,10 +40,25 @@ impl SqliteStore {
         .bind(i64::from(EVENT_SCHEMA_VERSION))
         .bind(kind.type_name())
         .bind(data.to_string())
-        .bind(agent_id)
+        .bind(&agent_id)
         .fetch_one(&self.pool)
         .await
         .map_err(storage)?;
+        if matches!(
+            kind,
+            EventKind::AgentInput { .. }
+                | EventKind::AgentSteered { .. }
+                | EventKind::AgentTurnCompleted { .. }
+                | EventKind::AgentUpdated { .. }
+        ) && let Some(ref agent_id) = agent_id
+        {
+            sqlx::query("UPDATE agents SET updated_at = ? WHERE id = ?")
+                .bind(ts.to_rfc3339())
+                .bind(agent_id)
+                .execute(&self.pool)
+                .await
+                .map_err(storage)?;
+        }
         Ok(Event {
             seq: seq as u64,
             id,

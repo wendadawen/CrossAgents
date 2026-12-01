@@ -451,6 +451,7 @@ pub(super) async fn create_agent(
         .topic
         .map(|t| t.trim().chars().take(120).collect::<String>())
         .filter(|t| !t.is_empty());
+    let now = Utc::now();
     let agent = Agent {
         node: remote_node.map(|n| n.id),
         id,
@@ -466,7 +467,8 @@ pub(super) async fn create_agent(
         cwd,
         config,
         status: AgentStatus::Stopped,
-        created_at: Utc::now(),
+        created_at: now,
+        updated_at: now,
         profile,
     };
     state.store().insert_agent(&agent).await?;
@@ -499,6 +501,7 @@ pub(super) async fn update_profile(
         .update_agent_profile(agent.id, &profile)
         .await?;
     agent.profile = profile;
+    agent.updated_at = Utc::now();
     state
         .bus
         .publish(EventKind::AgentUpdated {
@@ -594,6 +597,7 @@ pub(super) async fn agent_settings(
         .store()
         .update_agent_config(agent.id, &agent.config)
         .await?;
+    agent.updated_at = Utc::now();
     let needs_restart = (agent.config.get("setting_sources").cloned() != before
         || agent.config.get("allow_hooks").cloned() != hooks_before
         || agent.config.get("permission").cloned() != permission_before

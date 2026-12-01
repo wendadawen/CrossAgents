@@ -496,6 +496,7 @@ fn agent() -> core::Agent {
         config: serde_json::json!({"account": "claude-main"}),
         status: core::AgentStatus::Idle,
         created_at: ts(),
+        updated_at: ts(),
         profile: core::AgentProfile::default(),
         topic: Some("Fix the login flow".into()),
         archived_at: None,

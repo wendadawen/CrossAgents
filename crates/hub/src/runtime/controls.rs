@@ -173,6 +173,7 @@ impl Runtime {
                 }
             }
         }
+        agent.updated_at = chrono::Utc::now();
         publish(
             &self.inner.bus,
             EventKind::AgentUpdated {
