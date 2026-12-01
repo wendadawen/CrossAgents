@@ -1,4 +1,4 @@
-// How a message's delivery reads to a person (docs/tasks/DELIVERY-AUDIT.md §3): one sentence per
+// How a message's delivery reads to a person: one sentence per
 // reason code the hub sends, and one for each way a request can fail before the hub answers.
 // Exhaustive over `QueuedReason`: a code this build does not know is shown exactly as it came,
 // never folded into "被拒绝" (the hub adds variants, it never renames one).
@@ -15,7 +15,7 @@ export type DeliveryOutcome = "unreachable" | "outcome_unknown";
 /**
  * One sentence per `QueuedReason`. `steer_write_failed` is the one that is neither sent nor
  * queued: the hub says nothing waits for it, so the sentence has to send the person back to
- * "send it again" (docs/tasks/DELIVERY-AUDIT.md §3, §4).
+ * "send it again".
  */
 const REASON_TEXT: Record<QueuedReason, string> = {
   turn_running: "本轮结束后发送",
@@ -68,7 +68,7 @@ export function deliveryBusy(state: DeliveryState | undefined): boolean {
 /**
  * Whether a finished turn needs the person: it failed, or the hub lost it and nobody knows the
  * outcome. A turn the person cancelled was their own doing and stays quiet — no unread mark, no
- * notice (docs/tasks/DELIVERY-AUDIT.md §5, §8 P2-7). Kept here, pure, so activity.ts (which
+ * notice. Kept here, pure, so activity.ts (which
  * reads the event stream) only has to ask.
  */
 export function turnNeedsAttention(stop: StopReason | null | undefined): boolean {
@@ -78,7 +78,7 @@ export function turnNeedsAttention(stop: StopReason | null | undefined): boolean
 /**
  * The 接下来 panel's subtitle: what "waiting" means for this session. The old fixed line ("本轮
  * 结束后…") was a lie whenever no turn ran — a starting session, or one that runs outside the
- * hub (docs/tasks/DELIVERY-AUDIT.md §1, §2).
+ * hub.
  */
 export function queueHeading(state: DeliveryState | undefined, name: string): string {
   switch (state) {

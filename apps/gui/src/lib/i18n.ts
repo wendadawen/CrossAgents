@@ -1,4 +1,4 @@
-// UI strings (docs/tasks/V6-GUI.md §7). `t(key, vars)` looks a key up in the current locale and
+// UI strings. `t(key, vars)` looks a key up in the current locale and
 // fills `{name}` placeholders. Only zh-CN exists so far; the conversation list, Home.tsx, strips.tsx and
 // the continuation parts of Run.tsx are moved over, the rest follow. Terms stay as they are in
 // every locale: run, Planner, Worker, Reviewer, hub. i18n.test.ts checks that no key is missing.

@@ -117,7 +117,7 @@ export function deliveryOf(id: string): DeliveryStatus | undefined {
   return deliveries.get(id);
 }
 
-/** The hub's delivery state for a session, live (docs/tasks/DELIVERY-AUDIT.md §8 P1-4). */
+/** The hub's delivery state for a session, live. */
 export function useDelivery(id: string): DeliveryStatus | undefined {
   return useSyncExternalStore(
     (l) => {
@@ -130,7 +130,7 @@ export function useDelivery(id: string): DeliveryStatus | undefined {
 
 /**
  * Whether a finished turn needs the person: it failed, or the hub lost it. A cancel was the
- * person's own doing and stays quiet (docs/tasks/DELIVERY-AUDIT.md §5, §8 P2-7). The decision
+ * person's own doing and stays quiet. The decision
  * is in lib/delivery.ts, pure and tested.
  */
 

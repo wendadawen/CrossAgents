@@ -79,7 +79,7 @@ export function tightest<T extends { windows: RateWindow[] }>(accounts: T[]): { 
 /** How a session reached the vendor the last time the hub looked. */
 export type EgressRoute = "proxy" | "direct" | "unknown";
 
-/** The exit line under an account, in the words a person reads (docs/ACCOUNT-RISK.md「出口指纹」). */
+/** The exit line under an account, in the words a person reads (docs/CLI-DRIVERS.md). */
 export type Egress = {
   /** Whether the hub has ever confirmed an exit for this account. */
   known: boolean;

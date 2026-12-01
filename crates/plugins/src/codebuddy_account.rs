@@ -900,29 +900,29 @@ mod tests {
             "account": {
                 "uid": "u-ent",
                 "type": "ultimate",
-                "userName": "wendadawen",
-                "enterpriseName": "Tencent",
+                "userName": "alice",
+                "enterpriseName": "Acme",
                 "token": "secret"
             },
             "models": []
         });
         let mut ent_status = blank();
         let ent = read_initialize(&mut ent_status, &enterprise_init, false);
-        assert_eq!(ent.as_deref(), Some("Tencent"));
-        assert_eq!(ent_status.email.as_deref(), Some("wendadawen · Tencent"));
+        assert_eq!(ent.as_deref(), Some("Acme"));
+        assert_eq!(ent_status.email.as_deref(), Some("alice · Acme"));
         assert_eq!(
             ent_status.plan.as_deref(),
-            Some("企业版（Tencent）· ultimate")
+            Some("企业版（Acme）· ultimate")
         );
         read_summary(&mut ent_status, &json!({ "Packages": [], "CreditGroups": [] }));
         apply_enterprise_quota_note(&mut ent_status, ent.as_deref());
         assert_eq!(
             ent_status.plan.as_deref(),
-            Some("企业版（Tencent）· ultimate")
+            Some("企业版（Acme）· ultimate")
         );
         assert_eq!(
             ent_status.note.as_deref(),
-            Some("企业版（Tencent）统一配额，无个人积分包")
+            Some("企业版（Acme）统一配额，无个人积分包")
         );
     }
 

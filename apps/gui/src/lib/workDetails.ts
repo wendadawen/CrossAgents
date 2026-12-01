@@ -1,4 +1,4 @@
-// The work details the sidebar reads (docs/tasks/G1.md §3.5). Listing the work groups is one
+// The work details the sidebar reads. Listing the work groups is one
 // request (`listWorks`); a group's rounds are a second one, asked for only when the person opens
 // that row's fold. What was read is kept: opening the row again costs nothing unless a run or
 // work event has said the rounds may have changed since (then it is reread once, on opening).

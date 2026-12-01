@@ -1,4 +1,4 @@
-// The scenarios `preview:mock` can show (docs/tasks/V6-GUI.md §3). Each builds a fresh state,
+// The scenarios `preview:mock` can show. Each builds a fresh state,
 // an event script to replay, and the page to open.
 
 import { emptyHub } from "../views/Home.mock";
@@ -99,8 +99,8 @@ export const SCENARIOS: Scenario[] = [
           plugin: "codex",
           model: "gpt-5.3-codex",
           role: "worker",
-          cwd: "/Users/link/Dev/ios-app",
-          home: "/Users/link/Dev/ios-app",
+          cwd: "/Users/dev/Dev/ios-app",
+          home: "/Users/dev/Dev/ios-app",
           topic: "在 Mac 上编译 SwiftUI 预览与签名",
           status: "running",
           createdMinutesAgo: 6,
@@ -113,8 +113,8 @@ export const SCENARIOS: Scenario[] = [
           plugin: "codex",
           model: "gpt-5.3-codex",
           role: "worker",
-          cwd: "/Users/link/.crossagents/chats/milo",
-          home: "/Users/link/.crossagents/chats/milo",
+          cwd: "/Users/dev/.crossagents/chats/milo",
+          home: "/Users/dev/.crossagents/chats/milo",
           topic: "用 Mac 本地 Codex 写个 Shell 脚本",
           status: "idle",
           createdMinutesAgo: 90,
@@ -172,7 +172,7 @@ export const SCENARIOS: Scenario[] = [
           name: "local",
           os: "windows",
           arch: "x86_64",
-          hostname: "DESKTOP-LINK",
+          hostname: "DEV-DESKTOP",
           shell: "powershell",
           default_cwd: REPO,
           version: "0.3.7",
@@ -193,10 +193,10 @@ export const SCENARIOS: Scenario[] = [
           name: "MacBook-Pro",
           os: "macos",
           arch: "aarch64",
-          hostname: "Links-MacBook-Pro.local",
+          hostname: "dev-workstation.local",
           shell: "zsh",
-          default_cwd: "/Users/link/Dev/ios-app",
-          chats_dir: "/Users/link/.crossagents/chats",
+          default_cwd: "/Users/dev/Dev/ios-app",
+          chats_dir: "/Users/dev/.crossagents/chats",
           version: "0.3.7",
           connected_at: now,
           local: false,
@@ -926,7 +926,7 @@ export const SCENARIOS: Scenario[] = [
     };
   } },
   { key: "running", label: "run 进行中", hint: "run 页：中间栏只有对话；右侧栏按任务分组（含交接链）、run 信息、策略、笔记，追溯和参与者收起", build: () => oauthRun("running") },
-  // B3 (docs/tasks/SELF.md): the run page keeps this run's 「告诉你」 notices; the workspace has
+  // The run page keeps this run's 「告诉你」 notices; the workspace has
   // another run's too, and that one must not appear below the conversation.
   { key: "run-notices", label: "run 页只显示本 run 的通知", hint: "工作区里还有另一个 run 的「告诉你」：这个 run 页只列本 run 的那一条", build: () => {
     const scene = oauthRun("running");

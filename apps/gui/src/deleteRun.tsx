@@ -1,4 +1,4 @@
-// Deleting a round (docs/tasks/R1.md §3): a hard delete, so the person sees what goes before it
+// Deleting a round: a hard delete, so the person sees what goes before it
 // does. A run that has not ended is cancelled first. A checkout with work that never landed
 // answers 409 with the files; the dialog lists them and offers to go ahead anyway.
 
@@ -12,7 +12,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
   const { run } = detail;
   const agents = useAgents();
   const lead = agentName(agents.data, run.planner);
-  // Sessions are not the run's (docs/tasks/S1.md §3.4): a lead still in the run's checkout is
+  // Sessions are not the run's: a lead still in the run's checkout is
   // a copy made for it and is archived; the lead itself went home when the run ended.
   const leadAgent = agents.data?.find((a) => a.id === run.planner);
   const copiedLead = !!leadAgent && leadAgent.cwd !== leadAgent.home;

@@ -1,4 +1,4 @@
-// What a vendor CLI is doing right now (docs/DESIGN.md §9.3): the hub reports an install or
+// What a vendor CLI is doing right now (docs/CLI-DRIVERS.md): the hub reports an install or
 // upgrade in progress on `GET /v1/plugins` (`CliInfo.installing`) and says so at once on the
 // event stream (`cli.install.started` / `cli.install.finished`). The rows read both, so a
 // button is disabled for a job this window did not start, and a second click is not sent.

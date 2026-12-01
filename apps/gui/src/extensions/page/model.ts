@@ -1,5 +1,5 @@
 // The extension management page's judgments, kept apart from its markup so they can be tested
-// without a browser (docs/EXTENSIONS.md §6, §7): what state an extension is in, which version
+// without a browser: what state an extension is in, which version
 // the approval screen will approve, and why a switch cannot be moved.
 //
 // The rule the approval screen exists for: what the person sees is exactly what is submitted.

@@ -1,4 +1,4 @@
-// 扩展, as the person sees it (docs/EXTENSIONS.md §6, §7): every extension the hub knows with
+// 扩展, as the person sees it: every extension the hub knows with
 // what state it is in, one page per extension for approving a waiting version, and the way to ask
 // an agent for a new one. Nothing on this page enables an extension by itself: a new version is
 // approved on the extension's own page, where its tools, instructions, panel and access are shown

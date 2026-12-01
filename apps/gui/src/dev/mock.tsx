@@ -1,4 +1,4 @@
-// `npm run preview:mock` (docs/tasks/V6-GUI.md §3): installs MockBridge as `window.crossagents`
+// `npm run preview:mock`: installs MockBridge as `window.crossagents`
 // before the app starts, so every request and the event stream are answered from a scenario;
 // adds the scenario panel. Only main.tsx imports this, behind `__MOCK__`: other builds leave it
 // out entirely.

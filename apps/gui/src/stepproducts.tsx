@@ -1,4 +1,4 @@
-// What a folded run of steps left behind (docs/research/magpie-lancer.md §2.7): the picture it
+// What a folded run of steps left behind: the picture it
 // made and the files it changed, as thumbnails and paths under the one line that names it, so a
 // product is seen without opening every step. The naming itself is lib/stepOutcome.ts.
 

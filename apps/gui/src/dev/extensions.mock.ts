@@ -1,4 +1,4 @@
-// The extensions a preview shows (docs/EXTENSIONS.md §6): one with an update waiting, one that
+// The extensions a preview shows: one with an update waiting, one that
 // has never been approved, one that runs untouched, and one whose source directory the hub cannot
 // snapshot. Enough to see every chip and to walk the approval flow to the end.
 

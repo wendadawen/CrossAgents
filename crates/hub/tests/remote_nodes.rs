@@ -551,7 +551,7 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
     // 2. Start a real NodeService reporting `mac-codex` and bridge it onto SSE + POST /v1/node/frames.
     let mut reg = RegisterInfo::local();
     reg.os = "macos".into();
-    reg.hostname = "Mac-Studio.local".into();
+    reg.hostname = "dev-workstation.local".into();
     reg.plugins = vec![PluginSnapshot {
         name: "mac-codex".into(),
         installed: true,
@@ -569,7 +569,7 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
 
     let resp = http
         .get(format!(
-            "{base}/v1/node/stream?os=macos&arch=aarch64&hostname=Mac-Studio.local&shell=zsh&cwd=/Users/link/Dev&chats_dir=/Users/link/.crossagents/chats&version=0.3.6"
+            "{base}/v1/node/stream?os=macos&arch=aarch64&hostname=dev-workstation.local&shell=zsh&cwd=/Users/dev/Dev&chats_dir=/Users/dev/.crossagents/chats&version=0.3.6"
         ))
         .bearer_auth(&node_token)
         .send()
@@ -663,7 +663,7 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
             driver: None,
             model: Some("gpt-5.3-codex".into()),
             role: None,
-            cwd: "/Users/link/Dev/MyApp".into(),
+            cwd: "/Users/dev/Dev/MyApp".into(),
             config: serde_json::json!({}),
             profile: Default::default(),
             worktree: None,
@@ -678,7 +678,7 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
         .await
         .unwrap();
     assert_eq!(agent.node.as_deref(), Some(node_id.as_str()));
-    assert_eq!(agent.cwd.to_string_lossy(), "/Users/link/Dev/MyApp");
+    assert_eq!(agent.cwd.to_string_lossy(), "/Users/dev/Dev/MyApp");
 
     // 5. Send a message and confirm the remote node runs it and the transcript records the reply!
     http.post(format!("{base}/v1/agents/{}/messages", agent.id))
@@ -710,7 +710,7 @@ async fn remote_node_executes_agent_session_and_reports_plugins() {
             .await
             .unwrap();
         let text = serde_json::to_string(&tr).unwrap();
-        if text.contains("mac-echo[/Users/link/Dev/MyApp]: hello from windows") {
+        if text.contains("mac-echo[/Users/dev/Dev/MyApp]: hello from windows") {
             replied = true;
             break;
         }

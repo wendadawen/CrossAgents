@@ -2,7 +2,7 @@
 // agent is up, which takes seconds for one that was stopped; until the hub's own copy
 // arrives in the transcript, the conversation shows the message from here.
 //
-// One message is one row (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1): the bubble stays in the
+// One message is one row: the bubble stays in the
 // conversation from submit to the end, and its state changes in place — 发送中 → 排队中 · 原因 →
 // 已插入 → 进行中 → 结束, or 失败（可重试）/ 已撤回. Only the hub's copy taking over moves it,
 // and that copy is the same message id.
@@ -100,7 +100,7 @@ async function deliver(item: Outgoing): Promise<void> {
     });
   } catch (err) {
     const failure = deliveryFailure(err);
-    // The message's own text and files are never logged (docs/tasks/DELIVERY-AUDIT.md §2-10).
+    // The message's own text and files are never logged.
     console.error("message delivery failed", { status: failure.status, code: failure.code, message: failure.message });
     set((xs) =>
       xs.map((x) =>

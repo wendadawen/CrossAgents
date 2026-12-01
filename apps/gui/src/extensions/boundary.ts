@@ -1,4 +1,4 @@
-// One extension's component, kept from taking the page down with it (docs/EXTENSIONS.md §5).
+// One extension's component, kept from taking the page down with it.
 // Two layers, because React catches different failures at different times:
 //
 // - `safeElement` runs the registered render function as its own component; a throw there is

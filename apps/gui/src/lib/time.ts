@@ -1,4 +1,4 @@
-// How times read everywhere in the GUI (docs/tasks/V6-GUI.md §7). Pure; tested in time.test.ts.
+// How times read everywhere in the GUI. Pure; tested in time.test.ts.
 //
 // - Within the last hour: relative ("刚刚", "12 分钟前").
 // - After that: the clock ("11:02", "昨天 18:40", "10-21 09:15", "2025-10-21 09:15").

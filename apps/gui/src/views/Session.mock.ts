@@ -58,7 +58,7 @@ export function soloSession(): { state: MockState; script: Step[]; route: string
 }
 
 /**
- * Edits that failed (docs/TODO.md §九): `with-cli` could not find the block the model meant to
+ * Edits that failed: `with-cli` could not find the block the model meant to
  * replace, so nothing changed. The rows say so and show no +N −M; the diff they carry is what the
  * model planned. The first one is opened, so the tool's own words are on screen; the second has no
  * `detail.error` and falls back to its result text; the third edit went through, for comparison.
@@ -254,7 +254,7 @@ export function chatWithRecruit(): { state: MockState; script: Step[]; route: st
 const SHOT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300"><rect width="480" height="300" fill="#1c1c1f"/><rect x="0" y="0" width="120" height="300" fill="#141416"/><rect x="140" y="24" width="300" height="36" rx="8" fill="#2a2a30"/><rect x="140" y="80" width="220" height="14" rx="4" fill="#3a3a44"/><rect x="140" y="104" width="260" height="14" rx="4" fill="#3a3a44"/><rect x="140" y="240" width="320" height="40" rx="10" fill="none" stroke="#5b5bd6"/><text x="150" y="47" fill="#e5e5e5" font-family="sans-serif" font-size="14">登录页 · 深色</text></svg>`;
 
 /**
- * Files with a message (docs/tasks/DOGFOOD.md §3): the person sent a screenshot and a log
+ * Files with a message: the person sent a screenshot and a log
  * with their question; paste or drop more into the composer, or use the paperclip.
  */
 export function attachmentSession(): { state: MockState; script: Step[]; route: string } {
@@ -418,7 +418,7 @@ export function toolImagePathsSession(): { state: MockState; script: Step[]; rou
 }
 
 /**
- * A session working a task for a run while its checks are in (docs/TODO.md §四 ②): Nova reviews
+ * A session working a task for a run while its checks are in: Nova reviews
  * #b, so the session header — and its sidebar row — say how long this turn has run, what it does,
  * the task's own progress and how many of its checks passed, and the run's progress. Every count
  * is the hub's; there is no step total, so no percentage or bar is drawn.

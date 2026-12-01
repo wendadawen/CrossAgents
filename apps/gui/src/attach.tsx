@@ -1,4 +1,4 @@
-// Files with a message (docs/tasks/DOGFOOD.md §3): what the composer holds before sending
+// Files with a message: what the composer holds before sending
 // (pasted screenshots, dropped or picked files), and the files a sent message carried.
 
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";

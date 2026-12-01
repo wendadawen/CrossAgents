@@ -357,7 +357,7 @@ function runningScript(rex: string, message_id: string, editId: string, taskId: 
 }
 
 /**
- * Reviewing (docs/tasks/DOGFOOD.md §2): the run under way, opened on #c — reported done and
+ * Reviewing: the run under way, opened on #c — reported done and
  * waiting to be checked — with its whole diff; comments on lines go to Rex, or send it back.
  */
 export function reviewRun(): { state: MockState; script: Step[]; route: string } {
@@ -384,7 +384,7 @@ export function landingRun(): { state: MockState; script: Step[]; route: string 
 }
 
 /**
- * Landing waits (docs/tasks/DOGFOOD.md §4): main moved and conflicts with the run, so the hub
+ * Landing waits: main moved and conflicts with the run, so the hub
  * made #sync-main for Rex; the note says why, the run lands once it is merged.
  */
 export function syncRun(): { state: MockState; script: Step[]; route: string } {
@@ -405,7 +405,7 @@ export function syncRun(): { state: MockState; script: Step[]; route: string } {
 }
 
 /**
- * Quota (docs/tasks/DOGFOOD.md §5): Mia's account ran out mid-task, so #b went to a worker
+ * Quota: Mia's account ran out mid-task, so #b went to a worker
  * on another account; the card says so (a few seconds in).
  */
 export function rerouteRun(): { state: MockState; script: Step[]; route: string } {
@@ -421,7 +421,7 @@ export function rerouteRun(): { state: MockState; script: Step[]; route: string 
 }
 
 /**
- * Approvals (docs/tasks/DOGFOOD.md §7): Rex, working on #a under the run's guard, wants to
+ * Approvals: Rex, working on #a under the run's guard, wants to
  * push; the request waits in 需要你 with 允许 / 拒绝, declining by itself in 30 minutes.
  */
 export function approvalRun(): { state: MockState; script: Step[]; route: string } {
@@ -450,7 +450,7 @@ export function approvalRun(): { state: MockState; script: Step[]; route: string
 }
 
 /**
- * Deleting a run (docs/tasks/R1.md §3): the confirmation as it looks for a run that landed, one
+ * Deleting a run: the confirmation as it looks for a run that landed, one
  * that did not, and one whose checkout still has changes — the last answers 409 with the files
  * when the person clicks 删除 (the screenshot script does).
  */
@@ -529,7 +529,7 @@ export function longResultsRun(): { state: MockState; script: Step[]; route: str
 }
 
 /**
- * Tracing a failure (docs/tasks/DOGFOOD.md §8): the run page's 追溯 shows #d's first failure
+ * Tracing a failure: the run page's 追溯 shows #d's first failure
  * (its tests exited 101), every turn and command, and what each task cost.
  */
 export function traceRun(): { state: MockState; script: Step[]; route: string } {
@@ -570,7 +570,7 @@ export function traceRun(): { state: MockState; script: Step[]; route: string } 
 }
 
 /**
- * Handoff cards (docs/research/magpie-lancer.md §2.1): every task's chain of hands on the run
+ * Handoff cards: every task's chain of hands on the run
  * page and in Ada's conversation — #a its first worker (派活), #c given to Mia after a rework
  * (改派), #d reassigned to Kai with a question still open (改派), and #b moving to another
  * account when Mia's ran out (额度改派, arriving a moment in).
@@ -681,7 +681,7 @@ export function handoffRun(): { state: MockState; script: Step[]; route: string 
 }
 
 /**
- * Sessions belong to the workspace (docs/tasks/S1.md): run A is done — Rex worked on #a
+ * Sessions belong to the workspace: run A is done — Rex worked on #a
  * himself, a new execution session (Rex-b) did #b and is archived now. Run B, led by the same
  * Ada, has Rex on #c again, himself, with run A's conversation; he is at it now.
  */

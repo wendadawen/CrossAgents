@@ -1,8 +1,8 @@
-// What this GUI shows depends on what the hub says it has (docs/TODO.md §二). The hub lists
+// What this GUI shows depends on what the hub says it has. The hub lists
 // the entries it has in `HubInfo.features`; the GUI trusts that list and nothing else (a hub of
 // another version is told to upgrade in 设置 → Hub).
 //
-// A request the hub refuses with 403 (the credential's level is too low, docs/API-AUTH.md §3)
+// A request the hub refuses with 403 (the credential's level is too low, docs/SECURITY-MODEL.md)
 // greys the entry it came from instead of raising an error: the hub's own message is the reason.
 
 import { useSyncExternalStore } from "react";

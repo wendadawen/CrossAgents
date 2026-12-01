@@ -238,7 +238,7 @@ function describedBy(source?: string): string {
 type Tone = "ok" | "warn" | "bad" | "off";
 
 /**
- * The CLI's state as one dot and one word (docs/DESIGN.md §9.4): runs on this machine say more
+ * The CLI's state as one dot and one word (docs/CLI-DRIVERS.md): runs on this machine say more
  * than the series the driver was verified on.
  */
 function cliHealth(cli: CliInfo): { tone: Tone; word: string } {
@@ -511,7 +511,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
 }
 
 /**
- * Which of Claude Code's settings an agent loads (docs/tasks/DOGFOOD.md §6): presets of
+ * Which of Claude Code's settings an agent loads: presets of
  * `config.setting_sources`. With none, the hub still gives it the project's rules.
  */
 const settingSourcesFor = (subject: string) => [
