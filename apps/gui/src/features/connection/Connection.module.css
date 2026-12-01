@@ -1,0 +1,15 @@
+.scanRow {
+  margin-bottom: var(--space-2);
+}
+
+.diagBox {
+  margin-top: var(--space-3);
+}
+
+.diagOk {
+  color: var(--color-ok);
+}
+
+.diagBad {
+  color: var(--color-danger);
+}
