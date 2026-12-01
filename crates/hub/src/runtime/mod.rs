@@ -1,0 +1,395 @@
+//! Live agent sessions: start, deliver messages one turn at a time, cancel, stop, and turn
+//! what happens inside a session into events.
+
+mod archive;
+mod controls;
+mod delivery;
+mod inbox;
+mod lifecycle;
+mod notices;
+mod stream;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use crossagents_core::{
+    Agent, AgentId, AgentKey, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus,
+    EventKind, MessageId, MessageSource, SessionEvent, StopReason, Store,
+};
+use crossagents_plugins::PluginRegistry;
+use tokio::sync::{Mutex, mpsc};
+
+/// The agent config key that says its next session starts fresh ([`Runtime::renew`]). Unlike
+/// [`crossagents_core::CONTEXT_LOST`] it is not a warning: starting a round is not a loss.
+use crossagents_core::NEW_SESSION;
+
+use inbox::{ClientLog, Inbox};
+use lifecycle::Live;
+use notices::NoticeState;
+
+pub use inbox::{Delivery, SteerFailure};
+pub use lifecycle::{SessionExtras, SessionSetup};
+
+/// A message waiting for an agent outside the hub: id, sender, text.
+pub type Waiting = (MessageId, MessageSource, String);
+
+type LiveMap = Arc<Mutex<HashMap<AgentId, Arc<Live>>>>;
+
+pub struct Runtime {
+    inner: Arc<RuntimeInner>,
+}
+
+struct RuntimeInner {
+    bus: Arc<EventBus>,
+    plugins: PluginRegistry,
+    setup: Option<Arc<dyn SessionSetup>>,
+    live: LiveMap,
+    /// Serializes start/stop per agent without blocking other agents.
+    locks: Mutex<HashMap<AgentId, Arc<Mutex<()>>>>,
+    /// Pending notices: what is recorded, what is queued as a wake, and what a turn is reading.
+    notice_state: Arc<NoticeState>,
+    /// What changed about the agent that it has not been told yet (its model or effort, its
+    /// name), by topic: said at the top of the next message it gets.
+    notices: Mutex<HashMap<AgentId, BTreeMap<String, String>>>,
+    /// Agents to send back to their workspace once their turn ends ([`Runtime::send_home`]
+    /// while they were busy).
+    going_home: Mutex<HashSet<AgentId>>,
+    /// Agents to archive once their turn ends ([`Runtime::archive_after_turn`] while they were
+    /// busy).
+    archiving: Mutex<HashSet<AgentId>>,
+    /// The queues of agents whose session is starting or was renewed ([`Runtime::renew`]):
+    /// their waiting messages go on into the next session, which takes them over in
+    /// [`Runtime::install`].
+    carried: Mutex<HashMap<AgentId, Arc<Inbox>>>,
+    /// Agents whose background `ensure_started` task is currently running, keyed by token.
+    starting: std::sync::Mutex<HashMap<AgentId, u64>>,
+    starting_seq: AtomicU64,
+    /// Answers to teammates that were only written, to forward (crate::replies).
+    replies: std::sync::Mutex<crate::replies::ReplyTracker>,
+    /// Each fixed client id's first delivery, by agent: a repeat gets it instead of a new
+    /// turn.
+    clients: Mutex<ClientLog>,
+    generation: AtomicU64,
+    /// Where each session's CLI version is recorded as working or broken.
+    cli_runs: Option<Arc<crate::cli_runs::CliRuns>>,
+    /// Connected remote execution nodes (`crossagents node run`).
+    remote_nodes: Option<Arc<crate::remote_nodes::RemoteNodes>>,
+}
+
+/// Whether `agent` executes on a remote node rather than the hub's built-in local node.
+pub fn is_remote_agent(agent: &Agent) -> bool {
+    matches!(
+        agent.node.as_deref().map(str::trim),
+        Some(n) if !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL)
+    )
+}
+
+/// Messages to an agent's event forwarder, kept in order with the session's own events.
+enum Control {
+    TurnStarted(MessageId),
+    /// The turn's outcome, and what it changed when the hub works that out itself; the
+    /// forwarder has published all of it once it answers.
+    ///
+    /// The next turn waits for that answer: its prompt may already be on its way to the
+    /// session, and the forwarder must not still be reading the last turn's output then
+    /// (it would file it under the new turn).
+    TurnFinished(
+        MessageId,
+        Result<StopReason, String>,
+        Option<String>,
+        tokio::sync::oneshot::Sender<()>,
+    ),
+    /// The session's context was compacted (`Runtime::compact`): stream rules may repeat.
+    Compacted,
+    Stopped,
+    Detached,
+}
+
+/// A session's event and control channels.
+struct Channels {
+    /// The account the session's agent runs on, to file the windows its CLI reports under.
+    account: Option<String>,
+    events: mpsc::UnboundedReceiver<SessionEvent>,
+    control_tx: mpsc::UnboundedSender<Control>,
+    control_rx: mpsc::UnboundedReceiver<Control>,
+    generation: u64,
+}
+
+/// What a hub start found of the previous hub's agents (see [`Runtime::recover`]).
+#[derive(Debug, Default)]
+pub struct Recovery {
+    /// Taken over with their processes.
+    pub adopted: Vec<AgentId>,
+    /// Their running turn was lost and closed as `interrupted`.
+    pub interrupted: Vec<AgentId>,
+    /// Messages that had not started and were queued again.
+    pub requeued: usize,
+    /// Runtime hosts nobody claimed, stopped.
+    pub released: usize,
+}
+
+impl Runtime {
+    pub fn new(bus: Arc<EventBus>, plugins: PluginRegistry) -> Self {
+        Self {
+            inner: Arc::new(RuntimeInner {
+                bus,
+                plugins,
+                setup: None,
+                live: LiveMap::default(),
+                locks: Mutex::default(),
+                notice_state: Arc::new(NoticeState::new()),
+                notices: Mutex::default(),
+                going_home: Mutex::default(),
+                archiving: Mutex::default(),
+                carried: Mutex::default(),
+                starting: std::sync::Mutex::default(),
+                starting_seq: AtomicU64::new(0),
+                replies: std::sync::Mutex::default(),
+                clients: Mutex::default(),
+                generation: AtomicU64::new(0),
+                cli_runs: None,
+                remote_nodes: None,
+            }),
+        }
+    }
+
+    fn clone_handle(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// Attaches the remote node registry so agents with `agent.node` run on their target node.
+    pub fn with_remote_nodes(mut self, nodes: Arc<crate::remote_nodes::RemoteNodes>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("with_remote_nodes must be called before sharing Runtime")
+            .remote_nodes = Some(nodes);
+        self
+    }
+
+    /// Resolves the [`crossagents_core::Driver`] for `agent` (local built-in node or remote node).
+    async fn resolve_driver(
+        &self,
+        agent: &Agent,
+    ) -> Result<crossagents_plugins::Resolved, CoreError> {
+        if let Some(node) = agent
+            .node
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL))
+        {
+            let nodes = self.inner.remote_nodes.as_ref().ok_or_else(|| {
+                CoreError::Unsupported(format!(
+                    "{} runs on node {node:?}, and remote nodes are not configured",
+                    agent.name
+                ))
+            })?;
+            let driver = nodes
+                .driver(node, &agent.plugin, agent.driver.as_deref())
+                .await?;
+            return Ok(crossagents_plugins::Resolved {
+                driver,
+                warning: None,
+            });
+        }
+        self.inner
+            .plugins
+            .driver(&agent.plugin, agent.driver.as_deref())
+    }
+
+    /// Returns the driver kind for `agent`, resolving remote nodes when needed.
+    pub async fn driver_kind(&self, agent: &Agent) -> Option<crossagents_core::DriverKind> {
+        if is_remote_agent(agent) {
+            if let Ok(resolved) = self.resolve_driver(agent).await {
+                return Some(resolved.driver.kind());
+            }
+            return agent
+                .driver
+                .as_deref()
+                .and_then(|d| d.parse().ok())
+                .or_else(|| {
+                    self.inner
+                        .plugins
+                        .driver(&agent.plugin, agent.driver.as_deref())
+                        .ok()
+                        .map(|r| r.driver.kind())
+                });
+        }
+        self.inner
+            .plugins
+            .driver(&agent.plugin, agent.driver.as_deref())
+            .ok()
+            .map(|r| r.driver.kind())
+    }
+
+    /// Records what each session's CLI version did (`crate::cli_runs`).
+    pub fn with_cli_runs(mut self, runs: Arc<crate::cli_runs::CliRuns>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("with_cli_runs must be called before sharing Runtime")
+            .cli_runs = Some(runs);
+        self
+    }
+
+    /// A witness for a session of `agent`, when the runtime records CLI runs and the CLI
+    /// it launches reports where it is and its version.
+    async fn witness(&self, agent: &Agent) -> Option<crate::cli_runs::Witness> {
+        if is_remote_agent(agent) {
+            return None;
+        }
+        let runs = self.inner.cli_runs.clone()?;
+        let resolved = self
+            .inner
+            .plugins
+            .driver(&agent.plugin, agent.driver.as_deref())
+            .ok()?;
+        let located = resolved.driver.cli_status().await?.located?;
+        let version = located.version?;
+        Some(crate::cli_runs::Witness::new(
+            runs,
+            agent.plugin.clone(),
+            located.path.display().to_string(),
+            version,
+        ))
+    }
+
+    pub fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("with_setup must be called before sharing Runtime")
+            .setup = Some(setup);
+        self
+    }
+
+    /// How long a batch of notices waits: `quiet` after the latest, and at most `max` after
+    /// the earliest. Defaults are 60s and 180s. Zero wakes on the next check.
+    pub fn with_notice_windows(self, quiet: Duration, max: Duration) -> Self {
+        self.inner
+            .notice_state
+            .quiet_ms
+            .store(quiet.as_millis() as u64, Ordering::Relaxed);
+        self.inner
+            .notice_state
+            .max_ms
+            .store(max.as_millis() as u64, Ordering::Relaxed);
+        self
+    }
+
+    pub fn plugins(&self) -> &PluginRegistry {
+        &self.inner.plugins
+    }
+
+    fn store(&self) -> &Arc<dyn Store> {
+        self.inner.bus.store()
+    }
+
+    async fn agent_lock(&self, id: AgentId) -> Arc<Mutex<()>> {
+        self.inner.locks.lock().await.entry(id).or_default().clone()
+    }
+
+    pub async fn is_live(&self, id: AgentId) -> bool {
+        self.inner.live.lock().await.contains_key(&id)
+    }
+
+    /// What the agent's driver can do now: a live session's own
+    /// declaration of the files it takes (ACP `promptCapabilities`) overrides the
+    /// driver's static answer.
+    pub async fn capabilities(&self, agent: &Agent) -> Option<Capabilities> {
+        let resolved = self.resolve_driver(agent).await.ok()?;
+        let mut capabilities = resolved.driver.capabilities();
+        if !is_remote_agent(agent)
+            && let Some(move_cwd) = self
+                .inner
+                .plugins
+                .config(&agent.plugin)
+                .and_then(|c| c.move_cwd)
+        {
+            capabilities.move_cwd = move_cwd;
+        }
+        let declared = self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&agent.id)
+            .and_then(|live| live.attachments);
+        if let Some(declared) = declared {
+            capabilities.attachments = Some(declared);
+        }
+        Some(capabilities)
+    }
+
+    /// What the agent takes as files now: its live session's declaration, else its
+    /// driver's static answer. `None`: not known until the agent starts. Upstreams refuse
+    /// the kinds it does not take instead of passing a reference the agent cannot use.
+    /// Starting an agent whose answer is still unknown (an ACP agent) is what a message
+    /// with files would do anyway.
+    pub async fn attachment_support(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<AttachmentSupport>, CoreError> {
+        let declared = self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&agent.id)
+            .and_then(|live| live.attachments);
+        if declared.is_some() {
+            return Ok(declared);
+        }
+        let Ok(resolved) = self.resolve_driver(agent).await else {
+            return Ok(None);
+        };
+        if let Some(support) = resolved.driver.capabilities().attachments {
+            return Ok(Some(support));
+        }
+        // An ACP agent declares its kinds at `initialize`, once its session starts.
+        self.start(&AgentKey::Id(agent.id)).await?;
+        Ok(self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&agent.id)
+            .and_then(|live| live.attachments))
+    }
+}
+
+async fn publish(bus: &EventBus, kind: EventKind) {
+    if let Err(err) = bus.publish(kind).await {
+        tracing::error!(error = %err, "cannot publish event");
+    }
+}
+
+/// Publishes what the session's inbox says now, for a session this forwarder owns: what
+/// clients show as "busy"/"next".
+async fn announce_inbox(bus: &EventBus, id: AgentId, live: &LiveMap, generation: u64) {
+    let delivery = live
+        .lock()
+        .await
+        .get(&id)
+        .filter(|live| live.generation == generation)
+        .map(|live| live.inbox.delivery());
+    if let Some(delivery) = delivery {
+        publish(bus, EventKind::AgentDeliveryChanged { id, delivery }).await;
+    }
+}
+
+async fn set_status(bus: &EventBus, id: AgentId, to: AgentStatus) {
+    let from = match bus.store().get_agent(&AgentKey::Id(id)).await {
+        Ok(agent) => agent.status,
+        Err(_) => return, // deleted meanwhile
+    };
+    if from == to {
+        return;
+    }
+    if let Err(err) = bus.store().update_agent_status(id, to).await {
+        tracing::warn!(%id, error = %err, "cannot update agent status");
+        return;
+    }
+    publish(bus, EventKind::AgentStatusChanged { id, from, to }).await;
+}
