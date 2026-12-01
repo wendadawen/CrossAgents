@@ -1,7 +1,7 @@
 //! Request, response and error types of the hub's local API.
 //!
 //! Running `cargo test -p crossagents-api-types` regenerates the TypeScript bindings in
-//! `bindings/` for GUI clients.
+//! `packages/protocol/bindings/` for GUI clients.
 
 use serde::Deserialize;
 

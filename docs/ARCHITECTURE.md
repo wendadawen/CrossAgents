@@ -7,7 +7,7 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 12-crate Rust
 | Crate / Package / App | Role | Key Dependencies |
 |---|---|---|
 | `crossagents-core` (`crates/core`) | Pure domain model (`Agent`, `Run`, `Task`, `Account`, `Device`, `Event`, `EventKind`), `Store` / `Driver` traits, env scrubbing (`is_inherited_account_env_key`), process/job-object helpers | Zero internal workspace dependencies |
-| `crossagents-api-types` (`crates/api-types`) | Hub REST/SSE request & response DTOs and `ts-rs` TypeScript binding exports (`bindings/`) | `crossagents-core` (`ts` feature) |
+| `crossagents-api-types` (`crates/api-types`) | Hub REST/SSE request & response DTOs and `ts-rs` TypeScript binding exports (`packages/protocol/bindings/`) | `crossagents-core` (`ts` feature) |
 | `crossagents-store-sqlite` (`crates/store-sqlite`) | SQLite persistence implementing `crossagents_core::Store` via `sqlx` | `crossagents-core` |
 | `crossagents-drivers` (`crates/drivers`) | Native and ACP CLI drivers, `launch` + `runtime-host` daemon management, `apply_cli_path` augmentation, `socks5_bridge` egress gateway | `crossagents-core` |
 | `crossagents-plugins` (`crates/plugins`) | Built-in and directory/TOML plugin registry (`agents/`), vendor account status/quota/model readers with `ProxyAwareTtlCache` | `crossagents-core`, `crossagents-drivers` |
@@ -18,7 +18,7 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a 12-crate Rust
 | `crossagents-hub` (`crates/hub`) | Stateful daemon organized into 8 domains (`accounts/`, `api/`, `network/`, `nodes/`, `plugins/`, `runtime/`, `transport/`, `workspace/`) | All domain/infra crates above |
 | `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `node run`, `runtime-host`, tool shims | Workspace crates |
 | `crossagents-mock-agent` (`crates/mock-agent`) | Scriptable mock agent (`stream-json`, `app-server`, `acp`) and hub integration test suite | `crossagents-hub`, `crossagents-api-types` |
-| `@crossagents/protocol` (`packages/protocol`) | Pure TypeScript API/route contract (`PROTOCOL_PREFIX`, `SUPPORTED_RPC_METHODS`, `HubRouteSpec`) and re-exports of `bindings/` | `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`, `ui`) |
+| `@crossagents/protocol` (`packages/protocol`) | Pure TypeScript API/route contract (`PROTOCOL_PREFIX`, `SUPPORTED_RPC_METHODS`, `HubRouteSpec`) and generated `packages/protocol/bindings/` | Generated `bindings/` only (zero React, DOM, Tauri, `apps/*`, `core`, `ui`) |
 | `@crossagents/core` (`packages/core`) | Pure TypeScript domain & `PlatformHost` port contract (`host.ts`, `createMemoryHost()`, 4-layer `modelPicker.ts`) | `@crossagents/protocol` only (zero React, DOM globals, Tauri, `apps/*`, `ui`) |
 | `@crossagents/ui` (`packages/ui`) | Shared React shell slot contract (`ShellSlotsProps`, `ShellSlotBoundary`) | `react`, `@crossagents/core` (zero Tauri, zero `apps/*`) |
 | `apps/desktop` (`apps/desktop/src/host.ts`) | Thin Tauri desktop `PlatformHost` adapter (local hub, direct/iroh tunnel, native paths, desktop notices, window/titlebar) | `@crossagents/core` (no cross-imports to `apps/mobile` or `apps/web`) |
@@ -79,7 +79,7 @@ Network routing is centralized across the hub, drivers, and remote links:
 
 Shared logic and UI contracts live in framework-free or host-agnostic packages, while target specifics stay inside thin host adapters:
 
-- **`packages/protocol`**: Canonical REST route contracts (`HubRouteSpec`, `ApiMethod`, `SUPPORTED_RPC_METHODS`, `PROTOCOL_PREFIX`) and `bindings/` type re-exports.
+- **`packages/protocol`**: Canonical REST route contracts (`HubRouteSpec`, `ApiMethod`, `SUPPORTED_RPC_METHODS`, `PROTOCOL_PREFIX`) and generated `packages/protocol/bindings/` type exports.
 - **`packages/core`**: Pure domain modules (`modelPicker.ts`) and the `PlatformHost` port abstraction (`host.ts`: `HostKind`, `HostCapabilities`, `TransportMode`, `StoragePort`, `ClipboardPort`, `OpenExternalPort`, `NotifyPort`, `createMemoryHost()`).
 - **`packages/ui`**: Shared shell slot contract (`ShellSlotsProps`, `ShellSlotBoundary`) ensuring Desktop, Mobile, and Web render the same feature trees through unified slots.
 - **`apps/{desktop,mobile,web}/src/host.ts`**: Thin target-specific `PlatformHost` adapters wired into `apps/gui/src/platform/host.ts` (`resolvePlatformHost(target)`, `activeHost`) and re-exported by `apps/gui/src/platform/index.ts`.
@@ -100,4 +100,4 @@ Every PR and `main` push enforces architectural invariants via `node scripts/arc
 4. **Axis 4 (Runtime & Concurrency)**: No naked `reqwest::Client::new()`, production `.unwrap()` ratchets, no `.reset()`/`.resetAll()` in event callbacks, `floating.ts` `window.innerHeight` guard, and Cargo Clippy deny lints.
 5. **Axis 5 (Data & Migration Safety)**: Immutable SQLite migration SHA-256 locks and `WHERE json_extract` ratchet.
 6. **Axis 6 (Cross-Platform UI & CSP)**: No legacy `phone.css`/`mobile.css`, strict CSP in `apps/gui/index.html`, and no persistent `will-change: transform` in `AppShell.module.css`.
-7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling and tracked binary size limit.
+7. **Axis 7 (Test Pyramid & Hygiene)**: `crates/mock-agent/tests` file/LOC ceiling, tracked binary size limit, and top-level root allowlist guard (`scripts/arch-ratchet.json`).

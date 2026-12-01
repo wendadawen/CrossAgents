@@ -10,7 +10,7 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { Transcript } from "@bindings/Transcript";
 
 const srcDir = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
-const bindingsDir = resolvePath(srcDir, "../../bindings");
+const bindingsDir = resolvePath(srcDir, "../../packages/protocol/bindings");
 
 registerHooks({
   resolve(specifier, context, nextResolve) {

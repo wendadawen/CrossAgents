@@ -150,6 +150,24 @@
     "mockAgentTestMaxFiles": 15,
     "mockAgentTestMaxLoc": 5500,
     "maxTrackedBinaryBytes": 512000,
-    "allowlistedLargeAssets": []
+    "allowlistedLargeAssets": [],
+    "rootAllowlist": [
+      ".cargo",
+      ".gitattributes",
+      ".github",
+      ".gitignore",
+      "Cargo.lock",
+      "Cargo.toml",
+      "LICENSE",
+      "NOTICE",
+      "README.md",
+      "apps",
+      "crates",
+      "crossagents.toml",
+      "docs",
+      "packages",
+      "rust-toolchain.toml",
+      "scripts"
+    ]
   }
 }

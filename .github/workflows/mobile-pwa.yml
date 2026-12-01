@@ -5,8 +5,9 @@ on:
     branches: [main]
     paths:
       - "apps/gui/**"
+      - "apps/web/**"
       - "apps/android/wasm/**"
-      - "bindings/**"
+      - "packages/**"
       - ".github/workflows/mobile-pwa.yml"
   workflow_dispatch:
 

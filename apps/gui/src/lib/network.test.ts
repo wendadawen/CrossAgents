@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EgressCandidate } from "../../../../bindings/EgressCandidate.ts";
+import type { EgressCandidate } from "../../../../packages/protocol/bindings/EgressCandidate.ts";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,
   formatExitBadge,

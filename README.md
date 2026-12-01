@@ -3,7 +3,7 @@
   <h1>CrossAgents</h1>
   <p>把多台电脑上的 AI 编程工具统一管起来，电脑、手机、网页随时远程指挥协作。</p>
   <p>
-    <a href="README.en.md">English</a> ·
+    <a href="docs/README.en.md">English</a> ·
     <a href="https://github.com/wendadawen/CrossAgents/releases/latest">下载安装包</a> ·
     <a href="https://wendadawen.github.io/CrossAgents/">打开网页 / iOS 端</a>
   </p>
@@ -51,7 +51,7 @@ cd apps/gui && npm ci && npm run preview:mock
 
 ## 文档
 
-- [架构设计](docs/ARCHITECTURE.md) · [开发指南](docs/DEVELOPMENT.md) · [CLI 驱动](docs/CLI-DRIVERS.md) · [安全模型](docs/SECURITY-MODEL.md) · [更新日志](CHANGELOG.md)
+- [架构设计](docs/ARCHITECTURE.md) · [开发指南](docs/DEVELOPMENT.md) · [CLI 驱动](docs/CLI-DRIVERS.md) · [安全模型](docs/SECURITY-MODEL.md)
 
 ## 开源许可
 

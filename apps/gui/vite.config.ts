@@ -178,7 +178,7 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       alias: [
-        { find: "@bindings", replacement: fileURLToPath(new URL("../../bindings", import.meta.url)) },
+        { find: "@bindings", replacement: fileURLToPath(new URL("../../packages/protocol/bindings", import.meta.url)) },
         { find: "@crossagents/protocol", replacement: fileURLToPath(new URL("../../packages/protocol/src/index.ts", import.meta.url)) },
         { find: /^@crossagents\/core$/, replacement: fileURLToPath(new URL("../../packages/core/src/index.ts", import.meta.url)) },
         { find: "@crossagents/core", replacement: fileURLToPath(new URL("../../packages/core/src", import.meta.url)) },

@@ -864,10 +864,23 @@ function checkAxis7(root, ratchet) {
     }
   }
 
+  // 7c. Root Directory Allowlist Guard (keeps repo top-level permanently clean)
+  const allowedRoot = new Set(ratchet.axis7.rootAllowlist || []);
+  const rootEntries = new Set(tracked.map((rel) => rel.split("/")[0]).filter(Boolean));
+  let strayRootCount = 0;
+  if (allowedRoot.size > 0) {
+    for (const entry of [...rootEntries].sort()) {
+      if (!allowedRoot.has(entry)) {
+        strayRootCount++;
+        failures.push(`Root allowlist: unexpected top-level entry '${entry}' (move under apps/, crates/, packages/, docs/, scripts/, or update scripts/arch-ratchet.json)`);
+      }
+    }
+  }
+
   return {
     failures,
     notes: [],
-    summary: `mockTests=${mockTests.length}/${ratchet.axis7.mockAgentTestMaxFiles} (${totalLoc}/${ratchet.axis7.mockAgentTestMaxLoc} LOC), largeTracked=${largeCount}`,
+    summary: `mockTests=${mockTests.length}/${ratchet.axis7.mockAgentTestMaxFiles} (${totalLoc}/${ratchet.axis7.mockAgentTestMaxLoc} LOC), largeTracked=${largeCount}, rootEntries=${rootEntries.size} (stray=${strayRootCount})`,
   };
 }
 

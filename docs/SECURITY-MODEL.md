@@ -31,7 +31,7 @@ Routes outside the allowlist (such as `/v1/shutdown`, raw `/v1/events`, `/v1/age
 
 ## Secret Handling and Egress Guardrails
 
-- **API / Relay Keys**: `write_api_key` (`crates/core/src/account.rs`) writes `<account_home>/.crossagents-api-key` atomically via a temporary sibling file opened with `0600` permissions on Unix. Keys never appear in `Account` serialization, API responses, SSE events, `bindings/`, or CLI `argv`.
+- **API / Relay Keys**: `write_api_key` (`crates/core/src/account.rs`) writes `<account_home>/.crossagents-api-key` atomically via a temporary sibling file opened with `0600` permissions on Unix. Keys never appear in `Account` serialization, API responses, SSE events, `packages/protocol/bindings/`, or CLI `argv`.
 - **Proxy Credential Redaction**: `redact_proxy_url` (`crates/drivers/src/process.rs`) masks embedded credentials (`http://user:***@host:port`) in logs, UI labels, and error strings. `crates/drivers/src/socks5_bridge.rs` keeps upstream SOCKS5 and authenticated HTTP proxy credentials inside hub/bridge memory and exposes only a per-bridge random-credential loopback HTTP URL to child CLIs.
 - **Fail-Closed CN Guard (`crates/hub/src/network.rs`)**: Before starting sessions or self-checks for protected providers (`claude`, `codex`, `antigravity` by default), `NetworkService::enforce_cn_guard` probes the active route's public exit IP. It blocks launch if the exit country resolves to mainland China (`CN`) or if an explicit proxy URL fails verification (unreachable port, bad credentials, or dead upstream), preventing accidental direct-IP exposure.
 

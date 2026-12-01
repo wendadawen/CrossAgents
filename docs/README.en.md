@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="docs/brand/crossagents-mark.svg" width="64" height="64" alt="CrossAgents" />
+  <img src="brand/crossagents-mark.svg" width="64" height="64" alt="CrossAgents" />
   <h1>CrossAgents</h1>
   <p>Manage AI coding tools across all your computers, and control them anywhere from desktop, phone, or browser.</p>
   <p>
-    <a href="README.md">简体中文</a> ·
+    <a href="../README.md">简体中文</a> ·
     <a href="https://github.com/wendadawen/CrossAgents/releases/latest">Download Releases</a> ·
     <a href="https://wendadawen.github.io/CrossAgents/">Open Web / iOS App</a>
   </p>
@@ -41,7 +41,7 @@ Installers are published on [GitHub Releases](https://github.com/wendadawen/Cros
 
 ## Development
 
-Requires Rust ([`rust-toolchain.toml`](rust-toolchain.toml)) and Node.js 24:
+Requires Rust ([`rust-toolchain.toml`](../rust-toolchain.toml)) and Node.js 24:
 
 ```sh
 cargo check --workspace --tests --locked
@@ -51,8 +51,8 @@ cd apps/gui && npm ci && npm run preview:mock
 
 ## Docs
 
-- [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md) · [CLI Drivers](docs/CLI-DRIVERS.md) · [Security Model](docs/SECURITY-MODEL.md) · [Changelog](CHANGELOG.md)
+- [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) · [CLI Drivers](CLI-DRIVERS.md) · [Security Model](SECURITY-MODEL.md)
 
 ## License
 
-[Apache License 2.0](LICENSE) — see [NOTICE](NOTICE) (upstream attribution: `Copyright 2026 L1nkkkk`).
+[Apache License 2.0](../LICENSE) — see [NOTICE](../NOTICE) (upstream attribution: `Copyright 2026 L1nkkkk`).

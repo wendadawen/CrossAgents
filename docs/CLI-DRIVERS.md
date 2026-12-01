@@ -56,7 +56,7 @@ Before launching any account-scoped CLI process (`launch`, login flows, status/q
 ### Relay / API Accounts (Claude & Codex)
 
 - Claude and Codex support API/relay accounts (`Account.api = { base_url, key_hint, models }`); other providers reject `api` payloads with `409`.
-- The secret key is stored only on the hub host in `<account_home>/.crossagents-api-key` (`API_KEY_FILE`) with `0600` Unix permissions and never appears in REST responses, SSE events, logs, or `bindings/`. Only `key_hint` (the last 4 characters when key length ≥ 8) is exposed.
+- The secret key is stored only on the hub host in `<account_home>/.crossagents-api-key` (`API_KEY_FILE`) with `0600` Unix permissions and never appears in REST responses, SSE events, logs, or `packages/protocol/bindings/`. Only `key_hint` (the last 4 characters when key length ≥ 8) is exposed.
 - **Claude**: Sets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` while keeping `CLAUDE_CONFIG_DIR` pointed at the account directory.
 - **Codex**: Passes `CROSSAGENTS_RELAY_BASE_URL` and `CROSSAGENTS_RELAY_KEY`; the Codex driver translates these into `-c model_providers.crossagents_relay.*` referencing `env_key` so the secret never enters `argv`.
 - **Status & Models**: Relay accounts report `logged_in: true` (`auth_mode: "api_key"`) with no plan or rate-limit windows; when `models` is non-empty, it defines the selectable models for agents on that account. Remote nodes receive the same relay endpoint and key environment when running sessions.

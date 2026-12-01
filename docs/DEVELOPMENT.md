@@ -55,13 +55,13 @@ npm run tauri:bundle    # Full desktop installer bundle (scripts/tauri-bundle.mj
 
 ## Regenerating TypeScript Bindings
 
-Shared API contracts in `crates/api-types` (and re-exported types from `crates/core`) derive `ts_rs::TS`. Regenerate `bindings/*.ts` after modifying wire structs or enums:
+Shared API contracts in `crates/api-types` (and re-exported types from `crates/core`) derive `ts_rs::TS`. Regenerate `packages/protocol/bindings/*.ts` after modifying wire structs or enums:
 
 ```bash
-TS_RS_EXPORT_DIR=bindings cargo test -p crossagents-api-types
+TS_RS_EXPORT_DIR=packages/protocol/bindings cargo test -p crossagents-api-types
 ```
 
-`apps/gui/tsconfig.json` maps `@bindings/*` to `../../bindings/*`, and `apps/gui/src/lib/architectureGuards.test.ts` checks that `EventKind` variants match `bindings/Event.ts`.
+`apps/gui/tsconfig.json` maps `@bindings/*` to `../../packages/protocol/bindings/*`, and `apps/gui/src/lib/architectureGuards.test.ts` checks that `EventKind` variants match `packages/protocol/bindings/Event.ts`.
 
 ## Testing Strategy: Safe Local Runs vs. CI
 

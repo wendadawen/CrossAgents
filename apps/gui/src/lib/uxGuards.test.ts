@@ -232,7 +232,7 @@ test("CLI self-check result is one line cut to fit and Network view follows nati
   const agentsTsx = readGui("views/Agents.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
-  const entryTs = readFileSync(join(repoRoot, "bindings/AccountNetworkEntry.ts"), "utf8");
+  const entryTs = readFileSync(join(repoRoot, "packages/protocol/bindings/AccountNetworkEntry.ts"), "utf8");
 
   const modelNameIdx = agentsTsx.indexOf('<div className="model-name">');
   const cliActionsIdx = agentsTsx.indexOf('<div className="cli-actions">', modelNameIdx);

@@ -133,7 +133,7 @@ test("Guard 3: all 6 plugin providers use ProxyAwareTtlCache and implement forge
   }
 });
 
-test("Guard 4: Rust EventKind and bindings/Event.ts share exact bidirectional wire event types", () => {
+test("Guard 4: Rust EventKind and packages/protocol/bindings/Event.ts share exact bidirectional wire event types", () => {
   const eventRs = readRepo("crates/core/src/event.rs");
   const start = eventRs.indexOf("pub enum EventKind");
   const end = eventRs.indexOf("\n}\n", start);
@@ -143,15 +143,15 @@ test("Guard 4: Rust EventKind and bindings/Event.ts share exact bidirectional wi
     [...enumBlock.matchAll(/#\[serde\(rename\s*=\s*"([^"]+)"\)\]/g)].map((m) => m[1]),
   );
 
-  const eventTs = readRepo("bindings/Event.ts");
+  const eventTs = readRepo("packages/protocol/bindings/Event.ts");
   const tsTypes = new Set(
     [...eventTs.matchAll(/"type":\s*"([^"]+)"/g)].map((m) => m[1]),
   );
 
   const onlyInRust = [...rsTypes].filter((t) => !tsTypes.has(t));
   const onlyInTs = [...tsTypes].filter((t) => !rsTypes.has(t));
-  assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from bindings/Event.ts");
-  assert.deepEqual(onlyInTs, [], "bindings/Event.ts variants missing from Rust EventKind");
+  assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from packages/protocol/bindings/Event.ts");
+  assert.deepEqual(onlyInTs, [], "packages/protocol/bindings/Event.ts variants missing from Rust EventKind");
   assert.ok(rsTypes.size >= 80);
   assert.equal(rsTypes.has("account.updated"), true);
   assert.equal(rsTypes.has("network.changed"), true);

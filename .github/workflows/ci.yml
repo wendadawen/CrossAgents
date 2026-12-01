@@ -45,7 +45,7 @@ jobs:
       - name: Verify ts-rs bindings are up to date
         run: |
           cargo test -p crossagents-api-types --lib --locked
-          git diff --exit-code bindings/
+          git diff --exit-code packages/protocol/bindings/
 
   gui:
     name: GUI Typecheck & Tests

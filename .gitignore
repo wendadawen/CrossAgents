@@ -12,5 +12,5 @@ target/
 # Browser debugging output (console logs, page snapshots)
 .playwright-cli/
 
-# ts-rs output when tests run without the workspace .cargo/config (the real bindings live in /bindings)
+# ts-rs output when tests run without the workspace .cargo/config (real bindings live in packages/protocol/bindings)
 /crates/api-types/bindings/
