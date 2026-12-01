@@ -26,34 +26,11 @@ fn link_dir(target: &Path, link: &Path) {
 }
 
 #[tokio::test]
-async fn assets_and_raw_files() {
+async fn raw_files() {
     let home = tempfile::tempdir().unwrap();
-    let source = home.path().join("extensions/demo");
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::write(source.join("extension.toml"), "name = \"demo\"\napi = 1\n").unwrap();
-    std::fs::write(source.join("index.js"), "first").unwrap();
     let hub = crossagents_hub::start(HubConfig::new(Paths::new(home.path()), 0))
         .await
         .unwrap();
-    let registry = &hub.extensions;
-    let first = registry
-        .get("demo")
-        .unwrap()
-        .pending
-        .unwrap()
-        .version
-        .fingerprint;
-    registry.enable("demo", &first).unwrap();
-    std::fs::write(source.join("index.js"), "second version").unwrap();
-    registry.scan().unwrap();
-    let second = registry
-        .get("demo")
-        .unwrap()
-        .pending
-        .unwrap()
-        .version
-        .fingerprint;
-    registry.enable("demo", &second).unwrap();
     let base = format!("http://{}", hub.addr);
     let client = Client::new();
     let get = |path: String| {
@@ -61,93 +38,8 @@ async fn assets_and_raw_files() {
             .get(format!("{base}{path}"))
             .bearer_auth(&hub.read_token)
     };
-    for (fp, body) in [(&first, "first"), (&second, "second version")] {
-        let r = get(format!("/v1/extensions/demo/assets/{fp}/index.js"))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::OK);
-        assert_eq!(r.headers()["content-type"], "text/javascript");
-        assert_eq!(r.headers()["x-content-type-options"], "nosniff");
-        assert_eq!(r.text().await.unwrap(), body);
-    }
-    assert_eq!(
-        get("/v1/extensions/demo/assets/other/index.js".into())
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NOT_FOUND
-    );
-    for path in [
-        "%2e%2e%2fsecret",
-        "C%3Asecret",
-        "a%5Cb",
-        "a%3Astream",
-        "%00",
-        "a//b",
-        "%zz",
-        "%",
-        "%4",
-    ] {
-        assert_eq!(
-            get(format!("/v1/extensions/demo/assets/{second}/{path}"))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::BAD_REQUEST,
-            "{path}"
-        );
-    }
-    assert_ne!(
-        get(format!("/v1/extensions/demo/assets/{second}/../secret"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("secret.js"), "secret").unwrap();
-    let snapshot = home.path().join("extension-versions/demo").join(&second);
-    let link = snapshot.join("escape");
-    // A snapshot is sealed read-only once enabled; open it just long enough to plant what
-    // a tampering process would (a link out, an oversized file), then seal it again as the
-    // hub left it.
-    #[cfg(unix)]
-    let sealed = {
-        use std::os::unix::fs::PermissionsExt;
-        let sealed = std::fs::metadata(&snapshot).unwrap().permissions();
-        std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(0o700)).unwrap();
-        sealed
-    };
-    link_dir(outside.path(), &link);
-    let large_asset = std::fs::File::create(snapshot.join("large.bin")).unwrap();
-    large_asset
-        .set_len(crossagents_hub::extensions::snapshot::MAX_BYTES + 1)
-        .unwrap();
-    drop(large_asset);
-    #[cfg(unix)]
-    std::fs::set_permissions(&snapshot, sealed).unwrap();
-    assert_eq!(
-        get(format!(
-            "/v1/extensions/demo/assets/{second}/escape/secret.js"
-        ))
-        .send()
-        .await
-        .unwrap()
-        .status(),
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        get(format!("/v1/extensions/demo/assets/{second}/large.bin"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("中文 空.txt"), [0, 1, 255]).unwrap();
     let response = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token).json(&json!({"name":"bytes-test", "plugin":"claude", "role":"worker", "cwd":root.path().display().to_string()})).send().await.unwrap();

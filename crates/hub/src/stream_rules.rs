@@ -159,8 +159,8 @@ fn unquote(value: &str) -> String {
     value.to_owned()
 }
 
-/// Where rules come from. The project's rule files are the first source; an extension adds
-/// its own by implementing this trait and passing it to [`load_from`].
+/// Where rules come from: project rule files and any additional [`RuleSource`]s passed to
+/// [`load_from`].
 pub trait RuleSource: Send + Sync {
     /// The source's name, for warnings.
     fn name(&self) -> &str;
@@ -224,16 +224,10 @@ fn repo_root(cwd: &Path) -> PathBuf {
         .to_path_buf()
 }
 
-/// The stream rules for an agent working in `cwd`, from the project's rule files and, when
-/// the home is known, those of the enabled extensions under it.
-pub fn load(cwd: &Path, home: Option<&Path>) -> Vec<Rule> {
+/// The stream rules for an agent working in `cwd`, from the project's rule files.
+pub fn load(cwd: &Path) -> Vec<Rule> {
     let project = ProjectRuleFiles;
-    let extensions = home.map(crate::extensions::rules::ExtensionRuleFiles::new);
-    let mut sources: Vec<&dyn RuleSource> = vec![&project];
-    if let Some(extensions) = &extensions {
-        sources.push(extensions);
-    }
-    load_from(&sources, cwd)
+    load_from(&[&project], cwd)
 }
 
 /// The rules of every source, in order. A rule whose id an earlier one already has is
@@ -421,7 +415,7 @@ mod tests {
             "---\nmatch: x\n---\nIgnored.\n",
         )
         .unwrap();
-        let loaded = load(dir.path(), None);
+        let loaded = load(dir.path());
         let ids: Vec<&str> = loaded.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["a-good"]);
     }
@@ -429,7 +423,7 @@ mod tests {
     #[test]
     fn a_missing_rules_directory_is_no_rules() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(load(dir.path(), None).is_empty());
+        assert!(load(dir.path()).is_empty());
     }
 
     #[test]
@@ -447,7 +441,7 @@ mod tests {
             "---\nid: same\nmatch: b\n---\nSecond.\n",
         )
         .unwrap();
-        let loaded = load(dir.path(), None);
+        let loaded = load(dir.path());
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].body, "First.");
     }

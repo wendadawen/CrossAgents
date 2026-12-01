@@ -103,7 +103,6 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 },
                 profile: AgentProfile {
                     avatar: args.avatar,
-                    avatar_image: None,
                     color: args.color,
                 },
                 worktree: None,

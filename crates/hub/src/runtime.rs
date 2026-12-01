@@ -453,10 +453,6 @@ pub struct Runtime {
     bus: Arc<EventBus>,
     plugins: PluginRegistry,
     setup: Option<Arc<dyn SessionSetup>>,
-    /// The CrossAgents home, for what a session reads from it as it starts (an extension's
-    /// stream rules). `None` when the runtime was built without one: then only the
-    /// project's own rules are read.
-    home: Option<PathBuf>,
     live: LiveMap,
     /// Serializes start/stop per agent without blocking other agents.
     locks: Mutex<HashMap<AgentId, Arc<Mutex<()>>>>,
@@ -553,7 +549,6 @@ impl Runtime {
             bus,
             plugins,
             setup: None,
-            home: None,
             live: LiveMap::default(),
             locks: Mutex::default(),
             notice_state: Arc::new(NoticeState::new()),
@@ -655,12 +650,6 @@ impl Runtime {
 
     pub fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Self {
         self.setup = Some(setup);
-        self
-    }
-
-    /// The home whose enabled extensions contribute stream rules to a new session.
-    pub fn with_home(mut self, home: PathBuf) -> Self {
-        self.home = Some(home);
         self
     }
 
@@ -1829,7 +1818,7 @@ impl Runtime {
         // The stream rules of the agent's workspace, read as its session starts.
         let (rules, witness) = match self.store().get_agent(&AgentKey::Id(id)).await {
             Ok(agent) => (
-                StreamRules::new(stream_rules::load(&agent.cwd, self.home.as_deref())),
+                StreamRules::new(stream_rules::load(&agent.cwd)),
                 self.witness(&agent).await,
             ),
             Err(_) => (StreamRules::default(), None),

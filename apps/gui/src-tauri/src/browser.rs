@@ -33,7 +33,6 @@ fn allowed(url: &Url) -> bool {
                     host.trim_end_matches('.'),
                     "tauri.localhost"
                         | "ipc.localhost"
-                        | "crossagents-ext.localhost"
                         | "crossagents-preview.localhost"
                 )
             })

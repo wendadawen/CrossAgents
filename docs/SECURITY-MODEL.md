@@ -2,18 +2,17 @@
 
 ## Device Pairing and Permission Levels
 
-CrossAgents enforces least-privilege access across local clients, paired remote clients, execution nodes, agents, and extensions.
+CrossAgents enforces least-privilege access across local clients, paired remote clients, execution nodes, and agents.
 
 ### Credential Grants (`crates/core/src/device.rs`, `crates/hub/src/access.rs`)
 
 - **Device Levels (`DeviceLevel`)**:
   - `read`: Read-only access to status, listings, transcripts, diffs, files, search, and non-mutating `POST` operations (`/v1/.../files/resolve`, `/v1/link/webrtc/offer`).
-  - `write`: Mutating conversation, run, question, avatar, reminder, and extension-tool call operations (also includes `extension/*/disable` so users can always revoke trust).
-  - `admin`: Required for credentials and lifecycle-critical endpoints: device management, hub rename/shutdown, `link` toggling and invite generation, terminal routes (`/v1/terminals*`, including reads because terminal output may contain secrets), account mutations/login/egress, network/proxy configuration, plugin install/upgrade/refresh/self-check, extension `enable`/`auto-trust`, agent settings overrides, and remote node mutating `POST` routes.
+  - `write`: Mutating conversation, run, question, and reminder operations.
+  - `admin`: Required for credentials and lifecycle-critical endpoints: device management, hub rename/shutdown, `link` toggling and invite generation, terminal routes (`/v1/terminals*`, including reads because terminal output may contain secrets), account mutations/login/egress, network/proxy configuration, plugin install/upgrade/refresh/self-check, agent settings overrides, and remote node mutating `POST` routes.
 - **Scoped Non-Human Tokens**:
   - **Node tokens** (`DeviceKind::Node`) can only use the node protocol channel and are rejected (`403`) on HTTP person routes.
   - **Agent session tokens** (`Grant::Agent`) can only access `/v1/me*` endpoints.
-  - **Extension tool tokens** (`Grant::Extension`) are capped at `read` or `write` (never `admin`) and are explicitly barred from `POST /v1/extensions/{name}/tools/{tool}` so an extension cannot invoke tools claiming to be a human caller.
 
 ### Remote Pairing (`crates/hub/src/link.rs`, `crates/link/src/lib.rs`)
 
@@ -43,6 +42,3 @@ Routes outside the allowlist (such as `/v1/shutdown`, raw `/v1/events`, `/v1/age
   - `invoke_handler` rejects Tauri IPC calls from any webview whose label is not `"main"`.
   - `on_navigation` restricts top-level navigation to `tauri://localhost` / `http://tauri.localhost` (and `http://localhost:1420` in debug builds only).
   - `on_new_window` denies in-app new windows and opens external `http`/`https` URLs (without embedded userinfo and excluding internal `.localhost` origins) via `tauri-plugin-opener` with `open_js_links_on_click(false)`.
-- **Extension Isolation (`apps/gui/src-tauri/src/extensions.rs`)**:
-  - The `crossagents-ext:` custom protocol validates strict extension name (`^[a-z][a-z0-9-]*$`) and fingerprint (`^[A-Za-z0-9_-]+$`) segments, rejects path traversal (`..`, `/`, `\`, `:`, `\0`), and serves assets with `X-Content-Type-Options: nosniff`.
-  - A `--safe-mode` flag or leftover `extension-loading` crash marker automatically disables extensions on startup.

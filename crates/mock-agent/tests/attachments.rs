@@ -396,7 +396,7 @@ async fn a_standalone_chat_is_offered_and_carried_on_with_files() {
     let mut w = t.watch().await;
     let resp = t
         .post(
-            &format!("/v1/agents/{}/chat", chat["id"].as_str().unwrap()),
+            &format!("/v1/agents/{}/messages", chat["id"].as_str().unwrap()),
             json!({
                 "text": "about this file",
                 "attachments": [{ "name": "notes.md", "mime": "text/markdown", "data": "bm90ZXM=" }],

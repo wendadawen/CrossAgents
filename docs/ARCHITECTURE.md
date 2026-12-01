@@ -15,7 +15,7 @@ CrossAgents is a multi-vendor coding agent orchestrator built as a Rust workspac
 | `crossagents-node-proto` (`crates/node-proto`) | Wire frames (`ToHub`, `ToNode`, `WireSpec`, `WireEvent`) for node execution | `crossagents-core` |
 | `crossagents-node` (`crates/node`) | Unified execution node (`NodeService`, `RemoteDriver`, `RemoteSession`) used for both local and remote machines | `crossagents-core`, `crossagents-node-proto` |
 | `crossagents-link` (`crates/link`) | Hole-punched QUIC transport over `iroh` (`serve` on hub, `forward` on client) with invite redemption and token gating | `iroh` |
-| `crossagents-hub` (`crates/hub`) | Stateful daemon: HTTP/SSE API (`axum`), runtime coordinator, account/network/egress control, extension host, WebRTC DataChannel signaling, built-in node | All domain/infra crates above |
+| `crossagents-hub` (`crates/hub`) | Stateful daemon: HTTP/SSE API (`axum`), runtime coordinator, account/network/egress control, WebRTC DataChannel signaling, built-in node | All domain/infra crates above |
 | `crossagents-cli` (`crates/cli`) | `crossagents` binary: CLI client, `hub run` / `hub start`, `mcp` server, `node run`, `runtime-host`, tool shims | Workspace crates |
 | `crossagents-mock-agent` (`crates/mock-agent`) | Scriptable mock agent (`stream-json`, `app-server`, `acp`) and hub integration test suite | `crossagents-hub`, `crossagents-api-types` |
 | `apps/gui` | React + Vite + TypeScript UI for Tauri desktop (`apps/gui/src-tauri`) and PWA (`dist-pwa`) | Hub REST/SSE + Tauri IPC |
@@ -34,7 +34,7 @@ Remote Node   ◀──(NodeService frames over link/transport)── Runtime & 
                                                     Drivers + runtime-host + Vendor CLIs
 ```
 
-- **Local API (`crates/hub/src/api/`)**: `axum` server bound to loopback (`127.0.0.1`). Clients authenticate with Bearer tokens (hub master/read tokens, device tokens, or scoped extension/agent tokens). Live state updates stream over Server-Sent Events at `/v1/events`.
+- **Local API (`crates/hub/src/api/`)**: `axum` server bound to loopback (`127.0.0.1`). Clients authenticate with Bearer tokens (hub master/read tokens, device tokens, or scoped agent tokens). Live state updates stream over Server-Sent Events at `/v1/events`.
 - **Data Format Versioning (`crates/hub/src/data_format.rs`)**: `<home>/data-format` records `DATA_FORMAT` (`2`). On startup, if existing data lacks the matching marker, the hub stops background agents, moves incompatible data to `<home>-backup-<YYYYMMDD-HHMMSS>`, and initializes fresh state while preserving `bin`, `hub.lock`, `config.toml`, `network.json`, and `egress-proxies.json`.
 - **Remote Tunneling & P2P**:
   - `crossagents-link` runs an `iroh` endpoint (`<home>/link.key` + `<home>/link.json`) that punches NATs or falls back to relays. Every stream begins with a JSON `Hello` (`tunnel` with a device token or `redeem` with a one-time pairing code) verified by `Gate` before bridging bytes to the hub's loopback port.

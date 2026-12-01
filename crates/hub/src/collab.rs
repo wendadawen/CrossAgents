@@ -191,14 +191,7 @@ impl SessionSetup for CollabSetup {
             Some(orchestrator) => orchestrator.groups(agent).await,
             None => crossagents_orchestrator::messaging::groups_of(agent, None),
         };
-        let mut instructions = instructions(agent, &groups);
-        // Enabled extensions' own instructions come last and only add to the hub's.
-        if let Some(orchestrator) = self.orchestrator.get() {
-            instructions = crossagents_orchestrator::protocol::with_extension_prompts(
-                instructions,
-                &orchestrator.extension_prompts(&groups),
-            );
-        }
+        let instructions = instructions(agent, &groups);
         let Some((program, args)) = self.mcp_command.split_first() else {
             return Ok(SessionExtras {
                 mcp_servers: self.extra_mcp.clone(),
@@ -381,8 +374,7 @@ impl AgentHost for HubHost {
             &self.denied_name_words(),
         )
         .await?;
-        let mut profile = agent.profile.normalized()?;
-        crate::avatars::assign_new(&self.home, self.bus.store(), &mut profile).await?;
+        let profile = agent.profile.normalized()?;
         let agent = Agent {
             profile,
             name,

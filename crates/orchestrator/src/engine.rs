@@ -211,8 +211,6 @@ pub struct Orchestrator {
     /// task, the reviewer and the review attempt. Their next empty turn goes to the lead.
     pub(crate) review_reminders:
         std::sync::Mutex<std::collections::HashSet<(TaskId, AgentId, u32)>>,
-    /// Runs extension tools; set once by the hub, after both exist.
-    pub(crate) extensions: std::sync::OnceLock<Arc<dyn crate::host::ExtensionHost>>,
     /// The built-in browser's waiting requests. The GUI's live event
     /// streams are counted here, so a tool call knows at once whether a window is open.
     pub(crate) browser: crate::browser::Browser,
@@ -301,15 +299,8 @@ impl Orchestrator {
             bounces: std::sync::Mutex::default(),
             turn_errors: std::sync::Mutex::default(),
             review_reminders: std::sync::Mutex::default(),
-            extensions: std::sync::OnceLock::new(),
             browser: crate::browser::Browser::default(),
         })
-    }
-
-    /// Lets agents call the tools of enabled extensions. Takes effect once; a second call
-    /// is ignored.
-    pub fn set_extensions(&self, host: Arc<dyn crate::host::ExtensionHost>) {
-        let _ = self.extensions.set(host);
     }
 
     pub fn store(&self) -> &Arc<dyn Store> {
@@ -1011,15 +1002,6 @@ impl Orchestrator {
             constraints,
             waiting,
         })
-    }
-
-    /// Advisory snapshot: only claim_agent provides exclusion. Chat does not claim;
-    /// availability can change between this check and delivery.
-    pub async fn chat_available(&self, agent: &Agent) -> Result<(), CoreError> {
-        if let Some(claim) = self.store.claim_of(agent.id).await? {
-            return Err(CoreError::Conflict(self.held_by(agent, &claim).await));
-        }
-        Ok(())
     }
 
     /// Workspace sessions in recent-use order, with advisory availability for a lead.

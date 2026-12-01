@@ -29,7 +29,7 @@ use crossagents_api_types::{
     FinishRequest, GitBranch, GitBranchesResponse, GitCommitResponse, GitFileState, GitGraph,
     GitGraphRef, GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef,
     GraphRefKind, HealthResponse, HubInfo, ImageContent, LandRequest,
-    ListAccountsResponse, ListAgentsResponse, ListAvatarsResponse,
+    ListAccountsResponse, ListAgentsResponse,
     ListHistoryResponse, ListNotesResponse, ListPluginsResponse, ListQuestionsResponse,
     ListRunsResponse, ListToolsResponse, ListWorksResponse, LoginStarted, MediaContent,
     PluginInfo, QueuedReason, QuotaResponse, RejectRunRequest, RenameAgentRequest,
@@ -38,7 +38,7 @@ use crossagents_api_types::{
     SearchSessionsResponse, SendMessageRequest, SendMessageResponse, SetAccountEgressRequest,
     SetModelRequest, SetPluginModelsRequest, SetTopicRequest,
     TaskTrace, ToolCallDetailResponse, Transcript, TurnDiffResponse,
-    UpdateAccountRequest, UpdateRunPolicyRequest, UploadAvatarsRequest, UploadAvatarsResponse,
+    UpdateAccountRequest, UpdateRunPolicyRequest,
     UsageGroup, UsageResponse, VerifyingTask, WorkDetail,
 };
 use crossagents_core::{
@@ -69,10 +69,6 @@ use network::{egress_candidates, get_network, probe_network, save_egress_proxy, 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const EVENT_PAGE: u32 = 4000;
-/// A full upload of avatars, base64.
-const AVATAR_BODY_LIMIT: usize =
-    crossagents_api_types::MAX_AVATAR_UPLOAD * crossagents_api_types::MAX_AVATAR_BYTES / 3 * 4
-        + 1024 * 1024;
 
 /// A message with its files, base64 (a third larger than the files themselves). Also the
 /// limit for starting a conversation or a run, which carry files the same way.
@@ -81,9 +77,6 @@ const MESSAGE_BODY_LIMIT: usize =
 
 pub struct AppState {
     pub devices: crate::devices::Devices,
-    pub extensions: Arc<crate::extensions::Registry>,
-    /// Runs extension tools and holds the tokens issued to them.
-    pub runner: Arc<crate::extensions::Runner>,
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<Orchestrator>,
@@ -147,10 +140,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/hub/name", post(set_hub_name))
         .route("/v1/agents", get(list_agents).post(create_agent))
         .route("/v1/session-candidates", get(session_candidates))
-        .route(
-            "/v1/agents/{key}/chat",
-            post(start_chat).layer(DefaultBodyLimit::max(MESSAGE_BODY_LIMIT)),
-        )
         .route("/v1/agents/{key}", get(get_agent).delete(delete_agent))
         .route("/v1/agents/{key}/start", post(start_agent))
         .route("/v1/agents/{key}/stop", post(stop_agent))
@@ -186,34 +175,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(interrupt_execution),
         )
         .route("/v1/agents/{key}/resume-command", get(resume_command))
-        .route(
-            "/v1/avatars",
-            get(list_avatars)
-                .post(upload_avatars)
-                .layer(DefaultBodyLimit::max(AVATAR_BODY_LIMIT)),
-        )
-        .route("/v1/avatars/{id}", get(get_avatar).delete(delete_avatar))
         .route("/v1/notes", get(list_notes))
         .route("/v1/search/sessions", get(search_sessions))
         .route("/v1/background", get(background))
         .route("/v1/background/reminders/{id}", delete(cancel_reminder))
-        .route("/v1/extensions", get(list_extensions))
-        .route("/v1/extensions/{name}/logs", get(extension_logs))
-        .route("/v1/extensions/{name}/enable", post(enable_extension))
-        .route("/v1/extensions/{name}/disable", post(disable_extension))
-        .route(
-            "/v1/extensions/{name}/auto-trust",
-            post(auto_trust_extension),
-        )
-        .route("/v1/extensions/{name}/pending/diff", get(extension_diff))
-        .route(
-            "/v1/extensions/{name}/tools/{tool}",
-            post(call_extension_tool),
-        )
-        .route(
-            "/v1/extensions/calls/{id}",
-            get(get_extension_call).delete(cancel_extension_call),
-        )
         .route("/v1/plugins", get(list_plugins))
         .route("/v1/plugins/refresh", post(refresh_plugins))
         .route("/v1/plugins/{name}/models", post(set_plugin_models))
@@ -470,10 +435,6 @@ async fn require_token(
         .get::<MatchedPath>()
         .map(|p| p.as_str().to_owned())
         .unwrap_or_else(|| request.uri().path().to_owned());
-    // An extension's token is logged by name, so what it did can be traced to it.
-    if let crate::access::Grant::Extension { name, level } = &grant {
-        tracing::info!(extension = %name, ?level, method = %request.method(), route = %pattern, "extension request");
-    }
     if let crate::access::Grant::Device { name, level, .. } = &grant {
         if crate::access::required(request.method(), &pattern) == crate::access::Level::Admin {
             tracing::info!(device = %name, ?level, method = %request.method(), route = %pattern, "device request");
@@ -521,7 +482,7 @@ async fn require_token(
 }
 
 /// What a presented token may do: the hub's token everything, the read-only token read,
-/// an agent's session token nothing here, an extension's token what its call was issued for.
+/// an agent's session token nothing here.
 /// A device token's request may report the device's system (`x-crossagents-client-os`).
 async fn grant_of(
     state: &AppState,
@@ -535,8 +496,6 @@ async fn grant_of(
         Some(Grant::Level(Level::Read))
     } else if state.tokens.agent(token).await.is_some() {
         Some(Grant::Agent)
-    } else if let Some((name, level)) = state.runner.token(token) {
-        Some(Grant::Extension { name, level })
     } else if token.starts_with("cad_") {
         match state
             .devices
@@ -880,57 +839,6 @@ async fn session_candidates(
     }))
 }
 
-/// The claim lookup is advisory: a run may claim after it; only claim_agent excludes
-/// competing runs atomically. Chat itself does not claim.
-async fn start_chat(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-    Json(req): Json<crossagents_api_types::StartChatRequest>,
-) -> ApiResult<(StatusCode, Json<SendMessageResponse>)> {
-    let uploads = req.attachments.unwrap_or_default();
-    if req.text.trim().is_empty() && uploads.is_empty() {
-        return Err(
-            AppError::bad_request("text must not be empty").with_reason(QueuedReason::Empty)
-        );
-    }
-    let key = AgentKey::parse(&key);
-    let agent = state.store().get_agent(&key).await?;
-    state.orchestrator.chat_available(&agent).await?;
-    if agent.archived_at.is_some() {
-        if !req.restore {
-            return Err(AppError::new(
-                StatusCode::CONFLICT,
-                ErrorCode::Conflict,
-                format!(
-                    "{} is archived: restore it first with restore: true",
-                    agent.name
-                ),
-            )
-            .with_reason(QueuedReason::Archived));
-        }
-        state.runtime.archive(&key, false).await?;
-    }
-    let text = req.text;
-    let attachments = store_uploads(&state, &key, uploads).await?;
-    let envelope = Envelope {
-        attachments,
-        ..Envelope::new(MessageSource::Human, text.clone())
-    };
-    let delivery = state.runtime.send_envelope(&key, envelope).await?;
-    // Files alone leave the topic as it was.
-    if !text.trim().is_empty() {
-        let topic = text
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .take(60)
-            .collect();
-        state.runtime.set_topic(&key, Some(topic)).await?;
-    }
-    Ok((StatusCode::ACCEPTED, Json(message_response(delivery))))
-}
-
 async fn create_agent(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateAgentRequest>,
@@ -1029,8 +937,7 @@ async fn create_agent(
     if let Some(driver) = &req.driver {
         driver.parse::<DriverKind>()?;
     }
-    let mut profile = req.profile.normalized()?;
-    crate::avatars::assign_new(&state.home, state.store(), &mut profile).await?;
+    let profile = req.profile.normalized()?;
     if remote_node.is_none()
         && let Some(account) = req.config.get("account").and_then(|v| v.as_str())
     {
@@ -2146,54 +2053,6 @@ async fn get_attachment(
         }
         .into()
     })
-}
-
-async fn list_avatars(State(state): State<Arc<AppState>>) -> Json<ListAvatarsResponse> {
-    Json(ListAvatarsResponse {
-        avatars: crate::avatars::list(&state.home),
-    })
-}
-
-/// Adds pictures to the gallery, then gives them to every session without an avatar.
-async fn upload_avatars(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<UploadAvatarsRequest>,
-) -> ApiResult<Json<UploadAvatarsResponse>> {
-    let added = crate::avatars::store(&state.home, &req.images)
-        .map_err(|refused| AppError::bad_request(refused.0))?;
-    let assigned =
-        crate::avatars::assign_missing(&state.home, state.store(), state.bus.as_ref()).await?;
-    Ok(Json(UploadAvatarsResponse {
-        added,
-        assigned: assigned as u32,
-    }))
-}
-
-async fn get_avatar(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<AttachmentContent>> {
-    crate::avatars::read(&state.home, &id)
-        .map(Json)
-        .ok_or_else(|| CoreError::NotFound { kind: "avatar", id }.into())
-}
-
-async fn delete_avatar(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<StatusCode> {
-    crate::avatars::release(state.store(), state.bus.as_ref(), &id).await?;
-    let removed = crate::avatars::remove(&state.home, &id).map_err(|e| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::Internal,
-            format!("removing the picture: {e}"),
-        )
-    })?;
-    if !removed {
-        return Err(CoreError::NotFound { kind: "avatar", id }.into());
-    }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, Default)]
@@ -4301,130 +4160,6 @@ async fn replay(state: &AppState, last: &mut u64, tx: &mpsc::Sender<Event>) -> b
             }
         }
     }
-}
-
-async fn list_extensions(
-    State(s): State<Arc<AppState>>,
-) -> Json<crossagents_api_types::ExtensionsResponse> {
-    Json(crossagents_api_types::ExtensionsResponse {
-        extensions: s.extensions.list(),
-    })
-}
-async fn extension_logs(
-    State(s): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionLogsResponse>> {
-    Ok(Json(s.runner.logs(&name)?))
-}
-async fn enable_extension(
-    State(s): State<Arc<AppState>>,
-    Path(name): Path<String>,
-    Json(req): Json<crossagents_api_types::EnableExtensionRequest>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionInfo>> {
-    let r = s.extensions.clone();
-    Ok(Json(
-        tokio::task::spawn_blocking(move || r.enable(&name, &req.fingerprint))
-            .await
-            .map_err(|e| CoreError::Storage(e.to_string()))??,
-    ))
-}
-async fn disable_extension(
-    State(s): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionInfo>> {
-    Ok(Json(s.extensions.disable(&name)?))
-}
-async fn auto_trust_extension(
-    State(s): State<Arc<AppState>>,
-    Path(name): Path<String>,
-    Json(req): Json<crossagents_api_types::SetExtensionAutoTrustRequest>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionInfo>> {
-    let r = s.extensions.clone();
-    Ok(Json(
-        tokio::task::spawn_blocking(move || r.set_auto_trust(&name, req.auto_trust))
-            .await
-            .map_err(|e| CoreError::Storage(e.to_string()))??,
-    ))
-}
-async fn extension_diff(
-    State(s): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionDiffResponse>> {
-    let r = s.extensions.clone();
-    Ok(Json(
-        tokio::task::spawn_blocking(move || r.pending_diff(&name))
-            .await
-            .map_err(|e| CoreError::Storage(e.to_string()))??,
-    ))
-}
-
-fn call_error(e: crate::extensions::CallError) -> AppError {
-    use crate::extensions::CallError as E;
-    let (status, code) = match &e {
-        E::Unknown(_) => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
-        E::NotEnabled(_) => (StatusCode::CONFLICT, ErrorCode::Conflict),
-        E::Forbidden(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
-        E::InvalidInput(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
-        E::Busy(_) => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Conflict),
-        E::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal),
-    };
-    AppError::new(status, code, e.to_string())
-}
-
-/// A person's GUI calls an extension tool. It answers at once with 202; the result is
-/// fetched from `GET /v1/extensions/calls/{id}`.
-///
-/// The caller is a human, and only a person's credential is one: the policy point refuses an
-/// extension's token on this route, and this checks again, because the one thing this route
-/// must never do is let an extension call a `human` tool as a person.
-async fn call_extension_tool(
-    State(s): State<Arc<AppState>>,
-    Extension(grant): Extension<crate::access::Grant>,
-    Path((name, tool)): Path<(String, String)>,
-    body: Option<Json<crossagents_api_types::ExtensionCallRequest>>,
-) -> ApiResult<(
-    StatusCode,
-    Json<crossagents_api_types::ExtensionCallAccepted>,
-)> {
-    if !grant.is_person() {
-        return Err(AppError::new(
-            StatusCode::FORBIDDEN,
-            ErrorCode::Forbidden,
-            "only a person's credential calls an extension tool as a person",
-        ));
-    }
-    let input = body.map(|Json(r)| r.input).unwrap_or_default();
-    let accepted = s
-        .runner
-        .start(crate::extensions::Caller::Human, &name, &tool, input)
-        .map_err(call_error)?;
-    Ok((StatusCode::ACCEPTED, Json(accepted)))
-}
-
-fn no_such_call(id: &str) -> AppError {
-    AppError::new(
-        StatusCode::NOT_FOUND,
-        ErrorCode::NotFound,
-        format!("no extension call {id}: it never existed, or it ended more than ten minutes ago"),
-    )
-}
-
-async fn get_extension_call(
-    State(s): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionCallResponse>> {
-    s.runner.get(&id).map(Json).ok_or_else(|| no_such_call(&id))
-}
-
-async fn cancel_extension_call(
-    State(s): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<crossagents_api_types::ExtensionCallResponse>> {
-    s.runner
-        .cancel(&id)
-        .await
-        .map(Json)
-        .ok_or_else(|| no_such_call(&id))
 }
 
 async fn list_devices(
