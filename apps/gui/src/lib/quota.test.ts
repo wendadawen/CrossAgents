@@ -57,7 +57,7 @@ test("an exit reads as its IP, country, ASN, route and last change", () => {
 test("a direct exit and an unconfirmed route are told apart", () => {
   const now = new Date(2026, 9, 22, 10, 0).getTime();
   const base = { ip: "203.0.113.9", asn: "AS13335", country: "US", changed_at: null };
-  assert.equal(egressOf({ ...base, via_proxy: false }, now).routeLabel, "直连");
+  assert.equal(egressOf({ ...base, via_proxy: false }, now).routeLabel, "无代理");
   assert.equal(egressOf({ ...base, via_proxy: true }, now).routeLabel, "经代理");
   // The hub cannot tell (allow_direct or NO_PROXY): say so, do not guess "proxy".
   assert.equal(egressOf({ ...base, via_proxy: null }, now).routeLabel, "无法确认");

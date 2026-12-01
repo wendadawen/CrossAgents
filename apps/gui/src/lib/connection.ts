@@ -1,7 +1,7 @@
 // 设置 → 连接 (docs/ARCHITECTURE.md): what the window talks to and how the tunnel stands.
 // Pure: the page renders these words, the tests pin them.
 
-import type { ConnectionState, RemoteTarget, TunnelState } from "../bridge";
+import type { ConnectionState, RemoteClientSnapshot, RemoteTarget, TunnelState } from "../bridge";
 
 /** A colour a page gives a state; the sidebar's dot and the page's chips share it. */
 export type Tone = "ok" | "warn" | "danger" | "muted";
@@ -57,4 +57,58 @@ export function markWords(state: ConnectionState | undefined): { text: string; t
   // 未连接 is red even when there is no tunnel yet (a pairing saved, not started).
   const tone = words.status === "未连接" ? "danger" : words.tone;
   return { text, tone, title: [words.label, words.status, words.detail].filter(Boolean).join(" · ") };
+}
+
+/** Fixed status pill for sidebar header & collapsed desktop titlebar: 本机 / P2P 直连 / 经中继 / 连接中 / 离线. */
+export function connectionPill(
+  state: ConnectionState | undefined,
+  snap: RemoteClientSnapshot | undefined,
+): { label: string; tone: Tone; title: string } {
+  if (snap) {
+    const host = snap.pairing?.host ? `远程 ${snap.pairing.host}` : "远程中心";
+    if (snap.phase === "revoked") {
+      return { label: "离线", tone: "danger", title: snap.detail || "设备授权已被中心吊销" };
+    }
+    if (snap.phase === "offline") {
+      return { label: "离线", tone: "danger", title: snap.detail || "与中心连接中断" };
+    }
+    if (snap.phase === "unpaired") {
+      return { label: "离线", tone: "muted", title: snap.detail || "尚未配对中心" };
+    }
+    if (snap.phase === "connecting") {
+      return { label: "连接中", tone: "warn", title: snap.detail || "正在连接中心…" };
+    }
+    if (snap.linkStatus?.kind === "relay") {
+      return {
+        label: "经中继",
+        tone: "warn",
+        title: [host, "经中继转发", snap.linkStatus.p2pNote].filter(Boolean).join(" · "),
+      };
+    }
+    if (snap.pairing?.mode === "direct" || snap.linkStatus?.kind === "direct") {
+      return { label: "HTTPS 直连", tone: "ok", title: `${host} · HTTPS 直连` };
+    }
+    return { label: "P2P 直连", tone: "ok", title: `${host} · P2P 直连` };
+  }
+  if (state?.mode === "remote") {
+    const host = state.remote ? `远程 ${targetWords(state.remote.target)}` : "远程中心";
+    const tunnel = state.tunnel;
+    if (!tunnel || tunnel.status === "offline") {
+      return { label: "离线", tone: "danger", title: [host, "离线", tunnel?.reason].filter(Boolean).join(" · ") };
+    }
+    if (tunnel.status === "connecting") {
+      return { label: "连接中", tone: "warn", title: [host, tunnel.reason || "正在连接中心…"].filter(Boolean).join(" · ") };
+    }
+    if (tunnel.path === "relay") {
+      return { label: "经中继", tone: "warn", title: `${host} · 经中继转发` };
+    }
+    if (state.remote?.via === "direct") {
+      return { label: "HTTPS 直连", tone: "ok", title: `${host} · HTTPS 直连` };
+    }
+    return { label: "P2P 直连", tone: "ok", title: `${host} · P2P 直连` };
+  }
+  if (state?.mode === "local" && state.bundledHub === false) {
+    return { label: "离线", tone: "danger", title: "这个安装包不带 hub：点击前往连接设置" };
+  }
+  return { label: "本机", tone: "ok", title: "已连接本机中心；点击查看连接设置" };
 }

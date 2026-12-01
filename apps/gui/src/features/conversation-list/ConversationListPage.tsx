@@ -8,10 +8,13 @@ import { deliveryOf, useUnread } from "../../activity";
 import { api, errorText } from "../../api";
 import { useAgents } from "../../components";
 import { useHubInfo, useWorks } from "../../hub";
+import { connectionPill } from "../../lib/connection";
 import { onConvSearch } from "../../lib/convSearch";
 import { useFeatureSupport } from "../../lib/features";
 import { storedSet, togglePinned, usePinned } from "../../lib/pins";
 import { CENTRE_MACHINE, ownChatDir } from "../../lib/sidebarTree";
+import { useConnectionState } from "../../lib/useConnection";
+import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { agentMachineKey, useNodes } from "../../nodes";
 import { useQuestions } from "../../questions";
 import { navigate, useRoute } from "../../router";
@@ -68,6 +71,7 @@ export function ConversationListPage() {
   const order = rowOrder.use();
   const gOrder = groupOrder.use();
   const unread = useUnread();
+  const connPill = connectionPill(useConnectionState(), useRemoteSnapshot());
 
   const [query, setQuery] = useState("");
   const [machine, setMachine] = useState("all");
@@ -222,7 +226,7 @@ export function ConversationListPage() {
   const workId = (row: RowModel) => row.key.replace(/^team:/, "");
   const rename = (row: RowModel, title: string) => {
     setEditingKey(null);
-    const done = row.kind === "team" ? api.renameWork(workId(row), title) : api.setTopic(row.agentId!, title);
+    const done = row.kind === "team" ? api.renameWork(row.workId ?? workId(row), title) : api.setTopic(row.agentId!, title);
     done.then(
       () => (row.kind === "team" ? works.reload() : agents.reload()),
       (err) => say({ text: `没能重命名：${errorText(err)}` }),
@@ -244,9 +248,15 @@ export function ConversationListPage() {
     );
   };
   const archive = (row: RowModel, archived: boolean) => {
-    if (!row.agentId) return;
-    const id = row.agentId;
-    const set = (on: boolean) => api.archiveAgent(id, on).then(() => agents.reload());
+    if (row.kind === "agent" && !row.agentId) return;
+    if (row.kind === "team" && !row.workId) return;
+    const set = (on: boolean) =>
+      row.kind === "team"
+        ? api.archiveWork(row.workId!, on).then(() => {
+            works.reload();
+            agents.reload();
+          })
+        : api.archiveAgent(row.agentId!, on).then(() => agents.reload());
     set(archived).then(
       () =>
         say(
@@ -269,7 +279,7 @@ export function ConversationListPage() {
     if (next) rowOrder.replace(next);
   };
   const reorderGroup = (key: string, to: number) => {
-    const shown = view.groups.filter((g) => g.kind === "project").map((g) => g.projectKey);
+    const shown = view.groups.filter((g) => g.kind !== "pinned").map((g) => g.key);
     const next = moveTo(shown, [...gOrder], key, to);
     if (next) groupOrder.replace(next);
   };
@@ -308,7 +318,7 @@ export function ConversationListPage() {
       });
     }
     if (!row.archived) items.push({ label: row.pinned ? "取消置顶" : "置顶", onSelect: () => togglePinned(row.pinKey) });
-    if (row.kind === "agent") {
+    if (row.kind === "agent" || row.kind === "team") {
       items.push(row.archived ? { label: "恢复", onSelect: () => archive(row, false) } : { label: "归档", onSelect: () => archive(row, true) });
     }
     return items;
@@ -322,6 +332,8 @@ export function ConversationListPage() {
         machines={view.machines}
         machine={machine}
         onMachine={setMachine}
+        connection={connPill}
+        onConnection={() => navigate("settings", "connection")}
         onNew={() => {
           selectWorkspace("");
           navigate("new");

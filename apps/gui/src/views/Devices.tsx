@@ -1,7 +1,6 @@
 // 设置 → 设备 (docs/SECURITY-MODEL.md): the credentials the hub has issued, and revoking
-// one. Revoked devices stay in the list, faded and last, with when they were revoked. Reading
-// the list is read; revoking is admin, so a credential too weak to revoke greys only the
-// button and says which level is missing (the hub's own 403 message). The page and its entry
+// one. Reading the list is read; revoking is admin, so a credential too weak to revoke greys only
+// the button and says which level is missing (the hub's own 403 message). The page and its entry
 // stay as they are: the list is still worth seeing.
 
 import { useEffect, useState, type FormEvent } from "react";
@@ -12,7 +11,7 @@ import { ApiError, api, errorText } from "../api";
 import { ErrorBox, SettingLabel } from "../components";
 import { onHubEvent, useHubInfo, useSharedHubResource } from "../hub";
 import { normalizeNodeOs, useNodes } from "../nodes";
-import { isOnline, isRevoked, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
+import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
 import { OsIcon, osName } from "../osIcon";
 import { useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
@@ -313,7 +312,7 @@ function RemoteNodeRow({
   );
 }
 
-/** One device: what it is, what it may do, when it was made and last seen; revoked ones faint. */
+/** One paired client device: what it is, what it may do, when it was made and last seen. */
 function DeviceRow({
   device,
   refused,
@@ -334,7 +333,6 @@ function DeviceRow({
   const remove = useArmed();
   const [savingLevel, setSavingLevel] = useState(false);
   const [editing, setEditing] = useState(false);
-  const revoked = isRevoked(device);
   const changeLevel = async (next: DeviceLevel) => {
     setSavingLevel(true);
     try {
@@ -344,7 +342,7 @@ function DeviceRow({
     }
   };
   return (
-    <div className={`setting-line device-row ${revoked ? "revoked" : ""}`}>
+    <div className="setting-line device-row">
       <div className="device-name">
         {editing ? (
           <InlineNameForm
@@ -366,30 +364,22 @@ function DeviceRow({
             {thisWindow && <span className="chip small accent">这个窗口</span>}
             <span className="chip small">{KIND_LABELS[device.kind]}</span>
             <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
-            {revoked && <span className="chip small danger">已吊销</span>}
           </div>
         )}
         <div className="device-times">
-          {!revoked && (
-            <span className="setting-hint device-presence" data-online={isOnline(device, now)}>
-              <span className={`dot ${isOnline(device, now) ? "ok" : ""}`} />
-              {isOnline(device, now) ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
-            </span>
-          )}
+          <span className="setting-hint device-presence" data-online={isOnline(device, now)}>
+            <span className={`dot ${isOnline(device, now) ? "ok" : ""}`} />
+            {isOnline(device, now) ? "在线" : device.last_seen_at ? `离线 · ${when(device.last_seen_at)}` : "离线 · 从未连接"}
+          </span>
           <span className="setting-hint" title={`创建于 ${full(device.created_at)}`}>
             创建 {when(device.created_at)}
           </span>
           <span className="setting-hint" title={device.last_seen_at ? `最后在线 ${full(device.last_seen_at)}` : "还没有连接过"}>
             最后在线 {device.last_seen_at ? when(device.last_seen_at) : "从未连接"}
           </span>
-          {revoked && device.revoked_at && (
-            <span className="setting-hint" title={`吊销于 ${full(device.revoked_at)}`}>
-              吊销于 {when(device.revoked_at)}
-            </span>
-          )}
         </div>
       </div>
-      {!revoked && !editing && (
+      {!editing && (
         <div className="row device-actions">
           <button
             type="button"
@@ -418,8 +408,8 @@ function DeviceRow({
             type="button"
             data-action="revoke"
             className={`ghost small danger ${remove.armed ? "armed" : ""}`}
-            disabled={!!refused}
-            title={refused ?? "立即失效该设备凭据"}
+            disabled={!!refused || thisWindow}
+            title={thisWindow ? "当前正在使用的设备" : refused ?? "立即失效该设备凭据"}
             onClick={() => remove.click(() => onRevoke(device))}
           >
             {remove.armed ? "再点一次吊销" : "吊销"}

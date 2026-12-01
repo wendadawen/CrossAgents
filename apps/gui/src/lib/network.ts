@@ -32,7 +32,7 @@ export type ExitBadgeTone = "ok" | "cn" | "warn" | "idle";
 
 /**
  * The exit as one short line: region and latency, never the IP (a phone has no room for it, and
- * the address is nobody's business on a shared screen). `routeLabel` says 直连 or 经代理.
+ * the address is nobody's business on a shared screen). `routeLabel` says 无代理 or 经代理.
  */
 export function formatExitBadge(exit?: ExitProbeInfo | null): {
   text: string;
@@ -50,7 +50,7 @@ export function formatExitBadge(exit?: ExitProbeInfo | null): {
   }
   const region = exit.country ? exit.country.toUpperCase() : "未知地区";
   const rtt = exit.latency_ms != null ? ` · ${exit.latency_ms}ms` : "";
-  const routeLabel = exit.via_proxy ? "经代理" : "直连";
+  const routeLabel = exit.via_proxy ? "经代理" : "无代理";
   if (isChinaCountry(exit.country)) {
     return { text: `${region} 国内${rtt}`, tone: "cn", routeLabel };
   }
@@ -66,7 +66,7 @@ const SOURCE_NAMES: Record<string, string> = {
   env: "环境变量",
   custom: "自定义代理",
   local: "本机代理",
-  direct: "直连",
+  direct: "无代理",
 };
 
 /** Whether `text` carries any part of an address: a scheme, credentials, a host or an IP. */
@@ -93,7 +93,7 @@ export function proxyName(
 export function proxyValueName(value?: string | null): string {
   const trimmed = value?.trim();
   if (!trimmed) return "自动";
-  if (trimmed.toLowerCase() === "direct") return "直连";
+  if (trimmed.toLowerCase() === "direct") return "无代理";
   return "自定义代理";
 }
 
@@ -119,7 +119,7 @@ export function maskProxyUrl(raw: string): string {
 export function shortProxyAddress(proxy?: string | null): string {
   const trimmed = proxy?.trim();
   if (!trimmed) return "自动";
-  if (trimmed.toLowerCase() === "direct") return "直连";
+  if (trimmed.toLowerCase() === "direct") return "无代理";
   return maskProxyUrl(trimmed).replace(/^https?:\/\//i, "");
 }
 
@@ -141,7 +141,7 @@ export function formatProxyChoiceLabel(
 ): string {
   const trimmed = proxy?.trim();
   if (!trimmed) return "跟随默认";
-  if (trimmed.toLowerCase() === "direct") return "直连";
+  if (trimmed.toLowerCase() === "direct") return "无代理";
   const hit = candidates.find((c) => c.value.toLowerCase() === trimmed.toLowerCase());
   if (hit) return proxyName(hit, perspective);
   return proxyValueName(trimmed);

@@ -43,7 +43,7 @@ test("the entrance says what to do in each state", () => {
 });
 
 test("path words and what a failure means", () => {
-  assert.equal(pathWords({ status: "connected", path: "direct" })?.word, "直连");
+  assert.equal(pathWords({ status: "connected", path: "direct" })?.word, "P2P 直连");
   assert.equal(pathWords({ status: "connected", path: "relay" })?.word, "经中继");
   assert.equal(pathWords({ status: "connecting", path: "relay" }), undefined);
   assert.equal(codeFailure("这个配对码已经用过、过期，或中心的 hub 重启过").title, "配对码不能用了");

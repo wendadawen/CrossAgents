@@ -87,7 +87,7 @@ export type Egress = {
   country: string;
   asn: string;
   route: EgressRoute;
-  /** "经代理" / "直连" / "无法确认". */
+  /** "经代理" / "无代理" / "无法确认". */
   routeLabel: string;
   /** When the exit last changed, as the GUI reads times ("3 小时前", "11:02"). */
   changed?: string;
@@ -95,7 +95,7 @@ export type Egress = {
 
 const ROUTE_LABEL: Record<EgressRoute, string> = {
   proxy: "经代理",
-  direct: "直连",
+  direct: "无代理",
   unknown: "无法确认",
 };
 

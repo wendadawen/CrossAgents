@@ -96,7 +96,7 @@ export function linkDetails(status: LinkStatus | undefined): LinkDetail[] {
   const relay = status.relay ? `${status.custom_relay ? "自建 · " : ""}${hostOf(status.relay)}` : status.custom_relay ? `自建 · ${hostOf(status.custom_relay)}` : "";
   if (relay) rows.push({ label: "中继", value: `${relay}${status.state === "online" || status.relay_connected ? "" : "（未连上）"}`, mono: true });
   else if (status.state !== "off") rows.push({ label: "中继", value: "n0 的公共中继" });
-  rows.push({ label: "代理", value: status.proxy ?? "没有（直连；hub 用系统代理或 HTTPS_PROXY）", mono: !!status.proxy });
+  rows.push({ label: "代理", value: status.proxy ?? "没有（无代理；hub 用系统代理或 HTTPS_PROXY）", mono: !!status.proxy });
   if (status.endpoint)
     rows.push({ label: "节点 id", value: status.endpoint, mono: true, title: "这台中心的 id（公钥）：配对码里带着它，别的电脑凭它找到这里" });
   return rows;
@@ -111,12 +111,12 @@ function hostOf(url: string | undefined): string {
   }
 }
 
-/** 直连 / 经中继, for a hole-punched tunnel. */
+/** P2P 直连 / 经中继, for a hole-punched tunnel. */
 export function pathWords(tunnel: TunnelState | undefined): { word: string; title: string } | undefined {
   if (tunnel?.status !== "connected" || !tunnel.path) return undefined;
   return tunnel.path === "direct"
-    ? { word: "直连", title: "打洞成功：数据直接在两台电脑之间走，不经过中继" }
-    : { word: "经中继", title: "还没打通，数据经中继转发：能用，延迟会高一些；打通后会自动换成直连" };
+    ? { word: "P2P 直连", title: "打洞成功：数据直接在两台电脑之间走，不经过中继" }
+    : { word: "经中继", title: "还没打通，数据经中继转发：能用，延迟会高一些；打通后会自动换成 P2P 直连" };
 }
 
 /** Why pairing by code failed, as far as the person can act on it. */

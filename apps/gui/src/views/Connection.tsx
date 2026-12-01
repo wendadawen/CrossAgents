@@ -248,7 +248,7 @@ function CurrentSection({ state }: { state: ConnectionState }) {
           </div>
           <div className="row">
             {path && (
-              <span className={`chip small ${path.word === "直连" ? "ok" : ""}`} title={path.title} data-role="path">
+              <span className={`chip small ${path.word === "P2P 直连" ? "ok" : ""}`} title={path.title} data-role="path">
                 {path.word}
               </span>
             )}
@@ -352,7 +352,7 @@ function CodePairForm({ bridge, state }: { bridge: Bridge; state: ConnectionStat
             {preview && (
               <div className={`setting-hint code-preview ${preview.ok ? "ok" : "bad"}`} role="status" data-role="code-preview">
                 {preview.ok
-                  ? `中心：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个直连地址` : ""}`
+                  ? `中心：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个局域网地址` : ""}`
                   : preview.error}
               </div>
             )}
@@ -728,7 +728,7 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
               .join(" · ") || "P2P 直连"
           : "P2P 直连")
       : ls?.p2pState === "connecting"
-        ? "直连中…"
+        ? "正在 P2P 直连…"
         : ls?.kind === "relay"
           ? "已回退中继"
           : undefined;
@@ -811,7 +811,7 @@ function RemoteClientExtras({ client }: { client: RemoteClientBridge }) {
                     }
                   }}
                 >
-                  {p2pBusy || ls?.p2pState === "connecting" ? "直连中…" : ls?.kind === "p2p" ? "测 RTT" : "尝试直连"}
+                  {p2pBusy || ls?.p2pState === "connecting" ? "正在 P2P 直连…" : ls?.kind === "p2p" ? "测 RTT" : "尝试 P2P 直连"}
                 </button>
               )}
               <button
