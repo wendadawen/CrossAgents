@@ -401,6 +401,11 @@ export function recordInstallJobError(plugin: string, action: string, reason: st
   emitInstallJobs();
 }
 
+export async function refreshPluginCatalog(plugin?: string): Promise<void> {
+  await api.refreshPlugins(plugin);
+  await pluginCatalog.refresh();
+}
+
 export function dismissInstallJob(plugin: string): void {
   clearInstallDismissTimer(plugin);
   if (!(plugin in installJobsSnapshot)) return;

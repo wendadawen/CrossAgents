@@ -3,6 +3,7 @@ import type { AccountQuota } from "@bindings/AccountQuota";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../../api";
+import { refreshPluginCatalog } from "../../hub";
 import { ErrorBox, FamilyMark, Icon, InfoTip } from "../../components";
 import {
   groupModels,
@@ -73,7 +74,7 @@ export function VendorModelsSection({
     setRefreshing(true);
     setError(undefined);
     try {
-      await api.refreshPlugins(plugin.name);
+      await refreshPluginCatalog(plugin.name);
       await Promise.all([onSaved(), onRefresh?.()]);
     } catch (err) {
       setError(errorText(err));
