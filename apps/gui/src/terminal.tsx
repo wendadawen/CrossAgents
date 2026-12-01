@@ -13,6 +13,7 @@ import type { TerminalInfo } from "@bindings/TerminalInfo";
 import { api, errorText, getBridge } from "./api";
 import { Icon, isAgent, useAgents } from "./components";
 import { useHubData } from "./hub";
+import { registerHostScoped } from "./lib/hostScope";
 import { fromBase64, takeBatch, termLabels } from "./lib/terminals";
 import { closeBottom, isTermTab, peekTab, placeTab, shutTab, termTab, useLayout, type DockTarget, type TabId, type TermTab } from "./panes";
 import { CHATS, homeOf, isChat, wsKey } from "./workspace";
@@ -54,14 +55,35 @@ function changed() {
   listeners.forEach((l) => l());
 }
 
-const useTerms = () =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => view,
-  );
+function subscribeTerms(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getTermsSnapshot() {
+  return view;
+}
+
+function disposeTermInstance(id: string, term: Term) {
+  getBridge()?.terminalStop?.(id);
+  term.xterm.dispose();
+  term.host.remove();
+}
+
+function disposeAllTerms() {
+  for (const [id, term] of terms) disposeTermInstance(id, term);
+  terms.clear();
+  scope = null;
+  problem = null;
+  changed();
+}
+
+registerHostScoped({
+  onSwitch: disposeAllTerms,
+  onRemoved: disposeAllTerms,
+});
+
+const useTerms = () => useSyncExternalStore(subscribeTerms, getTermsSnapshot);
 
 const setStatus = (term: Term, status: Status) => {
   term.status = status;
@@ -253,9 +275,7 @@ export function closeTerminal(tab: TermTab) {
   shutTab(tab);
   if (!term) return;
   terms.delete(id);
-  getBridge()?.terminalStop?.(id);
-  term.xterm.dispose();
-  term.host.remove();
+  disposeTermInstance(id, term);
   changed();
   if (term.status.kind !== "gone") void api.closeTerminal(id).catch(fail);
 }
@@ -319,7 +339,11 @@ export function TerminalHydrate() {
   const listed = useHubData(() => (terminalsAvailable() ? api.listTerminals() : Promise.resolve(null)), [], () => false);
   const once = useRef(false);
   useEffect(() => {
-    if (!listed.data || once.current) return;
+    if (!listed.data) {
+      once.current = false;
+      return;
+    }
+    if (once.current) return;
     once.current = true;
     const alive = new Set(listed.data.terminals.map((t) => t.id));
     for (const dock of [state.docks.right, state.docks.bottom]) {

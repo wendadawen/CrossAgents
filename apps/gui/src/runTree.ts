@@ -182,13 +182,15 @@ function emitStopping() {
   stoppingListeners.forEach((l) => l());
 }
 
+function subscribeStopping(listener: () => void) {
+  stoppingListeners.add(listener);
+  return () => stoppingListeners.delete(listener);
+}
+
 /** Whether a project run is currently being cancelled by user click. */
 export function useStoppingRun(runId: string | undefined): boolean {
   return useSyncExternalStore(
-    (l) => {
-      stoppingListeners.add(l);
-      return () => stoppingListeners.delete(l);
-    },
+    subscribeStopping,
     () => (runId ? stoppingRuns.has(runId) : false),
   );
 }

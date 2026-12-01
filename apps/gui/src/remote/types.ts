@@ -78,4 +78,5 @@ export interface RemoteClientSnapshot {
   hosts?: HostSummary[];
   linkStatus?: LinkStatus;
   connectedRelay?: string;
+  revokedNotice?: string;
 }

@@ -4,6 +4,7 @@
 // argument, so the budget and the shape are tested without a page (draft.test.ts).
 
 import type { Held } from "../attach";
+import { registerHostScoped, scopedStorageKey } from "./hostScope.ts";
 
 /** Where a draft belongs: the home composer, or one agent's conversation. */
 export type Where = { kind: "home" } | { kind: "session"; agent: string };
@@ -29,7 +30,8 @@ const RESTORED_KEY = 1_000_000;
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function keyOf(where: Where): string {
-  return where.kind === "home" ? "crossagents.draft.home" : `crossagents.draft.session.${where.agent}`;
+  const base = where.kind === "home" ? "crossagents.draft.home" : `crossagents.draft.session.${where.agent}`;
+  return scopedStorageKey(base);
 }
 
 export function isEmpty(draft: Draft): boolean {
@@ -120,6 +122,26 @@ export function write(where: Where, draft: Draft, store?: Store, budget = MAX_DR
  * would lose them, so the automatic update waits while any is open (lib/autoUpdate.ts).
  */
 const unkept = new Set<string>();
+
+registerHostScoped({
+  onRemoved: (hostId) => {
+    const suffix = `@${hostId}`;
+    for (const key of [...unkept]) {
+      if (key.endsWith(suffix)) unkept.delete(key);
+    }
+    if (typeof localStorage === "undefined") return;
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const key = localStorage.key(i);
+        if (key && key.startsWith("crossagents.draft.") && key.endsWith(suffix)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
 
 /** Whether some composer holds a draft that is not fully kept in storage. */
 export function hasUnkept(): boolean {

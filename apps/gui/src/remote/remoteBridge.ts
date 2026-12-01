@@ -1,36 +1,51 @@
-import type {
-  ConnectionState,
-  CrossAgentsBridge,
-  HubResponse,
-  PairStep,
-  RemoteClientBridge,
-  RemoteClientSnapshot,
-  RemotePhase,
-} from "../bridge";
+import type { ConnectionState, CrossAgentsBridge, HubResponse, PairStep, RemoteClientBridge, RemoteClientSnapshot } from "../bridge";
 import type { HostSummary } from "../hostTypes";
-import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive";
-import { createAndroidUpdatesBridge } from "./androidUpdater";
-import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, refreshSlotPairingMeta, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, toTunnelState, type HubSlot, type SlotSyncCallbacks } from "./hubSlot";
-import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, registerServiceWorker, sendTestPush } from "./push";
-import { cleanHostName, loadHubStore, removeHubRecord, renameHubRecord, saveHubStore, setActiveHubId, upsertHubRecord } from "./storage";
-import { connectTransport, detectClientOs, redeemInviteWasm, runRelayDiagnostics, TransportError, type HttpMethod, type HubTransport } from "./transport";
-import type { HubStore, PairingRecord } from "./types";
+import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
+import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
+import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, toTunnelState, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
+import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, sendTestPush } from "./push.ts";
+import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
+import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
+import { cleanHostName, loadHubStore, removeHubRecord, renameHubRecord, saveHubStore, setActiveHubId, upsertHubRecord } from "./storage.ts";
+import type { HttpMethod, HubTransport, RelayDiagItem } from "./transport/index.ts";
+import type { HubStore, PairingRecord } from "./types.ts";
 
-const BACKOFF_MS = [1500, 3000, 5000, 10_000];
-const SSE_RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
-const BG_PAUSE_GRACE_MS = 15_000;
-const STATUS_DEBOUNCE_MS = 250;
+let transportModPromise: Promise<typeof import("./transport/index.ts")> | null = null;
+const loadTransportMod = () => (transportModPromise ??= import("./transport/index.ts"));
+
+export interface RemoteBridgeDeps {
+  connectTransport?: (record: PairingRecord, onStage?: (detail: string) => void) => Promise<HubTransport>;
+  redeemInvite?: (code: string, deviceName: string) => Promise<PairingRecord>;
+  runRelayDiagnostics?: (preferredRelay?: string | null) => Promise<RelayDiagItem[]>;
+  autoConnect?: boolean;
+}
 
 function defaultDeviceName(platform: "android" | "web"): string {
   if (platform === "android") return "我的 Android";
-  const os = detectClientOs();
-  if (os === "ios") return "我的 iPhone";
-  if (os === "android") return "我的 Android";
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  if (/iPhone|iPad|iPod/i.test(ua)) return "我的 iPhone";
+  if (/Android/i.test(ua)) return "我的 Android";
   return "我的浏览器";
 }
 
-export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBridge {
-  if (window.crossagents) return window.crossagents;
+function errorMessage(err: unknown, fallback = "连接已断开"): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function isPageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
+}
+
+export function createRemoteBridge(platform: "android" | "web", deps: RemoteBridgeDeps = {}): CrossAgentsBridge {
+  const connectImpl =
+    deps.connectTransport ??
+    (async (record, onStage) => (await loadTransportMod()).connectTransport(record, onStage));
+  const redeemImpl =
+    deps.redeemInvite ??
+    (async (code, deviceName) => (await loadTransportMod()).redeemInviteWasm(code, deviceName));
+  const diagImpl =
+    deps.runRelayDiagnostics ??
+    (async (preferredRelay) => (await loadTransportMod()).runRelayDiagnostics(preferredRelay));
 
   let store: HubStore = loadHubStore();
   const slots = new Map<string, HubSlot>();
@@ -39,10 +54,8 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     slots.set(slot.id, slot);
   }
   let activeId = store.activeId && slots.has(store.activeId) ? store.activeId : (store.hubs[0]?.id ?? "");
-
+  let revokedNotice: string | undefined;
   let eventsStarted = false;
-  let hiddenAt = 0;
-  let backgroundPauseTimer: number | null = null;
 
   const eventListeners = new Set<(data: string) => void>();
   const statusListeners = new Set<(status: string) => void>();
@@ -53,7 +66,6 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
   let lastStatusEmitted = "";
   let lastConnectionJson = "";
   const devNameDefault = defaultDeviceName(platform);
-
   const getActiveSlot = (): HubSlot | null => (activeId ? (slots.get(activeId) ?? null) : null);
 
   function buildHosts(): HostSummary[] {
@@ -65,63 +77,23 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     return list;
   }
 
-  function buildSnapshot(): RemoteClientSnapshot {
-    const active = getActiveSlot();
-    return {
-      platform,
-      phase: active ? active.phase : "unpaired",
-      detail: active ? active.detail : "尚未配对中心",
-      pairing: active ? active.record : null,
-      activeHostId: active?.id,
-      hosts: buildHosts(),
-      linkStatus: active?.linkStatus,
-      connectedRelay: active?.connectedRelay,
-    };
-  }
+  const buildSnapshot = (): RemoteClientSnapshot =>
+    buildRemoteSnapshot({ platform, active: getActiveSlot(), hosts: buildHosts(), revokedNotice });
 
-  function buildConnectionState(): ConnectionState {
+  const buildConnectionState = (): ConnectionState => {
     const active = getActiveSlot();
-    const r = active?.record ?? null;
-    return {
-      mode: "remote",
-      bundledHub: false,
-      activeHostId: active?.id,
+    return buildRemoteConnectionState({
+      active,
       hosts: buildHosts(),
       defaultDeviceName: devNameDefault,
-      remote: r
-        ? {
-            target: { host: cleanHostName(r.host, r.alias) || r.host },
-            via: r.mode === "iroh" ? "link" : "direct",
-            deviceName: r.deviceName,
-            deviceId: r.deviceId,
-            pairedAt: r.pairedAt,
-          }
-        : undefined,
       tunnel: active ? toTunnelState(active.phase, active.detail, active.record, active.linkStatus) : undefined,
-    };
-  }
-
-  function currentStatusString(): string {
-    const active = getActiveSlot();
-    if (!active) return "offline: 尚未配对中心";
-    switch (active.phase) {
-      case "connected":
-        return "connected";
-      case "connecting":
-        return "connecting";
-      case "revoked":
-      case "offline":
-        return `offline: ${active.detail || "连接已断开"}`;
-      case "unpaired":
-        return "offline: 尚未配对中心";
-    }
-  }
+      revokedNotice,
+    });
+  };
 
   function notifySnapshots() {
     const snap = buildSnapshot();
-    snapshotListeners.forEach((cb) => {
-      try { cb(snap); } catch { /* ignore */ }
-    });
+    snapshotListeners.forEach((cb) => { try { cb(snap); } catch { /* ignore */ } });
   }
 
   function notifyConnectionState(force = false) {
@@ -129,18 +101,14 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     const key = JSON.stringify(state);
     if (!force && key === lastConnectionJson) return;
     lastConnectionJson = key;
-    connectionListeners.forEach((cb) => {
-      try { cb(state); } catch { /* ignore */ }
-    });
+    connectionListeners.forEach((cb) => { try { cb(state); } catch { /* ignore */ } });
   }
 
   function emitStatus(force = false) {
-    const next = currentStatusString();
+    const next = slotStatusString(getActiveSlot());
     if (!force && next === lastStatusEmitted) return;
     lastStatusEmitted = next;
-    statusListeners.forEach((cb) => {
-      try { cb(next); } catch { /* ignore */ }
-    });
+    statusListeners.forEach((cb) => { try { cb(next); } catch { /* ignore */ } });
   }
 
   function syncKeepAliveForActive(allowColdStart: boolean) {
@@ -154,12 +122,11 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     });
   }
 
-  function setSlotState(slot: HubSlot, nextPhase: RemotePhase, nextDetail: string, forceStatus = false) {
-    slot.phase = nextPhase;
-    slot.detail = nextDetail;
-    if (slot.id === activeId) {
-      syncKeepAliveForActive(typeof document === "undefined" || document.visibilityState !== "hidden");
-    }
+  function applySlotEvent(slot: HubSlot, event: SlotEvent, forceStatus = false) {
+    const next = transitionSlot({ phase: slot.phase, detail: slot.detail }, event);
+    slot.phase = next.phase;
+    slot.detail = next.detail;
+    if (slot.id === activeId) syncKeepAliveForActive(isPageVisible());
     notifySnapshots();
     notifyConnectionState();
     if (slot.id === activeId) emitStatus(forceStatus);
@@ -169,6 +136,8 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     slot.record = { ...slot.record, ...patch, id: slot.id };
     store = upsertHubRecord(store, slot.record, false);
     saveHubStore(store);
+    const saved = store.hubs.find((h) => h.id === slot.id);
+    if (saved) slot.record = saved;
     if (slot.id === activeId) syncKeepAliveForActive(false);
     notifySnapshots();
     notifyConnectionState();
@@ -178,56 +147,16 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     const effectiveName = nextName?.trim() || slot.record.deviceName;
     const effectiveLevel = nextLevel || slot.record.level;
     if (effectiveName === slot.record.deviceName && effectiveLevel === slot.record.level) return;
-    persistSlotRecord(slot, {
-      deviceName: effectiveName,
-      ...(effectiveLevel ? { level: effectiveLevel } : {}),
-    });
+    persistSlotRecord(slot, { deviceName: effectiveName, ...(effectiveLevel ? { level: effectiveLevel } : {}) });
   }
 
   function slotCallbacks(slot: HubSlot, t: HubTransport, epoch: number): SlotSyncCallbacks {
     return {
-      isCurrent: () => epoch === slot.epoch && slot.transport === t && slots.has(slot.id),
+      isCurrent: () => epoch === slot.epoch && slot.transport === t && slots.has(slot.id) && slot.phase !== "revoked",
       persist: (patch) => persistSlotRecord(slot, patch),
-      onChange: () => {
-        notifySnapshots();
-        notifyConnectionState();
-      },
+      onChange: () => { notifySnapshots(); notifyConnectionState(); },
+      onUnauthorized: (reason) => { if (epoch === slot.epoch && slots.has(slot.id)) handleSlotRevoked(slot, reason); },
     };
-  }
-
-  function markSlotRevoked(slot: HubSlot, reason: string) {
-    clearSlotTimers(slot);
-    slot.sseHandle?.cancel();
-    slot.sseHandle = null;
-    setSlotState(slot, "revoked", reason || "设备授权已在中心被吊销，请重新配对", true);
-  }
-
-  function scheduleSlotReconnect(slot: HubSlot, recordEpoch: number) {
-    if (slot.reconnectTimer !== null) {
-      window.clearTimeout(slot.reconnectTimer);
-      slot.reconnectTimer = null;
-    }
-    if (!slots.has(slot.id) || slot.phase === "revoked" || slot.pausedByBackground || recordEpoch !== slot.epoch) {
-      return;
-    }
-    const waitMs = BACKOFF_MS[Math.min(slot.backoffIdx, BACKOFF_MS.length - 1)];
-    slot.backoffIdx = Math.min(slot.backoffIdx + 1, BACKOFF_MS.length - 1);
-    slot.reconnectTimer = window.setTimeout(() => {
-      slot.reconnectTimer = null;
-      if (slots.has(slot.id) && slot.phase !== "revoked" && !slot.pausedByBackground && recordEpoch === slot.epoch) {
-        void connectSlot(slot);
-      }
-    }, waitMs);
-  }
-
-  function scheduleSlotStatusRefresh(slot: HubSlot) {
-    const t = slot.transport;
-    if (!t || t.isClosed() || slot.pausedByBackground || slot.statusRefreshTimer !== null) return;
-    const epoch = slot.epoch;
-    slot.statusRefreshTimer = window.setTimeout(() => {
-      slot.statusRefreshTimer = null;
-      void refreshSlotHubStatus(slot, t, slotCallbacks(slot, t, epoch));
-    }, STATUS_DEBOUNCE_MS);
   }
 
   function handleSlotEvent(slot: HubSlot, rawJson: string) {
@@ -244,226 +173,80 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       slot.sseRetryAttempt = 0;
       const eventDevice = parsed.data?.device;
       if (parsed.type === "device.revoked" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
-        markSlotRevoked(slot, "该设备授权已在中心被吊销，请重新扫码配对");
+        handleSlotRevoked(slot, "该设备授权已被主机吊销，请重新扫码配对");
         return;
       }
       if (parsed.type === "device.updated" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
         syncDeviceMeta(slot, eventDevice.name, eventDevice.level);
       }
       if ((parsed.type === "node.changed" && parsed.data?.id === "local") || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
-        scheduleSlotStatusRefresh(slot);
+        scheduleSlotStatusRefresh(lifecycleHost, slot);
       }
     } catch {
       // pass raw JSON along even if shape inspection fails
     }
-
     if (slot.id === activeId) {
-      eventListeners.forEach((cb) => {
-        try {
-          cb(rawJson);
-        } catch {
-          // ignore listener errors
-        }
-      });
+      eventListeners.forEach((cb) => { try { cb(rawJson); } catch { /* ignore */ } });
     }
   }
 
-  async function attachSlotEvents(slot: HubSlot, t: HubTransport, epoch: number, attempt: number): Promise<void> {
-    if (epoch !== slot.epoch || slot.transport !== t || t.isClosed() || !slots.has(slot.id)) return;
-    if (slot.sseRetryTimer !== null) {
-      window.clearTimeout(slot.sseRetryTimer);
-      slot.sseRetryTimer = null;
+  const lifecycleHost: SlotLifecycleHost = {
+    platform,
+    slots,
+    getActiveId: () => activeId,
+    connectTransport: connectImpl,
+    applyEvent: applySlotEvent,
+    persistRecord: persistSlotRecord,
+    onRevoked: (slot, reason) => handleSlotRevoked(slot, reason),
+    onRawEvent: handleSlotEvent,
+    onVisualChange: () => { notifySnapshots(); notifyConnectionState(); },
+    emitActiveStatus: (force) => emitStatus(force),
+    callbacksFor: slotCallbacks,
+  };
+
+  function ensureActiveConnected() {
+    const nextActive = getActiveSlot();
+    if (
+      nextActive &&
+      nextActive.phase !== "revoked" &&
+      (!nextActive.transport || nextActive.transport.isClosed()) &&
+      nextActive.phase !== "connecting"
+    ) {
+      nextActive.backoffIdx = 0;
+      void connectSlot(lifecycleHost, nextActive);
     }
+  }
+
+  function handleSlotRevoked(slot: HubSlot, reason: string) {
+    if (!slots.has(slot.id)) return;
+    const next = transitionSlot({ phase: slot.phase, detail: slot.detail }, { type: "revoked", detail: reason });
+    slot.phase = next.phase;
+    slot.detail = next.detail;
+    slot.epoch += 1;
+    clearSlotTimers(slot);
     slot.sseHandle?.cancel();
     slot.sseHandle = null;
+    void teardownSlot(slot).catch(() => {});
 
-    const handleStreamFailure = (err: TransportError, fallbackMsg: string) => {
-      if (epoch !== slot.epoch || !slots.has(slot.id) || slot.pausedByBackground) return;
-      if (err.code === "unauthorized") {
-        markSlotRevoked(slot, err.message);
-        return;
-      }
-      if (!t.isClosed() && slot.transport === t && slot.sseRetryAttempt < SSE_RETRY_DELAYS_MS.length) {
-        const delayMs = SSE_RETRY_DELAYS_MS[slot.sseRetryAttempt];
-        slot.sseRetryAttempt += 1;
-        const nextAttempt = slot.sseRetryAttempt;
-        slot.sseRetryTimer = window.setTimeout(() => {
-          slot.sseRetryTimer = null;
-          void attachSlotEvents(slot, t, epoch, nextAttempt);
-        }, delayMs);
-        return;
-      }
-      setSlotState(slot, "offline", err.message || fallbackMsg, true);
-      scheduleSlotReconnect(slot, epoch);
-    };
+    const hostDisplayName = cleanHostName(slot.record.host, slot.record.alias) || slot.record.host;
+    slots.delete(slot.id);
+    store = removeHubRecord(store, slot.id);
+    saveHubStore(store);
+    activeId = store.activeId;
+    revokedNotice = appendRevokedNotice(revokedNotice, hostDisplayName);
 
-    try {
-      const seq = Math.max(slot.lastSeq ?? 0, slot.snapshotSeq ?? 0);
-      const handle = await t.subscribeEvents(
-        seq > 0 ? seq : undefined,
-        (raw) => {
-          if (epoch === slot.epoch && slots.has(slot.id)) handleSlotEvent(slot, raw);
-        },
-        (err) => handleStreamFailure(err, "实时连接已断开，正在重连…"),
-      );
-      if (epoch !== slot.epoch || slot.transport !== t || !slots.has(slot.id)) {
-        handle.cancel();
-        return;
-      }
-      slot.sseHandle = handle;
-      if (attempt > 0 && slot.phase === "connected" && slot.id === activeId) emitStatus(true);
-    } catch (err) {
-      const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
-      handleStreamFailure(te, "实时事件流连接失败，正在重连…");
-    }
+    syncKeepAliveForActive(false);
+    notifySnapshots();
+    notifyConnectionState(true);
+    emitStatus(true);
+    ensureActiveConnected();
   }
 
-  async function connectSlot(slot: HubSlot) {
-    if (!slots.has(slot.id)) return;
-    slot.pausedByBackground = false;
-    const epoch = ++slot.epoch;
-    setSlotState(
-      slot,
-      "connecting",
-      slot.record.mode === "iroh" ? "正在经中继连接中心…" : `正在连接 ${slot.record.host}…`,
-      true,
-    );
-    await teardownSlot(slot);
-    if (epoch !== slot.epoch || !slots.has(slot.id)) return;
-
-    try {
-      const t = await connectTransport(slot.record, (stage) => {
-        if (epoch === slot.epoch && slots.has(slot.id)) setSlotState(slot, "connecting", stage);
-      });
-      if (epoch !== slot.epoch || !slots.has(slot.id)) {
-        await t.close();
-        return;
-      }
-
-      slot.transport = t;
-      slot.linkStatus = t.linkStatus;
-      slot.connectedRelay = t.connectedRelay;
-      slot.linkUnsub =
-        t.onLinkStatusChange?.((status) => {
-          if (epoch !== slot.epoch) return;
-          slot.linkStatus = status;
-          notifySnapshots();
-          notifyConnectionState();
-        }) ?? null;
-      slot.closeUnsub =
-        t.onClosed?.(() => {
-          if (epoch !== slot.epoch || slot.transport !== t || slot.pausedByBackground) return;
-          if (slot.sseRetryTimer !== null) {
-            window.clearTimeout(slot.sseRetryTimer);
-            slot.sseRetryTimer = null;
-          }
-          slot.sseHandle?.cancel();
-          slot.sseHandle = null;
-          if (slot.phase !== "revoked") {
-            setSlotState(slot, "offline", "连接已断开，正在重连…", true);
-            scheduleSlotReconnect(slot, epoch);
-          }
-        }) ?? null;
-
-      if (slot.record.mode === "iroh" && t.connectedRelay && t.connectedRelay !== slot.record.relay) {
-        persistSlotRecord(slot, { relay: t.connectedRelay });
-      }
-
-      slot.backoffIdx = 0;
-      slot.sseRetryAttempt = 0;
-      await attachSlotEvents(slot, t, epoch, 0);
-      if (epoch !== slot.epoch || slot.transport !== t || !slots.has(slot.id)) return;
-      setSlotState(slot, "connected", "", true);
-      const cb = slotCallbacks(slot, t, epoch);
-      void refreshSlotHubStatus(slot, t, cb);
-      void refreshSlotPairingMeta(slot, t, cb);
-    } catch (err) {
-      if (epoch !== slot.epoch || !slots.has(slot.id)) return;
-      const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
-      if (te.code === "unauthorized") {
-        markSlotRevoked(slot, te.message);
-      } else {
-        setSlotState(slot, "offline", te.message || "连接中心失败，正在重连…", true);
-        scheduleSlotReconnect(slot, epoch);
-      }
-    }
-  }
-
-  async function pauseBackgroundSlots() {
-    if (document.visibilityState !== "hidden") return;
-    let changed = false;
-    const tasks: Promise<void>[] = [];
-    for (const slot of slots.values()) {
-      if (slot.id === activeId || slot.phase === "revoked") continue;
-      slot.pausedByBackground = true;
-      slot.epoch += 1;
-      tasks.push(teardownSlot(slot));
-      slot.phase = "offline";
-      slot.detail = "后台休眠中";
-      changed = true;
-    }
-    await Promise.all(tasks);
-    if (changed) {
-      notifySnapshots();
-      notifyConnectionState();
-    }
-  }
-
-  async function wakeSlot(slot: HubSlot, forceProbe: boolean, sleptMs: number) {
-    if (!slots.has(slot.id) || slot.phase === "revoked" || slot.wakeChecking) return;
-    const cur = slot.transport;
-    if (slot.pausedByBackground || !cur || cur.isClosed()) {
-      if (slot.phase !== "connecting") {
-        slot.backoffIdx = 0;
-        await connectSlot(slot);
-      }
-      return;
-    }
-    const probeThresholdMs = platform === "android" ? 15_000 : 3000;
-    if ((forceProbe || sleptMs >= probeThresholdMs) && cur.wakeCheck) {
-      slot.wakeChecking = true;
-      try {
-        const result = await cur.wakeCheck();
-        if (slot.transport !== cur || !slots.has(slot.id)) return;
-        if (result === "dead") {
-          slot.backoffIdx = 0;
-          await connectSlot(slot);
-          return;
-        }
-        if (!slot.sseHandle) void attachSlotEvents(slot, cur, slot.epoch, 0);
-        void refreshSlotHubStatus(slot, cur, slotCallbacks(slot, cur, slot.epoch));
-      } finally {
-        slot.wakeChecking = false;
-      }
-    } else {
-      if (!slot.sseHandle) void attachSlotEvents(slot, cur, slot.epoch, 0);
-      if (cur.linkStatus && cur.linkStatus.kind !== "p2p") void cur.retryP2p?.();
-    }
-  }
-
-  async function onWake(forceProbe: boolean) {
-    if (document.visibilityState === "hidden") {
-      hiddenAt = Date.now();
-      if (backgroundPauseTimer === null) {
-        backgroundPauseTimer = window.setTimeout(() => {
-          backgroundPauseTimer = null;
-          void pauseBackgroundSlots();
-        }, BG_PAUSE_GRACE_MS);
-      }
-      return;
-    }
-    if (backgroundPauseTimer !== null) {
-      window.clearTimeout(backgroundPauseTimer);
-      backgroundPauseTimer = null;
-    }
-    if (platform === "web") void registerServiceWorker();
-    if (platform === "android") {
-      syncKeepAliveForActive(true);
-      notifySnapshots();
-    }
-    const sleptMs = hiddenAt > 0 ? Date.now() - hiddenAt : 0;
-    hiddenAt = 0;
-    await Promise.all([...slots.values()].map((slot) => wakeSlot(slot, forceProbe, sleptMs)));
+  function dismissRevokedNotice() {
+    if (!revokedNotice) return;
+    revokedNotice = undefined;
+    notifySnapshots();
+    notifyConnectionState(true);
   }
 
   async function switchHost(hostId: string): Promise<void> {
@@ -472,16 +255,15 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     activeId = hostId;
     store = setActiveHubId(store, hostId);
     saveHubStore(store);
-    syncKeepAliveForActive(typeof document === "undefined" || document.visibilityState !== "hidden");
+    syncKeepAliveForActive(isPageVisible());
     notifySnapshots();
     notifyConnectionState(true);
     emitStatus(true);
-
     if (target.phase !== "revoked" && (!target.transport || target.transport.isClosed()) && target.phase !== "connecting") {
       target.backoffIdx = 0;
-      void connectSlot(target);
+      void connectSlot(lifecycleHost, target);
     } else if (target.transport && !target.transport.isClosed()) {
-      if (!target.sseHandle) void attachSlotEvents(target, target.transport, target.epoch, 0);
+      if (!target.sseHandle) void attachSlotEvents(lifecycleHost, target, target.transport, target.epoch, 0);
       void refreshSlotHubStatus(target, target.transport, slotCallbacks(target, target.transport, target.epoch));
     }
   }
@@ -492,7 +274,6 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     const id = store.activeId;
     const saved = store.hubs.find((h) => h.id === id);
     if (!saved) return;
-
     let slot = slots.get(id);
     if (slot) {
       slot.record = saved;
@@ -504,17 +285,34 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
       slots.set(id, slot);
     }
     activeId = id;
-    syncKeepAliveForActive(typeof document === "undefined" || document.visibilityState !== "hidden");
+    syncKeepAliveForActive(isPageVisible());
     notifySnapshots();
     notifyConnectionState(true);
     emitStatus(true);
-    await connectSlot(slot);
+    await connectSlot(lifecycleHost, slot);
   }
 
   async function renameHost(hostId: string, alias: string): Promise<void> {
     const target = slots.get(hostId);
     if (!target) throw new Error(`未知主机: ${hostId}`);
-    store = renameHubRecord(store, hostId, alias);
+    const trimmed = alias.trim();
+    const cur = target.transport;
+    if (cur && !cur.isClosed() && target.phase === "connected") {
+      try {
+        const res = await cur.request("POST", "/v1/hub/name", { name: trimmed });
+        if (res.status === 401) { handleSlotRevoked(target, "设备授权已失效或已被主机吊销"); return; }
+        if (res.status >= 200 && res.status < 300) {
+          applySlotInfoBody(target, res.body, (patch) => persistSlotRecord(target, patch), { clearAlias: true });
+          notifySnapshots();
+          notifyConnectionState(true);
+          return;
+        }
+      } catch (err) {
+        if (isUnauthorizedError(err)) { handleSlotRevoked(target, errorMessage(err, "设备授权已被主机吊销")); return; }
+      }
+    }
+    const localAlias = trimmed && trimmed !== cleanHostName(target.record.host) ? trimmed : "";
+    store = renameHubRecord(store, hostId, localAlias);
     saveHubStore(store);
     const updated = store.hubs.find((h) => h.id === hostId);
     if (updated) target.record = updated;
@@ -527,7 +325,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     const target = slots.get(hostId);
     if (!target) throw new Error(`未知主机: ${hostId}`);
     target.backoffIdx = 0;
-    await connectSlot(target);
+    await connectSlot(lifecycleHost, target);
   }
 
   async function forgetHost(hostId: string): Promise<void> {
@@ -539,104 +337,48 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     store = removeHubRecord(store, hostId);
     saveHubStore(store);
     activeId = store.activeId;
-
-    const nextActive = getActiveSlot();
     syncKeepAliveForActive(false);
     notifySnapshots();
     notifyConnectionState(true);
     emitStatus(true);
-    if (
-      nextActive &&
-      nextActive.phase !== "revoked" &&
-      (!nextActive.transport || nextActive.transport.isClosed()) &&
-      nextActive.phase !== "connecting"
-    ) {
-      nextActive.backoffIdx = 0;
-      void connectSlot(nextActive);
-    }
+    ensureActiveConnected();
   }
 
   async function reconnectNow(): Promise<void> {
     const active = getActiveSlot();
-    if (!active) {
-      notifySnapshots();
-      notifyConnectionState(true);
-      emitStatus(true);
-      return;
-    }
+    if (!active) { notifySnapshots(); notifyConnectionState(true); emitStatus(true); return; }
     await reconnectHost(active.id);
   }
 
-  document.addEventListener("visibilitychange", () => {
-    void onWake(false);
+  bindBrowserLifecycle(lifecycleHost, () => {
+    syncKeepAliveForActive(true);
+    notifySnapshots();
   });
-  window.addEventListener("pageshow", () => {
-    void onWake(true);
-  });
-  window.addEventListener("online", () => {
-    void onWake(true);
-  });
-
-  if (platform === "web") {
-    void registerServiceWorker();
-    navigator.serviceWorker?.addEventListener("message", (ev: MessageEvent) => {
-      const msg = ev.data as { type?: string; question_id?: string; agent_id?: string; hash?: string } | undefined;
-      if (msg?.type !== "OPEN_QUESTION") return;
-      if (msg.hash) {
-        window.location.hash = msg.hash.replace(/^#/, "");
-      } else if (msg.agent_id && msg.question_id) {
-        window.location.hash = `/s/${encodeURIComponent(msg.agent_id)}/questions/${encodeURIComponent(msg.question_id)}`;
-      } else if (msg.agent_id) {
-        window.location.hash = `/s/${encodeURIComponent(msg.agent_id)}`;
-      }
-    });
-  }
 
   const remoteClient: RemoteClientBridge = {
     platform,
     getSnapshot: buildSnapshot,
-    onSnapshot(listener) {
-      snapshotListeners.add(listener);
-      return () => snapshotListeners.delete(listener);
-    },
+    onSnapshot(listener) { snapshotListeners.add(listener); return () => snapshotListeners.delete(listener); },
     pairWithRecord,
     switchHost,
     renameHost,
     reconnectHost,
     forgetHost,
+    dismissRevokedNotice,
     reconnectNow,
-    async retryP2p() {
-      await getActiveSlot()?.transport?.retryP2p?.();
-    },
-    async pingP2p() {
-      return (await getActiveSlot()?.transport?.pingP2p?.()) ?? null;
-    },
-    runRelayDiagnostics: (preferredRelay) =>
-      runRelayDiagnostics(preferredRelay ?? getActiveSlot()?.record.relay),
+    async retryP2p() { await getActiveSlot()?.transport?.retryP2p?.(); },
+    async pingP2p() { return (await getActiveSlot()?.transport?.pingP2p?.()) ?? null; },
+    runRelayDiagnostics: (preferredRelay) => diagImpl(preferredRelay ?? getActiveSlot()?.record.relay),
     getPushSupport,
     getCurrentPushEndpoint,
-    async enableWebPush() {
-      const t = getActiveSlot()?.transport;
-      if (!t) throw new Error("尚未连接中心");
-      return enableWebPush(t);
-    },
-    async disableWebPush() {
-      await disableWebPush(getActiveSlot()?.transport ?? null);
-    },
-    async sendTestPush(endpoint) {
-      const t = getActiveSlot()?.transport;
-      if (!t) throw new Error("尚未连接中心");
-      return sendTestPush(t, endpoint);
-    },
+    async enableWebPush() { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接主机"); return enableWebPush(t); },
+    async disableWebPush() { await disableWebPush(getActiveSlot()?.transport ?? null); },
+    async sendTestPush(endpoint) { const t = getActiveSlot()?.transport; if (!t) throw new Error("尚未连接主机"); return sendTestPush(t, endpoint); },
     forceRefreshPwa,
     ...(platform === "android"
       ? {
           getKeepAliveConfig: getAndroidKeepAliveConfig,
-          setKeepAliveEnabled(enabled: boolean) {
-            setKeepAlivePreference(enabled);
-            syncKeepAliveForActive(true);
-            notifySnapshots();
-          },
+          setKeepAliveEnabled(enabled: boolean) { setKeepAlivePreference(enabled); syncKeepAliveForActive(true); notifySnapshots(); },
           requestIgnoreBatteryOptimizations: requestAndroidIgnoreBatteryOptimizations,
         }
       : {}),
@@ -644,162 +386,104 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
 
   const bridge: CrossAgentsBridge = {
     connection: {
-      async get() {
-        return buildConnectionState();
-      },
+      get: async () => buildConnectionState(),
       async pairCode(code, deviceName) {
         const emitStep = (step: PairStep) => pairListeners.forEach((cb) => cb(step));
         emitStep("redeem");
-        const record = await redeemInviteWasm(code.trim(), deviceName.trim() || devNameDefault);
+        const record = await redeemImpl(code.trim(), deviceName.trim() || devNameDefault);
         emitStep("forward");
         await pairWithRecord(record);
         emitStep("check");
         return buildConnectionState();
       },
       async use(mode) {
-        if (mode === "local") {
-          throw new Error("移动端 / 网页端不包含本机 Hub，只能连接远程中心");
-        }
+        if (mode === "local") throw new Error("移动端 / 网页端不包含本机 Hub，只能连接远程主机");
         await reconnectNow();
         return buildConnectionState();
       },
-      async switchHost(hostId) {
-        await switchHost(hostId);
-        return buildConnectionState();
-      },
-      async renameHost(hostId, alias) {
-        await renameHost(hostId, alias);
-        return buildConnectionState();
-      },
-      async reconnectHost(hostId) {
-        await reconnectHost(hostId);
-        return buildConnectionState();
-      },
-      async forgetHost(hostId) {
-        await forgetHost(hostId);
-        return buildConnectionState();
-      },
-      async reconnect() {
-        await reconnectNow();
-        return buildConnectionState();
-      },
-      async forget() {
-        if (activeId) await forgetHost(activeId);
-        return buildConnectionState();
-      },
-      onState(listener) {
-        connectionListeners.add(listener);
-        return () => connectionListeners.delete(listener);
-      },
-      onPairStep(listener) {
-        pairListeners.add(listener);
-        return () => pairListeners.delete(listener);
-      },
+      switchHost: async (hostId) => { await switchHost(hostId); return buildConnectionState(); },
+      renameHost: async (hostId, alias) => { await renameHost(hostId, alias); return buildConnectionState(); },
+      reconnectHost: async (hostId) => { await reconnectHost(hostId); return buildConnectionState(); },
+      forgetHost: async (hostId) => { await forgetHost(hostId); return buildConnectionState(); },
+      dismissRevokedNotice: async () => { dismissRevokedNotice(); return buildConnectionState(); },
+      reconnect: async () => { await reconnectNow(); return buildConnectionState(); },
+      forget: async () => { if (activeId) await forgetHost(activeId); return buildConnectionState(); },
+      onState(listener) { connectionListeners.add(listener); return () => connectionListeners.delete(listener); },
+      onPairStep(listener) { pairListeners.add(listener); return () => pairListeners.delete(listener); },
     },
     async request(method, path, body): Promise<HubResponse> {
       const slot = getActiveSlot();
       const cur = slot?.transport;
       if (!slot || !cur || cur.isClosed()) {
-        if (slot && slot.phase !== "revoked" && slot.phase !== "connecting") void connectSlot(slot);
-        throw new Error(slot?.detail || "尚未连接到中心");
+        if (slot && slot.phase !== "revoked" && slot.phase !== "connecting") void connectSlot(lifecycleHost, slot);
+        throw new Error(slot?.detail || "尚未连接到主机");
       }
       const reqEpoch = slot.epoch;
       let parsed: unknown = undefined;
       if (body !== null) {
-        try {
-          parsed = JSON.parse(body);
-        } catch {
-          parsed = body;
-        }
+        try { parsed = JSON.parse(body); } catch { parsed = body; }
       }
       try {
         const res = await cur.request(method as HttpMethod, path, parsed);
-        if (method === "GET" && res.status >= 200 && res.status < 300) {
-          captureSnapshotSeq(slot, res.body);
+        if (res.status === 401) {
+          handleSlotRevoked(slot, "设备授权已失效或已被主机吊销");
+          throw new Error("设备授权已失效或已被主机吊销");
         }
+        if (method === "GET" && res.status >= 200 && res.status < 300) captureSnapshotSeq(slot, res.body);
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
-          if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch))) {
+          if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch), { clearAlias: method === "POST" && cleanPath === "/v1/hub/name" })) {
             notifySnapshots();
             notifyConnectionState();
           }
         }
         return res;
       } catch (err) {
-        const te = err instanceof TransportError ? err : new TransportError("transport", String(err));
-        if (te.code === "unauthorized") {
-          markSlotRevoked(slot, te.message);
+        const msg = errorMessage(err);
+        if (isUnauthorizedError(err)) {
+          handleSlotRevoked(slot, msg);
         } else if (cur.isClosed() && slots.has(slot.id) && slot.phase !== "revoked" && !slot.pausedByBackground) {
-          setSlotState(slot, "offline", te.message || "连接已断开，正在重连…", true);
-          scheduleSlotReconnect(slot, reqEpoch);
+          applySlotEvent(slot, { type: "offline", detail: msg || "连接已断开，正在重连…" }, true);
+          scheduleSlotReconnect(lifecycleHost, slot, reqEpoch);
         }
-        if (method === "POST" && te.code !== "unauthorized" && !te.status) {
-          return {
-            status: 0,
-            body: JSON.stringify({
-              error: {
-                code: "outcome_unknown",
-                message: te.message || "请求未收到中心回复，消息可能已经送达",
-              },
-            }),
-          };
+        const status = err && typeof err === "object" && "status" in err ? Number((err as { status?: unknown }).status) : 0;
+        if (method === "POST" && !isUnauthorizedError(err) && !status) {
+          return { status: 0, body: JSON.stringify({ error: { code: "outcome_unknown", message: msg || "请求未收到主机回复，消息可能已经送达" } }) };
         }
-        throw new Error(te.message);
+        throw new Error(msg);
       }
     },
     startEvents() {
       eventsStarted = true;
       emitStatus(true);
       for (const slot of slots.values()) {
-        if (slot.phase !== "revoked" && !slot.transport && slot.phase !== "connecting") {
-          void connectSlot(slot);
-        }
+        if (slot.phase !== "revoked" && !slot.transport && slot.phase !== "connecting") void connectSlot(lifecycleHost, slot);
       }
     },
-    onEvent(listener) {
-      eventListeners.add(listener);
-      return () => eventListeners.delete(listener);
-    },
+    onEvent(listener) { eventListeners.add(listener); return () => eventListeners.delete(listener); },
     onStatus(listener) {
       statusListeners.add(listener);
-      if (eventsStarted) {
-        try {
-          listener(currentStatusString());
-        } catch {
-          // ignore
-        }
-      }
+      if (eventsStarted) { try { listener(slotStatusString(getActiveSlot())); } catch { /* ignore */ } }
       return () => statusListeners.delete(listener);
     },
     async writeClipboard(text) {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return;
-      }
+      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return; }
       throw new Error("当前环境不支持剪贴板写入");
     },
-    setTheme({ dark, background }) {
-      const systemDark = typeof matchMedia !== "undefined" ? matchMedia("(prefers-color-scheme: dark)").matches : false;
-      const isDark = dark === null ? systemDark : dark;
-      const color = background || (isDark ? "#111113" : "#f5f5f7");
-      let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]:not([media])');
-      if (!meta) {
-        meta = document.createElement("meta");
-        meta.name = "theme-color";
-        document.head.appendChild(meta);
-      }
-      meta.content = color;
-      return Promise.resolve(systemDark);
-    },
+    setTheme: ({ dark, background }) => applyRemoteTheme(dark, background),
     remoteClient,
     updates: platform === "android" ? createAndroidUpdatesBridge() : undefined,
   };
 
-  window.crossagents = bridge;
-  if (slots.size > 0) {
-    for (const slot of slots.values()) {
-      void connectSlot(slot);
-    }
+  if (deps.autoConnect !== false && slots.size > 0) {
+    for (const slot of slots.values()) void connectSlot(lifecycleHost, slot);
   }
+  return bridge;
+}
+
+export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBridge {
+  if (window.crossagents) return window.crossagents;
+  const bridge = createRemoteBridge(platform);
+  window.crossagents = bridge;
   return bridge;
 }

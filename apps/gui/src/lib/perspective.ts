@@ -7,7 +7,7 @@ export type HubPerspective = {
 export function hubSubject(p: HubPerspective): string {
   if (!p.remote) return "本机";
   const name = p.hubName?.trim();
-  return name || "中心";
+  return name || "主机";
 }
 
 export function cliSectionTitle(p: HubPerspective): string {

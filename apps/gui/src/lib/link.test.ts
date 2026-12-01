@@ -46,10 +46,10 @@ test("path words and what a failure means", () => {
   assert.equal(pathWords({ status: "connected", path: "direct" })?.word, "P2P 直连");
   assert.equal(pathWords({ status: "connected", path: "relay" })?.word, "经中继");
   assert.equal(pathWords({ status: "connecting", path: "relay" }), undefined);
-  assert.equal(codeFailure("这个配对码已经用过、过期，或中心的 hub 重启过").title, "配对码不能用了");
+  assert.equal(codeFailure("这个配对码已经用过、过期，或主机的 hub 重启过").title, "配对码不能用了");
   assert.equal(codeFailure("这不是 CrossAgents 的配对码（配对码以 ca1- 开头）").title, "配对码不对");
   assert.equal(codeFailure("找不到 crossagents-link（x）：这个安装包里缺少打洞程序").title, "这个安装包缺少打洞程序");
-  assert.equal(codeFailure("找不到中心：中心不在线\ncannot reach the hub: No addressing information available").title, "连不上中心");
+  assert.equal(codeFailure("找不到主机：主机不在线\ncannot reach the hub: No addressing information available").title, "连不上主机");
   assert.equal(codeFailure("something else").title, "配对没有完成");
 });
 

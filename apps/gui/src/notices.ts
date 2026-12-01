@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from "react";
 import type { HumanItem } from "@bindings/HumanItem";
 import { onHubEvent } from "./hub";
+import { registerHostScoped, scopedStorageKey } from "./lib/hostScope";
 
 /**
  * How the hub starts each of them; the words are the hub's own, matched here, never
@@ -34,7 +35,7 @@ const listeners = new Set<() => void>();
 
 function load(): Record<string, Notice[]> {
   try {
-    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(scopedStorageKey(KEY));
     return raw ? (JSON.parse(raw) as Record<string, Notice[]>) : {};
   } catch {
     return {};
@@ -43,12 +44,31 @@ function load(): Record<string, Notice[]> {
 
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(notices));
+    localStorage.setItem(scopedStorageKey(KEY), JSON.stringify(notices));
   } catch {
     // Not kept across restarts, still shown now.
   }
   listeners.forEach((l) => l());
 }
+
+function subscribeNotices(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+registerHostScoped({
+  onSwitch: () => {
+    notices = load();
+    listeners.forEach((l) => l());
+  },
+  onRemoved: (hostId) => {
+    try {
+      localStorage.removeItem(scopedStorageKey(KEY, hostId));
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
 
 onHubEvent((event) => {
   if (event.type !== "agent.warning" || !isContinuityWarning(event.data.message)) return;
@@ -62,13 +82,7 @@ onHubEvent((event) => {
 
 /** The session's notices, oldest first. */
 export function useNotices(agent: string): Notice[] {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => notices[agent] ?? NONE,
-  );
+  return useSyncExternalStore(subscribeNotices, () => notices[agent] ?? NONE);
 }
 
 export function dismissNotice(agent: string, id: string) {

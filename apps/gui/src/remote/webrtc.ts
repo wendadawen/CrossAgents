@@ -293,10 +293,10 @@ export class WebRtcTransport implements HubTransport {
 
       const reply = await signaling.request("POST", "/v1/link/webrtc/offer", { sdp: localSdp });
       if (reply.status === 404) {
-        throw new TransportError("http", "中心版本暂不支持 P2P 直连（升级中心后自动启用）", 404);
+        throw new TransportError("http", "主机版本暂不支持 P2P 直连（升级主机后自动启用）", 404);
       }
       if (reply.status === 401) {
-        throw new TransportError("unauthorized", "设备授权已失效或被中心吊销", 401);
+        throw new TransportError("unauthorized", "设备授权已失效或被主机吊销", 401);
       }
       if (reply.status >= 400) {
         let msg = `信令交换失败 (HTTP ${reply.status})`;
@@ -311,7 +311,7 @@ export class WebRtcTransport implements HubTransport {
 
       const answer = JSON.parse(reply.body) as OfferReply;
       if (!answer.sdp) {
-        throw new TransportError("transport", "中心未返回有效的 WebRTC Answer");
+        throw new TransportError("transport", "主机未返回有效的 WebRTC Answer");
       }
       await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
 
@@ -439,7 +439,7 @@ export class WebRtcTransport implements HubTransport {
 
   private resolveResponse(entry: PendingReq, status: number, body: string, enc?: string) {
     if (status === 401) {
-      entry.reject(new TransportError("unauthorized", "设备授权已失效或被中心吊销", 401));
+      entry.reject(new TransportError("unauthorized", "设备授权已失效或被主机吊销", 401));
       return;
     }
     if (enc === "gzip") {

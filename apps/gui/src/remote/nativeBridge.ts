@@ -5,8 +5,8 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./transport/types";
-import type { InvitePreview, LinkStatus, PairingRecord } from "./types";
+} from "./transport/types.ts";
+import type { InvitePreview, LinkStatus, PairingRecord } from "./types.ts";
 
 type TauriCore = {
   invoke<T>(command: string, args: Record<string, unknown>): Promise<T>;
@@ -49,6 +49,7 @@ function toTransportError(err: unknown): TransportError {
     const code = parsed.code;
     const message = parsed.message || raw;
     if (code === "unauthorized") return new TransportError("unauthorized", message, 401);
+    if (code === "cancelled") return new TransportError("cancelled", message);
     if (code === "relay_unreachable") return new TransportError("relay_unreachable", message);
     if (code === "hub_offline") return new TransportError("hub_offline", message);
     if (code === "bad_config") return new TransportError("bad_config", message);
@@ -107,7 +108,7 @@ export async function nativeRedeemInvite(
     relay: p.relay ?? null,
     customRelay: Boolean(p.custom_relay),
     addrs: p.addrs ?? [],
-    host: p.host || "CrossAgents 中心",
+    host: p.host || "CrossAgents 主机",
     deviceId: p.device.id,
     deviceName: p.device.name,
     token: p.token,
@@ -180,8 +181,8 @@ export class TauriNativeIrohTransport implements HubTransport {
   ): Promise<TauriNativeIrohTransport> {
     const tauri = getTauriCore();
     if (!tauri) throw new TransportError("bad_config", "当前不是 Android 原生环境");
-    if (!record.endpoint) throw new TransportError("bad_config", "缺少中心公钥配置");
-    onStage?.("正在通过原生 QUIC 连接中心…");
+    if (!record.endpoint) throw new TransportError("bad_config", "缺少主机公钥配置");
+    onStage?.("正在通过原生 QUIC 连接主机…");
 
     let instance: TauriNativeIrohTransport | undefined;
     let bufferedDirect: boolean | undefined;
@@ -201,6 +202,7 @@ export class TauriNativeIrohTransport implements HubTransport {
       const reply = await tauri.invoke<ConnectReply>("link_connect", {
         config: {
           endpoint: record.endpoint,
+          slotKey: record.id || record.deviceId || record.endpoint,
           relay: record.relay ?? null,
           customRelay: Boolean(record.customRelay),
           addrs: record.addrs ?? [],
@@ -222,7 +224,7 @@ export class TauriNativeIrohTransport implements HubTransport {
     const tauri = getTauriCore();
     if (!tauri) return "dead";
     try {
-      const closed = await tauri.invoke<boolean>("link_is_closed", {});
+      const closed = await tauri.invoke<boolean>("link_is_closed", { sessionId: this.sessionId });
       if (closed) {
         this.markClosed();
         return "dead";
@@ -250,6 +252,7 @@ export class TauriNativeIrohTransport implements HubTransport {
     try {
       const jsonBody = body === undefined ? null : JSON.stringify(body);
       return await tauri.invoke<HttpReply>("link_request", {
+        sessionId: this.sessionId,
         method,
         path,
         body: jsonBody,
@@ -291,6 +294,7 @@ export class TauriNativeIrohTransport implements HubTransport {
 
     try {
       subId = await tauri.invoke<number>("link_subscribe_events", {
+        sessionId: this.sessionId,
         since: since ?? null,
         frames,
       });

@@ -1,5 +1,5 @@
 import type { CrossAgentsBridge, UpdateMirrorConfig, UpdateMirrorMode, UpdateState } from "../bridge";
-import { BUILTIN_UPDATE_MIRRORS } from "../lib/updateMirror";
+import { BUILTIN_UPDATE_MIRRORS } from "../lib/updateMirror.ts";
 
 type NativeUpdaterBridge = {
   getStateJson(): string;

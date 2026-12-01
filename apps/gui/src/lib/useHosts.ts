@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useHubInfo } from "../hub";
+import { registerHostScoped } from "./hostScope";
 import { deriveMultiHostView, hostIdOfConnection, type MultiHostView } from "./hosts";
 import { isMac } from "./shortcuts";
 import { useConnectionState } from "./useConnection";
@@ -63,6 +64,10 @@ function clearHostRoute(hostId: string): void {
   hydrateRouteMemory();
   if (routeMemory.delete(hostId)) persistRouteMemory();
 }
+
+registerHostScoped({
+  onRemoved: clearHostRoute,
+});
 
 /** Returns `true` when the given hash targets a host-scoped agent/work/run resource. */
 export function isHostScopedRoute(hash: string): boolean {
@@ -175,7 +180,16 @@ export async function switchHostWithRoute(hostId: string, targetHash?: string): 
   }
 }
 
+async function dismissRevokedNoticeBridge(): Promise<void> {
+  const conn = getConnectionBridge();
+  if (conn?.dismissRevokedNotice) {
+    await conn.dismissRevokedNotice();
+  }
+}
+
 export type HostsHandle = MultiHostView & {
+  revokedNotice?: string;
+  dismissRevokedNotice: () => Promise<void>;
   switchHost: (hostId: string, targetHash?: string) => Promise<void>;
   renameHost: (hostId: string, alias: string) => Promise<void>;
   reconnectHost: (hostId: string) => Promise<void>;
@@ -193,12 +207,15 @@ export function useHosts(): HostsHandle {
     if (hubInfo.data.machine.os) lastLocalOs = hubInfo.data.machine.os;
   }
 
-  const localHubName = rawActiveId === "local" ? (hubInfo.data?.machine?.hostname ?? lastLocalName) : lastLocalName;
-  const localOs = rawActiveId === "local" ? (hubInfo.data?.machine?.os ?? lastLocalOs) : lastLocalOs;
+  const activeHubName = hubInfo.data?.machine?.hostname;
+  const activeHubOs = hubInfo.data?.machine?.os;
+  const localHubName = rawActiveId === "local" ? (activeHubName ?? lastLocalName) : lastLocalName;
+  const localOs = rawActiveId === "local" ? (activeHubOs ?? lastLocalOs) : lastLocalOs;
+  const revokedNotice = remote?.revokedNotice ?? connection?.revokedNotice;
 
   const view = useMemo(
-    () => deriveMultiHostView({ connection, remote, localHubName, localOs }),
-    [connection, remote, localHubName, localOs],
+    () => deriveMultiHostView({ connection, remote, activeHubName, activeHubOs, localHubName, localOs }),
+    [connection, remote, activeHubName, activeHubOs, localHubName, localOs],
   );
 
   useEffect(() => {
@@ -208,11 +225,13 @@ export function useHosts(): HostsHandle {
   return useMemo(
     () => ({
       ...view,
+      revokedNotice,
+      dismissRevokedNotice: dismissRevokedNoticeBridge,
       switchHost: switchHostWithRoute,
       renameHost,
       reconnectHost,
       forgetHost,
     }),
-    [view],
+    [view, revokedNotice],
   );
 }

@@ -20,6 +20,7 @@ import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { onAgentsLoaded, onHubEvent, onHubReset } from "./hub";
 import { isPerson } from "./lib/conversation";
 import { turnNeedsAttention } from "./lib/delivery";
+import { registerHostScoped, scopedStorageKey } from "./lib/hostScope";
 import { stepLine } from "./lib/workGroups";
 import { addSample, type RateSample } from "./lib/tokenRate";
 
@@ -67,7 +68,9 @@ let started = false;
 
 function load(): Record<string, Unread> {
   try {
-    return JSON.parse(localStorage.getItem(UNREAD_KEY) ?? "{}") ?? {};
+    return typeof localStorage === "undefined"
+      ? {}
+      : (JSON.parse(localStorage.getItem(scopedStorageKey(UNREAD_KEY)) ?? "{}") ?? {});
   } catch {
     return {};
   }
@@ -75,7 +78,7 @@ function load(): Record<string, Unread> {
 
 function save() {
   try {
-    localStorage.setItem(UNREAD_KEY, JSON.stringify(unread));
+    localStorage.setItem(scopedStorageKey(UNREAD_KEY), JSON.stringify(unread));
   } catch {
     // Storage may be unavailable; unread marks then last for this page only.
   }
@@ -84,6 +87,32 @@ function save() {
 function changed() {
   listeners.forEach((l) => l());
 }
+
+function clearLiveActivity() {
+  activity.clear();
+  pulses.clear();
+  rates.clear();
+  errors.clear();
+  exits.clear();
+  deliveries.clear();
+  deliveryUpdatedAt.clear();
+  fromHuman.clear();
+}
+
+registerHostScoped({
+  onSwitch: () => {
+    clearLiveActivity();
+    unread = load();
+    changed();
+  },
+  onRemoved: (hostId) => {
+    try {
+      localStorage.removeItem(scopedStorageKey(UNREAD_KEY, hostId));
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
 
 /** Keeps the hub's delivery state for `id`; the transcript and `agent.delivery_changed` both call it. */
 export function noteDelivery(id: string, delivery: DeliveryStatus) {
@@ -119,13 +148,7 @@ export function deliveryOf(id: string): DeliveryStatus | undefined {
 
 /** The hub's delivery state for a session, live. */
 export function useDelivery(id: string): DeliveryStatus | undefined {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => deliveries.get(id),
-  );
+  return useSyncExternalStore(subscribe, () => deliveries.get(id));
 }
 
 /**
@@ -171,14 +194,7 @@ export function startActivity() {
   if (started) return;
   started = true;
   onHubReset(() => {
-    activity.clear();
-    pulses.clear();
-    rates.clear();
-    errors.clear();
-    exits.clear();
-    deliveries.clear();
-    deliveryUpdatedAt.clear();
-    fromHuman.clear();
+    clearLiveActivity();
     changed();
   });
   onAgentsLoaded((agents) => {

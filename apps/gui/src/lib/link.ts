@@ -30,16 +30,16 @@ export function previewCode(code: string, now = new Date()): CodePreview | undef
   try {
     value = JSON.parse(base64url(text.slice(CODE_PREFIX.length)));
   } catch {
-    return { ok: false, error: "配对码不完整或被改动过：请在中心上重新复制一次。" };
+    return { ok: false, error: "配对码不完整或被改动过：请在主机上重新复制一次。" };
   }
   if (typeof value?.e !== "string" || typeof value.s !== "string" || typeof value.x !== "number") {
-    return { ok: false, error: "配对码不完整或被改动过：请在中心上重新复制一次。" };
+    return { ok: false, error: "配对码不完整或被改动过：请在主机上重新复制一次。" };
   }
   const expires = new Date(value.x * 1000);
-  if (expires.getTime() <= now.getTime()) return { ok: false, error: "这个配对码已经过期：在中心上重新生成一个（30 分钟内有效）。" };
+  if (expires.getTime() <= now.getTime()) return { ok: false, error: "这个配对码已经过期：在主机上重新生成一个（30 分钟内有效）。" };
   return {
     ok: true,
-    host: typeof value.h === "string" && value.h ? value.h : "中心",
+    host: typeof value.h === "string" && value.h ? value.h : "主机",
     expires,
     relay: typeof value.r === "string" && !!value.r,
     lan: Array.isArray(value.a) ? value.a.length : 0,
@@ -55,7 +55,7 @@ export function countdown(until: Date, now = new Date()): string {
 
 /** Pairing by code: its three steps, in order, as the person reads them. */
 export const CODE_STEPS: readonly { key: PairStep; label: string }[] = [
-  { key: "redeem", label: "打洞连到中心，换取设备 token" },
+  { key: "redeem", label: "打洞连到主机，换取设备 token" },
   { key: "forward", label: "建立加密通道" },
   { key: "check", label: "检查设备 token" },
 ];
@@ -64,7 +64,7 @@ export function codeStepIndex(step: PairStep | undefined): number {
   return step ? CODE_STEPS.findIndex((s) => s.key === step) : -1;
 }
 
-/** How the hub's entrance stands, for the 中心 side of the page. */
+/** How the hub's entrance stands, for the host side of the page. */
 export type EntranceWords = { word: string; tone: Tone; detail: string };
 
 export function entranceWords(status: LinkStatus | undefined): EntranceWords {
@@ -98,7 +98,7 @@ export function linkDetails(status: LinkStatus | undefined): LinkDetail[] {
   else if (status.state !== "off") rows.push({ label: "中继", value: "n0 的公共中继" });
   rows.push({ label: "代理", value: status.proxy ?? "没有（无代理；hub 用系统代理或 HTTPS_PROXY）", mono: !!status.proxy });
   if (status.endpoint)
-    rows.push({ label: "节点 id", value: status.endpoint, mono: true, title: "这台中心的 id（公钥）：配对码里带着它，别的电脑凭它找到这里" });
+    rows.push({ label: "节点 id", value: status.endpoint, mono: true, title: "这台主机的 id（公钥）：配对码里带着它，别的电脑凭它找到这里" });
   return rows;
 }
 
@@ -125,10 +125,10 @@ export type CodeFailure = { title: string; next: string };
 export function codeFailure(reason: string): CodeFailure {
   const text = reason.toLowerCase();
   if (/过期|已经用过|expired|重启过/.test(reason)) {
-    return { title: "配对码不能用了", next: "配对码只能用一次、30 分钟内有效，中心的 hub 重启后也会作废。在中心上重新生成一个，再粘贴过来。" };
+    return { title: "配对码不能用了", next: "配对码只能用一次、30 分钟内有效，主机的 hub 重启后也会作废。在主机上重新生成一个，再粘贴过来。" };
   }
   if (/不是 crossagents 的配对码|不完整|被改动|请粘贴/i.test(reason)) {
-    return { title: "配对码不对", next: "在中心上点「复制」，把整段配对码（以 ca1- 开头）原样粘贴过来。" };
+    return { title: "配对码不对", next: "在主机上点「复制」，把整段配对码（以 ca1- 开头）原样粘贴过来。" };
   }
   if (/没有打洞程序|找不到 crossagents-link/.test(reason)) {
     return { title: "这个安装包缺少打洞程序", next: "请从 Releases 重新下载完整的官方安装包覆盖安装。" };
@@ -136,11 +136,11 @@ export function codeFailure(reason: string): CodeFailure {
   if (/无法安全保存 token/.test(reason)) {
     return { title: "这台电脑不能安全保存 token", next: "系统的加密存储不可用，所以没有配对。在有钥匙串（或 Windows 凭据保护）的账户下再试。" };
   }
-  if (/找不到中心|no addressing|连不上中心|timed out|超时|unreachable|中继/i.test(text)) {
+  if (/找不到主机|no addressing|连不上主机|timed out|超时|unreachable|中继/i.test(text)) {
     return {
-      title: "连不上中心",
-      next: "确认中心开着、它的 设置 →「连接」里内置打洞显示「在线」。国内网络两边常常都要代理才能连上中继：开系统代理后重试；两台在同一局域网时不经中继也能连。",
+      title: "连不上主机",
+      next: "确认主机开着、它的 设置 →「连接」里内置打洞显示「在线」。国内网络两边常常都要代理才能连上中继：开系统代理后重试；两台在同一局域网时不经中继也能连。",
     };
   }
-  return { title: "配对没有完成", next: "按上面的原因检查；也可以在中心上重新生成配对码再试一次。" };
+  return { title: "配对没有完成", next: "按上面的原因检查；也可以在主机上重新生成配对码再试一次。" };
 }

@@ -113,11 +113,13 @@ export function setTheme(next: Partial<ThemeChoice>) {
   listeners.forEach((l) => l());
 }
 
-export const useTheme = () =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => choice,
-  );
+function subscribeTheme(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getThemeSnapshot(): ThemeChoice {
+  return choice;
+}
+
+export const useTheme = () => useSyncExternalStore(subscribeTheme, getThemeSnapshot);

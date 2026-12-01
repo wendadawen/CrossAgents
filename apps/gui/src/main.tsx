@@ -22,7 +22,11 @@ function RemoteAppShell({
   PairingGate,
 }: {
   client: RemoteClientBridge;
-  PairingGate: ComponentType<{ onPaired: (record: RemotePairingRecord) => void | Promise<void> }>;
+  PairingGate: ComponentType<{
+    onPaired: (record: RemotePairingRecord) => void | Promise<void>;
+    revokedNotice?: string;
+    onDismissRevokedNotice?: () => void;
+  }>;
 }) {
   const [snap, setSnap] = useState<RemoteClientSnapshot>(() => client.getSnapshot());
   const [booted, setBooted] = useState(false);
@@ -39,7 +43,13 @@ function RemoteAppShell({
   }, [paired, booted]);
 
   if (!paired) {
-    return <PairingGate onPaired={(record) => client.pairWithRecord(record)} />;
+    return (
+      <PairingGate
+        onPaired={(record) => client.pairWithRecord(record)}
+        revokedNotice={snap.revokedNotice}
+        onDismissRevokedNotice={() => client.dismissRevokedNotice?.()}
+      />
+    );
   }
   if (!booted) return null;
   return <App />;

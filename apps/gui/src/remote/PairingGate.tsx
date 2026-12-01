@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck, X } from "lucide-react";
+import { Activity, AlertTriangle, Clipboard, Globe, QrCode, Share, ShieldCheck, X } from "lucide-react";
 import { BrandMark, InfoTip } from "../components";
 import { UpdateBanner } from "../app/BannersPage";
 import { isIOS, isStandalonePwa } from "./push";
@@ -20,10 +20,14 @@ export function PairingGate({
   onPaired,
   adding = false,
   onCancel,
+  revokedNotice,
+  onDismissRevokedNotice,
 }: {
   onPaired: (record: PairingRecord) => void | Promise<void>;
   adding?: boolean;
   onCancel?: () => void;
+  revokedNotice?: string;
+  onDismissRevokedNotice?: () => void;
 }) {
   const os = detectClientOs();
   const defaultDeviceName = os === "android" ? "我的 Android" : os === "ios" ? "我的 iPhone" : "我的浏览器";
@@ -81,7 +85,7 @@ export function PairingGate({
     const url = directUrl.trim().replace(/\/+$/, "");
     const token = directToken.trim();
     if (!url.startsWith("https://") && !url.startsWith("http://")) {
-      setError("请输入完整的 https:// 中心地址");
+      setError("请输入完整的 https:// 主机地址");
       return;
     }
     if (!token) {
@@ -142,6 +146,18 @@ export function PairingGate({
           </>
         )}
 
+        {revokedNotice && (
+          <div className="chip danger pairing-preview-chip" role="alert">
+            <AlertTriangle size={15} />
+            <span>{revokedNotice}</span>
+            {onDismissRevokedNotice && (
+              <button type="button" className="ghost icon" aria-label="关闭通知" onClick={onDismissRevokedNotice}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        )}
+
         {needsHomeScreen && (
           <div className="pairing-ios-tip">
             <Share size={17} style={{ color: "var(--accent-text)", flex: "none", marginTop: 2 }} />
@@ -167,7 +183,7 @@ export function PairingGate({
               <div className="pairing-card-head">
                 <span className="title-with-tip">
                   扫码配对
-                  <InfoTip text="在中心打开「设置 → 连接 → 共享本机」生成配对二维码；无界面主机运行 crossagents link invite。" />
+                  <InfoTip text="在主机打开「设置 → 连接 → 共享本机」生成配对二维码；无界面主机运行 crossagents link invite。" />
                 </span>
               </div>
               <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => setScanning(true)}>
@@ -218,8 +234,8 @@ export function PairingGate({
                   <span>
                     {preview.ok
                       ? expired
-                        ? `中心 ${preview.host} 的配对码已过期，请重新生成`
-                        : `目标中心：${preview.host} · ${
+                        ? `主机 ${preview.host} 的配对码已过期，请重新生成`
+                        : `目标主机：${preview.host} · ${
                             preview.relay
                               ? `中继 ${relayHostLabel(preview.relay)}`
                               : preview.has_relay
@@ -288,7 +304,7 @@ export function PairingGate({
               </span>
             </div>
             <label className="field">
-              <span>中心 HTTPS 地址</span>
+              <span>主机 HTTPS 地址</span>
               <input
                 className="mono"
                 placeholder="https://hub.example.com"
@@ -315,7 +331,7 @@ export function PairingGate({
             {error && <div className="error">{error}</div>}
             <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => void pairDirect()}>
               <Globe size={16} />
-              {busy ? "正在连接…" : "连接中心"}
+              {busy ? "正在连接…" : "连接主机"}
             </button>
           </div>
         )}

@@ -40,7 +40,7 @@ export function connectionWords(state: ConnectionState | undefined): ConnectionW
   const tunnel = tunnelWords(state.tunnel);
   return {
     mode: "remote",
-    label: state.remote ? `远程 ${targetWords(state.remote.target)}` : "远程中心",
+    label: state.remote ? `远程 ${targetWords(state.remote.target)}` : "远程主机",
     status: tunnel.word,
     detail: tunnel.detail,
     // A saved pairing with no tunnel yet is not connected either.
@@ -53,7 +53,7 @@ export function markWords(state: ConnectionState | undefined): { text: string; t
   const words = connectionWords(state);
   if (words.mode === "local") {
     if (state?.bundledHub === false) return { text: "本机 · 不带 hub", tone: "danger", title: "这个安装包不带 hub：在 设置 →「连接」 里连另一台电脑上的 hub" };
-    return { text: "本机", tone: "ok", title: "这个窗口连的是本机的 hub；在设置 →「连接」里可以连到远处的中心" };
+    return { text: "本机", tone: "ok", title: "这个窗口连的是本机的 hub；在设置 →「连接」里可以连到其他主机" };
   }
   const text = words.status === "已连接" ? words.label : `${words.label} · ${words.status}`;
   // 未连接 is red even when there is no tunnel yet (a pairing saved, not started).
@@ -76,18 +76,18 @@ export function connectionPill(
     const hostLabel = active
       ? cleanHostName(active.rawHost || active.name, active.alias)
       : (snap.pairing?.host ? cleanHostName(snap.pairing.host) : "");
-    const host = hostLabel ? `远程 ${hostLabel}` : "远程中心";
+    const host = hostLabel ? `远程 ${hostLabel}` : "远程主机";
     if (snap.phase === "revoked" || active?.status === "revoked") {
-      return { label: "离线", tone: "danger", title: snap.detail || active?.reason || "设备授权已被中心吊销" };
+      return { label: "已吊销", tone: "danger", title: snap.detail || active?.reason || "设备授权已被主机吊销" };
     }
     if (snap.phase === "offline" || (!snap.phase && active?.status === "offline")) {
-      return { label: "离线", tone: "danger", title: snap.detail || active?.reason || "与中心连接中断" };
+      return { label: "离线", tone: "danger", title: snap.detail || active?.reason || "与主机连接中断" };
     }
     if (snap.phase === "unpaired") {
-      return { label: "离线", tone: "muted", title: snap.detail || "尚未配对中心" };
+      return { label: "离线", tone: "muted", title: snap.detail || "尚未配对主机" };
     }
     if (snap.phase === "connecting") {
-      return { label: "连接中", tone: "warn", title: snap.detail || active?.reason || "正在连接中心…" };
+      return { label: "连接中", tone: "warn", title: snap.detail || active?.reason || "正在连接主机…" };
     }
     if (snap.linkStatus?.kind === "relay" || active?.path === "relay") {
       return {
@@ -107,14 +107,14 @@ export function connectionPill(
     const hostLabel = active
       ? cleanHostName(active.rawHost || active.name, active.alias)
       : (state?.remote ? cleanHostName(targetWords(state.remote.target)) : "");
-    const host = hostLabel ? `远程 ${hostLabel}` : "远程中心";
+    const host = hostLabel ? `远程 ${hostLabel}` : "远程主机";
     const tunnel = state?.tunnel;
     if (tunnel) {
       if (tunnel.status === "offline") {
-        return { label: "离线", tone: "danger", title: [host, "离线", tunnel.reason].filter(Boolean).join(" · ") };
+        return { label: tunnel.stopped ? "已吊销" : "离线", tone: "danger", title: [host, tunnel.stopped ? "已吊销" : "离线", tunnel.reason].filter(Boolean).join(" · ") };
       }
       if (tunnel.status === "connecting") {
-        return { label: "连接中", tone: "warn", title: [host, tunnel.reason || "正在连接中心…"].filter(Boolean).join(" · ") };
+        return { label: "连接中", tone: "warn", title: [host, tunnel.reason || "正在连接主机…"].filter(Boolean).join(" · ") };
       }
       if (tunnel.path === "relay") {
         return { label: "经中继", tone: "warn", title: `${host} · 经中继转发` };
@@ -125,11 +125,14 @@ export function connectionPill(
       return { label: "P2P 直连", tone: "ok", title: `${host} · P2P 直连` };
     }
     if (active) {
-      if (active.status === "offline" || active.status === "revoked") {
+      if (active.status === "revoked") {
+        return { label: "已吊销", tone: "danger", title: [host, "已吊销", active.reason].filter(Boolean).join(" · ") };
+      }
+      if (active.status === "offline") {
         return { label: "离线", tone: "danger", title: [host, "离线", active.reason].filter(Boolean).join(" · ") };
       }
       if (active.status === "connecting") {
-        return { label: "连接中", tone: "warn", title: [host, active.reason || "正在连接中心…"].filter(Boolean).join(" · ") };
+        return { label: "连接中", tone: "warn", title: [host, active.reason || "正在连接主机…"].filter(Boolean).join(" · ") };
       }
       if (active.path === "relay") {
         return { label: "经中继", tone: "warn", title: `${host} · 经中继转发` };
@@ -148,6 +151,6 @@ export function connectionPill(
   return {
     label: "本机",
     tone: "ok",
-    title: localLabel ? `${localLabel} · 已连接本机中心；点击查看连接设置` : "已连接本机中心；点击查看连接设置",
+    title: localLabel ? `${localLabel} · 已连接本机；点击查看连接设置` : "已连接本机；点击查看连接设置",
   };
 }

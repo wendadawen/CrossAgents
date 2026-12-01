@@ -210,7 +210,7 @@ export function installTauriBridge() {
       renameHost: (hostId, alias) => changeConnection("connection_rename_host", { hostId, alias }, false),
       reconnectHost: (hostId) => changeConnection("connection_reconnect_host", { hostId }, false),
       forgetHost: (hostId) => switchConnection("connection_forget_host", { hostId }),
-      setShareNode: (enabled) => changeConnection("connection_set_share_node", { enabled }, false),
+      dismissRevokedNotice: () => changeConnection("connection_dismiss_revoked_notice", {}, false),
       reconnect: () => changeConnection("connection_reconnect", {}, false),
       forget: () => switchConnection("connection_forget", {}),
       onState(listener) {

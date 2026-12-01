@@ -19,7 +19,7 @@ export interface EventHandle {
 }
 
 export class TransportError extends Error {
-  code: "relay_unreachable" | "hub_offline" | "unauthorized" | "http" | "transport" | "bad_config";
+  code: "relay_unreachable" | "hub_offline" | "unauthorized" | "http" | "transport" | "bad_config" | "cancelled";
   status: number;
 
   constructor(

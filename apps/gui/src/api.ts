@@ -41,7 +41,7 @@ import type { DeleteRunResponse } from "@bindings/DeleteRunResponse";
 import type { Device } from "@bindings/Device";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { ListDevicesResponse } from "@bindings/ListDevicesResponse";
-import type { NodeDirsResponse } from "@bindings/NodeDirsResponse";
+import type { ListDirsResponse } from "@bindings/ListDirsResponse";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
 import type { SetLinkRequest } from "@bindings/SetLinkRequest";
@@ -369,8 +369,7 @@ export const api = {
   },
   turnDiff: (key: string, messageId: string) =>
     request<TurnDiffResponse>("GET", `/v1/agents/${enc(key)}/turns/${enc(messageId)}/diff`),
-  listPlugins: (node?: string) =>
-    request<ListPluginsResponse>("GET", `/v1/plugins${node ? `?node=${enc(node)}` : ""}`),
+  listPlugins: () => request<ListPluginsResponse>("GET", "/v1/plugins"),
   /** Looks for the CLIs again and asks their versions, in the background: 202 at once, and
    * `plugin.changed` as each probe ends. `name` narrows it to one plugin. */
   refreshPlugins: (name?: string) =>
@@ -459,11 +458,9 @@ export const api = {
     request<void>("POST", `/v1/browser/requests/${enc(id)}/result`, result),
 
   quota: () => request<QuotaResponse>("GET", "/v1/quota"),
-  /** Online execution nodes (built-in local hub + connected remote execution nodes). */
-  listNodes: () => request<import("@bindings/ListNodesResponse").ListNodesResponse>("GET", "/v1/nodes"),
-  /** Browse subdirectories on `"local"` (the hub machine) or an online remote node. */
-  nodeDirs: (node: string, path = "") =>
-    request<NodeDirsResponse>("GET", `/v1/nodes/${enc(node)}/dirs${path ? `?path=${enc(path)}` : ""}`),
+  /** Browse subdirectories on the active host. */
+  listDirs: (path?: string) =>
+    request<ListDirsResponse>("GET", `/v1/dirs${path ? `?path=${enc(path)}` : ""}`),
   /** Changes the hub machine's display name (empty resets to OS hostname); requires `admin`. */
   setHubName: (name: string) => request<HubInfo>("POST", "/v1/hub/name", { name }),
   /** Every device the hub has issued, revoked ones included; no tokens or hashes (docs/SECURITY-MODEL.md). */

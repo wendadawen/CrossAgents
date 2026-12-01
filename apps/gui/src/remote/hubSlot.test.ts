@@ -5,10 +5,11 @@ import {
   captureSnapshotSeq,
   createSlot,
   refreshSlotHubStatus,
+  refreshSlotPairingMeta,
   slotToHostSummary,
   toTunnelState,
 } from "./hubSlot.ts";
-import type { EventHandle, HttpMethod, HttpReply, HubTransport } from "./transport/index.ts";
+import { TransportError, type EventHandle, type HttpMethod, type HttpReply, type HubTransport } from "./transport/types.ts";
 import type { PairingRecord } from "./types.ts";
 
 function makeRecord(overrides: Partial<PairingRecord> = {}): PairingRecord {
@@ -27,14 +28,22 @@ function makeRecord(overrides: Partial<PairingRecord> = {}): PairingRecord {
 
 class FakeTransport implements HubTransport {
   readonly mode = "iroh" as const;
-  private responses = new Map<string, HttpReply>();
+  private responses = new Map<string, HttpReply | Error>();
+  requestedPaths: string[] = [];
 
   setResponse(path: string, body: unknown, status = 200) {
     this.responses.set(path, { status, body: JSON.stringify(body) });
   }
 
+  setError(path: string, err: Error) {
+    this.responses.set(path, err);
+  }
+
   async request(_method: HttpMethod, path: string): Promise<HttpReply> {
-    return this.responses.get(path) ?? { status: 404, body: "{}" };
+    this.requestedPaths.push(path);
+    const entry = this.responses.get(path);
+    if (entry instanceof Error) throw entry;
+    return entry ?? { status: 404, body: "{}" };
   }
 
   async subscribeEvents(): Promise<EventHandle> {
@@ -91,7 +100,33 @@ test("toTunnelState maps phases to tunnel states accurately", () => {
   });
 });
 
-test("refreshSlotHubStatus computes waitingCount and runningCount without double-counting approvals", async () => {
+test("refreshSlotHubStatus prefers authoritative HubInfo.summary and skips legacy fan-out requests", async () => {
+  const slot = createSlot(makeRecord());
+  const transport = new FakeTransport();
+  transport.setResponse("/v1/info", {
+    machine: { os: "macos", hostname: "workstation.local" },
+    summary: { waiting_count: 0, running_count: 3 },
+  });
+  // Legacy endpoints intentionally hold conflicting numbers that MUST NOT be queried or applied
+  transport.setResponse("/v1/questions", {
+    items: [{ id: "q1", status: "open", kind: "question" }],
+  });
+
+  let changedCalls = 0;
+  await refreshSlotHubStatus(slot, transport, {
+    isCurrent: () => true,
+    persist: () => {},
+    onChange: () => { changedCalls += 1; },
+    onUnauthorized: () => { assert.fail("should not be unauthorized"); },
+  });
+
+  assert.deepEqual(transport.requestedPaths, ["/v1/info"]);
+  assert.equal(slot.waitingCount, 0);
+  assert.equal(slot.runningCount, 3);
+  assert.equal(changedCalls, 1);
+});
+
+test("refreshSlotHubStatus fallback excludes notice items and avoids double-counting approvals", async () => {
   const slot = createSlot(makeRecord());
   const transport = new FakeTransport();
   transport.setResponse("/v1/info", { machine: { os: "linux", hostname: "gpu-box.lan" } });
@@ -105,13 +140,9 @@ test("refreshSlotHubStatus computes waitingCount and runningCount without double
   });
   transport.setResponse("/v1/runs", {
     runs: [
-      // r1 already has open approval HumanItem q3 -> must not double count
       { id: "r1", status: "awaiting_approval", config: { auto_approve: false, policy: { plan_approval: "required" } } },
-      // r2 awaits plan approval without HumanItem -> counts +1 waiting
       { id: "r2", status: "awaiting_approval", config: { auto_approve: false, policy: { plan_approval: "required" } } },
-      // r3 completed and unlanded -> counts +1 waiting
       { id: "r3", status: "completed", landed: null, in_place: false, nothing_to_land: false },
-      // r4 running -> counts toward runningCount
       { id: "r4", status: "running" },
     ],
   });
@@ -133,22 +164,83 @@ test("refreshSlotHubStatus computes waitingCount and runningCount without double
       persisted.push(patch);
       slot.record = { ...slot.record, ...patch };
     },
-    onChange: () => {
-      changedCalls += 1;
-    },
+    onChange: () => { changedCalls += 1; },
+    onUnauthorized: () => { assert.fail("should not be unauthorized"); },
   });
 
   assert.equal(slot.os, "linux");
   assert.deepEqual(persisted, [{ host: "gpu-box.lan" }]);
-  // q1 + q3 + r2 + r3 = 4
   assert.equal(slot.waitingCount, 4);
-  // max(2 active agents, 1 running run) = 2
   assert.equal(slot.runningCount, 2);
   assert.equal(changedCalls, 1);
 });
 
-test("captureSnapshotSeq and applySlotInfoBody update seq and machine metadata", () => {
-  const slot = createSlot(makeRecord());
+test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and TransportError(unauthorized) immediately", async () => {
+  // 1) /v1/info rejects with TransportError("unauthorized")
+  {
+    const slot = createSlot(makeRecord());
+    const transport = new FakeTransport();
+    transport.setError("/v1/info", new TransportError("unauthorized", "token revoked", 401));
+    const reasons: string[] = [];
+    await refreshSlotHubStatus(slot, transport, {
+      isCurrent: () => true,
+      persist: () => {},
+      onChange: () => {},
+      onUnauthorized: (r) => reasons.push(r),
+    });
+    assert.deepEqual(reasons, ["token revoked"]);
+  }
+
+  // 2) Fallback /v1/questions returns HTTP 401
+  {
+    const slot = createSlot(makeRecord());
+    const transport = new FakeTransport();
+    transport.setResponse("/v1/info", { machine: { os: "macos", hostname: "workstation.local" } });
+    transport.setResponse("/v1/questions", { error: { code: "unauthorized" } }, 401);
+    const reasons: string[] = [];
+    await refreshSlotHubStatus(slot, transport, {
+      isCurrent: () => true,
+      persist: () => {},
+      onChange: () => {},
+      onUnauthorized: (r) => reasons.push(r),
+    });
+    assert.equal(reasons.length, 1);
+  }
+
+  // 3) refreshSlotPairingMeta /v1/devices rejects with TransportError("unauthorized")
+  {
+    const slot = createSlot(makeRecord());
+    const transport = new FakeTransport();
+    transport.setError("/v1/devices", new TransportError("unauthorized", "device revoked", 401));
+    const reasons: string[] = [];
+    await refreshSlotPairingMeta(slot, transport, {
+      isCurrent: () => true,
+      persist: () => {},
+      onChange: () => {},
+      onUnauthorized: (r) => reasons.push(r),
+    });
+    assert.deepEqual(reasons, ["device revoked"]);
+  }
+
+  // 4) refreshSlotPairingMeta /v1/link returns HTTP 401
+  {
+    const slot = createSlot(makeRecord());
+    const transport = new FakeTransport();
+    transport.setResponse("/v1/devices", { devices: [] });
+    transport.setResponse("/v1/link", {}, 401);
+    const reasons: string[] = [];
+    await refreshSlotPairingMeta(slot, transport, {
+      isCurrent: () => true,
+      persist: () => {},
+      onChange: () => {},
+      onUnauthorized: (r) => reasons.push(r),
+    });
+    assert.equal(reasons.length, 1);
+  }
+});
+
+test("captureSnapshotSeq and applySlotInfoBody update seq, summary, hostname, and clearAlias", () => {
+  const slot = createSlot(makeRecord({ alias: "旧别名" }));
   captureSnapshotSeq(slot, JSON.stringify({ last_seq: 17 }));
   captureSnapshotSeq(slot, JSON.stringify({ last_seq: 9 }));
   assert.equal(slot.snapshotSeq, 17);
@@ -156,10 +248,16 @@ test("captureSnapshotSeq and applySlotInfoBody update seq and machine metadata",
   const patches: Array<Partial<PairingRecord>> = [];
   const changed = applySlotInfoBody(
     slot,
-    JSON.stringify({ machine: { os: "macos", hostname: "MacBook-Air.local" } }),
+    JSON.stringify({
+      machine: { os: "macos", hostname: "MacBook-Air.local" },
+      summary: { waiting_count: 1, running_count: 2 },
+    }),
     (p) => patches.push(p),
+    { clearAlias: true },
   );
   assert.equal(slot.os, "macos");
-  assert.deepEqual(patches, [{ host: "MacBook-Air.local" }]);
+  assert.equal(slot.waitingCount, 1);
+  assert.equal(slot.runningCount, 2);
+  assert.deepEqual(patches, [{ host: "MacBook-Air.local", alias: "" }]);
   assert.equal(changed, false);
 });

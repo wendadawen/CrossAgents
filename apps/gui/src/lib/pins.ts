@@ -3,37 +3,55 @@
 // them when it changes.
 
 import { useSyncExternalStore } from "react";
+import { registerHostScoped, scopedStorageKey } from "./hostScope.ts";
 
 export function storedSet(key: string) {
   const listeners = new Set<() => void>();
-  let value = new Set<string>();
-  try {
-    value = new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as string[]);
-  } catch {
-    // Unreadable or unavailable storage: start empty.
-  }
+  const read = (): Set<string> => {
+    try {
+      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(scopedStorageKey(key));
+      return new Set(JSON.parse(raw ?? "[]") as string[]);
+    } catch {
+      // Unreadable or unavailable storage: start empty.
+      return new Set<string>();
+    }
+  };
+  let value = read();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const getSnapshot = () => value;
+
+  registerHostScoped({
+    onSwitch: () => {
+      value = read();
+      listeners.forEach((l) => l());
+    },
+    onRemoved: (hostId) => {
+      try {
+        localStorage.removeItem(scopedStorageKey(key, hostId));
+      } catch {
+        // Ignore storage cleanup errors.
+      }
+    },
+  });
+
   return {
     replace(items: string[]) {
       value = new Set(items);
       try {
-        localStorage.setItem(key, JSON.stringify(items));
+        localStorage.setItem(scopedStorageKey(key), JSON.stringify(items));
       } catch {}
       listeners.forEach((l) => l());
     },
-    use: () =>
-      useSyncExternalStore(
-        (l) => {
-          listeners.add(l);
-          return () => listeners.delete(l);
-        },
-        () => value,
-      ),
+    use: () => useSyncExternalStore(subscribe, getSnapshot),
     toggle(item: string) {
       value = new Set(value);
       if (value.has(item)) value.delete(item);
       else value.add(item);
       try {
-        localStorage.setItem(key, JSON.stringify([...value]));
+        localStorage.setItem(scopedStorageKey(key), JSON.stringify([...value]));
       } catch {
         // The choice then lasts for this page only.
       }

@@ -4,9 +4,6 @@
 
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 
-/** The hub's own machine, as the machine filter and the node helpers name it. */
-export const CENTRE_MACHINE = "centre";
-
 /** What a row of the list needs for searching, grouping and moving. */
 export type ListRow = {
   kind: "work" | "agent";

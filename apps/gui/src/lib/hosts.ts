@@ -4,6 +4,8 @@ import type { HostLinkStatus, HostOs, HostSummary } from "../hostTypes";
 export type MultiHostInput = {
   connection?: ConnectionState;
   remote?: RemoteClientSnapshot;
+  activeHubName?: string;
+  activeHubOs?: string;
   localHubName?: string;
   localOs?: string;
   localWaiting?: number;
@@ -105,24 +107,33 @@ export function hostIdOfConnection(
   return "local";
 }
 
-function normalizeHostEntry(host: HostSummary, input: MultiHostInput): HostSummary {
+function normalizeHostEntry(host: HostSummary, input: MultiHostInput, activeHostId: string): HostSummary {
   const isLocal = host.kind === "local" || host.id === "local";
-  const rawHost = isLocal && input.localHubName?.trim()
-    ? input.localHubName.trim()
-    : (host.rawHost || host.name);
+  const isActive = host.id === activeHostId;
+  const liveActiveName = isActive ? input.activeHubName?.trim() : undefined;
+  const rawHost = liveActiveName
+    ? liveActiveName
+    : isLocal && input.localHubName?.trim()
+      ? input.localHubName.trim()
+      : (host.rawHost || host.name);
+  const liveActiveOs = isActive ? normalizeOs(input.activeHubOs) : undefined;
   return {
     ...host,
     rawHost,
     name: cleanHostName(rawHost, host.alias) || "本机",
-    os: host.os ?? (isLocal ? normalizeOs(input.localOs) : undefined),
+    os: liveActiveOs ?? host.os ?? (isLocal ? normalizeOs(input.localOs) : undefined),
     waitingCount: isLocal && input.localWaiting !== undefined ? input.localWaiting : host.waitingCount,
     runningCount: isLocal && input.localRunning !== undefined ? input.localRunning : host.runningCount,
   };
 }
 
-function fallbackLocalHost(input: MultiHostInput): HostSummary {
-  const { connection, localHubName, localOs, localWaiting, localRunning } = input;
-  const rawHost = localHubName?.trim() || connection?.defaultDeviceName?.trim() || "本机";
+function fallbackLocalHost(input: MultiHostInput, isActive: boolean): HostSummary {
+  const { connection, activeHubName, activeHubOs, localHubName, localOs, localWaiting, localRunning } = input;
+  const rawHost =
+    (isActive ? activeHubName?.trim() : undefined) ||
+    localHubName?.trim() ||
+    connection?.defaultDeviceName?.trim() ||
+    "本机";
   const status: HostLinkStatus =
     connection?.mode === "local" && connection.bundledHub === false ? "offline" : "connected";
   return {
@@ -130,7 +141,7 @@ function fallbackLocalHost(input: MultiHostInput): HostSummary {
     kind: "local",
     name: cleanHostName(rawHost) || "本机",
     rawHost,
-    os: normalizeOs(localOs),
+    os: normalizeOs(isActive ? (activeHubOs ?? localOs) : localOs),
     status,
     path: "local",
     waitingCount: localWaiting ?? 0,
@@ -138,9 +149,11 @@ function fallbackLocalHost(input: MultiHostInput): HostSummary {
   };
 }
 
-function fallbackRemoteHostFromConnection(connection: ConnectionState): HostSummary | undefined {
+function fallbackRemoteHostFromConnection(connection: ConnectionState, input: MultiHostInput, activeHostId: string): HostSummary | undefined {
   if (connection.mode !== "remote" || !connection.remote) return undefined;
   const { remote, tunnel } = connection;
+  const isActive = remote.deviceId === activeHostId;
+  const rawHost = (isActive && input.activeHubName?.trim()) || remote.target.host;
   const status: HostLinkStatus = !tunnel
     ? "offline"
     : tunnel.status === "connected"
@@ -153,8 +166,9 @@ function fallbackRemoteHostFromConnection(connection: ConnectionState): HostSumm
   return {
     id: remote.deviceId,
     kind: "remote",
-    name: cleanHostName(remote.target.host) || remote.target.host,
-    rawHost: remote.target.host,
+    name: cleanHostName(rawHost) || rawHost,
+    rawHost,
+    os: isActive ? normalizeOs(input.activeHubOs) : undefined,
     status,
     path: tunnel?.path,
     reason: tunnel?.reason,
@@ -168,15 +182,19 @@ function fallbackRemoteHostFromConnection(connection: ConnectionState): HostSumm
   };
 }
 
-function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot): HostSummary | undefined {
+function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot, input: MultiHostInput, activeHostId: string): HostSummary | undefined {
   const { pairing, phase, detail, linkStatus } = remote;
   if (!pairing) return undefined;
+  const id = pairing.id ?? pairing.deviceId;
+  const isActive = id === activeHostId;
+  const rawHost = (isActive && input.activeHubName?.trim()) || pairing.host;
   return {
-    id: pairing.id ?? pairing.deviceId,
+    id,
     kind: "remote",
-    name: cleanHostName(pairing.host, pairing.alias) || pairing.host,
-    rawHost: pairing.host,
+    name: cleanHostName(rawHost, pairing.alias) || rawHost,
+    rawHost,
     alias: pairing.alias,
+    os: isActive ? normalizeOs(input.activeHubOs) : undefined,
     status: remotePhaseToLinkStatus(phase),
     path: linkStatus?.kind === "p2p" || pairing.mode === "direct"
       ? "direct"
@@ -198,30 +216,30 @@ function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot): HostSumma
 /** Derives normalized multi-host list, active selection, and background waiting summaries. */
 export function deriveMultiHostView(input: MultiHostInput): MultiHostView {
   const { connection, remote } = input;
+  const desiredId = hostIdOfConnection(connection, remote);
   let hosts: HostSummary[];
 
   if (remote) {
     if (remote.hosts && remote.hosts.length > 0) {
-      hosts = remote.hosts.map((h) => normalizeHostEntry(h, input));
+      hosts = remote.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
     } else {
-      const fallback = fallbackRemoteHostFromSnapshot(remote);
+      const fallback = fallbackRemoteHostFromSnapshot(remote, input, desiredId);
       hosts = fallback ? [fallback] : [];
     }
   } else if (connection?.hosts && connection.hosts.length > 0) {
-    hosts = connection.hosts.map((h) => normalizeHostEntry(h, input));
+    hosts = connection.hosts.map((h) => normalizeHostEntry(h, input, desiredId));
   } else if (connection?.mode === "remote") {
-    const remoteHost = fallbackRemoteHostFromConnection(connection);
+    const remoteHost = fallbackRemoteHostFromConnection(connection, input, desiredId);
     if (connection.bundledHub !== false) {
-      const localHost = fallbackLocalHost(input);
+      const localHost = fallbackLocalHost(input, desiredId === "local");
       hosts = remoteHost ? [localHost, remoteHost] : [localHost];
     } else {
       hosts = remoteHost ? [remoteHost] : [];
     }
   } else {
-    hosts = [fallbackLocalHost(input)];
+    hosts = [fallbackLocalHost(input, true)];
   }
 
-  const desiredId = hostIdOfConnection(connection, remote);
   const activeHost = hosts.find((h) => h.id === desiredId) ?? hosts[0];
   const activeHostId = activeHost?.id ?? desiredId;
   const otherWaitingHosts = hosts
@@ -254,16 +272,25 @@ export class HostSnapshotPark {
     if (!validIds) return;
     const keep = new Set(validIds);
     for (const id of this.park.keys()) {
-      if (id !== this.currentHostId && !keep.has(id)) this.park.delete(id);
+      if (!keep.has(id)) this.park.delete(id);
     }
   }
 
   save(hostId: string, snapshot: ParkedHostSnapshot): void {
+    if (!hostId || hostId === "unpaired") return;
     this.park.set(hostId, snapshot);
   }
 
   get(hostId: string): ParkedHostSnapshot | undefined {
     return this.park.get(hostId);
+  }
+
+  delete(hostId: string): void {
+    this.park.delete(hostId);
+  }
+
+  clear(): void {
+    this.park.clear();
   }
 }
 

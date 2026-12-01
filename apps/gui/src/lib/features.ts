@@ -6,6 +6,7 @@
 // greys the entry it came from instead of raising an error: the hub's own message is the reason.
 
 import { useSyncExternalStore } from "react";
+import { registerHostScoped } from "./hostScope.ts";
 
 /**
  * Entry names the hub lists. Stable ids, also spelled out in `crates/api-types/src/lib.rs`
@@ -152,6 +153,10 @@ export function clearRefusals() {
 export function forgetHub() {
   publish(INITIAL);
 }
+
+registerHostScoped({
+  onSwitch: forgetHub,
+});
 
 /** The state as it is now, for tests and for `preview:mock` checks. */
 export function currentState(): FeatureState {

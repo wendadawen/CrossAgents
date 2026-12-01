@@ -17,7 +17,6 @@ import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { Note } from "@bindings/Note";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { QuotaResponse } from "@bindings/QuotaResponse";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
@@ -64,8 +63,6 @@ export type MockState = {
   devices?: Device[];
   revokeForbidden?: string;
   plugins: PluginInfo[];
-  nodes?: RemoteNodeInfo[];
-  nodePlugins?: Record<string, PluginInfo[]>;
   api?: string;
   features?: string[] | null;
   version?: string;
@@ -227,14 +224,47 @@ export class MockBridge implements CrossAgentsBridge {
     };
   }
 
+  private computeSummary() {
+    const s = this.state;
+    const approvalRunIds = new Set<string>();
+    let openQuestions = 0;
+    for (const q of s.questions) {
+      if (q.status !== "open" || q.kind === "notice") continue;
+      openQuestions += 1;
+      if (q.action === "approval" && q.run_id && !q.task_id) approvalRunIds.add(q.run_id);
+    }
+    let waitingRuns = 0;
+    let runningRuns = 0;
+    for (const d of s.runs) {
+      const r = d.run;
+      if (r.status === "running" || r.status === "planning") {
+        runningRuns += 1;
+      } else if (
+        r.status === "awaiting_approval" &&
+        (r.config?.policy?.plan_approval ?? "required") === "required" &&
+        !r.config?.auto_approve &&
+        !approvalRunIds.has(r.id)
+      ) {
+        waitingRuns += 1;
+      } else if (r.status === "completed" && !r.landed && !r.in_place && !r.nothing_to_land) {
+        waitingRuns += 1;
+      }
+    }
+    let runningAgents = 0;
+    for (const a of s.agents) {
+      if (!a.archived_at && (a.status === "running" || a.status === "starting")) runningAgents += 1;
+    }
+    return { waiting_count: openQuestions + waitingRuns, running_count: Math.max(runningAgents, runningRuns) };
+  }
+
   private infoBody() {
     const s = this.state;
     const features = s.features === null ? undefined : (s.features ?? FEATURES);
-    const localNode = s.nodes?.find((n) => n.local);
     return {
       version: s.version ?? __BUILD__.version, commit: __BUILD__.commit,
-      machine: { os: localNode?.os === "windows" || localNode?.os === "linux" ? localNode.os : HUB_MACHINE.os, hostname: this.hubName ?? localNode?.hostname ?? HUB_MACHINE.hostname },
+      machine: { os: HUB_MACHINE.os, hostname: this.hubName ?? HUB_MACHINE.hostname },
       debug: false, api: s.api ?? API_VERSION, pid: 0, home: "（mock 模式，无 hub）", started_at: new Date().toISOString(),
+      summary: this.computeSummary(),
       ...(s.freshStart ? { fresh_start: s.freshStart } : {}), ...(features ? { features } : {}),
     };
   }
@@ -308,8 +338,12 @@ export class MockBridge implements CrossAgentsBridge {
       if (p === "/v1/link") return json(200, this.linkStatus());
       if (p === "/v1/network") return json(200, this.mockNetworkOverview());
       if (p === "/v1/egress/candidates") return json(200, { candidates: this.mockNetworkOverview().candidates });
-      if (p === "/v1/nodes") return json(200, { nodes: s.nodes ?? [{ id: "local", name: "local", os: HUB_MACHINE.os, arch: "x86_64", hostname: this.hubName ?? HUB_MACHINE.hostname, shell: "zsh", default_cwd: "/Users/dev/work", version: s.version ?? __BUILD__.version, connected_at: new Date().toISOString(), local: true, online: true, plugins: s.plugins.map((pl) => ({ name: pl.name, installed: pl.cli?.installed ?? pl.models.length > 0, version: pl.cli?.version, driver: pl.driver, models: pl.models, efforts: pl.efforts, efforts_by_model: pl.efforts_by_model })) }] });
-      if (p === "/v1/plugins") { const node = url.searchParams.get("node"); return json(200, { plugins: node && node !== "local" ? (s.nodePlugins?.[node] ?? []) : s.plugins }); }
+      if (p === "/v1/dirs") {
+        const target = url.searchParams.get("path")?.trim() || "/Users/dev/work";
+        const parent = target.includes("/") ? target.replace(/\/[^/]+$/, "") || "/" : undefined;
+        return json(200, { os: HUB_MACHINE.os, path: target, parent, dirs: [{ name: "crossagents", path: `${target.replace(/\/+$/, "")}/crossagents`, is_git: true }], truncated: false });
+      }
+      if (p === "/v1/plugins") return json(200, { plugins: s.plugins });
       if (p === "/v1/session-candidates") return json(200, { sessions: s.sessions ?? [] });
       if (p === "/v1/search/sessions") return json(200, { query: url.searchParams.get("q") ?? "", hits: [] });
       return notFound(p);

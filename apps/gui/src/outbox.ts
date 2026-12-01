@@ -16,9 +16,11 @@ import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { api } from "./api";
 import { deliveryFailure, deliveryHint } from "./lib/errors";
+import { getActiveHostScopeId, registerHostScoped } from "./lib/hostScope";
 
 export type Outgoing = {
   key: number;
+  hostId: string;
   agent: string;
   text: string;
   now?: boolean;
@@ -65,6 +67,19 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+const getItemsSnapshot = () => items;
+
+registerHostScoped({
+  onSwitch: () => {
+    listeners.forEach((l) => l());
+  },
+  onRemoved: (hostId) => {
+    if (items.some((x) => x.hostId === hostId)) {
+      set((xs) => xs.filter((x) => x.hostId !== hostId));
+    }
+  },
+});
+
 /** A new message's own id (the hub's `MessageId` is a UUID). */
 function clientId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -73,6 +88,7 @@ function clientId(): string {
 }
 
 async function deliver(item: Outgoing): Promise<void> {
+  if (item.hostId !== getActiveHostScopeId()) return;
   try {
     const attachments = item.attachments?.length ? item.attachments : undefined;
     // `steered: false` in the answer is not a failure: `queued_reason` says why it waits instead
@@ -91,13 +107,15 @@ async function deliver(item: Outgoing): Promise<void> {
           : x,
       ),
     );
-    deliveredListeners.forEach((l) => {
-      try {
-        l(item.agent, sent.message_id);
-      } catch {
-        // ignore listener errors
-      }
-    });
+    if (item.hostId === getActiveHostScopeId()) {
+      deliveredListeners.forEach((l) => {
+        try {
+          l(item.agent, sent.message_id);
+        } catch {
+          // ignore listener errors
+        }
+      });
+    }
   } catch (err) {
     const failure = deliveryFailure(err);
     // The message's own text and files are never logged.
@@ -119,7 +137,16 @@ async function deliver(item: Outgoing): Promise<void> {
  * hands it to the running turn, which the hub may still queue.
  */
 export async function sendMessage(agent: string, text: string, opts: { now?: boolean; steer?: boolean; takeBack?: boolean; attachments?: AttachmentUpload[] } = {}): Promise<void> {
-  const item: Outgoing = { key: ++next, agent, text, now: opts.now, steer: opts.steer, attachments: opts.attachments, clientId: clientId() };
+  const item: Outgoing = {
+    key: ++next,
+    hostId: getActiveHostScopeId(),
+    agent,
+    text,
+    now: opts.now,
+    steer: opts.steer,
+    attachments: opts.attachments,
+    clientId: clientId(),
+  };
   set((xs) => [...xs, item]);
   try {
     await deliver(item);
@@ -131,7 +158,8 @@ export async function sendMessage(agent: string, text: string, opts: { now?: boo
 
 /** Sends the same message again, under the id it was made with: the hub cannot deliver it twice. */
 export function retry(key: number) {
-  const item = items.find((x) => x.key === key);
+  const activeHostId = getActiveHostScopeId();
+  const item = items.find((x) => x.key === key && x.hostId === activeHostId);
   if (!item) return;
   set((xs) => xs.map((x) => (x.key === key ? { ...x, error: undefined, errorRaw: undefined, outcomeUnknown: undefined } : x)));
   void deliver(item).catch(() => {});
@@ -143,14 +171,17 @@ export function dismiss(key: number) {
 
 /** What `agent`'s conversation shows from here: messages its transcript does not have yet. */
 export function useOutbox(agent: string | undefined, turns: TranscriptTurn[] | undefined): Outgoing[] {
-  const all = useSyncExternalStore(subscribe, () => items);
+  const all = useSyncExternalStore(subscribe, getItemsSnapshot);
+  const hostId = getActiveHostScopeId();
   // A steered message is no turn of its own: it arrives as a `steer` item inside the running one.
   const arrived = (x: Outgoing) =>
     !!x.id && !!turns?.some((t) => t.message_id === x.id || t.items.some((i) => i.type === "steer" && i.message_id === x.id));
   // Once the hub's copy is in, ours goes for good: the transcript's turn is the row from now on,
   // queued or running, and it says what happened to it (including 已撤回).
   useEffect(() => {
-    if (all.some((x) => x.agent === agent && arrived(x))) set((xs) => xs.filter((x) => !(x.agent === agent && arrived(x))));
+    if (all.some((x) => x.hostId === hostId && x.agent === agent && arrived(x))) {
+      set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && arrived(x))));
+    }
   });
-  return all.filter((x) => x.agent === agent && !arrived(x));
+  return all.filter((x) => x.hostId === hostId && x.agent === agent && !arrived(x));
 }

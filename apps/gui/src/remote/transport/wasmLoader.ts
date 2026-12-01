@@ -393,6 +393,7 @@ export function parseWasmError(err: unknown): TransportError {
     const code = parsed.code;
     const message = parsed.message || raw;
     if (code === "unauthorized") return new TransportError("unauthorized", message, 401);
+    if (code === "cancelled") return new TransportError("cancelled", message);
     if (code === "relay_unreachable") return new TransportError("relay_unreachable", message);
     if (code === "hub_offline") return new TransportError("hub_offline", message);
     if (code === "bad_config") return new TransportError("bad_config", message);

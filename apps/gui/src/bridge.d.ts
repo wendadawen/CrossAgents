@@ -88,10 +88,8 @@ export type ConnectionState = {
   remote?: { target: RemoteTarget; via: Via; deviceName: string; deviceId: string; pairedAt: string };
   tunnel?: TunnelState;
   defaultDeviceName: string;
-  /** Legacy field kept optional for backward compatibility; Multi-Hub no longer registers desktop as a subordinate node. */
-  shareNode?: boolean;
-  /** Legacy field kept optional for backward compatibility. */
-  nodeStatus?: string;
+  /** Non-empty when one or more remote hosts were auto-removed due to device revocation. */
+  revokedNotice?: string;
 };
 /** Pairing goes: redeem the code on the hub, open the tunnel/forward, check the device token. */
 export type PairStep = "redeem" | "forward" | "check";
@@ -202,7 +200,8 @@ export interface CrossAgentsBridge {
     reconnectHost?(hostId: string): Promise<ConnectionState>;
     /** Forgets a specific remote host pairing from this device only. */
     forgetHost?(hostId: string): Promise<ConnectionState>;
-    setShareNode?(enabled: boolean): Promise<ConnectionState>;
+    /** Dismisses the revocation notice banner after a remote host was auto-removed. */
+    dismissRevokedNotice?(): Promise<ConnectionState>;
     reconnect(): Promise<ConnectionState>;
     /** Forgets the active remote pairing here only; the device stays on the hub until revoked there. */
     forget(): Promise<ConnectionState>;
@@ -318,6 +317,8 @@ export interface RemoteClientSnapshot {
   hosts?: HostSummary[];
   linkStatus?: RemoteLinkStatus;
   connectedRelay?: string;
+  /** Non-empty when one or more hosts were auto-removed due to device revocation. */
+  revokedNotice?: string;
 }
 
 export interface RemoteRelayDiagItem {
@@ -344,6 +345,7 @@ export interface RemoteClientBridge {
   renameHost?(hostId: string, alias: string): Promise<void>;
   reconnectHost?(hostId: string): Promise<void>;
   forgetHost?(hostId: string): Promise<void>;
+  dismissRevokedNotice?(): void;
   reconnectNow(): Promise<void>;
   retryP2p(): Promise<void>;
   pingP2p(): Promise<number | null>;

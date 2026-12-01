@@ -74,7 +74,7 @@ test("the sidebar mark is red whenever the remote tunnel is not up", () => {
   assert.deepEqual(markWords(undefined), {
     text: "本机",
     tone: "ok",
-    title: "这个窗口连的是本机的 hub；在设置 →「连接」里可以连到远处的中心",
+    title: "这个窗口连的是本机的 hub；在设置 →「连接」里可以连到其他主机",
   });
   const base: ConnectionState = {
     mode: "remote",
@@ -155,4 +155,8 @@ test("connectionPill resolves activeHostId and HostSummary aliases on desktop an
   const mobilePill = connectionPill(undefined, mobileSnap);
   assert.equal(mobilePill.label, "经中继");
   assert.match(mobilePill.title, /远程 训练机/);
+
+  const revokedPill = connectionPill(undefined, { ...mobileSnap, phase: "revoked", detail: "已吊销" });
+  assert.equal(revokedPill.label, "已吊销");
+  assert.equal(revokedPill.tone, "danger");
 });

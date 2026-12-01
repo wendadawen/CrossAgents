@@ -3,11 +3,28 @@
 
 import { useSyncExternalStore } from "react";
 import { onHubEvent, type HubEvent } from "./hub";
+import { registerHostScoped } from "./lib/hostScope";
 
 const KEEP = 1000;
 const byAgent = new Map<string, HubEvent[]>();
 const listeners = new Set<() => void>();
 let started = false;
+
+function subscribeEventLog(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function clearEventLog() {
+  if (byAgent.size === 0) return;
+  byAgent.clear();
+  listeners.forEach((l) => l());
+}
+
+registerHostScoped({
+  onSwitch: clearEventLog,
+  onRemoved: clearEventLog,
+});
 
 /** The agents an event is about: its own id, a task's assignee, a question's asker. */
 export function agentsOf(e: HubEvent): string[] {
@@ -40,9 +57,6 @@ const EMPTY: HubEvent[] = [];
 
 export const useEventLog = (agentId: string | undefined) =>
   useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
+    subscribeEventLog,
     () => (agentId ? (byAgent.get(agentId) ?? EMPTY) : EMPTY),
   );

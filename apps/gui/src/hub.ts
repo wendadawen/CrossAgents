@@ -9,13 +9,13 @@ import type { HubInfo } from "@bindings/HubInfo";
 import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { Work } from "@bindings/Work";
 import { api, errorText, getBridge, refuseRequests } from "./api";
 import { ResourceCache } from "./lib/resourceCache";
 import { HubCacheRegistry, type HubCacheEntryOptions } from "./lib/hubCache";
 import { catalogEvent } from "./lib/catalogEvents";
 import { clearRefusals, forgetHub, noteHub } from "./lib/features";
+import { notifyHostScopeChange } from "./lib/hostScope";
 import { HostSnapshotPark, hostCacheIdentity } from "./lib/hosts";
 
 export type { HubEvent };
@@ -118,7 +118,7 @@ const hostPark = new HostSnapshotPark();
 
 function parkCurrentHost(hostId: string) {
   const resources = new Map<string, unknown>();
-  const keys = new Set([HUB_INFO_KEY, AGENTS_KEY, NODES_KEY, WORKS_KEY, QUESTIONS_KEY, QUOTA_KEY, NETWORK_KEY, ...fallbackPredicates.keys()]);
+  const keys = new Set([HUB_INFO_KEY, AGENTS_KEY, WORKS_KEY, QUESTIONS_KEY, QUOTA_KEY, NETWORK_KEY, ...fallbackPredicates.keys()]);
   for (const key of keys) {
     const data = hubCache.peek(key)?.snapshot().data;
     if (data !== undefined) resources.set(key, data);
@@ -126,10 +126,20 @@ function parkCurrentHost(hostId: string) {
   hostPark.save(hostId, { resources, plugins: pluginCatalog.snapshot().data, seq: latestSeq });
 }
 
-function switchHostCache(nextHostId: string) {
+function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
   const prevHostId = hostPark.currentHostId;
   hostPark.currentHostId = nextHostId;
-  if (prevHostId !== undefined && prevHostId !== nextHostId) parkCurrentHost(prevHostId);
+  const canParkPrev =
+    prevHostId !== undefined &&
+    prevHostId !== nextHostId &&
+    prevHostId !== "unpaired" &&
+    (validIds === undefined || validIds.includes(prevHostId));
+  if (canParkPrev) {
+    parkCurrentHost(prevHostId);
+  } else if (prevHostId !== undefined && prevHostId !== nextHostId) {
+    hostPark.delete(prevHostId);
+  }
+  hostPark.prune(validIds);
   clearTimeout(pluginRefresh);
   pluginRefresh = undefined;
   connectionEpoch++;
@@ -141,6 +151,11 @@ function switchHostCache(nextHostId: string) {
   pluginCatalog.reset();
   hubCache.resetAll();
 
+  if (nextHostId === "unpaired") {
+    hostPark.clear();
+    return;
+  }
+
   const parked = hostPark.get(nextHostId);
   if (parked) {
     latestSeq = parked.seq;
@@ -149,7 +164,7 @@ function switchHostCache(nextHostId: string) {
       pluginCatalog.invalidate();
     }
     const coreLoaders: Record<string, () => Promise<unknown>> = {
-      [HUB_INFO_KEY]: loadHubInfo, [AGENTS_KEY]: loadAgents, [NODES_KEY]: loadNodes,
+      [HUB_INFO_KEY]: loadHubInfo, [AGENTS_KEY]: loadAgents,
       [WORKS_KEY]: loadWorks, [QUESTIONS_KEY]: loadQuestions, [NETWORK_KEY]: loadNetwork,
     };
     for (const [key, data] of parked.resources) {
@@ -173,9 +188,19 @@ export function startEvents() {
   const bridge = getBridge();
   if (bridge) {
     const onHostIdentity = (nextId: string, validIds?: readonly string[]) => {
-      hostPark.prune(validIds);
-      if (hostPark.currentHostId === undefined) hostPark.currentHostId = nextId;
-      else if (hostPark.currentHostId !== nextId) switchHostCache(nextId);
+      const prevId = hostPark.currentHostId;
+      notifyHostScopeChange(nextId, validIds);
+      if (prevId === undefined) {
+        hostPark.currentHostId = nextId;
+        hostPark.prune(validIds);
+        if (nextId === "unpaired") switchHostCache("unpaired", validIds);
+        return;
+      }
+      if (prevId !== nextId) {
+        switchHostCache(nextId, validIds);
+      } else {
+        hostPark.prune(validIds);
+      }
     };
     if (bridge.connection) {
       let connUpdates = 0;
@@ -262,9 +287,11 @@ export function onHubEvent(listener: (event: HubEvent) => void): () => void {
 }
 
 const subscribeStatus = (l: () => void) => { statusListeners.add(l); return () => statusListeners.delete(l); };
-export const useConnectionStatus = (): ConnectionStatus => useSyncExternalStore(subscribeStatus, () => status);
+const getConnectionStatus = () => status;
+const getVersionMismatch = () => mismatch;
+export const useConnectionStatus = (): ConnectionStatus => useSyncExternalStore(subscribeStatus, getConnectionStatus);
 /** Set while the hub speaks another API version than this GUI. */
-export const useVersionMismatch = (): VersionMismatch | undefined => useSyncExternalStore(subscribeStatus, () => mismatch);
+export const useVersionMismatch = (): VersionMismatch | undefined => useSyncExternalStore(subscribeStatus, getVersionMismatch);
 
 export type Loaded<T> = { data?: T; error?: string; loading: boolean; reload: () => void };
 
@@ -272,7 +299,6 @@ export type SharedResourceOptions = HubCacheEntryOptions & { enabled?: boolean; 
 
 export const HUB_INFO_KEY = "hubInfo";
 export const AGENTS_KEY = "agents";
-export const NODES_KEY = "nodes";
 export const WORKS_KEY = "works";
 export const QUESTIONS_KEY = "questions";
 export const QUOTA_KEY = "quota";
@@ -280,7 +306,6 @@ export const NETWORK_KEY = "network";
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
 const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
-const isNodeEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "device.created" || e.type === "device.updated" || e.type === "device.revoked";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
 const isNetworkEvent = (e: HubEvent) => e.type === "network.changed" || e.type === "account.created" || e.type === "account.updated" || e.type === "account.removed";
@@ -306,7 +331,6 @@ const loadAgents = (): Promise<Agent[]> =>
     });
     return agents;
   });
-const loadNodes = (): Promise<RemoteNodeInfo[]> => api.listNodes().then((r) => r.nodes);
 const loadWorks = async (): Promise<Work[]> => {
   const { works } = await api.listWorks();
   return works.slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -388,15 +412,15 @@ onHubEvent((e) => {
   }
 });
 
+const subscribeInstallJobs = (l: () => void) => {
+  installJobListeners.add(l);
+  return () => installJobListeners.delete(l);
+};
+const getInstallJobsSnapshot = () => installJobsSnapshot;
+
 /** Persistent per-plugin CLI install/upgrade progress shared across vendor tab switches. */
 export function useInstallJobs(): Record<string, InstallJobProgress> {
-  return useSyncExternalStore(
-    (l) => {
-      installJobListeners.add(l);
-      return () => installJobListeners.delete(l);
-    },
-    () => installJobsSnapshot,
-  );
+  return useSyncExternalStore(subscribeInstallJobs, getInstallJobsSnapshot);
 }
 
 export function recordInstallJobError(plugin: string, action: string, reason: string): void {
@@ -536,7 +560,6 @@ const refreshPlugins = () => status === "connected" ? pluginCatalog.refresh() : 
 function prewarmCoreResources(info: HubInfo) {
   fallbackPredicates.set(HUB_INFO_KEY, isHubInfoEvent);
   pluginCatalog.ensure();
-  prefetchHubResource(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
   prefetchHubResource(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
   prefetchHubResource(QUESTIONS_KEY, loadQuestions, isQuestionEvent, { pinned: true });
   if (info.features?.includes("work")) {
@@ -647,7 +670,6 @@ export const useWorks = (enabled = true) =>
   useSharedHubResource<Work[]>(WORKS_KEY, loadWorks, isWorkEvent, { enabled, pinned: true });
 /** Canonical shared hooks used across multiple views. */
 export const useSharedAgents = () => useSharedHubResource<Agent[]>(AGENTS_KEY, loadAgents, isAgentEvent, { pinned: true });
-export const useSharedNodes = () => useSharedHubResource<RemoteNodeInfo[]>(NODES_KEY, loadNodes, isNodeEvent, { pinned: true });
 export const useSharedQuestions = () => useSharedHubResource<ListQuestionsResponse>(QUESTIONS_KEY, loadQuestions, isQuestionEvent, { pinned: true });
 export const useSharedNetwork = () => useSharedHubResource<NetworkOverview>(NETWORK_KEY, loadNetwork, isNetworkEvent, { pinned: true });
 export function seedNetworkOverview(data: NetworkOverview): void {

@@ -9,6 +9,7 @@ import { ACTIVE_RUN, useRunTree } from "./App";
 import { api } from "./api";
 import { useSharedHubResource, useWorks } from "./hub";
 import { useFeatureSupport } from "./lib/features";
+import { registerHostScoped, scopedStorageKey } from "./lib/hostScope";
 import { homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "./lib/projectView";
 export { homeOf, isChat, wsKey, wsName } from "./lib/projectView";
 import { useAgents } from "./components";
@@ -112,18 +113,44 @@ export const liveRuns =(ws: Workspace) => ws.runs.filter((d) => ACTIVE_RUN.inclu
 
 const STORAGE = "crossagents.workspace";
 const listeners = new Set<() => void>();
-let selected = (() => {
+
+function loadSelectedWorkspace(): string {
   try {
-    return localStorage.getItem(STORAGE) ?? "";
+    return typeof localStorage === "undefined" ? "" : (localStorage.getItem(scopedStorageKey(STORAGE)) ?? "");
   } catch {
     return "";
   }
-})();
+}
+
+let selected = loadSelectedWorkspace();
+
+function subscribeWorkspace(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getSelectedWorkspace(): string {
+  return selected;
+}
+
+registerHostScoped({
+  onSwitch: () => {
+    selected = loadSelectedWorkspace();
+    listeners.forEach((l) => l());
+  },
+  onRemoved: (hostId) => {
+    try {
+      localStorage.removeItem(scopedStorageKey(STORAGE, hostId));
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
 
 export function selectWorkspace(key: string) {
   selected = key;
   try {
-    localStorage.setItem(STORAGE, key);
+    localStorage.setItem(scopedStorageKey(STORAGE), key);
   } catch {
     // Storage may be unavailable; the choice then lasts for this page only.
   }
@@ -131,11 +158,5 @@ export function selectWorkspace(key: string) {
 }
 
 export function useSelectedWorkspace(): string {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => selected,
-  );
+  return useSyncExternalStore(subscribeWorkspace, getSelectedWorkspace);
 }

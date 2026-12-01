@@ -206,3 +206,56 @@ test("HostSnapshotPark isolates and prunes per-host cached entries and hostCache
   assert.equal(hostCacheIdentity(connA), hostCacheIdentity(connRenamed));
   assert.equal(hostCacheIdentity(undefined, { platform: "web", phase: "connected", detail: "", activeHostId: "host-b", pairing: null }), "host-b");
 });
+
+test("deriveMultiHostView applies live activeHubName and activeHubOs to the active remote host immediately", () => {
+  const hosts: HostSummary[] = [
+    {
+      id: "local",
+      kind: "local",
+      name: "LocalMac",
+      rawHost: "LocalMac.local",
+      os: "macos",
+      status: "connected",
+      path: "local",
+      waitingCount: 0,
+      runningCount: 0,
+    },
+    {
+      id: "mac-b",
+      kind: "remote",
+      name: "OldRemote",
+      rawHost: "OldRemote.local",
+      status: "connected",
+      path: "direct",
+      waitingCount: 1,
+      runningCount: 0,
+    },
+  ];
+  const view = deriveMultiHostView({
+    connection: { mode: "remote", bundledHub: true, activeHostId: "mac-b", hosts, defaultDeviceName: "LocalMac" },
+    activeHubName: "RenamedRemote.local",
+    activeHubOs: "linux",
+    localHubName: "LocalMac.local",
+  });
+  assert.equal(view.activeHost?.id, "mac-b");
+  assert.equal(view.activeHost?.name, "RenamedRemote");
+  assert.equal(view.activeHost?.rawHost, "RenamedRemote.local");
+  assert.equal(view.activeHost?.os, "linux");
+  assert.equal(view.hosts[0].name, "LocalMac");
+});
+
+test("HostSnapshotPark refuses to park unpaired and deletes/clears removed hosts", () => {
+  const park = new HostSnapshotPark();
+  park.save("unpaired", { resources: new Map([["agents", ["x"]]]), seq: 1 });
+  assert.equal(park.get("unpaired"), undefined);
+
+  park.currentHostId = "mac-a";
+  park.save("mac-a", { resources: new Map([["agents", ["a"]]]), seq: 2 });
+  park.save("mac-b", { resources: new Map([["agents", ["b"]]]), seq: 3 });
+  park.prune(["mac-b"]);
+  assert.equal(park.get("mac-a"), undefined);
+  assert.ok(park.get("mac-b"));
+
+  park.clear();
+  assert.equal(park.get("mac-b"), undefined);
+});

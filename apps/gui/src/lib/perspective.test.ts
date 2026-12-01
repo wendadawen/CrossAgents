@@ -16,7 +16,7 @@ const REMOTE_UNNAMED = { remote: true };
 test("hubSubject adapts between local and remote", () => {
   assert.equal(hubSubject(LOCAL), "本机");
   assert.equal(hubSubject(REMOTE), "dev-mac");
-  assert.equal(hubSubject(REMOTE_UNNAMED), "中心");
+  assert.equal(hubSubject(REMOTE_UNNAMED), "主机");
 });
 
 test("section titles and hints never call remote hub '本机'", () => {

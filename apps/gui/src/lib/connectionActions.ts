@@ -7,3 +7,7 @@ export function reconnectNow(): void {
 export function forgetPairing(): void {
   void window.crossagents?.connection?.forget();
 }
+
+export function dismissRevokedNotice(): void {
+  void window.crossagents?.connection?.dismissRevokedNotice?.();
+}

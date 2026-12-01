@@ -47,13 +47,11 @@ export function toggleFavorite(key: string): void {
   for (const fn of listeners) fn();
 }
 
+function subscribeFavorites(cb: () => void) {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
 export function useModelFavorites(): ReadonlySet<string> {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    snapshot,
-    snapshot,
-  );
+  return useSyncExternalStore(subscribeFavorites, snapshot, snapshot);
 }
