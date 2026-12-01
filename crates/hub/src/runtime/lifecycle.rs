@@ -14,9 +14,7 @@ use tokio::sync::mpsc;
 
 use super::controls::{command_of, permission_of};
 use super::inbox::Inbox;
-use super::{
-    Channels, Control, NEW_SESSION, Recovery, Runtime, is_remote_agent, publish, set_status,
-};
+use super::{Channels, Control, NEW_SESSION, Recovery, Runtime, publish, set_status};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -142,7 +140,6 @@ impl Runtime {
                 AgentStatus::Idle | AgentStatus::Running | AgentStatus::Starting
             );
             let adopt = was_live
-                && !is_remote_agent(&agent)
                 && !discovery.live.is_empty()
                 && agent.archived_at.is_none();
             if adopt {
@@ -318,8 +315,7 @@ impl Runtime {
         else {
             return Ok(false);
         };
-        let diff_dir = (!is_remote_agent(agent) && !resolved.driver.capabilities().structured_diff)
-            .then(|| agent.cwd.clone());
+        let diff_dir = (!resolved.driver.capabilities().structured_diff).then(|| agent.cwd.clone());
         self.install(
             agent.id,
             Arc::from(session),
@@ -710,9 +706,7 @@ impl Runtime {
         }
 
         // Drivers that do not report what a turn changed get it worked out by the hub.
-        let diff_dir = (!is_remote_agent(&agent)
-            && !resolved.driver.capabilities().structured_diff)
-            .then(|| agent.cwd.clone());
+        let diff_dir = (!resolved.driver.capabilities().structured_diff).then(|| agent.cwd.clone());
         self.install(
             agent.id,
             session,

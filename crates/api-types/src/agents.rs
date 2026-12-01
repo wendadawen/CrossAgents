@@ -39,10 +39,6 @@ pub struct CreateAgentRequest {
     #[serde(default)]
     #[ts(optional)]
     pub worktree: Option<bool>,
-    /// Target execution node id, name, or hostname (`None` or `"local"` runs on the hub).
-    #[serde(default)]
-    #[ts(optional)]
-    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, TS)]

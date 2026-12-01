@@ -108,10 +108,6 @@ impl CollabSetup {
     /// The account's environment, plus what the project declares for an agent in a run
     /// worktree; the account's wins.
     async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
-        if crate::runtime::is_remote_agent(agent) {
-            // A relay account's endpoint and key go along; a login's home is a path here.
-            return Ok(self.accounts.remote_env(agent).await);
-        }
         let account = self.accounts.agent_env(agent).await?;
         let env = with_project_env(
             account,
@@ -213,22 +209,14 @@ impl SessionSetup for CollabSetup {
     }
 
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError> {
-        let remote = crate::runtime::is_remote_agent(agent);
-        let agent_env = if remote {
-            // Remote nodes run their own local CLIs, logins, proxies and filesystem; only a
-            // relay account's endpoint and key come from here.
-            self.accounts.remote_env(agent).await
-        } else {
-            // An existing agent does not open a session on a CLI below its description's floor
-            // either: the same gate `POST /v1/agents` puts on new ones, for agents made before it
-            //. A CLI that has not answered its version starts as
-            // before.
-            crate::plugins::version_gate::check(agent, &self.plugins).await?;
-            self.accounts.verify_session_exit(agent).await?;
-            let agent_env = self.agent_env(agent).await?;
-            self.accounts.check_fingerprint(agent, &agent_env).await?;
-            agent_env
-        };
+        // An existing agent does not open a session on a CLI below its description's floor
+        // either: the same gate `POST /v1/agents` puts on new ones, for agents made before it
+        //. A CLI that has not answered its version starts as
+        // before.
+        crate::plugins::version_gate::check(agent, &self.plugins).await?;
+        self.accounts.verify_session_exit(agent).await?;
+        let agent_env = self.agent_env(agent).await?;
+        self.accounts.check_fingerprint(agent, &agent_env).await?;
         let (permission, permissions) = self.permissions(agent).await;
         let groups = match self.orchestrator.get() {
             Some(orchestrator) => orchestrator.groups(agent).await,
@@ -321,12 +309,9 @@ fn instructions(
 ) -> String {
     let guide = crossagents_orchestrator::protocol::guide_for(agent, groups);
     let mut text = format!("{}\n\n{guide}", agent.identity());
-    let local_rules = (!crate::runtime::is_remote_agent(agent))
-        .then(|| crate::runtime::rules::for_agent(agent))
-        .flatten();
-    if let Some(section) = local_rules.as_deref() {
+    if let Some(section) = crate::runtime::rules::for_agent(agent) {
         text.push_str("\n\n");
-        text.push_str(section);
+        text.push_str(&section);
     }
     text
 }

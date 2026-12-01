@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Json;
@@ -211,30 +210,7 @@ pub(super) async fn create_agent(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateAgentRequest>,
 ) -> ApiResult<(StatusCode, Json<Agent>)> {
-    let target_node = req
-        .node
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL));
-    let remote_node = match target_node {
-        Some(node_key) => Some(
-            state
-                .remote_nodes
-                .resolve_online(node_key)
-                .await
-                .ok_or_else(|| {
-                    AppError::bad_request(format!(
-                        "远程节点 {node_key:?} 当前不在线，请先在目标机器连接中心（桌面端打开连接，或命令行运行 `crossagents node join`）"
-                    ))
-                })?,
-        ),
-        None => None,
-    };
-    let target_is_windows = remote_node
-        .as_ref()
-        .map(|n| n.os.eq_ignore_ascii_case("windows"))
-        .unwrap_or(cfg!(windows));
-    if target_is_windows
+    if cfg!(windows)
         && req.plugin == "cursor"
         && req.config.get("permission").and_then(|v| v.as_str()) == Some("guard")
     {
@@ -247,67 +223,39 @@ pub(super) async fn create_agent(
         &crate::transport::identity::denied_words(state.runtime.plugins()),
     )
     .await?;
-    if let Some(node) = &remote_node {
-        if !node.plugins.is_empty()
-            && !node
-                .plugins
-                .iter()
-                .any(|p| p.name == req.plugin && p.installed)
+    if !state.runtime.plugins().contains(&req.plugin) {
+        return Err(AppError::bad_request(format!(
+            "unknown plugin {:?} (available: {})",
+            req.plugin,
+            state.runtime.plugins().names().join(", ")
+        )));
+    }
+    // A CLI older than the description's minimum does not register an agent.
+    // A CLI that has not answered its version yet is started as before: unknown is not too old.
+    if let Some(driver) = state.runtime.plugins().get(&req.plugin)
+        && let Some(status) = driver.cli_status().await
+    {
+        let version = status
+            .located
+            .as_ref()
+            .and_then(|located| located.version.clone());
+        if let Some(config) = state.runtime.plugins().config(&req.plugin)
+            && config.too_old(version.as_deref())
         {
-            let available: Vec<&str> = node
-                .plugins
-                .iter()
-                .filter(|p| p.installed)
-                .map(|p| p.name.as_str())
-                .collect();
             return Err(AppError::bad_request(format!(
-                "节点 {:?} 上未安装插件 {:?}（已安装：{}）",
-                node.name,
+                "the {} CLI on this machine is too old (version {}, needs {} or newer): \
+                 upgrade it on the Agents page",
                 req.plugin,
-                if available.is_empty() {
-                    "无".to_owned()
-                } else {
-                    available.join(", ")
-                }
+                version.as_deref().unwrap_or("unknown"),
+                config.min_version.as_deref().unwrap_or(""),
             )));
-        }
-    } else {
-        if !state.runtime.plugins().contains(&req.plugin) {
-            return Err(AppError::bad_request(format!(
-                "unknown plugin {:?} (available: {})",
-                req.plugin,
-                state.runtime.plugins().names().join(", ")
-            )));
-        }
-        // A CLI older than the description's minimum does not register an agent.
-        // A CLI that has not answered its version yet is started as before: unknown is not too old.
-        if let Some(driver) = state.runtime.plugins().get(&req.plugin)
-            && let Some(status) = driver.cli_status().await
-        {
-            let version = status
-                .located
-                .as_ref()
-                .and_then(|located| located.version.clone());
-            if let Some(config) = state.runtime.plugins().config(&req.plugin)
-                && config.too_old(version.as_deref())
-            {
-                return Err(AppError::bad_request(format!(
-                    "the {} CLI on this machine is too old (version {}, needs {} or newer): \
-                     upgrade it on the Agents page",
-                    req.plugin,
-                    version.as_deref().unwrap_or("unknown"),
-                    config.min_version.as_deref().unwrap_or(""),
-                )));
-            }
         }
     }
     if let Some(driver) = &req.driver {
         driver.parse::<DriverKind>()?;
     }
     let profile = req.profile.normalized()?;
-    if remote_node.is_none()
-        && let Some(account) = req.config.get("account").and_then(|v| v.as_str())
-    {
+    if let Some(account) = req.config.get("account").and_then(|v| v.as_str()) {
         state.accounts.check_binding(&req.plugin, account).await?;
     }
     let id = AgentId::new();
@@ -331,129 +279,103 @@ pub(super) async fn create_agent(
             }
         }
     }
-    let cwd = if let Some(node) = &remote_node {
-        if req.worktree == Some(true) {
-            return Err(AppError::bad_request(
-                "远程节点暂不支持自动创建独立 Git worktree",
-            ));
-        }
-        let raw = req.cwd.trim();
-        if raw.is_empty() {
-            if let Some(chats) = node.chats_dir.as_deref().filter(|s| !s.is_empty()) {
-                let sep = if node.os.eq_ignore_ascii_case("windows") {
-                    '\\'
-                } else {
-                    '/'
-                };
-                PathBuf::from(format!("{}{sep}{id}", chats.trim_end_matches(['/', '\\'])))
-            } else if !node.default_cwd.trim().is_empty() {
-                PathBuf::from(node.default_cwd.trim())
-            } else {
-                PathBuf::from(".")
-            }
-        } else {
-            PathBuf::from(raw)
-        }
-    } else {
-        // No directory: a chat outside any project gets its own under the hub home (by id: the
-        // name can change).
-        let dir = if req.cwd.trim().is_empty() {
-            let dir = state.home.join("chats").join(id.to_string());
-            std::fs::create_dir_all(&dir).map_err(|e| {
-                AppError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorCode::Internal,
-                    format!("creating {}: {e}", dir.display()),
-                )
-            })?;
-            dir
-        } else if req.worktree == Some(true) {
-            let base = dunce::canonicalize(&req.cwd)
-                .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req.cwd)))?;
-            if !base.is_dir() {
-                return Err(AppError::bad_request(format!(
-                    "cwd {:?} is not a directory",
-                    req.cwd
-                )));
-            }
-            let short = id.to_string().chars().take(8).collect::<String>();
-            let branch = format!("ca/chat-{short}");
-            let wt_root = state.home.join("worktrees");
-            let wt_dir = wt_root.join(format!("chat-{short}"));
-            let base_clone = base.clone();
-            let wt_clone = wt_dir.clone();
-            let branch_clone = branch.clone();
-            let repo_root = tokio::task::spawn_blocking(move || -> Result<String, String> {
-                let rev = std::process::Command::new("git")
-                    .args([
-                        "-C",
-                        &base_clone.to_string_lossy(),
-                        "rev-parse",
-                        "--show-toplevel",
-                    ])
-                    .output()
-                    .map_err(|e| format!("running git: {e}"))?;
-                if !rev.status.success() {
-                    return Err("该目录不是 Git 仓库，无法创建独立 worktree".into());
-                }
-                let top = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
-                if let Some(parent) = wt_clone.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| format!("creating worktree dir: {e}"))?;
-                }
-                let add = std::process::Command::new("git")
-                    .args([
-                        "-C",
-                        &top,
-                        "worktree",
-                        "add",
-                        "-b",
-                        &branch_clone,
-                        &wt_clone.to_string_lossy(),
-                        "HEAD",
-                    ])
-                    .output()
-                    .map_err(|e| format!("running git worktree add: {e}"))?;
-                if !add.status.success() {
-                    let stderr = String::from_utf8_lossy(&add.stderr).trim().to_owned();
-                    return Err(format!("创建 Git worktree 失败：{stderr}"));
-                }
-                Ok(top)
-            })
-            .await
-            .map_err(|e| {
-                AppError::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorCode::Internal,
-                    format!("worktree task: {e}"),
-                )
-            })?
-            .map_err(AppError::bad_request)?;
-            if let Some(obj) = config.as_object_mut() {
-                obj.insert("worktree_repo".into(), serde_json::Value::String(repo_root));
-                obj.insert("worktree_branch".into(), serde_json::Value::String(branch));
-            }
-            wt_dir
-        } else {
-            req.cwd.clone().into()
-        };
-        let cwd = dunce::canonicalize(&dir)
+    // No directory: a chat outside any project gets its own under the hub home (by id: the
+    // name can change).
+    let dir = if req.cwd.trim().is_empty() {
+        let dir = state.home.join("chats").join(id.to_string());
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                format!("creating {}: {e}", dir.display()),
+            )
+        })?;
+        dir
+    } else if req.worktree == Some(true) {
+        let base = dunce::canonicalize(&req.cwd)
             .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req.cwd)))?;
-        if !cwd.is_dir() {
+        if !base.is_dir() {
             return Err(AppError::bad_request(format!(
                 "cwd {:?} is not a directory",
                 req.cwd
             )));
         }
-        cwd
+        let short = id.to_string().chars().take(8).collect::<String>();
+        let branch = format!("ca/chat-{short}");
+        let wt_root = state.home.join("worktrees");
+        let wt_dir = wt_root.join(format!("chat-{short}"));
+        let base_clone = base.clone();
+        let wt_clone = wt_dir.clone();
+        let branch_clone = branch.clone();
+        let repo_root = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let rev = std::process::Command::new("git")
+                .args([
+                    "-C",
+                    &base_clone.to_string_lossy(),
+                    "rev-parse",
+                    "--show-toplevel",
+                ])
+                .output()
+                .map_err(|e| format!("running git: {e}"))?;
+            if !rev.status.success() {
+                return Err("该目录不是 Git 仓库，无法创建独立 worktree".into());
+            }
+            let top = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
+            if let Some(parent) = wt_clone.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("creating worktree dir: {e}"))?;
+            }
+            let add = std::process::Command::new("git")
+                .args([
+                    "-C",
+                    &top,
+                    "worktree",
+                    "add",
+                    "-b",
+                    &branch_clone,
+                    &wt_clone.to_string_lossy(),
+                    "HEAD",
+                ])
+                .output()
+                .map_err(|e| format!("running git worktree add: {e}"))?;
+            if !add.status.success() {
+                let stderr = String::from_utf8_lossy(&add.stderr).trim().to_owned();
+                return Err(format!("创建 Git worktree 失败：{stderr}"));
+            }
+            Ok(top)
+        })
+        .await
+        .map_err(|e| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                format!("worktree task: {e}"),
+            )
+        })?
+        .map_err(AppError::bad_request)?;
+        if let Some(obj) = config.as_object_mut() {
+            obj.insert("worktree_repo".into(), serde_json::Value::String(repo_root));
+            obj.insert("worktree_branch".into(), serde_json::Value::String(branch));
+        }
+        wt_dir
+    } else {
+        req.cwd.clone().into()
     };
+    let cwd = dunce::canonicalize(&dir)
+        .map_err(|e| AppError::bad_request(format!("cwd {:?}: {e}", req.cwd)))?;
+    if !cwd.is_dir() {
+        return Err(AppError::bad_request(format!(
+            "cwd {:?} is not a directory",
+            req.cwd
+        )));
+    }
     let topic = req
         .topic
         .map(|t| t.trim().chars().take(120).collect::<String>())
         .filter(|t| !t.is_empty());
     let now = Utc::now();
     let agent = Agent {
-        node: remote_node.map(|n| n.id),
+        node: None,
         id,
         name_source,
         topic,
@@ -694,26 +616,21 @@ pub(super) async fn set_agent_cwd(
     }
     let parsed_key = AgentKey::parse(&key);
     let existing = state.store().get_agent(&parsed_key).await?;
-    let cwd = if crate::runtime::is_remote_agent(&existing) {
-        PathBuf::from(raw)
-    } else {
-        // Moving a session out of its project: its own chat directory under the hub home,
-        // which a session started in a project never had (made as `create_agent` makes it).
-        let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
-        if PathBuf::from(raw) == own_chat_dir {
-            std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
-                AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
-            })?;
-        }
-        let cwd = dunce::canonicalize(raw)
-            .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
-        if !cwd.is_dir() {
-            return Err(AppError::bad_request(format!(
-                "cwd {raw:?} is not a directory"
-            )));
-        }
-        cwd
-    };
+    // Moving a session out of its project: its own chat directory under the hub home,
+    // which a session started in a project never had (made as `create_agent` makes it).
+    let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
+    if std::path::Path::new(raw) == own_chat_dir {
+        std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
+            AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
+        })?;
+    }
+    let cwd = dunce::canonicalize(raw)
+        .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
+    if !cwd.is_dir() {
+        return Err(AppError::bad_request(format!(
+            "cwd {raw:?} is not a directory"
+        )));
+    }
     Ok(Json(state.runtime.place(&parsed_key, &cwd, false).await?))
 }
 

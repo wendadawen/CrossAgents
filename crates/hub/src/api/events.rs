@@ -1,18 +1,26 @@
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use crossagents_core::{AgentKey, Event};
+use crossagents_api_types::ErrorCode;
+use crossagents_core::{AgentKey, Event, EventKind};
 use futures::Stream;
 use serde::Deserialize;
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 
-use super::{ApiResult, AppState, EVENT_PAGE};
+use super::{ApiResult, AppError, AppState, EVENT_PAGE};
+
+/// Safety window after a device token's cancellation fires so the matching `device.revoked`
+/// bus event can be delivered to the SSE client before the stream closes.
+const REVOKE_FLUSH_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Deserialize)]
 pub(super) struct EventsQuery {
@@ -25,11 +33,36 @@ pub(super) struct EventsQuery {
     agent: Option<String>,
 }
 
+fn is_revocation_for(event: &Event, device_id: Option<&str>) -> bool {
+    matches!(
+        &event.kind,
+        EventKind::DeviceRevoked { device } if device_id == Some(device.id.as_str())
+    )
+}
+
 pub(super) async fn events(
     State(state): State<Arc<AppState>>,
+    Extension(grant): Extension<crate::transport::access::Grant>,
     Query(query): Query<EventsQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    let device_id = match &grant {
+        crate::transport::access::Grant::Device { id, .. } => Some(id.clone()),
+        _ => None,
+    };
+    let device_cancel = match &device_id {
+        Some(id) => match state.devices.cancellation(id).await {
+            Some(cancel) => Some(cancel),
+            None => {
+                return Err(AppError::new(
+                    StatusCode::UNAUTHORIZED,
+                    ErrorCode::Unauthorized,
+                    "device revoked",
+                ));
+            }
+        },
+        None => None,
+    };
     let last_event_id = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -48,6 +81,7 @@ pub(super) async fn events(
     // none, instead of waiting 30 s for a GUI that is not running.
     let viewer = state.orchestrator.viewers().attach();
     let follow = query.follow.unwrap_or(true);
+    let filter_device_id = device_id.clone();
     if query.live.unwrap_or(false) {
         let latest = match state.store().latest_event_seq().await {
             Ok(seq) => seq,
@@ -56,12 +90,31 @@ pub(super) async fn events(
                 0
             }
         };
-        tokio::spawn(stream_live(state, live, latest, tx));
+        tokio::spawn(stream_live(
+            state,
+            live,
+            latest,
+            tx,
+            device_id,
+            device_cancel,
+        ));
     } else {
-        tokio::spawn(stream_events(state, live, since, follow, tx));
+        tokio::spawn(stream_events(
+            state,
+            live,
+            since,
+            follow,
+            tx,
+            device_id,
+            device_cancel,
+        ));
     }
     let stream = ReceiverStream::new(rx)
-        .filter(move |event| agent.is_none() || event.kind.agent_id() == agent)
+        .filter(move |event| {
+            agent.is_none()
+                || event.kind.agent_id() == agent
+                || is_revocation_for(event, filter_device_id.as_deref())
+        })
         .map(move |event| {
             // Held for as long as this stream lives; dropped with it.
             let _ = &viewer;
@@ -86,35 +139,63 @@ async fn stream_events(
     since: u64,
     follow: bool,
     tx: mpsc::Sender<Event>,
+    device_id: Option<String>,
+    device_cancel: Option<CancellationToken>,
 ) {
     let mut last = since;
-    if !replay(&state, &mut last, &tx).await || !follow {
+    if !replay(&state, &mut last, &tx, device_id.as_deref()).await || !follow {
         return;
     }
-    stream_live(state, live, last, tx).await;
+    stream_live(state, live, last, tx, device_id, device_cancel).await;
 }
 
 /// Forwards live events with `seq > last`, catching up from the store after lagging.
+/// When the connected device is revoked, delivers `device.revoked` first and immediately
+/// terminates the stream.
 async fn stream_live(
     state: Arc<AppState>,
     mut live: broadcast::Receiver<Event>,
     mut last: u64,
     tx: mpsc::Sender<Event>,
+    device_id: Option<String>,
+    mut device_cancel: Option<CancellationToken>,
 ) {
+    let mut revoke_deadline: Option<Pin<Box<tokio::time::Sleep>>> = None;
     loop {
+        let cancel_fut = async {
+            match &device_cancel {
+                Some(tok) => tok.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        let deadline_fut = async {
+            match &mut revoke_deadline {
+                Some(sleep) => sleep.as_mut().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = state.shutdown.cancelled() => return,
             _ = tx.closed() => return,
+            _ = cancel_fut => {
+                device_cancel = None;
+                revoke_deadline = Some(Box::pin(tokio::time::sleep(REVOKE_FLUSH_GRACE)));
+            }
+            _ = deadline_fut => {
+                let _ = replay(&state, &mut last, &tx, device_id.as_deref()).await;
+                return;
+            }
             received = live.recv() => match received {
                 Ok(event) if event.seq > last => {
                     last = event.seq;
-                    if tx.send(event).await.is_err() {
+                    let revoked = is_revocation_for(&event, device_id.as_deref());
+                    if tx.send(event).await.is_err() || revoked {
                         return;
                     }
                 }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if !replay(&state, &mut last, &tx).await {
+                    if !replay(&state, &mut last, &tx, device_id.as_deref()).await {
                         return;
                     }
                 }
@@ -124,8 +205,14 @@ async fn stream_live(
     }
 }
 
-/// Sends stored events after `*last`. Returns `false` if the client went away.
-async fn replay(state: &AppState, last: &mut u64, tx: &mpsc::Sender<Event>) -> bool {
+/// Sends stored events after `*last`. Returns `false` if the client went away or the
+/// connected device was revoked (after delivering its `device.revoked` event).
+async fn replay(
+    state: &AppState,
+    last: &mut u64,
+    tx: &mpsc::Sender<Event>,
+    device_id: Option<&str>,
+) -> bool {
     loop {
         let page = match state.store().events_since(*last, EVENT_PAGE).await {
             Ok(page) => page,
@@ -139,7 +226,8 @@ async fn replay(state: &AppState, last: &mut u64, tx: &mpsc::Sender<Event>) -> b
         }
         for event in page {
             *last = event.seq;
-            if tx.send(event).await.is_err() {
+            let revoked = is_revocation_for(&event, device_id);
+            if tx.send(event).await.is_err() || revoked {
                 return false;
             }
         }

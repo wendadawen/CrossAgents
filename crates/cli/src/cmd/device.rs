@@ -12,7 +12,7 @@ pub enum DeviceCommand {
         name: String,
         #[arg(long, default_value="write", value_parser=["read","write","admin"])]
         level: String,
-        #[arg(long, default_value="client", value_parser=["client","node"])]
+        #[arg(long, default_value="client", value_parser=["client"])]
         kind: String,
     },
     List,
@@ -127,21 +127,19 @@ mod tests {
             matches!(cli.command, Command::Device(DeviceCommand::Add { level, kind, .. }) if level == "write" && kind == "client")
         );
         for level in ["read", "write", "admin"] {
-            for kind in ["client", "node"] {
-                assert!(
-                    Cli::try_parse_from([
-                        "crossagents",
-                        "device",
-                        "add",
-                        "x",
-                        "--level",
-                        level,
-                        "--kind",
-                        kind
-                    ])
-                    .is_ok()
-                );
-            }
+            assert!(
+                Cli::try_parse_from([
+                    "crossagents",
+                    "device",
+                    "add",
+                    "x",
+                    "--level",
+                    level,
+                    "--kind",
+                    "client"
+                ])
+                .is_ok()
+            );
         }
         for args in [
             vec!["crossagents", "device", "list", "--json"],

@@ -372,11 +372,7 @@ impl Gate for HubGate {
             .authenticate(state.bus.store().as_ref(), token)
             .await
         {
-            Ok(Some((device, _)))
-                if matches!(device.kind, DeviceKind::Client | DeviceKind::Node) =>
-            {
-                Ok(())
-            }
+            Ok(Some((device, _))) if device.kind == DeviceKind::Client => Ok(()),
             Ok(Some(_)) => Err(Refusal::new(
                 "unauthorized",
                 "only client devices connect this way",
@@ -399,7 +395,7 @@ impl Gate for HubGate {
         let Some(level) = state.link.take(secret).await else {
             return Err(Refusal::new(
                 "expired",
-                "这个配对码已经用过、过期，或中心的 hub 重启过：在中心上重新生成一个",
+                "这个配对码已经用过、过期，或主机的 hub 重启过：在主机上重新生成一个",
             ));
         };
         let created = crate::api::issue_device(

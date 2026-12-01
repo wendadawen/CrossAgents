@@ -24,7 +24,6 @@ mod devices;
 mod errors;
 mod files;
 mod git;
-mod nodes;
 mod plugins;
 mod runs;
 mod terminal;
@@ -36,7 +35,6 @@ pub use devices::*;
 pub use errors::*;
 pub use files::*;
 pub use git::*;
-pub use nodes::*;
 pub use plugins::*;
 pub use runs::*;
 pub use terminal::*;
@@ -50,10 +48,6 @@ where
     T: Deserialize<'de>,
 {
     Option::deserialize(deserializer).map(Some)
-}
-
-pub(crate) fn default_true() -> bool {
-    true
 }
 
 #[cfg(test)]

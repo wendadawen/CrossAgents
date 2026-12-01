@@ -87,16 +87,6 @@ struct RuntimeInner {
     generation: AtomicU64,
     /// Where each session's CLI version is recorded as working or broken.
     cli_runs: Option<Arc<crate::plugins::cli_runs::CliRuns>>,
-    /// Connected remote execution nodes (`crossagents node run`).
-    remote_nodes: Option<Arc<crate::nodes::remote::RemoteNodes>>,
-}
-
-/// Whether `agent` executes on a remote node rather than the hub's built-in local node.
-pub fn is_remote_agent(agent: &Agent) -> bool {
-    matches!(
-        agent.node.as_deref().map(str::trim),
-        Some(n) if !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL)
-    )
 }
 
 /// Messages to an agent's event forwarder, kept in order with the session's own events.
@@ -163,7 +153,6 @@ impl Runtime {
                 clients: Mutex::default(),
                 generation: AtomicU64::new(0),
                 cli_runs: None,
-                remote_nodes: None,
             }),
         }
     }
@@ -174,62 +163,18 @@ impl Runtime {
         }
     }
 
-    /// Attaches the remote node registry so agents with `agent.node` run on their target node.
-    pub fn with_remote_nodes(mut self, nodes: Arc<crate::nodes::remote::RemoteNodes>) -> Self {
-        Arc::get_mut(&mut self.inner)
-            .expect("with_remote_nodes must be called before sharing Runtime")
-            .remote_nodes = Some(nodes);
-        self
-    }
-
-    /// Resolves the [`crossagents_core::Driver`] for `agent` (local built-in node or remote node).
+    /// Resolves the [`crossagents_core::Driver`] for `agent`.
     async fn resolve_driver(
         &self,
         agent: &Agent,
     ) -> Result<crossagents_plugins::Resolved, CoreError> {
-        if let Some(node) = agent
-            .node
-            .as_deref()
-            .map(str::trim)
-            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL))
-        {
-            let nodes = self.inner.remote_nodes.as_ref().ok_or_else(|| {
-                CoreError::Unsupported(format!(
-                    "{} runs on node {node:?}, and remote nodes are not configured",
-                    agent.name
-                ))
-            })?;
-            let driver = nodes
-                .driver(node, &agent.plugin, agent.driver.as_deref())
-                .await?;
-            return Ok(crossagents_plugins::Resolved {
-                driver,
-                warning: None,
-            });
-        }
         self.inner
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
     }
 
-    /// Returns the driver kind for `agent`, resolving remote nodes when needed.
+    /// Returns the driver kind for `agent`.
     pub async fn driver_kind(&self, agent: &Agent) -> Option<crossagents_core::DriverKind> {
-        if is_remote_agent(agent) {
-            if let Ok(resolved) = self.resolve_driver(agent).await {
-                return Some(resolved.driver.kind());
-            }
-            return agent
-                .driver
-                .as_deref()
-                .and_then(|d| d.parse().ok())
-                .or_else(|| {
-                    self.inner
-                        .plugins
-                        .driver(&agent.plugin, agent.driver.as_deref())
-                        .ok()
-                        .map(|r| r.driver.kind())
-                });
-        }
         self.inner
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
@@ -248,9 +193,6 @@ impl Runtime {
     /// A witness for a session of `agent`, when the runtime records CLI runs and the CLI
     /// it launches reports where it is and its version.
     async fn witness(&self, agent: &Agent) -> Option<crate::plugins::cli_runs::Witness> {
-        if is_remote_agent(agent) {
-            return None;
-        }
         let runs = self.inner.cli_runs.clone()?;
         let resolved = self
             .inner
@@ -310,12 +252,11 @@ impl Runtime {
     pub async fn capabilities(&self, agent: &Agent) -> Option<Capabilities> {
         let resolved = self.resolve_driver(agent).await.ok()?;
         let mut capabilities = resolved.driver.capabilities();
-        if !is_remote_agent(agent)
-            && let Some(move_cwd) = self
-                .inner
-                .plugins
-                .config(&agent.plugin)
-                .and_then(|c| c.move_cwd)
+        if let Some(move_cwd) = self
+            .inner
+            .plugins
+            .config(&agent.plugin)
+            .and_then(|c| c.move_cwd)
         {
             capabilities.move_cwd = move_cwd;
         }

@@ -4,7 +4,6 @@ pub mod accounts;
 pub mod api;
 pub mod data_format;
 pub mod network;
-pub mod nodes;
 pub mod paths;
 pub mod plugins;
 pub mod runtime;
@@ -13,7 +12,7 @@ pub mod transport;
 pub mod workspace;
 
 // Crate-root compatibility re-exports for external callers and integration tests.
-pub use api::{bytes as api_bytes, nodes as api_nodes, terminal as api_terminal};
+pub use api::{bytes as api_bytes, terminal as api_terminal};
 pub use plugins::shims;
 pub use runtime::{collab, event_log, routing, transcript};
 pub use transport::devices;
@@ -183,12 +182,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     for warning in &plugin_warnings {
         tracing::warn!("skipping plugin: {warning}");
     }
-    // B1.2: with the built-in node on, every driver the hub uses runs on it; off, the
-    // registry hands out its drivers directly (the path before the node).
-    let plugins = match config.builtin_node {
-        true => nodes::builtin::serve(plugins),
-        false => plugins,
-    };
     let setup = Arc::new(CollabSetup {
         tokens: tokens.clone(),
         accounts: accounts.clone(),
@@ -207,10 +200,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         orchestrator: Arc::new(OnceLock::new()),
     });
     let cli_runs = Arc::new(plugins::cli_runs::CliRuns::load(paths.cli_runs()));
-    let remote_nodes = Arc::new(nodes::remote::RemoteNodes::with_bus(Arc::downgrade(&bus)));
     let runtime = Arc::new(
         Runtime::new(bus.clone(), plugins)
-            .with_remote_nodes(remote_nodes.clone())
             .with_cli_runs(cli_runs.clone())
             .with_setup(setup.clone())
             .with_notice_windows(config.notice_batch_quiet, config.notice_batch_max),
@@ -375,7 +366,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         terminals: terminals.clone(),
         link: Arc::new(transport::link::LinkService::with_network(&paths.home, network.clone())),
         network,
-        remote_nodes,
         web_push,
         webrtc: webrtc.clone(),
         folds: Default::default(),

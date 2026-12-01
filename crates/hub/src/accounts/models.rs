@@ -8,8 +8,8 @@ use crossagents_core::{
 };
 
 use super::{
-    Accounts, DiscoveryEventState, STATUS_TTL, account_of, apply_proxy_pairs, capitalize,
-    proxy_only_refusal, proxy_usable, publish_discovery_plugin_changed,
+    Accounts, DiscoveryEventState, STATUS_TTL, apply_proxy_pairs, capitalize, proxy_only_refusal,
+    proxy_usable, publish_discovery_plugin_changed,
 };
 
 #[derive(Default)]
@@ -598,37 +598,6 @@ impl Accounts {
         };
         env.push((EGRESS_ENV.to_owned(), policy.as_str().to_owned()));
         Ok(env)
-    }
-
-    /// What an agent on a remote node gets of its account's environment: a relay account's
-    /// endpoint and key (the node's drivers turn them into the same CLI setup as here). A
-    /// login account's home is a directory on this machine, so nothing of it travels: the
-    /// node runs its own CLI with the logins it has. The key is only ever in this
-    /// environment, never in a response or event.
-    pub async fn remote_env(&self, agent: &Agent) -> Vec<(String, String)> {
-        const RELAY_NAMES: [&str; 4] = [
-            "ANTHROPIC_BASE_URL",
-            "ANTHROPIC_AUTH_TOKEN",
-            crossagents_core::RELAY_BASE_URL_ENV,
-            crossagents_core::RELAY_KEY_ENV,
-        ];
-        let Some(id) = account_of(agent) else {
-            return Vec::new();
-        };
-        let Ok(account) = self.store().get_account(&id).await else {
-            return Vec::new();
-        };
-        if account.api.is_none() {
-            return Vec::new();
-        }
-        let Ok(provider) = self.provider(&account.provider) else {
-            return Vec::new();
-        };
-        provider
-            .agent_env(&account)
-            .into_iter()
-            .filter(|(key, _)| RELAY_NAMES.contains(&key.as_str()))
-            .collect()
     }
 
     /// Checks that `agent` may use the account it names.

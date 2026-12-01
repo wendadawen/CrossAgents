@@ -496,15 +496,31 @@ async fn revocation_closes_events_and_terminal_output_and_returns_401() {
             .iter()
             .any(|item| item["id"] == terminal["id"])
     );
-    for response in [events, output] {
-        let mut stream = response.bytes_stream();
+    let mut events_bytes = Vec::new();
+    {
+        let mut stream = events.bytes_stream();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(chunk) = stream.next().await {
+                events_bytes.extend_from_slice(&chunk.unwrap());
+            }
+        })
+        .await
+        .expect("revoked events stream stayed open");
+    }
+    let events_text = String::from_utf8_lossy(&events_bytes);
+    assert!(
+        events_text.contains("event: device.revoked") && events_text.contains(&d.device.id),
+        "expected device.revoked before SSE EOF, got: {events_text}"
+    );
+    {
+        let mut stream = output.bytes_stream();
         tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(chunk) = stream.next().await {
                 chunk.unwrap();
             }
         })
         .await
-        .expect("revoked stream stayed open");
+        .expect("revoked terminal stream stayed open");
     }
     assert!(revoke_time.elapsed() < Duration::from_secs(5));
     for path in ["/v1/info", "/v1/events", &output_path] {
@@ -760,7 +776,7 @@ async fn device_requests_log_only_admin_routes_at_info() {
 }
 
 #[tokio::test]
-async fn self_revocation_is_rejected_and_node_revocation_publishes_node_changed() {
+async fn self_revocation_is_rejected() {
     let t = TestHub::start().await;
     let admin = t.add("self-admin", "client", "admin").await;
 
@@ -786,22 +802,5 @@ async fn self_revocation_is_rejected_and_node_revocation_publishes_node_changed(
         .await
         .unwrap();
     assert!(list.devices.iter().any(|d| d.id == admin.device.id));
-
-    let node = t.add("worker-node", "node", "write").await;
-    let revoked = t.revoke(&node.device.id).await;
-    assert_eq!(revoked.id, node.device.id);
-    assert_eq!(revoked.kind, DeviceKind::Node);
-
-    let store = SqliteStore::open(&t.paths.db()).await.unwrap();
-    let events = store.events_since(0, 1000).await.unwrap();
-    assert!(events.iter().any(|e| matches!(
-        &e.kind,
-        crossagents_core::EventKind::NodeChanged { id } if id == &node.device.id
-    )));
-    assert!(events.iter().any(|e| matches!(
-        &e.kind,
-        crossagents_core::EventKind::DeviceRevoked { device } if device.id == node.device.id
-    )));
-    store.close().await;
     t.finish().await;
 }

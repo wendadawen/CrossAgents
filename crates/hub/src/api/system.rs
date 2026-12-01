@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -5,10 +6,13 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use crossagents_api_types::{
-    API_VERSION, ErrorCode, FEATURES, HealthResponse, HubInfo, ListToolsResponse, UsageGroup,
-    UsageResponse,
+    API_VERSION, ErrorCode, FEATURES, HealthResponse, HubActivitySummary, HubInfo,
+    ListToolsResponse, UsageGroup, UsageResponse,
 };
-use crossagents_core::{Agent, CoreError, EventKind};
+use crossagents_core::{
+    Agent, AgentStatus, CoreError, EventKind, HumanAction, HumanItem, HumanItemKind,
+    HumanItemStatus, PlanApproval, Run, RunStatus,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{ApiResult, AppError, AppState, VERSION};
@@ -18,6 +22,68 @@ pub(super) async fn health() -> Json<HealthResponse> {
         status: "ok".into(),
         api: API_VERSION.into(),
     })
+}
+
+/// Authoritative activity counts for the hub, matching `features/wait/model.ts` (`toWaitItems`)
+/// as the single source of truth for all desktop, web, and mobile clients.
+pub(crate) fn compute_hub_summary(
+    items: &[HumanItem],
+    runs: &[Run],
+    agents: &[Agent],
+) -> HubActivitySummary {
+    let mut seen_items = HashSet::new();
+    let mut approval_run_ids = HashSet::new();
+    let mut open_non_notice_items: u32 = 0;
+
+    for item in items {
+        if item.status != HumanItemStatus::Open {
+            continue;
+        }
+        if item.action == Some(HumanAction::Approval)
+            && item.task_id.is_none()
+            && let Some(run_id) = item.run_id
+        {
+            approval_run_ids.insert(run_id);
+        }
+        if item.kind == HumanItemKind::Notice {
+            continue;
+        }
+        if seen_items.insert(item.id.as_str()) {
+            open_non_notice_items += 1;
+        }
+    }
+
+    let mut waiting_runs: u32 = 0;
+    let mut running_runs: u32 = 0;
+    for run in runs {
+        let awaits_plan = run.status == RunStatus::AwaitingApproval
+            && run.config.policy.plan_approval == PlanApproval::Required
+            && !run.config.auto_approve
+            && !approval_run_ids.contains(&run.id);
+        let awaits_merge = run.status == RunStatus::Completed
+            && run.landed.is_none()
+            && !run.in_place
+            && !run.nothing_to_land;
+        if awaits_plan || awaits_merge {
+            waiting_runs += 1;
+        }
+        if matches!(run.status, RunStatus::Planning | RunStatus::Running) {
+            running_runs += 1;
+        }
+    }
+
+    let busy_agents: u32 = agents
+        .iter()
+        .filter(|a| {
+            a.archived_at.is_none()
+                && matches!(a.status, AgentStatus::Running | AgentStatus::Starting)
+        })
+        .count() as u32;
+
+    HubActivitySummary {
+        waiting_count: open_non_notice_items + waiting_runs,
+        running_count: running_runs.max(busy_agents),
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -36,7 +102,28 @@ pub(crate) fn effective_hub_name(home: &std::path::Path) -> String {
     custom.unwrap_or_else(hostname)
 }
 
-fn build_hub_info(state: &AppState) -> HubInfo {
+async fn build_hub_info(state: &AppState) -> HubInfo {
+    let store = state.store();
+    let (items, runs, agents) = tokio::join!(
+        store.list_human_items(true),
+        store.list_runs(),
+        store.list_agents(),
+    );
+    let summary = match (items, runs, agents) {
+        (Ok(items), Ok(runs), Ok(agents)) => Some(compute_hub_summary(&items, &runs, &agents)),
+        (items, runs, agents) => {
+            if let Err(err) = items {
+                tracing::warn!(error = %err, "cannot read human items for hub summary");
+            }
+            if let Err(err) = runs {
+                tracing::warn!(error = %err, "cannot read runs for hub summary");
+            }
+            if let Err(err) = agents {
+                tracing::warn!(error = %err, "cannot read agents for hub summary");
+            }
+            None
+        }
+    };
     HubInfo {
         version: VERSION.into(),
         commit: option_env!("CROSSAGENTS_COMMIT").map(str::to_owned),
@@ -51,11 +138,12 @@ fn build_hub_info(state: &AppState) -> HubInfo {
             hostname: effective_hub_name(&state.home),
         }),
         fresh_start: state.fresh_start.clone(),
+        summary,
     }
 }
 
 pub(super) async fn info(State(state): State<Arc<AppState>>) -> Json<HubInfo> {
-    Json(build_hub_info(&state))
+    Json(build_hub_info(&state).await)
 }
 
 pub(super) async fn set_hub_name(
@@ -64,7 +152,7 @@ pub(super) async fn set_hub_name(
 ) -> ApiResult<Json<HubInfo>> {
     let trimmed = req.name.trim();
     if trimmed.chars().any(char::is_control) {
-        return Err(AppError::bad_request("中心名称不能包含控制字符"));
+        return Err(AppError::bad_request("主机名称不能包含控制字符"));
     }
     let name: String = trimmed.chars().take(64).collect();
     let path = state.home.join("machine.json");
@@ -101,7 +189,7 @@ pub(super) async fn set_hub_name(
         .bus
         .publish(EventKind::NodeChanged { id: "local".into() })
         .await;
-    Ok(Json(build_hub_info(&state)))
+    Ok(Json(build_hub_info(&state).await))
 }
 
 /// This machine's host name, or an empty string when it cannot be read.
@@ -136,8 +224,7 @@ pub(super) async fn my_tools(
     State(state): State<Arc<AppState>>,
     Extension(agent): Extension<Agent>,
 ) -> Json<ListToolsResponse> {
-    let mut tools = state.orchestrator.tools_for(&agent).await;
-    tools.extend(crate::api::nodes::mcp_tools());
+    let tools = state.orchestrator.tools_for(&agent).await;
     Json(ListToolsResponse { tools })
 }
 
@@ -151,18 +238,11 @@ pub(super) async fn call_tool(
     tracing::info!(agent = %agent.name, tool = %name, "tool call");
     // Detached: a tool may end the caller's own session (e.g. a reviewer's verdict removes
     // the reviewer), which drops this request. The state change must still finish.
-    let state_for_task = state.clone();
     let orchestrator = state.orchestrator.clone();
     let bus = state.bus.clone();
     let (id, tool) = (agent.id, name.clone());
     let call = tokio::spawn(async move {
-        let result = if let Some(res) =
-            crate::api::nodes::call_mcp_tool(&state_for_task, &name, input.clone()).await
-        {
-            res
-        } else {
-            orchestrator.call_tool(&agent, &name, input).await
-        };
+        let result = orchestrator.call_tool(&agent, &name, input).await;
         // What the agent did is in its round (`agent.round`, rounds.rs). Recorded in the same
         // detached task, so a request that was dropped still counts. An external agent's calls
         // land in its next round, since the hub starts and ends its turns at the reads (rounds.rs).
@@ -221,4 +301,254 @@ pub(super) async fn shutdown(
     }
     state.shutdown.cancel();
     StatusCode::ACCEPTED
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use chrono::Utc;
+    use crossagents_core::{
+        AgentId, AgentProfile, LandMode, Landing, NameSource, Role, RunConfig, RunId, RunMode,
+        RunPolicy, TaskId,
+    };
+
+    use super::*;
+
+    fn mk_agent(status: AgentStatus, archived: bool) -> Agent {
+        let now = Utc::now();
+        Agent {
+            id: AgentId::new(),
+            name: "a".into(),
+            name_source: NameSource::Chosen,
+            plugin: "claude".into(),
+            driver: None,
+            model: None,
+            role: Role::Worker,
+            home: PathBuf::from("."),
+            cwd: PathBuf::from("."),
+            config: serde_json::json!({}),
+            status,
+            created_at: now,
+            updated_at: now,
+            profile: AgentProfile::default(),
+            topic: None,
+            archived_at: archived.then_some(now),
+            node: None,
+        }
+    }
+
+    fn mk_item(
+        id: &str,
+        kind: HumanItemKind,
+        status: HumanItemStatus,
+        action: Option<HumanAction>,
+        run_id: Option<RunId>,
+        task_id: Option<TaskId>,
+    ) -> HumanItem {
+        HumanItem {
+            id: id.into(),
+            kind,
+            from: AgentId::new(),
+            run_id,
+            task_id,
+            text: "text".into(),
+            detail: None,
+            options: Vec::new(),
+            default: None,
+            timeout_at: None,
+            status,
+            answer: None,
+            answered_at: None,
+            action,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn mk_run(status: RunStatus) -> Run {
+        let now = Utc::now();
+        let worker = AgentId::new();
+        Run {
+            origin_chat_id: None,
+            work_id: None,
+            continuation: None,
+            id: RunId::new(),
+            title: "run".into(),
+            request: "req".into(),
+            planner: worker,
+            status,
+            config: RunConfig {
+                worker,
+                reviewer: None,
+                auto_approve: false,
+                max_attempts: RunConfig::DEFAULT_MAX_ATTEMPTS,
+                team: vec![worker],
+                policy: RunPolicy::default(),
+            },
+            repo: PathBuf::from("."),
+            base_branch: "main".into(),
+            branch: "ca/run".into(),
+            in_place: false,
+            mode: RunMode::worktree(),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn compute_hub_summary_excludes_open_notices() {
+        let notice = mk_item(
+            "n1",
+            HumanItemKind::Notice,
+            HumanItemStatus::Open,
+            None,
+            None,
+            None,
+        );
+        let answered_q = mk_item(
+            "q1",
+            HumanItemKind::Question,
+            HumanItemStatus::Answered,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            compute_hub_summary(&[notice, answered_q], &[], &[]),
+            HubActivitySummary {
+                waiting_count: 0,
+                running_count: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn compute_hub_summary_counts_open_questions() {
+        let q = mk_item(
+            "q1",
+            HumanItemKind::Question,
+            HumanItemStatus::Open,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            compute_hub_summary(&[q], &[], &[]).waiting_count,
+            1
+        );
+    }
+
+    #[test]
+    fn compute_hub_summary_deduplicates_run_approval_and_awaiting_approval() {
+        let run = mk_run(RunStatus::AwaitingApproval);
+        let approval = mk_item(
+            "a1",
+            HumanItemKind::Question,
+            HumanItemStatus::Open,
+            Some(HumanAction::Approval),
+            Some(run.id),
+            None,
+        );
+        // Open approval item for run_id (without task_id) + AwaitingApproval run counts as 1, not 2.
+        assert_eq!(
+            compute_hub_summary(&[approval], &[run.clone()], &[]).waiting_count,
+            1
+        );
+        // Task-scoped approval does NOT suppress run-level plan approval.
+        let task_approval = mk_item(
+            "a2",
+            HumanItemKind::Question,
+            HumanItemStatus::Open,
+            Some(HumanAction::Approval),
+            Some(run.id),
+            Some(TaskId::new()),
+        );
+        assert_eq!(
+            compute_hub_summary(&[task_approval], &[run], &[]).waiting_count,
+            2
+        );
+    }
+
+    #[test]
+    fn compute_hub_summary_ignores_paused_runs() {
+        let paused = mk_run(RunStatus::Paused);
+        assert_eq!(compute_hub_summary(&[], &[paused], &[]).waiting_count, 0);
+    }
+
+    #[test]
+    fn compute_hub_summary_respects_auto_approve_and_plan_approval_auto() {
+        let mut legacy_auto = mk_run(RunStatus::AwaitingApproval);
+        legacy_auto.config.auto_approve = true;
+
+        let mut policy_auto = mk_run(RunStatus::AwaitingApproval);
+        policy_auto.config.policy.plan_approval = PlanApproval::Auto;
+
+        let manual = mk_run(RunStatus::AwaitingApproval);
+
+        assert_eq!(
+            compute_hub_summary(&[], &[legacy_auto, policy_auto], &[]).waiting_count,
+            0
+        );
+        assert_eq!(compute_hub_summary(&[], &[manual], &[]).waiting_count, 1);
+    }
+
+    #[test]
+    fn compute_hub_summary_handles_completed_awaits_merge_conditions() {
+        let awaits = mk_run(RunStatus::Completed);
+
+        let mut landed = mk_run(RunStatus::Completed);
+        landed.landed = Some(Landing {
+            mode: LandMode::Merge,
+            by: "person".into(),
+            reference: "abc123".into(),
+            at: Utc::now(),
+        });
+
+        let mut in_place = mk_run(RunStatus::Completed);
+        in_place.in_place = true;
+
+        let mut nothing = mk_run(RunStatus::Completed);
+        nothing.nothing_to_land = true;
+
+        assert_eq!(compute_hub_summary(&[], &[awaits], &[]).waiting_count, 1);
+        assert_eq!(
+            compute_hub_summary(&[], &[landed, in_place, nothing], &[]).waiting_count,
+            0
+        );
+    }
+
+    #[test]
+    fn compute_hub_summary_running_count_uses_max_and_ignores_archived_agents() {
+        let agents = vec![
+            mk_agent(AgentStatus::Running, false),
+            mk_agent(AgentStatus::Starting, false),
+            mk_agent(AgentStatus::Running, true),
+            mk_agent(AgentStatus::Idle, false),
+        ];
+        let one_run = vec![mk_run(RunStatus::Running)];
+        assert_eq!(
+            compute_hub_summary(&[], &one_run, &agents).running_count,
+            2
+        );
+
+        let three_runs = vec![
+            mk_run(RunStatus::Planning),
+            mk_run(RunStatus::Running),
+            mk_run(RunStatus::Running),
+        ];
+        assert_eq!(
+            compute_hub_summary(&[], &three_runs, &agents).running_count,
+            3
+        );
+    }
 }

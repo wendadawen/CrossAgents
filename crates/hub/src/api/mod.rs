@@ -28,7 +28,6 @@ mod events;
 mod files;
 mod git_graph;
 mod network;
-pub mod nodes;
 mod plugins;
 mod runs;
 mod system;
@@ -90,8 +89,6 @@ pub struct AppState {
     pub link: Arc<crate::transport::link::LinkService>,
     /// Unified network defaults, exit probes, and anti-CN direct protection.
     pub network: Arc<crate::network::NetworkService>,
-    /// Connected remote execution nodes (`crossagents node run`).
-    pub remote_nodes: Arc<crate::nodes::remote::RemoteNodes>,
     /// Free Web Push (VAPID) notifications for Home-Screen mobile PWAs.
     pub web_push: Arc<crate::transport::web_push::WebPushService>,
     /// Pure-Rust WebRTC DataChannel P2P gateway (`POST /v1/link/webrtc/offer`).
@@ -116,6 +113,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/link/invites", post(devices::create_link_invite))
         .route("/v1/info", get(system::info))
         .route("/v1/hub/name", post(system::set_hub_name))
+        .route("/v1/dirs", get(files::list_dirs))
         .route("/v1/agents", get(agents::list_agents).post(agents::create_agent))
         .route("/v1/session-candidates", get(agents::session_candidates))
         .route(
@@ -276,7 +274,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/v1/events", get(events::events))
         .route("/v1/shutdown", post(system::shutdown))
         .merge(terminal::router())
-        .merge(nodes::control_router())
         .merge(crate::workspace::browser::router())
         .merge(bytes::router())
         .merge(crate::transport::web_push::router())
@@ -294,12 +291,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             state.clone(),
             error::require_agent_token,
         ));
-    let node_channel = nodes::node_channel_router(state.clone());
     Router::new()
         .route("/v1/health", get(system::health))
         .merge(authed)
         .merge(me)
-        .merge(node_channel)
         .layer(CompressionLayer::new().gzip(true))
         .with_state(state)
 }

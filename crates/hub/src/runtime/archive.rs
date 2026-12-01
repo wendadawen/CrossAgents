@@ -4,7 +4,7 @@ use crossagents_core::{
     Agent, AgentId, AgentKey, CoreError, EventKind, NameSource, validate_agent_name,
 };
 
-use super::{Runtime, is_remote_agent, publish};
+use super::{Runtime, publish};
 
 impl Runtime {
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends
@@ -270,20 +270,6 @@ impl Runtime {
     ) -> Result<crossagents_api_types::ResumeCommandResponse, CoreError> {
         use crate::runtime::resume;
         let agent = self.store().get_agent(key).await?;
-        if is_remote_agent(&agent) {
-            let session_id = self.store().last_session_id(agent.id).await?;
-            return Ok(crossagents_api_types::ResumeCommandResponse {
-                command: None,
-                unavailable: Some(
-                    "该会话运行在远程节点上，暂不支持在中心生成本机终端恢复命令".into(),
-                ),
-                session_id,
-                cwd: agent.cwd.display().to_string(),
-                shell: String::new(),
-                env: Vec::new(),
-                notes: Vec::new(),
-            });
-        }
         let resolved = self
             .inner
             .plugins

@@ -95,6 +95,10 @@ fn hub_info_lists_its_entries() {
             hostname: "mini".into(),
         }),
         fresh_start: None,
+        summary: Some(HubActivitySummary {
+            waiting_count: 2,
+            running_count: 1,
+        }),
     };
     let json = serde_json::to_value(&info).unwrap();
     assert_eq!(json["api"], "v2");
@@ -105,6 +109,10 @@ fn hub_info_lists_its_entries() {
     assert_eq!(
         json["features"],
         serde_json::json!(["git", "work", "apply", "devices", "link"])
+    );
+    assert_eq!(
+        json["summary"],
+        serde_json::json!({"waiting_count": 2, "running_count": 1})
     );
 }
 

@@ -1,1 +1,0 @@
-{"t":"event","seq":32,"session":"h-1","event":{"kind":{"t":"permission_requested","request":{"id":"perm-1","turn_id":"turn-3","kind":"command","title":"cargo test -p crossagents-node-proto"},"decision":"allow"},"raw":null}}

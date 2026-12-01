@@ -44,7 +44,7 @@ pub struct SetDeviceLevelRequest {
     pub level: DeviceLevel,
 }
 
-/// `POST /v1/devices/{id}/name` (admin): rename a device or remote node.
+/// `POST /v1/devices/{id}/name` (admin): rename a device.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RenameDeviceRequest {
@@ -153,6 +153,14 @@ pub struct HealthResponse {
     pub api: String,
 }
 
+/// Authoritative activity counts for the hub, computed from SQLite store state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HubActivitySummary {
+    pub waiting_count: u32,
+    pub running_count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct HubInfo {
@@ -180,6 +188,10 @@ pub struct HubInfo {
     #[serde(default)]
     #[ts(optional)]
     pub fresh_start: Option<String>,
+    /// Authoritative waiting/running counts for this hub (single source of truth).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<HubActivitySummary>,
 }
 
 /// The hub's own machine, as `/v1/info` reports it.

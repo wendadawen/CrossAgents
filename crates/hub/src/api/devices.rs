@@ -196,7 +196,6 @@ pub(super) async fn rename_device(
         .devices
         .rename(state.store().as_ref(), &id, &name)
         .await?;
-    let _ = state.remote_nodes.rename(&id, &device.name).await;
     tracing::info!(
         device = %device.name,
         id = %device.id,
@@ -212,12 +211,6 @@ pub(super) async fn rename_device(
     {
         tracing::error!(device = %device.name, %error, "failed to publish device renamed event");
     }
-    let _ = state
-        .bus
-        .publish(EventKind::NodeChanged {
-            id: device.id.clone(),
-        })
-        .await;
     Ok(Json(device))
 }
 
@@ -232,20 +225,6 @@ pub(super) async fn revoke_device(
         return Err(CoreError::Conflict("不能吊销当前正在使用的设备".into()).into());
     }
     let (device, newly_revoked) = state.devices.revoke(state.store().as_ref(), &id).await?;
-    let terminals = state.terminals.clone();
-    let close_id = id.clone();
-    tokio::task::spawn_blocking(move || terminals.close_device(&close_id))
-        .await
-        .map_err(|e| CoreError::Agent(format!("terminal task failed: {e}")))?;
-    if device.kind == DeviceKind::Node {
-        state.remote_nodes.disconnect(&device.id).await;
-        let _ = state
-            .bus
-            .publish(EventKind::NodeChanged {
-                id: device.id.clone(),
-            })
-            .await;
-    }
     tracing::info!(device = %device.name, level = ?device.level, kind = ?device.kind, "device revoked");
     if newly_revoked
         && let Err(error) = state
@@ -257,5 +236,10 @@ pub(super) async fn revoke_device(
     {
         tracing::error!(device = %device.name, %error, "failed to publish device revoked event");
     }
+    let terminals = state.terminals.clone();
+    let close_id = id.clone();
+    tokio::task::spawn_blocking(move || terminals.close_device(&close_id))
+        .await
+        .map_err(|e| CoreError::Agent(format!("terminal task failed: {e}")))?;
     Ok(Json(device))
 }

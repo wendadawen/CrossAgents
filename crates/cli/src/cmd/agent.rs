@@ -42,12 +42,9 @@ pub struct AddArgs {
     /// Deprecated: a label on the record (absent: worker); it decides nothing.
     #[arg(long, value_enum)]
     pub role: Option<RoleArg>,
-    /// Working directory; defaults to the current directory (or the node's default when `--node` is set).
+    /// Working directory; defaults to the current directory.
     #[arg(long)]
     pub cwd: Option<PathBuf>,
-    /// Remote execution node name, id, or hostname (`local` or omitted runs on the hub).
-    #[arg(long)]
-    pub node: Option<String>,
     /// Account the agent runs under (see `crossagents account ls`).
     #[arg(long)]
     pub account: Option<String>,
@@ -83,7 +80,6 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
             let args = *args;
             let cwd = match args.cwd {
                 Some(cwd) => cwd.display().to_string(),
-                None if args.node.is_some() => String::new(),
                 None => std::env::current_dir()
                     .context("cannot read current directory")?
                     .display()
@@ -106,7 +102,6 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                     color: args.color,
                 },
                 worktree: None,
-                node: args.node,
             };
             let agent: Agent = client.post("/v1/agents", &req).await?;
             if ctx.json {

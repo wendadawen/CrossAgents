@@ -22,7 +22,6 @@ crossagents-core.workspace = true
 crossagents-drivers.workspace = true
 crossagents-hub.workspace = true
 crossagents-link.workspace = true
-crossagents-node.workspace = true
 crossagents-plugins.workspace = true
 dunce.workspace = true
 futures.workspace = true

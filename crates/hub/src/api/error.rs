@@ -162,13 +162,13 @@ pub(super) async fn require_token(
     } else {
         None
     };
-    let streaming = pattern == "/v1/events" || pattern == "/v1/terminals/{id}/output";
+    let terminal_stream = pattern == "/v1/terminals/{id}/output";
     match crate::transport::access::refusal(&grant, request.method(), &pattern) {
         None => {
             // Handlers that act as the caller read who it is from here, never from the body.
             request.extensions_mut().insert(grant);
             let response = next.run(request).await;
-            if streaming && let Some(cancel) = device_cancel {
+            if terminal_stream && let Some(cancel) = device_cancel {
                 let (parts, body) = response.into_parts();
                 let stream = futures::StreamExt::take_until(
                     body.into_data_stream(),

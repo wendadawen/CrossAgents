@@ -186,3 +186,25 @@ pub struct ResolvedPath {
 pub struct ResolvePathsResponse {
     pub entries: Vec<ResolvedPath>,
 }
+
+/// One subdirectory returned by `GET /v1/dirs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// `GET /v1/dirs?path=...` (read): browse subdirectories on this host so any client can
+/// pick a workspace folder without typing paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ListDirsResponse {
+    pub os: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parent: Option<String>,
+    pub dirs: Vec<DirEntry>,
+    pub truncated: bool,
+}

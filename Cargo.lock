@@ -913,7 +913,6 @@ dependencies = [
  "crossagents-drivers",
  "crossagents-hub",
  "crossagents-link",
- "crossagents-node",
  "crossagents-plugins",
  "dunce",
  "futures",
@@ -981,7 +980,6 @@ dependencies = [
  "crossagents-core",
  "crossagents-drivers",
  "crossagents-link",
- "crossagents-node",
  "crossagents-orchestrator",
  "crossagents-plugins",
  "crossagents-store-sqlite",
@@ -1046,32 +1044,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
-]
-
-[[package]]
-name = "crossagents-node"
-version = "0.5.0"
-dependencies = [
- "async-trait",
- "chrono",
- "crossagents-core",
- "crossagents-drivers",
- "crossagents-node-proto",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "crossagents-node-proto"
-version = "0.5.0"
-dependencies = [
- "chrono",
- "crossagents-core",
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]

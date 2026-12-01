@@ -1032,7 +1032,7 @@ async fn run_session(
                         id: sse_id,
                         c: "unauthorized",
                         s: 401,
-                        m: "设备授权已失效或被中心吊销",
+                        m: "设备授权已失效或被主机吊销",
                     }) {
                         out_queue.push_back(json);
                     }
@@ -1605,7 +1605,7 @@ fn spawn_sse_proxy(
 
         let status = resp.status().as_u16();
         if status == 401 {
-            send_sse_err(&out_tx, id, "unauthorized", 401, "设备授权已失效或被中心吊销").await;
+            send_sse_err(&out_tx, id, "unauthorized", 401, "设备授权已失效或被主机吊销").await;
             return;
         }
         if !resp.status().is_success() {
@@ -1943,7 +1943,6 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
         let mut cfg = crate::HubConfig::new(crate::Paths::new(dir.path().to_path_buf()), 0);
         cfg.detect_accounts = false;
         cfg.event_log = false;
-        cfg.builtin_node = false;
         let hub = crate::start(cfg).await.unwrap();
 
         // Create a paired Read-level client device to verify both Level::Read signaling access

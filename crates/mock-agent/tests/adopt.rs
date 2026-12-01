@@ -14,7 +14,7 @@ use crossagents_hub::{HubConfig, Paths};
 use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
 
-fn config(paths: &Paths, builtin_node: bool) -> HubConfig {
+fn config(paths: &Paths) -> HubConfig {
     let mut config = HubConfig::new(paths.clone(), 0);
     config.plugins = mock_plugins();
     config.plugins.insert(
@@ -43,8 +43,6 @@ fn config(paths: &Paths, builtin_node: bool) -> HubConfig {
     }
     // No collaboration tools: nothing here calls them.
     config.mcp_command = Some(Vec::new());
-    // The hub runs its own node or drives the drivers directly (B1.2); each scenario runs both ways.
-    config.builtin_node = builtin_node;
     config.runtime_host = Some(vec![
         crossagents_bin().display().to_string(),
         "runtime-host".into(),
@@ -52,12 +50,10 @@ fn config(paths: &Paths, builtin_node: bool) -> HubConfig {
     config
 }
 
-async fn start(home: tempfile::TempDir, builtin_node: bool) -> TestHub {
+async fn start(home: tempfile::TempDir) -> TestHub {
     let paths = Paths::new(home.path());
     let permit = hub_permit().await;
-    let hub = crossagents_hub::start(config(&paths, builtin_node))
-        .await
-        .unwrap();
+    let hub = crossagents_hub::start(config(&paths)).await.unwrap();
     common::seed_accounts(&hub, home.path(), &["claude", "codex", "qoder"]).await;
     let base = format!("http://{}", hub.addr);
     TestHub {
@@ -118,30 +114,26 @@ async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) {
 /// Runtime host settings are process-wide: these tests take turns.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-// Each scenario runs with the hub's built-in node on (the default) and off (B1.2): the
-// same takeover must work either way.
-
 #[tokio::test]
 async fn a_restarted_hub_takes_over_running_agents() {
     takes_over(
         "codex",
         "mock-codex",
         "echo(model=mock-codex,effort=medium): [sleep 6000] long",
-        true,
     )
     .await;
 }
 
 #[tokio::test]
 async fn a_turn_whose_host_died_is_interrupted() {
-    host_died_is_interrupted(true).await;
+    host_died_is_interrupted().await;
 }
 
 /// A hub stops while the agent's long turn runs; the next hub takes the process over, the
 /// turn ends there with the answer `echo`, and the same process serves the next turn.
-async fn takes_over(plugin: &str, model: &str, echo: &str, builtin_node: bool) {
+async fn takes_over(plugin: &str, model: &str, echo: &str) {
     let _serial = SERIAL.lock().await;
-    let t = start(tempfile::tempdir().unwrap(), builtin_node).await;
+    let t = start(tempfile::tempdir().unwrap()).await;
     let name = "worker";
     add(&t, name, plugin, model).await;
 
@@ -170,7 +162,7 @@ async fn takes_over(plugin: &str, model: &str, echo: &str, builtin_node: bool) {
     );
 
     // The next hub takes it over; the long turn ends there.
-    let t = start(home, builtin_node).await;
+    let t = start(home).await;
     let agent: Value = t
         .get(&format!("/v1/agents/{name}"))
         .await
@@ -234,9 +226,9 @@ async fn takes_over(plugin: &str, model: &str, echo: &str, builtin_node: bool) {
     }
 }
 
-async fn host_died_is_interrupted(builtin_node: bool) {
+async fn host_died_is_interrupted() {
     let _serial = SERIAL.lock().await;
-    let t = start(tempfile::tempdir().unwrap(), builtin_node).await;
+    let t = start(tempfile::tempdir().unwrap()).await;
     add_codex(&t).await;
     let mut w = t.watch().await;
     let sent = t.send("cx", "[slow]").await;
@@ -258,7 +250,7 @@ async fn host_died_is_interrupted(builtin_node: bool) {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    let t = start(home, builtin_node).await;
+    let t = start(home).await;
     let events = history(&t).await;
     let completed = events.iter().find_map(|e| match &e.kind {
         EventKind::AgentTurnCompleted {

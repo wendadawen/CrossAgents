@@ -5,9 +5,9 @@ use axum::extract::{Path, Query, State};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use crossagents_api_types::{
-    FileContentResponse, FileEntry, FileGitChange, FileKind, FileSearchResponse, FileStatusEntry,
-    FileStatusResponse, FileTreeResponse, ImageContent, MediaContent, ResolvePathsRequest,
-    ResolvePathsResponse, ResolvedPath,
+    DirEntry, FileContentResponse, FileEntry, FileGitChange, FileKind, FileSearchResponse,
+    FileStatusEntry, FileStatusResponse, FileTreeResponse, ImageContent, ListDirsResponse,
+    MediaContent, ResolvePathsRequest, ResolvePathsResponse, ResolvedPath,
 };
 use crossagents_core::{AgentKey, CoreError};
 use crossagents_orchestrator::{FilesScope, files as workspace_files};
@@ -69,15 +69,102 @@ fn file_change(change: workspace_files::Change) -> FileGitChange {
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct DirsQuery {
+    #[serde(default)]
+    path: String,
+}
+
+const DRIVES_SENTINEL: &str = "__drives__";
+
+/// `GET /v1/dirs?path=...`: browse subdirectories on this host so remote clients can pick
+/// a workspace folder without typing paths.
+pub(super) async fn list_dirs(Query(q): Query<DirsQuery>) -> ApiResult<Json<ListDirsResponse>> {
+    let requested = q.path.trim().to_owned();
+    let resp = tokio::task::spawn_blocking(move || list_local_dirs(&requested))
+        .await
+        .map_err(|e| CoreError::Agent(format!("dir listing task failed: {e}")))??;
+    Ok(Json(resp))
+}
+
+fn sort_dir_entries(dirs: &mut [DirEntry]) {
+    dirs.sort_by(|a, b| {
+        a.name
+            .starts_with('.')
+            .cmp(&b.name.starts_with('.'))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
+fn list_local_dirs(requested: &str) -> Result<ListDirsResponse, CoreError> {
+    let os = std::env::consts::OS.to_owned();
+    if cfg!(windows) && requested == DRIVES_SENTINEL {
+        let mut dirs = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if std::path::Path::new(&root).is_dir() {
+                dirs.push(DirEntry {
+                    name: root.clone(),
+                    path: root,
+                });
+            }
+        }
+        return Ok(ListDirsResponse {
+            os,
+            path: String::new(),
+            parent: None,
+            dirs,
+            truncated: false,
+        });
+    }
+
+    let dir = if requested.is_empty() {
+        dirs::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    } else {
+        std::path::PathBuf::from(requested)
+    };
+    let rd = std::fs::read_dir(&dir)
+        .map_err(|e| CoreError::Agent(format!("无法读取目录 {}: {e}", dir.display())))?;
+    let mut dirs = Vec::new();
+    for entry in rd.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path().to_string_lossy().into_owned();
+        dirs.push(DirEntry { name, path });
+    }
+    sort_dir_entries(&mut dirs);
+    let truncated = dirs.len() > 500;
+    dirs.truncate(500);
+    let path_str = dir.to_string_lossy().into_owned();
+    let parent = match dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() && p != dir => {
+            Some(p.to_string_lossy().into_owned())
+        }
+        _ if cfg!(windows) => Some(DRIVES_SENTINEL.into()),
+        _ => None,
+    };
+    Ok(ListDirsResponse {
+        os,
+        path: path_str,
+        parent,
+        dirs,
+        truncated,
+    })
+}
+
 pub(super) async fn agent_files_tree(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<Json<FileTreeResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_tree(&state, &agent, q.path(), q.all).await;
-    }
     files_tree(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -106,9 +193,6 @@ pub(super) async fn agent_files_content(
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<Json<FileContentResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_content(&state, &agent, q.path()).await;
-    }
     files_content(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -168,16 +252,6 @@ pub(super) async fn agent_files_media(
             "path is missing: `?path=<a media or document path inside the agent's working directory or temp directory>`",
         ));
     }
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_media(
-            &state,
-            &agent,
-            &input,
-            q.offset,
-            q.limit,
-        )
-        .await;
-    }
     let root = state
         .orchestrator
         .files_root(FilesScope::Agent(&agent))
@@ -220,9 +294,6 @@ pub(super) async fn agent_files_status(
     Path(key): Path<String>,
 ) -> ApiResult<Json<FileStatusResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_status(&state, &agent).await;
-    }
     files_status(&state, FilesScope::Agent(&agent)).await
 }
 
@@ -249,9 +320,6 @@ pub(super) async fn agent_files_search(
     Query(q): Query<FileSearchQuery>,
 ) -> ApiResult<Json<FileSearchResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_search(&state, &agent, &q.q, q.all).await;
-    }
     files_search(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -280,9 +348,6 @@ pub(super) async fn agent_files_resolve(
     Json(req): Json<ResolvePathsRequest>,
 ) -> ApiResult<Json<ResolvePathsResponse>> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    if crate::runtime::is_remote_agent(&agent) {
-        return crate::api::nodes::remote_agent_files_resolve(&state, &agent, req).await;
-    }
     files_resolve(&state, FilesScope::Agent(&agent), req).await
 }
 

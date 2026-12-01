@@ -1,8 +1,7 @@
 [
   {"method":"GET","path":"^/v1/info$","level":"read"},
   {"method":"POST","path":"^/v1/hub/name$","level":"admin"},
-  {"method":"GET","path":"^/v1/nodes$","level":"read","note":"Online execution nodes (local + connected remote `crossagents node run` daemons)."},
-  {"method":"GET","path":"^/v1/nodes/[^/]+/dirs$","level":"read","note":"Browse subdirectories on the centre machine (`local`) or a connected remote node."},
+  {"method":"GET","path":"^/v1/dirs$","level":"read","note":"Browse subdirectories on this host."},
   {"method":"GET","path":"^/v1/terminals$","level":"admin","note":"The person's own terminals. `output` is not here: main.cts relays it, as it does events."},
   {"method":"POST","path":"^/v1/terminals$","level":"admin"},
   {"method":"DELETE","path":"^/v1/terminals/[^/]+$","level":"admin"},

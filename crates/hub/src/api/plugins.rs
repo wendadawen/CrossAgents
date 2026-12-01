@@ -11,25 +11,9 @@ use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
 
-#[derive(Deserialize, Default)]
-pub(super) struct ListPluginsQuery {
-    #[serde(default)]
-    node: Option<String>,
-}
-
 pub(super) async fn list_plugins(
     State(state): State<Arc<AppState>>,
-    Query(query): Query<ListPluginsQuery>,
 ) -> ApiResult<Json<ListPluginsResponse>> {
-    if let Some(node) = query
-        .node
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL))
-    {
-        let plugins = state.remote_nodes.remote_plugins(node).await?;
-        return Ok(Json(ListPluginsResponse { plugins }));
-    }
     let registry = state.runtime.plugins();
     let mut plugins = Vec::new();
     for d in registry.defaults() {
