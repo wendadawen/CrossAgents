@@ -63,6 +63,34 @@ pub fn parse_models_payload(value: &Value) -> Vec<String> {
     out
 }
 
+/// Returns whether `model_id` clearly belongs to another CLI's protocol for `plugin`
+/// (e.g. OpenAI/Codex models under `claude`, or Anthropic `claude-*` models under `codex`),
+/// so default selection can avoid incompatible models without hiding them from `all_models`.
+pub fn is_cross_protocol_mismatch(plugin: &str, model_id: &str) -> bool {
+    let id = model_id.trim().to_ascii_lowercase();
+    if id.is_empty() {
+        return false;
+    }
+    match plugin {
+        "claude" => [
+            "gpt-",
+            "o1",
+            "o3",
+            "o4",
+            "codex",
+            "chatgpt-",
+            "text-embedding",
+            "whisper",
+            "tts-",
+            "dall-e",
+        ]
+        .iter()
+        .any(|prefix| id.starts_with(prefix)),
+        "codex" => id.starts_with("claude-"),
+        _ => false,
+    }
+}
+
 /// Merges manually listed `api.models` overrides with server-discovered models,
 /// preserving order and removing duplicates/blank entries.
 pub fn merge_discovered_models(manual: &[String], discovered: &[String]) -> Vec<String> {
@@ -206,6 +234,44 @@ mod tests {
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn flags_cross_protocol_model_mismatches_for_claude_and_codex() {
+        for model in [
+            "gpt-5",
+            "GPT-4.1",
+            "o1-mini",
+            "o3",
+            "o4-mini",
+            "codex-mini-latest",
+            "chatgpt-4o-latest",
+            "text-embedding-3-large",
+            "whisper-1",
+            "tts-1",
+            "dall-e-3",
+        ] {
+            assert!(
+                is_cross_protocol_mismatch("claude", model),
+                "expected claude mismatch for {model}"
+            );
+            assert!(
+                !is_cross_protocol_mismatch("codex", model),
+                "expected codex match for {model}"
+            );
+        }
+        for model in ["claude-sonnet-4", "Claude-Opus-4-5", "claude-haiku-4-5"] {
+            assert!(
+                !is_cross_protocol_mismatch("claude", model),
+                "expected claude match for {model}"
+            );
+            assert!(
+                is_cross_protocol_mismatch("codex", model),
+                "expected codex mismatch for {model}"
+            );
+        }
+        assert!(!is_cross_protocol_mismatch("claude", "glm-5"));
+        assert!(!is_cross_protocol_mismatch("antigravity", "gpt-oss-120b"));
+    }
 
     #[test]
     fn normalizes_base_url_for_model_discovery() {

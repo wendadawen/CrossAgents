@@ -17,15 +17,8 @@ driver = "codebuddy-native"
 verified = ["2.173"]
 
 [models]
-# The ids `codebuddy --model` accepts; any id the installed CLI knows can be used.
-fallback = [
-    "default-model",
-    "hy4-preview",
-    "hy3",
-    "deepseek-v4.1-flash",
-    "glm-5.3",
-    "kimi-k3-1",
-]
+# Populated from CodeBuddy `initialize`; no preset fallback models.
+fallback = []
 efforts = ["minimal", "low", "medium", "high", "xhigh", "max"]
 
 [locate]

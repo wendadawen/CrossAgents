@@ -4,8 +4,8 @@ driver = "cursor-native"
 command = ["agent", "acp"]
 
 [models]
-# CLI model aliases; availability depends on the signed-in account.
-fallback = ["auto", "sonnet-4-thinking", "gpt-5"]
+# Populated from `agent models` for the signed-in account; no preset fallback models.
+fallback = []
 efforts = []
 
 [locate]

@@ -2,7 +2,7 @@
 //! `crossagents mcp` server into every session, and the [`AgentHost`] the orchestrator
 //! uses to manage agents.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -124,6 +124,49 @@ impl CollabSetup {
         );
         Ok(env)
     }
+
+    /// Whether `agent` is a standalone solo chat (neither spawned/recruited by a team/run,
+    /// nor claimed/leading/participating in a work team or active run).
+    async fn is_solo_session(&self, agent: &Agent) -> bool {
+        if agent.config.get("spawned_by_run").is_some()
+            || agent.config.get("recruited_for").is_some()
+        {
+            return false;
+        }
+        let store = self.accounts.store();
+        if store.claim_of(agent.id).await.ok().flatten().is_some() {
+            return false;
+        }
+        if let Ok(works) = store.list_works().await
+            && works.iter().any(|w| {
+                w.team.contains(&agent.id) || (w.lead == agent.id && !w.team.is_empty())
+            })
+        {
+            return false;
+        }
+        if let Ok(runs) = store.list_runs().await {
+            for run in runs {
+                if run.status.is_terminal() {
+                    continue;
+                }
+                if run.planner == agent.id
+                    || run.config.worker == agent.id
+                    || run.config.reviewer == Some(agent.id)
+                    || run.config.team.contains(&agent.id)
+                {
+                    return false;
+                }
+                if let Ok(tasks) = store.list_tasks(run.id).await
+                    && tasks
+                        .iter()
+                        .any(|t| t.assignee == Some(agent.id) || t.reviewer == Some(agent.id))
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 /// `account` plus each of `project` it does not set itself (names compared as the platform
@@ -192,7 +235,15 @@ impl SessionSetup for CollabSetup {
             None => crossagents_orchestrator::messaging::groups_of(agent, None),
         };
         let instructions = instructions(agent, &groups);
-        let Some((program, args)) = self.mcp_command.split_first() else {
+        let supports_mcp = self
+            .plugins
+            .driver(&agent.plugin, agent.driver.as_deref())
+            .is_ok_and(|resolved| resolved.driver.capabilities().mcp);
+        let attach_collab_mcp = supports_mcp || !self.is_solo_session(agent).await;
+        let Some((program, args)) = attach_collab_mcp
+            .then(|| self.mcp_command.split_first())
+            .flatten()
+        else {
             return Ok(SessionExtras {
                 mcp_servers: self.extra_mcp.clone(),
                 instructions: Some(instructions),
@@ -405,7 +456,9 @@ impl AgentHost for HubHost {
         }
         // A plugin without accounts (an ACP agent) runs whatever it lists.
         if !self.accounts.manages(plugin) {
-            return Ok(self.models.filter(plugin, driver.models()));
+            return Ok(self
+                .models
+                .filter_with_defaults(plugin, driver.models(), &HashSet::new()));
         }
         let accounts: Vec<_> = self
             .bus
@@ -419,7 +472,16 @@ impl AgentHost for HubHost {
             return Ok(Vec::new());
         }
         let mut models = Vec::new();
+        let mut manual = HashSet::new();
         for account in &accounts {
+            if let Some(api) = &account.api {
+                manual.extend(
+                    api.models
+                        .iter()
+                        .map(|m| m.trim().to_owned())
+                        .filter(|m| !m.is_empty()),
+                );
+            }
             if let Ok(list) = self.accounts.models(&account.id).await {
                 models.extend(list.into_iter().map(|m| m.id));
             }
@@ -430,7 +492,7 @@ impl AgentHost for HubHost {
         }
         models.sort();
         models.dedup();
-        Ok(self.models.filter(plugin, models))
+        Ok(self.models.filter_with_defaults(plugin, models, &manual))
     }
 
     async fn archive_agent(&self, agent: AgentId) -> Result<(), CoreError> {
@@ -707,5 +769,158 @@ mod tests {
             vec![pair("crossagents_egress_policy", "allow_direct")],
         );
         assert!(env.is_empty(), "{env:?}");
+    }
+
+    #[tokio::test]
+    async fn solo_antigravity_skips_collab_mcp_while_team_or_extra_mcp_keeps_it() {
+        use chrono::Utc;
+        use crossagents_core::{
+            Account, AccountProvider, AccountStatus, AgentStatus, LoginCommand, ModelInfo, Role,
+            SessionUsage, Store,
+        };
+        use crossagents_store_sqlite::SqliteStore;
+
+        struct MockAgyProvider;
+        #[async_trait]
+        impl AccountProvider for MockAgyProvider {
+            fn name(&self) -> &str {
+                "antigravity"
+            }
+            fn multi_account(&self) -> bool {
+                false
+            }
+            fn default_home(&self) -> Option<PathBuf> {
+                None
+            }
+            async fn status(&self, _: &Account) -> AccountStatus {
+                AccountStatus {
+                    logged_in: true,
+                    auth_mode: None,
+                    email: None,
+                    plan: None,
+                    subscription_until: None,
+                    rate_limits: Vec::new(),
+                    limit_reached: false,
+                    credits: None,
+                    limits: Vec::new(),
+                    reset_credits: Vec::new(),
+                    source: None,
+                    as_of: None,
+                    note: None,
+                    login_unknown: false,
+                }
+            }
+            async fn sessions(&self, _: &Account) -> Result<Vec<SessionUsage>, CoreError> {
+                Ok(Vec::new())
+            }
+            async fn models(&self, _: &Account) -> Vec<ModelInfo> {
+                Vec::new()
+            }
+            fn login_command(&self, _: &Account) -> LoginCommand {
+                unreachable!()
+            }
+            fn agent_env(&self, _: &Account) -> Vec<(String, String)> {
+                Vec::new()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let bus = Arc::new(EventBus::new(store.clone()));
+        let agy_home = dir.path().join("agy-home");
+        std::fs::create_dir_all(&agy_home).unwrap();
+        store
+            .insert_account(&Account {
+                id: "antigravity".into(),
+                provider: "antigravity".into(),
+                label: "本机登录".into(),
+                home: agy_home,
+                api: None,
+                egress: None,
+                proxy: None,
+                created_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        let accounts = Arc::new(crate::accounts::Accounts::new(
+            bus.clone(),
+            vec![Arc::new(MockAgyProvider)],
+            dir.path().join("accounts"),
+        ));
+        let setup = CollabSetup {
+            tokens: Arc::new(AgentTokens::default()),
+            accounts,
+            plugins: PluginRegistry::with_config(&BTreeMap::new()),
+            mcp_command: vec!["crossagents".into(), "mcp".into()],
+            extra_mcp: Vec::new(),
+            url: OnceLock::from("http://127.0.0.1:1".to_owned()),
+            worktrees: dir.path().join("worktrees"),
+            shims: None,
+            tool_dirs: Vec::new(),
+            orchestrator: Arc::new(OnceLock::new()),
+        };
+
+        let make_agent = |name: &str, plugin: &str, config: serde_json::Value| Agent {
+            id: AgentId::new(),
+            name: name.into(),
+            name_source: Default::default(),
+            plugin: plugin.into(),
+            driver: None,
+            model: None,
+            role: Role::Worker,
+            home: dir.path().to_path_buf(),
+            cwd: dir.path().to_path_buf(),
+            config,
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+            node: None,
+        };
+
+        // 1. Solo Antigravity chat -> no ephemeral `crossagents` MCP server attached.
+        let solo = make_agent("solo-agy", "antigravity", serde_json::json!({}));
+        store.insert_agent(&solo).await.unwrap();
+        let solo_extras = setup.prepare(&solo).await.unwrap();
+        assert!(solo_extras.mcp_servers.is_empty(), "{:?}", solo_extras.mcp_servers);
+
+        // 2. Team Antigravity session (recruited / part of a team) -> attaches `crossagents` MCP
+        //    so the driver emits the clear Chinese limitation warning.
+        let team = make_agent(
+            "team-agy",
+            "antigravity",
+            serde_json::json!({ "spawned_by_run": "run-1" }),
+        );
+        store.insert_agent(&team).await.unwrap();
+        let team_extras = setup.prepare(&team).await.unwrap();
+        assert_eq!(
+            team_extras
+                .mcp_servers
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            ["crossagents"]
+        );
+
+        // 3. Solo Antigravity chat with `[mcp.*]` extra_mcp configured -> keeps `extra_mcp`
+        //    (so user sees why per-session `[mcp.*]` cannot be mounted) without `crossagents`.
+        let mut setup_with_extra = setup;
+        setup_with_extra.extra_mcp = vec![McpServerSpec {
+            name: "custom".into(),
+            command: PathBuf::from("custom-mcp"),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        }];
+        let solo_extra_extras = setup_with_extra.prepare(&solo).await.unwrap();
+        assert_eq!(
+            solo_extra_extras
+                .mcp_servers
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>(),
+            ["custom"]
+        );
     }
 }

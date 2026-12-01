@@ -13,8 +13,8 @@ driver = "antigravity-native"
 verified = ["1.5"]
 
 [models]
-# `agy models` is the authority and needs a sign-in; these are the slugs the docs name.
-fallback = ["gemini-3.8-flash", "gemini-3.1-pro"]
+# `agy models` is the authority and needs a sign-in; no preset fallback models.
+fallback = []
 # `agy --effort` takes one of these, per model.
 efforts = ["low", "medium", "high", "xhigh", "max"]
 

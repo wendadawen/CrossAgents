@@ -93,7 +93,7 @@ impl Accounts {
     /// Drops what the hub cached about an account.
     pub(super) fn forget_account_state(&self, id: &str) {
         self.statuses.lock().unwrap().remove(id);
-        self.invalidate_model_reads(id);
+        self.clear_model_reads(id);
         self.observed.lock().unwrap().remove(id);
         self.refresh_attempts.lock().unwrap().remove(id);
         self.default_models.lock().unwrap().remove(id);
@@ -368,8 +368,8 @@ impl Accounts {
         migrate_map_key(&mut self.fingerprint_proxy.lock().unwrap(), id, &new_id);
         migrate_map_key(&mut self.risk.lock().unwrap(), id, &new_id);
         migrate_map_key(&mut self.egress_blocks.lock().unwrap(), id, &new_id);
-        self.invalidate_model_reads(id);
-        self.invalidate_model_reads(&new_id);
+        self.clear_model_reads(id);
+        self.clear_model_reads(&new_id);
         self.statuses.lock().unwrap().remove(id);
         self.statuses.lock().unwrap().remove(&new_id);
         self.refresh_attempts.lock().unwrap().remove(id);

@@ -449,7 +449,7 @@ impl AntigravitySession {
         if !spec.mcp_servers.is_empty() {
             let _ = spec.events.send(
                 SessionEventKind::Warning {
-                    message: "Antigravity CLI has no per-session MCP configuration: it reads ~/.gemini/config/mcp_config.json for every session, and --settings rejects mcpServers. The collaboration tools were not mounted for this session (`agy mcp add` adds them everywhere instead).".into(),
+                    message: "Antigravity CLI（agy）不支持按单次会话临时挂载 MCP（仅读取全局 ~/.gemini/config/mcp_config.json），因此本次会话未挂载团队协作工具；普通单聊及你全局配置的 MCP 不受影响。".into(),
                 }
                 .into(),
             );
@@ -1792,5 +1792,56 @@ cat >/dev/null
         assert_eq!(r_end.cached_input, 7824);
         assert_eq!(r_end.output, 1);
         assert_eq!(r_end.total, 10066);
+    }
+
+    #[tokio::test]
+    async fn solo_session_emits_no_mcp_warning_while_non_empty_mcp_emits_chinese_warning() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Solo session with no per-session MCP servers: zero MCP warnings.
+        let (solo_spec, mut solo_events) = spec(dir.path());
+        assert!(solo_spec.mcp_servers.is_empty());
+        let solo_session = AntigravitySession::new(
+            "solo".into(),
+            vec!["agy".into()],
+            solo_spec,
+            None,
+            Arc::default(),
+        );
+        solo_session.shutdown().await;
+        let mut solo_warnings = Vec::new();
+        while let Ok(ev) = solo_events.try_recv() {
+            if let SessionEventKind::Warning { message } = ev.kind {
+                solo_warnings.push(message);
+            }
+        }
+        assert!(solo_warnings.is_empty(), "{solo_warnings:?}");
+
+        // Team / extra-MCP session: emits the friendly Chinese warning.
+        let (mut team_spec, mut team_events) = spec(dir.path());
+        team_spec.mcp_servers.push(crossagents_core::McpServerSpec {
+            name: "crossagents".into(),
+            command: PathBuf::from("crossagents"),
+            args: vec!["mcp".into()],
+            env: std::collections::BTreeMap::new(),
+        });
+        let team_session = AntigravitySession::new(
+            "team".into(),
+            vec!["agy".into()],
+            team_spec,
+            None,
+            Arc::default(),
+        );
+        team_session.shutdown().await;
+        let mut team_warnings = Vec::new();
+        while let Ok(ev) = team_events.try_recv() {
+            if let SessionEventKind::Warning { message } = ev.kind {
+                team_warnings.push(message);
+            }
+        }
+        assert_eq!(
+            team_warnings,
+            ["Antigravity CLI（agy）不支持按单次会话临时挂载 MCP（仅读取全局 ~/.gemini/config/mcp_config.json），因此本次会话未挂载团队协作工具；普通单聊及你全局配置的 MCP 不受影响。"]
+        );
     }
 }

@@ -10,6 +10,7 @@ use std::sync::RwLock;
 use crossagents_api_types::ModelSelection;
 use crossagents_core::CoreError;
 use crossagents_plugins::PluginRegistry;
+use crossagents_plugins::api_discovery::is_cross_protocol_mismatch;
 
 use crate::accounts::Accounts;
 
@@ -67,14 +68,7 @@ impl ModelChoice {
 
         let mut selections = self.selections.write().unwrap();
         let mut next = selections.clone();
-        match normalized {
-            ModelSelection::All => {
-                next.remove(plugin);
-            }
-            other => {
-                next.insert(plugin.to_owned(), other);
-            }
-        }
+        next.insert(plugin.to_owned(), normalized);
         let text =
             serde_json::to_string_pretty(&next).map_err(|e| CoreError::Storage(e.to_string()))?;
         let tmp = self.path.with_extension("json.tmp");
@@ -90,6 +84,60 @@ impl ModelChoice {
     /// `all` narrowed by the selection for `plugin`, preserving `all`'s order.
     pub fn filter(&self, plugin: &str, all: Vec<String>) -> Vec<String> {
         match self.selection(plugin) {
+            ModelSelection::All => all,
+            ModelSelection::None => Vec::new(),
+            ModelSelection::Selected(picked) => {
+                all.into_iter().filter(|m| picked.contains(m)).collect()
+            }
+        }
+    }
+
+    /// Computes the effective selection for `plugin` over `all`:
+    /// - Explicitly saved choices in `models.json` are always honored verbatim.
+    /// - When no explicit choice is stored yet, cross-protocol mismatched relay models
+    ///   (e.g. `gpt-*` under `claude`, or `claude-*` under `codex`) are excluded by default
+    ///   unless the user manually listed them in `api.models` (`manual`).
+    pub fn effective_selection(
+        &self,
+        plugin: &str,
+        all: &[String],
+        manual: &HashSet<String>,
+    ) -> ModelSelection {
+        if let Some(explicit) = self
+            .selections
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(plugin)
+            .cloned()
+        {
+            return explicit;
+        }
+        let has_mismatched = all
+            .iter()
+            .any(|id| is_cross_protocol_mismatch(plugin, id) && !manual.contains(id));
+        if !has_mismatched {
+            return ModelSelection::All;
+        }
+        let compatible: Vec<String> = all
+            .iter()
+            .filter(|id| !is_cross_protocol_mismatch(plugin, id) || manual.contains(*id))
+            .cloned()
+            .collect();
+        if compatible.is_empty() {
+            ModelSelection::None
+        } else {
+            ModelSelection::Selected(compatible)
+        }
+    }
+
+    /// `all` narrowed by [`Self::effective_selection`], preserving `all`'s order.
+    pub fn filter_with_defaults(
+        &self,
+        plugin: &str,
+        all: Vec<String>,
+        manual: &HashSet<String>,
+    ) -> Vec<String> {
+        match self.effective_selection(plugin, &all, manual) {
             ModelSelection::All => all,
             ModelSelection::None => Vec::new(),
             ModelSelection::Selected(picked) => {
@@ -162,13 +210,78 @@ mod tests {
         assert_eq!(reloaded_none.selection("codebuddy"), ModelSelection::None);
         assert!(reloaded_none.filter("codebuddy", all()).is_empty());
 
-        // Setting back to All removes the entry.
+        // Setting back to All persists `All` and reloads as `All`.
         reloaded_none
             .set_selection("codebuddy", ModelSelection::All)
             .unwrap();
         assert_eq!(
             ModelChoice::load(path).selection("codebuddy"),
             ModelSelection::All
+        );
+    }
+
+    #[test]
+    fn relay_cross_protocol_models_are_excluded_by_default_unless_manual_or_explicitly_toggled() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.json");
+        let choice = ModelChoice::load(path.clone());
+        let relay_all = vec!["claude-sonnet-4".to_owned(), "gpt-5".to_owned()];
+
+        // Default (no entry in models.json, no manual api.models): `gpt-5` excluded under `claude`.
+        let no_manual = HashSet::new();
+        assert_eq!(
+            choice.effective_selection("claude", &relay_all, &no_manual),
+            ModelSelection::Selected(vec!["claude-sonnet-4".to_owned()])
+        );
+        assert_eq!(
+            choice.filter_with_defaults("claude", relay_all.clone(), &no_manual),
+            ["claude-sonnet-4"]
+        );
+
+        // Symmetric check for `codex` with `claude-*` models.
+        let codex_all = vec!["gpt-5.2-codex".to_owned(), "claude-sonnet-4".to_owned()];
+        assert_eq!(
+            choice.filter_with_defaults("codex", codex_all.clone(), &no_manual),
+            ["gpt-5.2-codex"]
+        );
+
+        // Manual `api.models` listing `gpt-5` honors it by default.
+        let manual = HashSet::from(["gpt-5".to_owned()]);
+        assert_eq!(
+            choice.effective_selection("claude", &relay_all, &manual),
+            ModelSelection::All
+        );
+        assert_eq!(
+            choice.filter_with_defaults("claude", relay_all.clone(), &manual),
+            ["claude-sonnet-4", "gpt-5"]
+        );
+
+        // Explicitly toggling `gpt-5` ON via `set_selection` (`Selected` or `All`) honors it even
+        // without manual `api.models`, and persists across reload.
+        choice
+            .set_selection(
+                "claude",
+                ModelSelection::Selected(vec!["claude-sonnet-4".into(), "gpt-5".into()]),
+            )
+            .unwrap();
+        let reloaded = ModelChoice::load(path.clone());
+        assert_eq!(
+            reloaded.filter_with_defaults("claude", relay_all.clone(), &no_manual),
+            ["claude-sonnet-4", "gpt-5"]
+        );
+
+        // Clicking "Enable All" (`ModelSelection::All`) also persists and keeps `gpt-5` enabled.
+        reloaded
+            .set_selection("claude", ModelSelection::All)
+            .unwrap();
+        let reloaded_all = ModelChoice::load(path);
+        assert_eq!(
+            reloaded_all.effective_selection("claude", &relay_all, &no_manual),
+            ModelSelection::All
+        );
+        assert_eq!(
+            reloaded_all.filter_with_defaults("claude", relay_all, &no_manual),
+            ["claude-sonnet-4", "gpt-5"]
         );
     }
 }

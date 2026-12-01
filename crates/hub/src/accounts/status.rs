@@ -11,7 +11,7 @@ use crossagents_core::{
 
 use super::crud::session_owners;
 use super::judge::{Fit, Health, expiring_of, judge_for_model_with_top, matching_top_group};
-use super::models::{cached_fresh_model_ids, is_model_read_loading, set_claude_default_model};
+use super::models::{cached_fresh_model_ids, clear_if_logged_out, is_model_read_loading, set_claude_default_model};
 use super::{
     Accounts, ORIGIN_CROSSAGENTS, OVERVIEW_PROBE_WAIT, Observation, RiskRecords, STATUS_TTL,
     Statuses, account_of,
@@ -224,6 +224,7 @@ impl Accounts {
                 let effective = self.with_effective_proxy(&account);
                 let fresh = provider.status(&effective).await;
                 let (status, _, signal) = record_status(&self.statuses, id, fresh);
+                clear_if_logged_out(&self.model_reads, id, &status);
                 if let Some(signal) = signal {
                     self.record_risk(id, signal).await;
                 }
@@ -473,18 +474,15 @@ impl Accounts {
         let risk = self.risk.clone();
         tokio::spawn(async move {
             let fresh = provider.status(&account).await;
-            let (_, changed, signal) = record_status(&statuses, &account.id, fresh);
+            let (recorded, changed, signal) = record_status(&statuses, &account.id, fresh);
+            clear_if_logged_out(&model_reads, &account.id, &recorded);
             if let Some(signal) = signal {
                 // A login that fell away is a risk signal: pause and stop, never retry.
                 record_risk_signal(&bus, &risk, &account.id, signal).await;
             }
             refreshing.lock().unwrap().remove(&account.id);
             if changed {
-                let _ = bus
-                    .publish(EventKind::AccountQuotaUpdated {
-                        id: account.id.clone(),
-                    })
-                    .await;
+                let _ = bus.publish(EventKind::AccountQuotaUpdated { id: account.id.clone() }).await;
             }
             // Claude's initialize list is explicitly default-first; aliases such as
             // `default` do not identify a model and must not exclude other groups.

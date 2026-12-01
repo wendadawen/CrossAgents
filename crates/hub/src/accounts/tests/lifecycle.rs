@@ -233,7 +233,8 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     assert_eq!(speeds["new-account-model"][0].id, "priority");
     assert_eq!(speeds["new-account-model"][0].name, "Fast");
     assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
-    // Plugin install/uninstall/refresh and successful login discard the account list.
+    // Plugin install/uninstall/refresh and successful login mark the account list stale (SWR):
+    // prior models remain visible while the background re-probe runs.
     for kind in [
         EventKind::PluginChanged {
             name: "qoder".into(),
@@ -246,7 +247,10 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     ] {
         let event = bus.publish(kind).await.unwrap();
         accounts.on_event(&event).await;
-        assert!(accounts.offered_models("qoder").await.is_empty());
+        assert_eq!(
+            accounts.offered_models("qoder").await,
+            ["new-account-model"]
+        );
         provider.gate.add_permits(1);
         wait_for(|| {
             accounts
@@ -268,6 +272,142 @@ async fn offered_models_is_nonblocking_coalesced_and_account_scoped() {
     // A different hub owns a different cache, even with the same account id.
     let (other, _, _other_dir, _) = accounts_with_any(provider.clone()).await;
     assert!(other.offered_models("qoder").await.is_empty());
+}
+
+#[tokio::test]
+async fn visibility_toggle_does_not_clear_cached_models_and_refresh_uses_swr() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct SwrProvider {
+        model_reads: AtomicUsize,
+        forget_calls: AtomicUsize,
+        gate: tokio::sync::Semaphore,
+        phase: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl AccountProvider for SwrProvider {
+        fn name(&self) -> &str {
+            "antigravity"
+        }
+        fn multi_account(&self) -> bool {
+            false
+        }
+        fn default_home(&self) -> Option<PathBuf> {
+            None
+        }
+        async fn status(&self, account: &Account) -> AccountStatus {
+            PrintLogin {
+                logged_in: true,
+                url: "",
+            }
+            .status(account)
+            .await
+        }
+        async fn sessions(&self, _: &Account) -> Result<Vec<SessionUsage>, CoreError> {
+            Ok(Vec::new())
+        }
+        async fn models(&self, _: &Account) -> Vec<ModelInfo> {
+            self.model_reads.fetch_add(1, Ordering::SeqCst);
+            self.gate.acquire().await.unwrap().forget();
+            let list = if self.phase.load(Ordering::SeqCst) == 0 {
+                vec!["gemini-3.8-flash", "gemini-3.1-pro"]
+            } else {
+                vec!["gemini-3.8-flash", "gemini-3.1-pro", "claude-sonnet-4"]
+            };
+            list.into_iter()
+                .map(|id| ModelInfo {
+                    id: id.into(),
+                    name: id.into(),
+                    description: None,
+                    context_window: None,
+                    credit_multiplier: None,
+                    speeds: Vec::new(),
+                    efforts: None,
+                })
+                .collect()
+        }
+        fn login_command(&self, _: &Account) -> LoginCommand {
+            panic!("no login")
+        }
+        fn forget_status(&self, _: &Account) {
+            self.forget_calls.fetch_add(1, Ordering::SeqCst);
+        }
+        fn agent_env(&self, _: &Account) -> Vec<(String, String)> {
+            Vec::new()
+        }
+    }
+
+    let provider = Arc::new(SwrProvider {
+        model_reads: AtomicUsize::new(0),
+        forget_calls: AtomicUsize::new(0),
+        gate: tokio::sync::Semaphore::new(1),
+        phase: AtomicUsize::new(0),
+    });
+    let (accounts, _bus, _dir, account) = accounts_with_any(provider.clone()).await;
+    accounts.watch();
+
+    // Cold read returns [] and triggers 1 background probe, which completes to 2 models.
+    assert!(accounts.offered_models("antigravity").await.is_empty());
+    wait_for(|| {
+        accounts
+            .model_reads
+            .lock()
+            .unwrap()
+            .entries
+            .get(&account.id)
+            .is_some_and(|r| !r.loading)
+    })
+    .await;
+    assert_eq!(
+        accounts.offered_models("antigravity").await,
+        ["gemini-3.8-flash", "gemini-3.1-pro"]
+    );
+    assert_eq!(provider.model_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.forget_calls.load(Ordering::SeqCst), 0);
+
+    // Toggling visibility (set_plugin_models) emits PluginChanged for SSE clients,
+    // without wiping `model_reads`, without `forget_status`, and without re-probing.
+    accounts
+        .publish_plugin_visibility_changed("antigravity")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        accounts.offered_models("antigravity").await,
+        ["gemini-3.8-flash", "gemini-3.1-pro"]
+    );
+    assert_eq!(provider.model_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.forget_calls.load(Ordering::SeqCst), 0);
+
+    // Explicit refresh marks entry stale (SWR): prior models stay visible immediately while
+    // the new background probe is blocked on the semaphore, then swap cleanly once ready.
+    provider.phase.store(1, Ordering::SeqCst);
+    accounts.invalidate_model_reads(&account.id);
+    assert_eq!(
+        accounts.offered_models("antigravity").await,
+        ["gemini-3.8-flash", "gemini-3.1-pro"]
+    );
+    wait_for(|| provider.model_reads.load(Ordering::SeqCst) == 2).await;
+    assert_eq!(
+        accounts.offered_models("antigravity").await,
+        ["gemini-3.8-flash", "gemini-3.1-pro"]
+    );
+    provider.gate.add_permits(1);
+    wait_for(|| {
+        accounts
+            .model_reads
+            .lock()
+            .unwrap()
+            .entries
+            .get(&account.id)
+            .is_some_and(|r| !r.loading)
+    })
+    .await;
+    assert_eq!(
+        accounts.offered_models("antigravity").await,
+        ["gemini-3.8-flash", "gemini-3.1-pro", "claude-sonnet-4"]
+    );
 }
 
 #[tokio::test]

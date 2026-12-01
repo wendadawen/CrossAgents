@@ -297,10 +297,28 @@ impl Accounts {
         });
     }
 
+    /// Publishes `EventKind::PluginChanged` for a user visibility toggle (`models.json`)
+    /// without triggering `Accounts::on_event` to mark cached models stale or forget CLI
+    /// status.
+    pub async fn publish_plugin_visibility_changed(&self, name: &str) -> Result<(), CoreError> {
+        let _gate = self.discovery_events.gate.lock().await;
+        let event = self
+            .bus
+            .publish(EventKind::PluginChanged {
+                name: name.to_owned(),
+            })
+            .await?;
+        record_ignored_plugin_changed_seq(&self.discovery_events, event.seq);
+        Ok(())
+    }
+
     pub(super) async fn on_event(&self, event: &Event) {
         match &event.kind {
-            EventKind::AccountLoginFinished { id, .. } | EventKind::AccountRemoved { id } => {
+            EventKind::AccountLoginFinished { id, ok: true, .. } => {
                 self.invalidate_model_reads(id);
+            }
+            EventKind::AccountRemoved { id } => {
+                self.clear_model_reads(id);
             }
             EventKind::AgentRateLimits { id, limits } => {
                 if let Some(account) = self.observe(*id, limits).await {
@@ -340,6 +358,18 @@ impl Accounts {
     }
 }
 
+fn record_ignored_plugin_changed_seq(discovery: &DiscoveryEventState, seq: u64) {
+    let mut seqs = discovery
+        .ignored_plugin_changed_seqs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seqs.len() >= 256 {
+        let cutoff = seq.saturating_sub(256);
+        seqs.retain(|&s| s >= cutoff);
+    }
+    seqs.insert(seq);
+}
+
 pub(super) async fn publish_discovery_plugin_changed(
     bus: &EventBus,
     discovery: &DiscoveryEventState,
@@ -352,12 +382,7 @@ pub(super) async fn publish_discovery_plugin_changed(
         })
         .await
     {
-        let mut seqs = discovery.ignored_plugin_changed_seqs.lock().unwrap();
-        if seqs.len() >= 256 {
-            let cutoff = event.seq.saturating_sub(256);
-            seqs.retain(|&s| s >= cutoff);
-        }
-        seqs.insert(event.seq);
+        record_ignored_plugin_changed_seq(discovery, event.seq);
     }
 }
 

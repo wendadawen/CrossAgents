@@ -209,19 +209,12 @@ impl CursorAccounts {
         (status, models)
     }
 
-    /// The models the login may use, as the CLI lists them; the description's list when
-    /// that fails (a login the CLI cannot ask, a CLI that does not know the command).
+    /// The models the login may use, as the CLI lists them; empty when the CLI
+    /// has not reported any models yet.
     async fn read_models(&self, account: &Account) -> Vec<ModelInfo> {
         match self.output(account, &["models"]).await {
-            Ok(text) => {
-                let models = models_of(&text);
-                if models.is_empty() {
-                    fallback_models()
-                } else {
-                    models
-                }
-            }
-            Err(_) => fallback_models(),
+            Ok(text) => models_of(&text),
+            Err(_) => Vec::new(),
         }
     }
 
@@ -664,27 +657,6 @@ fn models_of(text: &str) -> Vec<ModelInfo> {
     models
 }
 
-/// The list `crates/plugins/agents/cursor.toml` names, for a login the CLI cannot list.
-fn fallback_models() -> Vec<ModelInfo> {
-    crate::builtin::config("cursor")
-        .map(|config| {
-            config
-                .models
-                .iter()
-                .map(|id| ModelInfo {
-                    id: id.clone(),
-                    name: id.clone(),
-                    description: None,
-                    context_window: None,
-                    credit_multiplier: None,
-                    speeds: Vec::new(),
-                    efforts: None,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// `text` without ANSI escape sequences (the model list's colours).
 fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -738,8 +710,7 @@ impl AccountProvider for CursorAccounts {
         Ok(Vec::new())
     }
 
-    /// The models the CLI listed when the status was last read; the description's list
-    /// when it could not.
+    /// The models the CLI listed when the status was last read; empty when none were probed.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
         if !self.live.contains(account) {
             self.status(account).await;
@@ -747,8 +718,7 @@ impl AccountProvider for CursorAccounts {
         self.live
             .get_any(account)
             .map(|(_, models)| models)
-            .filter(|models| !models.is_empty())
-            .unwrap_or_else(fallback_models)
+            .unwrap_or_default()
     }
 
     /// `agent login`, told not to open the browser: it prints the page on stdout and waits
@@ -876,22 +846,15 @@ mod tests {
         assert!(models_of("Error: Authentication required.").is_empty());
     }
 
-    #[test]
-    fn the_fallback_is_the_descriptions_list() {
-        let ids: Vec<String> = fallback_models().into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["auto", "sonnet-4-thinking", "gpt-5"]);
-    }
-
     #[tokio::test]
-    async fn a_missing_cli_is_reported_and_models_fall_back() {
+    async fn a_missing_cli_is_reported_and_returns_no_fallback_models() {
         let home = tempfile::tempdir().unwrap();
         let provider = CursorAccounts::new(None);
         let status = provider.status(&account(home.path())).await;
         assert!(!status.logged_in);
         assert!(status.note.unwrap().contains("not installed"));
         let models = provider.models(&account(home.path())).await;
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "auto");
+        assert!(models.is_empty(), "{models:?}");
     }
 
     /// The endpoint sends epoch milliseconds and percentages as either JSON numbers or

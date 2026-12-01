@@ -653,7 +653,7 @@ mod tests {
             claude.command,
             ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
         );
-        assert_eq!(claude.models, ["opus", "sonnet", "haiku"]);
+        assert!(claude.models.is_empty());
         assert_eq!(claude.efforts, ["low", "medium", "high", "xhigh", "max"]);
         assert_eq!(claude.model_env.as_deref(), Some("ANTHROPIC_MODEL"));
         assert_eq!(claude.driver, Some(DriverKind::ClaudeNative));
@@ -672,17 +672,7 @@ mod tests {
 
         let codebuddy = builtin::config("codebuddy").unwrap();
         assert!(codebuddy.command.is_empty());
-        assert_eq!(
-            codebuddy.models,
-            [
-                "default-model",
-                "hy4-preview",
-                "hy3",
-                "deepseek-v4.1-flash",
-                "glm-5.3",
-                "kimi-k3-1"
-            ]
-        );
+        assert!(codebuddy.models.is_empty());
         assert_eq!(
             codebuddy.efforts,
             ["minimal", "low", "medium", "high", "xhigh", "max"]
@@ -764,8 +754,8 @@ mod tests {
         let claude = registry.config("claude").unwrap();
         assert_eq!(claude.min_version.as_deref(), Some("3.0.0"));
         assert_eq!(claude.verified, ["3.0"]);
-        // Launch commands and models are the built-in's, untouched.
-        assert_eq!(claude.models, ["opus", "sonnet", "haiku"]);
+        // Launch commands and empty default models are the built-in's, untouched.
+        assert!(claude.models.is_empty());
     }
 
     #[test]
@@ -798,10 +788,7 @@ mod tests {
                 "qoder",
             ]
         );
-        assert_eq!(
-            registry.get("claude").unwrap().models(),
-            ["opus", "sonnet", "haiku"]
-        );
+        assert!(registry.get("claude").unwrap().models().is_empty());
         assert_eq!(registry.config("claude").unwrap().command, ["my-claude"]);
         assert!(registry.get("nope").is_none());
     }
@@ -905,7 +892,7 @@ mod tests {
         let capabilities = driver.capabilities();
         assert!(capabilities.streaming && capabilities.resume && capabilities.fork);
         assert!(capabilities.permission_callback && capabilities.mcp);
-        assert!(!driver.models().is_empty());
+        assert!(driver.models().is_empty());
         // Without a native command it finds the CLI itself.
         assert!(
             registry
@@ -924,7 +911,7 @@ mod tests {
         assert!(driver.capabilities().resume && driver.capabilities().mcp);
         // `result.usage` gives the driver per-turn tokens; per-action permissions do not exist.
         assert!(!driver.capabilities().permission_callback && driver.capabilities().usage);
-        assert!(!driver.models().is_empty());
+        assert!(driver.models().is_empty());
         let config = registry.config("cursor").unwrap();
         assert!(config.efforts.is_empty());
         assert_eq!(config.command, ["agent", "acp"]);
@@ -1039,7 +1026,7 @@ mod tests {
                 && caps.compaction
         );
         assert!(!caps.steer);
-        assert!(!driver.models().is_empty());
+        assert!(driver.models().is_empty());
         let config = registry.config("qoder").unwrap();
         assert_eq!(
             config.efforts,

@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use crossagents_api_types::{
     CliInfo, CliInstallAccepted, ListPluginsResponse, PluginInfo, SetPluginModelsRequest,
 };
-use crossagents_core::{CoreError, DriverKind, EventKind};
+use crossagents_core::{CoreError, DriverKind};
 use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
@@ -72,11 +72,16 @@ async fn plugin_info(state: &AppState, d: &dyn crossagents_core::Driver) -> Plug
     } else {
         reported.clone()
     };
-    let selection = state.models.selection(name);
+    let manual = if below_minimum {
+        std::collections::HashSet::new()
+    } else {
+        state.accounts.manual_models(name).await
+    };
+    let selection = state.models.effective_selection(name, &all, &manual);
     // A CLI this machine does not have runs nothing unless an account already reported
     // discovered models (e.g. a relay account before the local CLI probe finishes).
     let models = if !below_minimum && (d.installed() || !reported.is_empty()) {
-        state.models.filter(name, all.clone())
+        state.models.filter_with_defaults(name, all.clone(), &manual)
     } else {
         Vec::new()
     };
@@ -193,10 +198,7 @@ pub(super) async fn set_plugin_models(
             id: name.clone(),
         })?;
     state.models.set_selection(&name, req.selection)?;
-    state
-        .bus
-        .publish(EventKind::PluginChanged { name: name.clone() })
-        .await?;
+    state.accounts.publish_plugin_visibility_changed(&name).await?;
     Ok(Json(plugin_info(&state, driver.as_ref()).await))
 }
 
@@ -245,11 +247,13 @@ pub(super) async fn self_check_plugin(
         id: name.clone(),
     })?;
     // The cheapest model it offers here, else whatever the CLI picks by itself.
+    let manual = state.accounts.manual_models(&name).await;
     let model = state
         .models
-        .filter(
+        .filter_with_defaults(
             &name,
             crate::plugins::models::available(registry, &state.accounts, &name).await,
+            &manual,
         )
         .into_iter()
         .find(|model| model.contains("haiku") || model.contains("mini"));

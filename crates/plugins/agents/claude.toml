@@ -18,8 +18,8 @@ min_version = "2.0.0"
 verified = ["2.1"]
 
 [models]
-# `claude --model` takes these names.
-fallback = ["opus", "sonnet", "haiku"]
+# Populated from `claude` probe or relay `/v1/models`; no preset fallback models.
+fallback = []
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
 [locate]

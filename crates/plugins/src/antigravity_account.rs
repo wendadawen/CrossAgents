@@ -64,7 +64,8 @@ pub struct AntigravityAccounts {
     cli: CliLookup,
     /// How to start the login helper (`<crossagents> agy-login`), when the hub has one.
     login: Option<Vec<String>>,
-    /// The description's model list, for when the CLI cannot be asked.
+    /// No preset fallback models: unused, kept only for test constructor compatibility.
+    #[allow(dead_code)]
     models: Vec<String>,
     live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
     model_epoch: std::sync::atomic::AtomicU64,
@@ -360,27 +361,15 @@ impl AccountProvider for AntigravityAccounts {
         {
             return models.clone();
         }
-        let (_, models, _) = self.probe(account).await;
+        let (_, models, note) = self.probe(account).await;
         if !models.is_empty() {
             *cache = Some((Instant::now(), key, models.clone()));
             return models;
         }
-        // The description's list stands in when the CLI listed nothing (signed out).
-        let models = self
-            .models
-            .iter()
-            .map(|id| ModelInfo {
-                name: id.clone(),
-                id: id.clone(),
-                description: None,
-                context_window: None,
-                credit_multiplier: None,
-                speeds: Vec::new(),
-                efforts: None,
-            })
-            .collect::<Vec<_>>();
-        *cache = Some((Instant::now(), key, models.clone()));
-        models
+        if note.as_deref() == Some(SIGN_IN_NOTE) {
+            *cache = Some((Instant::now(), key, Vec::new()));
+        }
+        Vec::new()
     }
 
     /// `<crossagents> agy-login --command <agy> --port <n>`: the helper serves the page the
@@ -745,14 +734,9 @@ else process.exit(1);
         let status = accounts.status(&account(home.path())).await;
         assert!(!status.logged_in);
         assert_eq!(status.note.as_deref(), Some(NOT_INSTALLED));
-        // The description's list stands in when the CLI cannot be asked.
-        let models: Vec<_> = accounts
-            .models(&account(home.path()))
-            .await
-            .into_iter()
-            .map(|m| m.id)
-            .collect();
-        assert_eq!(models, ["gemini-3.8-flash"]);
+        // Never returns hardcoded/preset fallback models when the CLI cannot be asked.
+        let models = accounts.models(&account(home.path())).await;
+        assert!(models.is_empty(), "{models:?}");
     }
 
     #[tokio::test]

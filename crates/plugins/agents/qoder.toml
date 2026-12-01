@@ -14,14 +14,8 @@ command = ["qodercli", "--acp"]
 verified = ["1.1"]
 
 [models]
-# Built-in Qoder model presets (`qodercli --list-models` replaces this once signed in).
-fallback = [
-    "auto",
-    "ultimate",
-    "performance",
-    "efficient",
-    "lite",
-]
+# Populated from `qodercli --list-models`; no preset fallback models.
+fallback = []
 efforts = ["none", "low", "medium", "high", "xhigh", "max"]
 
 [locate]

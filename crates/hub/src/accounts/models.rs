@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -25,15 +25,30 @@ impl ModelReads {
         (self.epoch, self.generations.get(id).copied().unwrap_or(0))
     }
 
+    /// Marks `id`'s cached model list stale (SWR) so the next read triggers a background
+    /// refresh while continuing to serve the previously discovered models until it finishes.
     pub(super) fn invalidate(&mut self, id: &str) {
-        self.entries.remove(id);
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.stale = true;
+        }
         let entry = self.generations.entry(id.to_owned()).or_insert(0);
         *entry += 1;
     }
 
+    /// Marks all cached model lists stale (SWR) while keeping previously discovered models
+    /// visible until re-probed.
     pub(super) fn invalidate_all(&mut self) {
-        self.entries.clear();
+        for entry in self.entries.values_mut() {
+            entry.stale = true;
+        }
         self.epoch += 1;
+    }
+
+    /// Removes `id`'s cached models completely (used when an account is removed or logged out).
+    pub(super) fn clear(&mut self, id: &str) {
+        self.entries.remove(id);
+        let entry = self.generations.entry(id.to_owned()).or_insert(0);
+        *entry += 1;
     }
 }
 
@@ -42,6 +57,7 @@ pub(super) struct ModelRead {
     pub(super) ticket: u64,
     pub(super) at: Instant,
     pub(super) loading: bool,
+    pub(super) stale: bool,
     pub(super) models: Vec<String>,
     pub(super) infos: Vec<ModelInfo>,
     pub(super) efforts: BTreeMap<String, Vec<String>>,
@@ -88,10 +104,15 @@ pub(super) fn set_claude_default_model(
     account_id: &str,
     ids: &[String],
 ) {
+    let is_named = |m: &&str| !matches!(*m, "" | "default" | "auto");
     let resolved = ids
-        .first()
+        .iter()
         .map(String::as_str)
-        .filter(|m| !matches!(*m, "" | "default" | "auto"));
+        .find(|m| {
+            is_named(m)
+                && !crossagents_plugins::api_discovery::is_cross_protocol_mismatch("claude", m)
+        })
+        .or_else(|| ids.first().map(String::as_str).filter(is_named));
     let mut defaults = defaults.lock().unwrap();
     match resolved {
         Some(model) => {
@@ -112,7 +133,7 @@ pub(super) fn cached_fresh_model_ids(
     reads
         .entries
         .get(&account.id)
-        .filter(|r| !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL)
+        .filter(|r| !r.stale && !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL)
         .map(|r| r.models.clone())
 }
 
@@ -125,7 +146,7 @@ pub(super) fn is_model_read_loading(
     reads
         .entries
         .get(&account.id)
-        .is_some_and(|r| r.loading && r.identity == identity)
+        .is_some_and(|r| !r.stale && r.loading && r.identity == identity)
 }
 
 async fn notify_models_updated(
@@ -145,9 +166,26 @@ async fn notify_models_updated(
     }
 }
 
+pub(super) fn clear_if_logged_out(
+    model_reads: &StdMutex<ModelReads>,
+    id: &str,
+    status: &crossagents_core::AccountStatus,
+) {
+    if !status.logged_in && !status.login_unknown {
+        model_reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear(id);
+    }
+}
+
 impl Accounts {
     pub(super) fn invalidate_model_reads(&self, id: &str) {
         self.model_reads.lock().unwrap().invalidate(id);
+    }
+
+    pub(super) fn clear_model_reads(&self, id: &str) {
+        self.model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear(id);
     }
 
     pub(super) fn fresh_cached_model_infos(&self, effective: &Account) -> Option<Vec<ModelInfo>> {
@@ -156,7 +194,7 @@ impl Accounts {
         reads
             .entries
             .get(&effective.id)
-            .filter(|r| !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL)
+            .filter(|r| !r.stale && !r.loading && r.identity == identity && r.at.elapsed() < STATUS_TTL)
             .map(|r| r.infos.clone())
     }
 
@@ -216,7 +254,7 @@ impl Accounts {
             } else {
                 read.models.clone()
             };
-            if read.loading || read.at.elapsed() < STATUS_TTL {
+            if !read.stale && (read.loading || read.at.elapsed() < STATUS_TTL) {
                 return visible;
             }
         }
@@ -239,6 +277,7 @@ impl Accounts {
                 ticket,
                 at: Instant::now(),
                 loading: true,
+                stale: false,
                 models: previous,
                 infos: previous_infos,
                 efforts: previous_efforts,
@@ -248,6 +287,7 @@ impl Accounts {
         drop(reads);
         let provider = provider.clone();
         let cache = self.model_reads.clone();
+        let statuses = self.statuses.clone();
         let bus = self.bus.clone();
         let discovery_events = self.discovery_events.clone();
         let defaults = self.default_models.clone();
@@ -255,6 +295,11 @@ impl Accounts {
             // No vendor CLI or network query is on GET /plugins' critical path.
             let result =
                 tokio::time::timeout(Duration::from_secs(30), provider.models(&account)).await;
+            let logged_out = statuses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&account.id)
+                .is_some_and(|(_, status)| !status.logged_in && !status.login_unknown);
             let update = {
                 let mut reads = cache.lock().unwrap();
                 let Some(read) = reads
@@ -265,22 +310,29 @@ impl Accounts {
                     return;
                 };
                 read.loading = false;
+                read.stale = false;
                 read.at = Instant::now();
                 match result {
                     Ok(result) => {
                         let (ids, infos, efforts, speeds) = extract_model_fields(result);
-                        let changed = read.models != ids
-                            || read.efforts != efforts
-                            || read.speeds != speeds;
-                        let has_models = !ids.is_empty();
-                        if account.provider == "claude" {
-                            set_claude_default_model(&defaults, &account.id, &ids);
+                        // Keep prior non-empty real models if a CLI probe transiently yields
+                        // empty while the account has not logged out.
+                        if ids.is_empty() && !read.models.is_empty() && account.api.is_none() && !logged_out {
+                            None
+                        } else {
+                            let changed = read.models != ids
+                                || read.efforts != efforts
+                                || read.speeds != speeds;
+                            let has_models = !ids.is_empty();
+                            if account.provider == "claude" {
+                                set_claude_default_model(&defaults, &account.id, &ids);
+                            }
+                            read.models = ids;
+                            read.infos = infos;
+                            read.efforts = efforts;
+                            read.speeds = speeds;
+                            changed.then_some(has_models)
                         }
-                        read.models = ids;
-                        read.infos = infos;
-                        read.efforts = efforts;
-                        read.speeds = speeds;
-                        changed.then_some(has_models)
                     }
                     Err(_) => None,
                 }
@@ -328,6 +380,7 @@ impl Accounts {
                         ticket,
                         at: Instant::now(),
                         loading: false,
+                        stale: false,
                         models: ids.clone(),
                         infos,
                         efforts,
@@ -383,6 +436,20 @@ impl Accounts {
             return read.models.clone();
         }
         manual_api_models(&effective)
+    }
+
+    /// Manually listed `api.models` across all relay accounts of `plugin`.
+    pub(crate) async fn manual_models(&self, plugin: &str) -> HashSet<String> {
+        let Ok(accounts) = self.store().list_accounts().await else {
+            return HashSet::new();
+        };
+        accounts
+            .into_iter()
+            .filter(|a| a.provider == plugin)
+            .flat_map(|a| manual_api_models(&a))
+            .map(|m| m.trim().to_owned())
+            .filter(|m| !m.is_empty())
+            .collect()
     }
 
     /// The model ids `plugin`'s logins report, each once, in the order the first login to
