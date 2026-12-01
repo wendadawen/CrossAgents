@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { placeFloating } from "./floating.ts";
+import { getVisualViewportBox, placeFloating } from "./floating.ts";
 import styles from "./Menu.module.css";
 
 export type MenuItem =
@@ -19,7 +19,7 @@ export type MenuProps = {
 /** A pop-up list under (or over) its anchor. Render it only while it is open. */
 export function Menu({ anchorRef, items, onClose, align = "end" }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxWidth: number; maxHeight: number } | null>(null);
 
   useLayoutEffect(() => {
     const menu = ref.current;
@@ -30,10 +30,10 @@ export function Menu({ anchorRef, items, onClose, align = "end" }: MenuProps) {
     const p = placeFloating(
       { top: a.top, left: a.left, width: a.width, height: a.height },
       { width: m.width, height: m.height },
-      { width: window.innerWidth, height: window.innerHeight },
+      getVisualViewportBox(),
       { align },
     );
-    setPos({ top: p.top, left: p.left });
+    setPos({ top: p.top, left: p.left, maxWidth: p.maxWidth, maxHeight: p.maxHeight });
   }, [anchorRef, align, items.length]);
 
   const onCloseRef = useRef(onClose);
@@ -79,7 +79,11 @@ export function Menu({ anchorRef, items, onClose, align = "end" }: MenuProps) {
       ref={ref}
       className={styles.pop}
       role="menu"
-      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: "hidden" }}
+      style={
+        pos
+          ? { top: pos.top, left: pos.left, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }
+          : { top: 0, left: 0, visibility: "hidden" }
+      }
       onKeyDown={onKeyDown}
     >
       {items.map((item, i) =>

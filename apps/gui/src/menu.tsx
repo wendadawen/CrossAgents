@@ -15,6 +15,7 @@ import { filterMenu } from "./lib/menuSearch";
 import { isImeEvent } from "./lib/ime";
 import { useBackHandler } from "./lib/useBackHandler";
 import { isTouchPrimary } from "./lib/useInputMode";
+import { getVisualViewportBox, type ViewportBox } from "./ui/floating";
 
 export type MenuItem =
   | {
@@ -43,30 +44,36 @@ const EDGE = 8;
 /** The tallest a menu gets, room permitting (as `.menu` in styles.css). */
 const MAX_HEIGHT = 360;
 
-export type MenuPlace = { top?: number; bottom?: number; left: number; maxHeight: number; up: boolean };
+export type MenuPlace = { top?: number; bottom?: number; left: number; maxWidth: number; maxHeight: number; up: boolean };
 
 /**
  * Where a menu of `size` goes next to an `anchor` rectangle in a `view`port: on the preferred
  * side (`up` or below) unless the other side has more room for it, aligned to the anchor's left
- * or right edge and kept inside the viewport, no taller than the room on its side. Pure.
+ * or right edge and kept inside the visual viewport, no taller than the room on its side. Pure.
  */
 export function placeMenu(
   anchor: { top: number; bottom: number; left: number; right: number },
   size: { width: number; height: number },
-  view: { width: number; height: number },
+  view: ViewportBox,
   { align, up }: { align: "left" | "right"; up?: boolean },
 ): MenuPlace {
+  const vLeft = view.offsetLeft ?? 0;
+  const vTop = view.offsetTop ?? 0;
+  const maxWidth = Math.max(0, view.width - EDGE * 2);
+  const effectiveWidth = Math.min(size.width, maxWidth);
   const want = Math.min(size.height, MAX_HEIGHT);
-  const below = view.height - anchor.bottom - GAP - EDGE;
-  const above = anchor.top - GAP - EDGE;
+  const below = Math.max(0, vTop + view.height - anchor.bottom - GAP - EDGE);
+  const above = Math.max(0, anchor.top - GAP - vTop - EDGE);
   const goUp = up ? above >= want || above >= below : below < want && above > below;
   const room = Math.max(0, goUp ? above : below);
   const maxHeight = Math.min(MAX_HEIGHT, room);
-  const raw = align === "right" ? anchor.right - size.width : anchor.left;
-  const left = Math.max(EDGE, Math.min(raw, view.width - size.width - EDGE));
-  return goUp
-    ? { bottom: view.height - anchor.top + GAP, left, maxHeight, up: true }
-    : { top: anchor.bottom + GAP, left, maxHeight, up: false };
+  const effectiveHeight = Math.min(size.height, maxHeight);
+  const rawLeft = align === "right" ? anchor.right - effectiveWidth : anchor.left;
+  const left = Math.max(vLeft + EDGE, Math.min(rawLeft, vLeft + view.width - effectiveWidth - EDGE));
+  const top = goUp
+    ? Math.max(vTop + EDGE, anchor.top - GAP - effectiveHeight)
+    : Math.min(anchor.bottom + GAP, Math.max(vTop + EDGE, vTop + view.height - EDGE - effectiveHeight));
+  return { top, left, maxWidth, maxHeight, up: goUp };
 }
 
 export function ChipMenu({
@@ -119,16 +126,17 @@ export function ChipMenu({
     const el = menu.current;
     if (!anchor || !el) return;
     const r = anchor.getBoundingClientRect();
+    const vv = getVisualViewportBox();
     // The chip scrolled out of sight: a menu floating on its own would point at nothing.
-    if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
+    if (r.bottom < vv.offsetTop || r.top > vv.offsetTop + vv.height || r.right < vv.offsetLeft || r.left > vv.offsetLeft + vv.width) {
       setOpen(false);
       return;
     }
     const options = el.querySelector<HTMLElement>(".menu-options");
     const height = el.scrollHeight + (options ? Math.max(0, options.scrollHeight - options.clientHeight) : 0);
-    const next = placeMenu(r, { width: el.offsetWidth, height }, { width: window.innerWidth, height: window.innerHeight }, { align, up });
+    const next = placeMenu(r, { width: el.offsetWidth, height }, vv, { align, up });
     setPlace((old) =>
-      old && old.top === next.top && old.bottom === next.bottom && old.left === next.left && old.maxHeight === next.maxHeight ? old : next,
+      old && old.top === next.top && old.bottom === next.bottom && old.left === next.left && old.maxWidth === next.maxWidth && old.maxHeight === next.maxHeight ? old : next,
     );
   }, [align, up]);
 
@@ -153,7 +161,7 @@ export function ChipMenu({
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
+    const close = (e: PointerEvent) => {
       const target = e.target as Node;
       if (ref.current?.contains(target) || menu.current?.contains(target)) return;
       setOpen(false);
@@ -165,14 +173,19 @@ export function ChipMenu({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(reposition);
     };
-    window.addEventListener("mousedown", close);
+    const vv = window.visualViewport;
+    window.addEventListener("pointerdown", close);
     window.addEventListener("scroll", follow, true);
     window.addEventListener("resize", follow);
+    vv?.addEventListener("resize", follow);
+    vv?.addEventListener("scroll", follow);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("mousedown", close);
+      window.removeEventListener("pointerdown", close);
       window.removeEventListener("scroll", follow, true);
       window.removeEventListener("resize", follow);
+      vv?.removeEventListener("resize", follow);
+      vv?.removeEventListener("scroll", follow);
     };
   }, [open, reposition]);
 
@@ -214,7 +227,7 @@ export function ChipMenu({
   };
 
   const style: CSSProperties = place
-    ? { position: "fixed", top: place.top ?? "auto", bottom: place.bottom ?? "auto", left: place.left, right: "auto", maxHeight: place.maxHeight }
+    ? { position: "fixed", top: place.top ?? "auto", bottom: place.bottom ?? "auto", left: place.left, right: "auto", maxWidth: place.maxWidth, maxHeight: place.maxHeight }
     : { position: "fixed", top: 0, left: 0, visibility: "hidden" };
 
   return (

@@ -5,8 +5,9 @@
 
 html { -webkit-text-size-adjust: 100%; }
 
+html, body, #root { height: var(--app-height, 100%); margin: 0; }
+
 body {
-  margin: 0;
   background: var(--color-canvas);
   color: var(--color-text);
   font-family: var(--font-ui);

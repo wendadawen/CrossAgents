@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { computePopoverPosition, type PopoverPosition } from "./lib/popoverPosition";
 import { restoreTitle, stashTitle, tipText } from "./lib/titleTip";
+import { getVisualViewportBox } from "./ui/floating";
 
 /** How long the pointer rests on an element before its tooltip shows. */
 export const TITLE_TIP_DELAY_MS = 400;
@@ -128,7 +129,7 @@ export function TitleTipLayer() {
         computePopoverPosition({
           anchor: shown.el.getBoundingClientRect(),
           bubble: { width: bubble.offsetWidth, height: bubble.offsetHeight },
-          viewport: { width: window.innerWidth, height: window.innerHeight },
+          viewport: getVisualViewportBox(),
         }),
       );
     };
@@ -145,8 +146,8 @@ export function TitleTipLayer() {
       className={`info-tip-portal ${pos ? `place-${pos.placement}` : "measuring"}`}
       style={
         pos
-          ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth }
-          : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, window.innerWidth - 24)), visibility: "hidden" }
+          ? { left: pos.left, top: pos.top, maxWidth: pos.maxWidth, maxHeight: pos.maxHeight }
+          : { left: 0, top: 0, maxWidth: Math.min(280, Math.max(120, getVisualViewportBox().width - 24)), visibility: "hidden" }
       }
     >
       {pos && <span className="info-tip-arrow" aria-hidden="true" style={{ left: pos.arrowLeft }} />}

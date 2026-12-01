@@ -1,4 +1,4 @@
-/* The session page's header menu, live line and message-map spacing (views/Session.tsx,
+/* ── The session page's header menu, live line and message-map spacing (views/Session.tsx,
    liveTurn.tsx, turnmap.tsx). styles.css loads after this file: each rule that overrides one of
    its rules is scoped one step deeper. */
 
@@ -6,8 +6,9 @@
 .topbar .more-anchor { position: relative; display: inline-flex; flex-shrink: 0; }
 .topbar .more-toggle.on { background: var(--hover); color: var(--text); }
 .more-menu {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
-  width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 32px));
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-menu);
+  width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px));
+  max-height: min(65dvh, 420px); overflow-y: auto;
   padding: 4px; display: flex; flex-direction: column; gap: 1px;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
@@ -153,14 +154,26 @@
 .pane.ca-chat .composer:focus-within { border-color: var(--line-strong); }
 
 /* Phone: back, title with the agent under it, the ring, ⋯. */
-@media (max-width: 759px) {
-  .pane.ca-chat > .ca-chat-head { height: var(--ph-hdr-h); min-height: var(--ph-hdr-h); padding: 0 6px 0 4px; gap: 4px; }
+@container app (max-width: 719px) {
+  .pane.ca-chat > .ca-chat-head { height: var(--ph-hdr-h); min-height: var(--ph-hdr-h); padding: 0 var(--sp-1) 0 0; gap: 0; }
   .pane.ca-chat > .ca-chat-head > .ca-only-narrow { display: inline-grid; }
-  .pane.ca-chat > .ca-chat-head > .ca-chat-titles { flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 0; margin-left: 4px; }
-  .pane.ca-chat > .ca-chat-head .ca-chat-titles .title { font-size: var(--fs-ph-title); line-height: 1.25; max-width: 100%; }
+  .pane.ca-chat > .ca-chat-head > .ca-chat-titles { flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 0; margin-left: 0; min-width: 0; overflow: hidden; }
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles .title,
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles > .ca-work-title-btn,
+  .pane.ca-chat > .ca-chat-head .ca-chat-titles .name-button {
+    display: block; max-width: 100%; min-width: 0; font-size: var(--fs-ph-title); line-height: 1.25;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+  }
   .pane.ca-chat > .ca-chat-head .ca-chat-who { font-size: var(--fs-sm); line-height: 1.3; max-width: 100%; }
   .pane.ca-chat > .ca-chat-head .ca-chat-model { display: none; }
-  .pane.ca-chat .ca-ctx { padding: 0 6px; }
+  .pane.ca-chat > .ca-chat-head > .v3-st { flex: none; margin: 0 var(--sp-1); }
+  .pane.ca-chat > .ca-chat-head .ca-ctx { width: var(--hit); height: var(--hit); padding: 0; justify-content: center; }
+  .pane.ca-chat > .ca-chat-head .ca-ctx-text { display: none; }
+  .pane.ca-chat > .ca-chat-head .more-toggle { width: var(--hit); height: var(--hit); }
   .pane.ca-chat .convo-inner { padding: var(--sp-4) var(--sp-4) var(--sp-3); }
-  .pane.ca-chat .dock > .dock-asks, .pane.ca-chat .dock > .queue, .pane.ca-chat .dock > .run-strip, .pane.ca-chat .dock > .needs-you { width: calc(100% - 24px); }
+  .pane.ca-chat .turn .agent-text .prose,
+  .pane.ca-chat .turn .bubble-md .prose { font-size: var(--fs-title); }
+  .turn .person-message .bubble { max-width: 85%; }
+  .turn .ca-chat-by .avatar { display: none; }
+  .pane.ca-chat .dock > .dock-asks, .pane.ca-chat .dock > .queue, .pane.ca-chat .dock > .run-strip, .pane.ca-chat .dock > .needs-you { width: calc(100% - 2 * var(--sp-3)); }
 }

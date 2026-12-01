@@ -9,6 +9,7 @@ import { writeClipboard } from "../lib/clipboard";
 import { useIsTouch } from "../lib/useInputMode";
 import { useLongPress } from "../lib/useLongPress";
 import { AdaptiveSheet } from "../shell/AdaptiveSheet";
+import { getVisualViewportBox } from "../ui/floating";
 import type { TranscriptTurn } from "../session";
 import "./sessionmessage.css";
 
@@ -120,10 +121,10 @@ export function AgentText({ text }: { text: string }) {
     if (!pop) return;
     const hide = () => setPop(null);
     window.addEventListener("scroll", hide, true);
-    window.addEventListener("mousedown", hide);
+    window.addEventListener("pointerdown", hide);
     return () => {
       window.removeEventListener("scroll", hide, true);
-      window.removeEventListener("mousedown", hide);
+      window.removeEventListener("pointerdown", hide);
     };
   }, [pop]);
 
@@ -146,7 +147,11 @@ export function AgentText({ text }: { text: string }) {
     }
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
-    setPop({ x: rect.left + rect.width / 2, y: Math.max(40, rect.top - 8), text: picked });
+    const vv = getVisualViewportBox();
+    const xMargin = 26;
+    const x = Math.max(vv.offsetLeft + xMargin, Math.min(vv.offsetLeft + vv.width - xMargin, rect.left + rect.width / 2));
+    const y = Math.max(vv.offsetTop + 40, Math.min(vv.offsetTop + vv.height - 8, rect.top - 8));
+    setPop({ x, y, text: picked });
   };
 
   const { press, sheet } = useMessageSheet("这段回复", text);
@@ -177,7 +182,7 @@ export function AgentText({ text }: { text: string }) {
             style={{ left: pop.x, top: pop.y }}
             title="引用到输入框"
             aria-label="引用到输入框"
-            onMouseDown={(e) => {
+            onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
               cite(pop.text);

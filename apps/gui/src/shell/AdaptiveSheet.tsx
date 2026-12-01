@@ -2,13 +2,14 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
+import { usePlatform } from "../platform";
 
 const SHEET_EXIT_MS = 190;
 
 /**
  * Unified modal / bottom-sheet container:
- * renders as a centered dialog on wide screens (>= 760px) and slides up as a
- * rounded bottom sheet with safe-area padding on narrow screens (< 760px).
+ * renders as a centered dialog on wide screens (>= 720px) and slides up as a
+ * rounded bottom sheet with safe-area padding on narrow screens (< 720px).
  */
 export function AdaptiveSheet({
   open,
@@ -25,6 +26,8 @@ export function AdaptiveSheet({
   className?: string;
   children: ReactNode;
 }) {
+  const { layout } = usePlatform();
+  const narrow = layout === "narrow";
   const headingId = useId();
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
@@ -68,10 +71,11 @@ export function AdaptiveSheet({
   return createPortal(
     <div
       className={`ca-sheet-backdrop ${closing ? "closing" : ""}`.trim()}
+      data-narrow={narrow ? "true" : undefined}
       role="dialog"
       aria-modal="true"
       aria-labelledby={headingId}
-      onMouseDown={(e) => {
+      onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >

@@ -7,8 +7,9 @@ import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
 import { placeMenu, type MenuPlace } from "../menu";
 import { AdaptiveSheet } from "../shell/AdaptiveSheet";
-import { isTouchPrimary } from "../lib/useInputMode";
 import { useBackHandler } from "../lib/useBackHandler";
+import { usePlatform } from "../platform";
+import { getVisualViewportBox } from "./floating.ts";
 
 export type MoreItem = {
   key: string;
@@ -21,10 +22,6 @@ export type MoreItem = {
   confirm?: string;
   onPick?: () => void;
 };
-
-function narrowScreen(): boolean {
-  return isTouchPrimary() || (typeof matchMedia !== "undefined" && matchMedia("(max-width: 759px)").matches);
-}
 
 function Items({ items, close }: { items: MoreItem[]; close: () => void }) {
   const [armed, setArmed] = useState<string>();
@@ -72,30 +69,30 @@ function Popover({ anchor, items, label, close }: { anchor: HTMLElement; items: 
     const menu = el.current;
     if (!menu) return;
     const r = anchor.getBoundingClientRect();
-    setPlace(placeMenu(r, { width: menu.offsetWidth, height: menu.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }, { align: "right" }));
+    setPlace(placeMenu(r, { width: menu.offsetWidth, height: menu.scrollHeight }, getVisualViewportBox(), { align: "right" }));
   }, [anchor, items.length]);
   useBackHandler(true, close);
   useEffect(() => {
-    const away = (e: MouseEvent) => {
+    const away = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!el.current?.contains(t) && !anchor.contains(t)) close();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
-    window.addEventListener("mousedown", away);
+    window.addEventListener("pointerdown", away);
     window.addEventListener("keydown", key);
     window.addEventListener("resize", close);
     window.addEventListener("scroll", close, true);
     return () => {
-      window.removeEventListener("mousedown", away);
+      window.removeEventListener("pointerdown", away);
       window.removeEventListener("keydown", key);
       window.removeEventListener("resize", close);
       window.removeEventListener("scroll", close, true);
     };
   }, [anchor, close]);
   const style: CSSProperties = place
-    ? { top: place.top ?? "auto", bottom: place.bottom ?? "auto", left: place.left, maxHeight: place.maxHeight }
+    ? { top: place.top ?? "auto", bottom: place.bottom ?? "auto", left: place.left, maxWidth: place.maxWidth, maxHeight: place.maxHeight }
     : { top: 0, left: 0, visibility: "hidden" };
   return createPortal(
     <div ref={el} className="ca-row-menu ca-more-menu" role="menu" aria-label={label} style={style}>
@@ -107,6 +104,8 @@ function Popover({ anchor, items, label, close }: { anchor: HTMLElement; items: 
 
 /** `title` heads the bottom sheet on a phone (the card's name); `label` names the button. */
 export function MoreMenu({ items, title, label = "更多操作" }: { items: MoreItem[]; title: ReactNode; label?: string }) {
+  const { layout, input } = usePlatform();
+  const useSheet = layout === "narrow" || input === "touch";
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<"pop" | "sheet">();
   const close = () => setOpen(undefined);
@@ -120,7 +119,7 @@ export function MoreMenu({ items, title, label = "更多操作" }: { items: More
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={!!open}
-        onClick={() => setOpen(open ? undefined : narrowScreen() ? "sheet" : "pop")}
+        onClick={() => setOpen(open ? undefined : useSheet ? "sheet" : "pop")}
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>

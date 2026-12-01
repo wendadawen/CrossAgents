@@ -14,9 +14,6 @@ import "./styles/base.css";
 import "./styles/frame.css";
 import "./styles.css";
 import "./shell/shell.css";
-import "./mobile.css";
-// Last: the phone layer overrides the desktop and narrow rules above it.
-import "./phone.css";
 
 startPhoneViewport();
 

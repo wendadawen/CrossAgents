@@ -1,11 +1,10 @@
 /* Push / pop of the narrow layout: the page slides over the list and back. Where the three
    columns sit is not here, it is in styles/frame.css. */
-.push, .pop, .tab { will-change: transform, opacity; }
 
 @container app (max-width: 719px) {
-  .push { animation: push var(--duration-base) var(--ease-standard) both; box-shadow: var(--shadow-overlay); }
-  .pop { animation: pop var(--duration-base) var(--ease-standard) both; }
-  .tab { animation: tab var(--duration-fast) var(--ease-standard) both; }
+  .push { animation: push var(--duration-base) var(--ease-standard) none; box-shadow: var(--shadow-overlay); }
+  .pop { animation: pop var(--duration-base) var(--ease-standard) none; }
+  .tab { animation: tab var(--duration-fast) var(--ease-standard) none; }
 }
 
 @keyframes push {
