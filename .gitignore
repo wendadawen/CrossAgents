@@ -5,10 +5,9 @@ target/
 *.db-shm
 *.db-wal
 
-# Local Claude Code state (previews, worktrees)
-/.claude/*
-# Shared skills: .claude/skills/<name> links into .agents/skills/<name>, one copy for every agent
-!/.claude/skills/
+# Local AI agent state (previews, worktrees, skills)
+/.claude/
+/.agents/
 
 # Browser debugging output (console logs, page snapshots)
 .playwright-cli/

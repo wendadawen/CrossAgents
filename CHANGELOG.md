@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Open-source community governance (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, issue/PR templates, `CODEOWNERS`) and evergreen architecture/developer docs (`docs/{ARCHITECTURE,DEVELOPMENT,CLI-DRIVERS,SECURITY-MODEL}.md`).
+- Evergreen architecture & developer documentation (`docs/{ARCHITECTURE,DEVELOPMENT,CLI-DRIVERS,SECURITY-MODEL}.md`), `CHANGELOG.md`, GitHub issue/PR templates, and `CODEOWNERS`.
 - 7-axis zero-dependency CI Anti-Rot Guard engine (`scripts/arch-guard.mjs` + `scripts/arch-ratchet.json`) wired into `.github/workflows/ci.yml` enforcing Rust crate DAG, TS Tarjan cycle detection, barrel encapsulation, multi-platform package isolation (Axis 1d), file size/export/fan-out budgets, 4-way API route parity, concurrency/proxy invariants, immutable SQLite migration SHA-256 locks, and strict CSP/test-pyramid guards.
 - Physical multi-platform frontend layering (`packages/{protocol,core,ui}`, `PlatformHost`, thin `apps/{desktop,mobile,web}` host adapters) with decoupled 4-layer model selection (`packages/core/src/modelPicker.ts`) and live `/v1/models` API discovery.
 - Cursor-grade × Apple Liquid Glass UI overhaul: concentric radii & translucent frosted glass tokens (`tokens.css`), unified single-accent palette across light/dark modes, full desktop+mobile Composer cockpit, Cursor-style left-aligned command blocks & high-density process step summaries, borderless Inspector right rail, compact Wait inbox, thumb-friendly mobile floating New Chat pill, and 3-group macOS-style Settings IA with scannable AI Services status/actions.
