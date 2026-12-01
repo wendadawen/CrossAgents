@@ -141,7 +141,7 @@ test("Guard 4: Rust EventKind and bindings/Event.ts share exact bidirectional wi
   const onlyInTs = [...tsTypes].filter((t) => !rsTypes.has(t));
   assert.deepEqual(onlyInRust, [], "Rust EventKind variants missing from bindings/Event.ts");
   assert.deepEqual(onlyInTs, [], "bindings/Event.ts variants missing from Rust EventKind");
-  assert.ok(rsTypes.size >= 82);
+  assert.ok(rsTypes.size >= 80);
   assert.equal(rsTypes.has("account.updated"), true);
   assert.equal(rsTypes.has("network.changed"), true);
 });

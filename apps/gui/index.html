@@ -5,7 +5,7 @@
     <!-- The dev server loosens this for HMR (vite.config.ts, devCsp). -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' crossagents-ext:; style-src 'self' crossagents-ext: 'unsafe-inline'; img-src 'self' crossagents-ext: data:; font-src 'self' crossagents-ext: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!-- Phones: the keyboard shrinks the layout instead of panning the page
          (interactive-widget), and the page reaches under notches so env(safe-area-inset-*) is real. -->
