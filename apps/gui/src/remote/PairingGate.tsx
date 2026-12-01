@@ -250,8 +250,8 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
           <div className="setting-card pairing-card">
             <div className="pairing-card-head">
               <span className="title-with-tip">
-                直连配置
-                <InfoTip text="适用于已配置反代 HTTPS 域名或直连端口的场景。" />
+                HTTPS 直连配置
+                <InfoTip text="适用于已配置反代 HTTPS 域名或开放端口 HTTPS 直连的场景。" />
               </span>
             </div>
             <label className="field">

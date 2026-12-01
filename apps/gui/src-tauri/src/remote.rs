@@ -74,6 +74,8 @@ struct Tunnel {
     local_port: Option<u16>,
     reason: Option<String>,
     stopped: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<&'static str>,
 }
 
 impl Tunnel {
@@ -83,6 +85,7 @@ impl Tunnel {
             local_port: None,
             reason: None,
             stopped: false,
+            path: None,
         }
     }
 
@@ -595,7 +598,23 @@ impl From<String> for Failure {
     }
 }
 
-async fn connect(pairing: &Pairing, token: &str) -> Result<(Child, u16), Failure> {
+type LinkLines = tokio::io::Lines<BufReader<tokio::process::ChildStdout>>;
+
+fn link_path_label(direct: bool) -> &'static str {
+    if direct { "direct" } else { "relay" }
+}
+
+fn parse_link_path_event(line: &str) -> Option<&'static str> {
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    let kind = event["event"].as_str()?;
+    if matches!(kind, "connected" | "path") {
+        event["direct"].as_bool().map(link_path_label)
+    } else {
+        None
+    }
+}
+
+async fn connect(pairing: &Pairing, token: &str) -> Result<(Child, u16, LinkLines), Failure> {
     let Route::Link { link } = &pairing.route;
     let mut command = hidden(link_program()?);
     command.args([
@@ -642,10 +661,7 @@ async fn connect(pairing: &Pairing, token: &str) -> Result<(Child, u16), Failure
     })
     .await
     .map_err(|_| "等待配对隧道超时".to_owned())??;
-    tauri::async_runtime::spawn(async move {
-        while let Ok(Some(_)) = lines.next_line().await {}
-    });
-    Ok((child, port))
+    Ok((child, port, lines))
 }
 
 async fn probe(client: &Client, child: &mut Child, port: u16, token: &str) -> Result<(), Failure> {
@@ -687,6 +703,42 @@ fn update(app: &AppHandle, generation: u64, tunnel: Tunnel, token: Option<String
     state.tunnel = Some(tunnel);
     state.token = token;
     true
+}
+
+fn update_tunnel_path(app: &AppHandle, generation: u64, path: &'static str) -> bool {
+    let remote = app.state::<Remote>();
+    let mut state = remote.state.lock().expect("remote state");
+    if state.generation != generation {
+        return false;
+    }
+    if let Some(tunnel) = state.tunnel.as_mut()
+        && tunnel.status == "connected"
+    {
+        tunnel.path = Some(path);
+    }
+    true
+}
+
+fn spawn_link_event_watcher(
+    mut lines: LinkLines,
+    target: Option<(
+        AppHandle,
+        u64,
+        tokio::sync::watch::Sender<Option<&'static str>>,
+    )>,
+) -> tauri::async_runtime::JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some((app, generation, path_tx)) = &target
+                && let Some(path) = parse_link_path_event(&line)
+            {
+                let _ = path_tx.send_replace(Some(path));
+                if !update_tunnel_path(app, *generation, path) {
+                    break;
+                }
+            }
+        }
+    })
 }
 
 fn update_node_status(app: &AppHandle, generation: u64, status: Option<String>) -> bool {
@@ -820,9 +872,15 @@ async fn supervise(app: AppHandle, pairing: Pairing, share_node: bool, generatio
             },
         );
         let result = async {
-            let (mut child, port) = connect(&pairing, &token).await?;
+            let (mut child, port, lines) = connect(&pairing, &token).await?;
+            let (path_tx, path_rx) = tokio::sync::watch::channel(None::<&'static str>);
+            let _link_events_guard = AbortOnDrop(Some(spawn_link_event_watcher(
+                lines,
+                Some((app.clone(), generation, path_tx)),
+            )));
             probe(&client, &mut child, port, &token).await?;
             delay = 1;
+            let path = *path_rx.borrow();
             if !update(
                 &app,
                 generation,
@@ -831,6 +889,7 @@ async fn supervise(app: AppHandle, pairing: Pairing, share_node: bool, generatio
                     local_port: Some(port),
                     reason: None,
                     stopped: false,
+                    path,
                 },
                 Some(token.clone()),
             ) {
@@ -917,10 +976,12 @@ async fn store_pairing(
     token: String,
     active: bool,
 ) -> Result<Connection, String> {
-    let (mut child, port) = connect(&pairing, &token).await.map_err(describe_failure)?;
+    let (mut child, port, lines) = connect(&pairing, &token).await.map_err(describe_failure)?;
+    let _drain_guard = AbortOnDrop(Some(spawn_link_event_watcher(lines, None)));
     probe(&app.state::<Client>(), &mut child, port, &token)
         .await
         .map_err(describe_failure)?;
+    drop(_drain_guard);
     drop(child);
     let share_node = remote.state.lock().expect("remote state").saved.share_node;
     let saved = Saved {
@@ -1071,4 +1132,29 @@ pub async fn connection_forget(
         .await;
     }
     Ok(remote.status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_link_path_event;
+
+    #[test]
+    fn parses_link_connected_and_path_events() {
+        assert_eq!(
+            parse_link_path_event(r#"{"event":"connected","direct":true}"#),
+            Some("direct")
+        );
+        assert_eq!(
+            parse_link_path_event(r#"{"event":"connected","direct":false}"#),
+            Some("relay")
+        );
+        assert_eq!(
+            parse_link_path_event(r#"{"event":"path","direct":true}"#),
+            Some("direct")
+        );
+        assert_eq!(
+            parse_link_path_event(r#"{"event":"listening","port":12345}"#),
+            None
+        );
+    }
 }

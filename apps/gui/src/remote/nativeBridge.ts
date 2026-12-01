@@ -2,9 +2,10 @@ import {
   detectClientOs,
   TransportError,
   type EventHandle,
+  type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "./transport";
+} from "./transport/types";
 import type { InvitePreview, LinkStatus, PairingRecord } from "./types";
 
 type TauriCore = {
@@ -37,8 +38,8 @@ export function isTauriAndroid(): boolean {
 
 function linkStatusFromDirect(direct: boolean): LinkStatus {
   return direct
-    ? { kind: "p2p", p2pState: "active", p2pNote: "原生 QUIC UDP 直连" }
-    : { kind: "relay", p2pState: "fallback", p2pNote: "原生 QUIC 加密中继" };
+    ? { kind: "p2p", p2pState: "active", p2pNote: "原生 QUIC P2P 直连" }
+    : { kind: "relay", p2pState: "fallback", p2pNote: "原生 QUIC 经中继" };
 }
 
 function toTransportError(err: unknown): TransportError {
@@ -241,7 +242,7 @@ export class TauriNativeIrohTransport implements HubTransport {
     }
   }
 
-  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
     const tauri = getTauriCore();
     if (!tauri || this.closed) {
       throw new TransportError("hub_offline", "连接已断开");

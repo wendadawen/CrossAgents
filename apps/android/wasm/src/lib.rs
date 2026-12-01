@@ -52,7 +52,7 @@ mod wasm_api {
     const TUNNEL_READ_BUF: usize = 64 * 1024;
     /// Per-request timeout over iroh QUIC streams so a rate-limited or half-open relay stream
     /// fails cleanly instead of hanging session loading forever.
-    const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+    const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
     #[wasm_bindgen(start)]
     pub fn init_wasm() {

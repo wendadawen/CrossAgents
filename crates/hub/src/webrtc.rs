@@ -49,8 +49,8 @@ const MAX_SESSIONS: usize = 16;
 const MAX_V4_SOCKETS: usize = 2;
 const MAX_V6_SOCKETS: usize = 2;
 
-/// Maximum SCTP chunk payload size kept safely below Safari/WebKit's 16 KiB–64 KiB limits.
-const CHUNK_BYTES: usize = 14_000;
+/// Maximum SCTP chunk payload size kept safely below the 64 KiB SCTP limit.
+const CHUNK_BYTES: usize = 48_000;
 
 /// Maximum reassembled inbound request body (matches 40 MiB attachment upload limits in base64).
 const MAX_INBOUND_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -128,6 +128,8 @@ impl WebRtcService {
         let enable_stun = std::env::var("CROSSAGENTS_WEBRTC_NO_STUN")
             .map(|v| v != "1" && !v.eq_ignore_ascii_case("true"))
             .unwrap_or(true);
+        // Workspace `reqwest` omits the `gzip` feature, so loopback RPC requests that opt in with
+        // `Accept-Encoding: gzip` receive raw compressed bytes for pass-through over DataChannel.
         let http = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_secs(5))
@@ -733,11 +735,27 @@ enum ServerFrame<'a> {
     #[serde(rename = "pong")]
     Pong { n: u64 },
     #[serde(rename = "res")]
-    Res { id: u64, s: u16, b: &'a str },
+    Res {
+        id: u64,
+        s: u16,
+        b: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        enc: Option<&'a str>,
+    },
     #[serde(rename = "res_s")]
-    ResStart { id: u64, s: u16 },
+    ResStart {
+        id: u64,
+        s: u16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        enc: Option<&'a str>,
+    },
     #[serde(rename = "res_c")]
-    ResChunk { id: u64, d: &'a str },
+    ResChunk {
+        id: u64,
+        d: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        enc: Option<&'a str>,
+    },
     #[serde(rename = "res_e")]
     ResEnd { id: u64 },
     #[serde(rename = "err")]
@@ -901,7 +919,7 @@ async fn run_session(
     }
     drop(udp_tx);
 
-    let (out_tx, mut out_rx) = mpsc::channel::<String>(512);
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(1024);
     let mut out_queue: VecDeque<String> = VecDeque::new();
     let mut rpc_channel: Option<ChannelId> = None;
     let mut partials: HashMap<u64, PartialRequest> = HashMap::new();
@@ -1450,6 +1468,8 @@ fn validate_rpc_target(method: &str, path: &str) -> Result<Method, &'static str>
     let m = match method {
         "GET" | "get" => Method::GET,
         "POST" | "post" => Method::POST,
+        "PUT" | "put" => Method::PUT,
+        "PATCH" | "patch" => Method::PATCH,
         "DELETE" | "delete" => Method::DELETE,
         _ => return Err("unsupported HTTP method"),
     };
@@ -1488,7 +1508,8 @@ fn spawn_rpc_request(
     tokio::spawn(async move {
         let mut req = http
             .request(parsed_method, &url)
-            .header(header::AUTHORIZATION, auth);
+            .header(header::AUTHORIZATION, auth)
+            .header(header::ACCEPT_ENCODING, "gzip");
         if let Some(os) = os {
             req = req.header(crossagents_core::DeviceOs::HEADER, os);
         }
@@ -1507,12 +1528,27 @@ fn spawn_rpc_request(
         match resp {
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                let text = tokio::select! {
+                let is_gzip = resp
+                    .headers()
+                    .get(header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| {
+                        v.split(',')
+                            .any(|part| part.trim().eq_ignore_ascii_case("gzip"))
+                    });
+                let bytes = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => return,
-                    res = resp.text() => res.unwrap_or_default(),
+                    res = resp.bytes() => res.unwrap_or_default(),
                 };
-                send_response_frames(&out_tx, id, status, &text).await;
+                if is_gzip && !bytes.is_empty() {
+                    use base64::Engine as _;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    send_response_frames(&out_tx, id, status, &b64, Some("gzip")).await;
+                } else {
+                    let text = String::from_utf8_lossy(&bytes);
+                    send_response_frames(&out_tx, id, status, &text, None).await;
+                }
             }
             Err(err) => {
                 let msg = format!("loopback request failed: {err}");
@@ -1642,24 +1678,31 @@ async fn send_sse_err(
     }
 }
 
-async fn send_response_frames(out_tx: &mpsc::Sender<String>, id: u64, status: u16, body: &str) {
+async fn send_response_frames(
+    out_tx: &mpsc::Sender<String>,
+    id: u64,
+    status: u16,
+    body: &str,
+    enc: Option<&str>,
+) {
     if body.len() <= CHUNK_BYTES {
         if let Ok(json) = serde_json::to_string(&ServerFrame::Res {
             id,
             s: status,
             b: body,
+            enc,
         }) {
             let _ = out_tx.send(json).await;
         }
         return;
     }
-    if let Ok(start) = serde_json::to_string(&ServerFrame::ResStart { id, s: status })
+    if let Ok(start) = serde_json::to_string(&ServerFrame::ResStart { id, s: status, enc })
         && out_tx.send(start).await.is_err()
     {
         return;
     }
     for piece in split_utf8_chunks(body, CHUNK_BYTES) {
-        if let Ok(chunk) = serde_json::to_string(&ServerFrame::ResChunk { id, d: piece })
+        if let Ok(chunk) = serde_json::to_string(&ServerFrame::ResChunk { id, d: piece, enc })
             && out_tx.send(chunk).await.is_err()
         {
             return;
@@ -1766,13 +1809,56 @@ mod tests {
 
     #[test]
     fn rejects_invalid_rpc_paths_and_methods() {
-        assert!(validate_rpc_target("GET", "/v1/agents").is_ok());
-        assert!(validate_rpc_target("POST", "/v1/agents/a/messages").is_ok());
-        assert!(validate_rpc_target("DELETE", "/v1/agents/a").is_ok());
-        assert!(validate_rpc_target("PUT", "/v1/agents").is_err());
+        assert_eq!(validate_rpc_target("GET", "/v1/agents"), Ok(Method::GET));
+        assert_eq!(
+            validate_rpc_target("POST", "/v1/agents/a/messages"),
+            Ok(Method::POST)
+        );
+        assert_eq!(
+            validate_rpc_target("PUT", "/v1/works/w1/team"),
+            Ok(Method::PUT)
+        );
+        assert_eq!(
+            validate_rpc_target("PATCH", "/v1/agents/a"),
+            Ok(Method::PATCH)
+        );
+        assert_eq!(
+            validate_rpc_target("DELETE", "/v1/agents/a"),
+            Ok(Method::DELETE)
+        );
+        assert!(validate_rpc_target("TRACE", "/v1/agents").is_err());
         assert!(validate_rpc_target("GET", "/etc/passwd").is_err());
         assert!(validate_rpc_target("POST", "/v1/link/webrtc/offer").is_err());
         assert!(validate_rpc_target("GET", "/v1/info\r\nX-Evil: 1").is_err());
+    }
+
+    #[test]
+    fn encodes_gzip_tag_only_when_compressed() {
+        let plain = serde_json::to_value(ServerFrame::Res {
+            id: 1,
+            s: 200,
+            b: "{}",
+            enc: None,
+        })
+        .unwrap();
+        assert!(plain.get("enc").is_none());
+
+        let gzipped = serde_json::to_value(ServerFrame::Res {
+            id: 2,
+            s: 200,
+            b: "H4sI",
+            enc: Some("gzip"),
+        })
+        .unwrap();
+        assert_eq!(gzipped["enc"], "gzip");
+
+        let chunk = serde_json::to_value(ServerFrame::ResChunk {
+            id: 2,
+            d: "H4sI",
+            enc: Some("gzip"),
+        })
+        .unwrap();
+        assert_eq!(chunk["enc"], "gzip");
     }
 
     #[test]
@@ -1862,6 +1948,8 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
 
         // Create a paired Read-level client device to verify both Level::Read signaling access
         // and instant teardown when revoked.
+        // Workspace `reqwest` omits the `gzip` feature, so loopback RPC requests that opt in with
+        // `Accept-Encoding: gzip` receive raw compressed bytes for pass-through over DataChannel.
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let dev_resp: serde_json::Value = http
             .post(format!("http://{}/v1/devices", hub.addr))
@@ -1948,9 +2036,26 @@ a=candidate:4 1 udp 2122194687 nonexistent-test-host-xyz.local 50002 typ host\r\
                             Some("pong") if v["n"].as_u64() == Some(42) => got_pong = true,
                             Some("res") if v["id"].as_u64() == Some(1) => {
                                 assert_eq!(v["s"].as_u64(), Some(200));
-                                let info: serde_json::Value =
-                                    serde_json::from_str(v["b"].as_str().unwrap()).unwrap();
-                                assert_eq!(info["version"].as_str(), Some(crate::VERSION));
+                                assert_eq!(v["enc"].as_str(), Some("gzip"));
+                                use base64::Engine as _;
+                                use std::io::Write as _;
+                                let gz = base64::engine::general_purpose::STANDARD
+                                    .decode(v["b"].as_str().unwrap())
+                                    .unwrap();
+                                assert!(gz.starts_with(&[0x1f, 0x8b]), "expected gzip magic bytes");
+                                if let Ok(mut child) = std::process::Command::new("gzip")
+                                    .arg("-dc")
+                                    .stdin(std::process::Stdio::piped())
+                                    .stdout(std::process::Stdio::piped())
+                                    .spawn()
+                                {
+                                    child.stdin.take().unwrap().write_all(&gz).unwrap();
+                                    let out = child.wait_with_output().unwrap();
+                                    assert!(out.status.success());
+                                    let info: serde_json::Value =
+                                        serde_json::from_slice(&out.stdout).unwrap();
+                                    assert_eq!(info["version"].as_str(), Some(crate::VERSION));
+                                }
                                 got_info = true;
                             }
                             Some("sse_data") if v["id"].as_u64() == Some(2) => {

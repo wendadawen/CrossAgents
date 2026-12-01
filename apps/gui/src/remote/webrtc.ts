@@ -1,5 +1,11 @@
-import { TransportError, type EventHandle, type HttpReply, type HubTransport } from "./transport";
-import type { WebRtcInfo } from "./types";
+import {
+  TransportError,
+  type EventHandle,
+  type HttpMethod,
+  type HttpReply,
+  type HubTransport,
+} from "./transport/types.ts";
+import type { WebRtcInfo } from "./types.ts";
 
 export type { WebRtcInfo };
 
@@ -14,10 +20,10 @@ const ICE_SERVERS: RTCIceServer[] = [
 const ICE_GATHER_HARD_TIMEOUT_MS = 4000;
 const ICE_GATHER_SETTLE_MS = 1400;
 const CHANNEL_OPEN_TIMEOUT_MS = 7000;
-const REQUEST_TIMEOUT_MS = 35_000;
+const REQUEST_TIMEOUT_MS = 60_000;
 const KEEPALIVE_INTERVAL_MS = 25_000;
-const KEEPALIVE_TIMEOUT_MS = 4500;
-const OUTBOUND_CHUNK_CHARS = 12_000;
+const KEEPALIVE_TIMEOUT_MS = 12_000;
+const OUTBOUND_CHUNK_CHARS = 16_000;
 const OUTBOUND_HIGH_WATER = 512 * 1024;
 const OUTBOUND_LOW_WATER = 64 * 1024;
 
@@ -26,6 +32,7 @@ interface PendingReq {
   reject: (err: TransportError) => void;
   timer: number;
   status?: number;
+  enc?: string;
   chunks?: string[];
 }
 
@@ -44,9 +51,9 @@ interface OfferReply {
 
 type ServerFrame =
   | { t: "pong"; n: number }
-  | { t: "res"; id: number; s: number; b: string }
-  | { t: "res_s"; id: number; s: number }
-  | { t: "res_c"; id: number; d: string }
+  | { t: "res"; id: number; s: number; b: string; enc?: string }
+  | { t: "res_s"; id: number; s: number; enc?: string }
+  | { t: "res_c"; id: number; d: string; enc?: string }
   | { t: "res_e"; id: number }
   | { t: "err"; id: number; c: string; m: string }
   | { t: "sse_data"; id: number; d: string }
@@ -54,6 +61,19 @@ type ServerFrame =
   | { t: "sse_dc"; id: number; d: string }
   | { t: "sse_de"; id: number }
   | { t: "sse_err"; id: number; c: string; s: number; m: string };
+
+export async function gunzipBase64(b64: string): Promise<string> {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  if (typeof DecompressionStream === "undefined") {
+    throw new TransportError("transport", "当前浏览器不支持 gzip 解压 (DecompressionStream)");
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return await new Response(stream).text();
+}
 
 function mapErrorCode(code: string): TransportError["code"] {
   if (code === "unauthorized") return "unauthorized";
@@ -187,6 +207,7 @@ export class WebRtcTransport implements HubTransport {
   private pings = new Map<number, { sentAt: number; resolve: (ms: number) => void; reject: (err: Error) => void; timer: number }>();
   private sseListeners = new Map<number, ActiveSse>();
   private keepaliveTimer: number | null = null;
+  private lastRxAt = Date.now();
   private onDrop?: (reason: string) => void;
   private onMetrics?: (info: WebRtcInfo) => void;
   info: WebRtcInfo;
@@ -206,6 +227,7 @@ export class WebRtcTransport implements HubTransport {
 
     this.dc.bufferedAmountLowThreshold = OUTBOUND_LOW_WATER;
     this.dc.onmessage = (ev) => {
+      this.lastRxAt = Date.now();
       if (typeof ev.data === "string") {
         this.handleMessage(ev.data);
       }
@@ -233,6 +255,9 @@ export class WebRtcTransport implements HubTransport {
           this.onMetrics?.(this.info);
         })
         .catch(() => {
+          if (this.closed || this.dc.readyState !== "open") return;
+          // Data actively flowing (e.g. large transcript transfer queued ahead of pong): do not drop.
+          if (Date.now() - this.lastRxAt < KEEPALIVE_TIMEOUT_MS) return;
           this.markDropped("P2P 心跳超时");
         });
     }, KEEPALIVE_INTERVAL_MS);
@@ -412,6 +437,29 @@ export class WebRtcTransport implements HubTransport {
     this.onDrop?.(reason);
   }
 
+  private resolveResponse(entry: PendingReq, status: number, body: string, enc?: string) {
+    if (status === 401) {
+      entry.reject(new TransportError("unauthorized", "设备授权已失效或被中心吊销", 401));
+      return;
+    }
+    if (enc === "gzip") {
+      void gunzipBase64(body)
+        .then((text) => entry.resolve({ status, body: text }))
+        .catch((err) =>
+          entry.reject(
+            err instanceof TransportError
+              ? err
+              : new TransportError(
+                  "transport",
+                  `P2P gzip 解压失败: ${err instanceof Error ? err.message : String(err)}`,
+                ),
+          ),
+        );
+      return;
+    }
+    entry.resolve({ status, body });
+  }
+
   private handleMessage(raw: string) {
     let frame: ServerFrame;
     try {
@@ -436,17 +484,14 @@ export class WebRtcTransport implements HubTransport {
         if (!entry) return;
         this.pending.delete(frame.id);
         window.clearTimeout(entry.timer);
-        if (frame.s === 401) {
-          entry.reject(new TransportError("unauthorized", "设备授权已失效或被中心吊销", 401));
-        } else {
-          entry.resolve({ status: frame.s, body: frame.b });
-        }
+        this.resolveResponse(entry, frame.s, frame.b, frame.enc);
         break;
       }
       case "res_s": {
         const entry = this.pending.get(frame.id);
         if (entry) {
           entry.status = frame.s;
+          if (frame.enc === "gzip") entry.enc = "gzip";
           entry.chunks = [];
         }
         break;
@@ -454,6 +499,7 @@ export class WebRtcTransport implements HubTransport {
       case "res_c": {
         const entry = this.pending.get(frame.id);
         if (entry?.chunks) {
+          if (frame.enc === "gzip") entry.enc = "gzip";
           entry.chunks.push(frame.d);
         }
         break;
@@ -465,11 +511,7 @@ export class WebRtcTransport implements HubTransport {
         window.clearTimeout(entry.timer);
         const status = entry.status ?? 200;
         const body = entry.chunks ? entry.chunks.join("") : "";
-        if (status === 401) {
-          entry.reject(new TransportError("unauthorized", "设备授权已失效或被中心吊销", 401));
-        } else {
-          entry.resolve({ status, body });
-        }
+        this.resolveResponse(entry, status, body, entry.enc);
         break;
       }
       case "err": {
@@ -565,7 +607,7 @@ export class WebRtcTransport implements HubTransport {
     });
   }
 
-  async request(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<HttpReply> {
+  async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
     if (this.closed || this.dc.readyState !== "open") {
       throw new TransportError("transport", "P2P 通道未打开");
     }

@@ -32,11 +32,13 @@ import {
   runRelayDiagnostics,
   TransportError,
   type EventHandle,
+  type HttpMethod,
   type HubTransport,
 } from "./transport";
 import type { LinkStatus, PairingRecord } from "./types";
 
 const BACKOFF_MS = [1500, 3000, 5000, 10_000];
+const SSE_RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
 
 function defaultDeviceName(platform: "android" | "web"): string {
   if (platform === "android") return "我的 Android";
@@ -93,6 +95,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
   let sseRetryAttempt = 0;
   let connectEpoch = 0;
   let lastSeq: number | undefined;
+  let snapshotSeq: number | undefined;
   let eventsStarted = false;
   let hiddenAt = 0;
   let wakeChecking = false;
@@ -258,6 +261,29 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     }, waitMs);
   }
 
+  function effectiveSince(): number | undefined {
+    const seq = Math.max(lastSeq ?? 0, snapshotSeq ?? 0);
+    return seq > 0 ? seq : undefined;
+  }
+
+  function captureSnapshotSeq(body: string) {
+    if (!body.includes('"last_seq"') && !body.includes('"seq"')) return;
+    try {
+      const parsed = JSON.parse(body) as { last_seq?: unknown; seq?: unknown };
+      const candidate =
+        typeof parsed.last_seq === "number"
+          ? parsed.last_seq
+          : typeof parsed.seq === "number"
+            ? parsed.seq
+            : undefined;
+      if (candidate !== undefined && Number.isFinite(candidate) && candidate > (snapshotSeq ?? 0)) {
+        snapshotSeq = candidate;
+      }
+    } catch {
+      // ignore non-JSON payload
+    }
+  }
+
   function syncHubDisplayName(nextName: string | undefined) {
     const trimmed = nextName?.trim();
     if (!trimmed || !pairing || pairing.host === trimmed) return;
@@ -408,7 +434,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     const epoch = ++connectEpoch;
     setState(
       "connecting",
-      record.mode === "iroh" ? "正在经加密中继连接中心…" : `正在连接 ${record.host}…`,
+      record.mode === "iroh" ? "正在经中继连接中心…" : `正在连接 ${record.host}…`,
       true,
     );
     await teardown();
@@ -481,30 +507,33 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     sseHandle?.cancel();
     sseHandle = null;
 
+    const handleStreamFailure = (err: TransportError, fallbackMsg: string) => {
+      if (epoch !== connectEpoch) return;
+      if (err.code === "unauthorized") {
+        markRevoked(err.message);
+        return;
+      }
+      if (!t.isClosed() && transport === t && sseRetryAttempt < SSE_RETRY_DELAYS_MS.length) {
+        const delayMs = SSE_RETRY_DELAYS_MS[sseRetryAttempt];
+        sseRetryAttempt += 1;
+        const nextAttempt = sseRetryAttempt;
+        sseRetryTimer = window.setTimeout(() => {
+          sseRetryTimer = null;
+          void attachEventStream(t, epoch, nextAttempt);
+        }, delayMs);
+        return;
+      }
+      setState("offline", err.message || fallbackMsg, true);
+      scheduleReconnect(epoch);
+    };
+
     try {
       const handle = await t.subscribeEvents(
-        lastSeq,
+        effectiveSince(),
         (raw) => {
           if (epoch === connectEpoch) handleIncomingEvent(raw);
         },
-        (err) => {
-          if (epoch !== connectEpoch) return;
-          if (err.code === "unauthorized") {
-            markRevoked(err.message);
-            return;
-          }
-          if (!t.isClosed() && transport === t && sseRetryAttempt < 2) {
-            sseRetryAttempt += 1;
-            const nextAttempt = sseRetryAttempt;
-            sseRetryTimer = window.setTimeout(() => {
-              sseRetryTimer = null;
-              void attachEventStream(t, epoch, nextAttempt);
-            }, 1200 * nextAttempt);
-            return;
-          }
-          setState("offline", err.message || "实时连接已断开，正在重连…", true);
-          scheduleReconnect(epoch);
-        },
+        (err) => handleStreamFailure(err, "实时连接已断开，正在重连…"),
       );
       if (epoch !== connectEpoch || transport !== t) {
         handle.cancel();
@@ -515,23 +544,8 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         emitStatus(true);
       }
     } catch (err) {
-      if (epoch !== connectEpoch) return;
       const te = err instanceof TransportError ? err : new TransportError("hub_offline", String(err));
-      if (te.code === "unauthorized") {
-        markRevoked(te.message);
-        return;
-      }
-      if (!t.isClosed() && transport === t && sseRetryAttempt < 2) {
-        sseRetryAttempt += 1;
-        const nextAttempt = sseRetryAttempt;
-        sseRetryTimer = window.setTimeout(() => {
-          sseRetryTimer = null;
-          void attachEventStream(t, epoch, nextAttempt);
-        }, 1200 * nextAttempt);
-        return;
-      }
-      setState("offline", te.message || "实时事件流连接失败，正在重连…", true);
-      scheduleReconnect(epoch);
+      handleStreamFailure(te, "实时事件流连接失败，正在重连…");
     }
   }
 
@@ -548,6 +562,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     pairing = record;
     savePairing(record);
     lastSeq = undefined;
+    snapshotSeq = undefined;
     backoffIdx = 0;
     notifySnapshots();
     notifyConnectionState(true);
@@ -560,6 +575,7 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
     clearPairing();
     pairing = null;
     lastSeq = undefined;
+    snapshotSeq = undefined;
     backoffIdx = 0;
     if (platform === "android") {
       syncAndroidKeepAlive({ paired: false, phase: "unpaired", allowColdStart: false });
@@ -746,7 +762,10 @@ export function installRemoteBridge(platform: "android" | "web"): CrossAgentsBri
         }
       }
       try {
-        const res = await cur.request(method as "GET" | "POST" | "PUT" | "DELETE", path, parsed);
+        const res = await cur.request(method as HttpMethod, path, parsed);
+        if (method === "GET" && res.status >= 200 && res.status < 300) {
+          captureSnapshotSeq(res.body);
+        }
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
           try {
