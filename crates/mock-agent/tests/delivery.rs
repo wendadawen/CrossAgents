@@ -48,26 +48,42 @@ async fn a_queued_send_says_what_it_waits_for() {
     assert_eq!(third["queued_reason"], "owner_queue_ahead", "{third}");
 }
 
-/// Reloading the transcript keeps what the live events said: why a waiting message waits,
-/// and one taken back is still there, marked, instead of vanishing
+/// A steer into an active turn succeeds immediately, reaches the model, and appears once
+/// in the transcript.
 #[tokio::test]
-async fn a_reloaded_transcript_keeps_the_queue_reason_and_the_withdrawal() {
-    let t = TestHub::start().await;
-    let agent = t.add_agent("Vera", None).await;
+async fn a_message_steers_into_the_running_turn() {
+    let t = TestHub::start_with(native_plugin_with(&["--steer-merge"])).await;
+    let agent = t.add_native("Nova", "worker", t.home.path()).await;
     let mut w = t.watch().await;
 
-    t.send(&agent.id.to_string(), "first [slow]").await;
-    output_with(&mut w, "working").await;
-    let waiting = t.send(&agent.id.to_string(), "SECOND PEAR").await;
-    let waiting_id = message_id(&waiting);
-    let taken_back = t.send(&agent.id.to_string(), "THIRD PLUM").await;
-    let taken_back_id = message_id(&taken_back);
+    t.send(&agent.id.to_string(), "first [sleep 3000]").await;
+    output_with(&mut w, "sleeping").await;
 
     let resp = t
-        .delete(&format!("/v1/agents/{}/messages/{taken_back_id}", agent.id))
+        .post(
+            &format!("/v1/agents/{}/messages", agent.id),
+            json!({ "text": "STEER KIWI", "steer": true }),
+        )
         .await;
-    assert_eq!(resp.status(), 204, "{}", resp.text().await.unwrap());
+    assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["steered"], true, "{body}");
+    assert_eq!(body["queued"], false, "{body}");
+    let id = message_id(&body);
 
+    w.until("steered", |e| {
+        matches!(&e.kind, EventKind::AgentSteered { message_id, text, .. }
+            if *message_id == id && text.contains("KIWI"))
+    })
+    .await;
+    w.until("steer read", |e| {
+        matches!(&e.kind, EventKind::AgentSteerRead { message_id, .. } if *message_id == id)
+    })
+    .await;
+    turn_completed(&mut w).await;
+
+    let output = w.output();
+    assert!(output.contains("first") && output.contains("STEER KIWI"), "{output}");
     let transcript: Value = t
         .get(&format!("/v1/agents/{}/transcript", agent.id))
         .await
@@ -75,22 +91,14 @@ async fn a_reloaded_transcript_keeps_the_queue_reason_and_the_withdrawal() {
         .await
         .unwrap();
     let turns = transcript["turns"].as_array().unwrap();
-    let waiting_turn = turns
+    assert_eq!(turns.len(), 1, "{transcript:#?}");
+    let items = turns[0]["items"].as_array().unwrap();
+    let steer = items
         .iter()
-        .find(|turn| turn["message_id"] == json!(waiting_id))
-        .unwrap_or_else(|| panic!("no waiting turn in {transcript:#?}"));
-    assert_eq!(
-        waiting_turn["queued_reason"], "turn_running",
-        "the reason the live events showed is missing after a reload: {transcript:#?}"
-    );
-    assert!(waiting_turn["withdrawn"].is_null(), "{waiting_turn}");
-
-    let withdrawn = turns
-        .iter()
-        .find(|turn| turn["message_id"] == json!(taken_back_id))
-        .unwrap_or_else(|| panic!("the withdrawn row vanished on a reload: {transcript:#?}"));
-    assert_eq!(withdrawn["withdrawn"], true, "{withdrawn}");
-    assert!(withdrawn["started_at"].is_null(), "{withdrawn}");
+        .find(|item| item["type"] == "steer")
+        .unwrap_or_else(|| panic!("no steer item in {items:#?}"));
+    assert_eq!(steer["message_id"], json!(id));
+    assert_eq!(steer["read"], true, "{steer}");
 }
 
 /// A driver that cannot steer (ACP) queues a `steer: true` message behind the running

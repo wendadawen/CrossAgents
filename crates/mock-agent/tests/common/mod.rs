@@ -102,7 +102,7 @@ pub struct TestHub {
 /// The plugins of `config` that run on accounts (`claude`, `codex`, `qoder`): an agent of one
 /// of them refuses to start without an account, so a test that points one at the mock agent
 /// gets an account to run on.
-pub fn managed_plugins(config: &HubConfig) -> Vec<&'static str> {
+fn managed_plugins(config: &HubConfig) -> Vec<&'static str> {
     ["claude", "codex", "qoder"]
         .into_iter()
         .filter(|name| config.plugins.contains_key(*name))
@@ -147,12 +147,8 @@ pub fn mock_plugins() -> BTreeMap<String, PluginConfig> {
 }
 
 /// Plugin `native`: the mock speaking Claude Code's stream-json through `claude-native`, a
-/// driver that resumes a session in another directory (`move_cwd`).
-pub fn native_plugin(config: &mut HubConfig) {
-    native_plugin_with(&[])(config);
-}
-
-/// Like [`native_plugin`], with extra arguments for the mock (e.g. `--steer-merge`).
+/// driver that resumes a session in another directory (`move_cwd`), with extra arguments for
+/// the mock (e.g. `--steer-merge`).
 pub fn native_plugin_with(args: &[&str]) -> impl FnOnce(&mut HubConfig) + use<> {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     move |config: &mut HubConfig| {
@@ -164,31 +160,6 @@ pub fn native_plugin_with(args: &[&str]) -> impl FnOnce(&mut HubConfig) + use<> 
                 driver: Some(crossagents_core::DriverKind::ClaudeNative),
                 native_command: command,
                 models: vec!["mock-native".into()],
-                ..PluginConfig::default()
-            },
-        );
-    }
-}
-
-/// Plugin `pinned`: like `native`, but the mock keeps each session in `sessions` with the
-/// directory it started in and resumes it nowhere else, and the plugin says so
-/// (`move_cwd = false`): a CLI that resumes, but only where it ran.
-pub fn pinned_plugin(sessions: &std::path::Path) -> impl FnOnce(&mut HubConfig) + use<> {
-    let sessions = sessions.display().to_string();
-    move |config| {
-        native_plugin(config);
-        config.plugins.insert(
-            "pinned".to_owned(),
-            PluginConfig {
-                driver: Some(crossagents_core::DriverKind::ClaudeNative),
-                native_command: vec![
-                    MOCK_AGENT.to_owned(),
-                    "stream-json".to_owned(),
-                    "--mock-sessions".to_owned(),
-                    sessions,
-                ],
-                models: vec!["mock-native".into()],
-                move_cwd: Some(false),
                 ..PluginConfig::default()
             },
         );
@@ -263,7 +234,7 @@ fn built_with_sources(bin: &std::path::Path) -> bool {
 /// `/private/var`), so a plain `tempfile::tempdir()` path never equals what the hub reports.
 /// Windows keeps the plain one: canonicalizing there gives a `\\?\` path the hub does not
 /// use either.
-pub fn tempdir() -> tempfile::TempDir {
+fn tempdir() -> tempfile::TempDir {
     #[cfg(windows)]
     return tempfile::tempdir().unwrap();
     #[cfg(not(windows))]
@@ -306,22 +277,9 @@ impl TestHub {
         Self::start_with(|_| {}).await
     }
 
-    /// Stops this hub and gives back the home it used, so that a hub started on it finds what
-    /// the last one left (`start_in`), as after a restart.
-    pub async fn restart_home(self) -> tempfile::TempDir {
-        self.hub.shutdown();
-        let TestHub { hub, home, .. } = self;
-        hub.wait().await.expect("the hub stops");
-        home
-    }
-
     /// Starts a hub after `adjust` has changed its config.
     pub async fn start_with(adjust: impl FnOnce(&mut HubConfig)) -> Self {
-        Self::start_in(tempdir(), adjust).await
-    }
-
-    /// Like [`Self::start_with`], on a home that may hold a previous hub's state.
-    pub async fn start_in(home: tempfile::TempDir, adjust: impl FnOnce(&mut HubConfig)) -> Self {
+        let home = tempdir();
         let paths = Paths::new(home.path());
         let mut config = HubConfig::new(paths.clone(), 0);
         config.plugins = mock_plugins();
@@ -345,17 +303,6 @@ impl TestHub {
         }
     }
 
-    /// Removes the accounts [`seed_accounts`] gave this hub, for a test that makes its own and
-    /// would otherwise route between them and these.
-    pub async fn drop_seeded_accounts(&self) {
-        let store = self.hub.bus.store();
-        for account in store.list_accounts().await.unwrap() {
-            if account.id.starts_with("test-") {
-                store.delete_account(&account.id).await.unwrap();
-            }
-        }
-    }
-
     pub async fn get(&self, path: &str) -> Response {
         self.client
             .get(format!("{}{path}", self.base))
@@ -366,9 +313,6 @@ impl TestHub {
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Response {
-        if let Some(reply) = self.without_route(path, &body).await {
-            return reply;
-        }
         self.client
             .post(format!("{}{path}", self.base))
             .bearer_auth(&self.hub.token)
@@ -376,63 +320,6 @@ impl TestHub {
             .send()
             .await
             .unwrap()
-    }
-
-    /// What the hub's routes for creating a work group, starting a round in it and cleaning a
-    /// run's checkouts used to answer. The routes are gone (the conversation's `work_start`
-    /// and `run_next` tools are the ways in), so the tests that need those steps drive the
-    /// orchestrator directly and get the same status and body back.
-    async fn without_route(&self, path: &str, body: &Value) -> Option<Response> {
-        use crossagents_core::{AgentKey, CoreError, RunId, WorkId};
-        let orchestrator = &self.hub.orchestrator;
-        let (route, query) = path.split_once('?').unwrap_or((path, ""));
-        let parts: Vec<&str> = route.trim_matches('/').split('/').collect();
-        let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
-        let result: Result<(u16, Value), CoreError> = match parts.as_slice() {
-            ["v1", "works"] => {
-                let lead = orchestrator
-                    .store()
-                    .get_agent(&AgentKey::parse(&text("lead")?))
-                    .await;
-                match lead {
-                    Ok(lead) => orchestrator
-                        .create_work_group(
-                            &text("title")?,
-                            lead.home().to_path_buf(),
-                            lead.id,
-                        )
-                        .await
-                        .map(|work| (201, serde_json::to_value(work).unwrap())),
-                    Err(err) => Err(err),
-                }
-            }
-            ["v1", "works", id, "runs"] => {
-                let id: WorkId = id.parse().ok()?;
-                let from = text("from");
-                orchestrator
-                    .create_work_round(id, text("request")?, text("title"), from.as_deref())
-                    .await
-                    .map(|run| (201, serde_json::to_value(run).unwrap()))
-            }
-            ["v1", "runs", id, "cleanup"] => {
-                let id: RunId = id.parse().ok()?;
-                orchestrator
-                    .cleanup_run(id, query.contains("force=true"))
-                    .await
-                    .map(|done| (200, serde_json::to_value(done).unwrap()))
-            }
-            _ => return None,
-        };
-        let (status, body) = match result {
-            Ok(ok) => ok,
-            Err(CoreError::NotFound { .. }) => (404, json!({ "error": "not found" })),
-            Err(err) => (409, json!({ "error": err.to_string() })),
-        };
-        let reply = http::Response::builder()
-            .status(status)
-            .body(body.to_string())
-            .unwrap();
-        Some(reply.into())
     }
 
     pub async fn delete(&self, path: &str) -> Response {
@@ -469,24 +356,13 @@ impl TestHub {
         resp.json().await.unwrap()
     }
 
-    /// A `native` agent (see [`native_plugin`]) living in `cwd`.
+    /// A `native` agent (see [`native_plugin_with`]) living in `cwd`.
     pub async fn add_native(&self, name: &str, role: &str, cwd: &std::path::Path) -> Agent {
-        self.add_on("native", name, role, cwd).await
-    }
-
-    /// An agent of `plugin` (one of the stream-json plugins here, model `mock-native`).
-    pub async fn add_on(
-        &self,
-        plugin: &str,
-        name: &str,
-        role: &str,
-        cwd: &std::path::Path,
-    ) -> Agent {
         let resp = self
             .post(
                 "/v1/agents",
                 json!({
-                    "name": name, "plugin": plugin, "model": "mock-native", "role": role,
+                    "name": name, "plugin": "native", "model": "mock-native", "role": role,
                     "cwd": cwd.display().to_string(),
                 }),
             )
