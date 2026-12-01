@@ -7,6 +7,8 @@ version = "0.3.76"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
+repository = "https://github.com/wendadawen/CrossAgents"
+homepage = "https://github.com/wendadawen/CrossAgents"
 
 [workspace.dependencies]
 crossagents-core = { path = "crates/core" }

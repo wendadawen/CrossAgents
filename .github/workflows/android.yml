@@ -1,4 +1,4 @@
-# 推送/合入 main 分支、推 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
+# 推送 vX.Y.Z tag（或在 GitHub Actions 手动运行本工作流）时，
 # 在云端编译并打包 Android（arm64-v8a）原生 Tauri 客户端（内置原生 Rust iroh QUIC 直连/中继），
 # 并发布到对应 GitHub Release。
 #
@@ -9,7 +9,6 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -262,7 +261,7 @@ jobs:
           if-no-files-found: error
 
       - name: 上传 APK 到 GitHub Release
-        if: github.ref == 'refs/heads/main' || github.ref_type == 'tag' || inputs.publish_release == true
+        if: github.ref_type == 'tag' || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}

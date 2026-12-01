@@ -2,6 +2,9 @@
 name = "crossagents-tauri"
 version = "0.2.43"
 edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/wendadawen/CrossAgents"
+description = "CrossAgents Tauri desktop shell (macOS and Windows) proxying the local or remote Hub"
 publish = false
 
 [workspace]

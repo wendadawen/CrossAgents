@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Request, response, and event types for the CrossAgents Hub HTTP/SSE API with ts-rs TypeScript bindings"
 
 [dependencies]
 chrono.workspace = true

@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
-# 合入 main 之后补一个「chore: 发布 x.y.z」提交，让每次进 main 都升补丁版本。
+# 可选：在 AUTO_BUMP=1 时，合入 main 之后补一个「chore: 发布 x.y.z」提交升补丁版本。
+# 默认关闭（AUTO_BUMP 未设为 1 时直接退出），使常规提交与 PR 合入不自动修改版本文件；
+# 发版前可手动运行 `node scripts/bump-version.mjs [版本号] --stage`，或设置 AUTO_BUMP=1 开启钩子自动自增。
 #
 # pre-commit 只管手动提交（在同一个提交里升）。这里补上它管不到的：CrossAgents hub 的提交和落地
 # 都带 --no-verify（跳过 pre-commit），落地本身是 merge（pre-commit 在 merge 时不升）；但
@@ -7,9 +9,10 @@
 #
 # 用法：bump-after <对比的提交>，由 post-commit（对比 HEAD^）和 post-merge（对比 ORIG_HEAD）调用。
 # 只在 main 上生效；这次进来的改动已经改过版本号（比如 pre-commit 升过）就不再升。
-# 临时跳过：SKIP_BUMP=1。
+# 显式跳过：SKIP_BUMP=1。
 set -u
 
+[ "${AUTO_BUMP:-0}" = "1" ] || exit 0
 [ "${SKIP_BUMP:-0}" = "1" ] && exit 0
 before="${1:-}"
 [ -n "$before" ] || exit 0

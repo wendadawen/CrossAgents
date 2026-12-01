@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-# 临时跳过自增：SKIP_BUMP=1 git commit ...
-if [ "${SKIP_BUMP:-0}" = "1" ]; then
+# 默认不自动升版本号（普通提交/PR 不改写版本文件）；需要随提交自增时传 AUTO_BUMP=1。
+# 显式跳过：SKIP_BUMP=1 git commit ...
+if [ "${AUTO_BUMP:-0}" != "1" ] || [ "${SKIP_BUMP:-0}" = "1" ]; then
   exit 0
 fi
 

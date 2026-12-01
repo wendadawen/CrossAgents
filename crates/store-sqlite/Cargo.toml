@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "SQLite storage backend implementing CrossAgents core Store traits"
 
 [dependencies]
 async-trait.workspace = true
