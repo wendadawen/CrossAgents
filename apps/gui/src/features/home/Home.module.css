@@ -61,8 +61,8 @@
   transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 .composer:global(.home-composer):focus-within {
-  border-color: var(--color-accent);
-  box-shadow: var(--shadow-composer, var(--shadow-overlay)), 0 0 0 2px var(--color-accent-soft);
+  border-color: var(--color-line-strong);
+  box-shadow: var(--shadow-composer, var(--shadow-overlay)), 0 0 0 3px var(--color-accent-soft);
 }
 
 /* One row that always scrolls sideways when room is short across desktop and mobile. */
