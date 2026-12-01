@@ -48,7 +48,7 @@ export function VendorModelsSection({
   const p = saved && saved.name === plugin.name ? saved : plugin;
   const all = p.all_models;
   const on = new Set(p.models);
-  const allOn = !p.shown;
+  const allOn = p.selection.mode === "all";
   const needle = query.trim().toLowerCase();
   const cursor = usesVariantReasoning(p.name);
   const allRows: ModelRows[] = cursor
@@ -75,7 +75,8 @@ export function VendorModelsSection({
       return;
     }
     try {
-      setSaved(await api.setPluginModels(p.name, next));
+      const sel = next === null ? { mode: "all" as const } : next.length === 0 ? { mode: "none" as const } : { mode: "selected" as const, models: next };
+      setSaved(await api.setPluginModels(p.name, sel));
       onSaved();
     } catch (err) {
       setError(errorText(err));

@@ -322,7 +322,8 @@ export class MockBridge implements CrossAgentsBridge {
         const req = body as CreateAgentRequest;
         const name = req.name || MOCK_NAMES.find((n) => !s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase())) || `Nova ${s.agents.length}`;
         const id = uid(); const cwd = req.cwd || `/Users/dev/.crossagents/chats/${id}`;
-        const created: Agent = { id, ...req, role: req.role ?? "worker", name, name_source: req.name ? "chosen" : "generated", topic: req.topic ?? null, archived_at: null, home: cwd, cwd, status: "stopped", node: null, created_at: new Date().toISOString() };
+        const now = new Date().toISOString();
+        const created: Agent = { id, ...req, role: req.role ?? "worker", name, name_source: req.name ? "chosen" : "generated", topic: req.topic ?? null, archived_at: null, home: cwd, cwd, status: "stopped", node: null, created_at: now, updated_at: now };
         s.agents.push(created); s.transcripts.set(id, transcript(created, [], 0)); this.emit({ type: "agent.created", data: { agent: created } });
         return json(201, created);
       }
@@ -350,12 +351,31 @@ export class MockBridge implements CrossAgentsBridge {
         return json(201, account);
       }
       if ((m = p.match(/^\/v1\/accounts\/([^/]+)\/update$/))) { const row = s.quota.accounts.find((a) => a.account.id === decodeURIComponent(m![1])); if (!row) return notFound("account"); const req = body as UpdateAccountRequest; if (req.label) row.account.label = req.label; this.emit({ type: "account.quota_updated", data: { id: row.account.id } }); return json(200, row.account); }
-      if ((m = p.match(/^\/v1\/plugins\/([^/]+)\/models$/))) { const pl = s.plugins.find((x) => x.name === decodeURIComponent(m![1])); if (!pl) return notFound("plugin"); const shown = (body as { shown: string[] | null }).shown; pl.shown = shown; pl.models = shown ? pl.all_models.filter((x) => shown.includes(x)) : [...pl.all_models]; return json(200, pl); }
+      if ((m = p.match(/^\/v1\/plugins\/([^/]+)\/models$/))) {
+        const pl = s.plugins.find((x) => x.name === decodeURIComponent(m![1]));
+        if (!pl) return notFound("plugin");
+        const selection = (body as { selection: PluginInfo["selection"] }).selection;
+        pl.selection = selection;
+        pl.models = selection.mode === "all" ? [...pl.all_models] : selection.mode === "none" ? [] : pl.all_models.filter((x) => selection.models.includes(x));
+        return json(200, pl);
+      }
+      if ((m = p.match(/^\/v1\/works\/([^/]+)\/archive$/))) {
+        const w = (s.works ?? []).find((x) => x.id === decodeURIComponent(m![1]));
+        if (!w) return notFound("work");
+        w.archived_at = (body as { archived: boolean }).archived ? new Date().toISOString() : undefined;
+        this.emit({ type: "work.updated", data: { work: { ...w } } });
+        return json(200, w);
+      }
       return json(204);
     }
 
     if (method === "DELETE") {
-      if ((m = p.match(/^\/v1\/devices\/([^/]+)$/))) { const d = (s.devices ?? []).find((x) => x.id === decodeURIComponent(m![1])); if (!d) return notFound("device"); d.revoked_at ??= new Date().toISOString(); return json(200, d); }
+      if ((m = p.match(/^\/v1\/devices\/([^/]+)$/))) {
+        const idx = (s.devices ?? []).findIndex((x) => x.id === decodeURIComponent(m![1]));
+        if (idx < 0) return notFound("device");
+        const [removed] = s.devices!.splice(idx, 1);
+        return json(200, { ...removed, revoked_at: new Date().toISOString() });
+      }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)$/))) { s.runs = s.runs.filter((x) => x.run.id !== m![1]); this.emit({ type: "run.deleted", data: { run_id: m[1] } }); return json(200, { agents: { returned: [], archived: [] }, worktrees: [], branches: [], warnings: [] }); }
       return json(204);
     }

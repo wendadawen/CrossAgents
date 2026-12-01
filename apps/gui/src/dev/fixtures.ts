@@ -76,6 +76,7 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     config: init.recruitedBy ? { spawned_by_agent: init.recruitedBy } : {},
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
+    updated_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
     profile: { avatar: null, color: null, ...restProfile } as AgentProfile,
   };
 }
@@ -175,18 +176,18 @@ export function fileDiff(path: string, line: number, remove: string[], add: stri
 export const plugins = (): PluginInfo[] => [
   {
     name: "claude", models: ["claude-opus-4-1", "claude-sonnet-4-5", "claude-haiku-4-5"], all_models: ["claude-opus-4-1", "claude-sonnet-4-5", "claude-haiku-4-5"],
-    shown: null, models_pinned: false, multi_account: true, driver: "claude-native", capabilities: capabilitiesOf("claude"),
+    selection: { mode: "all" }, models_pinned: false, multi_account: true, driver: "claude-native", capabilities: capabilitiesOf("claude"),
     efforts: ["low", "medium", "high", "xhigh", "max"], efforts_by_model: {}, speeds_by_model: {},
     cli: { installed: true, probing: false, path: "/usr/local/bin/claude", source: "bundled", version: "2.1.304", min_version: "2.0.0", below_minimum: false, verified: ["2.1"], unverified: false, version_status: "verified", last_ok_at: ago(60), self_checking: false, install_hint: "npm i -g @anthropic-ai/claude-code", docs: "https://docs.claude.com/en/docs/claude-code/setup", can_upgrade: false, described_by: "built-in" },
   },
   {
     name: "codex", models: ["gpt-5-codex", "gpt-5.3-codex"], all_models: ["gpt-5-codex", "gpt-5.3-codex"],
-    shown: null, models_pinned: false, multi_account: true, driver: "codex-native", capabilities: capabilitiesOf("codex"),
+    selection: { mode: "all" }, models_pinned: false, multi_account: true, driver: "codex-native", capabilities: capabilitiesOf("codex"),
     efforts: ["low", "medium", "high"], efforts_by_model: { "gpt-5.3-codex": ["low", "medium", "high", "xhigh"] }, speeds_by_model: { "gpt-5.3-codex": [{ id: "priority", name: "Fast" }] },
     cli: { installed: true, probing: false, path: "/usr/local/bin/codex", source: "path", version: "0.172.0", min_version: "0.100.0", below_minimum: false, verified: ["0.172"], unverified: false, version_status: "verified", self_checking: false, install_hint: "npm i -g @openai/codex", docs: "https://github.com/openai/codex", installed_via: "npm", upgrade_command: ["npm", "install", "-g", "@openai/codex@latest"], can_upgrade: true, described_by: "built-in" },
   },
   {
-    name: "codebuddy", models: [], all_models: [], shown: null, models_pinned: false, multi_account: false, driver: "codebuddy-native",
+    name: "codebuddy", models: [], all_models: [], selection: { mode: "all" }, models_pinned: false, multi_account: false, driver: "codebuddy-native",
     capabilities: capabilitiesOf("codebuddy"), efforts: ["minimal", "low", "medium", "high"], efforts_by_model: {}, speeds_by_model: {},
     cli: { installed: false, probing: false, below_minimum: false, verified: ["2.173"], unverified: false, self_checking: false, install_hint: "npm i -g @tencent-ai/codebuddy-code", docs: "https://www.codebuddy.ai/", install_command: ["npm", "install", "-g", "@tencent-ai/codebuddy-code"], can_upgrade: false, described_by: "built-in" },
   },

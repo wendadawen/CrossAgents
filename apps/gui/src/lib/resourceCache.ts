@@ -46,6 +46,14 @@ export class ResourceCache<T> {
     this.emit();
   };
 
+  /** Optimistically updates cached data in place while keeping SWR semantics intact. */
+  patch = (updater: (current: T | undefined) => T | undefined) => {
+    const next = updater(this.state.data);
+    if (next === undefined || Object.is(next, this.state.data)) return;
+    this.state = { data: next, loading: false };
+    this.emit();
+  };
+
   /** A different connection must never receive the old connection's response or list. */
   reset = () => {
     this.epoch++;

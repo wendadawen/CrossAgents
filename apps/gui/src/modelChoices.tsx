@@ -33,8 +33,9 @@ export function useModelChoices(plugins: PluginInfo[] | undefined, short = false
   const modelsFor = (p: PluginInfo, account?: string): string[] => {
     if (p.models_pinned || !account) return p.models;
     const own = accounts.find((a) => a.account.id === account)?.models.map((m) => m.id) ?? [];
-    const picked = p.shown ? own.filter((m) => p.shown!.includes(m)) : own;
-    return picked.length ? picked : p.models;
+    const sel = p.selection;
+    const picked = sel.mode === "all" ? own : sel.mode === "none" ? [] : own.filter((m) => sel.models.includes(m));
+    return sel.mode === "none" ? [] : (picked.length ? picked : p.models);
   };
   const accountLabel = (id?: string) => {
     const a = accounts.find((x) => x.account.id === id);

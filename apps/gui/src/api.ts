@@ -52,6 +52,8 @@ import type { HubInfo } from "@bindings/HubInfo";
 import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { ListPluginsResponse } from "@bindings/ListPluginsResponse";
 import type { PluginInfo } from "@bindings/PluginInfo";
+import type { ModelSelection } from "@bindings/ModelSelection";
+import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
@@ -371,7 +373,8 @@ export const api = {
    * `plugin.changed` as each probe ends. `name` narrows it to one plugin. */
   refreshPlugins: (name?: string) =>
     request<void>("POST", `/v1/plugins/refresh${name ? `?plugin=${enc(name)}` : ""}`),
-  setPluginModels: (name: string, shown: string[] | null) => request<PluginInfo>("POST", `/v1/plugins/${enc(name)}/models`, { shown }),
+  setPluginModels: (name: string, selection: ModelSelection) => request<PluginInfo>("POST", `/v1/plugins/${enc(name)}/models`, { selection }),
+  toolCallDetail: (key: string, toolCallId: string) => request<ToolCallDetailResponse>("GET", `/v1/agents/${enc(key)}/tools/${enc(toolCallId)}`),
   /** Runs the description's install command on this machine; progress comes on the event stream. */
   installPlugin: (name: string) => request<CliInstallAccepted>("POST", `/v1/plugins/${enc(name)}/install`),
   /** The same for its upgrade command. */
@@ -387,6 +390,8 @@ export const api = {
   /** Renames a work group; the hub trims the title and refuses a blank one. */
   renameWork: (id: string, title: string) =>
     request<Work>("POST", `/v1/works/${enc(id)}/title`, { title } satisfies RenameWorkRequest),
+  archiveWork: (id: string, archived: boolean) =>
+    request<Work>("POST", `/v1/works/${enc(id)}/archive`, { archived }),
   /** Sets a work group's team (its latest round and the rounds after it): the members, and the
    * worker tasks start from (omitted: the first member). Answers with the group. */
   setWorkTeam: (id: string, req: { members: string[]; worker?: string }) =>
@@ -534,5 +539,6 @@ export function errorText(err: unknown): string {
   return refusalHint(msg) ?? msg;
 }
 
+export type { ModelSelection, ToolCallDetailResponse };
 export type IntegrationStatus = { outcome: string; snapshot?: string; integration?: string; applied?: string | null; diff?: string };
 export type ApplyReport = { outcome: string; reason?: string; detail?: string; files?: string[]; own_changes?: string[]; note?: string; rerun?: ApplyRerun | null };

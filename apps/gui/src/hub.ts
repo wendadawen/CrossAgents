@@ -363,6 +363,27 @@ export function recordInstallJobError(plugin: string, action: string, reason: st
   emitInstallJobs();
 }
 
+export function dismissInstallJob(plugin: string): void {
+  if (!(plugin in installJobsSnapshot)) return;
+  const next = { ...installJobsSnapshot };
+  delete next[plugin];
+  installJobsSnapshot = next;
+  emitInstallJobs();
+}
+
+export function upsertAgentInCache(agent: Agent): void {
+  const entry = hubCache.peek<Agent[]>(AGENTS_KEY);
+  if (!entry) return;
+  entry.patch((list) => {
+    const current = list ?? [];
+    const idx = current.findIndex((a) => a.id === agent.id);
+    if (idx < 0) return [agent, ...current];
+    const next = current.slice();
+    next[idx] = agent;
+    return next;
+  });
+}
+
 onHubEvent((event) => {
   for (const key of fallbackPredicates.keys()) {
     const entry = hubCache.peek(key);
