@@ -57,7 +57,7 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
     pages: [
       { key: "appearance", label: "个性化", icon: Palette },
       { key: "services", label: "AI 服务", icon: Bot, hint: "按厂商管理 CLI 引擎、账号登录与可用模型。" },
-      { key: "network", label: "网络", icon: Globe, hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。" },
+      { key: "network", label: "代理", icon: Globe, hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。" },
       { key: "connection", label: "连接", icon: Cable, hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。" },
       { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
       { key: "about", label: "关于", icon: Info },
@@ -91,7 +91,8 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
   const shown = (p: Page) => (p.key !== "devices" || !devices.known || devices.show) && (p.key !== "git" || !hidden(git));
   const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter(shown) }));
   const pages = groups.flatMap((g) => g.pages);
-  const normalizedPage = page === "models" || page === "agents" ? "services" : page;
+  const routePage = page === "models" || page === "agents" ? "services" : page;
+  const normalizedPage = routePage === "proxy" ? "network" : routePage;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
   const route = useRoute();
@@ -114,7 +115,17 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
       case "services":
         return serviceCount ? `${serviceCount} 个` : undefined;
       case "network":
-        return network.data ? (network.data.default_proxy ? "代理已开" : "直连") : undefined;
+        return network.data
+          ? network.data.default_exit
+            ? network.data.default_exit.via_proxy
+              ? "经代理"
+              : "无代理"
+            : network.data.default_proxy === "direct"
+              ? "无代理"
+              : network.data.default_proxy
+                ? "经代理"
+                : "跟随系统"
+          : undefined;
       case "connection":
         // A phone reaches a hub by pairing: that hub's host. The desktop app is its own hub.
         return remote ? remote.pairing?.host || undefined : "本机";

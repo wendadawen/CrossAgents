@@ -2,6 +2,7 @@
 // the composer is enough to start a run: the page reuses an agent with that plugin, model and
 // role in the workspace, or creates one named after the model.
 
+import type { ModelSelection } from "@bindings/ModelSelection";
 import type { ModelSpeed } from "@bindings/ModelSpeed";
 import { bareModel, familyKeys, modelFamily as familyOf } from "./modelFamily.ts";
 
@@ -107,24 +108,49 @@ export function groupModels(models: readonly string[]): { key: string; label: st
   });
 }
 
-/**
- * The shown list after turning `models` on or off together, in `all`'s order (the hub keeps
- * that order, and the first shown model is the default). `null` means every model is shown;
- * an empty list is refused (`undefined`): a vendor keeps at least one.
- */
-export function switchModels(all: readonly string[], on: ReadonlySet<string>, models: readonly string[], value: boolean): string[] | null | undefined {
-  const set = new Set(models);
-  const next = all.filter((m) => (value ? on.has(m) || set.has(m) : on.has(m) && !set.has(m)));
-  if (!next.length) return undefined;
-  return next.length === all.length ? null : next;
+/** Models from `all` enabled by `selection`, preserving `all`'s order. */
+export function resolvedEnabledSet(all: readonly string[], selection: ModelSelection): Set<string> {
+  if (selection.mode === "all") return new Set(all);
+  if (selection.mode === "none") return new Set();
+  const allowed = new Set(all);
+  return new Set(selection.models.filter((m) => allowed.has(m)));
 }
 
-/** The shown list with only `models` left on (`all`'s order); `undefined` when that is none. */
-export function onlyModels(all: readonly string[], models: readonly string[]): string[] | null | undefined {
-  const set = new Set(models);
-  const next = all.filter((m) => set.has(m));
-  if (!next.length) return undefined;
-  return next.length === all.length ? null : next;
+/** Enable every model (`All`). */
+export function selectAll(): ModelSelection {
+  return { mode: "all" };
+}
+
+/** Disable every model (`None`). */
+export function selectNone(): ModelSelection {
+  return { mode: "none" };
+}
+
+/** Enable only `targets` (within `all`, preserving `all`'s order); returns `None` when none match. */
+export function selectOnly(all: readonly string[], targets: readonly string[]): ModelSelection {
+  const targetSet = new Set(targets);
+  const next = all.filter((m) => targetSet.has(m));
+  if (next.length === 0) return selectNone();
+  if (next.length === all.length) return selectAll();
+  return { mode: "selected", models: next };
+}
+
+/**
+ * Toggle `targets` on or off within `all`, starting from `currentSelection`.
+ * Removing the last enabled model cleanly returns `{ mode: "none" }`.
+ */
+export function toggleModels(
+  all: readonly string[],
+  currentSelection: ModelSelection,
+  targets: readonly string[],
+  enable: boolean,
+): ModelSelection {
+  const on = resolvedEnabledSet(all, currentSelection);
+  const targetSet = new Set(targets);
+  const next = all.filter((m) => (enable ? on.has(m) || targetSet.has(m) : on.has(m) && !targetSet.has(m)));
+  if (next.length === 0) return selectNone();
+  if (next.length === all.length) return selectAll();
+  return { mode: "selected", models: next };
 }
 
 /** A chat's title from its first message: the first line, at most `max` characters. */

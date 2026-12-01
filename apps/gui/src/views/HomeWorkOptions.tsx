@@ -23,7 +23,7 @@ export function HomeWorkOptions({
   onPermission: (p: PermissionChoice) => void;
   team: Member[];
   /** What "+ 添加队员" adds when the team is empty. */
-  fallback: Member;
+  fallback?: Member;
   onTeam: (team: Member[]) => void;
 }) {
   return (

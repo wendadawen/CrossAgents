@@ -3,8 +3,8 @@ import type { Agent } from "@bindings/Agent";
 import type { AgentProfile } from "@bindings/AgentProfile";
 import { api, errorText } from "../api";
 import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
-import { AVATAR_COLORS, Avatar, CopyCommand, ErrorBox, Field, InfoTip, VendorMark } from "../components";
-import { recordInstallJobError, useInstallJobs, usePlugins, type InstallJobProgress } from "../hub";
+import { AVATAR_COLORS, Avatar, CopyCommand, ErrorBox, Field, Icon, InfoTip, VendorMark } from "../components";
+import { dismissInstallJob, recordInstallJobError, useInstallJobs, usePlugins, type InstallJobProgress } from "../hub";
 import { useArmed } from "../parts";
 import { prettyModel, vendorLabel } from "../lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "../lib/reasoning";
@@ -15,6 +15,7 @@ import { useHubPerspective } from "../lib/usePerspective";
 import { PermissionPicks } from "../permissionPicks";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../lib/installState";
 import { MoreMenu, type MoreItem } from "../ui/MoreMenu";
+import { IconButton } from "../ui/IconButton";
 import type { CliInfo } from "@bindings/CliInfo";
 
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */
@@ -68,6 +69,7 @@ export function VendorCliSection({
   );
 
   const refresh = useCallback(() => {
+    if (jobs[pluginName]?.done) dismissInstallJob(pluginName);
     setAsking(true);
     api
       .refreshPlugins()
@@ -77,7 +79,7 @@ export function VendorCliSection({
         setAsking(false);
         reload();
       });
-  }, [reload]);
+  }, [jobs, pluginName, reload]);
 
   const plugin = (plugins.data ?? []).find((p) => p.name === pluginName);
   const cli = plugin?.cli;
@@ -115,6 +117,7 @@ export function VendorCliSection({
   async function start(job: Job) {
     setConfirm(undefined);
     setRefused(undefined);
+    dismissInstallJob(job.plugin);
     try {
       if (job.action === "install") await api.installPlugin(job.plugin);
       else await api.upgradePlugin(job.plugin);
@@ -151,19 +154,27 @@ export function VendorCliSection({
           {(() => {
             const p = plugin;
             const job = jobs[p.name];
+            const isInstalling = Boolean(job && !job.done);
             const busy = installingOf(cli, job);
             const health = cliHealth(cli);
             const selfChecking = cli.self_checking || checking === p.name;
+            const triggerSelfCheck = () => {
+              if (job?.done) dismissInstallJob(p.name);
+              selfCheck(p.name);
+            };
             const menu: MoreItem[] = [];
             if (cli.installed && cli.version && !cli.below_minimum) {
-              menu.push({ key: "check", label: selfChecking ? "自检中…" : "立即自检", disabled: !!busy || selfChecking, onPick: () => selfCheck(p.name) });
+              menu.push({ key: "check", label: selfChecking ? "自检中…" : "立即自检", disabled: !!busy || selfChecking, onPick: triggerSelfCheck });
             }
             if (cli.installed && cli.can_upgrade) {
               menu.push({
                 key: "upgrade",
                 label: "升级",
-                disabled: !!busy || !!job,
-                onPick: () => setConfirm({ plugin: p.name, action: "upgrade", argv: cli.upgrade_command ?? [], described_by: cli.described_by }),
+                disabled: !!busy || isInstalling,
+                onPick: () => {
+                  if (job?.done) dismissInstallJob(p.name);
+                  setConfirm({ plugin: p.name, action: "upgrade", argv: cli.upgrade_command ?? [], described_by: cli.described_by });
+                },
               });
             }
             menu.push({ key: "detect", label: detecting ? "检测中…" : "重新检测", disabled: detecting, onPick: refresh });
@@ -182,25 +193,26 @@ export function VendorCliSection({
                   </div>
                 </div>
                 <div className="cli-actions">
-                  {busy && !job && <span className="chip small">{installingLabel(busy)}…</span>}
-                  {canInstall && !job && (
+                  {busy && !isInstalling && <span className="chip small">{installingLabel(busy)}…</span>}
+                  {canInstall && !isInstalling && (
                     <button
                       type="button"
                       className="primary small"
                       disabled={!!busy}
-                      onClick={() =>
-                        setConfirm({ plugin: p.name, action: "install", argv: cli.install_command ?? [], described_by: cli.described_by })
-                      }
+                      onClick={() => {
+                        if (job?.done) dismissInstallJob(p.name);
+                        setConfirm({ plugin: p.name, action: "install", argv: cli.install_command ?? [], described_by: cli.described_by });
+                      }}
                     >
                       安装
                     </button>
                   )}
-                  {cli.installed && !hasAccounts && cli.version && !cli.below_minimum && !job && (
+                  {cli.installed && !hasAccounts && cli.version && !cli.below_minimum && !isInstalling && (
                     <button
                       type="button"
                       className="ghost small cli-check-btn"
                       disabled={!!busy || selfChecking}
-                      onClick={() => selfCheck(p.name)}
+                      onClick={triggerSelfCheck}
                     >
                       {selfChecking ? "自检中…" : "自检"}
                     </button>
@@ -332,9 +344,17 @@ function InstallProgress({ job }: { job: InstallJobProgress }) {
         </span>
         {job.dropped > 0 && <span className="muted small">{job.dropped} 行未显示</span>}
         {job.lines.length > 6 && (
-          <button className="ghost small" onClick={() => setExpanded((x) => !x)}>
+          <button type="button" className="ghost small" onClick={() => setExpanded((x) => !x)}>
             {expanded ? "收起" : "展开全部"}
           </button>
+        )}
+        {job.done && (
+          <>
+            <span className="spacer" />
+            <IconButton label="关闭安装通知" onClick={() => dismissInstallJob(job.plugin)}>
+              <Icon name="close" size={14} />
+            </IconButton>
+          </>
         )}
       </div>
       <pre className="cli-out">{shown.join("\n") || "…"}</pre>

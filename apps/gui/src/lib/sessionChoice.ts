@@ -4,6 +4,7 @@
 import type { AgentProfile } from "@bindings/AgentProfile";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
 import type { Key } from "./i18n";
+import type { ModelPickerProjection } from "./modelPicker.ts";
 import { chatTitle } from "./models.ts";
 
 const STATE_KEYS: Record<string, Key> = {
@@ -19,6 +20,17 @@ export function sessionStateKey(state: string): Key {
 
 /** A model to start a brand-new chat on, and which login of its vendor pays for it. */
 export type ChatChoice = { plugin: string; model: string; account?: string };
+
+/**
+ * Resolve the chat choice from a remembered pick: keeps `remembered` only if it is currently
+ * usable and allowed by `picker`, otherwise falls back to `picker.defaultChoice()`.
+ */
+export function resolveChatChoice(
+  remembered: ChatChoice | undefined,
+  picker: Pick<ModelPickerProjection, "isValidChoice" | "defaultChoice">,
+): ChatChoice | undefined {
+  return picker.isValidChoice(remembered) ? remembered : picker.defaultChoice();
+}
 
 /**
  * The agent a new chat is made as (chat mode, no existing session): titled by its first

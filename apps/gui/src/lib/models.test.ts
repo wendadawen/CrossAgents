@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTitle, effortLabel, effortLevels, effortOf, groupModels, modelFamily, onlyModels, prettyModel, shortModelLabel, speedKept, speedLabel, speedOf, speedsOf, switchModels, vendorLabel, workerModelFor } from "./models.ts";
+import { chatTitle, effortLabel, effortLevels, effortOf, groupModels, modelFamily, prettyModel, resolvedEnabledSet, selectAll, selectNone, selectOnly, shortModelLabel, speedKept, speedLabel, speedOf, speedsOf, toggleModels, vendorLabel, workerModelFor } from "./models.ts";
 
 test("models fall into their family, whatever gateway prefix they carry", () => {
   const family = (m: string) => modelFamily(m).key;
@@ -33,15 +33,26 @@ test("groups come in a fixed order, newest model first", () => {
   assert.deepEqual(claude, ["claude-sonnet-5.5", "claude-5-sonnet", "claude-opus-5", "claude-4.8-opus", "claude-4.5-sonnet"]);
 });
 
-test("models switch on and off together, and one always stays", () => {
+test("ModelSelection operations toggle cleanly and allow turning off the last model", () => {
   const all = ["a", "b", "c", "d"];
-  assert.deepEqual(switchModels(all, new Set(["a"]), ["c", "b"], true), ["a", "b", "c"]);
-  assert.equal(switchModels(all, new Set(["a", "b"]), ["c", "d"], true), null);
-  assert.deepEqual(switchModels(all, new Set(["a", "b", "c"]), ["a"], false), ["b", "c"]);
-  assert.equal(switchModels(all, new Set(["a"]), ["a"], false), undefined);
-  assert.deepEqual(onlyModels(all, ["d", "b"]), ["b", "d"]);
-  assert.equal(onlyModels(all, all), null);
-  assert.equal(onlyModels(all, []), undefined);
+  assert.deepEqual(toggleModels(all, { mode: "selected", models: ["a"] }, ["c", "b"], true), {
+    mode: "selected",
+    models: ["a", "b", "c"],
+  });
+  assert.deepEqual(toggleModels(all, { mode: "selected", models: ["a", "b"] }, ["c", "d"], true), selectAll());
+  assert.deepEqual(toggleModels(all, { mode: "selected", models: ["a", "b", "c"] }, ["a"], false), {
+    mode: "selected",
+    models: ["b", "c"],
+  });
+  // Removing the last enabled model cleanly returns { mode: "none" }.
+  assert.deepEqual(toggleModels(all, { mode: "selected", models: ["a"] }, ["a"], false), selectNone());
+  assert.deepEqual(toggleModels(["a"], selectAll(), ["a"], false), selectNone());
+  assert.deepEqual(selectOnly(all, ["d", "b"]), { mode: "selected", models: ["b", "d"] });
+  assert.deepEqual(selectOnly(all, all), selectAll());
+  assert.deepEqual(selectOnly(all, []), selectNone());
+  assert.deepEqual([...resolvedEnabledSet(all, selectAll())], all);
+  assert.deepEqual([...resolvedEnabledSet(all, selectNone())], []);
+  assert.deepEqual([...resolvedEnabledSet(all, { mode: "selected", models: ["c", "missing", "a"] })], ["c", "a"]);
 });
 
 test("model ids read like names", () => {

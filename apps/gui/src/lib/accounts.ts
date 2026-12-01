@@ -35,14 +35,15 @@ export function parseModelList(text: string): string[] {
   return [...seen];
 }
 
+/** Whether an account is logged in and neither paused for risk nor blocked on egress. */
+export function isAccountUsable(a: AccountQuota): boolean {
+  return Boolean(a.status.logged_in && !a.at_risk && !a.egress_block);
+}
+
 /**
- * The account a vendor's agent runs on when none is picked, as the hub chooses it: a usable
- * login first, then one not paused for risk, then the first.
+ * The account a vendor's agent runs on when none is picked: strictly the first usable
+ * logged-in account (never an unlogged-in, at-risk, or egress-blocked one).
  */
 export function preferredAccount(accounts: readonly AccountQuota[]): AccountQuota | undefined {
-  return (
-    accounts.find((a) => a.status.logged_in && !a.at_risk) ??
-    accounts.find((a) => !a.at_risk) ??
-    accounts[0]
-  );
+  return accounts.find(isAccountUsable);
 }
