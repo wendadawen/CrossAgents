@@ -49,29 +49,35 @@ import "../usage.css";
 
 type Page = { key: string; label: string; icon: LucideIcon; hint?: string };
 
-/** The list's groups: this app's own settings, then the tool pages. A group is named, never ruled off. */
+/** The list's groups: core daily settings, connectivity/machines, and workspace tools. */
 const GROUPS: { key: string; label: string; pages: Page[] }[] = [
   {
-    key: "general",
-    label: "通用",
+    key: "core",
+    label: "常用",
     pages: [
       { key: "appearance", label: "个性化", icon: Palette },
       { key: "services", label: "AI 服务", icon: Bot, hint: "按厂商管理 CLI 引擎、账号登录与可用模型。" },
+      { key: "usage", label: "用量", icon: Gauge, hint: "各账号还剩多少额度、什么时候重置。" },
       { key: "network", label: "代理", icon: Globe, hint: "统一配置默认代理、防国内 IP 保护与各账号代理和出口 IP。" },
-      { key: "connection", label: "连接", icon: Cable, hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。" },
-      { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
-      { key: "about", label: "关于", icon: Info },
     ],
   },
   {
-    key: "tools",
-    label: "工具",
+    key: "connect",
+    label: "连接与机器",
     pages: [
+      { key: "connection", label: "连接", icon: Cable, hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。" },
+      { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
       { key: "hub", label: "Hub", icon: Server, hint: "本机后台 Hub：状态、启停、重启换新、日志。" },
-      { key: "usage", label: "用量", icon: Gauge, hint: "各账号还剩多少额度、什么时候重置。" },
+      { key: "nodes", label: "节点", icon: Network, hint: "中心与已接入节点，浏览它们的目录。" },
+    ],
+  },
+  {
+    key: "workspace",
+    label: "工作区",
+    pages: [
       { key: "git", label: "Git", icon: GitBranch, hint: "项目仓库的分支、提交图和提交详情（只读）。" },
       { key: "notes", label: "团队笔记", icon: NotebookPen, hint: "agent 们共享的备忘，只读。" },
-      { key: "nodes", label: "节点", icon: Network, hint: "中心与已接入节点，浏览它们的目录。" },
+      { key: "about", label: "关于", icon: Info },
     ],
   },
 ];
@@ -458,10 +464,7 @@ function UpdateCard() {
     <div className="setting-card">
       <div className="setting-line">
         <div>
-          <SettingLabel
-            label="更新"
-            hint={updateHint}
-          />
+          <SettingLabel label="更新" hint={updateHint} />
           <div className="setting-hint">{installError || text}</div>
         </div>
         {action && (
@@ -472,10 +475,7 @@ function UpdateCard() {
       </div>
       {autoInstall !== undefined && bridge?.setAutoInstall && state !== null && state.state !== "manual" && (
         <div className="setting-line">
-          <SettingLabel
-            label="自动安装更新"
-            hint="下载好后，在你几分钟没有操作时自动重启安装，退出应用时也会安装。"
-          />
+          <SettingLabel label="自动安装更新" hint="下载好后，在你几分钟没有操作时自动重启安装，退出应用时也会安装。" />
           <button
             type="button"
             role="switch"
@@ -495,10 +495,7 @@ function UpdateCard() {
       {mirrorCfg && bridge?.setMirrorConfig && state !== null && state.state !== "manual" && (
         <div className={`setting-line ${styles.mirrorLine}`}>
           <div className={styles.mirrorMain}>
-            <SettingLabel
-              label="下载加速"
-              hint="优先通过国内镜像加速，失败自动回退 GitHub；安装包仍经签名/校验验证。"
-            />
+            <SettingLabel label="下载加速" hint="优先通过国内镜像加速，失败自动回退 GitHub；安装包仍经签名/校验验证。" />
             {mirrorCfg.mode === "custom" && (
               <div className={`row ${styles.mirrorForm}`}>
                 <input

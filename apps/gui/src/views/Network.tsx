@@ -27,6 +27,7 @@ function proxyChoices(
   current: string,
   candidates: readonly EgressCandidate[],
   perspective: HubPerspective,
+  showProbe = true,
 ): ProxyChoice[] {
   const known = !current || candidates.some((c) => c.value.toLowerCase() === current.toLowerCase());
   return [
@@ -35,10 +36,14 @@ function proxyChoices(
     ...candidates.map((c) => ({
       value: c.value,
       name: proxyName(c, perspective),
-      region: c.country?.toUpperCase(),
-      latencyMs: c.latency_ms ?? undefined,
+      ...(showProbe
+        ? {
+            region: c.country?.toUpperCase(),
+            latencyMs: c.latency_ms ?? undefined,
+            cn: isChinaCountry(c.country),
+          }
+        : {}),
       dead: !c.ip,
-      cn: isChinaCountry(c.country),
     })),
   ];
 }
@@ -190,13 +195,7 @@ export function NetworkPage() {
   const currentDefault = overview?.default_proxy ?? "";
   const accounts = overview?.accounts ?? [];
   const defaultChoices = proxyChoices({ value: "", name: "自动（跟随系统）" }, currentDefault, candidates, perspective);
-  const followDefault: ProxyChoice = {
-    value: "",
-    name: "跟随默认",
-    region: overview?.default_exit?.country?.toUpperCase(),
-    latencyMs: overview?.default_exit?.latency_ms ?? undefined,
-    cn: isChinaCountry(overview?.default_exit?.country),
-  };
+  const followDefault: ProxyChoice = { value: "", name: "跟随默认" };
 
   return (
     <>
@@ -313,6 +312,7 @@ export function NetworkPage() {
             <InfoTip text="检测到账号真实出口为中国大陆 IP 时自动拦截启动，降低封号风险。" />
           </h2>
         </div>
+        <p className="settings-lead">开启后，若出口为中国大陆 IP 且未走代理，会阻止向该服务直连发请求。</p>
 
         <div className="setting-card">
           {CN_GUARD_CANDIDATE_PROVIDERS.map((provider) => {
@@ -382,7 +382,7 @@ export function NetworkPage() {
                   <ProxyPicker
                     label={`${displayLabel} 的出口`}
                     value={currentValue}
-                    choices={proxyChoices(followDefault, currentValue, candidates, perspective)}
+                    choices={proxyChoices(followDefault, currentValue, candidates, perspective, false)}
                     disabled={busy}
                     onChange={(next) => void saveAccountProxy(acc.account_id, next || null)}
                   />

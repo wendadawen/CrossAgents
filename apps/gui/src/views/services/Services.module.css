@@ -1,0 +1,188 @@
+.table.table {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.table.table > .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: calc(var(--hit) + var(--space-4));
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+
+.table.table > .row:hover {
+  background: var(--color-hover);
+}
+
+.table.table > .row:global(.on) {
+  background: var(--color-selected);
+}
+
+.main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.titleLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.openBtn {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.openBtn:hover:not(:disabled) {
+  background: transparent;
+}
+
+.summary {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.trail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.statusMuted {
+  color: var(--color-text-tertiary);
+}
+
+.actionPill {
+  height: auto;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+
+.actionPill:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-text-tertiary);
+}
+
+.actionPillWarn {
+  border-color: var(--color-wait-line);
+  background: var(--color-wait-soft);
+  color: var(--color-wait);
+}
+
+.chev {
+  flex: none;
+  color: var(--color-text-tertiary);
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.table.table > .row:hover .chev,
+.table.table > .row:global(.on) .chev {
+  color: var(--color-text-secondary);
+}
+
+.detail {
+  padding-top: var(--space-1);
+}
+
+.detailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.tabs {
+  flex: none;
+}
+
+.tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.tabCount {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+@container app (max-width: 719px) {
+  .table.table > .row {
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+
+  .trail {
+    gap: var(--space-2);
+  }
+
+  .detailHead {
+    align-items: stretch;
+  }
+
+  .tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .tabs > button {
+    justify-content: center;
+  }
+}

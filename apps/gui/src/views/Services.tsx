@@ -1,55 +1,38 @@
-// 设置 → AI 服务: one row per service with its account and one
-// state word (可用 / 要登录 / 没装); a red dot carries a problem in its hover text. Quota lives on
-// 用量. Choosing a row opens that service's management below the table: the CLI, its accounts
-// (add, log in, self-check, remove; a relay shows there) and its models.
+// 设置 → AI 服务: scannable Apple-style list of services with semantic status dots,
+// account/model summaries, and direct action pills. Choosing a row opens its CLI, accounts, and
+// models tabs right underneath.
 
 import { useState } from "react";
-import type { AccountQuota } from "@bindings/AccountQuota";
-import type { PluginInfo } from "@bindings/PluginInfo";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ErrorBox, VendorMark } from "../components";
 import { usePlugins } from "../hub";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
+import { Dot } from "../ui/Dot";
 import { VendorCliSection } from "./Agents";
 import { VendorAccountsSection } from "./Quota";
 import { VendorModelsSection } from "./services/VendorModelsSection";
+import { buildServiceRowInfo, type ServiceTab } from "./services/serviceRows";
+import styles from "./services/Services.module.css";
 import "../usage.css";
 
 export { VendorModelsSection };
 
-type ServiceTone = "ok" | "warn" | "off";
-
-function vendorReadiness(plugin: PluginInfo | undefined, accounts: AccountQuota[]): ServiceTone {
-  const cliInstalled = Boolean(plugin?.cli?.installed);
-  const cliUsable = Boolean(plugin?.cli?.installed && !plugin.cli.below_minimum);
-  const hasHealthy = accounts.some((a) => a.status.logged_in && !a.at_risk);
-  if (cliUsable && hasHealthy) return "ok";
-  if (cliInstalled || accounts.length > 0) return "warn";
-  return "off";
-}
-
-/** The account a row speaks for: a healthy login first, then any login, then the first. */
-function leadAccount(accounts: AccountQuota[]): AccountQuota | undefined {
-  return accounts.find((a) => a.status.logged_in && !a.at_risk && !a.egress_block) ?? accounts.find((a) => a.status.logged_in) ?? accounts[0];
-}
-
-/** The row's state word. A CLI that is missing reads 没装; a service without a usable login, 要登录. */
-function serviceState(plugin: PluginInfo | undefined, accounts: AccountQuota[]): { word: string; tone: ServiceTone } {
-  const cli = plugin?.cli;
-  if ((cli && !cli.installed) || (!plugin && !accounts.length)) return { word: "没装", tone: "off" };
-  if (!accounts.some((a) => a.status.logged_in && !a.at_risk)) return { word: "要登录", tone: "warn" };
-  return { word: "可用", tone: "ok" };
-}
+const DETAIL_TABS: { key: ServiceTab; label: string }[] = [
+  { key: "cli", label: "CLI 引擎" },
+  { key: "accounts", label: "账号" },
+  { key: "models", label: "模型" },
+];
 
 /**
- * Unified AI Services configuration view (`设置 → AI 服务`): the table of services, and the
- * chosen service's CLI + accounts + models under it.
+ * Unified AI Services configuration view (`设置 → AI 服务`): scannable service rows with direct
+ * quick actions, and the chosen service's CLI / accounts / models tabs underneath.
  */
 export function ServicesPage() {
   const plugins = usePlugins();
   const quota = useQuota();
   const [selected, setSelected] = useState<string>();
+  const [tab, setTab] = useState<ServiceTab>("models");
 
   const pluginList = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0));
   const allAccounts = quota.data?.accounts ?? [];
@@ -76,75 +59,131 @@ export function ServicesPage() {
   const activeVendor = selected && vendors.includes(selected) ? selected : undefined;
   const activePlugin = pluginList.find((p) => p.name === activeVendor);
   const activeAccounts = allAccounts.filter((a) => a.account.provider === activeVendor);
+  const activeInfo = activeVendor ? buildServiceRowInfo(activePlugin, activeAccounts) : undefined;
+  const openVendor = (vendor: string, nextTab: ServiceTab) => {
+    setSelected(vendor);
+    setTab(nextTab);
+  };
 
   return (
     <div className="services-page">
       <ErrorBox error={plugins.error ?? quota.error} />
-      {/* The table is the service picker (formerly a row of service-tabs). */}
-      <div className="ca-svc service-tabs" role="table" aria-label="AI 服务">
-        <div className="ca-svc-head" role="row">
-          <span role="columnheader">服务</span>
-          <span role="columnheader">账号</span>
-          <span role="columnheader">状态</span>
-        </div>
+      {/* The list is the service picker (retains service-tabs hook). */}
+      <div className={`ca-svc service-tabs ${styles.table}`} role="list" aria-label="AI 服务">
         {vendors.map((v) => {
           const plugin = pluginList.find((p) => p.name === v);
           const accounts = allAccounts.filter((a) => a.account.provider === v);
-          const lead = leadAccount(accounts);
-          const tone = vendorReadiness(plugin, accounts);
-          const state = serviceState(plugin, accounts);
-          const oldCli = plugin?.cli?.installed && plugin.cli.below_minimum ? "CLI 版本太旧，要更新" : undefined;
-          const trouble = accounts.map((a) => a.at_risk ?? a.egress_block).find(Boolean) ?? oldCli;
+          const info = buildServiceRowInfo(plugin, accounts);
           const open = v === activeVendor;
-          const others = accounts.filter((a) => a !== lead);
-          const toggle = () => setSelected(open ? undefined : v);
-          const who = lead ? (lead.status.email ?? lead.account.label ?? lead.account.id) : "—";
+          const toggle = () => {
+            if (open) setSelected(undefined);
+            else openVendor(v, info.defaultTab);
+          };
+
           return (
-            <div key={v} className={`ca-svc-row${open ? " on" : ""}`} role="row" onClick={toggle}>
-              <span className="ca-svc-name" role="cell">
+            <div key={v} className={`ca-svc-row ${styles.row}${open ? " on" : ""}`} role="listitem" onClick={toggle}>
+              <div className={styles.main}>
                 <VendorMark plugin={v} size={22} />
-                <button
-                  type="button"
-                  className="ca-svc-open"
-                  aria-expanded={open}
-                  title={tone === "ok" ? undefined : tone === "warn" ? "CLI 或账号还需要处理" : "未配置"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggle();
-                  }}
+                <div className={styles.identity}>
+                  <div className={styles.titleLine}>
+                    <button
+                      type="button"
+                      className={styles.openBtn}
+                      aria-expanded={open}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggle();
+                      }}
+                    >
+                      {vendorLabel(v)}
+                    </button>
+                    {info.trouble && <Dot status="bad" label={info.trouble} />}
+                  </div>
+                  <div className={styles.summary} title={info.summaryTitle}>
+                    {info.summaryText}
+                  </div>
+                </div>
+              </div>
+
+              <div className={styles.trail}>
+                <span
+                  className={`${styles.status}${info.dotStatus === "idle" ? ` ${styles.statusMuted}` : ""}`}
+                  title={info.statusHint}
                 >
-                  {vendorLabel(v)}
-                </button>
-                {trouble && <span className="v3-dot back" title={trouble} aria-label={trouble} />}
-                {open ? <ChevronDown size={15} className="ca-svc-chev" aria-hidden="true" /> : <ChevronRight size={15} className="ca-svc-chev" aria-hidden="true" />}
-              </span>
-              <span className="ca-svc-cell" role="cell" data-label="账号" title={others.length ? [who, ...others.map((a) => a.status.email ?? a.account.label ?? a.account.id)].join("\n") : undefined}>
-                <span className="ca-svc-trunc" title={who}>{who}</span>
-                {others.length > 0 && <span className="ca-svc-more">+{others.length}</span>}
-              </span>
-              <span className="ca-svc-cell" role="cell" data-label="状态">
-                <span className={state.tone === "ok" ? "ca-svc-trunc" : "ca-svc-trunc ca-svc-off"}>{state.word}</span>
-              </span>
+                  <Dot status={info.dotStatus} label={info.statusWord} />
+                  <span>{info.statusWord}</span>
+                </span>
+
+                {info.quickAction && (
+                  <button
+                    type="button"
+                    className={`${styles.actionPill}${info.dotStatus === "wait" ? ` ${styles.actionPillWarn}` : ""}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openVendor(v, info.quickAction!.tab);
+                    }}
+                  >
+                    {info.quickAction.label}
+                  </button>
+                )}
+
+                {open ? (
+                  <ChevronDown size={15} className={styles.chev} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={15} className={styles.chev} aria-hidden="true" />
+                )}
+              </div>
             </div>
           );
         })}
       </div>
 
       {activeVendor && (
-        <section className="ca-svc-detail" aria-label={`${vendorLabel(activeVendor)} 管理`}>
-          <h2 className="ca-svc-detail-title">
-            <VendorMark plugin={activeVendor} size={18} />
-            {vendorLabel(activeVendor)}
-          </h2>
-          <VendorCliSection key={`cli-${activeVendor}`} pluginName={activeVendor} hasAccounts={activeAccounts.length > 0} />
-          <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />
-          <VendorModelsSection
-            key={`models-${activeVendor}`}
-            plugin={activePlugin}
-            accounts={activeAccounts}
-            onSaved={plugins.reload}
-            onRefresh={quota.reload}
-          />
+        <section className={`ca-svc-detail ${styles.detail}`} aria-label={`${vendorLabel(activeVendor)} 管理`}>
+          <div className={styles.detailHead}>
+            <h2 className="ca-svc-detail-title">
+              <VendorMark plugin={activeVendor} size={18} />
+              {vendorLabel(activeVendor)}
+            </h2>
+            <div className={`segmented ${styles.tabs}`} role="tablist" aria-label={`${vendorLabel(activeVendor)} 配置分类`}>
+              {DETAIL_TABS.map((t) => {
+                const active = tab === t.key;
+                const badge =
+                  t.key === "accounts" && activeAccounts.length > 0
+                    ? `${activeAccounts.length}`
+                    : t.key === "models" && activeInfo && activeInfo.allModelsCount > 0
+                      ? `${activeInfo.enabledModelsCount}/${activeInfo.allModelsCount}`
+                      : undefined;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={active ? "active" : ""}
+                    onClick={() => setTab(t.key)}
+                  >
+                    <span>{t.label}</span>
+                    {badge && <span className={styles.tabCount}>{badge}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {tab === "cli" && (
+            <VendorCliSection key={`cli-${activeVendor}`} pluginName={activeVendor} hasAccounts={activeAccounts.length > 0} />
+          )}
+          {tab === "accounts" && <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />}
+          {tab === "models" && (
+            <VendorModelsSection
+              key={`models-${activeVendor}`}
+              plugin={activePlugin}
+              accounts={activeAccounts}
+              onSaved={plugins.reload}
+              onRefresh={quota.reload}
+            />
+          )}
         </section>
       )}
     </div>
