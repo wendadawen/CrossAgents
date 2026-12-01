@@ -16,7 +16,7 @@ function makeRecord(overrides: Partial<PairingRecord> = {}): PairingRecord {
     id: "host-a",
     mode: "iroh",
     endpoint: "ep-a",
-    host: "Mac-Studio.local",
+    host: "workstation.local",
     deviceId: "dev-a",
     deviceName: "My iPhone",
     token: "cad_tok",
@@ -71,7 +71,7 @@ test("slotToHostSummary cleans hostname, prefers alias, and maps link path/rtt",
   const summary = slotToHostSummary(slot);
   assert.equal(summary.id, "host-a");
   assert.equal(summary.name, "实验室 Mac");
-  assert.equal(summary.rawHost, "Mac-Studio.local");
+  assert.equal(summary.rawHost, "workstation.local");
   assert.equal(summary.os, "macos");
   assert.equal(summary.status, "connected");
   assert.equal(summary.path, "direct");

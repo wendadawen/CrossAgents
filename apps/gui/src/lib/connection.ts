@@ -1,7 +1,8 @@
 // 设置 → 连接 (docs/ARCHITECTURE.md): what the window talks to and how the tunnel stands.
 // Pure: the page renders these words, the tests pin them.
 
-import type { ConnectionState, HostSummary, RemoteClientSnapshot, RemoteTarget, TunnelState } from "../bridge";
+import type { ConnectionState, RemoteClientSnapshot, RemoteTarget, TunnelState } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 import { cleanHostName } from "./hosts.ts";
 
 /** A colour a page gives a state; the sidebar's dot and the page's chips share it. */

@@ -1,13 +1,13 @@
 import type {
   ConnectionState,
   CrossAgentsBridge,
-  HostSummary,
   HubResponse,
   PairStep,
   RemoteClientBridge,
   RemoteClientSnapshot,
   RemotePhase,
 } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive";
 import { createAndroidUpdatesBridge } from "./androidUpdater";
 import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, refreshSlotPairingMeta, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, toTunnelState, type HubSlot, type SlotSyncCallbacks } from "./hubSlot";

@@ -1,4 +1,5 @@
-import type { HostLinkStatus, HostOs, HostSummary, RemotePhase, TunnelState } from "../bridge";
+import type { RemotePhase, TunnelState } from "../bridge";
+import type { HostLinkStatus, HostOs, HostSummary } from "../hostTypes";
 import { cleanHostName } from "./storage.ts";
 import type { EventHandle, HubTransport } from "./transport/index.ts";
 import type { LinkStatus, PairingRecord } from "./types.ts";

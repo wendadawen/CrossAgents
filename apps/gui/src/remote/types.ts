@@ -1,4 +1,4 @@
-import type { HostSummary } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 
 export interface PairingRecord {
   /** Stable unique profile id for Multi-Hub storage (defaults to `deviceId` during migration). */

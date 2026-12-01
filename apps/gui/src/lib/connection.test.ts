@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConnectionState, HostSummary, RemoteClientSnapshot, TunnelState } from "../bridge";
+import type { ConnectionState, RemoteClientSnapshot, TunnelState } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 import { connectionPill, connectionWords, markWords, targetWords, tunnelWords } from "./connection.ts";
 
 const target = { host: "centre.example" };

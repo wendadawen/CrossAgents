@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConnectionState, HostSummary, RemoteClientSnapshot } from "../bridge";
+import type { ConnectionState, RemoteClientSnapshot } from "../bridge";
+import type { HostSummary } from "../hostTypes";
 import { cleanHostName, deriveMultiHostView, hostCacheIdentity, hostIdOfConnection, HostSnapshotPark, hostShortBadge } from "./hosts.ts";
 
 test("cleanHostName prefers trimmed alias and strips trailing .local/.lan case-insensitively", () => {

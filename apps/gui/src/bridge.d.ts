@@ -2,6 +2,7 @@
 // desktop backend does all hub I/O; the token never reaches the page.
 
 import type { UpdateMirrorConfig, UpdateMirrorMode } from "./lib/updateMirror";
+import type { HostSummary } from "./hostTypes";
 
 export type { UpdateMirrorConfig, UpdateMirrorMode };
 
@@ -75,35 +76,6 @@ export type TunnelState = {
 };
 /** How the remote hub is reached: the built-in hole punching (a pairing code), or direct HTTPS. */
 export type Via = "link" | "direct";
-export type HostKind = "local" | "remote";
-export type HostLinkStatus = "connected" | "connecting" | "offline" | "revoked";
-export type HostOs = "macos" | "windows" | "linux";
-export type HostSummary = {
-  /** `"local"` for the desktop's own hub, or a stable unique id for each paired remote host. */
-  id: string;
-  kind: HostKind;
-  /** Display name (custom alias if set, otherwise cleaned hostname without `.local`). */
-  name: string;
-  /** Raw host string from the hub or pairing record. */
-  rawHost: string;
-  /** Optional user-defined nickname. */
-  alias?: string;
-  os?: HostOs;
-  status: HostLinkStatus;
-  /** `"local"` for local hub, `"direct"` for P2P / direct HTTPS, `"relay"` for relayed link. */
-  path?: "local" | "direct" | "relay";
-  rttMs?: number;
-  reason?: string;
-  stopped?: boolean;
-  /** Real-time count of items waiting for the user (approvals + questions) on this host. */
-  waitingCount: number;
-  /** Real-time count of active running tasks/agents on this host. */
-  runningCount: number;
-  via?: Via;
-  deviceName?: string;
-  deviceId?: string;
-  pairedAt?: string;
-};
 /** Local mode (this machine's hub) or remote mode (a paired hub elsewhere). Never carries the token. */
 export type ConnectionState = {
   mode: "local" | "remote";
