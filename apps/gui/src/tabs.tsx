@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "./components";
-import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browser";
+import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./features/browser";
 import { dropTarget, type DockId, type Drop, type Rect, type Strip } from "./lib/docks";
 import { closedKinds, dropTab, isTermTab, isWebTab, openTool, paneLabel, pickTab, shutTab, useLayout, type TabId } from "./panes";
 import { closeTerminal, newTerminal, terminalsAvailable, useTabLabel, useTerminalScope } from "./terminal";

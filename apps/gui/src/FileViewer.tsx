@@ -10,7 +10,7 @@ import type { FileContentResponse } from "@bindings/FileContentResponse";
 import type { FileEntry } from "@bindings/FileEntry";
 import type { FileStatusEntry } from "@bindings/FileStatusEntry";
 import { api, errorText, getBridge, scopeKey, scopePath, type FileScope } from "./api";
-import { browserAvailable, isHtmlPath, openBrowserFile } from "./browser";
+import { browserAvailable, isHtmlPath, openBrowserFile } from "./features/browser";
 import { DocLinksProvider, FileScopeProvider, Prose } from "./components";
 import { resolvePath } from "./fileResolve";
 import { highlight, langOf, type Lang } from "./lib/highlight";

@@ -1,7 +1,17 @@
-// Who is operating a browser tab, and for how long (browser.tsx). An agent's tool finishes in a
+// Who is operating a browser tab, and for how long. An agent's tool finishes in a
 // few hundred milliseconds — far too fast for a person to reach 接管 — so its「正在操作」bar
 // stays for a while after the last request on that tab; a person's taking over lasts until they
-// hand it back. Pure, so the timing is tested in browserControl.test.ts.
+// hand it back. Pure timing helpers are tested in browserControl.test.ts.
+
+import type { BrowserBridge, NativeBrowser } from "../bridge";
+
+const bridgeNow = () => (typeof window !== "undefined" ? window.crossagents : undefined);
+
+/** Returns the built-in browser bridge when running in desktop/mock, else undefined. */
+export const getBrowserBridge = (): BrowserBridge | undefined => bridgeNow()?.browser;
+
+/** Returns the Tauri native child webview bridge when running in desktop, else undefined. */
+export const getNativeBrowser = (): NativeBrowser | undefined => bridgeNow()?.nativeBrowser;
 
 /** How long an agent's「正在操作」bar stays after its last request on a tab. */
 export const AGENT_HOLD_MS = 15_000;

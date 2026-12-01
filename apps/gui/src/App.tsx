@@ -6,7 +6,7 @@ import { shownTab } from "./lib/docks";
 import { FileViewerHost } from "./FileViewer";
 import { TabDragLayer } from "./tabs";
 import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
-import { BrowserHost } from "./browser";
+import { BrowserHost } from "./features/browser";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
