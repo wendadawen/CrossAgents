@@ -21,6 +21,11 @@ from: MessageSource | null,
  */
 reply_to?: MessageId, thread?: MessageId, reply_excerpt?: string, sent_at: string, started_at: string | null, completed_at: string | null, 
 /**
+ * When the turn last produced output or tool activity (`agent.turn_started` initially,
+ * advanced on `agent.output` and `agent.tool_*`).
+ */
+last_output_at?: string, 
+/**
  * Set once the turn has ended.
  */
 stop_reason: StopReason | null, 

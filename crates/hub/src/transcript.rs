@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
 use crossagents_api_types::{
     AgentExit, ModelSwitch, TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
 };
@@ -164,6 +165,7 @@ impl Fold {
                 sent_at: event.ts,
                 started_at: None,
                 completed_at: None,
+                last_output_at: None,
                 stop_reason: None,
                 items: Vec::new(),
                 diff: None,
@@ -209,6 +211,7 @@ impl Fold {
                 self.current = Some(*message_id);
                 if let Some(turn) = self.turn_mut(*message_id) {
                     turn.started_at = Some(event.ts);
+                    turn.last_output_at = Some(event.ts);
                 }
             }
             EventKind::AgentTurnCompleted {
@@ -225,13 +228,14 @@ impl Fold {
                 }
             }
             EventKind::AgentOutput { stream, text, .. } => {
-                if let Some(items) = self.active_items() {
-                    match items.last_mut() {
+                if let Some(turn) = self.active_turn_mut() {
+                    advance_output_at(turn, event.ts);
+                    match turn.items.last_mut() {
                         Some(TranscriptItem::Output {
                             stream: last,
                             text: buf,
                         }) if last == stream => buf.push_str(text),
-                        _ => items.push(TranscriptItem::Output {
+                        _ => turn.items.push(TranscriptItem::Output {
                             stream: *stream,
                             text: text.clone(),
                         }),
@@ -245,8 +249,9 @@ impl Fold {
                 status,
                 ..
             } => {
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::ToolCall {
+                if let Some(turn) = self.active_turn_mut() {
+                    advance_output_at(turn, event.ts);
+                    turn.items.push(TranscriptItem::ToolCall {
                         tool_call_id: tool_call_id.clone(),
                         title: title.clone(),
                         kind: kind.clone(),
@@ -260,18 +265,22 @@ impl Fold {
             EventKind::AgentToolOutput {
                 tool_call_id, text, ..
             } => {
-                if let Some(TranscriptItem::ToolCall { output, .. }) = self.call_mut(tool_call_id) {
-                    output.get_or_insert_with(String::new).push_str(text);
-                }
+                self.update_call(tool_call_id, event.ts, |item| {
+                    if let TranscriptItem::ToolCall { output, .. } = item {
+                        output.get_or_insert_with(String::new).push_str(text);
+                    }
+                });
             }
             EventKind::AgentToolDetail {
                 tool_call_id,
                 detail: new,
                 ..
             } => {
-                if let Some(TranscriptItem::ToolCall { detail, .. }) = self.call_mut(tool_call_id) {
-                    *detail = Some(Box::new(new.clone()));
-                }
+                self.update_call(tool_call_id, event.ts, |item| {
+                    if let TranscriptItem::ToolCall { detail, .. } = item {
+                        *detail = Some(Box::new(new.clone()));
+                    }
+                });
             }
             EventKind::AgentTurnDiff {
                 diff,
@@ -330,16 +339,16 @@ impl Fold {
                 status: new_status,
                 ..
             } => {
-                if let Some(TranscriptItem::ToolCall { title, status, .. }) =
-                    self.call_mut(tool_call_id)
-                {
-                    if let Some(new_title) = new_title {
-                        title.clone_from(new_title);
+                self.update_call(tool_call_id, event.ts, |item| {
+                    if let TranscriptItem::ToolCall { title, status, .. } = item {
+                        if let Some(new_title) = new_title {
+                            title.clone_from(new_title);
+                        }
+                        if let Some(new_status) = new_status {
+                            *status = *new_status;
+                        }
                     }
-                    if let Some(new_status) = new_status {
-                        *status = *new_status;
-                    }
-                }
+                });
             }
             EventKind::AgentSteered {
                 message_id,
@@ -417,28 +426,49 @@ impl Fold {
         }
     }
 
-    /// A tool call by id. Updates usually land in the current turn, so search back from the
-    /// newest.
-    fn call_mut(&mut self, tool_call_id: &str) -> Option<&mut TranscriptItem> {
-        self.turns
-            .iter_mut()
-            .rev()
-            .flat_map(|t| t.items.iter_mut())
-            .find(|item| matches!(item, TranscriptItem::ToolCall { tool_call_id: id, .. } if id == tool_call_id))
+    /// Updates a tool call by id and advances its turn's `last_output_at`. Updates usually
+    /// land in the current turn, so search back from the newest.
+    fn update_call(
+        &mut self,
+        tool_call_id: &str,
+        at: DateTime<Utc>,
+        apply: impl FnOnce(&mut TranscriptItem),
+    ) {
+        for turn in self.turns.iter_mut().rev() {
+            if let Some(item) = turn.items.iter_mut().find(|item| {
+                matches!(item, TranscriptItem::ToolCall { tool_call_id: id, .. } if id == tool_call_id)
+            }) {
+                apply(item);
+                advance_output_at(turn, at);
+                return;
+            }
+        }
     }
 
     fn turn_mut(&mut self, id: MessageId) -> Option<&mut TranscriptTurn> {
         self.turns.iter_mut().rev().find(|t| t.message_id == id)
     }
 
-    /// Where output goes: the running turn, else the last turn that started.
-    fn active_items(&mut self) -> Option<&mut Vec<TranscriptItem>> {
+    /// The running turn, else the last turn that started.
+    fn active_turn_mut(&mut self) -> Option<&mut TranscriptTurn> {
         let index = match self.current {
             Some(id) => self.turns.iter().rposition(|t| t.message_id == id),
             None => self.turns.iter().rposition(|t| t.started_at.is_some()),
         }?;
-        Some(&mut self.turns[index].items)
+        Some(&mut self.turns[index])
     }
+
+    /// Where output goes: the running turn, else the last turn that started.
+    fn active_items(&mut self) -> Option<&mut Vec<TranscriptItem>> {
+        Some(&mut self.active_turn_mut()?.items)
+    }
+}
+
+fn advance_output_at(turn: &mut TranscriptTurn, at: DateTime<Utc>) {
+    turn.last_output_at = Some(match turn.last_output_at {
+        Some(prev) if prev > at => prev,
+        _ => at,
+    });
 }
 
 /// Each agent's fold, kept between requests so a long conversation is not rebuilt from its
@@ -1085,5 +1115,130 @@ mod tests {
         assert_eq!((merged.used, merged.size), (60_000, 1_000_000));
         let first = merge_usage(None, 5_000, 0, None, None);
         assert_eq!((first.used, first.size), (5_000, 0));
+    }
+
+    #[test]
+    fn last_output_at_advances_across_output_and_tools_and_survives_refold() {
+        use chrono::TimeZone;
+
+        let id = AgentId::new();
+        let m1 = MessageId::new();
+        let t = |sec: u32| Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, sec).unwrap();
+        let ev_at = |seq: u64, sec: u32, kind: EventKind| Event {
+            seq,
+            id: Uuid::now_v7(),
+            ts: t(sec),
+            schema: EVENT_SCHEMA_VERSION,
+            kind,
+        };
+
+        let events = vec![
+            ev_at(
+                1,
+                0,
+                EventKind::AgentInput {
+                    id,
+                    message_id: m1,
+                    text: "run".into(),
+                    queued: false,
+                    from: Some(MessageSource::Human),
+                    reply_to: None,
+                    thread: None,
+                    reply_excerpt: None,
+                    attachments: Vec::new(),
+                    notices: Vec::new(),
+                    queued_reason: None,
+                },
+            ),
+            ev_at(2, 1, EventKind::AgentTurnStarted { id, message_id: m1 }),
+            ev_at(
+                3,
+                5,
+                EventKind::AgentOutput {
+                    id,
+                    stream: OutputStream::Text,
+                    text: "working".into(),
+                },
+            ),
+            ev_at(
+                4,
+                10,
+                EventKind::AgentToolCall {
+                    id,
+                    tool_call_id: "tc1".into(),
+                    title: "Bash".into(),
+                    kind: Some("bash".into()),
+                    status: ToolStatus::InProgress,
+                },
+            ),
+            ev_at(
+                5,
+                15,
+                EventKind::AgentToolOutput {
+                    id,
+                    tool_call_id: "tc1".into(),
+                    text: "ok\n".into(),
+                },
+            ),
+            ev_at(
+                6,
+                20,
+                EventKind::AgentToolCallUpdated {
+                    id,
+                    tool_call_id: "tc1".into(),
+                    title: None,
+                    status: Some(ToolStatus::Completed),
+                },
+            ),
+            ev_at(
+                7,
+                25,
+                EventKind::AgentToolDetail {
+                    id,
+                    tool_call_id: "tc1".into(),
+                    detail: ToolDetail {
+                        exit_code: Some(0),
+                        ..ToolDetail::default()
+                    },
+                },
+            ),
+            ev_at(
+                8,
+                30,
+                EventKind::AgentTurnCompleted {
+                    id,
+                    message_id: m1,
+                    stop_reason: StopReason::EndTurn,
+                },
+            ),
+        ];
+
+        // Incremental fold step-by-step
+        let mut inc = Fold::default();
+        inc.push(&events[0]);
+        assert_eq!(inc.turns[0].last_output_at, None);
+        inc.push(&events[1]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(1)));
+        inc.push(&events[2]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(5)));
+        inc.push(&events[3]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(10)));
+        inc.push(&events[4]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(15)));
+        inc.push(&events[5]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(20)));
+        inc.push(&events[6]);
+        assert_eq!(inc.turns[0].last_output_at, Some(t(25)));
+        inc.push(&events[7]);
+        // Turn completion should not overwrite the last output timestamp.
+        assert_eq!(inc.turns[0].last_output_at, Some(t(25)));
+
+        // Full refold from scratch produces the exact same result.
+        let mut refold = Fold::default();
+        for event in &events {
+            refold.push(event);
+        }
+        assert_eq!(refold.turns, inc.turns);
+        assert_eq!(refold.turns[0].last_output_at, Some(t(25)));
     }
 }

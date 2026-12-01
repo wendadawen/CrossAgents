@@ -659,6 +659,7 @@ rl.on('line', (line) => {
                 config: json!({ "effort": "high", "permission_mode": "acceptEdits" }),
                 status: crossagents_core::AgentStatus::Stopped,
                 created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
                 profile: Default::default(),
             },
             mcp_servers: vec![],

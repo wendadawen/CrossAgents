@@ -357,6 +357,13 @@ pub struct RenameWorkRequest {
     pub title: String,
 }
 
+/// `POST /v1/works/{id}/archive`: archive the work group (and its lead/recruits) or restore it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArchiveWorkRequest {
+    pub archived: bool,
+}
+
 /// `PUT /v1/works/{id}/team`: the whole team of the work group, in order. Each teammate does
 /// one task at a time, so its size is how many tasks run at once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

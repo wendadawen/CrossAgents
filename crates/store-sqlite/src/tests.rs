@@ -138,6 +138,7 @@ async fn rename_account_atomically_updates_account_egress_models_and_agents() {
         .await
         .unwrap();
     let agent_id = AgentId::new();
+    let now = Utc::now();
     let agent = Agent {
         node: None,
         id: agent_id,
@@ -151,7 +152,8 @@ async fn rename_account_atomically_updates_account_egress_models_and_agents() {
         cwd: PathBuf::from("/tmp/cwd"),
         config: serde_json::json!({ "account": "old-id", "extra": true }),
         status: AgentStatus::Stopped,
-        created_at: Utc::now(),
+        created_at: now,
+        updated_at: now,
         profile: Default::default(),
         topic: None,
         archived_at: None,
@@ -542,6 +544,7 @@ async fn deleting_a_run_takes_its_tasks_items_and_notes() {
 }
 
 fn agent(name: &str) -> Agent {
+    let created_at = time_from(&Utc::now().to_rfc3339()).unwrap();
     Agent {
         node: None,
         id: AgentId::new(),
@@ -557,7 +560,8 @@ fn agent(name: &str) -> Agent {
         cwd: PathBuf::from("/tmp/work"),
         config: serde_json::json!({ "k": 1 }),
         status: AgentStatus::Stopped,
-        created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
+        created_at,
+        updated_at: created_at,
         profile: AgentProfile::default(),
     }
 }
@@ -1181,6 +1185,7 @@ async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
         topic: None,
         archived_at: archived.then_some(now),
         created_at: now,
+        updated_at: now,
     };
     let a1 = make_agent("alpha", "C:\\work\\proj-a", false);
     let a2 = make_agent("beta", "C:\\work\\proj-b", true);
@@ -1325,4 +1330,94 @@ async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
         .await
         .unwrap();
     assert!(hits.is_empty());
+}
+
+#[tokio::test]
+async fn archive_work_round_trips() {
+    use crossagents_core::{Work, WorkId};
+
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let created = Utc::now() - chrono::Duration::minutes(5);
+    let work = Work {
+        id: WorkId::new(),
+        title: "Auth".into(),
+        repo: PathBuf::from("/tmp/repo"),
+        lead: AgentId::new(),
+        team: vec![AgentId::new()],
+        created_at: created,
+        updated_at: created,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    assert_eq!(store.get_work(work.id).await.unwrap().archived_at, None);
+
+    let archive_ts = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let archived = store.archive_work(work.id, Some(archive_ts)).await.unwrap();
+    assert_eq!(archived.archived_at, Some(archive_ts));
+    assert!(archived.updated_at > created);
+
+    let loaded = store.get_work(work.id).await.unwrap();
+    assert_eq!(loaded.archived_at, Some(archive_ts));
+    assert_eq!(store.list_works().await.unwrap()[0].archived_at, Some(archive_ts));
+
+    let restored = store.archive_work(work.id, None).await.unwrap();
+    assert_eq!(restored.archived_at, None);
+    assert_eq!(store.get_work(work.id).await.unwrap().archived_at, None);
+
+    assert!(matches!(
+        store.archive_work(WorkId::new(), Some(archive_ts)).await,
+        Err(CoreError::NotFound { kind: "work", .. })
+    ));
+}
+
+#[tokio::test]
+async fn agent_updated_at_defaults_and_advances_on_activity() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let mut a = agent("nova");
+    let past = time_from("2026-01-01T00:00:00Z").unwrap();
+    a.created_at = past;
+    a.updated_at = past;
+    store.insert_agent(&a).await.unwrap();
+
+    // NULL updated_at falls back to created_at on read.
+    sqlx::query("UPDATE agents SET updated_at = NULL WHERE id = ?")
+        .bind(a.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let fallback = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(fallback.updated_at, past);
+
+    // Appending an AgentInput event bumps updated_at.
+    let ev1 = store
+        .append_event(EventKind::AgentInput {
+            id: a.id,
+            message_id: MessageId::new(),
+            text: "hello".into(),
+            queued: false,
+            from: Some(crossagents_core::MessageSource::Human),
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+            queued_reason: None,
+        })
+        .await
+        .unwrap();
+    let after_input = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(after_input.updated_at, ev1.ts);
+    assert!(after_input.updated_at > past);
+
+    // Appending AgentTurnCompleted bumps updated_at again.
+    let ev2 = store
+        .append_event(EventKind::AgentTurnCompleted {
+            id: a.id,
+            message_id: MessageId::new(),
+            stop_reason: crossagents_core::StopReason::EndTurn,
+        })
+        .await
+        .unwrap();
+    let after_turn = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(after_turn.updated_at, ev2.ts);
 }

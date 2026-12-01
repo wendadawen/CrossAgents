@@ -161,6 +161,7 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         profile: Default::default(),
         topic: None,
         archived_at: None,

@@ -5,6 +5,7 @@ use super::*;
 
 #[test]
 fn agent_roster_preserves_optional_unusable_reason() {
+    let now = chrono::Utc::now();
     let agent = Agent {
         node: None,
         id: crossagents_core::AgentId::new(),
@@ -18,7 +19,8 @@ fn agent_roster_preserves_optional_unusable_reason() {
         cwd: Default::default(),
         config: serde_json::json!({}),
         status: crossagents_core::AgentStatus::Idle,
-        created_at: chrono::Utc::now(),
+        created_at: now,
+        updated_at: now,
         profile: Default::default(),
         topic: None,
         archived_at: None,

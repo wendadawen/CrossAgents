@@ -387,6 +387,7 @@ pub(super) async fn worker_on(
         config: serde_json::json!({ "account": account.id }),
         status,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         profile: Default::default(),
         topic: None,
         archived_at: None,

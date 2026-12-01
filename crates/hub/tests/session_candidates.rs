@@ -28,6 +28,7 @@ async fn conflicting_plans_without_run_query_return_candidates() {
         config: serde_json::json!({}),
         status: AgentStatus::Stopped,
         created_at: now,
+        updated_at: now,
         profile: Default::default(),
         topic: None,
         archived_at: None,

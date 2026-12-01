@@ -762,6 +762,7 @@ mod tests {
                     config: json!({}),
                     status: AgentStatus::Stopped,
                     created_at: chrono::Utc::now(),
+                    updated_at: chrono::Utc::now(),
                     profile: Default::default(),
                     topic: None,
                     archived_at: None,

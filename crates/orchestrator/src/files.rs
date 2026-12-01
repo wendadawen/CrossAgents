@@ -1291,6 +1291,7 @@ mod tests {
             config: serde_json::json!({}),
             status: crossagents_core::AgentStatus::Idle,
             created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
             profile: Default::default(),
             topic: None,
             archived_at: None,

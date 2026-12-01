@@ -186,6 +186,7 @@ impl Orchestrator {
         if let Some(work_id) = run.work_id {
             config.insert(RECRUITED_FOR.into(), json!(work_id));
         }
+        let now = Utc::now();
         let agent = Agent {
             node: None,
             id: AgentId::new(),
@@ -201,7 +202,8 @@ impl Orchestrator {
             cwd: run.repo.clone(),
             config: Value::Object(config),
             status: AgentStatus::Stopped,
-            created_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
             profile: AgentProfile {
                 avatar: None,
                 color: None,
@@ -337,6 +339,7 @@ impl Orchestrator {
         {
             config.insert("account".into(), account.clone());
         }
+        let now = Utc::now();
         let agent = Agent {
             node: None,
             id: AgentId::new(),
@@ -352,7 +355,8 @@ impl Orchestrator {
             cwd: caller.cwd.clone(),
             config: Value::Object(config),
             status: AgentStatus::Stopped,
-            created_at: Utc::now(),
+            created_at: now,
+            updated_at: now,
             profile: AgentProfile {
                 avatar: None,
                 color: None,

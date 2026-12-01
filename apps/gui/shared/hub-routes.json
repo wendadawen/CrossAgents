@@ -36,6 +36,7 @@
   {"method":"GET","path":"^/v1/works/[^/]+$","level":"read"},
   {"method":"PUT","path":"^/v1/works/[^/]+/team$","level":"write","note":"Changing a work group's team: its members and the template worker."},
   {"method":"POST","path":"^/v1/works/[^/]+/title$","level":"write","note":"Renaming a work group. Missing here, the desktop client refused the rename before it reached the hub."},
+  {"method":"POST","path":"^/v1/works/[^/]+/archive$","level":"write"},
   {"method":"GET","path":"^/v1/history$","level":"read","note":"What ended runs left in a workspace, deleted rounds too; `?repo=` rides along."},
   {"method":"POST","path":"^/v1/runs$","level":"write"},
   {"method":"GET","path":"^/v1/runs/[^/]+$","level":"read"},

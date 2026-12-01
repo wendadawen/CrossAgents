@@ -57,6 +57,7 @@ fn spec(
             config: serde_json::Value::Null,
             status: AgentStatus::Idle,
             created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
             profile: Default::default(),
         },
         mcp_servers: vec![],

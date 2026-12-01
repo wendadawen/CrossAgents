@@ -274,6 +274,15 @@ pub trait Store: Send + Sync {
         let _ = work;
         Err(CoreError::Unsupported("works".into()))
     }
+    /// Archives (`Some`) or restores (`None`) a work group, returning the updated record.
+    async fn archive_work(
+        &self,
+        id: crate::WorkId,
+        archived_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<crate::Work, CoreError> {
+        let _ = (id, archived_at);
+        Err(CoreError::Unsupported("works".into()))
+    }
 
     async fn insert_run(&self, run: &Run) -> Result<(), CoreError>;
     async fn get_run(&self, id: RunId) -> Result<Run, CoreError>;

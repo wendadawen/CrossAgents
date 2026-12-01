@@ -697,6 +697,7 @@ mod tests {
             config: serde_json::Value::Null,
             status: crossagents_core::AgentStatus::Stopped,
             created_at: Utc::now(),
+            updated_at: Utc::now(),
             profile: crossagents_core::AgentProfile::default(),
         }
     }

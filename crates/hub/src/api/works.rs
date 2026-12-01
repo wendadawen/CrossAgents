@@ -5,7 +5,8 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::Utc;
 use crossagents_api_types::{
-    ListHistoryResponse, ListWorksResponse, RenameWorkRequest, UpdateWorkTeamRequest, WorkDetail,
+    ArchiveWorkRequest, ListHistoryResponse, ListWorksResponse, RenameWorkRequest,
+    UpdateWorkTeamRequest, WorkDetail,
 };
 use crossagents_core::{AgentId, AgentKey, CoreError, EventKind, RunId};
 use serde::Deserialize;
@@ -70,6 +71,43 @@ pub(super) async fn rename_work(
     work.title = title.to_owned();
     work.updated_at = Utc::now();
     state.store().update_work(&work).await?;
+    let _ = state
+        .bus
+        .publish(EventKind::WorkUpdated { work: work.clone() })
+        .await;
+    Ok(Json(work))
+}
+
+/// `POST /v1/works/{id}/archive`: archives a work group (or restores it), cascading to
+/// its lead and recruited teammates.
+pub(super) async fn archive_work(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(req): Json<ArchiveWorkRequest>,
+) -> ApiResult<Json<crossagents_core::Work>> {
+    let id = id
+        .parse::<crossagents_core::WorkId>()
+        .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
+    let at = req.archived.then(Utc::now);
+    let work = state.store().archive_work(id, at).await?;
+    match state
+        .runtime
+        .archive(&AgentKey::Id(work.lead), req.archived)
+        .await
+    {
+        Ok(lead) => {
+            let checkout = if req.archived {
+                state.orchestrator.lead_left(&lead).await
+            } else {
+                state.orchestrator.lead_returned(&lead).await
+            };
+            if let Err(err) = checkout {
+                tracing::warn!(agent = %lead.name, error = %err, "cannot update the run checkout");
+            }
+        }
+        Err(CoreError::NotFound { .. }) => {}
+        Err(err) => return Err(err.into()),
+    }
     let _ = state
         .bus
         .publish(EventKind::WorkUpdated { work: work.clone() })

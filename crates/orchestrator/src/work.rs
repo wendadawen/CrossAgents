@@ -458,6 +458,7 @@ impl Orchestrator {
             team: Vec::new(),
             created_at: now,
             updated_at: now,
+            archived_at: None,
         };
         self.store().insert_work(&work).await?;
         self.publish(EventKind::WorkCreated { work: work.clone() })
@@ -1022,6 +1023,7 @@ mod tests {
             config: json!({}),
             status: AgentStatus::Idle,
             created_at: Utc::now(),
+            updated_at: Utc::now(),
             profile: Default::default(),
             topic: None,
             archived_at: None,
@@ -1077,6 +1079,7 @@ mod tests {
             team: vec![ann.id],
             created_at: now,
             updated_at: now,
+            archived_at: None,
         };
         store.insert_work(&work).await.unwrap();
         let run = Run {

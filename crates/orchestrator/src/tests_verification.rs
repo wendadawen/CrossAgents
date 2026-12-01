@@ -477,6 +477,7 @@ fn agent(name: &str, role: Role, home: &Path) -> Agent {
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
+        updated_at: Utc::now(),
         profile: Default::default(),
         topic: None,
         archived_at: None,

@@ -109,6 +109,11 @@ pub struct TranscriptTurn {
     pub sent_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// When the turn last produced output or tool activity (`agent.turn_started` initially,
+    /// advanced on `agent.output` and `agent.tool_*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_output_at: Option<DateTime<Utc>>,
     /// Set once the turn has ended.
     pub stop_reason: Option<StopReason>,
     /// In arrival order. Consecutive output of the same stream is merged into one item.

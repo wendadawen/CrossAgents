@@ -62,6 +62,7 @@ fn spec(
             config: json!({}),
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
+            updated_at: Utc::now(),
             profile: Default::default(),
         },
         mcp_servers,

@@ -296,6 +296,9 @@ impl Store for SqliteStore {
     async fn update_work(&self, work: &Work) -> Result<(), CoreError> {
         self.update_work_impl(work).await
     }
+    async fn archive_work(&self, id: WorkId, archived_at: Option<DateTime<Utc>>) -> Result<Work, CoreError> {
+        self.archive_work_impl(id, archived_at).await
+    }
     async fn insert_run(&self, run: &Run) -> Result<(), CoreError> {
         self.insert_run_impl(run).await
     }
