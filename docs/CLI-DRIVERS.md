@@ -1,0 +1,62 @@
+# CLI Drivers, Launching, and Account Isolation
+
+CrossAgents connects to vendor coding CLIs through `crates/drivers` and manages vendor accounts and credentials through `crates/core`, `crates/plugins`, and `crates/hub/src/accounts/`.
+
+## Built-in CLI Drivers (`crates/drivers/src/`)
+
+| Driver | Module | Target CLI / Protocol | Process Model |
+|---|---|---|---|
+| `claude-native` | `claude_native` | Claude Code `stream-json` control protocol | One persistent process per session (`DialectCaps` + `StreamJsonHooks`) |
+| `codebuddy-native` | `codebuddy_native` | CodeBuddy CLI over `stream-json` (`Flavor::Codebuddy`) | Shares `ClaudeNativeDriver::with_dialect` (`replays_on_resume = true`, `steer = false`, `supports_context_usage = false`) |
+| `qoder-native` | `qoder_native` | `qodercli` over `stream-json` (`Flavor::Qoder`) | Shares `ClaudeNativeDriver::with_dialect` (2 s `QODER_INIT_TIMEOUT`, `tolerate_silent_init = true`, `combined_set_model_effort = true`, `qoder_usage_protocol = true`, `expose_qoder_token_usage = true`) |
+| `codex-native` | `codex_native` | `codex app-server` JSON-RPC | One process per profile, threads per session |
+| `cursor-native` | `cursor_native` | Cursor `agent -p` | One process per turn, resumed by chat ID |
+| `antigravity-native` | `antigravity_native` | Antigravity `agy` `stream-json` | One process per session, resumed by conversation ID |
+| `acp-generic` | `acp` | Any Agent Client Protocol (ACP) agent | One process per session; usable from `config.toml` or custom `plugin.toml` without Rust changes |
+
+### `claude_native` Dialect Abstraction
+
+`crates/drivers/src/claude_native/dialect.rs` keeps `claude_native` decoupled from sibling drivers:
+
+- **`DialectCaps`**: Static per-flavor capability matrix controlling mid-turn `steer`, `get_context_usage`, resume history replay, `initialize` handshake timeout/silent-init fallback, combined `set_model` effort payloads, Qoder usage/token flags, and `CLAUDE_CODE_*` checkpoint variables.
+- **`StreamJsonHooks`**: Trait implemented by `ClaudeHooks` (default), `codebuddy_native`, and `qoder_native` to inject transcript adoption (`adopt_transcript`), environment scrubbing (`prepare_env`), and custom transcript forking (`fork_transcript`).
+
+## Process Launching & `PATH` Augmentation
+
+- **`launch` and `runtime-host` (`crates/drivers/src/launch.rs`, `crates/drivers/src/host/`)**:
+  - Sessions that may outlive hub restarts (those carrying an `owner` spec) run inside a detached `crossagents runtime-host` process rather than as direct hub children, enabling session adoption after a hub restart.
+  - Direct children on Windows are placed inside a Windows Job Object owned by the hub so child trees terminate cleanly with the hub.
+- **`PATH` Augmentation (`crates/drivers/src/process.rs`)**:
+  - Desktop/daemon environments often start with a minimal `PATH`. `apply_cli_path`, `apply_cli_path_with_env`, and `ensure_cli_path_in_env` augment `PATH` with discovered CLI/toolchain locations across `locate`, `install`, `launch`, `host::serve`, and `accounts` probes.
+
+## Account Management & Isolation
+
+CrossAgents isolates agent runs from user shell profiles, third-party config switchers, and personal CLI directories.
+
+### Multi-Account vs. Machine-Login Vendors
+
+`GET /v1/plugins` reports `multi_account` on each plugin (`false` for machine-login vendors and account-less plugins; the GUI hides "Add Account" when `false`):
+
+| Class | Vendors | Storage & Behavior |
+|---|---|---|
+| **Multi-account** (`multi_account: true`) | Claude, Codex, Qoder | Each account owns an isolated CrossAgents directory under `<data>/accounts/<id>/`. Default CLI directories (`~/.claude`, `~/.codex`, Qoder's default dir) are never registered as accounts. |
+| **Machine-login only** (`multi_account: false`) | Antigravity, Cursor, CodeBuddy | Exactly one account backed by the vendor's local machine login (labeled `本机登录`), auto-registered by `Accounts::detect_defaults`. Adding a second account is rejected (`409`: `<vendor> 只能用本机登录，不支持多账号`). |
+
+- **Unbound Multi-Account Agents**: When an agent for Claude, Codex, or Qoder does not specify an account, `Accounts::preferred_account_id` selects a logged-in, non-paused account first. If no account exists for that vendor, startup is refused (`先在 设置 → 账号 里登录一个 <vendor> 账号`).
+- **Status Caching**: All six account providers in `crates/plugins/src/` use `ProxyAwareTtlCache` keyed by `(home, effective_proxy)` and expose `forget_status` so proxy or credential changes invalidate stale status immediately.
+
+### Inherited Environment Scrubbing
+
+Before launching any account-scoped CLI process (`launch`, login flows, status/quota/model probes, self-check), CrossAgents removes inherited vendor routing, credential, and config-directory environment variables via `crossagents_core::is_inherited_account_env_key` (`crates/core/src/account.rs`) before applying the account's own environment:
+
+- Scrubbed keys include `ANTHROPIC_*`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_ORG_ID`, `OPENAI_ORGANIZATION`, `CODEX_HOME`, `CODEX_API_KEY`, `QODER_*`, `QODERCLI_*`, `QODERCN_*`, and `CROSSAGENTS_RELAY_*` (matched case-insensitively).
+- Terminal resume commands generated by the hub prepend `env -u ...` (POSIX) or `Remove-Item Env:...` (PowerShell) using `terminal_unset_names` before exporting the account's variables.
+- Proxy variables are managed separately by the egress control plane, and machine-login variables (`CODEBUDDY_*`, `CURSOR_*`, `HOME`, `XDG_*`) are left intact.
+
+### Relay / API Accounts (Claude & Codex)
+
+- Claude and Codex support API/relay accounts (`Account.api = { base_url, key_hint, models }`); other providers reject `api` payloads with `409`.
+- The secret key is stored only on the hub host in `<account_home>/.crossagents-api-key` (`API_KEY_FILE`) with `0600` Unix permissions and never appears in REST responses, SSE events, logs, or `bindings/`. Only `key_hint` (the last 4 characters when key length ≥ 8) is exposed.
+- **Claude**: Sets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` while keeping `CLAUDE_CONFIG_DIR` pointed at the account directory.
+- **Codex**: Passes `CROSSAGENTS_RELAY_BASE_URL` and `CROSSAGENTS_RELAY_KEY`; the Codex driver translates these into `-c model_providers.crossagents_relay.*` referencing `env_key` so the secret never enters `argv`.
+- **Status & Models**: Relay accounts report `logged_in: true` (`auth_mode: "api_key"`) with no plan or rate-limit windows; when `models` is non-empty, it defines the selectable models for agents on that account. Remote nodes receive the same relay endpoint and key environment when running sessions.
