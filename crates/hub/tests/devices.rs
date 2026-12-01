@@ -75,7 +75,7 @@ impl TestHub {
     }
 }
 #[tokio::test]
-async fn issue_hash_only_defaults_names_and_idempotent_revoke() {
+async fn issue_hash_only_defaults_names_and_hard_delete_revoke() {
     let t = TestHub::start().await;
     let response = t
         .request(Method::POST, "/v1/devices", &t.hub.token)
@@ -141,11 +141,43 @@ async fn issue_hash_only_defaults_names_and_idempotent_revoke() {
     t.add(&"设".repeat(64), "client", "read").await;
     let revoked = t.revoke(&created.device.id).await;
     assert!(revoked.revoked_at.is_some());
-    assert_eq!(t.revoke(&created.device.id).await, revoked);
+    // Hard-deleted: repeating DELETE returns 404 and GET /v1/devices omits it at once.
+    assert_eq!(
+        t.request(
+            Method::DELETE,
+            &format!("/v1/devices/{}", created.device.id),
+            &t.hub.token,
+        )
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    let after_revoke: ListDevicesResponse = t
+        .request(Method::GET, "/v1/devices", &t.hub.read_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !after_revoke
+            .devices
+            .iter()
+            .any(|d| d.id == created.device.id)
+    );
     let events = store.events_since(0, 1000).await.unwrap();
-    assert_eq!(events.iter().filter(|event| matches!(&event.kind, crossagents_core::EventKind::DeviceRevoked { device } if device.id == created.device.id)).count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(&event.kind, crossagents_core::EventKind::DeviceRevoked { device } if device.id == created.device.id))
+            .count(),
+        1
+    );
     t.add("laptop", "client", "read").await;
-    assert_eq!(store.list_devices().await.unwrap().len(), 3);
+    assert_eq!(store.list_devices().await.unwrap().len(), 2);
     store.close().await;
     t.finish().await;
 }
@@ -171,7 +203,7 @@ async fn client_levels_follow_routes_and_device_management() {
         // This route is write, with no model invocation or other side effects.
         let res = t
             .request(Method::POST, "/v1/plugins/unknown/models", &d.token)
-            .json(&json!({"shown":[]}))
+            .json(&json!({"selection":{"mode":"none"}}))
             .send()
             .await
             .unwrap();
@@ -724,5 +756,52 @@ async fn device_requests_log_only_admin_routes_at_info() {
             .any(|(level, line)| *level == tracing::Level::INFO && line.contains("/v1/devices")),
         "{lines:?}"
     );
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn self_revocation_is_rejected_and_node_revocation_publishes_node_changed() {
+    let t = TestHub::start().await;
+    let admin = t.add("self-admin", "client", "admin").await;
+
+    let res = t
+        .request(
+            Method::DELETE,
+            &format!("/v1/devices/{}", admin.device.id),
+            &admin.token,
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("不能吊销当前正在使用的设备"), "{body}");
+
+    let list: ListDevicesResponse = t
+        .request(Method::GET, "/v1/devices", &t.hub.read_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list.devices.iter().any(|d| d.id == admin.device.id));
+
+    let node = t.add("worker-node", "node", "write").await;
+    let revoked = t.revoke(&node.device.id).await;
+    assert_eq!(revoked.id, node.device.id);
+    assert_eq!(revoked.kind, DeviceKind::Node);
+
+    let store = SqliteStore::open(&t.paths.db()).await.unwrap();
+    let events = store.events_since(0, 1000).await.unwrap();
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        crossagents_core::EventKind::NodeChanged { id } if id == &node.device.id
+    )));
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        crossagents_core::EventKind::DeviceRevoked { device } if device.id == node.device.id
+    )));
+    store.close().await;
     t.finish().await;
 }

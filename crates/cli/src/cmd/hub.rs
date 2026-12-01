@@ -61,24 +61,42 @@ pub async fn run(ctx: &Context, cmd: HubCommand) -> Result<()> {
 }
 
 async fn run_foreground(paths: &Paths) -> Result<()> {
-    let _log_guard = init_logging(paths)?;
-    let result = serve(paths).await;
+    // Defer creating `<home>/logs/` until `crossagents_hub::start` has run `data_format::ensure`
+    // so a brand-new home directory is never mistaken for existing data.
+    let mut _log_guard = None;
+    let result = match HubConfig::load(paths.clone()) {
+        Ok(config) => match crossagents_hub::start(config).await {
+            Ok(hub) => match init_logging(paths) {
+                Ok(guard) => {
+                    _log_guard = Some(guard);
+                    let token = hub.shutdown_token();
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => hub.shutdown(),
+                        _ = token.cancelled() => {}
+                    }
+                    hub.wait().await
+                }
+                Err(err) => {
+                    hub.shutdown();
+                    let _ = hub.wait().await;
+                    Err(err)
+                }
+            },
+            Err(err) => Err(err),
+        },
+        Err(err) => Err(err),
+    };
     // `hub start` runs this process with stderr discarded, so a failure here would otherwise
     // leave nothing behind but "hub exited during startup": say why in the log (a database
     // from a newer version is the case that matters).
     if let Err(err) = &result {
+        if _log_guard.is_none() {
+            _log_guard = init_logging(paths).ok();
+        }
         let text = format!("{err:#}");
         tracing::error!("hub could not start: {}", text.lines().next().unwrap_or(""));
     }
     result
-}
-
-async fn serve(paths: &Paths) -> Result<()> {
-    let config = HubConfig::load(paths.clone())?;
-    crossagents_hub::run(config, async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await
 }
 
 fn init_logging(paths: &Paths) -> Result<tracing_appender::non_blocking::WorkerGuard> {

@@ -3,10 +3,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Explicit model visibility configuration for a plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "mode", content = "models", rename_all = "snake_case")]
 pub enum ModelSelection {
+    #[default]
     All,
     None,
     Selected(Vec<String>),
@@ -16,16 +17,15 @@ pub enum ModelSelection {
 #[ts(export)]
 pub struct PluginInfo {
     pub name: String,
-    /// The models offered: [`Self::all_models`] narrowed to those picked on the settings
-    /// page (all of them when none are).
+    /// The models offered: [`Self::all_models`] narrowed by [`Self::selection`].
     pub models: Vec<String>,
     /// Every model it can run: what its logins report, else its configured or built-in
     /// list.
     #[serde(default)]
     pub all_models: Vec<String>,
-    /// The models picked on the settings page; `None` when all are offered.
+    /// Which models of this plugin are offered (`All`, `None`, or `Selected`).
     #[serde(default)]
-    pub shown: Option<Vec<String>>,
+    pub selection: ModelSelection,
     /// `all_models` is the list set in `config.toml`, not what the logins report; each
     /// login is then offered this list too.
     #[serde(default)]
@@ -196,11 +196,11 @@ pub struct CliInstallAccepted {
     pub argv: Vec<String>,
 }
 
-/// `POST /v1/plugins/{name}/models`: the models to offer; `null` offers them all.
+/// `POST /v1/plugins/{name}/models`: sets which models a plugin offers (`All`, `None`, or `Selected`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetPluginModelsRequest {
-    pub shown: Option<Vec<String>>,
+    pub selection: ModelSelection,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

@@ -16,7 +16,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
-    CliInfo, NodePluginInfo, NodeRpcCall, NodeRpcOp, NodeRpcReply, PluginInfo, RemoteNodeInfo,
+    CliInfo, ModelSelection, NodePluginInfo, NodeRpcCall, NodeRpcOp, NodeRpcReply, PluginInfo,
+    RemoteNodeInfo,
 };
 use crossagents_core::{
     Capabilities, CoreError, DeviceKind, Driver, DriverKind, EventBus, EventKind, Store,
@@ -404,6 +405,21 @@ impl RemoteNodes {
             .collect())
     }
 
+    /// Disconnects an active remote node (if online) and clears its persistent slot.
+    pub async fn disconnect(&self, device_id: &str) -> bool {
+        let removed = {
+            let mut nodes = self.nodes.write().await;
+            nodes.remove(device_id)
+        };
+        self.slots.write().await.remove(device_id);
+        if let Some(conn) = removed {
+            let _ = conn.close_tx.send(true);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Updates the in-memory display name of an online remote node and emits a change event.
     pub async fn rename(&self, device_id: &str, name: &str) -> bool {
         let updated = {
@@ -653,7 +669,7 @@ fn snapshot_to_plugin_info(p: PluginSnapshot) -> PluginInfo {
         name: p.name,
         models,
         all_models: p.models,
-        shown: None,
+        selection: ModelSelection::All,
         models_pinned: false,
         driver,
         capabilities,

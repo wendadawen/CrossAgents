@@ -44,7 +44,7 @@ pub struct EventBus {
     store: Arc<dyn Store>,
     tx: broadcast::Sender<Event>,
     sinks: Vec<Arc<dyn EventSink>>,
-    /// Serializes append + broadcast so subscribers always see events in `seq` order.
+    /// Serializes event appends so sequence numbers are assigned without contention.
     publish_lock: Mutex<()>,
 }
 
@@ -71,11 +71,10 @@ impl EventBus {
     pub async fn publish(&self, kind: EventKind) -> Result<Event, CoreError> {
         let event = {
             let _guard = self.publish_lock.lock().await;
-            let event = self.store.append_event(kind).await?;
-            // Having no subscribers is fine.
-            let _ = self.tx.send(event.clone());
-            event
+            self.store.append_event(kind).await?
         };
+        // Having no subscribers is fine.
+        let _ = self.tx.send(event.clone());
         for sink in &self.sinks {
             sink.handle(&event).await;
         }

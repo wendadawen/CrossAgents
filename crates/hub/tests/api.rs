@@ -1070,21 +1070,27 @@ async fn model_visibility_changes_are_persisted_and_announced_to_other_pickers()
     })
     .await;
     let mut events = t.hub.bus.subscribe();
-    for shown in [json!(["beta"]), Value::Null] {
+    for (selection, expected) in [
+        (
+            crossagents_api_types::ModelSelection::Selected(vec!["beta".into()]),
+            vec!["beta"],
+        ),
+        (crossagents_api_types::ModelSelection::None, Vec::new()),
+        (
+            crossagents_api_types::ModelSelection::All,
+            vec!["alpha", "beta"],
+        ),
+    ] {
         let response = t
             .post("/v1/plugins/catalog-test/models")
-            .json(&json!({"shown": shown}))
+            .json(&json!({"selection": selection}))
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let plugin: crossagents_api_types::PluginInfo = response.json().await.unwrap();
-        let expected = if shown.is_null() {
-            vec!["alpha", "beta"]
-        } else {
-            vec!["beta"]
-        };
         assert_eq!(plugin.models, expected);
+        assert_eq!(plugin.selection, selection);
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if matches!(events.recv().await.unwrap().kind, crossagents_core::EventKind::PluginChanged { name } if name == "catalog-test") { break; }
