@@ -41,6 +41,7 @@ import {
   RotateCw,
   Search,
   Settings,
+  Shield,
   SlidersHorizontal,
   Square,
   Terminal,
@@ -597,6 +598,7 @@ const ICONS = {
   events: Activity,
   copy: Copy,
   settings: Settings,
+  shield: Shield,
   info: Info,
   sliders: SlidersHorizontal,
   check: Check,
@@ -632,14 +634,13 @@ export function agentLine(agent: Agent): string {
   return [agent.name, agentModel(agent), relationText(agent)].filter(Boolean).join(" · ");
 }
 
-/** The logo in the same language: a planner fanning out to two workers. */
+/** CrossAgents brand mark (docs/brand/crossagents-mark.svg): interlocking chevrons beneath a diamond crown. */
 export function BrandMark({ size = 22 }: { size?: number }) {
   return (
-    <svg className="brand-mark" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 9.5 6.5 17.5M12 9.5l5.5 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.45" />
-      <path d="M12 2.5 16 6.5 12 10.5 8 6.5Z" fill="currentColor" />
-      <circle cx="6" cy="18.5" r="3" fill="currentColor" />
-      <circle cx="18" cy="18.5" r="3" fill="currentColor" opacity="0.7" />
+    <svg className="brand-mark" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+      <polygon points="32,4 41,13 32,22 23,13" fill="currentColor" />
+      <polygon points="20,16 29,25 15,39 26,50 18,58 2,42 2,34" fill="currentColor" />
+      <polygon points="44,16 62,34 62,42 46,58 38,50 49,39 35,25" fill="currentColor" opacity="0.68" />
     </svg>
   );
 }

@@ -1,18 +1,61 @@
 /* The new-conversation box (Home.tsx). Its bottom line holds every choice a start is set up
-   with, as Cursor's box does: 单人 / 团队, the model and its reasoning, the workspace and the
-   machine. The selectors repeat the box's own classes so they win over the older
-   `.home-composer .bar-chips …` rules in styles.css. */
+   with, as Cursor's box does: 单人 / 团队, the model and its reasoning, the workspace, the
+   machine, and the permission / preset chip. The selectors repeat the box's own classes so they
+   win over the older `.home-composer .bar-chips …` rules in styles.css. */
 
-/* One row that scrolls sideways when it has no room: nothing is clipped and nothing spills
-   out of the box. */
+/* Center the composer stack vertically on desktop and mobile without top scroll-clipping when
+   content plus soft keyboard exceeds the viewport height. */
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.page > .home {
+  margin-block: auto;
+  width: 100%;
+  min-height: 0;
+  justify-content: flex-start;
+}
+
+/* Minimal hero lockup: BrandMark + CrossAgents wordmark + greeting heading. */
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  text-align: center;
+}
+.brandRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wordmark {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+  color: var(--color-text-secondary);
+}
+.hero .greeting {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+
+/* One row that always scrolls sideways when room is short across desktop and mobile. */
 .composer .bar .chips {
+  flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 .composer .bar .chips::-webkit-scrollbar { display: none; }
-/* A phone's row is short: the chips wrap onto a second line rather than hide off the edge. */
-.composer .bar .chips.narrow { flex-wrap: wrap; overflow: visible; row-gap: var(--space-1); }
 
 /* 单人 / 团队: a compact two-way switch the height of the chips beside it. */
 .composer .bar .mode { flex: none; }
@@ -31,4 +74,40 @@
 
 /* The model chip now carries its reasoning too: room for both before the name gives way. */
 .composer .bar .chips:not(.narrow) > :global(.chip-model) { max-width: min(17rem, 55%); }
+
+/* Compact inline worktree toggle chip shown only when a local workspace is chosen. */
+.worktreeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+.worktreeChip > input {
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+.worktreeChip.worktreeOn {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+@container app (max-width: 719px) {
+  .hero {
+    gap: var(--space-1);
+    margin-bottom: var(--space-4);
+  }
+  .brandRow {
+    gap: var(--space-1);
+  }
+  .wordmark {
+    font-size: var(--text-xs);
+  }
+  .hero .greeting {
+    font-size: var(--text-lg);
+  }
+}
 
