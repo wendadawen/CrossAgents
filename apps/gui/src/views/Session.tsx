@@ -7,12 +7,13 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { shortcut, shortcutPlatform } from "../lib/shortcuts";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
+import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { Handoff } from "@bindings/Handoff";
 import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
-import { useDelivery, view } from "../activity";
+import { useDelivery, usePulse, view } from "../activity";
 import { api, errorText } from "../api";
 import { TurnFiles } from "../attach";
 import { HandoffLine } from "../handoff";
@@ -45,13 +46,14 @@ import { useSidebar } from "../titlebar";
 import { useIsNarrow } from "../lib/layout";
 import { planWaitsForPerson } from "../lib/policy";
 import { runState, taskState } from "../lib/taskState";
-import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveKey, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
-import { LiveExtras, type LiveTurn } from "../liveTurn";
+import { QUIET_AFTER, actionOf, duration, failed, liveActivity, liveNow, quietSeconds, stepLine, workGroups, type ActionTool, type Step } from "../lib/workGroups";
+import { LiveExtras, quietBaseline, type LiveTurn } from "../liveTurn";
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { PeerMessage, useArmed } from "../parts";
-import { useSession, turnExtras, type TranscriptItem, type TranscriptTurn } from "../session";
+import { isRunActive } from "../runTree";
+import { toolCallNeedsDetail, turnExtras, useSession, useToolCallDetail, type TranscriptItem, type TranscriptTurn } from "../session";
 import { reasonText } from "../lib/delivery";
-import { TeamPanel } from "./RunSide";
+import { StopRunButton, TeamPanel } from "./RunSide";
 import { dismissNotice, useNotices } from "../notices";
 import { QuestionCards, useQuestions } from "../questions";
 import { lookupQuestion, pending } from "../lib/questionRoute";
@@ -166,16 +168,36 @@ export function SessionView({
   const teamSide =
     transcript?.work_id && teamIds.length > 0 ? (
       <div className="ca-work-side">
-        <TeamPanel workId={transcript.work_id} team={teamIds} repo={transcript.agent.cwd} lead={transcript.agent.id} agents={agents.data} resetKey={transcript.work_id} onChanged={reload} spend={transcript.conversation_cost_usd} />
+        <TeamPanel workId={transcript.work_id} team={teamIds} repo={transcript.agent.cwd} lead={transcript.agent.id} agents={agents.data} resetKey={transcript.work_id} spend={transcript.conversation_cost_usd} />
       </div>
     ) : undefined;
   const side = sideProp ?? teamSide;
   const sideLabel = sideProp ? sideLabelProp : "团队";
+  const execRunIdRef = useRef<string | undefined>(undefined);
   const execution = useHubData(
-    () => agentId ? api.agentExecution(agentId) : Promise.resolve(null),
+    () => (agentId ? api.agentExecution(agentId) : Promise.resolve(null)),
     [agentId],
-    (e) => ["agent.updated", "agent.status_changed", "task.status_changed", "task.handed_off", "run.status_changed"].includes(e.type),
+    (e) => {
+      if (!agentId) return false;
+      switch (e.type) {
+        case "agent.updated":
+          return e.data.agent.id === agentId;
+        case "agent.status_changed":
+        case "agent.segment_started":
+        case "agent.segment_ended":
+          return e.data.id === agentId;
+        case "task.status_changed":
+          return e.data.assignee === agentId || e.data.run_id === execRunIdRef.current;
+        case "task.handed_off":
+          return e.data.handoff.from === agentId || e.data.handoff.to === agentId || e.data.run_id === execRunIdRef.current;
+        case "run.status_changed":
+          return e.data.id === execRunIdRef.current;
+        default:
+          return false;
+      }
+    },
   );
+  execRunIdRef.current = execution.data?.execution?.run_id;
   const questions = useQuestions();
   const questionArea = useRef<HTMLDivElement>(null);
   const questionLookup = lookupQuestion({ id: questionId, items: questions.data?.items, loading: questions.loading, error: questions.error });
@@ -333,9 +355,14 @@ export function SessionView({
     ? {
         agentId: agent.id,
         since: Date.parse(runningTurn.started_at!),
+        ...(runningTurn.last_output_at ? { lastOutputAt: Date.parse(runningTurn.last_output_at) } : {}),
         items: runningTurn.items,
         ...(workingTask ? { task: workingTask.task, siblings: runs.find((d) => d.run.id === workingTask.run.id)?.tasks } : {}),
       }
+    : undefined;
+  const activeLedRun = !head
+    ? (runs.find((d) => d.run.planner === agent.id && isRunActive(d.run.status))?.run ??
+      led.find((d) => isRunActive(d.run.status))?.run)
     : undefined;
   // Who @ offers: this conversation's recruits, then the other agents working in its project.
   const mates = [
@@ -364,6 +391,7 @@ export function SessionView({
           driver={transcript.driver}
           execution={execution.data?.execution}
           reloadExecution={execution.reload}
+          stopRun={activeLedRun}
           extras={head}
           onClose={onClose ?? onClosePane}
         />
@@ -555,6 +583,8 @@ export type HeaderExtras = {
   state?: { word: string; tone: string; detail?: string };
   /** The pin's key (pinKey.work); the conversation's own otherwise. */
   pin?: string;
+  /** Optional explicit topbar actions (such as 1-click stop project run). */
+  actions?: ReactNode;
   menu?: HeaderMenuItem[];
   /** Under the header: a toast. */
   below?: ReactNode;
@@ -576,6 +606,7 @@ function Header({
   driver,
   execution: x,
   reloadExecution,
+  stopRun,
   extras,
   onClose,
 }: {
@@ -585,6 +616,7 @@ function Header({
   driver: string | null;
   execution?: Execution;
   reloadExecution: () => void;
+  stopRun?: Run;
   extras?: HeaderExtras;
   onClose?: () => void;
 }) {
@@ -687,6 +719,7 @@ function Header({
           </a>
         )}
         <div className="spacer" />
+        {extras?.actions ?? (stopRun && <StopRunButton run={stopRun} compact onError={setError} />)}
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         {toggles.map((t) => (
           <button key={t.key} type="button" className={`v3-ib view-toggle ${t.on ? "on" : ""}`} onClick={t.onPick} title={t.tip} aria-pressed={t.on}>
@@ -1435,7 +1468,7 @@ const Turn = memo(function Turn({ turn, agent, agents, tree }: { turn: Transcrip
             <Item key={i} item={block.item} />
           ),
         )}
-        {running && <LiveLine since={turn.started_at!} items={turn.items} />}
+        {running && <LiveLine agentId={agent.id} since={turn.started_at!} lastOutputAt={turn.last_output_at} items={turn.items} />}
       </ShownLive.Provider>
       </TurnEnded.Provider>
       {turn.completed_at && <TurnFoot turn={turn} />}
@@ -1510,6 +1543,37 @@ const ACTION_LABEL: Record<ActionTool, string> = {
  * what the hub did — refused calls say why, in the hub's words. This is the record to trust over
  * the agent's summary, so the whole reason and the call's arguments open under the line.
  */
+function ActionCardDetail({ call }: { call: Extract<TranscriptItem, { type: "tool_call" }> }) {
+  const agent = useContext(AgentImageContext);
+  const lazy = useToolCallDetail(agent, call, true);
+  if (lazy.loading) return <div className="muted tiny">加载详情…</div>;
+  if (lazy.error) {
+    return (
+      <div>
+        <div className="item-error">{lazy.error}</div>
+        <button type="button" className="ghost tiny" onClick={lazy.retry}>
+          重试
+        </button>
+      </div>
+    );
+  }
+  const resolved = lazy.step;
+  const raw = toolError(resolved);
+  const refused = toolFailed(resolved) || /^(conflict|not found|invalid|unsupported)|not recruited/i.test(raw ?? "");
+  const reason = raw?.replace(/^(conflict|not found|invalid|unsupported)\s*:\s*/i, "");
+  return (
+    <>
+      {refused && reason && <div className="action-reason">{reason}</div>}
+      {resolved.detail?.arguments && (
+        <>
+          <div className="muted tiny">参数</div>
+          <pre className="out">{resolved.detail.arguments}</pre>
+        </>
+      )}
+    </>
+  );
+}
+
 function ActionCard({ action, call }: { action: ActionTool; call: Extract<TranscriptItem, { type: "tool_call" }> }) {
   const args = fields(call.detail?.arguments);
   const result = fields(call.detail?.result);
@@ -1534,17 +1598,7 @@ function ActionCard({ action, call }: { action: ActionTool; call: Extract<Transc
     .filter(Boolean)
     .join("：");
   const detail =
-    (refused && reason) || call.detail?.arguments ? (
-      <>
-        {refused && reason && <div className="action-reason">{reason}</div>}
-        {call.detail?.arguments && (
-          <>
-            <div className="muted tiny">参数</div>
-            <pre className="out">{call.detail.arguments}</pre>
-          </>
-        )}
-      </>
-    ) : undefined;
+    (refused && reason) || call.detail?.arguments || toolCallNeedsDetail(call) ? <ActionCardDetail call={call} /> : undefined;
   return (
     <OneLine
       className="action-line"
@@ -1648,7 +1702,7 @@ function ToolStep({ step }: { step: ToolCall }) {
   if (bad) {
     // One line, like a result card: ✕, the call, and why it failed; the detail opens below.
     const reason = firstLine(hasImages ? extractToolImages(toolError(step) ?? "").text : toolError(step));
-    const more = !!(d || step.output);
+    const more = !!(d || step.output || toolCallNeedsDetail(step));
     return (
       <div className="tool-step failed">
         <OneLine
@@ -1664,7 +1718,7 @@ function ToolStep({ step }: { step: ToolCall }) {
   }
   const tone = running ? "accent pulse" : "ok";
   const live = running && step.output ? tailLines(step.output, LIVE_LINES) : undefined;
-  const more = !!(d || step.output);
+  const more = !!(d || step.output || toolCallNeedsDetail(step));
   return (
     <div className="tool-step">
       <button className="tool" onClick={() => more && setOpen(!open)} aria-expanded={more ? open : undefined} disabled={!more} title={step.title}>
@@ -1687,8 +1741,14 @@ function ToolStep({ step }: { step: ToolCall }) {
 }
 
 function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[] }) {
-  const d = step.detail;
   const agent = useContext(AgentImageContext);
+  const lazy = useToolCallDetail(agent, step, true);
+  const resolvedStep = lazy.step;
+  const d = resolvedStep.detail;
+  const resolvedChanges = useMemo(
+    () => (changes.length > 0 ? changes : toolChanges(resolvedStep).flatMap((c) => parseDiff(c.diff, c.path))),
+    [changes, resolvedStep],
+  );
   const paths = useMemo(() => extractToolImagePaths(d?.arguments ?? ""), [d?.arguments]);
   const [loaded, setLoaded] = useState<Record<string, ImageLoad>>({});
   useEffect(() => {
@@ -1700,15 +1760,32 @@ function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[]
     });
     return () => { active = false; };
   }, [agent, paths]);
-  const output = d?.output ?? step.output;
+  if (lazy.loading) {
+    return (
+      <div className="tool-detail">
+        <div className="muted tiny">加载详情…</div>
+      </div>
+    );
+  }
+  if (lazy.error) {
+    return (
+      <div className="tool-detail">
+        <div className="item-error">{lazy.error}</div>
+        <button type="button" className="ghost tiny" onClick={lazy.retry}>
+          重试
+        </button>
+      </div>
+    );
+  }
+  const output = d?.output ?? resolvedStep.output;
   const shown = output != null ? tailLines(output, OPEN_LINES) : undefined;
   // A failed call says why, first: detail.error when there is one, else the tool's own words.
-  const rawError = toolFailed(step) ? toolError(step) : undefined;
+  const rawError = toolFailed(resolvedStep) ? toolError(resolvedStep) : undefined;
   const error = rawError ? extractToolImages(rawError).text : undefined;
   // The result may be the very words shown above as the reason: one copy is enough.
   const extracted = d?.result != null ? extractToolImages(d.result) : undefined;
-  const resultImages = (extracted?.images ?? []).map((src, i) => ({ src, alt: `${step.title} 图片 ${i + 1}`, caption: paths.filter((path) => loaded[path]?.src === src).join("、") || undefined }));
-  const pathImages = paths.flatMap((path) => loaded[path]?.src && !extracted?.images.includes(loaded[path].src!) ? [{ src: loaded[path].src!, alt: `${step.title} 图片`, caption: path }] : []);
+  const resultImages = (extracted?.images ?? []).map((src, i) => ({ src, alt: `${resolvedStep.title} 图片 ${i + 1}`, caption: paths.filter((path) => loaded[path]?.src === src).join("、") || undefined }));
+  const pathImages = paths.flatMap((path) => loaded[path]?.src && !extracted?.images.includes(loaded[path].src!) ? [{ src: loaded[path].src!, alt: `${resolvedStep.title} 图片`, caption: path }] : []);
   const result = extracted?.text ? tailLines(extracted.text, OPEN_LINES).text : undefined;
   return (
     <div className="tool-detail">
@@ -1727,7 +1804,7 @@ function ToolDetailView({ step, changes }: { step: ToolCall; changes: DiffFile[]
           {d.duration_ms != null ? ` · ${took(d.duration_ms)}` : ""}
         </div>
       )}
-      {changes.length > 0 && <DiffView files={changes} />}
+      {resolvedChanges.length > 0 && <DiffView files={resolvedChanges} />}
       {d?.arguments && (
         <>
           <div className="muted tiny">参数</div>
@@ -1791,15 +1868,22 @@ function useViewItems(pin: string): { toggles: ViewToggle[]; items: HeaderMenuIt
  * newest step, a running command's last lines) so a person can see it move. With nothing new for
  * `QUIET_AFTER` seconds the line says how long, instead of pretending to work.
  */
-function LiveLine({ since, items }: { since: string; items: TranscriptItem[] }) {
+function LiveLine({
+  agentId,
+  since,
+  lastOutputAt,
+  items,
+}: {
+  agentId: string;
+  since: string;
+  lastOutputAt?: string;
+  items: TranscriptItem[];
+}) {
   const cwd = useContext(CwdContext);
   const follow = useContext(Follow);
   const [now, setNow] = useState(Date.now());
-  // When the turn was last seen to produce something. Only time on this page counts: the hub
-  // sends items, not when each one arrived.
-  const key = liveKey(items);
-  const [seen, setSeen] = useState(() => ({ key, at: Date.now() }));
-  useEffect(() => setSeen((s) => (s.key === key ? s : { key, at: Date.now() })), [key]);
+  const pulse = usePulse(agentId);
+  const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -1817,7 +1901,7 @@ function LiveLine({ since, items }: { since: string; items: TranscriptItem[] }) 
   // the turn): the status row says enough; repeating it here would write the same output twice.
   const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
   const current = onScreen ? undefined : liveNow(items, cwd);
-  const quiet = quietSeconds(seen.at, now);
+  const quiet = seenAt !== undefined ? quietSeconds(seenAt, now) : 0;
   return (
     <div className="working live-turn">
       <div className="working-row">

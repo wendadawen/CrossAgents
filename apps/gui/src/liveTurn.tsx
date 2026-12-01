@@ -15,7 +15,7 @@ import { api } from "./api";
 import { StateWord } from "./parts";
 import { checksPassed, progress, taskState } from "./lib/taskState";
 import { formatRate, tokenRate } from "./lib/tokenRate";
-import { liveKey, liveProgress } from "./lib/workGroups";
+import { liveProgress } from "./lib/workGroups";
 
 /** Seconds-resolution time, so a duration counts up while the turn runs. */
 function useNow(): number {
@@ -27,12 +27,35 @@ function useNow(): number {
   return now;
 }
 
-/** When this page last saw the turn produce something: the key changes only on new output. */
-function useSeen(items: TranscriptItem[]): number {
-  const key = liveKey(items);
-  const [seen, setSeen] = useState(() => ({ key, at: Date.now() }));
-  useEffect(() => setSeen((s) => (s.key === key ? s : { key, at: Date.now() })), [key]);
-  return seen.at;
+function parseTs(value: string | number | null | undefined): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "string" && value) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Server-authored quiet baseline timestamp: `last_output_at ?? started_at`, falling back to
+ * module-level `pulses` in `activity.ts` only when absent (never component-local `Date.now()`).
+ */
+export function quietBaseline({
+  lastOutputAt,
+  since,
+  pulseAt,
+}: {
+  lastOutputAt?: string | number | null;
+  since?: string | number | null;
+  pulseAt?: number;
+}): number | undefined {
+  return parseTs(lastOutputAt) ?? parseTs(since) ?? (pulseAt !== undefined && Number.isFinite(pulseAt) ? pulseAt : undefined);
+}
+
+/** Derives the quiet baseline from `last_output_at ?? started_at`, falling back to `pulses` only if absent. */
+function useSeen(agentId: string | undefined, since?: number | string | null, lastOutputAt?: number | string | null): number | undefined {
+  const pulse = usePulse(agentId ?? "");
+  return quietBaseline({ lastOutputAt, since, pulseAt: agentId ? pulse?.at : undefined });
 }
 
 /**
@@ -50,6 +73,8 @@ export type LiveTurn = {
   agentId?: string;
   /** The turn's start, ms. */
   since: number;
+  /** When the turn last produced output or tool activity, ms. */
+  lastOutputAt?: number;
   items: TranscriptItem[];
   /** The task this session works on for a run now, and the run's tasks for its progress. */
   task?: Task;
@@ -60,9 +85,9 @@ export type LiveTurn = {
  * The session header's line: `••• 2m 31s · 运行命令 · #p1 运行中 · 3/5 已合并 · 2/3 检查通过`.
  * A quiet turn says how long in place of nothing else, in warning colour.
  */
-export function TurnLive({ agentId, since, items, task, siblings }: LiveTurn) {
+export function TurnLive({ agentId, since, lastOutputAt, items, task, siblings }: LiveTurn) {
   const now = useNow();
-  const at = useSeen(items);
+  const at = useSeen(agentId, since, lastOutputAt);
   const rate = useTokenRate(agentId, now);
   const p = liveProgress(items, { since, at, now });
   const run = task && siblings?.length ? progress(siblings) : "";
@@ -212,7 +237,10 @@ export function usePulseSeeds(agents: Agent[]) {
       api.transcript(agent.id, { limit: 20 }).then(
         (t) => {
           const turn = t.turns.findLast((x) => x.started_at && !x.completed_at);
-          if (turn?.started_at) noteTurn(agent.id, Date.parse(turn.started_at), turn.items);
+          if (turn?.started_at) {
+            const lastAt = turn.last_output_at ? Date.parse(turn.last_output_at) : undefined;
+            noteTurn(agent.id, Date.parse(turn.started_at), turn.items, lastAt);
+          }
         },
         () => {},
       );

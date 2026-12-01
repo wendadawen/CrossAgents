@@ -126,3 +126,20 @@ test("seed populates initial data synchronously and skips cold read while fresh"
   await Promise.resolve();
   assert.equal(reads, 0);
 });
+
+test("patch updates cached data in place without resetting loading state", () => {
+  const cache = new ResourceCache<string[]>(async () => []);
+  cache.seed(["a", "b"]);
+  let emits = 0;
+  const unsub = cache.subscribe(() => { emits++; });
+
+  cache.patch((list) => (list ? [...list, "c"] : undefined));
+  assert.deepEqual(cache.snapshot(), { data: ["a", "b", "c"], loading: false });
+  assert.equal(emits, 1);
+
+  // Returning undefined or same reference does not trigger redundant re-renders.
+  cache.patch(() => undefined);
+  cache.patch((list) => list);
+  assert.equal(emits, 1);
+  unsub();
+});

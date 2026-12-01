@@ -1,6 +1,7 @@
 export function catalogEvent(type: string): "reset" | "refresh" | undefined {
-  if (["account.created", "account.removed", "account.login_finished", "plugin.changed"].includes(type)) return "reset";
+  if (["account.created", "account.removed", "account.login_finished"].includes(type)) return "reset";
   if (
+    type === "plugin.changed" ||
     type.startsWith("account.") ||
     type === "network.changed" ||
     type === "cli.install.started" ||

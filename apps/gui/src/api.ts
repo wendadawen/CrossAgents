@@ -346,14 +346,16 @@ export const api = {
   /** Which Claude settings the agent loads, from its next session. */
   agentSettings: (key: string, req: AgentSettingsRequest) => request<Agent>("POST", `/v1/agents/${enc(key)}/settings`, req),
   /**
-   * The agent's conversation. With `limit`, only the latest `limit` turns (or the ones just
-   * before `before`), and the reply says `total_turns` and `has_more`: a long conversation opens
-   * on its last page and fetches the earlier ones as the person scrolls up.
+   * The agent's conversation. Defaults to `slim=true` and `limit=30` when no explicit pagination
+   * is passed so large sessions open quickly and expand tool details lazily.
    */
-  transcript: (key: string, opts?: { limit?: number; before?: string }) => {
+  transcript: (key: string, opts?: { limit?: number; before?: string; slim?: boolean }) => {
     const q = new URLSearchParams();
-    if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+    const limit = opts?.limit ?? (opts?.before ? undefined : 30);
+    const slim = opts?.slim ?? true;
+    if (limit !== undefined) q.set("limit", String(limit));
     if (opts?.before) q.set("before", opts.before);
+    if (slim) q.set("slim", "true");
     const qs = q.toString();
     return request<Transcript>("GET", `/v1/agents/${enc(key)}/transcript${qs ? `?${qs}` : ""}`);
   },

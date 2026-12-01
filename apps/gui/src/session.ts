@@ -2,14 +2,15 @@
 // folded in the same way the hub does (crates/hub/src/transcript.rs). Re-fetched when the
 // event stream reconnects, so a gap heals itself.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedReason } from "@bindings/QueuedReason";
+import type { ToolCallDetailResponse } from "@bindings/ToolCallDetailResponse";
 import type { Transcript } from "@bindings/Transcript";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { noteDelivery } from "./activity";
 import { api, errorText } from "./api";
-import { onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
+import { noteKnownSeq, onHubEvent, onHubReset, useConnectionStatus, type HubEvent } from "./hub";
 import { keepEarlier, withEarlier, withoutWithdrawn } from "./lib/conversation";
 import { turnStat } from "./lib/diff";
 import { mergeUsage } from "./lib/mergeUsage";
@@ -60,6 +61,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
   const applied = useRef(0);
   const pending = useRef<HubEvent[]>([]);
   const reconcileTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const earlyOutputTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const status = useConnectionStatus();
 
   const earlier = useRef<Promise<TranscriptTurn[]> | undefined>(undefined);
@@ -68,6 +70,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     const mine = ++generation.current;
     api.transcript(key, page ? { limit: page } : undefined).then(
       (fetched) => {
+        noteKnownSeq(fetched.last_seq);
         // A reload of a paged session keeps the earlier pages the person already scrolled to.
         const t = page ? keepEarlier(current.current, fetched) : fetched;
         if (
@@ -82,6 +85,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
           return;
         }
         const reconciled = reconcileTranscriptWithBuffer(t, pending.current, applyEvent);
+        noteKnownSeq(reconciled.last_seq);
         if (mine === generation.current) {
           pending.current = pending.current.filter((e) => e.seq > reconciled.last_seq);
         }
@@ -108,6 +112,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     pending.current = [];
     earlier.current = undefined;
     clearTimeout(reconcileTimer.current);
+    clearTimeout(earlyOutputTimer.current);
     setTranscript(undefined);
     setError(undefined);
     reload(true);
@@ -130,10 +135,19 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
       if (next !== t) {
         current.current = next;
         setTranscript(next);
+      } else if (
+        (event.type === "agent.output" || event.type === "agent.tool_call") &&
+        event.data.id === t.agent.id
+      ) {
+        // Early output arrived before any turn existed in local state: coalesce a background reload
+        // instead of dropping the output behind an advanced `last_seq`.
+        clearTimeout(earlyOutputTimer.current);
+        earlyOutputTimer.current = setTimeout(() => reload(true), 150);
       }
     });
     const offReset = onHubReset(() => {
       clearTimeout(reconcileTimer.current);
+      clearTimeout(earlyOutputTimer.current);
       pending.current = [];
       current.current = undefined;
       errorRef.current = undefined;
@@ -153,6 +167,7 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     });
     return () => {
       clearTimeout(reconcileTimer.current);
+      clearTimeout(earlyOutputTimer.current);
       offEvent();
       offReset();
       offDelivered();
@@ -268,7 +283,11 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     case "agent.turn_started": {
       if (event.data.id !== id) return t;
       const mid = event.data.message_id;
-      return withTurn(t, seq, mid, (x) => ({ ...x, started_at: event.ts }));
+      return withTurn(t, seq, mid, (x) => ({
+        ...x,
+        started_at: event.ts,
+        last_output_at: advanceOutputAt(x.last_output_at, event.ts),
+      }));
     }
     case "agent.turn_completed": {
       if (event.data.id !== id) return t;
@@ -278,33 +297,49 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
     case "agent.output": {
       if (event.data.id !== id) return t;
       const { stream, text } = event.data;
-      return withActive(t, seq, (items) => {
-        const last = items[items.length - 1];
-        if (last?.type === "output" && last.stream === stream) {
-          return [...items.slice(0, -1), { ...last, text: last.text + text }];
-        }
-        return [...items, { type: "output", stream, text }];
-      });
+      return withActive(
+        t,
+        seq,
+        (items) => {
+          const last = items[items.length - 1];
+          if (last?.type === "output" && last.stream === stream) {
+            return [...items.slice(0, -1), { ...last, text: last.text + text }];
+          }
+          return [...items, { type: "output", stream, text }];
+        },
+        { allowPending: true, outputAt: event.ts, dropIfMissing: true },
+      );
     }
     case "agent.tool_call": {
       if (event.data.id !== id) return t;
       const { tool_call_id, title, kind, status } = event.data;
-      return withActive(t, seq, (items) => [...items, { type: "tool_call", tool_call_id, title, kind, status }]);
+      return withActive(
+        t,
+        seq,
+        (items) => [...items, { type: "tool_call", tool_call_id, title, kind, status }],
+        { allowPending: true, outputAt: event.ts, dropIfMissing: true },
+      );
     }
     case "agent.tool_call_updated": {
       if (event.data.id !== id) return t;
       const { tool_call_id, title, status } = event.data;
-      return withCall(t, seq, tool_call_id, (item) => ({ ...item, title: title ?? item.title, status: status ?? item.status }));
+      return withCall(
+        t,
+        seq,
+        tool_call_id,
+        (item) => ({ ...item, title: title ?? item.title, status: status ?? item.status }),
+        event.ts,
+      );
     }
     case "agent.tool_output": {
       if (event.data.id !== id) return t;
       const { tool_call_id, text } = event.data;
-      return withCall(t, seq, tool_call_id, (item) => ({ ...item, output: (item.output ?? "") + text }));
+      return withCall(t, seq, tool_call_id, (item) => ({ ...item, output: (item.output ?? "") + text }), event.ts);
     }
     case "agent.tool_detail": {
       if (event.data.id !== id) return t;
       const { tool_call_id, detail } = event.data;
-      return withCall(t, seq, tool_call_id, (item) => ({ ...item, detail }));
+      return withCall(t, seq, tool_call_id, (item) => ({ ...item, detail }), event.ts);
     }
     case "agent.turn_diff": {
       if (event.data.id !== id) return t;
@@ -353,12 +388,26 @@ export function applyEvent(t: Transcript, event: HubEvent): Transcript {
       if (event.data.id !== id || !t.usage) return t;
       return { ...t, usage: { ...t.usage, parts: event.data.parts }, last_seq: seq };
     }
+    case "work.updated": {
+      if (!t.work_id || event.data.work.id !== t.work_id) return t;
+      return { ...t, team: event.data.work.team, last_seq: seq };
+    }
     default:
       return t;
   }
 }
 
 type ToolCall = Extract<TranscriptItem, { type: "tool_call" }>;
+
+function advanceOutputAt(prev: string | undefined, next: string): string {
+  if (!prev) return next;
+  const prevMs = Date.parse(prev);
+  const nextMs = Date.parse(next);
+  if (Number.isFinite(prevMs) && Number.isFinite(nextMs)) {
+    return prevMs > nextMs ? prev : next;
+  }
+  return prev > next ? prev : next;
+}
 
 /** Changes the turn of `messageId` (searching back from the newest); the rest stay the same objects. */
 function withTurn(t: Transcript, seq: number, messageId: string, change: (turn: TranscriptTurn) => TranscriptTurn): Transcript {
@@ -370,14 +419,24 @@ function withTurn(t: Transcript, seq: number, messageId: string, change: (turn: 
 }
 
 /** Changes one tool call, searching back from the newest turn. */
-function withCall(t: Transcript, seq: number, callId: string, change: (item: ToolCall) => ToolCall): Transcript {
+function withCall(
+  t: Transcript,
+  seq: number,
+  callId: string,
+  change: (item: ToolCall) => ToolCall,
+  outputAt?: string,
+): Transcript {
   for (let i = t.turns.length - 1; i >= 0; i--) {
     const at = t.turns[i].items.findIndex((x) => x.type === "tool_call" && x.tool_call_id === callId);
     if (at < 0) continue;
     const items = t.turns[i].items.slice();
     items[at] = change(items[at] as ToolCall);
     const turns = t.turns.slice();
-    turns[i] = { ...turns[i], items };
+    turns[i] = {
+      ...turns[i],
+      items,
+      ...(outputAt ? { last_output_at: advanceOutputAt(turns[i].last_output_at, outputAt) } : {}),
+    };
     return { ...t, turns, last_seq: seq };
   }
   return { ...t, last_seq: seq };
@@ -400,22 +459,142 @@ function withItem(t: Transcript, seq: number, match: (item: TranscriptItem) => b
   return { ...t, last_seq: seq };
 }
 
-/** The running turn, else the last turn that started; -1 if none. */
-function activeIndex(t: Transcript): number {
-  let index = -1;
+/**
+ * The running turn; when `allowPending` is true (early `AgentOutput` / `AgentToolCall` before
+ * `AgentTurnStarted`), falls back to the newest uncompleted non-withdrawn turn before falling
+ * back to the last started turn.
+ */
+function activeIndex(t: Transcript, allowPending = false): number {
+  let startedIndex = -1;
+  let pendingIndex = -1;
   for (let i = t.turns.length - 1; i >= 0; i--) {
     const turn = t.turns[i];
     if (turn.started_at && !turn.completed_at) return i;
-    if (index < 0 && turn.started_at) index = i;
+    if (allowPending && pendingIndex < 0 && !turn.completed_at && !turn.withdrawn) pendingIndex = i;
+    if (startedIndex < 0 && turn.started_at) startedIndex = i;
   }
-  return index;
+  return allowPending && pendingIndex >= 0 ? pendingIndex : startedIndex;
 }
 
-/** Changes the items of the running turn, else of the last turn that started. */
-function withActive(t: Transcript, seq: number, change: (items: TranscriptItem[]) => TranscriptItem[]): Transcript {
-  const index = activeIndex(t);
-  if (index < 0) return { ...t, last_seq: seq };
+/** Changes the items of the running turn (or pending turn when out-of-order output arrives). */
+function withActive(
+  t: Transcript,
+  seq: number,
+  change: (items: TranscriptItem[]) => TranscriptItem[],
+  opts?: { allowPending?: boolean; outputAt?: string; dropIfMissing?: boolean },
+): Transcript {
+  const index = activeIndex(t, opts?.allowPending);
+  if (index < 0) return opts?.dropIfMissing ? t : { ...t, last_seq: seq };
   const turns = t.turns.slice();
-  turns[index] = { ...turns[index], items: change(turns[index].items) };
+  const target = turns[index];
+  turns[index] = {
+    ...target,
+    items: change(target.items),
+    ...(opts?.outputAt
+      ? {
+          started_at: target.started_at ?? opts.outputAt,
+          last_output_at: advanceOutputAt(target.last_output_at, opts.outputAt),
+        }
+      : {}),
+  };
   return { ...t, turns, last_seq: seq };
+}
+
+const toolDetailCache = new Map<string, ToolCallDetailResponse>();
+const toolDetailInflight = new Map<string, Promise<ToolCallDetailResponse>>();
+onHubReset(() => {
+  toolDetailCache.clear();
+  toolDetailInflight.clear();
+});
+
+export function toolCallNeedsDetail(step: ToolCall): boolean {
+  const flagged = Boolean(step.has_detail || (step as { truncated?: boolean }).truncated);
+  return flagged && !step.detail && !step.output;
+}
+
+function loadToolCallDetail(agentId: string, toolCallId: string): Promise<ToolCallDetailResponse> {
+  const cacheKey = `${agentId}\u0000${toolCallId}`;
+  const cached = toolDetailCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+  const inflight = toolDetailInflight.get(cacheKey);
+  if (inflight) return inflight;
+  const req = api.toolCallDetail(agentId, toolCallId).then(
+    (res) => {
+      toolDetailInflight.delete(cacheKey);
+      toolDetailCache.set(cacheKey, res);
+      if (toolDetailCache.size > 500) {
+        const oldest = toolDetailCache.keys().next().value;
+        if (oldest !== undefined) toolDetailCache.delete(oldest);
+      }
+      return res;
+    },
+    (err) => {
+      toolDetailInflight.delete(cacheKey);
+      throw err;
+    },
+  );
+  toolDetailInflight.set(cacheKey, req);
+  return req;
+}
+
+/** Lazily loads and caches omitted `output`/`detail` for a `slim=true` tool call when expanded. */
+export function useToolCallDetail(
+  agentId: string | undefined,
+  step: ToolCall,
+  enabled = true,
+): { step: ToolCall; loading: boolean; error?: string; retry: () => void } {
+  const cacheKey = agentId ? `${agentId}\u0000${step.tool_call_id}` : "";
+  const needs = Boolean(enabled && agentId && toolCallNeedsDetail(step));
+  const [fetched, setFetched] = useState<ToolCallDetailResponse | undefined>(() =>
+    cacheKey ? toolDetailCache.get(cacheKey) : undefined,
+  );
+  const [loading, setLoading] = useState<boolean>(() => needs && !fetched);
+  const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!needs || !agentId) {
+      setLoading(false);
+      return;
+    }
+    const cached = toolDetailCache.get(cacheKey);
+    if (cached) {
+      setFetched(cached);
+      setLoading(false);
+      setError(undefined);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    setError(undefined);
+    loadToolCallDetail(agentId, step.tool_call_id).then(
+      (res) => {
+        if (!alive) return;
+        setFetched(res);
+        setLoading(false);
+      },
+      (err) => {
+        if (!alive) return;
+        setError(errorText(err));
+        setLoading(false);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [needs, agentId, step.tool_call_id, cacheKey, attempt]);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  if (!fetched) return { step, loading, error, retry };
+  return {
+    step: {
+      ...step,
+      output: fetched.output ?? step.output,
+      detail: fetched.detail ?? step.detail,
+      has_detail: false,
+    },
+    loading: false,
+    error: undefined,
+    retry,
+  };
 }

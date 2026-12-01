@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { dirname, resolve as resolvePath } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+import type { Event as HubEvent } from "@bindings/Event";
+import type { RunDetail } from "@bindings/RunDetail";
+import type { Transcript } from "@bindings/Transcript";
+
+const srcDir = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
+const bindingsDir = resolvePath(srcDir, "../../bindings");
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("@bindings/")) {
+      const target = resolvePath(bindingsDir, `${specifier.slice("@bindings/".length)}.ts`);
+      return { url: pathToFileURL(target).href, shortCircuit: true };
+    }
+    if ((specifier.startsWith("./") || specifier.startsWith("../")) && context.parentURL?.startsWith("file:")) {
+      const parentDir = dirname(fileURLToPath(context.parentURL));
+      for (const suffix of ["", ".ts", ".tsx", "/index.ts", "/index.tsx"]) {
+        const candidate = resolvePath(parentDir, `${specifier}${suffix}`);
+        if (existsSync(candidate) && statSync(candidate).isFile()) {
+          return { url: pathToFileURL(candidate).href, shortCircuit: true };
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith("file:") && (url.endsWith(".svg") || url.endsWith(".css"))) {
+      return { format: "module", source: "export default '';", shortCircuit: true };
+    }
+    if (url.startsWith("file:") && url.endsWith(".tsx")) {
+      const source = readFileSync(fileURLToPath(url), "utf8");
+      const out = ts.transpileModule(source, {
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+      });
+      return { format: "module", source: out.outputText, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+Object.assign(globalThis, { __BUILD__: { dev: false }, __MOCK__: false });
+
+const { applyEvent, toolCallNeedsDetail } = await import("../session.ts");
+const { quietBaseline } = await import("../liveTurn.tsx");
+const { noteTurn, pulseKnown } = await import("../activity.ts");
+const { foldRunTreeEvent, runIdFromEvent } = await import("../runTree.ts");
+const { noteKnownSeq } = await import("../hub.ts");
+const { api } = await import("../api.ts");
+
+function makeTranscript(turns: Transcript["turns"] = [], lastSeq = 10): Transcript {
+  return {
+    agent: {
+      id: "agent-1",
+      name: "Nova",
+      name_source: "chosen",
+      plugin: "codex",
+      driver: null,
+      model: "gpt-5",
+      role: "chat",
+      home: "/repo",
+      cwd: "/repo",
+      config: {},
+      status: "running",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      profile: { avatar: null, color: null },
+      topic: null,
+      archived_at: null,
+      node: null,
+    },
+    driver: "codex",
+    capabilities: null,
+    delivery: { state: "turn", queued: 0 },
+    turns,
+    usage: null,
+    switches: [],
+    team: [],
+    last_seq: lastSeq,
+  } as unknown as Transcript;
+}
+
+function makeTurn(messageId: string, overrides: Partial<Transcript["turns"][number]> = {}): Transcript["turns"][number] {
+  return {
+    message_id: messageId,
+    input: "hello",
+    from: null,
+    sent_at: "2026-12-01T00:00:00Z",
+    started_at: null,
+    completed_at: null,
+    stop_reason: null,
+    items: [],
+    ...overrides,
+  };
+}
+
+function makeEvent(seq: number, tsStr: string, type: HubEvent["type"], data: Record<string, unknown>): HubEvent {
+  return { seq, id: `ev-${seq}`, ts: tsStr, schema: 1, type, data } as unknown as HubEvent;
+}
+
+test("applyEvent advances turn.last_output_at across turn_started, output, and tool events", () => {
+  let t = makeTranscript([makeTurn("m1")], 10);
+  t = applyEvent(t, makeEvent(11, "2026-12-01T00:01:00Z", "agent.turn_started", { id: "agent-1", message_id: "m1" }));
+  assert.equal(t.turns[0].started_at, "2026-12-01T00:01:00Z");
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:00Z");
+
+  t = applyEvent(t, makeEvent(12, "2026-12-01T00:01:15Z", "agent.output", { id: "agent-1", stream: "text", text: "hi" }));
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:15Z");
+
+  t = applyEvent(t, makeEvent(13, "2026-12-01T00:01:30Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-1", title: "ls", kind: "execute", status: "in_progress" }));
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:30Z");
+
+  t = applyEvent(t, makeEvent(14, "2026-12-01T00:01:45Z", "agent.tool_output", { id: "agent-1", tool_call_id: "tc-1", text: "a.txt\n" }));
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:45Z");
+
+  t = applyEvent(t, makeEvent(15, "2026-12-01T00:02:00Z", "agent.tool_call_updated", { id: "agent-1", tool_call_id: "tc-1", title: null, status: "completed" }));
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:02:00Z");
+
+  t = applyEvent(t, makeEvent(16, "2026-12-01T00:02:10Z", "agent.tool_detail", { id: "agent-1", tool_call_id: "tc-1", detail: { exit_code: 0, changes: [] } }));
+  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:02:10Z");
+});
+
+test("out-of-order AgentOutput and AgentToolCall before AgentTurnStarted land on newest uncompleted turn", () => {
+  const completed = makeTurn("m0", {
+    started_at: "2026-12-01T00:00:01Z",
+    completed_at: "2026-12-01T00:00:10Z",
+    stop_reason: "end_turn",
+  });
+  const pending = makeTurn("m1");
+  let t = makeTranscript([completed, pending], 20);
+
+  // AgentOutput arrives before AgentTurnStarted on pending turn m1.
+  t = applyEvent(t, makeEvent(21, "2026-12-01T00:00:20Z", "agent.output", { id: "agent-1", stream: "text", text: "first reply" }));
+  assert.equal(t.turns[0].items.length, 0);
+  assert.equal(t.turns[1].items.length, 1);
+  assert.deepEqual(t.turns[1].items[0], { type: "output", stream: "text", text: "first reply" });
+  assert.equal(t.turns[1].started_at, "2026-12-01T00:00:20Z");
+  assert.equal(t.turns[1].last_output_at, "2026-12-01T00:00:20Z");
+  assert.equal(t.last_seq, 21);
+
+  // AgentToolCall also works when only a single unstarted turn exists right after New Chat.
+  let fresh = makeTranscript([makeTurn("m-new")], 30);
+  fresh = applyEvent(fresh, makeEvent(31, "2026-12-01T00:01:00Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-early", title: "Read", kind: "read", status: "in_progress" }));
+  assert.equal(fresh.turns[0].items.length, 1);
+  assert.equal(fresh.turns[0].last_output_at, "2026-12-01T00:01:00Z");
+});
+
+test("AgentOutput with no turn at all does not swallow output behind an advanced last_seq", () => {
+  const t = makeTranscript([], 40);
+  const next = applyEvent(t, makeEvent(41, "2026-12-01T00:02:00Z", "agent.output", { id: "agent-1", stream: "text", text: "orphan" }));
+  assert.equal(next, t);
+  assert.equal(next.last_seq, 40);
+});
+
+test("applyEvent folds work.updated team list when work_id matches", () => {
+  const t = { ...makeTranscript([], 50), work_id: "work-1", team: ["a1"] } as Transcript;
+  const next = applyEvent(
+    t,
+    makeEvent(51, "2026-12-01T00:03:00Z", "work.updated", {
+      work: {
+        id: "work-1",
+        title: "Team",
+        repo: "/repo",
+        lead: "agent-1",
+        team: ["a1", "a2"],
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:03:00Z",
+      },
+    }),
+  );
+  assert.deepEqual(next.team, ["a1", "a2"]);
+  assert.equal(next.last_seq, 51);
+});
+
+test("quietBaseline derives baseline from last_output_at ?? started_at and only falls back to pulseAt", () => {
+  const tStart = "2026-12-01T00:00:00Z";
+  const tOut = "2026-12-01T00:02:00Z";
+  assert.equal(quietBaseline({ lastOutputAt: tOut, since: tStart, pulseAt: 999 }), Date.parse(tOut));
+  assert.equal(quietBaseline({ lastOutputAt: undefined, since: tStart, pulseAt: 999 }), Date.parse(tStart));
+  assert.equal(quietBaseline({ lastOutputAt: undefined, since: undefined, pulseAt: 999 }), 999);
+  assert.equal(quietBaseline({}), undefined);
+});
+
+test("toolCallNeedsDetail detects slimmed tool calls without detail or output", () => {
+  assert.equal(
+    toolCallNeedsDetail({ type: "tool_call", tool_call_id: "1", title: "ls", kind: "execute", status: "completed", has_detail: true }),
+    true,
+  );
+  assert.equal(
+    toolCallNeedsDetail({
+      type: "tool_call",
+      tool_call_id: "1",
+      title: "ls",
+      kind: "execute",
+      status: "completed",
+      has_detail: true,
+      detail: { command: "ls", changes: [] },
+    }),
+    false,
+  );
+});
+
+test("runTree helpers resolve affected run_id and fold status/task changes", () => {
+  const eStatus = makeEvent(1, "2026-12-01T00:00:00Z", "task.status_changed", {
+    run_id: "run-1",
+    id: "task-1",
+    key: "t1",
+    from: "queued",
+    to: "running",
+    assignee: "a2",
+  });
+  assert.equal(runIdFromEvent(eStatus), "run-1");
+
+  const list = [
+    {
+      run: { id: "run-1", status: "running", note: null, created_at: "2026-12-01T00:00:00Z" },
+      tasks: [{ id: "task-1", status: "queued", assignee: null }],
+    },
+  ] as unknown as RunDetail[];
+  const updated = foldRunTreeEvent(list, eStatus);
+  assert.equal(updated[0].tasks[0].status, "running");
+  assert.equal(updated[0].tasks[0].assignee, "a2");
+
+  const eDel = makeEvent(2, "2026-12-01T00:01:00Z", "run.deleted", { run_id: "run-1" });
+  assert.equal(foldRunTreeEvent(updated, eDel).length, 0);
+});
+
+test("noteTurn preserves server lastOutputAt baseline instead of resetting to Date.now()", () => {
+  const since = Date.parse("2026-12-01T00:00:00Z");
+  const lastOut = Date.parse("2026-12-01T00:01:00Z");
+  noteTurn("agent-pulse-test", since, [], lastOut);
+  assert.equal(pulseKnown("agent-pulse-test"), true);
+  noteKnownSeq(100);
+});
+
+test("api.transcript defaults to slim=true and limit=30 when pagination is omitted", async () => {
+  const urls: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    await api.transcript("a1");
+    await api.transcript("a1", { limit: 50 });
+    await api.transcript("a1", { before: "m1" });
+    await api.transcript("a1", { limit: 10, slim: false });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  assert.equal(urls[0], "/v1/agents/a1/transcript?limit=30&slim=true");
+  assert.equal(urls[1], "/v1/agents/a1/transcript?limit=50&slim=true");
+  assert.equal(urls[2], "/v1/agents/a1/transcript?before=m1&slim=true");
+  assert.equal(urls[3], "/v1/agents/a1/transcript?limit=10");
+});
