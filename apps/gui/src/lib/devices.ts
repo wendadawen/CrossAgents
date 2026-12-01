@@ -1,8 +1,8 @@
-// 设置 → 设备的读法 (docs/SECURITY-MODEL.md): pure, tested in devices.test.ts.
+// 设置 → 设备 (docs/SECURITY-MODEL.md): pure, tested in devices.test.ts.
 //
-// The hub answers `GET /v1/devices` oldest first, revoked ones included. The page keeps that
-// order for devices still in use and puts the revoked ones after, faded: a revoked credential
-// is history, not something to act on.
+// The hub answers `GET /v1/devices` oldest first and hard-deletes revoked devices. Nodes already
+// render in the Nodes section, so the paired devices list keeps only active client devices in the
+// hub's order.
 
 import type { Device } from "@bindings/Device";
 import type { DeviceKind } from "@bindings/DeviceKind";
@@ -14,13 +14,10 @@ export const KIND_LABELS: Record<DeviceKind, string> = { client: "客户端", no
 /** The three levels of a credential, in the hub's own words (docs/SECURITY-MODEL.md). */
 export const LEVEL_LABELS: Record<DeviceLevel, string> = { read: "只读", write: "读写", admin: "管理" };
 
-/** Whether the hub has revoked this device: still listed, no longer usable. */
-export const isRevoked = (device: Device): boolean => !!device.revoked_at;
-
-/** The list as the page shows it: devices still in use first, revoked ones after, each in the
- * hub's order. A stable partition, so a reload does not shuffle the rows. */
+/** Paired client devices as the page shows them: exclude nodes (already in Nodes) and any stale
+ * revoked rows, keeping the hub's order. */
 export function sortDevices(devices: readonly Device[]): Device[] {
-  return [...devices.filter((d) => !isRevoked(d)), ...devices.filter(isRevoked)];
+  return devices.filter((d) => !d.revoked_at && d.kind !== "node");
 }
 
 /** A device seen within this long counts as online. */

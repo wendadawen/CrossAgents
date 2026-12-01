@@ -52,7 +52,7 @@ export function formatAccountLabel(
 }
 
 /**
- * Clarifies egress option labels from the current perspective so "本机 :7890" and "直连"
+ * Clarifies egress option labels from the current perspective so "本机 :7890" and "无代理"
  * unambiguously refer to the Hub computer rather than the phone.
  */
 export function formatEgressLabel(
@@ -63,8 +63,8 @@ export function formatEgressLabel(
   const label = rawLabel.trim();
   const subject = hubSubject(p);
 
-  if (source === "direct" || /^直连(?:\s*\(Direct\))?$/i.test(label)) {
-    return p.remote ? `${subject} 直连` : "直连";
+  if (source === "direct" || /^(?:直连|无代理)(?:\s*\(Direct\))?$/i.test(label)) {
+    return p.remote ? `${subject} 无代理` : "无代理";
   }
 
   if (!p.remote) return label;

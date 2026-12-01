@@ -7,12 +7,14 @@ import { storedSet } from "../../lib/pins";
 import { markParts } from "../../lib/sidebarTree";
 import { ConversationRow } from "./ConversationRow";
 import { GroupHeader } from "./GroupHeader";
-import type { ConversationGroup, ConversationListView, ConversationRow as RowModel } from "./model";
+import { DEFAULT_VISIBLE_ROWS, selectGroupRows, type ConversationGroup, type ConversationListView, type ConversationRow as RowModel } from "./model";
 import { useRowGestures, type DropTarget } from "./useRowGestures";
 import styles from "./ConversationList.module.css";
 
-/** Projects folded in the list, per browser (by projectKey). */
+/** Groups folded in the list, per browser (by group.key). */
 const folded = storedSet("crossagents.listFolded");
+/** Groups with > 3 rows expanded via 「更多」, per browser (by group.key). */
+const expandedGroups = storedSet("crossagents.listExpanded");
 
 export type ConversationListProps = {
   view: ConversationListView;
@@ -29,8 +31,8 @@ export type ConversationListProps = {
   onEndRename: () => void;
   /** Row `key` of group `groupKey` was dropped at place `to` of that group. */
   onReorder: (groupKey: string, key: string, to: number) => void;
-  /** Project `projectKey` was dragged to place `to` among the shown projects. */
-  onReorderGroup: (projectKey: string, to: number) => void;
+  /** Group `groupKey` was dragged to place `to` among the reorderable groups. */
+  onReorderGroup: (groupKey: string, to: number) => void;
   /** Row `key` was dropped on another project (`group.kind` project or none). */
   onMoveToProject: (key: string, group: ConversationGroup) => void;
 };
@@ -47,9 +49,10 @@ export function ConversationList(p: ConversationListProps) {
   const { view } = p;
   const [archivedOpen, setArchivedOpen] = useState(false);
   const closed = folded.use();
+  const expanded = expandedGroups.use();
   const [headDrag, setHeadDrag] = useState<{ key: string; to: number } | null>(null);
-  const projects = view.groups.filter((g) => g.kind === "project");
-  // Drag a project head: the group under the pointer is where it lands.
+  const draggableGroups = view.groups.filter((g) => g.kind !== "pinned");
+  // Drag a group head (project or 其他): the group under the pointer is where it lands.
   const startHeadDrag = (e: React.PointerEvent, g: ConversationGroup) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("[data-no-drag]")) return;
     const x0 = e.clientX, y0 = e.clientY;
@@ -59,10 +62,10 @@ export function ConversationList(p: ConversationListProps) {
       if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
       on = true;
       document.body.style.userSelect = "none";
-      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-group-key^='project:']");
-      const at = projects.findIndex((q) => q.key === el?.dataset.groupKey);
+      const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-group-key]");
+      const at = draggableGroups.findIndex((q) => q.key === el?.dataset.groupKey);
       to = at;
-      setHeadDrag({ key: g.projectKey, to: at });
+      setHeadDrag({ key: g.key, to: at });
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -72,7 +75,7 @@ export function ConversationList(p: ConversationListProps) {
       if (on) {
         // A click that ends a drag must not toggle the fold.
         window.addEventListener("click", (c) => c.stopPropagation(), { capture: true, once: true });
-        if (to >= 0) p.onReorderGroup(g.projectKey, to);
+        if (to >= 0) p.onReorderGroup(g.key, to);
       }
     };
     window.addEventListener("pointermove", move);
@@ -151,14 +154,35 @@ export function ConversationList(p: ConversationListProps) {
           {view.groups.map((g) => {
             const over = drag?.over;
             const dropHere = !!over && over.groupKey === g.key && droppable(g);
+            const collapsible = g.kind !== "pinned";
+            const isFolded = collapsible && closed.has(g.key);
+            const isSearching = view.terms.length > 0;
+            const { rows: visibleRows, hiddenCount } = collapsible
+              ? selectGroupRows(g.rows, { currentRoute: p.currentRoute, expanded: isSearching || expanded.has(g.key) })
+              : { rows: g.rows, hiddenCount: 0 };
+            const showToggle = collapsible && !isSearching && g.rows.length > DEFAULT_VISIBLE_ROWS;
             return (
-              <section key={g.key} className={`${styles.group} ${dropHere || (headDrag && headDrag.key !== g.projectKey && projects[headDrag.to]?.key === g.key) ? styles.drop : ""}`} data-group-key={g.key} aria-label={g.name}>
+              <section key={g.key} className={`${styles.group} ${dropHere || (headDrag && headDrag.key !== g.key && draggableGroups[headDrag.to]?.key === g.key) ? styles.drop : ""}`} data-group-key={g.key} aria-label={g.name}>
                 <GroupHeader
                   name={g.name}
                   icon={g.kind === "pinned" ? "pin" : g.kind === "project" ? "folder" : "none"}
-                  fold={g.kind === "project" ? { open: !closed.has(g.projectKey), onToggle: () => folded.toggle(g.projectKey), onPointerDown: (e) => startHeadDrag(e, g) } : undefined}
+                  fold={collapsible ? { open: !closed.has(g.key), onToggle: () => folded.toggle(g.key), onPointerDown: (e) => startHeadDrag(e, g) } : undefined}
                 />
-                {!(g.kind === "project" && closed.has(g.projectKey)) && <div className={styles.rows}>{g.rows.map((row) => rowOf(row, g.key))}</div>}
+                {!isFolded && (
+                  <div className={styles.rows}>
+                    {visibleRows.map((row) => rowOf(row, g.key))}
+                    {showToggle && (
+                      <button
+                        type="button"
+                        className={styles.moreBtn}
+                        onClick={() => expandedGroups.toggle(g.key)}
+                        aria-expanded={hiddenCount === 0}
+                      >
+                        {hiddenCount > 0 ? `更多 (${hiddenCount})` : "收起"}
+                      </button>
+                    )}
+                  </div>
+                )}
               </section>
             );
           })}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent } from "@bindings/Agent";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
-import { applyOrder, moveTo, toConversationListView, type ConversationListInput } from "./model.ts";
+import { applyOrder, moveTo, selectGroupRows, toConversationListView, type ConversationListInput } from "./model.ts";
 
 const now = Date.parse("2026-11-30T12:00:00");
 const iso = (d: string) => new Date(d).toISOString();
@@ -143,10 +143,10 @@ test("本机排序：新对话在最前，保存过的按位置；项目分组�
   ];
   const v = toConversationListView(base({ agents, order: { rows: ["agent:a", "agent:b"], groups: [] } }));
   assert.deepEqual(titles(v), [["project:/c/x", ["d", "a", "b"]], ["project:/c/y", ["c"]]]); // d 是新的，在最前
-  const g = toConversationListView(base({ agents, order: { rows: [], groups: ["/c/y", "/c/x"] } }));
-  assert.deepEqual(g.groups.map((x) => x.projectKey), ["/c/y", "/c/x"]);
-  const newGroup = toConversationListView(base({ agents, order: { rows: [], groups: ["/c/x"] } }));
-  assert.deepEqual(newGroup.groups.map((x) => x.projectKey), ["/c/y", "/c/x"]); // 新项目在前
+  const g = toConversationListView(base({ agents, order: { rows: [], groups: ["project:/c/y", "project:/c/x"] } }));
+  assert.deepEqual(g.groups.map((x) => x.key), ["project:/c/y", "project:/c/x"]);
+  const newGroup = toConversationListView(base({ agents, order: { rows: [], groups: ["project:/c/x"] } }));
+  assert.deepEqual(newGroup.groups.map((x) => x.key), ["project:/c/y", "project:/c/x"]); // 新项目在前
 });
 
 test("applyOrder 和 moveTo：按拖动的目标位置重排", () => {
@@ -166,4 +166,52 @@ test("执行者的对话不出现：做任务的、评审的；Leader 即使也�
   const runs = [{ run: { id: "r", work_id: null, planner: "lead", status: "running", landed: null, created_at: iso("2026-11-30T08:00:00") } as never, tasks: [{ assignee: "worker", reviewer: "rev" }, { assignee: "lead", reviewer: null }] }];
   const v = toConversationListView(base({ agents, runs }));
   assert.deepEqual(v.groups.flatMap((g) => g.rows).map((r) => r.agentId).sort(), ["both", "lead"]);
+});
+
+test("团队对话归档后进已归档区且空项目从侧边栏消失", () => {
+  const lead1 = agent("lead1", { archived_at: iso("2026-11-30T11:00:00") });
+  const lead2 = agent("lead2");
+  const works = [
+    { id: "w1", title: "旧团队", repo: "/code/empty-proj", lead: "lead1", created_at: iso("2026-11-29T07:00:00"), updated_at: iso("2026-11-30T08:00:00"), archived_at: iso("2026-11-30T11:00:00") },
+    { id: "w2", title: "新团队", repo: "/code/live-proj", lead: "lead2", created_at: iso("2026-11-30T07:00:00"), updated_at: iso("2026-11-30T10:00:00") },
+  ];
+  const v = toConversationListView(base({ agents: [lead1, lead2], works, pinned: new Set(["work:w1"]), busyAgentIds: new Set(["lead1"]) }));
+  assert.deepEqual(titles(v), [["project:/code/live-proj", ["新团队"]]]);
+  assert.equal(v.archived.count, 1);
+  assert.equal(v.archived.rows[0].key, "team:w1");
+  assert.equal(v.archived.rows[0].workId, "w1");
+  assert.equal(v.archived.rows[0].archived, true);
+  assert.equal(v.archived.rows[0].dot, "none");
+});
+
+test("单人对话按 updated_at 排最新；「其他」分组默认在最后，拖动保存后可排到前面", () => {
+  const agents = [
+    agent("a", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-29T08:00:00"), updated_at: iso("2026-11-30T11:30:00") }),
+    agent("b", { home: "/code/alpha", cwd: "/code/alpha", created_at: iso("2026-11-30T10:00:00"), updated_at: iso("2026-11-30T10:00:00") }),
+    agent("chat", { home: "/h/.crossagents/chats/chat", cwd: "/h/.crossagents/chats/chat", created_at: iso("2026-11-30T09:00:00") }),
+  ];
+  const def = toConversationListView(base({ agents, order: { rows: [], groups: ["project:/code/alpha"] } }));
+  assert.deepEqual(titles(def), [["project:/code/alpha", ["a", "b"]], ["none", ["chat"]]]);
+
+  const reordered = toConversationListView(base({ agents, order: { rows: [], groups: ["none", "project:/code/alpha"] } }));
+  assert.deepEqual(titles(reordered), [["none", ["chat"]], ["project:/code/alpha", ["a", "b"]]]);
+});
+
+test("分组超过 3 条时默认折叠并优先保留当前路由、状态点和最新活跃对话", () => {
+  const agents = [
+    agent("r1", { home: "/code/p", cwd: "/code/p", created_at: iso("2026-11-30T11:00:00") }),
+    agent("r2", { home: "/code/p", cwd: "/code/p", created_at: iso("2026-11-30T10:00:00") }),
+    agent("r3", { home: "/code/p", cwd: "/code/p", created_at: iso("2026-11-30T09:00:00") }),
+    agent("r4", { home: "/code/p", cwd: "/code/p", created_at: iso("2026-11-30T08:00:00") }),
+    agent("r5", { home: "/code/p", cwd: "/code/p", created_at: iso("2026-11-30T07:00:00") }),
+  ];
+  const v = toConversationListView(base({ agents, busyAgentIds: new Set(["r4"]), currentRoute: "#/s/r5" }));
+  const rows = v.groups[0].rows;
+  const collapsed = selectGroupRows(rows, { currentRoute: "#/s/r5", expanded: false });
+  assert.equal(collapsed.hiddenCount, 2);
+  assert.deepEqual(collapsed.rows.map((r) => r.agentId), ["r1", "r4", "r5"]);
+
+  const expanded = selectGroupRows(rows, { currentRoute: "#/s/r5", expanded: true });
+  assert.equal(expanded.hiddenCount, 0);
+  assert.equal(expanded.rows.length, 5);
 });

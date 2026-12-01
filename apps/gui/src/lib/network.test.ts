@@ -27,7 +27,7 @@ test("formatExitBadge is one short line: region and latency, never the IP", () =
   );
   assert.deepEqual(
     formatExitBadge({ ip: "198.51.100.2", country: "CN", via_proxy: false, latency_ms: 28 }),
-    { text: "CN 国内 · 28ms", tone: "cn", routeLabel: "直连" },
+    { text: "CN 国内 · 28ms", tone: "cn", routeLabel: "无代理" },
   );
   assert.deepEqual(
     formatExitBadge({ via_proxy: true, error: "timeout" }),
@@ -68,11 +68,11 @@ test("proxyName and the picker line never carry an address, a host or a user nam
 
 test("formatProxyChoiceLabel renders plain labels with zero jargon", () => {
   const candidates: EgressCandidate[] = [
-    { value: "direct", label: "直连", source: "direct" },
+    { value: "direct", label: "无代理", source: "direct" },
     { value: "http://127.0.0.1:7890", label: "本机 :7890", source: "local", ip: "43.132.1.1", country: "US" },
   ];
   assert.equal(formatProxyChoiceLabel(null, candidates), "跟随默认");
-  assert.equal(formatProxyChoiceLabel("direct", candidates), "直连");
+  assert.equal(formatProxyChoiceLabel("direct", candidates), "无代理");
   assert.equal(formatProxyChoiceLabel("http://127.0.0.1:7890", candidates), "本机 :7890");
   assert.equal(formatProxyChoiceLabel("socks5://127.0.0.1:1080", candidates), "自定义代理");
   assert.ok(CN_GUARD_CANDIDATE_PROVIDERS.includes("antigravity"));

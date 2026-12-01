@@ -6,9 +6,18 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "./components";
+import { connectionPill, type Tone } from "./lib/connection";
+import { useConnectionState } from "./lib/useConnection";
+import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
 import { getLayout, useLayout } from "./platform/layout.ts";
 import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MenuBar } from "./menubar";
+import { navigate } from "./router";
+import { Dot } from "./ui/Dot";
+import type { Status } from "./ui/Status";
+import styles from "./titlebar.module.css";
+
+const TONE_DOT: Record<Tone, Status> = { ok: "ok", warn: "wait", danger: "bad", muted: "idle" };
 
 /** Only the desktop app has a window to draw a title bar for. */
 export const inTauri =
@@ -111,6 +120,7 @@ function useHistoryState() {
 
 export function Titlebar({ title }: { title?: string }) {
   const sidebarHidden = useSidebarHidden();
+  const connPill = connectionPill(useConnectionState(), useRemoteSnapshot());
   const { back, forward } = useHistoryState();
   const [focused, setFocused] = useState(() => document.hasFocus());
   useEffect(() => {
@@ -153,6 +163,18 @@ export function Titlebar({ title }: { title?: string }) {
         </button>
       </div>
       <MenuBar />
+      {sidebarHidden && (
+        <button
+          type="button"
+          className={`${styles.connPill} ${styles[connPill.tone]}`}
+          onClick={() => navigate("settings", "connection")}
+          title={connPill.title}
+          aria-label={`连接状态：${connPill.label}，点击打开连接设置`}
+        >
+          <Dot status={TONE_DOT[connPill.tone]} label={connPill.label} />
+          <span>{connPill.label}</span>
+        </button>
+      )}
       {title && <div className="titlebar-title">{title}</div>}
       {inTauri && !isMac && (
         <div className="titlebar-controls">

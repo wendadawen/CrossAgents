@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Device } from "@bindings/Device";
-import { isRevoked, KIND_LABELS, LEVEL_LABELS, sortDevices } from "./devices.ts";
+import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, ONLINE_WITHIN_MS, sortDevices } from "./devices.ts";
 
 const at = (minutes: number) => new Date(2026, 9, 22, 14, 30 - minutes).toISOString();
 
@@ -16,20 +16,14 @@ function device(init: Partial<Device> & { name: string }): Device {
   };
 }
 
-test("devices still in use keep the hub's order; revoked ones come after", () => {
+test("active client devices keep the hub's order; nodes and any stale revoked rows are excluded", () => {
   const old = device({ name: "旧笔记本", revoked_at: at(10) });
   const desktop = device({ name: "工作站" });
+  const phone = device({ name: "手机" });
   const node = device({ name: "build-node", kind: "node", level: "read" });
   const revokedLast = device({ name: "上个月的机器", revoked_at: at(1) });
 
-  // The hub orders by created_at, oldest first, and mixes revoked ones in.
-  assert.deepEqual(sortDevices([old, desktop, node, revokedLast]).map((d) => d.name), ["工作站", "build-node", "旧笔记本", "上个月的机器"]);
-});
-
-test("a device with no revoke time is still usable", () => {
-  assert.equal(isRevoked(device({ name: "a" })), false);
-  assert.equal(isRevoked(device({ name: "b", revoked_at: at(1) })), true);
-  // An empty list stays empty.
+  assert.deepEqual(sortDevices([old, desktop, node, phone, revokedLast]).map((d) => d.name), ["工作站", "手机"]);
   assert.deepEqual(sortDevices([]), []);
 });
 
@@ -40,8 +34,6 @@ test("kind and level read in the page's words", () => {
   assert.equal(LEVEL_LABELS.write, "读写");
   assert.equal(LEVEL_LABELS.admin, "管理");
 });
-
-import { isOnline, isThisWindow, ONLINE_WITHIN_MS } from "./devices.ts";
 
 test("online means seen within five minutes; revoked or never seen is not", () => {
   const now = Date.parse("2026-10-22T14:30:00Z");

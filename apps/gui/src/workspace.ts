@@ -7,7 +7,8 @@ import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import { ACTIVE_RUN, useRunTree } from "./App";
 import { api } from "./api";
-import { useSharedHubResource } from "./hub";
+import { useSharedHubResource, useWorks } from "./hub";
+import { useFeatureSupport } from "./lib/features";
 import { homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "./lib/projectView";
 export { homeOf, isChat, wsKey, wsName } from "./lib/projectView";
 import { useAgents } from "./components";
@@ -24,8 +25,25 @@ export type Workspace = {
 export function useWorkspaces() {
   const tree = useRunTree();
   const agents = useAgents();
+  const workSupport = useFeatureSupport("work");
+  const works = useWorks(!workSupport.known || (workSupport.show && !workSupport.disabled));
   const runs = tree.data ?? [];
   const all = agents.data ?? [];
+  const workList = works.data ?? [];
+  const archivedWorkIds = new Set(workList.filter((w) => !!w.archived_at).map((w) => w.id));
+  const byId = new Map(all.map((a) => [a.id, a]));
+  const activeRuns = runs.filter(
+    (d) => (!d.run.work_id || !archivedWorkIds.has(d.run.work_id)) && !(d.run.planner && byId.get(d.run.planner)?.archived_at),
+  );
+  const leadIds = new Set<string>(workList.map((w) => w.lead));
+  for (const { run } of runs) if (run.planner) leadIds.add(run.planner);
+  const executorIds = new Set<string>();
+  for (const { tasks } of runs) {
+    for (const t of tasks) {
+      if (t.assignee) executorIds.add(t.assignee);
+      if (t.reviewer) executorIds.add(t.reviewer);
+    }
+  }
   const map = new Map<string, Workspace>();
   const get = (path: string) => {
     const key = wsKey(path);
@@ -37,15 +55,21 @@ export function useWorkspaces() {
     return ws;
   };
 
-  for (const d of runs) get(d.run.repo).runs.push(d);
-  const members = projectMembers(all, runs);
-  for (const agent of all) if (!isChat(agent) && homeOf(agent)) get(homeOf(agent));
+  for (const w of workList) if (!w.archived_at && w.repo) get(w.repo);
+  for (const d of activeRuns) get(d.run.repo).runs.push(d);
+  const liveAgents = all.filter((a) => !a.archived_at);
+  const members = projectMembers(liveAgents, activeRuns);
+  for (const agent of liveAgents) {
+    if (!isChat(agent) && homeOf(agent) && (!executorIds.has(agent.id) || leadIds.has(agent.id) || !!agent.topic)) {
+      get(homeOf(agent));
+    }
+  }
   for (const [key, rows] of members) {
     const ws = map.get(key);
     if (ws) ws.agents = rows.map((row) => row.agent);
   }
   const list = [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
-  return { list, standalone: standaloneSessions(all), loaded: !!tree.data && !!agents.data, tree, agents };
+  return { list, standalone: standaloneSessions(liveAgents), loaded: !!tree.data && !!agents.data, tree, agents };
 }
 
 /** All project runs, including old runs and those without a source or plan. */

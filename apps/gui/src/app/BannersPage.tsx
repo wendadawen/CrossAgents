@@ -17,7 +17,7 @@ import { Button } from "../ui/Button";
 export function ConnectionBanner() {
   const snap = useRemoteSnapshot();
   const [closed, setClosed] = useState<string>();
-  if (!snap || snap.phase === "connected" || snap.phase === "unpaired") return null;
+  if (!snap || snap.phase === "connected" || snap.phase === "unpaired" || snap.phase === "connecting") return null;
   const key = `${snap.phase}:${snap.detail}`;
   if (closed === key) return null;
 
@@ -39,7 +39,7 @@ export function ConnectionBanner() {
       </Banner>
     );
   }
-  return <Banner onClose={() => setClosed(key)}>{snap.detail || "正在连接中心…"}</Banner>;
+  return null;
 }
 
 export function UpdateBanner() {

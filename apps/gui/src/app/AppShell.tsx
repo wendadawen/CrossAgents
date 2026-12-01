@@ -75,7 +75,7 @@ export function AppShell(p: AppShellProps) {
         data-panel={p.panelOpen ? "open" : "closed"}
       >
         <div
-          key={narrow && p.direction === "pop" ? `list-${p.transitionKey}` : "list"}
+          key="list"
           className={`frame-list ${narrow && p.direction === "pop" && p.transitionKey > 0 ? styles.pop : ""}`.trim()}
         >
           {p.list}

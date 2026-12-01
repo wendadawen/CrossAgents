@@ -31,6 +31,8 @@ export type ConversationRow = {
   kind: "agent" | "team";
   /** 对话的 agent（团队对话是 Leader）；用来画头像。 */
   agentId: string | null;
+  /** 团队对话的工作组 id；普通对话为 null。 */
+  workId: string | null;
   title: string;
   /** 已格式化好的时间（今天几点、昨天、周几、月-日）。 */
   timeText: string;
@@ -85,7 +87,7 @@ export type SavedOrder = { rows: readonly string[]; groups: readonly string[] };
 
 export type ConversationListInput = {
   agents: readonly Agent[];
-  works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at">[];
+  works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
   nodes: readonly Pick<RemoteNodeInfo, "id" | "name" | "local">[];
@@ -197,6 +199,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       key: `team:${w.id}`,
       kind: "team",
       agentId: lead?.id ?? null,
+      workId: w.id,
       title: w.title?.trim() || (w.repo ? wsName(w.repo) : "") || "对话",
       timeText: listTime(updatedAt, nowDate),
       updatedAt,
@@ -205,17 +208,19 @@ export function toConversationListView(input: ConversationListInput): Conversati
       pinned: pinned.has(pinOfWork(w.id)),
       pinKey: pinOfWork(w.id),
       route,
-      archived: false,
+      archived: Boolean(w.archived_at),
       projectKey: w.repo ? wsKey(w.repo) : "",
       projectName: project,
       projectPath: w.repo || "",
       machineKey: mKey,
       movable: false,
     };
-    const waiting = waitingRoutes.has(route) || (!!lead && waitingAgents.has(lead.id));
-    const busy = live || (!!lead && input.busyAgentIds.has(lead.id));
-    const bad = failed || (!!lead && input.failedAgentIds.has(lead.id));
-    row.dot = dotFor({ waiting, failed: bad, busy, current: input.currentRoute === route });
+    if (!row.archived) {
+      const waiting = waitingRoutes.has(route) || (!!lead && waitingAgents.has(lead.id));
+      const busy = live || (!!lead && input.busyAgentIds.has(lead.id));
+      const bad = failed || (!!lead && input.failedAgentIds.has(lead.id));
+      row.dot = dotFor({ waiting, failed: bad, busy, current: input.currentRoute === route });
+    }
     rows.push({ row, text: ["团队", machineName(mKey), lead?.plugin ?? ""].join(" ") });
   }
 
@@ -227,13 +232,15 @@ export function toConversationListView(input: ConversationListInput): Conversati
     const inProject = !isChat(a);
     const project = inProject ? wsName(homeOf(a)) : "";
     const route = path("s", a.id);
+    const updatedAt = a.updated_at || a.created_at;
     const row: ConversationRow = {
       key: `agent:${a.id}`,
       kind: "agent",
       agentId: a.id,
+      workId: null,
       title: conversationName(a, members),
-      timeText: listTime(a.created_at, nowDate),
-      updatedAt: a.created_at,
+      timeText: listTime(updatedAt, nowDate),
+      updatedAt,
       dot: "none",
       dotWord: "",
       pinned: pinned.has(pinOfAgent(a.id)),
@@ -288,8 +295,11 @@ export function toConversationListView(input: ConversationListInput): Conversati
   }
   const groups: ConversationGroup[] = [];
   if (pinnedRows.length) groups.push({ key: "pinned", kind: "pinned", name: "置顶", projectKey: "", projectPath: "", rows: pinnedRows });
-  groups.push(...applyOrder(projects, (g) => g.projectKey, order.groups));
-  if (none.rows.length) groups.push(none);
+  const orderedGroups =
+    order.groups.includes(none.key) && none.rows.length
+      ? applyOrder([...projects, none], (g) => g.key, order.groups)
+      : [...applyOrder(projects, (g) => g.key, order.groups), ...(none.rows.length ? [none] : [])];
+  groups.push(...orderedGroups);
 
   const shownAgents = new Set<string>();
   const listedAgents = new Set<string>();
@@ -314,5 +324,36 @@ export function toConversationListView(input: ConversationListInput): Conversati
     contentRows: contents,
     terms,
     empty: nothing ? (q || machine !== "all" ? "no-match" : "empty") : null,
+  };
+}
+
+export const DEFAULT_VISIBLE_ROWS = 3;
+
+/** 分组默认最多显示前 N 条：当前打开的对话 > 有状态点的（等你/失败/在做）> 最新活跃。 */
+export function selectGroupRows(
+  rows: readonly ConversationRow[],
+  opts: { currentRoute?: string; expanded: boolean; limit?: number },
+): { rows: readonly ConversationRow[]; hiddenCount: number } {
+  const limit = opts.limit ?? DEFAULT_VISIBLE_ROWS;
+  if (opts.expanded || rows.length <= limit) {
+    return { rows, hiddenCount: 0 };
+  }
+  const ranked = rows.map((row, index) => ({
+    row,
+    index,
+    active: opts.currentRoute ? row.route === opts.currentRoute : false,
+    attention: row.dot !== "none",
+    ts: Date.parse(row.updatedAt) || 0,
+  }));
+  ranked.sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1;
+    if (a.attention !== b.attention) return a.attention ? -1 : 1;
+    if (b.ts !== a.ts) return b.ts - a.ts;
+    return a.index - b.index;
+  });
+  const picked = new Set(ranked.slice(0, limit).map((item) => item.row.key));
+  return {
+    rows: rows.filter((r) => picked.has(r.key)),
+    hiddenCount: rows.length - limit,
   };
 }
