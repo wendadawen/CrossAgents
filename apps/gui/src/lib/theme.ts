@@ -121,12 +121,3 @@ export const useTheme = () =>
     },
     () => choice,
   );
-
-export const useAppliedTheme = (): Applied =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => resolve(choice, systemDark),
-  );

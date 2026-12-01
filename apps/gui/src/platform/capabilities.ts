@@ -7,7 +7,6 @@ export type Can = {
   connection: boolean;
   updates: boolean;
   pairing: boolean;
-  extensions: boolean;
   notify: boolean;
   openPath: boolean;
   pickFolder: boolean;
@@ -21,7 +20,6 @@ export const NO_CAPABILITIES: Can = {
   connection: false,
   updates: false,
   pairing: false,
-  extensions: false,
   notify: false,
   openPath: false,
   pickFolder: false,
@@ -37,7 +35,6 @@ export function capabilitiesOf(bridge: CrossAgentsBridge | undefined | null): Ca
     connection: Boolean(bridge.connection),
     updates: Boolean(bridge.updates),
     pairing: Boolean(bridge.remoteClient),
-    extensions: Boolean(bridge.extensions),
     notify: typeof bridge.notify === "function",
     openPath: typeof bridge.openPath === "function",
     pickFolder: typeof bridge.pickFolder === "function",

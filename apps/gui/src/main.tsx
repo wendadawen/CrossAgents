@@ -4,7 +4,6 @@ import { App } from "./App";
 import { startActivity } from "./activity";
 import type { RemoteClientBridge, RemoteClientSnapshot, RemotePairingRecord } from "./bridge";
 import { startEventLog } from "./eventlog";
-import { startExtensionsUi } from "./extensions/wire";
 import { startEvents } from "./hub";
 import { startTheme } from "./lib/theme";
 import { startPhoneViewport } from "./platform/viewport";
@@ -80,8 +79,6 @@ if (target !== "desktop") {
     startEvents();
     startActivity();
     startEventLog();
-    // Extensions load beside the app: a failure marks that one failed, the page keeps running.
-    startExtensionsUi();
 
     createRoot(document.getElementById("root")!).render(
       <StrictMode>

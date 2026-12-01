@@ -164,9 +164,6 @@ export function speedOf(config: unknown): string | undefined {
   return typeof v === "string" && v ? v : undefined;
 }
 
-/** What the unmarked speed is called next to the tiers the CLI names. */
-export const STANDARD_SPEED_LABEL = "Standard";
-
 /** The speed tiers `model` offers besides Standard (`PluginInfo.speeds_by_model`); none for most. */
 export function speedsOf(plugin: { speeds_by_model?: Record<string, ModelSpeed[]> } | undefined, model: string | null | undefined): ModelSpeed[] {
   return plugin?.speeds_by_model?.[model ?? ""] ?? [];

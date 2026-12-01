@@ -182,9 +182,3 @@ export function useOperation(operation: Operation): OperationSupport {
   useSyncExternalStore(subscribe, () => revision);
   return operationSupport(state, operation);
 }
-
-/** The whole state, when a component explains several entries at once (the version tooltip). */
-export function useHubFeatures(): FeatureState {
-  useSyncExternalStore(subscribe, () => revision);
-  return state;
-}

@@ -12,10 +12,7 @@ import type { GitGraph } from "@bindings/GitGraph";
 import type { GitStatusResponse } from "@bindings/GitStatusResponse";
 import type { CliInstallAccepted } from "@bindings/CliInstallAccepted";
 import type { AttachmentContent } from "@bindings/AttachmentContent";
-import type { ListAvatarsResponse } from "@bindings/ListAvatarsResponse";
 import type { SearchSessionsResponse } from "@bindings/SearchSessionsResponse";
-import type { UploadAvatarsRequest } from "@bindings/UploadAvatarsRequest";
-import type { UploadAvatarsResponse } from "@bindings/UploadAvatarsResponse";
 import type { ImageContent } from "@bindings/ImageContent";
 import type { MediaContent } from "@bindings/MediaContent";
 import type { Task } from "@bindings/Task";
@@ -55,15 +52,6 @@ import type { HubInfo } from "@bindings/HubInfo";
 import type { ListAgentsResponse } from "@bindings/ListAgentsResponse";
 import type { ListPluginsResponse } from "@bindings/ListPluginsResponse";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { ExtensionsResponse } from "@bindings/ExtensionsResponse";
-import type { ExtensionInfo } from "@bindings/ExtensionInfo";
-import type { ExtensionCallAccepted } from "@bindings/ExtensionCallAccepted";
-import type { ExtensionCallRequest } from "@bindings/ExtensionCallRequest";
-import type { ExtensionCallResponse } from "@bindings/ExtensionCallResponse";
-import type { ExtensionDiffResponse } from "@bindings/ExtensionDiffResponse";
-import type { ExtensionLogsResponse } from "@bindings/ExtensionLogsResponse";
-import type { EnableExtensionRequest } from "@bindings/EnableExtensionRequest";
-import type { SetExtensionAutoTrustRequest } from "@bindings/SetExtensionAutoTrustRequest";
 import type { ListRunsResponse } from "@bindings/ListRunsResponse";
 import type { ListWorksResponse } from "@bindings/ListWorksResponse";
 import type { Work } from "@bindings/Work";
@@ -217,15 +205,6 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 
 const enc = encodeURIComponent;
 
-/**
- * Any allowed hub route, for an extension's `ca.hub.request`. The
- * desktop route allowlist (shared/hub-routes.json) still decides what a page may reach, and the
- * hub still checks the token's level.
- */
-export function hubRequest<T = unknown>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
-  return request<T>(method, path, body);
-}
-
 function treeQuery(path: string, all: boolean, ref?: string): string {
   return `path=${enc(path)}${all ? "&all=true" : ""}${ref ? `&ref=${enc(ref)}` : ""}`;
 }
@@ -308,10 +287,6 @@ export const api = {
 
   /** `executions`: also the execution sessions cloned for a task before teammates did the work themselves. */
   listAgents: (executions = false) => request<ListAgentsResponse>("GET", executions ? "/v1/agents?executions=true" : "/v1/agents"),
-  listAvatars: () => request<ListAvatarsResponse>("GET", "/v1/avatars"),
-  avatar: (id: string) => request<AttachmentContent>("GET", `/v1/avatars/${enc(id)}`),
-  uploadAvatars: (req: UploadAvatarsRequest) => request<UploadAvatarsResponse>("POST", "/v1/avatars", req),
-  deleteAvatar: (id: string) => request<void>("DELETE", `/v1/avatars/${enc(id)}`),
   createAgent: (req: CreateAgentRequest) => request<Agent>("POST", "/v1/agents", req),
   /** The workspace's sessions, most recently used first; availability is advisory (the hub
    * excludes what it knows is busy, archived or unable to move). */
@@ -403,27 +378,6 @@ export const api = {
   upgradePlugin: (name: string) => request<CliInstallAccepted>("POST", `/v1/plugins/${enc(name)}/upgrade`),
   /** Starts the CLI for one tiny session to see whether this version still speaks our protocol (202). */
   selfCheckPlugin: (name: string) => request<void>("POST", `/v1/plugins/${enc(name)}/self-check`),
-
-  /** Every extension the hub knows, enabled or not; `current` is the snapshot it runs. */
-  listExtensions: () => request<ExtensionsResponse>("GET", "/v1/extensions"),
-  /** Approves one exact snapshot (`admin`); a stale fingerprint is refused by the hub. */
-  enableExtension: (name: string, fingerprint: string) =>
-    request<ExtensionInfo>("POST", `/v1/extensions/${enc(name)}/enable`, { fingerprint } satisfies EnableExtensionRequest),
-  disableExtension: (name: string) => request<ExtensionInfo>("POST", `/v1/extensions/${enc(name)}/disable`),
-  /** Turns this one extension's auto-trust on or off (`admin`, person only). */
-  setExtensionAutoTrust: (name: string, auto_trust: boolean) =>
-    request<ExtensionInfo>("POST", `/v1/extensions/${enc(name)}/auto-trust`, { auto_trust } satisfies SetExtensionAutoTrustRequest),
-  /** The snapshot waiting for approval against the running one; 404 when nothing is pending. */
-  extensionDiff: (name: string) => request<ExtensionDiffResponse>("GET", `/v1/extensions/${enc(name)}/pending/diff`),
-  /** The current log's last 64 KiB (the extension's tool calls and stderr); empty before the first call. */
-  extensionLogs: (name: string) => request<ExtensionLogsResponse>("GET", `/v1/extensions/${enc(name)}/logs`),
-  /** Starts a call; 202 comes back at once (it may run for ten minutes), the result later. */
-  extensionCall: (name: string, tool: string, req: ExtensionCallRequest) =>
-    request<ExtensionCallAccepted>("POST", `/v1/extensions/${enc(name)}/tools/${enc(tool)}`, req),
-  /** A call's state and result; the hub keeps it for ten minutes after it ends. */
-  extensionCallResult: (id: string) => request<ExtensionCallResponse>("GET", `/v1/extensions/calls/${enc(id)}`),
-  /** Asks the hub to stop a running call; answers with `status: cancelled`. */
-  cancelExtensionCall: (id: string) => request<ExtensionCallResponse>("DELETE", `/v1/extensions/calls/${enc(id)}`),
 
   listRuns: () => request<ListRunsResponse>("GET", "/v1/runs"),
   /** The work groups: a persistent conversation whose rounds are runs. */

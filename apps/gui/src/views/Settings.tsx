@@ -5,7 +5,7 @@
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   Bot,
   Cable,
@@ -18,7 +18,6 @@ import {
   Network,
   NotebookPen,
   Palette,
-  Puzzle,
   Server,
   type LucideIcon,
 } from "lucide-react";
@@ -37,7 +36,6 @@ import { useUpdateState } from "../lib/updates";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../lib/preferencesTransfer";
 import { formatApkSize } from "../remote/androidUpdater";
 import { MODES, setTheme, useTheme } from "../lib/theme";
-import { AvatarGallery } from "./AvatarGallery";
 import { ConnectionPage } from "./Connection";
 import { DevicesPage } from "./Devices";
 import { NetworkPage } from "./Network";
@@ -46,8 +44,6 @@ import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
 import { NodesView } from "./NodesView";
 import { HubPage, NotesPage } from "../features/settings";
-import { ExtensionsView } from "../extensions/page/Extensions";
-import { ExtensionDetail } from "../extensions/page/Detail";
 import styles from "./Settings.module.css";
 import "../usage.css";
 
@@ -75,17 +71,15 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
       { key: "usage", label: "用量", icon: Gauge, hint: "各账号还剩多少额度、什么时候重置。" },
       { key: "git", label: "Git", icon: GitBranch, hint: "项目仓库的分支、提交图和提交详情（只读）。" },
       { key: "notes", label: "团队笔记", icon: NotebookPen, hint: "agent 们共享的备忘，只读。" },
-      { key: "extensions", label: "扩展", icon: Puzzle, hint: "管理扩展：批准新版本、启用或停用。" },
       { key: "nodes", label: "节点", icon: Network, hint: "中心与已接入节点，浏览它们的目录。" },
     ],
   },
 ];
 
 /**
- * `page` is the section (`#/settings/<page>`), `rest` what follows it (a project for Git, an
- * extension for 扩展). `children` replaces the section's body: an extension's own page.
+ * `page` is the section (`#/settings/<page>`), `rest` what follows it (a project for Git).
  */
-export function SettingsView({ page, rest = [], children }: { page?: string; rest?: string[]; children?: ReactNode }) {
+export function SettingsView({ page, rest = [] }: { page?: string; rest?: string[] }) {
   // 设备 came after 0.2.6 (docs/SECURITY-MODEL.md), so it is never inferred from a version: a hub
   // that does not list it hides the entry, and one that answered its request 403 keeps the
   // entry greyed with the hub's message.
@@ -185,7 +179,7 @@ export function SettingsView({ page, rest = [], children }: { page?: string; res
                 {current.label}
               </h1>
             )}
-            {children ?? <SettingsBody page={current.key} rest={rest} />}
+            <SettingsBody page={current.key} rest={rest} />
           </div>
         </div>
       </div>
@@ -213,8 +207,6 @@ function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
       return <NotesPage />;
     case "hub":
       return <HubPage />;
-    case "extensions":
-      return rest[0] ? <ExtensionDetail name={rest[0]} /> : <ExtensionsView />;
     case "nodes":
       return <NodesView />;
     default:
@@ -238,7 +230,6 @@ function AppearancePage() {
           </div>
         </div>
       </div>
-      <AvatarGallery />
       <PreferencesTransfer />
     </section>
   );

@@ -48,7 +48,6 @@ export function parentRouteOf(route: readonly string[]): string[] | null {
   if (!section) return null;
   if (section === "settings") return third ? ["settings", second] : second ? ["settings"] : [];
   if (section === "agents") return ["settings"];
-  if (section === "ext") return ["settings", "extensions"];
   if (section === "runs") {
     if (second && third && (third === "tasks" || third === "delete" || third === "graph")) {
       return ["runs", second];

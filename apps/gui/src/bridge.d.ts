@@ -195,16 +195,6 @@ export interface CrossAgentsBridge {
     onState(listener: (state: ConnectionState) => void): () => void;
     onPairStep(listener: (step: PairStep) => void): () => void;
   };
-  /** Desktop recovery state and durable extension startup reporting (desktop only). */
-  extensions?: {
-    /** Origin for installed extension assets when the desktop shell uses a shared protocol host. */
-    assetBase?: string;
-    safeMode(): Promise<{ enabled: boolean; reason: string | null }>;
-    /** Await before importing/activating any extension, so a crash is remembered. */
-    loading(): Promise<void>;
-    /** Report once startup extension loading has settled, including handled failures. */
-    ready(): Promise<void>;
-  };
   /** Forwards one API request to the hub. Rejects when the hub cannot be reached. */
   request(method: string, path: string, body: string | null): Promise<HubResponse>;
   /** (Re)starts relaying `GET /v1/events`: live events, resuming by id after a drop. */

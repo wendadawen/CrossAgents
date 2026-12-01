@@ -183,12 +183,6 @@ export function installTauriBridge() {
         return () => pairListeners.delete(listener);
       },
     },
-    extensions: {
-      assetBase: location.protocol === "http:" ? "http://crossagents-ext.localhost" : "crossagents-ext://localhost",
-      safeMode: () => invoke("extension_safe_mode", {}),
-      loading: () => invoke("extension_loading", {}),
-      ready: () => invoke("extension_ready", {}),
-    },
     request: (method, path, body) => invoke<HubResponse>("hub_request", { method, path, body }),
     startEvents() {
       if (started) return;

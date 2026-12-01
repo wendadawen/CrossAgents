@@ -25,8 +25,3 @@ export function useConnectionState(): ConnectionState | undefined {
   }, [bridge]);
   return state;
 }
-
-/** Whether this window has a connection bridge at all: a desktop build, not a browser tab. */
-export function canConnect(): boolean {
-  return !!getBridge()?.connection;
-}

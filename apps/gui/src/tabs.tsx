@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as
 import { Icon } from "./components";
 import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browser";
 import { dropTarget, type DockId, type Drop, type Rect, type Strip } from "./lib/docks";
-import { closedExtTabs, closedKinds, dropTab, isTermTab, isWebTab, openExtTab, openTool, paneLabel, pickTab, shutTab, useLayout, type TabId } from "./panes";
+import { closedKinds, dropTab, isTermTab, isWebTab, openTool, paneLabel, pickTab, shutTab, useLayout, type TabId } from "./panes";
 import { closeTerminal, newTerminal, terminalsAvailable, useTabLabel, useTerminalScope } from "./terminal";
 
 /** Pixels a pointer moves before a press on a tab becomes a drag. */
@@ -163,7 +163,6 @@ function AddTab({ dock }: { dock: DockId }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const closed = closedKinds(state.docks);
-  const closedExt = closedExtTabs();
   const canTerminal = terminalsAvailable() && !!useTerminalScope();
   const canBrowser = browserAvailable();
   useEffect(() => {
@@ -172,7 +171,7 @@ function AddTab({ dock }: { dock: DockId }) {
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);
   }, [at]);
-  const rows = closed.length + closedExt.length + (canTerminal ? 1 : 0) + 1;
+  const rows = closed.length + (canTerminal ? 1 : 0) + 1;
   return (
     <div className="dock-add" ref={ref}>
       <button
@@ -246,23 +245,6 @@ function AddTab({ dock }: { dock: DockId }) {
             >
               <span className="menu-text">
                 <span className="menu-label">{p.label}</span>
-              </span>
-            </button>
-          ))}
-          {closedExt.map(({ tab, label }) => (
-            <button
-              type="button"
-              key={tab}
-              role="menuitem"
-              className="menu-item"
-              onClick={() => {
-                setAt(null);
-                // Reopens an extension tab the person closed; it comes to the front here.
-                openExtTab(tab, dock);
-              }}
-            >
-              <span className="menu-text">
-                <span className="menu-label">{label}</span>
               </span>
             </button>
           ))}

@@ -58,10 +58,9 @@ export const isStep = (item: TranscriptItem): item is Step =>
   (item.type === "tool_call" && !actionOf(item)) || item.type === "permission" || (item.type === "output" && item.stream === "thought");
 
 /**
- * Groups a turn's items. `isOwnItem` marks a tool call an extension draws with its own card:
- * it closes the run before it and stands alone, like an action card.
+ * Groups a turn's items into folded step runs and standalone blocks.
  */
-export function workGroups(items: TranscriptItem[], isOwnItem: (item: TranscriptItem) => boolean = () => false): Block[] {
+export function workGroups(items: TranscriptItem[]): Block[] {
   const blocks: Block[] = [];
   let run: Step[] = [];
   const flush = (closed: boolean) => {
@@ -69,10 +68,7 @@ export function workGroups(items: TranscriptItem[], isOwnItem: (item: Transcript
     run = [];
   };
   for (const item of items) {
-    if (isOwnItem(item)) {
-      flush(true);
-      blocks.push({ kind: "item", item });
-    } else if (isStep(item)) {
+    if (isStep(item)) {
       run.push(item);
     } else {
       flush(true);

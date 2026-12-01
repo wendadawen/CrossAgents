@@ -27,8 +27,7 @@ import { FilesPane } from "./FileViewer";
 import type { HubEvent } from "./hub";
 import { parseDiff } from "./lib/diff";
 import { clock, full } from "./lib/time";
-import { clearTarget, closeBottom, isExtTab, isPaneKind, isTermTab, isWebTab, paneLabel, setViewer, useLayout, webOwner, type PaneKind, type TabId, type Target } from "./panes";
-import { ExtensionTabBody } from "./extensions/ui";
+import { clearTarget, closeBottom, isPaneKind, isTermTab, isWebTab, paneLabel, setViewer, useLayout, webOwner, type PaneKind, type TabId, type Target } from "./panes";
 import { shownTab, type Dock, type DockId } from "./lib/docks";
 import { TabRow } from "./tabs";
 import { TerminalBody, useTabShows } from "./terminal";
@@ -66,7 +65,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
   const kind = shownTab(shown);
   return (
     <div className={`tool-column ${narrow ? "narrow" : ""}`} data-tabdock={dock}>
-      <section className="tool-pane" aria-label={kind && (isPaneKind(kind) || isExtTab(kind)) ? paneLabel(kind) : undefined}>
+      <section className="tool-pane" aria-label={kind && isPaneKind(kind) ? paneLabel(kind) : undefined}>
         <header className="tool-head">
           <TabRow dock={dock} tabs={shown.tabs} active={kind} narrow={narrow} onCloseTask={task ? onCloseTask : undefined} />
           {kind && isPaneKind(kind) && <FollowButton kind={kind} follow={follow} target={target} />}
@@ -85,8 +84,6 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
             <TerminalBody tab={kind} dock={dock} />
           ) : isWebTab(kind) ? (
             <BrowserBody key={kind} tab={kind} />
-          ) : isExtTab(kind) ? (
-            <ExtensionTabBody tab={kind} follow={follow} />
           ) : (
             <PaneBody kind={kind} follow={follow} target={target} routeTask={task} routeRun={run} />
           ))}
