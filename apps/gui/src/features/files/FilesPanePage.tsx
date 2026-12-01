@@ -384,7 +384,7 @@ export function FilesPane({ scope }: { scope: FileScope }) {
         canOpen={can.openPath && !!loaded}
         onOpen={openExternal}
       />
-      {notice.visible && <div className="fv-banner" role="status">打开的是副本，改动不会写回中心</div>}
+      {notice.visible && <div className="fv-banner" role="status">打开的是副本，改动不会写回主机</div>}
       <section className="fv-code-pane">
         <CodePreview
           scope={scope}

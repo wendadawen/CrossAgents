@@ -51,12 +51,17 @@ export function HostPoolCard({
     }
   }, [editingId, hosts]);
 
-  async function submitRename(e: FormEvent, hostId: string) {
+  async function submitRename(e: FormEvent, host: HostSummary) {
     e.preventDefault();
     if (savingRename || busy) return;
+    const trimmed = draftName.trim();
+    if (!host.alias?.trim() && trimmed === host.name) {
+      setEditingId(null);
+      return;
+    }
     setSavingRename(true);
     try {
-      await onRenameHost(hostId, draftName.trim());
+      await onRenameHost(host.id, trimmed);
       setEditingId(null);
     } catch {
       // Action error is surfaced via actionError prop.
@@ -98,7 +103,7 @@ export function HostPoolCard({
             return (
               <div key={h.id} className="setting-line" data-host-id={h.id}>
                 {editingId === h.id ? (
-                  <form className={styles.renameForm} onSubmit={(e) => void submitRename(e, h.id)}>
+                  <form className={styles.renameForm} onSubmit={(e) => void submitRename(e, h)}>
                     <input
                       className={styles.renameInput}
                       value={draftName}
@@ -166,7 +171,7 @@ export function HostPoolCard({
                         onClick={() => {
                           setArmedId(null);
                           setEditingId(h.id);
-                          setDraftName(h.alias ?? h.name);
+                          setDraftName(h.alias?.trim() || h.name);
                         }}
                       >
                         改名

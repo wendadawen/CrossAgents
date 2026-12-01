@@ -156,9 +156,14 @@ export function HostSwitcher() {
 
   const commitRename = async (host: HostSummary) => {
     if (savingRename) return;
+    const trimmed = draftAlias.trim();
+    if (!host.alias?.trim() && trimmed === host.name) {
+      setEditingId(null);
+      return;
+    }
     setSavingRename(true);
     try {
-      await renameHost(host.id, draftAlias.trim());
+      await renameHost(host.id, trimmed);
       setEditingId(null);
     } finally {
       setSavingRename(false);

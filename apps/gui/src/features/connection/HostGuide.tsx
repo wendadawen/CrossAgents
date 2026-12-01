@@ -93,7 +93,7 @@ export function HostGuide({
         <div className="settings-head">
           <h2>共享本机</h2>
         </div>
-        <div className="notice">当前安装包未附带中心，请在中心本机生成配对码后再连接。</div>
+        <div className="notice">当前安装包未附带内置主机服务，请在目标主机上生成配对码后再连接。</div>
       </section>
     );
   }
@@ -103,7 +103,7 @@ export function HostGuide({
         <div className="settings-head">
           <h2>共享本机</h2>
         </div>
-        <div className="notice">中心版本过旧，请升级后再试。</div>
+        <div className="notice">主机版本过旧，请升级后再试。</div>
       </section>
     );
   }
@@ -187,7 +187,7 @@ export function HostGuide({
               <div>
                 <div className="guide-step-title">
                   生成配对码
-                  <InfoTip text="一码一台，30 分钟内有效；中心重启后作废。" />
+                  <InfoTip text="一码一台，30 分钟内有效；主机重启后作废。" />
                 </div>
                 {(!running || status?.state === "starting") && (
                   <div className="setting-hint">

@@ -6,18 +6,14 @@ import { isImeEvent } from "../../lib/ime";
 import type { Choice } from "../../lib/team";
 import { ChipMenu, type MenuItem } from "../../menu";
 import { ModelChipLabel } from "../../modelChipLabel";
-import { OsIcon } from "../../osIcon";
 import styles from "./Home.module.css";
 import type { Lead, Mode } from "./model";
-
-export type MachineOs = "windows" | "macos" | "linux" | undefined;
 
 export type HomeComposerProps = {
   narrow: boolean;
   touch: boolean;
   mode: Mode;
   onModeChange: (mode: Mode) => void;
-  isRemoteNode: boolean;
   request: string;
   onRequestChange: (value: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -54,10 +50,6 @@ export type HomeComposerProps = {
   wsLabel?: string;
   wsDotClass?: string;
   wsTitle: string;
-  nodeItems: MenuItem[];
-  nodeLabel: string;
-  nodeTitle: string;
-  nodeOs: MachineOs;
   chatPermLabel: string;
   chatPermTitle: string;
   chatPermItems: MenuItem[];
@@ -78,7 +70,6 @@ export function HomeComposer({
   touch,
   mode,
   onModeChange,
-  isRemoteNode,
   request,
   onRequestChange,
   textareaRef,
@@ -115,10 +106,6 @@ export function HomeComposer({
   wsLabel,
   wsDotClass,
   wsTitle,
-  nodeItems,
-  nodeLabel,
-  nodeTitle,
-  nodeOs,
   chatPermLabel,
   chatPermTitle,
   chatPermItems,
@@ -243,9 +230,8 @@ export function HomeComposer({
               className={mode === "run" ? "on" : ""}
               role="radio"
               aria-checked={mode === "run"}
-              disabled={isRemoteNode}
               onClick={() => onModeChange("run")}
-              title={isRemoteNode ? "节点仅支持单人对话" : "Leader 拆成任务，分给几个 agent 一起做"}
+              title="Leader 拆成任务，分给几个 agent 一起做"
             >
               团队
             </button>
@@ -259,16 +245,6 @@ export function HomeComposer({
             items={wsItems}
             up
           />
-          {nodeItems.length > 0 && (
-            <ChipMenu
-              className={styles.shrink}
-              icon={<OsIcon os={nodeOs} size={14} />}
-              label={nodeLabel}
-              title={nodeTitle}
-              items={nodeItems}
-              up
-            />
-          )}
           {mode === "chat" && (
             <ChipMenu
               className={styles.shrink}

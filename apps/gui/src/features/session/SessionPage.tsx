@@ -122,9 +122,6 @@ export function SessionPage({
               usage={usage}
               driver={transcript.driver}
               execution={data.execution.data?.execution}
-              remoteNode={data.remoteNode}
-              remoteOs={data.remoteOs}
-              isRemote={data.isRemote}
               stopRunAction={view.activeLedRun ? <StopRunButton run={view.activeLedRun} compact /> : undefined}
               resumeOpen={data.resumeOpen}
               resumeData={data.resumeData}

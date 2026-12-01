@@ -20,26 +20,22 @@ function save(key: string, value: unknown) {
   }
 }
 
-export function useHomePrefs(isRemoteNode: boolean) {
+export function useHomePrefs() {
   const [mode, setModeState] = useState<Mode>(() => load<Mode>(HOME_STORAGE_KEYS.mode, "chat", isMode));
   const setMode = (m: Mode) => {
-    if (isRemoteNode && m === "run") return;
     setModeState(m);
     save(HOME_STORAGE_KEYS.mode, m);
   };
-  useEffect(() => {
-    if (isRemoteNode && mode === "run") setModeState("chat");
-  }, [isRemoteNode, mode]);
 
   // 文件 → 新建 Chat / 新建 Work while this page is open (menubar.tsx `startNew`).
   useEffect(() => {
     const onMode = (e: Event) => {
       const m = (e as CustomEvent<unknown>).detail;
-      if (isMode(m) && !(isRemoteNode && m === "run")) setModeState(m);
+      if (isMode(m)) setModeState(m);
     };
     window.addEventListener("crossagents:mode", onMode);
     return () => window.removeEventListener("crossagents:mode", onMode);
-  }, [isRemoteNode]);
+  }, []);
 
   const [chatPick, setChatPickState] = useState<Choice | undefined>(() =>
     load(HOME_STORAGE_KEYS.chatModel, undefined, (v) => !!v && typeof v === "object"),

@@ -34,6 +34,7 @@ import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/route
 import {
   AddHostModal,
   HostRail,
+  HostRailExpandButton,
   hostIndexFromShortcut,
   switchHostWithRoute,
   useHostRouteSync,
@@ -385,7 +386,7 @@ export function App() {
   if (!inDesktop) return app;
   return (
     <div className="window">
-      <Titlebar />
+      <Titlebar hostRailExpand={<HostRailExpandButton forceShow />} />
       {app}
       <TitleTipLayer />
     </div>

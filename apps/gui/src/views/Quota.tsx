@@ -8,7 +8,7 @@ import type { ResetCredit } from "@bindings/ResetCredit";
 import { api, errorText } from "../api";
 import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 import { ErrorBox, Field, VendorMark, vendorName } from "../components";
-import { usePlugins, useSharedNodes } from "../hub";
+import { usePlugins } from "../hub";
 import { parseModelList, RELAY_VENDORS, relayHint } from "../lib/accounts";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
@@ -31,14 +31,12 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 /** 用量: one card per account — what is left in each limit window and when it resets. */
 export function QuotaSection({ hostName }: { hostName?: string } = {}) {
   const quota = useQuota();
-  const nodes = useSharedNodes();
   const perspective = useHubPerspective();
   const accounts = quota.data?.accounts ?? [];
-  const hasRemoteNodes = (nodes.data ?? []).some((n) => !n.local);
 
   return (
     <section className="quota-section">
-      {(hostName || hasRemoteNodes) && <p className="muted small">{hostName ? `当前主机：${hostName}` : "当前显示托管在中心 Hub 上的账号额度。"}</p>}
+      {hostName && <p className="muted small">当前主机：{hostName}</p>}
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
         <p className="muted quota-empty">还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>
@@ -661,7 +659,7 @@ function RelayFields({
           placeholder="https://relay.example.com/v1"
         />
       </Field>
-      <Field label="Key" hint={keyHint ? `${keyHint}；只存在中心，不会再显示` : "只存在中心，不会再显示"}>
+      <Field label="Key" hint={keyHint ? `${keyHint}；只存在主机本地，不会再显示` : "只存在主机本地，不会再显示"}>
         <input
           type="password"
           value={keyValue}

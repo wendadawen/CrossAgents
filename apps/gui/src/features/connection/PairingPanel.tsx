@@ -104,7 +104,7 @@ export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep
               {preview && (
                 <div className={`setting-hint code-preview ${preview.ok ? "ok" : "bad"}`} role="status" data-role="code-preview">
                   {preview.ok
-                    ? `中心：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个局域网地址` : ""}`
+                    ? `主机：${preview.host} · 还剩 ${countdown(preview.expires, now)} 过期 · ${preview.relay ? "经中继可外网连接" : "无中继：仅限局域网"}${preview.lan ? ` · ${preview.lan} 个局域网地址` : ""}`
                     : preview.error}
                 </div>
               )}
@@ -112,7 +112,7 @@ export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep
             <li>
               <div className="guide-step-title">
                 给设备命名并连接
-                <InfoTip text="显示在侧边栏和中心的「设备」页，之后可随时改名。" />
+                <InfoTip text="显示在侧边栏和主机的「设备」页，之后可随时改名。" />
               </div>
               <div className="conn-row">
                 <Field label="设备名称">

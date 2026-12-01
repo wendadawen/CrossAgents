@@ -1,13 +1,11 @@
 import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import { ErrorBox, Icon } from "../../components";
 import { writeClipboard } from "../../lib/clipboard";
 import { isImeEvent } from "../../lib/ime";
 import { clock } from "../../lib/time";
 import { dismissNotice, useNotices } from "../../notices";
-import { OsIcon } from "../../osIcon";
 import styles from "./Session.module.css";
 
 /** What the session lost on the way back (src/notices.ts), kept at the top until dismissed. */
@@ -31,34 +29,6 @@ export function NoticeBar({ agent }: { agent: Agent }) {
         </div>
       ))}
     </div>
-  );
-}
-
-/** Remote node pill shown in the conversation header when the agent runs off the centre hub. */
-export function RemoteNodeChip({
-  nodeId,
-  node,
-  os,
-}: {
-  nodeId: string;
-  node?: RemoteNodeInfo;
-  os?: "mac" | "macos" | "linux" | "windows";
-}) {
-  const iconOs = os === "macos" ? "mac" : os;
-  return (
-    <a
-      href="#/settings/devices"
-      className={`chip node-chip hide-narrow ${node && !node.online ? "dim" : ""}`}
-      title={
-        node
-          ? `运行在节点 ${node.name}（${node.hostname}，${node.online ? "在线" : "离线"}）`
-          : `运行在远程节点 ${nodeId}`
-      }
-    >
-      <OsIcon os={iconOs} size={12} />
-      <span>{node?.name ?? nodeId}</span>
-      <span className={`dot ${node?.online ? "ok" : "off"}`} aria-hidden="true" />
-    </a>
   );
 }
 

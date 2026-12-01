@@ -9,16 +9,19 @@ let loading: Promise<Mermaid> | undefined;
 let configured: string | undefined;
 let seq = 0;
 
+function subscribeThemeAttr(onChange: () => void) {
+  const obs = new MutationObserver(onChange);
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => obs.disconnect();
+}
+
+function getAppliedDark() {
+  return document.documentElement.dataset.theme === "dark";
+}
+
 /** The applied theme: `<html data-theme>`, which changes on a choice or a system switch. */
 function useAppliedDark() {
-  return useSyncExternalStore(
-    (onChange) => {
-      const obs = new MutationObserver(onChange);
-      obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-      return () => obs.disconnect();
-    },
-    () => document.documentElement.dataset.theme === "dark",
-  );
+  return useSyncExternalStore(subscribeThemeAttr, getAppliedDark);
 }
 
 async function renderSvg(source: string, dark: boolean): Promise<string> {

@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "../../api";
 import { ErrorBox, hueOf, useAgents } from "../../components";
-import { upsertAgentInCache } from "../../hub";
+import { upsertAgentInCache, useHubInfo, usePlugins } from "../../hub";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import { accountOf, effortOf, speedOf } from "../../lib/models";
@@ -15,7 +15,6 @@ import type { Choice } from "../../lib/team";
 import { useHubPerspective } from "../../lib/usePerspective";
 import { mentionsFor, useMention } from "../../mention";
 import { sameChoice, useModelChoices } from "../../modelChoices";
-import { selectNode, useNodePlugins, useNodes, useSelectedNode } from "../../nodes";
 import { sendMessage } from "../../outbox";
 import { permissionMenuItems } from "../../permissionPicks";
 import { usePlatform } from "../../platform";
@@ -30,7 +29,7 @@ import { selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey } from "../
 import styles from "./Home.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";
-import { buildNodeMenuItems, buildPresetMenuItems, buildWorkspaceMenuItems, normalizeMachineOs } from "./homeMenus";
+import { buildPresetMenuItems, buildWorkspaceMenuItems } from "./homeMenus";
 import {
   buildCreateRunPayload,
   buildStartChatPayload,
@@ -39,7 +38,6 @@ import {
   homeMissingNote,
   isUsableChoice,
   leadingModel,
-  machineKeyOfAgent,
   matchSlashModel,
   resolveHomeReady,
   resolveManualPathLabels,
@@ -64,29 +62,20 @@ export function HomePage() {
   const touch = input === "touch";
 
   const agents = useAgents();
-  const nodes = useNodes();
-  const selectedNode = useSelectedNode();
-  const remoteNodes = (nodes.data ?? []).filter((n) => !n.local);
-  const localNode = (nodes.data ?? []).find((n) => n.local);
-  const activeRemote = selectedNode
-    ? remoteNodes.find((n) => n.id === selectedNode || n.name === selectedNode)
-    : undefined;
-  const activeNodeId = activeRemote?.id ?? "";
-  const isRemoteNode = !!activeRemote;
-  const plugins = useNodePlugins(activeNodeId);
+  const hubInfo = useHubInfo();
+  const plugins = usePlugins();
   const scope = useSelectedWorkspace();
   const { list: all } = useWorkspaces();
 
-  const targetMachineKey = activeNodeId || "centre";
-  const everyone = (agents.data ?? []).filter((a) => !a.archived_at && machineKeyOfAgent(a) === targetMachineKey);
-  const list = buildWorkspaceList({ all, machineAgents: everyone, isRemoteNode });
+  const everyone = (agents.data ?? []).filter((a) => !a.archived_at);
+  const list = buildWorkspaceList({ all, agents: everyone });
   const pathState = useHomePath({ list, wsKey, selectWorkspace });
-  const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, applySelectedDir, useManualPath, pickRemoteDir, resetPathForNode } = pathState;
+  const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, applySelectedDir, useManualPath, pickRemoteDir } = pathState;
   const { current, fallbackScopePath, cwd, wsLabel } = resolveWorkspaceContext({ list, scope, folder });
 
   const perspective = useHubPerspective();
-  const manualOnly = perspective.remote || isRemoteNode;
-  const prefs = useHomePrefs(isRemoteNode);
+  const manualOnly = perspective.remote;
+  const prefs = useHomePrefs();
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
   const here = everyone.filter((a) => !cwd || wsKey(a.cwd) === wsKey(cwd));
@@ -102,7 +91,7 @@ export function HomePage() {
   const quota = useQuota();
   const [chatWorktree, setChatWorktree] = useState(false);
 
-  const quotaAccounts = !isRemoteNode && quota.data ? quota.data.accounts : undefined;
+  const quotaAccounts = quota.data?.accounts;
   const fallbackChoice = firstUsableChoice(offered, quotaAccounts);
   const lead: Lead | undefined = picked && isUsableChoice(picked, offered, quotaAccounts) ? picked : fallbackChoice;
   const chatModel: Choice | undefined = chatPick && isUsableChoice(chatPick, offered, quotaAccounts) ? chatPick : fallbackChoice;
@@ -184,9 +173,7 @@ export function HomePage() {
         effort: directed && directed.choice.plugin !== chatModel.plugin ? undefined : effort,
         speed: sameModel ? speed : undefined,
         chatPermission,
-        isRemoteNode,
         chatWorktree,
-        activeRemoteId: activeRemote?.id,
       });
       const agent = await api.createAgent(payload);
       upsertAgentInCache(agent);
@@ -236,12 +223,9 @@ export function HomePage() {
   }
 
   const pickFolder = can.pickFolder ? window.crossagents?.pickFolder : undefined;
-
-  const centreLabel = localNode?.hostname || hubSubject(perspective);
-  const browseTargetNode = isRemoteNode ? activeRemote.id : "local";
-  const browseTargetLabel = isRemoteNode ? activeRemote.name : centreLabel;
-  const browseTargetOs = isRemoteNode ? activeRemote.os : localNode?.os;
-  const browseInitialPath = folder ?? current?.path ?? (isRemoteNode ? activeRemote.default_cwd : "");
+  const browseTargetLabel = hubInfo.data?.machine?.hostname || hubSubject(perspective);
+  const browseTargetOs = hubInfo.data?.machine?.os;
+  const browseInitialPath = folder ?? current?.path ?? "";
 
   const wsItems = buildWorkspaceMenuItems({
     mode,
@@ -249,8 +233,6 @@ export function HomePage() {
     folder,
     currentKey: current?.key,
     manualOnly,
-    isRemoteNode,
-    activeRemote,
     browseTargetLabel,
     canPickLocalFolder: !!pickFolder,
     onClearWorkspace: () => {
@@ -262,26 +244,11 @@ export function HomePage() {
       selectWorkspace(key);
     },
     onOpenDirPicker: () => setDirPickerOpen(true),
-    onOpenPathEntry: () => {
-      if (!manualPath && isRemoteNode && activeRemote.default_cwd) setManualPath(activeRemote.default_cwd);
-      setPathEntry(true);
-    },
+    onOpenPathEntry: () => setPathEntry(true),
     onPickLocalFolder: () => {
       void pickFolder?.().then((dir) => {
         if (dir) applySelectedDir(dir);
       });
-    },
-  });
-
-  const nodeItems = buildNodeMenuItems({
-    remoteNodes,
-    localNode,
-    centreLabel,
-    isRemoteNode,
-    activeNodeId,
-    onSelectNode: (nextNodeId) => {
-      selectNode(nextNodeId);
-      resetPathForNode();
     },
   });
 
@@ -322,15 +289,12 @@ export function HomePage() {
   const missing = homeMissingNote({
     agentsLoaded: !!agents.data,
     pluginsLoaded: !!plugins.data,
-    isRemoteNode,
-    activeRemote,
     offeredLength: offered.length,
     noModelsText: t("home.noModels"),
   });
 
   const dirPicker = dirPickerOpen ? (
     <RemoteDirPicker
-      node={browseTargetNode}
       label={browseTargetLabel}
       os={browseTargetOs}
       initialPath={browseInitialPath}
@@ -338,12 +302,7 @@ export function HomePage() {
       onClose={() => setDirPickerOpen(false)}
     />
   ) : null;
-  const manualLabels = resolveManualPathLabels({
-    isRemoteNode,
-    activeRemoteName: activeRemote?.name,
-    activeRemoteDefaultCwd: activeRemote?.default_cwd,
-    hubLabel: hubSubject(perspective),
-  });
+  const manualLabels = resolveManualPathLabels(browseTargetLabel);
 
   return (
     <div className={`page ca-home-page ${styles.page}`}>
@@ -354,7 +313,6 @@ export function HomePage() {
           touch={touch}
           mode={mode}
           onModeChange={setMode}
-          isRemoteNode={isRemoteNode}
           request={request}
           onRequestChange={setRequest}
           textareaRef={ref}
@@ -391,14 +349,10 @@ export function HomePage() {
           wsLabel={wsLabel}
           wsDotClass={wsLabel ? `ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}` : undefined}
           wsTitle={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
-          nodeItems={nodeItems}
-          nodeLabel={isRemoteNode ? activeRemote.name : centreLabel}
-          nodeTitle={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（当前主机）`}`}
-          nodeOs={normalizeMachineOs(isRemoteNode ? activeRemote.os : localNode?.os)}
           chatPermLabel={chatPermNow.short}
           chatPermTitle={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}
           chatPermItems={chatPermItems}
-          showWorktreeToggle={mode === "chat" && !isRemoteNode && !!cwd}
+          showWorktreeToggle={mode === "chat" && !!cwd}
           chatWorktree={chatWorktree}
           onChatWorktreeChange={setChatWorktree}
           presetLabel={presetNow.label}

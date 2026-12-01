@@ -15,7 +15,8 @@ export function hostStatusText(
   host: HostSummary | undefined,
   opts: { includeLocalOnline?: boolean } = {},
 ): string {
-  if (!host || host.status === "offline" || host.status === "revoked") return "离线";
+  if (!host || host.status === "offline") return "离线";
+  if (host.status === "revoked") return "授权已吊销";
   if (host.status === "connecting") return "连接中";
   if (host.kind === "local") {
     return opts.includeLocalOnline ? "本机 · 在线" : "本机";
@@ -24,6 +25,17 @@ export function hostStatusText(
   if (host.via === "direct") return "HTTPS 直连";
   const rtt = typeof host.rttMs === "number" && host.rttMs > 0 ? ` · ${Math.round(host.rttMs)}ms` : "";
   return `P2P 直连${rtt}`;
+}
+
+/** Whether the 1-click HostRail expand button should be shown to reverse collapse. */
+export function shouldShowRailExpandTrigger(input: {
+  narrow: boolean;
+  isMultiHost: boolean;
+  railCollapsed: boolean;
+  forceShow?: boolean;
+}): boolean {
+  if (!input.isMultiHost || !input.railCollapsed) return false;
+  return input.forceShow ? true : !input.narrow;
 }
 
 /** Formats the 1-based host switch shortcut (`⌘1` / `Ctrl+1`). */

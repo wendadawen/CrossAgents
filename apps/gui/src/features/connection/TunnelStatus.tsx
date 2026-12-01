@@ -73,7 +73,7 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
     try {
       const res = await client.sendTestPush(pushEndpoint);
       setPushNote(
-        res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认中心网络可访问推送服务。",
+        res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认主机网络可访问推送服务。",
       );
     } catch (err) {
       setPushNote(err instanceof Error ? err.message : String(err));

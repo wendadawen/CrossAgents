@@ -66,7 +66,7 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
     label: "连接与机器",
     pages: [
       { key: "connection", label: "主机与连接", icon: Cable, hint: "管理已配对主机，或共享本机供其他设备连接。" },
-      { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
+      { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理当前主机与已配对设备，可改名、调整权限或吊销。" },
       { key: "hub", label: "Hub", icon: Server, hint: "本机后台 Hub：状态、启停、重启换新、日志。" },
     ],
   },

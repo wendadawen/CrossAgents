@@ -10,8 +10,8 @@ const agent = (id: string, extra: Partial<Agent> & Record<string, unknown> = {})
   ({ id, name: id, plugin: "claude", model: null, home: `/p/${id}`, cwd: `/p/${id}`, config: {}, status: "idle", topic: id, archived_at: null,
     node: null, created_at: iso("2026-11-30T09:00:00"), ...extra }) as Agent;
 const base = (extra: Partial<ConversationListInput> = {}): ConversationListInput => ({
-  agents: [], works: [], runs: [], nodes: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
-  pinned: new Set(), order: { rows: [], groups: [] }, query: "", machine: "all", now, ...extra,
+  agents: [], works: [], runs: [], waits: [], busyAgentIds: new Set(), failedAgentIds: new Set(),
+  pinned: new Set(), order: { rows: [], groups: [] }, query: "", now, ...extra,
 });
 const titles = (v: ReturnType<typeof toConversationListView>) => v.groups.map((g) => [g.key, g.rows.map((r) => r.title)]);
 
@@ -91,44 +91,31 @@ test("团队对话是一行普通对话，路由仍指向工作组页；Leader �
 });
 
 
-test("搜索：标题、项目、模型、机器都能搜；多个词都要命中；机器筛选", () => {
+test("搜索：标题、项目、模型都能搜；多个词都要命中", () => {
   const agents = [
     agent("a", { topic: "二维码登录", home: "/code/alpha", cwd: "/code/alpha", model: "claude-opus-4-1" }),
-    agent("b", { topic: "报表", node: "n1", home: "/code/beta", cwd: "/code/beta" }),
+    agent("b", { topic: "报表", home: "/code/beta", cwd: "/code/beta" }),
   ];
-  const nodes = [{ id: "n1", name: "办公室", local: false }, { id: "local", name: "本机", local: true }];
-  const find = (extra: Partial<ConversationListInput>) => toConversationListView(base({ agents, nodes, ...extra })).groups.flatMap((g) => g.rows).map((r) => r.agentId);
+  const find = (extra: Partial<ConversationListInput>) => toConversationListView(base({ agents, ...extra })).groups.flatMap((g) => g.rows).map((r) => r.agentId);
   assert.deepEqual(find({ query: "二维码" }), ["a"]);
   assert.deepEqual(find({ query: "ALPHA" }), ["a"]);
   assert.deepEqual(find({ query: "opus" }), ["a"]);
-  assert.deepEqual(find({ query: "办公室" }), ["b"]);
+  assert.deepEqual(find({ query: "beta" }), ["b"]);
   assert.deepEqual(find({ query: "二维码 beta" }), []);
-  assert.deepEqual(find({ machine: "n1" }), ["b"]);
-  assert.deepEqual(find({ machine: "centre" }), ["a"]);
-  const none = toConversationListView(base({ agents, nodes, query: "没有这个" }));
+  const none = toConversationListView(base({ agents, query: "没有这个" }));
   assert.equal(none.empty, "no-match");
-  assert.equal(toConversationListView(base({ agents, nodes, machine: "nope" })).empty, "no-match");
   assert.equal(toConversationListView(base()).empty, "empty");
 });
 
-test("机器筛选：只在有远程节点时给出选项", () => {
-  assert.equal(toConversationListView(base({ nodes: [{ id: "local", name: "本机", local: true }] })).machines, null);
-  const v = toConversationListView(base({ nodes: [{ id: "n1", name: "办公室", local: false }], hubName: "我的 Mac" }));
-  assert.deepEqual(v.machines, [{ key: "all", label: "全部" }, { key: "centre", label: "我的 Mac" }, { key: "n1", label: "办公室" }]);
-  assert.equal(toConversationListView(base({ nodes: [{ id: "n1", name: "x", local: false }] })).machines![1].label, "中心电脑");
-});
-
-test("内容搜索：排除标题已命中的、只含列表里的对话、不够两个字不搜、按机器筛", () => {
+test("内容搜索：排除标题已命中的、只含列表里的对话、不够两个字不搜", () => {
   const hit = (agent_id: string, extra: Partial<SessionSearchHit> = {}): SessionSearchHit => ({ agent_id, agent_name: agent_id, cwd: "", archived: false, role: "user", snippet: `说了 ${agent_id}`, ts: "", seq: 1, message_id: "m1", ...extra });
-  const agents = [agent("a", { topic: "二维码" }), agent("b", { topic: "报表", node: "n1" }), agent("hidden", { topic: null })];
-  const nodes = [{ id: "n1", name: "办公室", local: false }];
+  const agents = [agent("a", { topic: "二维码" }), agent("b", { topic: "报表" }), agent("hidden", { topic: null })];
   const hits = [hit("a"), hit("b"), hit("hidden"), hit("gone")];
-  const v = toConversationListView(base({ agents, nodes, query: "二维码", contentHits: hits }));
+  const v = toConversationListView(base({ agents, query: "二维码", contentHits: hits }));
   assert.deepEqual(v.contentRows.map((r) => r.agentId), ["b"]); // a 的标题已命中，不重复；hidden 不是对话；gone 不在列表里
-  const w = toConversationListView(base({ agents, nodes, query: "说了", contentHits: hits }));
+  const w = toConversationListView(base({ agents, query: "说了", contentHits: hits }));
   assert.deepEqual(w.contentRows.map((r) => r.agentId), ["a", "b"]);
   assert.equal(w.empty, null);
-  assert.deepEqual(toConversationListView(base({ agents, nodes, query: "说了", machine: "n1", contentHits: hits })).contentRows.map((r) => r.agentId), ["b"]);
   assert.deepEqual(toConversationListView(base({ agents, query: "说", contentHits: hits })).contentRows, []);
   assert.deepEqual(toConversationListView(base({ agents, contentHits: hits })).contentRows, []);
   assert.deepEqual(w.terms, ["说了"]);

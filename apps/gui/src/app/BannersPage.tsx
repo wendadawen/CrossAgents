@@ -1,7 +1,6 @@
 // The shell's banners (页面组合：取数据在这里，Banner 本身只吃 props)。只在断开、有更新时出现。
 import { useState } from "react";
 import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
-import { forgetPairing, reconnectNow } from "../lib/connectionActions";
 import { useActivityReport, useUpdateState } from "../lib/updates";
 import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
@@ -14,33 +13,7 @@ import { closeFreshStart, ellipsizeMiddle, isFreshStartClosed, splitFreshStart }
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 
-export function ConnectionBanner() {
-  const snap = useRemoteSnapshot();
-  const [closed, setClosed] = useState<string>();
-  if (!snap || snap.phase === "connected" || snap.phase === "unpaired" || snap.phase === "connecting") return null;
-  const key = `${snap.phase}:${snap.detail}`;
-  if (closed === key) return null;
-
-  if (snap.phase === "revoked") {
-    return (
-      <Banner tone="error" actions={<Button size="sm" variant="ghost" onClick={forgetPairing}>重新配对</Button>}>
-        {snap.detail || "设备授权已被中心吊销"}
-      </Banner>
-    );
-  }
-  if (snap.phase === "offline") {
-    return (
-      <Banner
-        tone="error"
-        actions={<Button size="sm" variant="ghost" onClick={reconnectNow}>重连</Button>}
-        onClose={() => setClosed(key)}
-      >
-        {snap.detail || "与中心连接中断"}
-      </Banner>
-    );
-  }
-  return null;
-}
+export { ConnectionBanner } from "./ConnectionBanner";
 
 export function UpdateBanner() {
   const [state] = useUpdateState();

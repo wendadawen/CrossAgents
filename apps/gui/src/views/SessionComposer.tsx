@@ -12,8 +12,7 @@ import { ErrorBox, Icon, Vendor, displayName, useWorkGroupMembers, vendorName } 
 import { goesByName } from "../lib/workGroup";
 import { prettyModel } from "../lib/models";
 import { useCompact } from "../contextusage";
-import { useHubData } from "../hub";
-import { useNodePlugins } from "../nodes";
+import { useHubData, usePlugins } from "../hub";
 // `draft` is this file's word for the text being typed, so the module keeps the plural.
 import * as drafts from "../lib/draft";
 import { queueHeading } from "../lib/delivery";
@@ -146,7 +145,7 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   // A one-person conversation shows no name: the box speaks to the model it runs on.
   const named = goesByName(agent, useWorkGroupMembers());
-  const plugins = useNodePlugins(agent.node);
+  const plugins = usePlugins();
   const mention = useMention(ref, setDraft, mentionsFor(mates, (plugins.data ?? []).filter((p) => p.models.length > 0)));
   const compact = useCompact(agent);
   const agentCommands = useHubData(() => api.agentCommands(agent.id), [agent.id],
@@ -227,7 +226,7 @@ export function Composer({
       setBusy(true);
       setError(undefined);
       try {
-        const offeredPlugins = plugins.data ?? (await api.listPlugins(agent.node ?? undefined)).plugins;
+        const offeredPlugins = plugins.data ?? (await api.listPlugins()).plugins;
         const models = offeredPlugins.find((p) => p.name === agent.plugin)?.models ?? [];
         const hit = models.find((m) => m.toLowerCase().includes(q));
         if (!hit) {

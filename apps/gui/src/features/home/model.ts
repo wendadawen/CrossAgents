@@ -1,4 +1,4 @@
-// Pure domain & view-model helpers for the Home start page: machine/workspace scoping,
+// Pure domain & view-model helpers for the Home start page: workspace scoping,
 // model & account validation, slash/mention parsing, and request payload builders.
 // Zero React, DOM, or data-layer imports.
 
@@ -16,7 +16,6 @@ import { presetPolicy, type Preset } from "../../lib/policy.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
 import { cursorMode, usesVariantReasoning } from "../../lib/reasoning.ts";
 import { newChatRequest } from "../../lib/sessionChoice.ts";
-import { CENTRE_MACHINE } from "../../lib/sidebarTree.ts";
 import { defaultTeam, teamOffered, type Choice, type Member } from "../../lib/team.ts";
 
 export const HOME_STORAGE_KEYS = {
@@ -44,7 +43,7 @@ export type WorkspaceSummary = {
   path: string;
   name: string;
   runs: readonly unknown[];
-  agents: readonly Pick<Agent, "node">[];
+  agents: readonly unknown[];
 };
 
 export type OfferedPlugin = {
@@ -69,31 +68,19 @@ export function asLead(v: unknown): Lead | undefined {
   return { plugin, model, ...(typeof account === "string" ? { account } : {}) };
 }
 
-export function isRemoteMachineId(node?: string | null): node is string {
-  const v = node?.trim();
-  return !!v && v.toLowerCase() !== "local" && v !== CENTRE_MACHINE;
-}
-
-export function machineKeyOfAgent(agent: { node?: string | null }): string {
-  return isRemoteMachineId(agent.node) ? agent.node.trim() : CENTRE_MACHINE;
-}
-
-/** Projects scoped to the currently selected execution machine (centre or remote node). */
+/** Projects on the active host, excluding standalone chats. */
 export function buildWorkspaceList(input: {
   all: readonly WorkspaceSummary[];
-  machineAgents: readonly Agent[];
-  isRemoteNode: boolean;
+  agents: readonly Agent[];
 }): WorkspaceOption[] {
   const map = new Map<string, WorkspaceOption>();
-  if (!input.isRemoteNode) {
-    for (const w of input.all) {
-      if (w.key === CHATS_SCOPE) continue;
-      if (w.runs.length > 0 || w.agents.some((a) => machineKeyOfAgent(a) === CENTRE_MACHINE)) {
-        map.set(w.key, { key: w.key, path: w.path, name: w.name });
-      }
+  for (const w of input.all) {
+    if (w.key === CHATS_SCOPE) continue;
+    if (w.runs.length > 0 || w.agents.length > 0) {
+      map.set(w.key, { key: w.key, path: w.path, name: w.name });
     }
   }
-  for (const a of input.machineAgents) {
+  for (const a of input.agents) {
     if (isChat(a)) continue;
     const h = homeOf(a);
     if (!h) continue;
@@ -254,21 +241,10 @@ export function resolveTeamSelection(input: {
   return { defaults, team: valid ? teamPick : defaults };
 }
 
-export function resolveManualPathLabels(input: {
-  isRemoteNode: boolean;
-  activeRemoteName?: string;
-  activeRemoteDefaultCwd?: string;
-  hubLabel: string;
-}): { placeholder: string; ariaLabel: string } {
-  if (input.isRemoteNode && input.activeRemoteName) {
-    return {
-      placeholder: `${input.activeRemoteName} 上的路径，例如 ${input.activeRemoteDefaultCwd || "/Users/you/project"}`,
-      ariaLabel: `${input.activeRemoteName} 上的路径`,
-    };
-  }
+export function resolveManualPathLabels(hubLabel: string): { placeholder: string; ariaLabel: string } {
   return {
-    placeholder: `${input.hubLabel}上的路径，例如 /home/me/project 或 C:\\work\\project`,
-    ariaLabel: `${input.hubLabel}上的路径`,
+    placeholder: `${hubLabel}上的路径，例如 /home/me/project 或 C:\\work\\project`,
+    ariaLabel: `${hubLabel}上的路径`,
   };
 }
 
@@ -287,20 +263,11 @@ export function resolveHomeReady(input: {
 export function homeMissingNote(input: {
   agentsLoaded: boolean;
   pluginsLoaded: boolean;
-  isRemoteNode: boolean;
-  activeRemote?: { name: string; online: boolean };
   offeredLength: number;
   noModelsText: string;
 }): string | undefined {
   if (!input.agentsLoaded || !input.pluginsLoaded) return undefined;
-  if (input.isRemoteNode && input.activeRemote && !input.activeRemote.online) {
-    return `节点「${input.activeRemote.name}」已离线，请在目标机器重新连接中心`;
-  }
-  if (!input.offeredLength) {
-    return input.isRemoteNode && input.activeRemote
-      ? `节点「${input.activeRemote.name}」上没有检测到可用的 CLI 模型`
-      : input.noModelsText;
-  }
+  if (!input.offeredLength) return input.noModelsText;
   return undefined;
 }
 
@@ -311,16 +278,13 @@ export function buildStartChatPayload(input: {
   effort?: string;
   speed?: string;
   chatPermission: PermissionChoice;
-  isRemoteNode: boolean;
   chatWorktree: boolean;
-  activeRemoteId?: string;
 }): CreateAgentRequest {
   const body = newChatRequest(input.choice, input.text, input.cwd ?? "", input.effort, input.speed);
   return {
     ...body,
     config: configWithPermission(body.config, input.chatPermission),
-    ...(!input.isRemoteNode && input.chatWorktree && input.cwd ? { worktree: true } : {}),
-    ...(input.isRemoteNode && input.activeRemoteId ? { node: input.activeRemoteId } : {}),
+    ...(input.chatWorktree && input.cwd ? { worktree: true } : {}),
   };
 }
 

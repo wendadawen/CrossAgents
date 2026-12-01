@@ -23,19 +23,15 @@ export const sameChoice = (a: Choice | undefined, b: Choice) =>
 export function useModelChoices(
   plugins: PluginInfo[] | undefined,
   short = false,
-  opts?: { isRemoteNode?: boolean },
 ) {
   const quota = useQuota();
   const favorites = useModelFavorites();
   const perspective = useHubPerspective();
   const accounts = quota.data?.accounts ?? [];
   const quotaLoaded = quota.data !== undefined;
-  const isRemoteNode =
-    opts?.isRemoteNode ?? (plugins ?? []).some((p) => p.cli?.described_by === "remote-node");
 
   const projection = projectSelectableModels(plugins ?? [], accounts, {
     quotaLoaded,
-    isRemoteNode,
   });
   const offered = projection.usablePlugins;
   const usableAccountsOf = projection.usableAccountsOf;

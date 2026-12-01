@@ -34,8 +34,9 @@ export function hostStatusBadge(host: HostSummary): { label: string; toneClass: 
     case "connecting":
       return { label: "连接中", toneClass: "warn" };
     case "offline":
-    case "revoked":
       return { label: "离线", toneClass: "danger" };
+    case "revoked":
+      return { label: "授权已吊销", toneClass: "danger" };
     case "connected":
       return host.path === "relay"
         ? { label: "中继在线", toneClass: "warn" }
@@ -97,5 +98,5 @@ export function inviteExpiryState(invite: LinkInvite | undefined, now: Date): { 
 }
 
 export function hostActionErrorText(message: string, isForbidden: boolean): string {
-  return isForbidden ? `${message}（这个窗口的凭据不到 admin：在中心本机打开这一页）` : message;
+  return isForbidden ? `${message}（这个窗口的凭据不到 admin：在主机本机打开这一页）` : message;
 }

@@ -37,14 +37,19 @@ export function closeFile() {
   changed();
 }
 
+function subscribeCurrentFile(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getCurrentFileSnapshot(): CurrentOpenFile | null {
+  return current;
+}
+
 export function useCurrentFile(): CurrentOpenFile | null {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => current,
-  );
+  return useSyncExternalStore(subscribeCurrentFile, getCurrentFileSnapshot);
 }
 
 /** Show the copy notice briefly without interrupting the viewer. */

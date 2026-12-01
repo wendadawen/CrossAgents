@@ -14,7 +14,7 @@ import { ContextUsageButton } from "./contextusage";
 import { hasContextUsage } from "./features/context/contextView";
 import { InfoTip } from "./InfoTip";
 import { DEFAULT_EFFORT_LABEL, effortLabel, effortOf, speedLabel, speedOf, speedsOf } from "./lib/models";
-import { useNodePlugins } from "./nodes";
+import { usePlugins } from "./hub";
 import { taskState } from "./lib/taskState";
 import { openTool } from "./panes";
 import { StateWord } from "./parts";
@@ -75,14 +75,18 @@ const toggleFold = (card: string, defaultOpen: boolean) => {
   });
 };
 
-export const useRail = () =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => rail,
-  );
+function subscribeRail(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getRailSnapshot() {
+  return rail;
+}
+
+export const useRail = () => useSyncExternalStore(subscribeRail, getRailSnapshot);
 
 // ---- The rail. -----------------------------------------------------------------------------
 
@@ -125,7 +129,7 @@ export function InfoRail({
   const effort = effortOf(agent.config);
   const effortName = effort ? effortLabel(effort) : undefined;
   const speed = speedOf(agent.config);
-  const plugins = useNodePlugins(agent.node);
+  const plugins = usePlugins();
   const speedName = speed ? speedLabel(speedsOf(plugins.data?.find((p) => p.name === agent.plugin), agent.model), speed) : undefined;
   const account = (agent.config as Record<string, unknown> | null)?.account;
 

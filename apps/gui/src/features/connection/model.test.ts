@@ -53,7 +53,7 @@ test("hostStatusBadge maps local and remote host states cleanly", () => {
     toneClass: "danger",
   });
   assert.deepEqual(hostStatusBadge(host({ status: "revoked" })), {
-    label: "离线",
+    label: "授权已吊销",
     toneClass: "danger",
   });
 });
@@ -122,6 +122,6 @@ test("inviteExpiryState, toneChipClass, and hostActionErrorText behave accuratel
   assert.equal(toneChipClass("ok"), "ok");
   assert.equal(
     hostActionErrorText("forbidden", true),
-    "forbidden（这个窗口的凭据不到 admin：在中心本机打开这一页）",
+    "forbidden（这个窗口的凭据不到 admin：在主机本机打开这一页）",
   );
 });

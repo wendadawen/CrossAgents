@@ -3,8 +3,7 @@ import { useRunTree, useRunsLedBy } from "../../App";
 import { view } from "../../activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../components";
-import { useHubData } from "../../hub";
-import { isRemoteNodeId, normalizeNodeOs, useNodePlugins, useNodes } from "../../nodes";
+import { useHubData, usePlugins } from "../../hub";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../outbox";
 import { useQuestions } from "../../questions";
 import { useSession, useToolCallDetail } from "../../session";
@@ -18,9 +17,8 @@ export function useSessionData(name: string) {
   const agents = useAgents();
   const members = useWorkGroupMembers();
   const questions = useQuestions();
-  const nodes = useNodes();
   const agentId = transcript?.agent.id;
-  const plugins = useNodePlugins(transcript?.agent.node);
+  const plugins = usePlugins();
   const ledRuns = useRunsLedBy(agentId);
   const outgoing = useOutbox(agentId, transcript?.turns);
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -67,11 +65,6 @@ export function useSessionData(name: string) {
   useEffect(() => setResumeOpen(false), [agentId]);
 
   const agent = transcript?.agent;
-  const isRemote = agent ? isRemoteNodeId(agent.node) : false;
-  const remoteNode =
-    agent && isRemote
-      ? nodes.data?.find((n) => !n.local && (n.id === agent.node || n.name === agent.node))
-      : undefined;
 
   return {
     transcript,
@@ -86,9 +79,6 @@ export function useSessionData(name: string) {
     execution,
     outgoing,
     useToolCallDetail,
-    isRemote,
-    remoteNode,
-    remoteOs: normalizeNodeOs(remoteNode?.os),
     homeDir: agent ? homeOf(agent) : "",
     plugins: plugins.data,
     resumeOpen,

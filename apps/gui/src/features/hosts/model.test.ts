@@ -8,6 +8,7 @@ import {
   hostStatusText,
   hostStatusTone,
   onlineHostCount,
+  shouldShowRailExpandTrigger,
 } from "./model.ts";
 
 const makeHost = (extra: Partial<HostSummary> = {}): HostSummary => ({
@@ -46,6 +47,37 @@ test("hostStatusText & hostStatusTone return factual status labels", () => {
   const offline = makeHost({ status: "offline" });
   assert.equal(hostStatusTone(offline), "offline");
   assert.equal(hostStatusText(offline), "离线");
+
+  const revoked = makeHost({ status: "revoked" });
+  assert.equal(hostStatusTone(revoked), "offline");
+  assert.equal(hostStatusText(revoked), "授权已吊销");
+});
+
+test("shouldShowRailExpandTrigger guarantees a visible expand trigger whenever desktop HostRail collapses", () => {
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: false, isMultiHost: true, railCollapsed: true }),
+    true,
+  );
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: false, isMultiHost: true, railCollapsed: false }),
+    false,
+  );
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: false, isMultiHost: false, railCollapsed: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: true, isMultiHost: true, railCollapsed: true }),
+    false,
+  );
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: true, isMultiHost: true, railCollapsed: true, forceShow: true }),
+    true,
+  );
+  assert.equal(
+    shouldShowRailExpandTrigger({ narrow: true, isMultiHost: false, railCollapsed: true, forceShow: true }),
+    false,
+  );
 });
 
 test("hostRailTooltip includes full name, status, and platform shortcut", () => {

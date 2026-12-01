@@ -1,19 +1,8 @@
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import { Icon, hueOf } from "../../components";
 import { t } from "../../lib/i18n";
 import { PRESETS, type Preset } from "../../lib/policy";
 import type { MenuItem } from "../../menu";
-import { OsIcon } from "../../osIcon";
-import type { MachineOs } from "./HomeComposer";
 import type { Mode, WorkspaceOption } from "./model";
-
-export function normalizeMachineOs(os?: string | null): MachineOs {
-  const v = os?.trim().toLowerCase();
-  if (v === "windows") return "windows";
-  if (v === "macos" || v === "darwin") return "macos";
-  if (v === "linux") return "linux";
-  return undefined;
-}
 
 export function buildWorkspaceMenuItems(input: {
   mode: Mode;
@@ -21,8 +10,6 @@ export function buildWorkspaceMenuItems(input: {
   folder?: string;
   currentKey?: string;
   manualOnly: boolean;
-  isRemoteNode: boolean;
-  activeRemote?: RemoteNodeInfo;
   browseTargetLabel: string;
   canPickLocalFolder: boolean;
   onClearWorkspace: () => void;
@@ -37,8 +24,6 @@ export function buildWorkspaceMenuItems(input: {
     folder,
     currentKey,
     manualOnly,
-    isRemoteNode,
-    activeRemote,
     browseTargetLabel,
     canPickLocalFolder,
     onClearWorkspace,
@@ -87,11 +72,8 @@ export function buildWorkspaceMenuItems(input: {
           {
             kind: "item",
             key: "path",
-            label: isRemoteNode && activeRemote ? `手动输入 ${activeRemote.name} 路径…` : `手动输入 ${browseTargetLabel} 路径…`,
-            sub:
-              isRemoteNode && activeRemote
-                ? `这个路径在 ${activeRemote.name}（${activeRemote.os}）上`
-                : `这个路径在 ${browseTargetLabel} 上`,
+            label: `手动输入 ${browseTargetLabel} 路径…`,
+            sub: `这个路径在 ${browseTargetLabel} 上`,
             icon: <Icon name="folder" size={14} />,
             onPick: onOpenPathEntry,
           } satisfies MenuItem,
@@ -121,42 +103,5 @@ export function buildPresetMenuItems(preset: Preset, onSelect: (p: Preset) => vo
       on: p.key === preset,
       onPick: () => onSelect(p.key),
     })),
-  ];
-}
-
-export function buildNodeMenuItems(input: {
-  remoteNodes: readonly RemoteNodeInfo[];
-  localNode?: RemoteNodeInfo;
-  centreLabel: string;
-  isRemoteNode: boolean;
-  activeNodeId: string;
-  onSelectNode: (nodeId: string) => void;
-}): MenuItem[] {
-  const { remoteNodes, localNode, centreLabel, isRemoteNode, activeNodeId, onSelectNode } = input;
-  if (remoteNodes.length === 0) return [];
-  const localPlugins = localNode?.plugins?.filter((p) => p.installed).map((p) => p.name) ?? [];
-  return [
-    {
-      kind: "item",
-      key: "node:local",
-      label: centreLabel,
-      sub: `中心 · 在线${localPlugins.length ? ` · ${localPlugins.join(" / ")}` : ""}`,
-      icon: <OsIcon os={normalizeMachineOs(localNode?.os)} size={14} />,
-      on: !isRemoteNode,
-      onPick: () => onSelectNode(""),
-    },
-    ...remoteNodes.map((n): MenuItem => {
-      const installed = (n.plugins ?? []).filter((p) => p.installed).map((p) => p.name);
-      return {
-        kind: "item",
-        key: `node:${n.id}`,
-        label: n.name,
-        sub: n.online ? `在线${installed.length ? ` · ${installed.join(" / ")}` : ` · ${n.os}`}` : "离线",
-        icon: <OsIcon os={normalizeMachineOs(n.os)} size={14} />,
-        on: activeNodeId === n.id,
-        disabled: !n.online,
-        onPick: () => onSelectNode(n.id),
-      };
-    }),
   ];
 }

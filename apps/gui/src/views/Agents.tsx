@@ -476,7 +476,7 @@ export function ProfileEditor({ agent, onDone, focusPermission }: { agent: Agent
         <label className="field-check" title={settingsDenied} style={settingsDenied ? { opacity: 0.55 } : undefined}>
           <input type="checkbox" checked={hooks} disabled={!!settingsDenied} onChange={(e) => setHooks(e.target.checked)} />
           <span>允许 hooks（默认关闭）</span>
-          <InfoTip text="允许运行设置文件中的自定义命令（不经中心审批）。" />
+          <InfoTip text="允许运行设置文件中的自定义命令（不经主机审批）。" />
         </label>
       )}
       {/* The agent's own answer for dangerous actions, over the run's approvals (perm-hub). */}
@@ -542,7 +542,7 @@ const codebuddySourcesFor = (subject: string) => [
 
 const SOURCES_LABEL = {
   claude: "读取 CLAUDE.md、.claude/ 规则、hooks 与权限",
-  codebuddy: "读取 hooks、权限等设置（项目规则总由中心注入）",
+  codebuddy: "读取 hooks、权限等设置（项目规则总由主机注入）",
 };
 
 function settingSourcesOf(agent: Agent): string | null {

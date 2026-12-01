@@ -6,11 +6,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Device } from "@bindings/Device";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import { ApiError, api, errorText } from "../api";
 import { ErrorBox, SettingLabel } from "../components";
 import { onHubEvent, useHubInfo, useSharedHubResource } from "../hub";
-import { normalizeNodeOs, useNodes } from "../nodes";
 import { isOnline, isThisWindow, KIND_LABELS, LEVEL_LABELS, OS_UNKNOWN_HINT, sortDevices } from "../lib/devices";
 import { OsIcon, osName } from "../osIcon";
 import { useConnectionState } from "../lib/useConnection";
@@ -34,11 +32,10 @@ export function DevicesPage() {
   const [error, setError] = useState<string>();
   const [editingHub, setEditingHub] = useState(false);
   const list = sortDevices(devices.data ?? []);
-  const nodes = useNodes();
-  const remoteNodes = (nodes.data ?? []).filter((n) => !n.local);
   const hubInfo = useHubInfo();
   const hub = hubInfo.data;
-  const thisDevice = useConnectionState()?.remote?.deviceId;
+  const conn = useConnectionState();
+  const thisDevice = conn?.mode === "remote" ? conn.remote?.deviceId : undefined;
   useEffect(() => {
     if (!thisDevice) return;
     return onHubEvent((e) => {
@@ -54,7 +51,7 @@ export function DevicesPage() {
     try {
       await api.setHubName(next);
       hubInfo.reload();
-      nodes.reload();
+      void window.crossagents?.connection?.get().catch(() => {});
       setEditingHub(false);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
@@ -66,7 +63,6 @@ export function DevicesPage() {
     try {
       await api.renameDevice(id, next);
       devices.reload();
-      nodes.reload();
       return true;
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
@@ -104,7 +100,7 @@ export function DevicesPage() {
             {editingHub ? (
               <InlineNameForm
                 initial={hub?.machine?.hostname ?? ""}
-                placeholder="输入中心名称（留空恢复默认主机名）"
+                placeholder="输入主机名称（留空恢复默认主机名）"
                 allowEmpty
                 onSave={saveHubName}
                 onCancel={() => setEditingHub(false)}
@@ -112,8 +108,8 @@ export function DevicesPage() {
             ) : (
               <div className="setting-label">
                 <OsIcon os={hub?.machine?.os} size={16} />
-                {hub?.machine?.hostname || "中心"}
-                <span className="chip small ok">中心</span>
+                {hub?.machine?.hostname || "当前主机"}
+                <span className="chip small ok">当前主机</span>
               </div>
             )}
             {!hub?.machine && <div className="setting-hint">{hub ? "未上报所在机器" : "读取中…"}</div>}
@@ -124,7 +120,7 @@ export function DevicesPage() {
                 type="button"
                 className="ghost small"
                 disabled={!!refused}
-                title={refused ?? "修改中心名称（留空恢复系统主机名）"}
+                title={refused ?? "修改主机名称（留空恢复系统主机名）"}
                 onClick={() => setEditingHub(true)}
               >
                 改名
@@ -132,27 +128,6 @@ export function DevicesPage() {
             </div>
           )}
         </div>
-        {remoteNodes.length > 0 ? (
-          remoteNodes.map((node) => (
-            <RemoteNodeRow
-              key={node.id}
-              node={node}
-              refused={refused}
-              onRename={(next) => renameDeviceById(node.id, next)}
-            />
-          ))
-        ) : (
-          <div className="setting-line">
-            <div className="device-name">
-              <SettingLabel
-                label="远端执行节点"
-                hint="桌面端配对后自动接入；无界面机器运行 crossagents node join <配对码>。"
-              >
-                <span className="chip small">0 在线</span>
-              </SettingLabel>
-            </div>
-          </div>
-        )}
       </div>
       <ErrorBox error={devices.error ?? error} />
       {refused && (
@@ -165,8 +140,8 @@ export function DevicesPage() {
               label="暂无已配对设备"
               hint={
                 window.crossagents?.remoteClient
-                  ? "在中心电脑的「连接」页生成配对码后即可配对。"
-                  : "在「连接 → 共享本机」生成配对码后即可配对。"
+                  ? "在目标主机的「主机与连接」页生成配对码后即可配对。"
+                  : "在「主机与连接 → 共享本机」生成配对码后即可配对。"
               }
             />
           </div>
@@ -240,75 +215,6 @@ function InlineNameForm({
         取消
       </button>
     </form>
-  );
-}
-
-function RemoteNodeRow({
-  node,
-  refused,
-  onRename,
-}: {
-  node: RemoteNodeInfo;
-  refused?: string;
-  onRename: (next: string) => Promise<boolean>;
-}) {
-  const [editing, setEditing] = useState(false);
-  const os = normalizeNodeOs(node.os);
-  const installedPlugins = (node.plugins ?? []).filter((p) => p.installed);
-  return (
-    <div className={`setting-line device-row ${node.online ? "" : "revoked"}`}>
-      <div className="device-name">
-        {editing ? (
-          <InlineNameForm
-            initial={node.name}
-            placeholder="节点名称"
-            onSave={async (next) => {
-              const ok = await onRename(next);
-              if (ok) setEditing(false);
-              return ok;
-            }}
-            onCancel={() => setEditing(false)}
-          />
-        ) : (
-          <div className="setting-label">
-            <OsIcon os={os} size={15} />
-            {node.name}
-            <span className={`chip small ${node.online ? "ok" : ""}`}>{node.online ? "在线节点" : "离线节点"}</span>
-            {node.os && node.os !== "unknown" && (
-              <span className="chip small">{node.arch ? `${node.os}/${node.arch}` : node.os}</span>
-            )}
-            {node.shell && <span className="chip small">{node.shell}</span>}
-            {installedPlugins.map((p) => (
-              <span key={p.name} className="chip small accent" title={p.models.join(", ") || p.name}>
-                {p.name}
-                {p.models.length > 0 ? ` · ${p.models.length}` : ""}
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="device-times">
-          {node.hostname && node.hostname !== node.name && <span className="setting-hint">主机 {node.hostname}</span>}
-          {node.default_cwd && <span className="setting-hint">目录 {node.default_cwd}</span>}
-          {node.version && <span className="setting-hint">v{node.version}</span>}
-          <span className="setting-hint" title={`${node.online ? "连接于" : "最后在线"} ${full(node.connected_at)}`}>
-            {node.online ? "连接" : "最后在线"} {when(node.connected_at)}
-          </span>
-        </div>
-      </div>
-      {!editing && (
-        <div className="row device-actions">
-          <button
-            type="button"
-            className="ghost small"
-            disabled={!!refused}
-            title={refused ?? "修改节点名称"}
-            onClick={() => setEditing(true)}
-          >
-            改名
-          </button>
-        </div>
-      )}
-    </div>
   );
 }
 

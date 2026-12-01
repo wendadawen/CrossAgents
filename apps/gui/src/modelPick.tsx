@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "./api";
 import { VendorMark } from "./components";
-import { useNodePlugins } from "./nodes";
+import { usePlugins } from "./hub";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "./lib/modelFavorites";
 import { accountOf, effortOf, prettyModel, speedKept, speedOf, speedsOf } from "./lib/models";
 import { modelDisplay } from "./lib/modelDisplay";
@@ -18,7 +18,7 @@ import { useQuota } from "./lib/quotaStore";
 import { ChipMenu, type MenuItem } from "./menu";
 
 export function ModelEffortPicks({ agent }: { agent: Agent }) {
-  const plugins = useNodePlugins(agent.node);
+  const plugins = usePlugins();
   const [error, setError] = useState<string>();
   const [openSignal, setOpenSignal] = useState(0);
   const favorites = useModelFavorites();

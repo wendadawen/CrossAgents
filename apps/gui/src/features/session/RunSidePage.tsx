@@ -6,9 +6,8 @@ import type { PlanApproval } from "@bindings/PlanApproval";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../../api";
-import { patchWorkInCache, upsertAgentInCache } from "../../hub";
+import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../hub";
 import { failureText, resetBody } from "../../lib/continuation";
-import { useNodePlugins } from "../../nodes";
 import { openTool } from "../../panes";
 import { applyPermission } from "../../permissionPicks";
 import { isRunActive, stopProjectRun, useStoppingRun } from "../../runTree";
@@ -78,7 +77,7 @@ export function TeamPanel({
   onChanged?: () => void;
   spend?: number | null;
 }) {
-  const plugins = useNodePlugins();
+  const plugins = usePlugins();
   return (
     <TeamPanelView
       workId={workId}

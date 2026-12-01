@@ -11,14 +11,13 @@ import { useHubInfo, useWorks } from "../../hub";
 import { onConvSearch } from "../../lib/convSearch";
 import { useFeatureSupport } from "../../lib/features";
 import { storedSet, togglePinned, usePinned } from "../../lib/pins";
-import { CENTRE_MACHINE, ownChatDir } from "../../lib/sidebarTree";
-import { agentMachineKey, useNodes } from "../../nodes";
+import { ownChatDir } from "../../lib/sidebarTree";
 import { useQuestions } from "../../questions";
 import { navigate, useRoute } from "../../router";
 import { useRunTree } from "../../runTree";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { selectWorkspace, useWorkspaces } from "../../workspace";
-import { CrossHostWaitBar, HostSwitcher, useHosts } from "../hosts";
+import { CrossHostWaitBar, HostRailExpandButton, HostSwitcher, useHosts } from "../hosts";
 import { doneWordFor, toWaitItems, waitResult, WaitList, type WaitEntry, type WaitItem } from "../wait";
 import { ConversationList } from "./ConversationList";
 import { ListHeader } from "./ListHeader";
@@ -60,7 +59,6 @@ export function ConversationListPage() {
   const workSupport = useFeatureSupport("work");
   const agents = useAgents();
   const works = useWorks(!workSupport.known || (workSupport.show && !workSupport.disabled));
-  const nodes = useNodes();
   const hubInfo = useHubInfo();
   const questions = useQuestions();
   const runTree = useRunTree();
@@ -203,20 +201,17 @@ export function ConversationListPage() {
         agents: agents.data ?? [],
         works: works.data ?? [],
         runs: runTree.data ?? [],
-        nodes: nodes.data ?? [],
-        hubName: hubInfo.data?.machine?.hostname,
         waits,
         busyAgentIds,
         failedAgentIds,
         pinned,
         order: { rows: [...order], groups: [...gOrder] },
         query,
-        machine: "all",
         currentRoute,
         contentHits: content?.query === q ? content.hits : undefined,
         now,
       }),
-    [agents.data, works.data, runTree.data, nodes.data, hubInfo.data, waits, busyAgentIds, failedAgentIds, pinned, order, gOrder, query, currentRoute, content, q, now],
+    [agents.data, works.data, runTree.data, waits, busyAgentIds, failedAgentIds, pinned, order, gOrder, query, currentRoute, content, q, now],
   );
 
   // ---- What a row's menu and dragging do ----
@@ -294,13 +289,11 @@ export function ConversationListPage() {
   const menuItems = (state: MenuState): MenuItem[] => {
     const { row } = state;
     if (state.step === "move") {
-      const here = row.machineKey;
       const items: MenuItem[] = [];
-      if (row.projectKey) items.push({ label: "移出项目", disabled: here !== CENTRE_MACHINE, onSelect: () => moveRow(row, null, "") });
+      if (row.projectKey) items.push({ label: "移出项目", onSelect: () => moveRow(row, null, "") });
       for (const ws of workspaces.list) {
         if (ws.key === row.projectKey) continue;
-        const onMachine = ws.agents.length ? ws.agents.some((a) => agentMachineKey(a) === here) : here === CENTRE_MACHINE;
-        if (onMachine) items.push({ label: ws.name, onSelect: () => moveRow(row, ws.path, ws.name) });
+        items.push({ label: ws.name, onSelect: () => moveRow(row, ws.path, ws.name) });
       }
       return items.length ? items : [{ label: "没有别的项目", disabled: true, onSelect: () => {} }];
     }
@@ -331,6 +324,7 @@ export function ConversationListPage() {
       <ListHeader
         query={query}
         onQuery={setQuery}
+        railExpand={<HostRailExpandButton />}
         hostControl={<HostSwitcher />}
         onNew={openNew}
         onSettings={() => navigate("settings")}

@@ -12,7 +12,6 @@ import {
   homeMissingNote,
   isUsableChoice,
   leadingModel,
-  machineKeyOfAgent,
   matchSlashModel,
   resolveHomeReady,
   resolveWorkspaceContext,
@@ -65,32 +64,21 @@ test("asLead validates model leads and rejects legacy or malformed entries", () 
   assert.equal(asLead({ plugin: "claude", model: 123 }), undefined);
 });
 
-test("buildWorkspaceList scopes projects to centre or remote machine and excludes chats", () => {
+test("buildWorkspaceList lists active host projects and excludes chats", () => {
   const all: WorkspaceSummary[] = [
     { key: CHATS_SCOPE, path: "", name: "Chats", runs: [{ id: "r0" }], agents: [] },
     { key: "/code/alpha", path: "/code/alpha", name: "alpha", runs: [{ id: "r1" }], agents: [] },
-    { key: "/code/remote-only", path: "/code/remote-only", name: "remote-only", runs: [], agents: [{ node: "node-1" }] },
+    { key: "/code/empty", path: "/code/empty", name: "empty", runs: [], agents: [] },
   ];
-  const localAgents = [
+  const hostAgents = [
     agent("chat1", { home: "/Users/me/.crossagents/chats/chat1", cwd: "/Users/me/.crossagents/chats/chat1" }),
     agent("beta", { home: "/code/beta", cwd: "/code/beta" }),
   ];
-  const remoteAgents = [
-    agent("rchat", { node: "node-1", home: "/srv/.crossagents/chats/rchat", cwd: "/srv/.crossagents/chats/rchat" }),
-    agent("gamma", { node: "node-1", home: "/srv/gamma", cwd: "/srv/gamma" }),
-  ];
 
   assert.deepEqual(
-    buildWorkspaceList({ all, machineAgents: localAgents, isRemoteNode: false }).map((w) => w.key),
+    buildWorkspaceList({ all, agents: hostAgents }).map((w) => w.key),
     ["/code/alpha", "/code/beta"],
   );
-  assert.deepEqual(
-    buildWorkspaceList({ all, machineAgents: remoteAgents, isRemoteNode: true }).map((w) => w.key),
-    ["/srv/gamma"],
-  );
-  assert.equal(machineKeyOfAgent({ node: null }), "centre");
-  assert.equal(machineKeyOfAgent({ node: "local" }), "centre");
-  assert.equal(machineKeyOfAgent({ node: "node-1" }), "node-1");
 });
 
 test("resolveWorkspaceContext resolves selected workspace, manual folder override, and path fallback", () => {
@@ -166,23 +154,17 @@ test("payload builders, homeMissingNote, and resolveHomeReady match Home behavio
     effort: "high",
     speed: undefined,
     chatPermission: "bypass",
-    isRemoteNode: false,
     chatWorktree: true,
   });
   assert.equal(chatPayload.worktree, true);
-  assert.equal(chatPayload.node, undefined);
 
-  const remotePayload = buildStartChatPayload({
+  const noCwdPayload = buildStartChatPayload({
     choice: { plugin: "claude", model: "claude-sonnet-4" },
     text: "hello",
-    cwd: "/srv/alpha",
     chatPermission: null,
-    isRemoteNode: true,
     chatWorktree: true,
-    activeRemoteId: "node-9",
   });
-  assert.equal(remotePayload.worktree, undefined);
-  assert.equal(remotePayload.node, "node-9");
+  assert.equal(noCwdPayload.worktree, undefined);
 
   const runPayload = buildCreateRunPayload({
     request: "  ship it  ",
@@ -199,12 +181,19 @@ test("payload builders, homeMissingNote, and resolveHomeReady match Home behavio
     homeMissingNote({
       agentsLoaded: true,
       pluginsLoaded: true,
-      isRemoteNode: true,
-      activeRemote: { name: "MacMini", online: false },
+      offeredLength: 0,
+      noModelsText: "none",
+    }),
+    "none",
+  );
+  assert.equal(
+    homeMissingNote({
+      agentsLoaded: true,
+      pluginsLoaded: true,
       offeredLength: 1,
       noModelsText: "none",
     }),
-    "节点「MacMini」已离线，请在目标机器重新连接中心",
+    undefined,
   );
   assert.equal(resolveHomeReady({ busy: false, request: "hi", mode: "chat", chatModel: { plugin: "claude", model: "m" } }), true);
   assert.equal(resolveHomeReady({ busy: false, request: "hi", mode: "run", lead: { plugin: "claude", model: "m" }, where: undefined }), false);

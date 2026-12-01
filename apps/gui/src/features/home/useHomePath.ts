@@ -33,14 +33,6 @@ export function useHomePath(input: {
     applySelectedDir(dir);
   };
 
-  const resetPathForNode = () => {
-    setFolder(undefined);
-    input.selectWorkspace("");
-    setPathEntry(false);
-    setDirPickerOpen(false);
-    setManualPath("");
-  };
-
   return {
     folder,
     setFolder,
@@ -53,6 +45,5 @@ export function useHomePath(input: {
     applySelectedDir,
     useManualPath,
     pickRemoteDir,
-    resetPathForNode,
   };
 }

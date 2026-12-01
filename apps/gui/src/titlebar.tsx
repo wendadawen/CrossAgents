@@ -4,7 +4,7 @@
 // The window buttons are the system's (macOS traffic lights inset on the left, custom controls on
 // the right elsewhere), so the strip leaves room for them.
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon } from "./components";
 import { connectionPill, type Tone } from "./lib/connection";
 import { useConnectionState } from "./lib/useConnection";
@@ -82,15 +82,20 @@ export function closeSidebarPeek() {
   if (sidebar.peek) setSidebar({ ...sidebar, peek: false });
 }
 
+function subscribeSidebar(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSidebarSnapshot() {
+  return sidebar;
+}
+
 /** Where the sidebar is: `docked` in its column, `floating` over the page, or neither. */
 export function useSidebar() {
-  const state = useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => sidebar,
-  );
+  const state = useSyncExternalStore(subscribeSidebar, getSidebarSnapshot);
   const compact = useLayout() === "narrow";
   return { docked: !compact && !state.hidden, floating: compact && !!state.peek, pinned: compact && state.peek === "pinned" };
 }
@@ -118,7 +123,7 @@ function useHistoryState() {
   return state;
 }
 
-export function Titlebar({ title }: { title?: string }) {
+export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailExpand?: ReactNode }) {
   const sidebarHidden = useSidebarHidden();
   const connPill = connectionPill(useConnectionState(), useRemoteSnapshot());
   const { back, forward } = useHistoryState();
@@ -152,6 +157,7 @@ export function Titlebar({ title }: { title?: string }) {
       onDoubleClick={onBarDoubleClick}
     >
       <div className="titlebar-nav">
+        {sidebarHidden && hostRailExpand}
         <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} onMouseEnter={hoverSidebar} onMouseLeave={unhoverSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
           <Icon name="sidebar" size={16} />
         </button>

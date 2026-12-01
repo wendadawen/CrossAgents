@@ -2,7 +2,6 @@ import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } fr
 import { AppWindow, PanelRight } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { navigate } from "../../App";
@@ -14,7 +13,7 @@ import { useArmed } from "../../parts";
 import { NarrowBackButton } from "../../shell/BackButton";
 import { ProfileDialog } from "./ProfileDialog";
 import { SessionMoreMenu } from "./SessionMoreMenu";
-import { AgentName, RemoteNodeChip, ResumePanel } from "./SessionResume";
+import { AgentName, ResumePanel } from "./SessionResume";
 import { useViewItems, type HeaderExtras } from "./viewItems";
 import type { Execution } from "./types";
 import styles from "./Session.module.css";
@@ -30,9 +29,6 @@ export function SessionHeader({
   usage,
   driver,
   execution: x,
-  remoteNode,
-  remoteOs,
-  isRemote,
   stopRunAction,
   resumeOpen,
   resumeData,
@@ -52,9 +48,6 @@ export function SessionHeader({
   usage: TranscriptUsage | null;
   driver: string | null;
   execution?: Execution;
-  remoteNode?: RemoteNodeInfo;
-  remoteOs?: "mac" | "macos" | "linux" | "windows";
-  isRemote: boolean;
   stopRunAction?: ReactNode;
   resumeOpen: boolean;
   resumeData?: ResumeCommandResponse | null;
@@ -163,7 +156,6 @@ export function SessionHeader({
             </span>
           )
         )}
-        {isRemote && <RemoteNodeChip nodeId={agent.node ?? ""} node={remoteNode} os={remoteOs} />}
         {stopAction && <span className={styles.topbarStop}>{stopAction}</span>}
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         {toggles.map((t) => (

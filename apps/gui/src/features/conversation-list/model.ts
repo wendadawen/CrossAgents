@@ -1,13 +1,12 @@
 /**
  * 对话列表的 view-model。
  *
- * 输入是 旧的 shell/ConversationListPane.tsx（已删） 现在用的 hub 数据，输出是分组和行：置顶、各项目、
+ * 输入是当前主机上的 hub 数据，输出是分组和行：置顶、各项目、
  * 不在项目里、已归档（最底下，默认收起）。一行最多一个点：等你 / 失败 / 在做，空闲没有点。
- * 团队对话就是一行普通对话（路由暂时仍指向工作组页，第 3 轮再改）；执行者的对话不出现。
+ * 团队对话就是一行普通对话（路由暂时仍指向工作组页）；执行者的对话不出现。
  * 纯函数：不 import React 和数据层运行时，now 作参数。
  */
 import type { Agent } from "@bindings/Agent";
-import type { RemoteNodeInfo } from "@bindings/RemoteNodeInfo";
 import type { Run } from "@bindings/Run";
 import type { SessionSearchHit } from "@bindings/SessionSearchHit";
 import type { Task } from "@bindings/Task";
@@ -15,12 +14,10 @@ import type { Work } from "@bindings/Work";
 import { listTime } from "../../lib/listTime.ts";
 import { prettyModel } from "../../lib/models.ts";
 import { homeOf, isChat, wsKey, wsName } from "../../lib/projectView.ts";
+import { contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
 import { conversationName, workGroupMembers } from "../../lib/workGroup.ts";
-import { CENTRE_MACHINE, contentRows, searchTerms, type ContentRow } from "../../lib/sidebarTree.ts";
-import type { WaitItem } from "../wait/model.ts";
+import type { WaitItem } from "../wait";
 import { applyOrder } from "./modelOrder.ts";
-
-export { CENTRE_MACHINE };
 
 /** 列表行上的点（README §3.4）：等你 / 失败 / 在做 / 没有。 */
 export type ConversationDot = "wait" | "failed" | "busy" | "none";
@@ -50,7 +47,6 @@ export type ConversationRow = {
   projectName: string;
   /** 项目的路径，拖进这个项目的分组时用；不在项目里为空。 */
   projectPath: string;
-  machineKey: string;
   /** 能不能拖到别的项目里：只有普通对话，团队对话的 Leader 跟着它的轮。 */
   movable: boolean;
   /** 展示用模型名（如 Claude Opus 4.1）；没有模型时为空。 */
@@ -68,20 +64,16 @@ export type ConversationGroup = {
   rows: ConversationRow[];
 };
 
-export type MachineOption = { key: string; label: string };
-
 export type ConversationListView = {
   /** 置顶 → 各项目 → 不在项目里；空组不出现。 */
   groups: ConversationGroup[];
   /** 已归档：放最底下，`collapsedByDefault` 为 true 时默认收起。 */
   archived: { rows: ConversationRow[]; count: number; collapsedByDefault: true };
-  /** 机器筛选：只在有远程节点时给出，否则 null。 */
-  machines: MachineOption[] | null;
   /** 「内容里有」：hub 在对话内容里找到的，已排除标题已命中的。 */
   contentRows: ContentRow[];
   /** 搜索词（拆开的），给高亮用。 */
   terms: string[];
-  /** 没有可显示的行：`empty` 还没有对话；`no-match` 搜索或筛选后没有。 */
+  /** 没有可显示的行：`empty` 还没有对话；`no-match` 搜索后没有。 */
   empty: "empty" | "no-match" | null;
 };
 
@@ -92,9 +84,6 @@ export type ConversationListInput = {
   works: readonly Pick<Work, "id" | "title" | "repo" | "lead" | "created_at" | "updated_at" | "archived_at">[];
   /** 全部的轮和任务：用来认出执行者，和团队对话的在做 / 失败。 */
   runs: readonly { run: Pick<Run, "id" | "work_id" | "planner" | "status" | "landed" | "created_at"> & { config?: { team?: readonly string[] } }; tasks: readonly Pick<Task, "assignee" | "reviewer">[] }[];
-  nodes: readonly Pick<RemoteNodeInfo, "id" | "name" | "local">[];
-  /** 中心电脑的名字（hub 的 hostname），没有时用「中心电脑」。 */
-  hubName?: string;
   /** 现在等你的事（lib 之外的 features/wait）：决定「等你」点。 */
   waits: readonly Pick<WaitItem, "kind" | "who" | "conversation">[];
   /** 正在做的 / 出错的 agent（来自 delivery、unread、agent.status，由页面组合算好）。 */
@@ -104,8 +93,6 @@ export type ConversationListInput = {
   pinned: ReadonlySet<string>;
   order: SavedOrder;
   query: string;
-  /** "all" 或机器键。 */
-  machine: string;
   /** 当前打开的路由：等你的点在正看着的那一行不显示。 */
   currentRoute?: string;
   contentHits?: readonly SessionSearchHit[];
@@ -115,11 +102,6 @@ export type ConversationListInput = {
 const pinOfAgent = (id: string) => "s:" + id;
 const pinOfWork = (id: string) => "work:" + id;
 const path = (...parts: string[]) => "#/" + parts.map(encodeURIComponent).join("/");
-const isRemote = (node?: string | null): node is string => {
-  const v = node?.trim();
-  return !!v && v.toLowerCase() !== "local" && v !== CENTRE_MACHINE;
-};
-const machineOf = (agent: { node?: string | null }) => (isRemote(agent.node) ? agent.node.trim() : CENTRE_MACHINE);
 
 /** 是不是「对话」（而不是执行者或别的）：聊天目录、有标题，或由一个对话派生。 */
 function isConversation(agent: Agent, byId: ReadonlyMap<string, Agent>): boolean {
@@ -145,21 +127,16 @@ export function dotFor(state: { waiting: boolean; failed: boolean; busy: boolean
   return "none";
 }
 
-/** 搜索：词都要在标题、项目名或附加文字里（模型、厂商、机器）。 */
-function matches(row: ConversationRow, text: string, terms: readonly string[], machine: string): boolean {
-  if (machine !== "all" && row.machineKey !== machine) return false;
+/** 搜索：词都要在标题、项目名或附加文字里（模型、厂商）。 */
+function matches(row: ConversationRow, text: string, terms: readonly string[]): boolean {
   if (!terms.length) return true;
   const hay = [row.title, row.projectName, text].join(" ").toLowerCase();
   return terms.every((t) => hay.includes(t));
 }
 
 export function toConversationListView(input: ConversationListInput): ConversationListView {
-  const { agents, works, runs, nodes, waits, pinned, order, query, machine, now } = input;
-  const hubName = input.hubName?.trim() || "中心电脑";
+  const { agents, works, runs, waits, pinned, order, query, now } = input;
   const byId = new Map(agents.map((a) => [a.id, a]));
-  const remoteNodes = nodes.filter((n) => !n.local);
-  const machineName = (key: string) =>
-    key === CENTRE_MACHINE ? hubName : (remoteNodes.find((n) => n.id === key || n.name === key)?.name ?? (isRemote(key) ? key : hubName));
   const nowDate = new Date(now);
 
   const workLeads = new Set<string>(works.map((w) => w.lead));
@@ -189,7 +166,6 @@ export function toConversationListView(input: ConversationListInput): Conversati
 
   for (const w of works) {
     const lead = byId.get(w.lead);
-    const mKey = lead ? machineOf(lead) : CENTRE_MACHINE;
     const route = path("work", w.id);
     const own = runs.filter(({ run }) => run.work_id === w.id).sort((a, b) => Date.parse(b.run.created_at) - Date.parse(a.run.created_at));
     const latest = own[0]?.run;
@@ -214,7 +190,6 @@ export function toConversationListView(input: ConversationListInput): Conversati
       projectKey: w.repo ? wsKey(w.repo) : "",
       projectName: project,
       projectPath: w.repo || "",
-      machineKey: mKey,
       movable: false,
       modelLabel: lead?.model ? prettyModel(lead.model) : "",
     };
@@ -224,14 +199,13 @@ export function toConversationListView(input: ConversationListInput): Conversati
       const bad = failed || (!!lead && input.failedAgentIds.has(lead.id));
       row.dot = dotFor({ waiting, failed: bad, busy, current: input.currentRoute === route });
     }
-    rows.push({ row, text: ["团队", machineName(mKey), lead?.plugin ?? ""].join(" ") });
+    rows.push({ row, text: ["团队", lead?.plugin ?? ""].join(" ") });
   }
 
   for (const a of agents) {
     if (workLeads.has(a.id)) continue; // 团队对话已经是一行
     if (isExecutor(a)) continue;
     if (!isConversation(a, byId) && !waitingAgents.has(a.id)) continue;
-    const mKey = machineOf(a);
     const inProject = !isChat(a);
     const project = inProject ? wsName(homeOf(a)) : "";
     const route = path("s", a.id);
@@ -254,7 +228,6 @@ export function toConversationListView(input: ConversationListInput): Conversati
       projectKey: inProject ? wsKey(homeOf(a)) : "",
       projectName: project,
       projectPath: inProject ? homeOf(a) : "",
-      machineKey: mKey,
       movable: !a.archived_at,
       modelLabel,
     };
@@ -267,7 +240,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
       });
     }
     agentRows.push(row);
-    rows.push({ row, text: [a.name, modelLabel, a.plugin, machineName(mKey)].join(" ") });
+    rows.push({ row, text: [a.name, modelLabel, a.plugin].join(" ") });
   }
 
   for (const { row } of rows) row.dotWord = row.dot === "none" ? "" : DOT_WORD[row.dot];
@@ -275,7 +248,7 @@ export function toConversationListView(input: ConversationListInput): Conversati
   const terms = searchTerms(query);
   const q = query.trim();
   const newest = (a: ConversationRow, b: ConversationRow) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
-  const kept = rows.filter(({ row, text }) => matches(row, text.toLowerCase(), terms, machine)).map(({ row }) => row).sort(newest);
+  const kept = rows.filter(({ row, text }) => matches(row, text.toLowerCase(), terms)).map(({ row }) => row).sort(newest);
   const live = applyOrder(kept.filter((r) => !r.archived), (r) => r.key, order.rows);
   const archivedRows = kept.filter((r) => r.archived);
 
@@ -310,25 +283,17 @@ export function toConversationListView(input: ConversationListInput): Conversati
   const listedAgents = new Set<string>();
   for (const r of [...live, ...archivedRows]) if (r.agentId) shownAgents.add(r.agentId);
   for (const r of agentRows) listedAgents.add(r.agentId!);
-  const machineByAgent = new Map(agentRows.map((r) => [r.agentId!, r.machineKey]));
   const contents = q && [...q].length >= 2
-    ? contentRows(input.contentHits ?? [], shownAgents).filter(
-        (r) => listedAgents.has(r.agentId) && (machine === "all" || machineByAgent.get(r.agentId) === machine),
-      )
+    ? contentRows(input.contentHits ?? [], shownAgents).filter((r) => listedAgents.has(r.agentId))
     : [];
-
-  const machines: MachineOption[] | null = remoteNodes.length
-    ? [{ key: "all", label: "全部" }, { key: CENTRE_MACHINE, label: hubName }, ...remoteNodes.map((n) => ({ key: n.id, label: n.name }))]
-    : null;
 
   const nothing = live.length === 0 && archivedRows.length === 0 && contents.length === 0;
   return {
     groups,
     archived: { rows: archivedRows, count: archivedRows.length, collapsedByDefault: true },
-    machines,
     contentRows: contents,
     terms,
-    empty: nothing ? (q || machine !== "all" ? "no-match" : "empty") : null,
+    empty: nothing ? (q ? "no-match" : "empty") : null,
   };
 }
 

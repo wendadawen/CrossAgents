@@ -168,7 +168,7 @@ test("执行者带 run_id 的问题和权限请求归到团队对话；名字取
   const leadAgent = { id: "theo", name: "Theo", topic: "二维码登录", home: "/p", cwd: "/p", config: {}, status: "idle", archived_at: null, node: null, plugin: "claude", model: null, created_at: at(1) } as never;
   const view = toConversationListView({
     agents: [leadAgent], works: [{ ...works[0], repo: "/p", created_at: at(1), updated_at: at(2) }], runs: [{ run: team as never, tasks: [] }],
-    nodes: [], waits: out, busyAgentIds: new Set(), failedAgentIds: new Set(), pinned: new Set(), order: { rows: [], groups: [] }, query: "", machine: "all", now,
+    waits: out, busyAgentIds: new Set(), failedAgentIds: new Set(), pinned: new Set(), order: { rows: [], groups: [] }, query: "", now,
   });
   assert.equal(view.groups.flatMap((g) => g.rows)[0].dot, "wait");
 });

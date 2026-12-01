@@ -20,14 +20,16 @@ const setDrag = (next: Drag | null) => {
   drag = next;
   listeners.forEach((l) => l());
 };
-const useDrag = () =>
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => drag,
-  );
+function subscribeDrag(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function getDragSnapshot() {
+  return drag;
+}
+const useDrag = () => useSyncExternalStore(subscribeDrag, getDragSnapshot);
 
 const rectOf = (el: Element | null): Rect | null => {
   if (!el) return null;

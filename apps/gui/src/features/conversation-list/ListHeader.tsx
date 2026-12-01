@@ -7,6 +7,7 @@ import styles from "./ListHeader.module.css";
 export type ListHeaderProps = {
   query: string;
   onQuery: (query: string) => void;
+  railExpand?: ReactNode;
   hostControl: ReactNode;
   onNew: () => void;
   onSettings: () => void;
@@ -14,10 +15,11 @@ export type ListHeaderProps = {
   searchRef: RefObject<HTMLInputElement | null>;
 };
 
-export function ListHeader({ query, onQuery, hostControl, onNew, onSettings, settingsOn, searchRef }: ListHeaderProps) {
+export function ListHeader({ query, onQuery, railExpand, hostControl, onNew, onSettings, settingsOn, searchRef }: ListHeaderProps) {
   return (
     <>
       <div className={styles.head}>
+        {railExpand}
         {hostControl}
         <IconButton label="新对话" onClick={onNew}>
           <SquarePen size={18} strokeWidth={1.75} />

@@ -1,13 +1,39 @@
-import { PanelLeftClose, Plus } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import { hostShortBadge } from "../../lib/hosts";
 import { isMac } from "../../lib/shortcuts";
 import { useHosts } from "../../lib/useHosts";
 import { OsIcon } from "../../osIcon";
+import { usePlatform } from "../../platform";
+import { IconButton } from "../../ui/IconButton";
 import { BrandMark } from "../../ui/Marks";
 import { Tooltip } from "../../ui/Tooltip";
 import { openAddHostModal, setHostRailCollapsed, useHostRailCollapsed } from "./hostStore";
-import { hostRailTooltip, hostStatusTone } from "./model";
+import { hostRailTooltip, hostStatusTone, shouldShowRailExpandTrigger } from "./model";
 import styles from "./HostRail.module.css";
+
+export type HostRailExpandButtonProps = {
+  /** Allow rendering in titlebar contexts when the conversation list column is also hidden. */
+  forceShow?: boolean;
+};
+
+/** Compact 1-click trigger shown whenever the desktop HostRail is collapsed in a multi-host setup. */
+export function HostRailExpandButton({ forceShow = false }: HostRailExpandButtonProps = {}) {
+  const { isMultiHost } = useHosts();
+  const { layout } = usePlatform();
+  const railCollapsed = useHostRailCollapsed();
+
+  if (!shouldShowRailExpandTrigger({ narrow: layout === "narrow", isMultiHost, railCollapsed, forceShow })) {
+    return null;
+  }
+
+  return (
+    <Tooltip text="展开主机栏">
+      <IconButton label="展开主机栏" onClick={() => setHostRailCollapsed(false)}>
+        <PanelLeftOpen size={16} strokeWidth={1.75} />
+      </IconButton>
+    </Tooltip>
+  );
+}
 
 /** Far-left 54px collapsible desktop host dock rail; hidden for single-host setups. */
 export function HostRail() {

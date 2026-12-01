@@ -3,13 +3,20 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUp, Edit3, Folder, Home, RefreshCw } from "lucide-react";
-import type { NodeDirsResponse } from "@bindings/NodeDirsResponse";
+import type { ListDirsResponse } from "@bindings/ListDirsResponse";
 import { api, errorText } from "./api";
 import { ErrorBox } from "./components";
-import { normalizeNodeOs } from "./nodes";
 import { OsIcon } from "./osIcon";
 import { AdaptiveSheet } from "./shell/AdaptiveSheet";
 import { isTouchPrimary } from "./lib/useInputMode";
+
+function normalizeOs(os?: string | null): "macos" | "linux" | "windows" | undefined {
+  const v = os?.trim().toLowerCase();
+  if (v === "macos" || v === "darwin" || v === "mac") return "macos";
+  if (v === "linux") return "linux";
+  if (v === "windows" || v === "win32") return "windows";
+  return undefined;
+}
 
 type Crumb = { label: string; path: string };
 
@@ -36,22 +43,19 @@ function buildBreadcrumbs(rawPath: string): Crumb[] {
 }
 
 export function RemoteDirPicker({
-  node,
   label,
   os,
   initialPath = "",
   onSelect,
   onClose,
 }: {
-  /** `"local"` for the hub machine, or a remote node id / name. */
-  node: string;
   label: string;
   os?: string;
   initialPath?: string;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
-  const [data, setData] = useState<NodeDirsResponse>();
+  const [data, setData] = useState<ListDirsResponse>();
   const [pathInput, setPathInput] = useState(initialPath);
   const [editingPath, setEditingPath] = useState(false);
   const [filter, setFilter] = useState("");
@@ -61,7 +65,7 @@ export function RemoteDirPicker({
   const load = (targetPath: string) => {
     setLoading(true);
     setError(undefined);
-    api.nodeDirs(node, targetPath).then(
+    api.listDirs(targetPath || undefined).then(
       (res) => {
         setData(res);
         setPathInput(res.path);
@@ -79,7 +83,7 @@ export function RemoteDirPicker({
   useEffect(() => {
     load(initialPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node]);
+  }, []);
 
   const visibleDirs = useMemo(() => {
     const dirs = data?.dirs ?? [];
@@ -93,7 +97,7 @@ export function RemoteDirPicker({
     load(pathInput.trim());
   };
 
-  const resolvedOs = normalizeNodeOs(data?.os ?? os);
+  const resolvedOs = normalizeOs(data?.os ?? os);
   const canPick = !!data?.path;
   const crumbs = useMemo(() => buildBreadcrumbs(data?.path ?? ""), [data?.path]);
 
