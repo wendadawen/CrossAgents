@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -85,15 +86,25 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   const webPush = readRepo("crates/hub/src/web_push.rs");
   assert.equal(webPush.includes("http_client_for_proxy_async"), true);
 
-  const processRs = readRepo("crates/drivers/src/process.rs");
-  assert.equal(processRs.includes("pub fn apply_cli_path("), true);
-  assert.equal(processRs.includes("pub fn apply_cli_path_with_env("), true);
-  assert.equal(processRs.includes("pub fn ensure_cli_path_in_env("), true);
+  const processModRs = readRepo("crates/drivers/src/process/mod.rs");
+  assert.equal(processModRs.includes("apply_cli_path"), true);
+  assert.equal(processModRs.includes("apply_cli_path_with_env"), true);
+  assert.equal(processModRs.includes("ensure_cli_path_in_env"), true);
+  assert.equal(processModRs.includes("socks5_connect"), true);
+
+  const processEnvRs = readRepo("crates/drivers/src/process/env.rs");
+  assert.equal(processEnvRs.includes("pub fn apply_cli_path("), true);
+  assert.equal(processEnvRs.includes("pub fn apply_cli_path_with_env("), true);
+  assert.equal(processEnvRs.includes("pub fn ensure_cli_path_in_env("), true);
+
+  const netProbeRs = readRepo("crates/drivers/src/process/net_probe.rs");
+  assert.equal(netProbeRs.includes("socks5_connect"), true);
+  assert.equal(netProbeRs.includes("proxy_auth_header"), true);
   assert.equal(readRepo("crates/drivers/src/launch.rs").includes("ensure_cli_path_in_env"), true);
   assert.equal(readRepo("crates/drivers/src/host/serve.rs").includes("ensure_cli_path_in_env"), true);
-  assert.equal(readRepo("crates/drivers/src/locate.rs").includes("apply_cli_path"), true);
+  assert.equal(readRepo("crates/drivers/src/locate/probe.rs").includes("apply_cli_path"), true);
   assert.equal(readRepo("crates/drivers/src/install.rs").includes("apply_cli_path_with_env"), true);
-  assert.equal(readRepo("crates/hub/src/accounts/mod.rs").includes("apply_cli_path_with_env"), true);
+  assert.equal(readRepo("crates/hub/src/accounts/login.rs").includes("apply_cli_path_with_env"), true);
 
   const rawLeak = /proxy[^;\n]*\{(?:proxy|raw):\?\}/i;
   for (const dir of ["crates/hub/src", "crates/link/src"]) {
@@ -169,4 +180,12 @@ test("Guard 5: GUI shared stores, catalog events, and extracted modules stay int
 
   const settingRowTsx = readGui("ui/SettingRow.tsx");
   assert.equal(settingRowTsx.includes("./SettingRow.module.css"), true);
+});
+
+test("Guard 6: 7-axis CI anti-rot engine passes all structural, complexity, parity, runtime, migration, security, and hygiene checks", () => {
+  const out = execFileSync(process.execPath, [join(repoRoot, "scripts/arch-guard.mjs")], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  assert.equal(out.includes("all 7 axes PASS"), true, out);
 });

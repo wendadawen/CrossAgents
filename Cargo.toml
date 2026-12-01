@@ -60,6 +60,10 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+await_holding_lock = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 [profile.dev]
 # rustc 1.99 on Windows crashes (STATUS_ACCESS_VIOLATION) on incremental builds of

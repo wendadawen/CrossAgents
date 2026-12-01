@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "axis1": {
+    "tsCycles": 3,
+    "deepImports": {
+      "features/browser": 0,
+      "remote/transport": 2
+    },
+    "hubPubLeaks": {
+      "api": 1,
+      "runtime": 42,
+      "accounts": 44
+    },
+    "tsMaxFanOut": 12,
+    "tsFanOutOver12": {
+      "apps/gui/src/App.tsx": 33,
+      "apps/gui/src/ToolColumn.tsx": 23,
+      "apps/gui/src/components.tsx": 17,
+      "apps/gui/src/features/conversation-list/ConversationListPage.tsx": 19,
+      "apps/gui/src/parts.tsx": 13,
+      "apps/gui/src/views/Agents.tsx": 14,
+      "apps/gui/src/views/Home.tsx": 33,
+      "apps/gui/src/views/Run.tsx": 18,
+      "apps/gui/src/views/RunSide.tsx": 13,
+      "apps/gui/src/views/Session.tsx": 63,
+      "apps/gui/src/views/SessionComposer.tsx": 29,
+      "apps/gui/src/views/Settings.tsx": 22,
+      "apps/gui/src/views/Work.tsx": 17
+    },
+    "tsMaxFeatureFanIn": 2,
+    "tsFeatureFanInOver2": {
+      "apps/gui/src/features/browser/index.ts": 4,
+      "apps/gui/src/features/settings/index.ts": 3
+    }
+  },
+  "axis2": {
+    "rustMaxLoc": 650,
+    "rustOversizedFiles": {
+      "crates/cli/src/cmd/hub.rs": 679,
+      "crates/cli/src/cmd/node.rs": 1553,
+      "crates/core/src/event.rs": 1021,
+      "crates/core/src/exec/mod.rs": 696,
+      "crates/core/src/model.rs": 1074,
+      "crates/drivers/src/acp/mod.rs": 922,
+      "crates/drivers/src/antigravity_native/mod.rs": 1149,
+      "crates/drivers/src/claude_native/mod.rs": 1574,
+      "crates/drivers/src/claude_native/wire.rs": 1884,
+      "crates/drivers/src/codex_native/mod.rs": 1448,
+      "crates/drivers/src/codex_native/wire.rs": 795,
+      "crates/drivers/src/cursor_native/mod.rs": 709,
+      "crates/drivers/src/process/env.rs": 717,
+      "crates/drivers/src/socks5_bridge.rs": 686,
+      "crates/hub/src/accounts/status.rs": 736,
+      "crates/hub/src/api/agents.rs": 879,
+      "crates/hub/src/api_nodes.rs": 1230,
+      "crates/hub/src/paths.rs": 693,
+      "crates/hub/src/remote_nodes.rs": 794,
+      "crates/hub/src/runtime/delivery.rs": 894,
+      "crates/hub/src/runtime/lifecycle.rs": 1060,
+      "crates/hub/src/runtime/stream.rs": 760,
+      "crates/hub/src/terminal.rs": 821,
+      "crates/hub/src/webrtc.rs": 1764,
+      "crates/link/src/lib.rs": 753,
+      "crates/node-proto/src/v1/session.rs": 819,
+      "crates/node/src/remote.rs": 1047,
+      "crates/node/src/service.rs": 844,
+      "crates/orchestrator/src/apply/mod.rs": 867,
+      "crates/orchestrator/src/files.rs": 993,
+      "crates/orchestrator/src/gitview.rs": 694,
+      "crates/orchestrator/src/handoff.rs": 986,
+      "crates/orchestrator/src/landing.rs": 1126,
+      "crates/orchestrator/src/messaging.rs": 787,
+      "crates/orchestrator/src/review.rs": 1078,
+      "crates/orchestrator/src/tasks.rs": 778,
+      "crates/orchestrator/src/tools.rs": 1291,
+      "crates/orchestrator/src/workspace.rs": 859,
+      "crates/plugins/src/codebuddy_account.rs": 721,
+      "crates/plugins/src/codex_account.rs": 789,
+      "crates/plugins/src/cursor_account.rs": 787
+    },
+    "tsMaxLoc": 500,
+    "tsOversizedFiles": {
+      "apps/gui/src/FileViewer.tsx": 1105,
+      "apps/gui/src/api.ts": 544,
+      "apps/gui/src/components.tsx": 843,
+      "apps/gui/src/hub.ts": 659,
+      "apps/gui/src/remote/remoteBridge.ts": 853,
+      "apps/gui/src/remote/webrtc.ts": 690,
+      "apps/gui/src/views/Agents.tsx": 562,
+      "apps/gui/src/views/Connection.tsx": 948,
+      "apps/gui/src/views/Home.tsx": 877,
+      "apps/gui/src/views/Quota.tsx": 792,
+      "apps/gui/src/views/Run.tsx": 641,
+      "apps/gui/src/views/RunSide.tsx": 608,
+      "apps/gui/src/views/Session.tsx": 1882,
+      "apps/gui/src/views/Settings.tsx": 542
+    },
+    "tsMaxExports": 12,
+    "tsExportsOver12": {
+      "apps/gui/src/activity.ts": 19,
+      "apps/gui/src/bridge.d.ts": 30,
+      "apps/gui/src/components.tsx": 52,
+      "apps/gui/src/dev/fixtures.ts": 24,
+      "apps/gui/src/features/browser/model.ts": 23,
+      "apps/gui/src/features/browser/store.ts": 24,
+      "apps/gui/src/features/conversation-list/model.ts": 13,
+      "apps/gui/src/features/settings/index.ts": 17,
+      "apps/gui/src/hub.ts": 36,
+      "apps/gui/src/lib/attachments.ts": 21,
+      "apps/gui/src/lib/conversation.ts": 16,
+      "apps/gui/src/lib/docks.ts": 15,
+      "apps/gui/src/lib/features.ts": 24,
+      "apps/gui/src/lib/link.ts": 13,
+      "apps/gui/src/lib/models.ts": 18,
+      "apps/gui/src/lib/workGroups.ts": 21,
+      "apps/gui/src/panes.ts": 44,
+      "apps/gui/src/views/RunSide.tsx": 13,
+      "apps/gui/src/workspace.ts": 13
+    }
+  },
+  "axis3": {
+    "tsEscapeHatches": {
+      "any": 0,
+      "tsIgnore": 0,
+      "tsExpectError": 0,
+      "asUnknownAs": 6
+    },
+    "tsOrphanFiles": 1
+  },
+  "axis4": {
+    "nakedReqwestClientNew": {
+      "crates/hub/src": 1,
+      "crates/drivers/src": 0
+    },
+    "rustProdUnwraps": {
+      "crates/hub/src": 138,
+      "crates/orchestrator/src": 21,
+      "crates/drivers/src": 0
+    },
+    "guiEventCallbackReset": 1,
+    "guiEventCallbackResetAll": 0,
+    "floatingWindowInnerHeight": 1
+  },
+  "axis5": {
+    "migrationsSha256": {
+      "0001_init.sql": "0d32c427c1afe81128e0c12361764d5b9a7cb71d5778657c39fa0b806af98934",
+      "0002_perf_and_lifecycle.sql": "e28bd10fdc967f452c119646b5cf612ff9709d9ee8b5e831cc6df2b8fd64bca5"
+    },
+    "storeSqliteWhereJsonExtract": 2
+  },
+  "axis7": {
+    "mockAgentTestMaxFiles": 15,
+    "mockAgentTestMaxLoc": 5500,
+    "maxTrackedBinaryBytes": 512000,
+    "allowlistedLargeAssets": []
+  }
+}
