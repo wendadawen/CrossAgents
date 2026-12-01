@@ -38,6 +38,7 @@ pub struct ClaudeAccounts {
     /// to look for it.
     program: String,
     live: crate::status_cache::ProxyAwareTtlCache<LiveEntry>,
+    api_models: crate::status_cache::ProxyAwareTtlCache<Vec<ModelInfo>>,
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
 }
 
@@ -52,6 +53,7 @@ impl ClaudeAccounts {
         Self {
             program: program.into(),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
+            api_models: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
         }
     }
@@ -420,10 +422,16 @@ impl AccountProvider for ClaudeAccounts {
         Ok(result)
     }
 
-    /// The models Claude Code listed when the status was last read.
+    /// The models Claude Code listed when the status was last read (or discovered for a relay).
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if let Some(models) = crate::api_models(account) {
-            return models;
+        if account.api.is_some() {
+            if let Some(cached) = self.api_models.get(account) {
+                return cached;
+            }
+            if let Some(models) = crate::api_models(account).await {
+                self.api_models.insert(account, models.clone());
+                return models;
+            }
         }
         if !self.live.contains(account) {
             self.status(account).await;
@@ -459,6 +467,7 @@ impl AccountProvider for ClaudeAccounts {
 
     fn forget_status(&self, account: &Account) {
         self.live.invalidate_home(&account.home);
+        self.api_models.invalidate_home(&account.home);
     }
 
     fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
@@ -640,5 +649,46 @@ mod tests {
         std::fs::write(home.path().join(".claude.json"), "{}").unwrap();
         assert_eq!(oauth_email(&home.path().join(".claude.json")), None);
         assert_eq!(oauth_email(&home.path().join("missing.json")), None);
+    }
+
+    #[tokio::test]
+    async fn relay_account_with_empty_models_auto_discovers_via_v1_models() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf).await;
+            let body = r#"{"data":[{"id":"claude-opus-4-5"},{"id":"gpt-5.2"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        });
+
+        let home = tempfile::tempdir().unwrap();
+        crossagents_core::write_api_key(home.path(), "sk-test-relay").unwrap();
+        let acct = Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: format!("http://{addr}"),
+                key_hint: Some("elay".into()),
+                models: vec![],
+            }),
+            ..account(home.path().to_path_buf())
+        };
+        let accounts = ClaudeAccounts::default();
+        let models = accounts.models(&acct).await;
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["claude-opus-4-5", "gpt-5.2"]
+        );
+        // Served from cache on second call without hitting the listener again.
+        let cached = accounts.models(&acct).await;
+        assert_eq!(cached.len(), 2);
     }
 }

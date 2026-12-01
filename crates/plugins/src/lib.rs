@@ -19,6 +19,7 @@
 //! An agent can pick another driver than its plugin's default through its own `driver` field.
 
 pub mod antigravity_account;
+pub mod api_discovery;
 pub mod builtin;
 pub mod claude_account;
 pub mod codebuddy_account;
@@ -169,25 +170,11 @@ pub(crate) fn api_status(account: &Account) -> Option<AccountStatus> {
     })
 }
 
-/// The models a relay account offers: the list the person gave it. `None` for an account with
-/// a login of its own (its CLI reports the models); `Some(vec![])` for a relay without a list,
-/// which leaves agents on it with the plugin's own list.
-pub(crate) fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
-    let api = account.api.as_ref()?;
-    Some(
-        api.models
-            .iter()
-            .map(|id| ModelInfo {
-                id: id.clone(),
-                name: id.clone(),
-                description: None,
-                context_window: None,
-                credit_multiplier: None,
-                speeds: Vec::new(),
-                efforts: None,
-            })
-            .collect(),
-    )
+/// The models a relay account offers: auto-discovered from the relay's `/v1/models` (or
+/// `/models`) endpoint merged with any manually listed `api.models` overrides. Returns `None`
+/// for an account with a login of its own.
+pub(crate) async fn api_models(account: &Account) -> Option<Vec<ModelInfo>> {
+    api_discovery::account_api_models(account).await
 }
 
 /// Builds a `reqwest::Client` configured for `proxy` (`"direct"`, `http(s)://...`, or `None`).

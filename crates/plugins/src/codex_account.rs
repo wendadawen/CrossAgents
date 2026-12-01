@@ -34,6 +34,7 @@ type ScanEntry = (SystemTime, u64, Option<SessionUsage>);
 pub struct CodexAccounts {
     usage_url: String,
     live: crate::status_cache::ProxyAwareTtlCache<AccountStatus>,
+    api_models: crate::status_cache::ProxyAwareTtlCache<Vec<ModelInfo>>,
     /// Parsed session logs by path, valid while size and mtime are unchanged.
     scanned: Mutex<HashMap<PathBuf, ScanEntry>>,
     /// The same logs with every request timed (see [`scan_requests`]), for the usage series.
@@ -53,6 +54,7 @@ impl CodexAccounts {
         Self {
             usage_url: usage_url.into(),
             live: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
+            api_models: crate::status_cache::ProxyAwareTtlCache::new(LIVE_TTL),
             scanned: Mutex::default(),
             detailed: Mutex::default(),
         }
@@ -693,10 +695,16 @@ impl AccountProvider for CodexAccounts {
     }
 
     /// The models Codex itself lists for this login (`models_cache.json`, refreshed by
-    /// Codex), ordered by its priority.
+    /// Codex), or auto-discovered models for a relay account.
     async fn models(&self, account: &Account) -> Vec<ModelInfo> {
-        if let Some(models) = crate::api_models(account) {
-            return models;
+        if account.api.is_some() {
+            if let Some(cached) = self.api_models.get(account) {
+                return cached;
+            }
+            if let Some(models) = crate::api_models(account).await {
+                self.api_models.insert(account, models.clone());
+                return models;
+            }
         }
         let Ok(text) = std::fs::read_to_string(account.home.join("models_cache.json")) else {
             return Vec::new();
@@ -752,6 +760,7 @@ impl AccountProvider for CodexAccounts {
 
     fn forget_status(&self, account: &Account) {
         self.live.invalidate_home(&account.home);
+        self.api_models.invalidate_home(&account.home);
     }
 
     fn manual_login(&self, account: &Account) -> Option<Vec<String>> {
@@ -1157,5 +1166,45 @@ pub(crate) mod tests {
         let status = CodexAccounts::default().status(&account(home.path())).await;
         assert!(!status.logged_in);
         assert!(status.note.unwrap().contains("not logged in"));
+    }
+
+    #[tokio::test]
+    async fn relay_account_with_empty_models_auto_discovers_via_v1_models() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf).await;
+            let body = r#"{"data":[{"id":"gpt-5.2"},{"id":"claude-sonnet-4-5"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+        });
+
+        let home = tempfile::tempdir().unwrap();
+        crossagents_core::write_api_key(home.path(), "sk-test-codex-relay").unwrap();
+        let acct = Account {
+            api: Some(crossagents_core::AccountApi {
+                base_url: format!("http://{addr}/v1"),
+                key_hint: Some("elay".into()),
+                models: vec![],
+            }),
+            ..account(home.path())
+        };
+        let provider = CodexAccounts::default();
+        let models = provider.models(&acct).await;
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-5.2", "claude-sonnet-4-5"]
+        );
+        // Served from cache on second call.
+        assert_eq!(provider.models(&acct).await.len(), 2);
     }
 }
