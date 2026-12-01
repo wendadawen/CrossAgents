@@ -1,4 +1,4 @@
-// Mock data for the run page's three additions (docs/research/magpie-lancer.md §2.4 §2.6 §2.7):
+// Mock data for the run page's three additions:
 // the relay chain on each task line (`Rex ✓ → Ada → 你`), the 需要你 card standing in the timeline
 // with its options, and a folded run of steps named by what it produced, thumbnails under it.
 // `relay-needyou` in dev/scenarios.ts opens it.

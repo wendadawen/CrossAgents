@@ -1,4 +1,4 @@
-// One extension, and the approval screen (docs/EXTENSIONS.md §6): what the waiting version
+// One extension, and the approval screen: what the waiting version
 // declares — tools, extra instructions, panel, access — and how it differs from the one running
 // now. What the button submits is fixed when the screen opens (`approvalView`), so a pending
 // record that moved underneath it reads as stale instead of approving code nobody read; the

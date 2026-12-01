@@ -42,7 +42,7 @@ export type DeliveryFailure = {
 };
 
 /**
- * A failed delivery in the person's words (docs/tasks/DELIVERY-AUDIT.md §3, §8 P2-6): the hub's
+ * A failed delivery in the person's words: the hub's
  * reason code first, then the transport outcome, then the hub's own message run through the
  * agent-error hints. The raw text is for the `title`, never thrown away.
  */

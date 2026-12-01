@@ -1,4 +1,4 @@
-// The extension host (docs/EXTENSIONS.md §5): reads `GET /v1/extensions`, imports each enabled
+// The extension host: reads `GET /v1/extensions`, imports each enabled
 // extension's GUI entry through `crossagents-ext://<name>/<fingerprint>/<path>`, and gives it a
 // `ca` object. Everything registered through `ca` is recorded here, per extension, so a failed
 // `activate`, a version switch or a disable leaves no residue behind — the extension never has

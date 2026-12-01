@@ -1,5 +1,5 @@
-// Naming a folded run of steps by what it produced (docs/research/magpie-lancer.md §2.7, after
-// Lancer): 「改了 3 个文件 · 跑了测试：通过 · 5 步」 rather than a count per kind. The artifacts it
+// Naming a folded run of steps by what it produced:
+// 「改了 3 个文件 · 跑了测试：通过 · 5 步」 rather than a count per kind. The artifacts it
 // left — images, changed files — come with it, so a folded line can show thumbnails under
 // itself. Pure, tested in stepOutcome.test.ts.
 

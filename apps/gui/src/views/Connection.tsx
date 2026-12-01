@@ -1,4 +1,4 @@
-// 设置 → 连接 (docs/MULTI-NODE.md §4.3, §14): which hub this window talks to, and guided ways
+// 设置 → 连接 (docs/ARCHITECTURE.md): which hub this window talks to, and guided ways
 // to join two machines: this one is the centre (turn on the built-in hole punching and hand out
 // a one-time pairing code), or this one joins a centre (paste the code). The
 // token never reaches this page: pairing runs in the main process (`bridge.connection`), and a

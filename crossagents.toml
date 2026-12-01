@@ -1,19 +1,7 @@
-# What this project declares for CrossAgents runs on it (docs/tasks/DOGFOOD.md §9).
+# Project configuration for CrossAgents runs on this repository.
 [run]
-# Run in every fresh worktree right after the hub creates it and before an agent gets it:
-# each worktree installs its own dependencies, nothing is shared between them
-# (docs/tasks/TOOLCHAIN.md §7). `dir` is relative to the checkout; `paths` is what the
-# worktree has to have for the command to be worth running. A failure is not swallowed: the
-# agent that gets the worktree is told, and it is written on the task.
+# Run in every fresh worktree after creation so each worktree has its own GUI dependencies.
 setup = [
     { command = "npm ci", dir = "apps/gui", paths = ["apps/gui/package.json"] },
 ]
-# No `checks`: the hub runs nothing before a run lands or finishes, by the person's choice
-# (2026-11-30: a full test run on every landing was too heavy). Nothing else runs the
-# workspace's Rust tests either (CI tests only the GUI and src-tauri, on pull requests): run
-# what a change needs by hand. To bring checks back, see the `checks` and `level` keys the
-# orchestrator reads (crates/orchestrator/src/project.rs).
-
-[run.env]
-# 编译缓存：各个任务共用第三方库的编译结果（用户 2026-11-30 同意装了 sccache）。
-RUSTC_WRAPPER = "sccache"
+# Checks are run manually per change or in CI; see `crates/orchestrator/src/project.rs` for `checks` and `level` options.

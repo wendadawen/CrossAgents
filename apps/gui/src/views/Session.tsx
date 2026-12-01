@@ -111,14 +111,14 @@ const SideSlot = createContext<{ narrow: boolean; open: boolean; toggle: () => v
 export const useSideSlot = () => useContext(SideSlot);
 
 /**
- * One round of a work group, marked where it began in the continuous conversation
- * (docs/tasks/G1.md §3.5): `n` counts from 1, `at` is the round's `created_at`.
+ * One round of a work group, marked where it began in the continuous conversation:
+ * `n` counts from 1, `at` is the round's `created_at`.
  */
 export type RoundMark = { id: string; n: number; title: string; status: RunStatus; at: string };
 
 /**
  * A conversation with one agent. The run page shows its lead's conversation through this
- * view (docs/tasks/W1.md §8): `header` replaces the agent's header, `top` comes before the
+ * view: `header` replaces the agent's header, `top` comes before the
  * messages, `bottom` after them, and `side` takes the rail beside them — or, when the window
  * is too narrow for that, a drawer the header opens. `side` never joins the conversation.
  * `rounds` draws a separator where each of a work group's rounds began.
@@ -327,7 +327,7 @@ export function SessionView({
   const led = ledRuns.data ?? [];
   const recruits = teamIds.flatMap((id) => everyone.filter((a) => a.id === id && !a.archived_at));
   // The turn running now, and (when it works a task for a run) that task's counts: both are on
-  // the live line under the turn, the one place it is shown (docs/TODO.md §四 ②).
+  // the live line under the turn, the one place it is shown.
   const runningTurn = turns.findLast((turn) => !!turn.started_at && !turn.completed_at);
   const workingTask = tasks
     .filter(({ task }) => taskState(task).bucket === "active")
@@ -408,7 +408,7 @@ export function SessionView({
         <div className="dock">
           {/* One strip is enough: the pane beside leaves it to the main one. A run page passes its
               own strip (`top`), scoped to that run, so the dock's list would add every other run's
-              「告诉你」 (docs/tasks/SELF.md B3). */}
+              「告诉你」. */}
           {!onClose && !side && <div className="dock-asks" ref={questionArea}><QuestionCards agents={everyone} from={agent.id} />{questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}{questionLookup === "missing" && <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>}{handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}</div>}
           {/* Who else waits on you is the list's and 待办's question; a phone's conversation keeps to its own. */}
           {!onClose && !sidebar.docked && !narrow && <NeedsYouStrip agents={everyone} tree={runs} />}
@@ -478,7 +478,7 @@ function NoticeBar({ agent }: { agent: Agent }) {
 
 /**
  * The command that carries this session on in its own CLI, in a terminal, by the same
- * session id (docs/TODO.md §十五). The hub writes it; when it cannot be done, the copy
+ * session id. The hub writes it; when it cannot be done, the copy
  * button is off and the hub's reason is shown.
  */
 function ResumePanel({ agent, onClose }: { agent: Agent; onClose: () => void }) {
@@ -1056,7 +1056,7 @@ function Conversation({
   agents: Agent[];
   tree: RunDetail[];
   top?: ReactNode;
-  /** A work group's rounds, marked where each began (docs/tasks/G1.md §3.5). */
+  /** A work group's rounds, marked where each began. */
   rounds?: RoundMark[];
   /** A teammate's tasks, marked where each segment began. */
   segments?: SegmentMark[];
@@ -1650,7 +1650,7 @@ function ToolStep({ step }: { step: ToolCall }) {
   const code = d?.exit_code;
   const cwd = useContext(CwdContext);
   // A failed edit carries the diff the model meant to make: showing +N −M would claim a change
-  // that never happened (docs/TODO.md §九).
+  // that never happened.
   const changes = toolChanges(step).flatMap((c) => parseDiff(c.diff, c.path));
   const hasImages = (!!d?.result && extractToolImages(d.result).images.length > 0) || (!!d?.arguments && extractToolImagePaths(d.arguments).length > 0);
   if (bad) {

@@ -1,7 +1,7 @@
 // The extension page's tests, without a browser: what state each extension reads as, that the
 // approval screen submits the fingerprint it shows (never one it re-read), what it says when that
 // version is replaced while the screen is open, and that an extension's own page or settings block
-// fails alone (docs/EXTENSIONS.md §5, §6).
+// fails alone.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

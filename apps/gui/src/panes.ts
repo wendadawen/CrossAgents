@@ -25,7 +25,7 @@ export type PaneKind = "changes" | "files" | "task" | "events" | "graph" | "back
 export type TermTab = `term:${string}`;
 /** A built-in browser tab (browser.tsx): its page is the `<id>`, the tab is `web:<id>`. */
 export type WebTab = `web:${string}`;
-/** A tab an extension registered (docs/EXTENSIONS.md §5): `ext:<name>/<id>`. */
+/** A tab an extension registered: `ext:<name>/<id>`. */
 export type { ExtTab };
 export { isExtTab };
 export type TabId = PaneKind | TermTab | WebTab | ExtTab;

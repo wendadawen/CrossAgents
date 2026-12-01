@@ -1,4 +1,4 @@
-// 需要你, in the event stream (docs/research/magpie-lancer.md §2.6, after Lancer): a question or
+// 需要你, in the event stream: a question or
 // an approval the person has to answer sits where it happened, with its options as buttons —
 // the same item the strip above the composer shows, answered from either place.
 

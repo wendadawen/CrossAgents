@@ -131,7 +131,7 @@ export function Ending({
     }
   }
   const landed = run.landed;
-  // A run that only answered has nothing to land (docs/tasks/W1.md §4).
+  // A run that only answered has nothing to land.
   const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
   const empty = !!diff.data && !diff.data.diff.trim();
   const landable = !landed && !run.in_place && !empty;

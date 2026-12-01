@@ -1,4 +1,4 @@
-// 接力链 (docs/research/magpie-lancer.md §2.4): one line per task — the hands it passed
+// 接力链: one line per task — the hands it passed
 // through, who holds it now, and who takes it next: `Rex ✓ → Ada → 你`. Where it waits on the
 // person, the last leg says so. Pure, so it is tested (relay.test.ts); relay.tsx draws it.
 

@@ -164,7 +164,7 @@ export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
             name: "内网工作台",
             children: [
               { kind: "url", id: "4", name: "Acme 价格", url: "https://example.com/pricing" },
-              { kind: "url", id: "5", name: "iWiki", url: "https://iwiki.woa.com/" },
+              { kind: "url", id: "5", name: "Project Docs", url: "https://docs.example.com/" },
             ],
           },
         ],

@@ -1,4 +1,4 @@
-// Runs (attempts) of a task (docs/research/multica.md §2.4–2.5): a run ends when its worker's
+// Runs (attempts) of a task: a run ends when its worker's
 // turn does, and that is not the task ending — the issuer still decides. The task page shows
 // how many runs there were and how each went, so a stall or a retry is visible rather than
 // hidden behind one "attempts" number.

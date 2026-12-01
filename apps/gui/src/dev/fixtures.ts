@@ -1,4 +1,4 @@
-// Shared made-up entities for `npm run preview:mock` (docs/tasks/V6-GUI.md §3): the team, the
+// Shared made-up entities for `npm run preview:mock`: the team, the
 // repositories, and builders for agents, runs, tasks and transcripts. Each view's own data is in
 // its `views/*.mock.ts`; scenarios.ts puts them together.
 

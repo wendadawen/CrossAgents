@@ -1,4 +1,4 @@
-// Folding a turn's steps (docs/tasks/V4-GUI.md §3, after Cutex DESIGN §4.14). Pure, tested in
+// Folding a turn's steps. Pure, tested in
 // workGroups.test.ts.
 //
 // Tool calls and reasoning are *steps* and fold; agent text and errors do not. A run of steps

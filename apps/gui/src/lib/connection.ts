@@ -1,4 +1,4 @@
-// 设置 → 连接 (docs/MULTI-NODE.md §4.3, §14): what the window talks to and how the tunnel stands.
+// 设置 → 连接 (docs/ARCHITECTURE.md): what the window talks to and how the tunnel stands.
 // Pure: the page renders these words, the tests pin them.
 
 import type { ConnectionState, RemoteTarget, TunnelState } from "../bridge";

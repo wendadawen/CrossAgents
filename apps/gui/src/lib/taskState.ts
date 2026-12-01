@@ -1,4 +1,4 @@
-// How a task or run reads everywhere (docs/tasks/V4-GUI.md §2): a glyph plus one word, never
+// How a task or run reads everywhere: a glyph plus one word, never
 // colour alone, and the bucket that decides ordering and the "needs you" count. Pure, so it is
 // tested (taskState.test.ts) and shared by the sidebar, cards, boards and strips.
 
@@ -25,7 +25,7 @@ type Sibling = Pick<Task, "key" | "status">;
 type Reported = Pick<Task, "status" | "attempts" | "depends_on"> & { report?: Task["report"] };
 
 /**
- * `passed` only says the report is ready and waits for its issuer (docs/TODO.md §九 ①): the
+ * `passed` only says the report is ready and waits for its issuer: the
  * word follows what the report says actually happened, so "done" never stands for "unchecked".
  */
 function reportedState(report: Task["report"] | undefined): State {

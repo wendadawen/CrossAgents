@@ -4,8 +4,8 @@ import { test } from "node:test";
 // lib/delivery.ts, pure; this file keeps the regression about the event-level outcome.
 import { turnNeedsAttention } from "./delivery.ts";
 
-// The end of a turn decides whether the person is told about it (docs/tasks/DELIVERY-AUDIT.md
-// §5, §8 P2-7). Locking this: a turn the person cancelled is their own doing and must stay
+// The end of a turn decides whether the person is told about it.
+// Locking this: a turn the person cancelled is their own doing and must stay
 // quiet — no unread mark, and there is no notice path for it at all; a turn the hub lost
 // (`interrupted`) still needs someone to decide.
 

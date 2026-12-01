@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CrossAgents",
   "version": "../package.json",
-  "identifier": "dev.crossagents.tauri-prototype",
+  "identifier": "dev.crossagents.desktop",
   "build": {
     "devUrl": "http://localhost:1420",
     "beforeDevCommand": "npm run dev -- --mode tauri",

@@ -3,7 +3,7 @@
 // page's own React, which is also what `ca.html` gives extensions.
 //
 // The approval card is the careful part: it prints the fingerprint it will submit, and offers the
-// button only while that is still the version waiting for approval (docs/EXTENSIONS.md §6).
+// button only while that is still the version waiting for approval.
 
 import htm from "htm";
 import { createElement } from "react";

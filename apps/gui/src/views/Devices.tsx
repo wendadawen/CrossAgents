@@ -1,4 +1,4 @@
-// 设置 → 设备 (docs/API-AUTH.md §2.2, §4): the credentials the hub has issued, and revoking
+// 设置 → 设备 (docs/SECURITY-MODEL.md): the credentials the hub has issued, and revoking
 // one. Revoked devices stay in the list, faded and last, with when they were revoked. Reading
 // the list is read; revoking is admin, so a credential too weak to revoke greys only the
 // button and says which level is missing (the hub's own 403 message). The page and its entry

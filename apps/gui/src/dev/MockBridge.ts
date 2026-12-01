@@ -78,7 +78,7 @@ export type MockState = {
   graphs?: Map<string, CommitGraph>;
   /** What each commit of those graphs changed against its first parent, by sha. */
   commitDiffs?: Map<string, string>;
-  /** Run traces (docs/tasks/DOGFOOD.md §8), by run id; absent: tasks only. */
+  /** Run traces, by run id; absent: tasks only. */
   traces: Map<string, RunTrace>;
   /** Files sent with messages, by id: type and base64 bytes. */
   files: Map<string, { mime: string; data: string }>;
@@ -91,7 +91,7 @@ export type MockState = {
   network?: { default_proxy?: string; cn_guard_providers?: string[]; extra_candidates?: EgressCandidate[] };
   /** Devices the hub issued (`GET /v1/devices`): revoked ones stay in the list, as the hub keeps them. */
   devices?: Device[];
-  /** Why revoking answers 403: a credential below admin (docs/API-AUTH.md §4), in access.rs's words. */
+  /** Why revoking answers 403: a credential below admin (docs/SECURITY-MODEL.md), in access.rs's words. */
   revokeForbidden?: string;
   usage: Partial<Record<UsageGroup, UsageResponse>>;
   plugins: PluginInfo[];
@@ -106,7 +106,7 @@ export type MockState = {
   /** The API version `/v1/info` reports; this GUI's `API_VERSION` when unset, so a scenario
    * that leaves it alone connects, and one that names another version shows the refusal. */
   api?: string;
-  /** The feature list `/v1/info` reports (docs/TODO.md §二); `null` is a hub built before it,
+  /** The feature list `/v1/info` reports; `null` is a hub built before it,
    * which sends none. Unset: this hub has all `FEATURES`, as the real one does. */
   features?: string[] | null;
   /** The version `/v1/info` reports; `__BUILD__` ours when unset. With `features: null` this is
@@ -115,11 +115,11 @@ export type MockState = {
   /** `/v1/info`'s `fresh_start`: the hub moved old data away and starts clean. */
   freshStart?: string;
   /** Features whose requests answer 403, by feature, with the hub's message: 凭据的级别不够
-   * (docs/API-AUTH.md §3), so the entry greys instead of the page erroring. */
+   * (docs/SECURITY-MODEL.md), so the entry greys instead of the page erroring. */
   forbidden?: Partial<Record<string, string>>;
-  /** What holds each session now (docs/tasks/S1.md §3.3), by agent id. */
+  /** What holds each session now, by agent id. */
   executions?: Record<string, AgentExecution>;
-  /** The native resume command (docs/TODO.md §十五) by agent id, when a scenario fixes it; else made up from the agent like the hub would. */
+  /** The native resume command by agent id, when a scenario fixes it; else made up from the agent like the hub would. */
   resume?: Record<string, ResumeCommandResponse>;
   /** A workspace's sessions as `GET /v1/session-candidates` answers; a scenario sets what it shows. */
   sessions?: SessionCandidate[];
@@ -130,7 +130,7 @@ export type MockState = {
    * offers). The Cursor-on-Windows rule is worked out from the plugin and the run's policy. */
   unusable?: Record<string, string>;
   /**
-   * Copied leads whose run branch is gone (docs/tasks/S1.md §7 第 15 条), by agent id: restoring
+   * Copied leads whose run branch is gone, by agent id: restoring
    * one rebuilds its checkout from the base and says the code did not come back.
    */
   codeLost?: Record<string, { branch: string; base: string; landed?: { mode: LandMode; reference: string } }>;
@@ -734,11 +734,11 @@ export class MockBridge implements CrossAgentsBridge {
     const p = url.pathname;
     let m: RegExpMatchArray | null;
 
-    // A feature or one operation this hub refuses (docs/TODO.md §二, #retier): the same 403
+    // A feature or one operation this hub refuses: the same 403
     // `access.rs` answers with, so a scenario can show the greyed entry and the hub's own words.
     const refused = s.forbidden?.[operationOf(method, p) ?? ""];
     if (refused) return json(403, { error: { code: "forbidden", message: refused } });
-    // Revoking needs admin (docs/API-AUTH.md §4): the same 403 the hub answers, so a scenario can
+    // Revoking needs admin (docs/SECURITY-MODEL.md): the same 403 the hub answers, so a scenario can
     // show the greyed button and the level it names.
     if (method === "DELETE" && /^\/v1\/devices\/[^/]+$/.test(p) && s.revokeForbidden)
       return json(403, { error: { code: "forbidden", message: s.revokeForbidden } });
@@ -860,7 +860,7 @@ export class MockBridge implements CrossAgentsBridge {
         const t = a && s.transcripts.get(a.id);
         if (!a) return notFound(`agent ${decodeURIComponent(m[1])}`);
         // An agent whose conversation the mock never opened still has its driver's capabilities:
-        // the hub reports them from the plugin (DOGFOOD §10 第 5 条).
+        // the hub reports them from the plugin.
         const base: Transcript = t ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: a.plugin === "external" ? "held" : "idle", queued: 0 }, turns: [], usage: null, switches: [], team: [], last_seq: 0 };
         const work = (s.works ?? []).find((w) => w.lead === a.id);
         return json(200, { ...base, agent: a, work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
@@ -1502,7 +1502,7 @@ export class MockBridge implements CrossAgentsBridge {
       return { id, name: f.name, mime: f.mime, size: Math.floor((f.data.length * 3) / 4), path: `C:/Users/me/.crossagents/attachments/${a.id}/${id}` };
     });
     // Like the hub: a steer needs a turn to go into and a driver that takes one; otherwise it
-    // queues, and the answer says why it waits rather than failing (DELIVERY-AUDIT §3).
+    // queues, and the answer says why it waits rather than failing.
     const external = a.plugin === "external";
     if (req.steer && busy && capabilitiesOf(a.plugin).steer) {
       this.emit({ type: "agent.steered", data: { id: a.id, message_id, text: req.text, ...(attachments.length ? { attachments } : {}) } });
@@ -1613,7 +1613,7 @@ export class MockBridge implements CrossAgentsBridge {
   }
 
   /** Looking for the CLIs again: `202` at once, then each row's version is probed and the
-   * event stream says the row changed, as the hub does (docs/DESIGN.md §9.3). */
+   * event stream says the row changed, as the hub does (docs/CLI-DRIVERS.md). */
   private refreshClis(): HubResponse {
     for (const plugin of this.state.plugins) {
       if (!plugin.cli) continue;
@@ -1729,7 +1729,7 @@ export class MockBridge implements CrossAgentsBridge {
   }
 
   /**
-   * Deleting a run (docs/tasks/R1.md §3): only one that ended, a dirty checkout asking for
+   * Deleting a run: only one that ended, a dirty checkout asking for
    * force, and then the run and everything the mock keeps for it go.
    */
   private deleteRun(key: string, url: URL): HubResponse {

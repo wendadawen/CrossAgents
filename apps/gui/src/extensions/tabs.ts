@@ -1,5 +1,5 @@
-// Extension tabs live in the same docks as the built-in panes, under `ext:<name>/<id>`
-// (docs/EXTENSIONS.md §5). Kept here, free of React and localStorage, so the shape can be
+// Extension tabs live in the same docks as the built-in panes, under `ext:<name>/<id>`.
+// Kept here, free of React and localStorage, so the shape can be
 // checked by the unit tests and by panes.ts before an extension has loaded.
 
 /** A tab an extension registered: `ext:standup/report`. */

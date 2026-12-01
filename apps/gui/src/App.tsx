@@ -243,7 +243,7 @@ export function App() {
       );
       if (a) tools = { follow: focusedOf(a, state.beside, focus), onClose: closeTools };
       break;
-    // 一个工作组：主导的对话连续不断，各轮是其中的分隔（docs/tasks/G1.md §3.5）。
+    // 一个工作组：主导的对话连续不断，各轮是其中的分隔。
     case "work":
       main = a ? <WorkView key={a} workId={a} roundId={b} selectedTask={routeTask} confirmDelete={c === "delete"} /> : <HomeView />;
       if (a && routeTask && workRun)

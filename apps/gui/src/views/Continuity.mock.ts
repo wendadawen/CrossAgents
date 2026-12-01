@@ -1,5 +1,5 @@
-// What a session lost on the way back (docs/tasks/S1.md §7 第 15 条) and the native resume
-// command (docs/TODO.md §十五), for `preview:mock`. Restoring and sending go through the mock
+// What a session lost on the way back and the native resume
+// command, for `preview:mock`. Restoring and sending go through the mock
 // bridge's own routes (`bridge.request`), which say what the hub says (MockBridge `HUB_SAYS`).
 
 import type { Agent } from "@bindings/Agent";

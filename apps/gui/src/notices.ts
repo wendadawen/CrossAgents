@@ -1,4 +1,4 @@
-// What a session lost on the way back (docs/tasks/S1.md §7 第 15 条): the hub says so with an
+// What a session lost on the way back: the hub says so with an
 // `agent.warning` — the conversation came back but its context did not, this is a new session,
 // the code the run left was not restored. Folded into a turn like any warning, it would sit
 // under an old message, or nowhere when no turn has started; so these are kept here too and
@@ -80,7 +80,7 @@ export function dismissNotice(agent: string, id: string) {
   save();
 }
 
-// ---- Which items a run page shows (docs/tasks/SELF.md B3, DOGFOOD §9 第 4 条) -----------------
+// ---- Which items a run page shows -------------------------------------------------------------
 
 /**
  * Whether a 「告诉你」 notice or a question belongs on `run`'s page. It belongs to the run it was

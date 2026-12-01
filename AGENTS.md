@@ -1,16 +1,16 @@
 # CrossAgents 项目约定
-给在这个仓库里干活的所有 agent。
+给在这个仓库里干活的所有 agent 和贡献者。
 
 ## 沟通
 - 和用户用中文。做了什么、没做什么、失败或跳过了什么，照实说。
 
 ## 机器和安全
-- 未经用户明确同意，不在这台机器上安装软件或工具链，不改 home 目录和系统目录下的配置（包括 /Applications 里的程序）。缺工具就停下来问。
+- 未经用户明确同意，不在当前机器上安装软件或工具链，不改 home 目录和系统目录下的配置（包括 /Applications 里的程序）。缺工具就停下来问。
 - 报告、日志、测试里不写真实的代理地址、token、Key 或凭据。
 - 提交的作者是用户本人，不加 Co-Authored-By、Generated with 之类的 AI 署名。
 
 ## 编译和测试
-- 不跑 mock-agent 全量集成测试，不跑 `cargo test --workspace`。这些测试会在临时目录反复造假 CLI 再执行，macOS 对每个新程序做恶意软件扫描，曾把机器卡到强制关机。
+- 在 macOS 本地开发时，不跑 mock-agent 全量集成测试或 `cargo test --workspace`（临时目录反复生成并执行 mock 可执行文件会触发系统反复扫描，耗时且拖慢机器）。
 - 只跑和改动直接相关的测试：单元测试 `cargo test -p <包> --lib <名字>`，集成测试 `cargo test -p <包> --test <文件名>`，加 `-- --test-threads=2`。
 - 编译可以用满多核。改代码过程中 `cargo check -p <改到的包>`，交付前 `cargo check --workspace --tests` 一次。
 - 界面：`cd apps/gui && npx tsc --noEmit && npm test`（含界面指标棘轮）。
@@ -28,10 +28,7 @@
 - 分层：数据层（api.ts / hub.ts / session.ts）→ 页面组合 `features/<区域>/<Name>Page.tsx`（只有这层取数据）→ 纯函数 view-model（有单测）→ 只吃 props 的展示组件。新组件样式用 `.module.css`。
 - 指标棘轮：`apps/gui/scripts/ui-metrics.json` 记上限，只降不升，降了就在同一改动里改成新值。
 - 验收：合入前看截图（1440×900 和 390×844 触屏，亮暗两色），只跑 tsc/单测不算。截图存系统临时目录，报告写绝对路径。
-- 原型和演示页写成仓库里的 HTML 文件，不发布到 claude.ai。
+- 原型和演示页写成仓库里的 HTML 文件，不发布到外部托管服务。
 
-## Leader 的做法
-- 写代码派给 Cursor 的 Grok 4.7 Extra High Fast（`grok-4.7-xhigh-fast`）；规划、设计、评审用 Opus；不用 Haiku。
-- 小修小改自己改；大块活按层拆两三个任务，scope.allow 写到具体路径，免得互相排队。
-- 派活用 CrossAgents 的任务或队员，让用户看得见；不用 CLI 内置的隐形子代理。
-- 用户说 push 指推到 main：合入后 hook 会补一个「chore: 发布」版本提交，确认后 `git push origin main`（会触发发版）。
+## 任务拆分
+- 小修小改直接完成；较大改动按层拆分为独立任务，明确各自修改路径，避免并行修改同一文件。

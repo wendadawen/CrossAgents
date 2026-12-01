@@ -1,4 +1,4 @@
-// 设置 → 设备的读法 (docs/API-AUTH.md §2.2): pure, tested in devices.test.ts.
+// 设置 → 设备的读法 (docs/SECURITY-MODEL.md): pure, tested in devices.test.ts.
 //
 // The hub answers `GET /v1/devices` oldest first, revoked ones included. The page keeps that
 // order for devices still in use and puts the revoked ones after, faded: a revoked credential
@@ -11,7 +11,7 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 /** How a device's kind reads: a client uses the API, a node only its own channel (B1). */
 export const KIND_LABELS: Record<DeviceKind, string> = { client: "客户端", node: "节点" };
 
-/** The three levels of a credential, in the hub's own words (docs/API-AUTH.md §3). */
+/** The three levels of a credential, in the hub's own words (docs/SECURITY-MODEL.md). */
 export const LEVEL_LABELS: Record<DeviceLevel, string> = { read: "只读", write: "读写", admin: "管理" };
 
 /** Whether the hub has revoked this device: still listed, no longer usable. */

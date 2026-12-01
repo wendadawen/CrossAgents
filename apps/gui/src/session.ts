@@ -24,8 +24,7 @@ export type { Transcript, TranscriptItem, TranscriptTurn };
 
 /**
  * A turn as this client keeps it: the hub's fields, plus what only the live events say. The
- * transcript endpoint does not carry these; a message's own row keeps them from submit to end
- * (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1).
+ * transcript endpoint does not carry these; a message's own row keeps them from submit to end.
  */
 export type TurnExtras = {
   /** Why the message waits, while it has not started. */
@@ -166,8 +165,8 @@ export function useSession(key: string, opts?: { page?: number }): SessionState 
     }
   }, [status]);
 
-  // The one delivery state every "busy" in the app reads (docs/tasks/DELIVERY-AUDIT.md §1, §8
-  // P1-4): the hub answers it from the inbox that admits messages.
+  // The one delivery state every "busy" in the app reads:
+  // the hub answers it from the inbox that admits messages.
   useEffect(() => {
     if (transcript) noteDelivery(transcript.agent.id, transcript.delivery);
   }, [transcript]);

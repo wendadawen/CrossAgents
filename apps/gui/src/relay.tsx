@@ -1,4 +1,4 @@
-// 接力链 at the top of a run page (docs/research/magpie-lancer.md §2.4): one line per task —
+// 接力链 at the top of a run page: one line per task —
 // `#a  OAuth 回调  Rex ✓ → Ada → 你  ○ 待检查` — so who holds a task and where it waits on the
 // person read at a glance. Pure data in lib/relay.ts.
 

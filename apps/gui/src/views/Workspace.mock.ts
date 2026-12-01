@@ -1,4 +1,4 @@
-// Mock data for the agent workspace acceptance scenarios (docs/AGENT-WORKSPACE.md §8), for
+// Mock data for the agent workspace acceptance scenarios, for
 // `preview:mock`: two projects with members (REPO and NOTES_REPO), independent conversations,
 // the run edge cases §8 names, and the open items people have to answer. Scenarios in
 // scenarios.ts show it; no view keeps a copy of its own.

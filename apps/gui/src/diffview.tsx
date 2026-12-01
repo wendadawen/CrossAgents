@@ -14,7 +14,7 @@ export function ChangeStat({ files }: { files: { added: number; removed: number 
 }
 
 /**
- * What a review adds to a diff (docs/tasks/DOGFOOD.md §2): line numbers that open a comment
+ * What a review adds to a diff: line numbers that open a comment
  * on that line, a button on each file's head for a comment on the whole file, and whatever
  * goes under a line or a file head (drafts, the open editor).
  */

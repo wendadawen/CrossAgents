@@ -1,5 +1,5 @@
-// Matching a transcript tool call to the card an extension registered for it
-// (docs/EXTENSIONS.md §5). The same tool reaches the transcript under three names:
+// Matching a transcript tool call to the card an extension registered for it.
+// The same tool reaches the transcript under three names:
 //
 //   crossagents.extension_call   the built-in that forwards to an extension, with input.tool
 //   crossagents.standup__report  the hub's own tool name, dotted

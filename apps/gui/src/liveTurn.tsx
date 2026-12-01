@@ -1,5 +1,5 @@
 // A session's running turn, where its conversation is not: the session header and the sidebar
-// row (docs/TODO.md §四 ②). The three facts are the same ones the live line under the turn
+// row. The three facts are the same ones the live line under the turn
 // shows — how long this turn has run, what it does now, and how long since it last moved — from
 // the same pure functions (lib/workGroups.ts `liveProgress`), so the places never disagree.
 //

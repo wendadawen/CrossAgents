@@ -1,7 +1,7 @@
 // Settings, laid out like Claude's and macOS System Settings': grouped sections on the left, one
 // page of cards on the right; on a phone the groups are inset rounded lists and a section is a page
 // of its own. The frame's look is Settings.module.css.
-// 个性化 is kept on this device (docs/tasks/V6-GUI.md §4.4); 模型 is kept by the hub, so every
+// 个性化 is kept on this device; 模型 is kept by the hub, so every
 // window and the hub's own picks (e.g. a worker's model) see the same list.
 // 关于 shows both builds and the GUI's own update (src-tauri/src/updates.rs).
 
@@ -86,7 +86,7 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
  * extension for 扩展). `children` replaces the section's body: an extension's own page.
  */
 export function SettingsView({ page, rest = [], children }: { page?: string; rest?: string[]; children?: ReactNode }) {
-  // 设备 came after 0.2.6 (docs/API-AUTH.md §4), so it is never inferred from a version: a hub
+  // 设备 came after 0.2.6 (docs/SECURITY-MODEL.md), so it is never inferred from a version: a hub
   // that does not list it hides the entry, and one that answered its request 403 keeps the
   // entry greyed with the hub's message.
   const devices = useFeatureSupport("devices");

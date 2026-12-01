@@ -12,7 +12,7 @@ type Steer = Extract<TranscriptItem, { type: "steer" }>;
 export const TurnEnded = createContext(false);
 
 /**
- * A message handed to the running turn (docs/research/cutex-gui-teardown.md §2.1). Until the
+ * A message handed to the running turn. Until the
  * model reads it, it is a pale dashed bubble — inserted, not yet part of the conversation; once
  * read it is an ordinary message of yours, with its files. A turn that ended without reading it
  * says so, and the text can be copied to send again.

@@ -177,7 +177,7 @@ export function usageScene(): MockState {
 /**
  * The accounts a person has to act on (views/Quota.tsx): an exit whose country changed and is
  * held until someone confirms it, and an account the risk breaker paused. Both carry the hub's
- * own reason — the GUI shows it and does not write its own (docs/ACCOUNT-RISK.md「GUI 显示」).
+ * own reason — the GUI shows it and does not write its own (docs/CLI-DRIVERS.md).
  */
 export function accountsRiskScene(): MockState {
   const state = usageScene();
@@ -190,7 +190,7 @@ export function accountsRiskScene(): MockState {
 }
 
 /**
- * 设置 → AI 服务 after CrossAgents took the accounts over (docs/accounts.md): a login
+ * 设置 → AI 服务 after CrossAgents took the accounts over (docs/CLI-DRIVERS.md): a login
  * that works, a Claude account moved out of ~/.claude that has to log in again, a relay on
  * this machine (no plan, no quota) and Cursor's one machine login. Addresses are made up.
  */

@@ -1,5 +1,5 @@
 // What became of each Work a conversation proposed, for a line in its timeline. The chat's
-// model hears it with its next message, not as a turn of its own (docs/USAGE-TRIM.md §3.4).
+// model hears it with its next message, not as a turn of its own.
 
 import type { HumanItem } from "@bindings/HumanItem";
 

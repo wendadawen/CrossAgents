@@ -1,4 +1,4 @@
-// Mock data for a work group (docs/tasks/G1.md): one conversation with Ada across three rounds,
+// Mock data for a work group: one conversation with Ada across three rounds,
 // each round a run of its own. The first landed, the second did not and the third is stacked on
 // it, so the 各轮 pane shows all three outcomes; the conversation never changes page.
 

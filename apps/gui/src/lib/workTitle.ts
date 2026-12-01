@@ -1,4 +1,4 @@
-// Renaming a work group (docs/tasks/G1.md): the title the person types, as the hub will keep it.
+// Renaming a work group: the title the person types, as the hub will keep it.
 // The hub trims the title and refuses a blank one; here a blank or unchanged title is simply
 // not saved, so the editor goes back to the title it had. Pure, tested in workTitle.test.ts.
 

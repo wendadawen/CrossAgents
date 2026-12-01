@@ -1,4 +1,4 @@
-/* Fonts shipped with the app (docs/tasks/V6-GUI.md §4.2). Latin text is Inter (sans) or
+/* Fonts shipped with the app. Latin text is Inter (sans) or
    Source Serif 4 (Claude serif), code is JetBrains Mono; all come as local woff2 in the bundle
    (the CSP allows only local resources). Chinese falls back through "CA CJK",
    preferring softer macOS / modern CJK faces (PingFang, HarmonyOS Sans, MiSans, Noto Sans SC)

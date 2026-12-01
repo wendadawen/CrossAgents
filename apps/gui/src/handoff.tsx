@@ -1,4 +1,4 @@
-// Handoff cards (docs/research/magpie-lancer.md §2.1): each time a task changed hands — its
+// Handoff cards: each time a task changed hands — its
 // first worker, 改派, 额度改派, 升级 — what went with it. Shown as a task's chain of hands on the
 // run page and as an orchestration line in the lead's conversation; both open the same card.
 
@@ -18,7 +18,7 @@ export const KIND_LABEL: Record<HandoffKind, string> = {
 
 const KIND_TONE: Record<HandoffKind, string> = { assign: "", reassign: "accent", reroute: "warn" };
 
-/** How an execution ended (docs/tasks/S1.md §3.5). */
+/** How an execution ended. */
 export const OUTCOME_LABEL: Record<HandoffOutcome, string> = {
   delivered: "交付",
   reworked: "被打回",

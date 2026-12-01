@@ -6,7 +6,7 @@ import { checksPassed, groupTasks, progress, runState, taskState } from "./taskS
 
 const check = (passed: boolean) => ({ command: "cargo test", exit_code: passed ? 0 : 1, passed, output: "" });
 
-/** A task's report: the checks and flags the state reads (docs/TODO.md §九 ①). */
+/** A task's report: the checks and flags the state reads. */
 const report = (init: { checks?: Task["report"]["checks"]; interrupted?: boolean; unchecked?: boolean } = {}): Task["report"] => ({
   summary: null,
   checks: init.checks ?? [],

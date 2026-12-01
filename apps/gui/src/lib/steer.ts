@@ -1,5 +1,5 @@
-// How the composer reads Enter while a message would wait (docs/research/cutex-gui-teardown.md
-// §2.1, docs/tasks/DELIVERY-AUDIT.md §1): Ctrl+Enter steers, Ctrl+Shift+Enter interrupts and
+// How the composer reads Enter while a message would wait:
+// Ctrl+Enter steers, Ctrl+Shift+Enter interrupts and
 // sends, Enter queues. "Busy" is the hub's delivery state — a turn running, a message waiting for
 // its turn, a session being started, or one that runs outside the hub — not the agent's process
 // status read a second way (§8 P1-4). Pure, tested in steer.test.ts.

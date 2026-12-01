@@ -1,4 +1,4 @@
-// Files sent with a message (docs/tasks/DOGFOOD.md §3) and media/documents referenced in replies:
+// Files sent with a message and media/documents referenced in replies:
 // checked against the hub's limits before sending so the person hears why at once.
 // Pure, tested in attachments.test.ts.
 

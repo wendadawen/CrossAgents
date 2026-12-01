@@ -1,5 +1,5 @@
 import type { ApplyRerun } from "@bindings/ApplyRerun";
-// Typed client for the hub's local API (docs/DESIGN.md §11). Inside the Tauri desktop app requests go
+// Typed client for the hub's local API (docs/ARCHITECTURE.md). Inside the Tauri desktop app requests go
 // through the bridge to the Rust backend, which adds the bearer token; in a plain
 // browser they go to the same origin (the Vite dev server forwards them, see vite.config.ts).
 
@@ -207,7 +207,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
   const response = await send(method, path, body);
   if (response.status >= 400) {
     const error = errorFromBody(response.status, response.body);
-    // 403: the token's level is too low for this route (docs/API-AUTH.md §3). The entry that
+    // 403: the token's level is too low for this route (docs/SECURITY-MODEL.md). The entry that
     // asked is greyed with the hub's message instead of raising it at the person.
     if (response.status === 403) noteForbidden(method, path, error.message);
     throw error;
@@ -218,7 +218,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 const enc = encodeURIComponent;
 
 /**
- * Any allowed hub route, for an extension's `ca.hub.request` (docs/EXTENSIONS.md §5). The
+ * Any allowed hub route, for an extension's `ca.hub.request`. The
  * desktop route allowlist (shared/hub-routes.json) still decides what a page may reach, and the
  * hub still checks the token's level.
  */
@@ -299,7 +299,7 @@ function filesSearch(scope: FileScope, q: string, all = false): Promise<FileSear
 
 export const api = {
   /** Every caller of `/v1/info` is a fresh connection check, so this is where the page learns
-   * the hub's feature list (`features`, docs/TODO.md §二). */
+   * the hub's feature list (`features`). */
   info: async () => {
     const info = await request<HubInfo>("GET", "/v1/info");
     noteHub(info.features);
@@ -326,7 +326,7 @@ export const api = {
   withdrawMessage: (key: string, messageId: string) =>
     request<void>("DELETE", `/v1/agents/${enc(key)}/messages/${enc(messageId)}`),
   /** Moves a waiting message to the front and interrupts the running turn: same id, no new
-   * message (docs/tasks/DELIVERY-AUDIT.md §2, §8 P1-5). */
+   * message. */
   sendMessageNow: (key: string, messageId: string) =>
     request<SendMessageResponse>("POST", `/v1/agents/${enc(key)}/messages/${enc(messageId)}/send-now`),
   cancelAgent: (key: string) => request<void>("POST", `/v1/agents/${enc(key)}/cancel`),
@@ -341,10 +341,10 @@ export const api = {
   setTopic: (key: string, topic: string | null) => request<Agent>("POST", `/v1/agents/${enc(key)}/topic`, { topic }),
   setAgentCwd: (key: string, cwd: string) => request<Agent>("POST", `/v1/agents/${enc(key)}/cwd`, { cwd }),
   archiveAgent: (key: string, archived: boolean) => request<Agent>("POST", `/v1/agents/${enc(key)}/archive`, { archived }),
-  /** What the session works on for a run now (docs/tasks/S1.md §3.3). */
+  /** What the session works on for a run now. */
   agentExecution: (key: string) => request<AgentExecutionResponse>("GET", `/v1/agents/${enc(key)}/execution`),
   interruptExecution: (key: string) => request<Task>("POST", `/v1/agents/${enc(key)}/execution/interrupt`, {}),
-  /** The command that carries the session on in its own CLI (docs/TODO.md §十五); read-only. */
+  /** The command that carries the session on in its own CLI; read-only. */
   resumeCommand: (key: string) => request<ResumeCommandResponse>("GET", `/v1/agents/${enc(key)}/resume-command`),
   deleteAgent: (key: string) => request<void>("DELETE", `/v1/agents/${enc(key)}`),
   notes: (scope: "run" | "team", run?: string) =>
@@ -426,7 +426,7 @@ export const api = {
   cancelExtensionCall: (id: string) => request<ExtensionCallResponse>("DELETE", `/v1/extensions/calls/${enc(id)}`),
 
   listRuns: () => request<ListRunsResponse>("GET", "/v1/runs"),
-  /** The work groups: a persistent conversation whose rounds are runs (docs/tasks/G1.md §3.1). */
+  /** The work groups: a persistent conversation whose rounds are runs. */
   listWorks: () => request<ListWorksResponse>("GET", "/v1/works"),
   /** One work group with its rounds, and what ended rounds left behind (deleted ones too). */
   getWork: (id: string) => request<WorkDetail>("GET", `/v1/works/${enc(id)}`),
@@ -505,7 +505,7 @@ export const api = {
     request<NodeDirsResponse>("GET", `/v1/nodes/${enc(node)}/dirs${path ? `?path=${enc(path)}` : ""}`),
   /** Changes the hub machine's display name (empty resets to OS hostname); requires `admin`. */
   setHubName: (name: string) => request<HubInfo>("POST", "/v1/hub/name", { name }),
-  /** Every device the hub has issued, revoked ones included; no tokens or hashes (docs/API-AUTH.md §2.2). */
+  /** Every device the hub has issued, revoked ones included; no tokens or hashes (docs/SECURITY-MODEL.md). */
   listDevices: () => request<ListDevicesResponse>("GET", "/v1/devices"),
   /** Changes an active device's permission level (`read`, `write`, `admin`); requires `admin`. */
   setDeviceLevel: (id: string, level: DeviceLevel) =>
@@ -515,7 +515,7 @@ export const api = {
     request<Device>("POST", `/v1/devices/${enc(id)}/name`, { name }),
   /** Revokes a device's credential; idempotent, answers the device as it now stands (`admin`). */
   revokeDevice: (id: string) => request<Device>("DELETE", `/v1/devices/${enc(id)}`),
-  /** The built-in hole-punching entrance: on or off, its id and relay (docs/MULTI-NODE.md §14). */
+  /** The built-in hole-punching entrance: on or off, its id and relay (docs/ARCHITECTURE.md). */
   linkStatus: () => request<LinkStatus>("GET", "/v1/link"),
   /** Turns it on or off (`admin`). */
   setLink: (req: SetLinkRequest) => request<LinkStatus>("POST", "/v1/link", req),

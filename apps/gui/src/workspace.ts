@@ -1,6 +1,6 @@
 // Workspaces: the repositories the hub works in. The hub has no project registry yet, so they
 // are derived from what it records: each run's `repo`, and each agent's `home` — the workspace
-// it belongs to (docs/DESIGN.md §4.7), wherever it works now (a task's worktree, say).
+// it belongs to, wherever it works now (a task's worktree, say).
 
 import { useSyncExternalStore } from "react";
 import type { Agent } from "@bindings/Agent";

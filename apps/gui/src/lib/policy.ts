@@ -1,4 +1,4 @@
-// Delegation levels as people pick them, mapped to RunPolicy (docs/tasks/H1.md §4). Pure,
+// Delegation levels as people pick them, mapped to RunPolicy. Pure,
 // tested in policy.test.ts.
 
 import type { RunPolicy } from "@bindings/RunPolicy";
@@ -20,7 +20,7 @@ export const DEFAULT_POLICY: RunPolicy = {
   spawn: true,
   max_agents: 8,
   spawn_models: null,
-  // Workers ask before pushing, publishing or changing CI (docs/tasks/DOGFOOD.md §7).
+  // Workers ask before pushing, publishing or changing CI.
   approvals: "guard",
 };
 

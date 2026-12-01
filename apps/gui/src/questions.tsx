@@ -1,4 +1,4 @@
-// What agents put in front of the person (docs/tasks/H1.md §5.4): questions to answer right
+// What agents put in front of the person: questions to answer right
 // here, notices to read, and answers that were defaults because nobody answered in time.
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
@@ -195,7 +195,7 @@ function NoticeText({ text }: { text: string }) {
   );
 }
 
-/** An approval (docs/tasks/DOGFOOD.md §7): who wants to do what and why, then the exact command. */
+/** An approval: who wants to do what and why, then the exact command. */
 export function ApprovalText({ text }: { text: string }) {
   const [what, ...rest] = text.split("\n");
   return (

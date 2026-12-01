@@ -40,7 +40,7 @@ const QUEUE_OPEN = "crossagents.queueOpen";
 /**
  * "接下来": messages from the orchestrator waiting for their turn, on the composer's top edge.
  * A person's own message never moves here — its row stays in the conversation, which says
- * 排队中 · 原因 on the bubble itself (docs/tasks/DELIVERY-AUDIT.md §2, §8 P0-1). These are shown
+ * 排队中 · 原因 on the bubble itself. These are shown
  * as they are; the hub owns when they go out.
  */
 export function QueuePanel({ agent, agents, queued: waiting, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
