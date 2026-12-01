@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck } from "lucide-react";
+import { Activity, Clipboard, Globe, QrCode, Share, ShieldCheck, X } from "lucide-react";
 import { BrandMark, InfoTip } from "../components";
 import { UpdateBanner } from "../app/BannersPage";
 import { isIOS, isStandalonePwa } from "./push";
@@ -16,7 +16,15 @@ function relayHostLabel(url?: string | null): string {
   }
 }
 
-export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) => void | Promise<void> }) {
+export function PairingGate({
+  onPaired,
+  adding = false,
+  onCancel,
+}: {
+  onPaired: (record: PairingRecord) => void | Promise<void>;
+  adding?: boolean;
+  onCancel?: () => void;
+}) {
   const os = detectClientOs();
   const defaultDeviceName = os === "android" ? "我的 Android" : os === "ios" ? "我的 iPhone" : "我的浏览器";
   const [mode, setMode] = useState<"iroh" | "direct">("iroh");
@@ -33,7 +41,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagItems, setDiagItems] = useState<RelayDiagItem[] | null>(null);
 
-  const needsHomeScreen = isIOS() && !isStandalonePwa();
+  const needsHomeScreen = !adding && isIOS() && !isStandalonePwa();
 
   useEffect(() => {
     if (!code.trim()) {
@@ -60,6 +68,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
     try {
       const record = await redeemInviteWasm(targetCode, deviceName);
       await onPaired(record);
+      if (adding) onCancel?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -67,7 +76,8 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
     }
   }
 
-  function pairDirect() {
+  async function pairDirect() {
+    if (busy) return;
     const url = directUrl.trim().replace(/\/+$/, "");
     const token = directToken.trim();
     if (!url.startsWith("https://") && !url.startsWith("http://")) {
@@ -84,30 +94,53 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
     } catch {
       // ignore
     }
-    void onPaired({
-      mode: "direct",
-      baseUrl: url,
-      host,
-      deviceId: "direct-client",
-      deviceName: deviceName.trim() || defaultDeviceName,
-      token,
-      pairedAt: new Date().toISOString(),
-    });
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onPaired({
+        mode: "direct",
+        baseUrl: url,
+        host,
+        deviceId: "direct-client",
+        deviceName: deviceName.trim() || defaultDeviceName,
+        token,
+        pairedAt: new Date().toISOString(),
+      });
+      if (adding) onCancel?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <div className="pairing-gate">
       <div className="pairing-gate-inner">
-        <div className="pairing-hero">
-          <img src="./icon-192.png" alt="CrossAgents" className="pairing-hero-icon" />
-          <div className="pairing-hero-title-row">
-            <BrandMark size={20} />
-            <h1>CrossAgents</h1>
+        {adding ? (
+          <div className="pairing-card-head">
+            <span>添加新主机</span>
+            {onCancel && (
+              <button type="button" className="ghost small" disabled={busy} onClick={onCancel}>
+                <X size={15} />
+                取消
+              </button>
+            )}
           </div>
-          <p className="pairing-hero-sub">远程控制你的多机 Agent 团队</p>
-        </div>
+        ) : (
+          <>
+            <div className="pairing-hero">
+              <img src="./icon-192.png" alt="CrossAgents" className="pairing-hero-icon" />
+              <div className="pairing-hero-title-row">
+                <BrandMark size={20} />
+                <h1>CrossAgents</h1>
+              </div>
+              <p className="pairing-hero-sub">远程控制你的多机 Agent 团队</p>
+            </div>
 
-        <UpdateBanner />
+            <UpdateBanner />
+          </>
+        )}
 
         {needsHomeScreen && (
           <div className="pairing-ios-tip">
@@ -261,6 +294,7 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
                 placeholder="https://hub.example.com"
                 value={directUrl}
                 onChange={(e) => setDirectUrl(e.target.value)}
+                disabled={busy}
               />
             </label>
             <label className="field">
@@ -271,16 +305,17 @@ export function PairingGate({ onPaired }: { onPaired: (record: PairingRecord) =>
                 placeholder="cad_..."
                 value={directToken}
                 onChange={(e) => setDirectToken(e.target.value)}
+                disabled={busy}
               />
             </label>
             <label className="field">
               <span>这台设备的名字</span>
-              <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={48} />
+              <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={48} disabled={busy} />
             </label>
             {error && <div className="error">{error}</div>}
-            <button type="button" className="primary pairing-main-btn" onClick={pairDirect}>
+            <button type="button" className="primary pairing-main-btn" disabled={busy} onClick={() => void pairDirect()}>
               <Globe size={16} />
-              连接中心
+              {busy ? "正在连接…" : "连接中心"}
             </button>
           </div>
         )}

@@ -1,4 +1,10 @@
+import type { HostSummary } from "../bridge";
+
 export interface PairingRecord {
+  /** Stable unique profile id for Multi-Hub storage (defaults to `deviceId` during migration). */
+  id?: string;
+  /** Optional user-defined nickname for this host. */
+  alias?: string;
   mode: "iroh" | "direct";
   // iroh fields
   endpoint?: string;
@@ -14,6 +20,11 @@ export interface PairingRecord {
   token: string;
   level?: string;
   pairedAt: string;
+}
+
+export interface HubStore {
+  activeId: string;
+  hubs: PairingRecord[];
 }
 
 export interface InvitePreview {
@@ -63,6 +74,8 @@ export interface RemoteClientSnapshot {
   phase: RemotePhase;
   detail: string;
   pairing: PairingRecord | null;
+  activeHostId?: string;
+  hosts?: HostSummary[];
   linkStatus?: LinkStatus;
   connectedRelay?: string;
 }
