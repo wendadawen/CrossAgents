@@ -1,4 +1,4 @@
-/* The new-conversation box (Home.tsx). Its bottom line holds every choice a start is set up
+/* The new-conversation box (HomeComposer). Its bottom line holds every choice a start is set up
    with, as Cursor's box does: 单人 / 团队, the model and its reasoning, the workspace, the
    machine, and the permission / preset chip. The selectors repeat the box's own classes so they
    win over the older `.home-composer .bar-chips …` rules in styles.css. */
@@ -95,6 +95,10 @@
   background: var(--color-accent-soft);
 }
 
+.errorWrap {
+  margin-top: var(--space-3);
+}
+
 @container app (max-width: 719px) {
   .hero {
     gap: var(--space-1);
@@ -110,4 +114,3 @@
     font-size: var(--text-lg);
   }
 }
-
