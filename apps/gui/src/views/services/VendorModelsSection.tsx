@@ -1,9 +1,18 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
+import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../../api";
 import { ErrorBox, FamilyMark, Icon, InfoTip } from "../../components";
-import { groupModels, onlyModels, prettyModel, switchModels } from "../../lib/models";
+import {
+  groupModels,
+  prettyModel,
+  resolvedEnabledSet,
+  selectAll,
+  selectNone,
+  selectOnly,
+  toggleModels,
+} from "../../lib/models";
 import { cursorFamilies, usesVariantReasoning } from "../../lib/reasoning";
 import { SettingRow } from "../../ui/SettingRow";
 
@@ -19,23 +28,81 @@ export function VendorModelsSection({
   plugin,
   accounts = [],
   onSaved,
+  onRefresh,
 }: {
   plugin?: PluginInfo;
   accounts?: AccountQuota[];
-  onSaved: () => void;
+  onSaved: () => Promise<void> | void;
+  onRefresh?: () => Promise<void> | void;
 }) {
-  const [saved, setSaved] = useState<PluginInfo>();
+  const [optimisticSelection, setOptimisticSelection] = useState<ModelSelection>();
+  const saveSeqRef = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const initialFoldsRef = useRef<Record<string, boolean>>({});
   const [accountFilter, setAccountFilter] = useState<string>("all");
 
-  if (!plugin || plugin.all_models.length === 0) {
+  // Merge vendor catalog with all models reported across accounts (e.g. Claude + GPT on a relay)
+  // unless `models_pinned` locks the list in config.toml.
+  const all = useMemo(() => {
+    if (!plugin) return [];
+    if (plugin.models_pinned) return plugin.all_models;
+    const seen = new Set<string>();
+    const merged: string[] = [];
+    for (const m of plugin.all_models) {
+      if (!seen.has(m)) {
+        seen.add(m);
+        merged.push(m);
+      }
+    }
+    for (const a of accounts) {
+      for (const m of a.models) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          merged.push(m.id);
+        }
+      }
+    }
+    return merged;
+  }, [plugin, accounts]);
+
+  async function refreshModels() {
+    if (!plugin || refreshing) return;
+    setRefreshing(true);
+    setError(undefined);
+    try {
+      await api.refreshPlugins(plugin.name);
+      await Promise.all([onSaved(), onRefresh?.()]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  if (!plugin || all.length === 0) {
     return (
       <section className="settings-section">
         <div className="settings-head">
           <h2>模型</h2>
+          {plugin && (
+            <>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="ghost small"
+                disabled={refreshing}
+                onClick={() => void refreshModels()}
+                title="重新拉取该服务与账号返回的模型列表"
+              >
+                {refreshing ? "刷新中…" : "刷新模型"}
+              </button>
+            </>
+          )}
         </div>
+        <ErrorBox error={error} />
         <div className="setting-card">
           <div className="setting-line">
             <span className="setting-hint" title="先确认上方 CLI 已安装并登录账号">暂无可用模型</span>
@@ -45,10 +112,12 @@ export function VendorModelsSection({
     );
   }
 
-  const p = saved && saved.name === plugin.name ? saved : plugin;
-  const all = p.all_models;
-  const on = new Set(p.models);
-  const allOn = p.selection.mode === "all";
+  const p = plugin;
+  const selection = optimisticSelection ?? p.selection;
+  const on = resolvedEnabledSet(all, selection);
+  const allOn = selection.mode === "all";
+  const allOff = selection.mode === "none" || on.size === 0;
+  const defaultModel = all.find((m) => on.has(m));
   const needle = query.trim().toLowerCase();
   const cursor = usesVariantReasoning(p.name);
   const allRows: ModelRows[] = cursor
@@ -68,22 +137,23 @@ export function VendorModelsSection({
   const shown = rows.filter(matchesRow);
   const onRows = rows.filter(checked);
 
-  async function save(next: string[] | null | undefined) {
+  async function save(nextSelection: ModelSelection) {
     setError(undefined);
-    if (next === undefined) {
-      setError("至少要留一个模型。");
-      return;
-    }
+    const seq = ++saveSeqRef.current;
+    setOptimisticSelection(nextSelection);
     try {
-      const sel = next === null ? { mode: "all" as const } : next.length === 0 ? { mode: "none" as const } : { mode: "selected" as const, models: next };
-      setSaved(await api.setPluginModels(p.name, sel));
-      onSaved();
+      await api.setPluginModels(p.name, nextSelection);
+      await onSaved();
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      if (saveSeqRef.current === seq) {
+        setOptimisticSelection(undefined);
+      }
     }
   }
 
-  const toggle = (r: ModelRows) => void save(switchModels(all, on, r.models, !checked(r)));
+  const toggle = (r: ModelRows) => void save(toggleModels(all, selection, r.models, !checked(r)));
 
   const offAmongShown = shown.filter((r) => !checked(r)).length;
   const onlyShown = shown.length === onRows.length && shown.every(checked);
@@ -98,8 +168,7 @@ export function VendorModelsSection({
       label={r.label}
       model={r.id}
       checked={checked(r)}
-      last={checked(r) && onRows.length === 1}
-      isDefault={r.models.includes(p.models[0])}
+      isDefault={defaultModel !== undefined && r.models.includes(defaultModel)}
       onToggle={() => toggle(r)}
     />
   );
@@ -115,14 +184,23 @@ export function VendorModelsSection({
         </h2>
         <span className="chip">{cursor || selectedAccountModelIds ? `${onRows.length} / ${rows.length}` : `${on.size} / ${all.length}`}</span>
         <span className="spacer" />
+        <button
+          type="button"
+          className="ghost small"
+          disabled={refreshing}
+          onClick={() => void refreshModels()}
+          title="重新拉取该服务与账号返回的模型列表"
+        >
+          {refreshing ? "刷新中…" : "刷新模型"}
+        </button>
         {needle ? (
           <>
             {offAmongShown > 0 && (
               <button
                 type="button"
                 className="ghost small"
-                onClick={() => void save(switchModels(all, on, shown.flatMap((r) => r.models), true))}
-                title="把搜到的模型都打开，其余不动"
+                onClick={() => void save(toggleModels(all, selection, shown.flatMap((r) => r.models), true))}
+                title="把搜到的模型都开启，其余不动"
               >
                 打开这 {shown.length} 个
               </button>
@@ -131,7 +209,7 @@ export function VendorModelsSection({
               <button
                 type="button"
                 className="ghost small"
-                onClick={() => void save(onlyModels(all, shown.flatMap((r) => r.models)))}
+                onClick={() => void save(selectOnly(all, shown.flatMap((r) => r.models)))}
                 title="只留搜到的模型，其余全部关闭"
               >
                 只留这 {shown.length} 个
@@ -141,18 +219,18 @@ export function VendorModelsSection({
         ) : (
           <>
             {!allOn && rows.length > 0 && (
-              <button type="button" className="ghost small" onClick={() => void save(null)}>
-                全部打开
+              <button type="button" className="ghost small" onClick={() => void save(selectAll())}>
+                全部开启
               </button>
             )}
-            {rows.length > 0 && (cursor ? onRows.length > 1 : on.size > 1) && (
+            {!allOff && rows.length > 0 && (
               <button
                 type="button"
                 className="ghost small"
-                onClick={() => void save(cursor ? onlyModels(all, rows[0].models) : [p.models[0]])}
-                title="只留第一个，再逐个打开想要的"
+                onClick={() => void save(selectNone())}
+                title="全部关闭后，新建对话中将不再显示该服务"
               >
-                只留第一个
+                全部关闭
               </button>
             )}
           </>
@@ -209,8 +287,13 @@ export function VendorModelsSection({
             if (!visible.length) return null;
             const count = f.rows.filter(checked).length;
             const full = count === f.rows.length;
-            const folded = needle ? false : (folds[f.key] ?? (rows.length > FOLD_FROM && count === 0));
-            const flip = () => setFolds((s) => ({ ...s, [f.key]: !folded }));
+            const foldKey = `${p.name}:${accountFilter}:${f.key}`;
+            // Initialize fold state once per family so toggling off its last model never collapses it under the cursor.
+            if (!(foldKey in initialFoldsRef.current)) {
+              initialFoldsRef.current[foldKey] = rows.length > FOLD_FROM && count === 0;
+            }
+            const folded = needle ? false : (folds[foldKey] ?? initialFoldsRef.current[foldKey]);
+            const flip = () => setFolds((s) => ({ ...s, [foldKey]: !folded }));
             return (
               <div key={f.key} className="model-family">
                 <div className="model-family-head">
@@ -229,7 +312,7 @@ export function VendorModelsSection({
                     aria-label={`${full ? "关闭" : "打开"} ${f.label} 全部 ${f.rows.length} 个模型`}
                     className={`toggle ${full ? "on" : count ? "mixed" : ""}`}
                     title={full ? "整组关闭" : "整组打开"}
-                    onClick={() => void save(switchModels(all, on, f.rows.flatMap((r) => r.models), !full))}
+                    onClick={() => void save(toggleModels(all, selection, f.rows.flatMap((r) => r.models), !full))}
                   >
                     <span />
                   </button>
@@ -250,14 +333,12 @@ function ModelRow({
   label,
   model,
   checked,
-  last,
   isDefault,
   onToggle,
 }: {
   label: string;
   model: string;
   checked: boolean;
-  last: boolean;
   isDefault: boolean;
   onToggle: () => void;
 }) {
@@ -278,8 +359,6 @@ function ModelRow({
         aria-checked={checked}
         aria-label={`${checked ? "关闭" : "打开"} ${model}`}
         className={`toggle ${checked ? "on" : ""}`}
-        disabled={last}
-        title={last ? "至少留一个" : undefined}
         onClick={onToggle}
       >
         <span />

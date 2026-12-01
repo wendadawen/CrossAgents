@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AccountQuota } from "@bindings/AccountQuota";
-import { parseModelList, preferredAccount, relayHint } from "./accounts.ts";
+import { isAccountUsable, parseModelList, preferredAccount, relayHint } from "./accounts.ts";
 
 test("a relay reads as its host, a loopback one as 本机中转", () => {
   assert.equal(relayHint("https://relay.example.test/v1"), "relay.example.test");
@@ -20,12 +20,17 @@ test("可用模型 splits by line, drops blanks and repeats", () => {
   assert.deepEqual(parseModelList("   "), []);
 });
 
-const row = (id: string, logged_in: boolean, at_risk?: string) =>
-  ({ account: { id }, status: { logged_in }, at_risk }) as unknown as AccountQuota;
+const row = (id: string, logged_in: boolean, at_risk?: string, egress_block?: string) =>
+  ({ account: { id }, status: { logged_in }, at_risk, egress_block }) as unknown as AccountQuota;
 
-test("with no login picked, the hub's choice is a usable login first", () => {
-  assert.equal(preferredAccount([row("a", false), row("b", true, "paused"), row("c", true)])?.account.id, "c");
-  assert.equal(preferredAccount([row("a", true, "paused"), row("b", false)])?.account.id, "b");
-  assert.equal(preferredAccount([row("a", true, "paused")])?.account.id, "a");
+test("with no login picked, the hub's choice is strictly a usable logged-in account", () => {
+  assert.equal(isAccountUsable(row("ok", true)), true);
+  assert.equal(isAccountUsable(row("off", false)), false);
+  assert.equal(isAccountUsable(row("risk", true, "paused")), false);
+  assert.equal(isAccountUsable(row("egress", true, undefined, "confirm")), false);
+
+  assert.equal(preferredAccount([row("a", false), row("b", true, "paused"), row("c", true, undefined, "confirm"), row("d", true)])?.account.id, "d");
+  assert.equal(preferredAccount([row("a", true, "paused"), row("b", false)]), undefined);
+  assert.equal(preferredAccount([row("a", true, undefined, "confirm")]), undefined);
   assert.equal(preferredAccount([]), undefined);
 });

@@ -31,10 +31,18 @@ test("a remembered team is read back only whole", () => {
   assert.equal(parseTeam("x"), undefined);
 });
 
-test("a team is offered when every model is", () => {
+test("a team is offered when every model and optional validator pass", () => {
   const offered = [{ name: "claude", models: ["a", "b"] }];
   assert.equal(teamOffered([{ plugin: "claude", model: "a", effort: "" }], offered), true);
   assert.equal(teamOffered([{ plugin: "claude", model: "z", effort: "" }], offered), false);
+  assert.equal(
+    teamOffered(
+      [{ plugin: "claude", model: "a", account: "logged-out", effort: "" }],
+      offered,
+      (c) => c.account !== "logged-out",
+    ),
+    false,
+  );
 });
 
 test("the line under the team", () => {

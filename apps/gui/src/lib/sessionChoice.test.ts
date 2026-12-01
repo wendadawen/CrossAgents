@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hasKey, t } from "./i18n.ts";
-import { newChatRequest, sessionStateKey } from "./sessionChoice.ts";
+import { newChatRequest, resolveChatChoice, sessionStateKey } from "./sessionChoice.ts";
 
 test("a new chat is made as the same agent request as before", () => {
   assert.deepEqual(newChatRequest({ plugin: "claude", model: "claude-opus-4-1" }, "修一下登录页\n细节如下", "", undefined), {
@@ -33,4 +33,20 @@ test("states have a readable name", () => {
 test("every key this module can return is in the dictionary", () => {
   const keys = ["session.state.idle", "session.state.busy", "session.state.archived", "session.state.other"];
   assert.deepEqual(keys.filter((k) => !hasKey(k)), []);
+});
+
+test("resolveChatChoice falls back to defaultChoice when remembered choice is unusable", () => {
+  const fallback = { plugin: "claude", model: "claude-sonnet" };
+  const picker = {
+    isValidChoice: (c?: { plugin: string; model: string; account?: string }) =>
+      c?.plugin === "claude" && c.model === "claude-sonnet" && c.account !== "off",
+    defaultChoice: () => fallback,
+  };
+  assert.deepEqual(resolveChatChoice({ plugin: "codex", model: "gpt-5" }, picker), fallback);
+  assert.deepEqual(resolveChatChoice({ plugin: "claude", model: "claude-sonnet", account: "off" }, picker), fallback);
+  assert.deepEqual(resolveChatChoice({ plugin: "claude", model: "claude-sonnet", account: "ok" }, picker), {
+    plugin: "claude",
+    model: "claude-sonnet",
+    account: "ok",
+  });
 });

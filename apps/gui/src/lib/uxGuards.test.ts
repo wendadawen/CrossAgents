@@ -252,3 +252,22 @@ test("CLI self-check result is one line cut to fit and Network view follows nati
   assert.equal(entryTs.includes("plan?: string"), true);
   assert.equal(entryTs.includes("logged_in?: boolean"), true);
 });
+
+test("Settings proxy label/status, decoupled model selection, and install lifecycle guards", () => {
+  const settingsTsx = readGui("views/Settings.tsx");
+  assert.equal(settingsTsx.includes('label: "代理"'), true);
+  assert.equal(settingsTsx.includes('label: "网络"'), false);
+  assert.equal(settingsTsx.includes("default_exit.via_proxy"), true);
+  assert.equal(settingsTsx.includes('"代理已开"'), false);
+
+  const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
+  assert.equal(vendorModelsTsx.includes("全部开启"), true);
+  assert.equal(vendorModelsTsx.includes("全部关闭"), true);
+  assert.equal(vendorModelsTsx.includes("刷新模型"), true);
+  assert.equal(vendorModelsTsx.includes("至少要留一个模型"), false);
+  assert.equal(vendorModelsTsx.includes("只留第一个"), false);
+
+  const agentsTsx = readGui("views/Agents.tsx");
+  assert.equal(agentsTsx.includes("isInstalling"), true);
+  assert.equal(agentsTsx.includes("dismissInstallJob"), true);
+});

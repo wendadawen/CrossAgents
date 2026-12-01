@@ -138,7 +138,13 @@ export function ServicesPage() {
           </h2>
           <VendorCliSection key={`cli-${activeVendor}`} pluginName={activeVendor} hasAccounts={activeAccounts.length > 0} />
           <VendorAccountsSection key={`accounts-${activeVendor}`} provider={activeVendor} />
-          <VendorModelsSection key={`models-${activeVendor}`} plugin={activePlugin} accounts={activeAccounts} onSaved={plugins.reload} />
+          <VendorModelsSection
+            key={`models-${activeVendor}`}
+            plugin={activePlugin}
+            accounts={activeAccounts}
+            onSaved={plugins.reload}
+            onRefresh={quota.reload}
+          />
         </section>
       )}
     </div>

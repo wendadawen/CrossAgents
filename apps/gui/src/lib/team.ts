@@ -37,8 +37,15 @@ export function parseTeam(value: unknown): Member[] | undefined {
   return team;
 }
 
-/** Whether every member is a model the hub offers now. */
-export function teamOffered(team: Member[], offered: { name: string; models: string[] }[]): boolean {
+/** Whether every member is a valid, usable model/account choice offered now. */
+export function teamOffered(
+  team: Member[],
+  offered: { name: string; models: string[] }[],
+  isValidChoice?: (choice: Choice) => boolean,
+): boolean {
+  if (isValidChoice) {
+    return team.every((m) => isValidChoice(m));
+  }
   return team.every((m) => offered.some((p) => p.name === m.plugin && p.models.includes(m.model)));
 }
 
