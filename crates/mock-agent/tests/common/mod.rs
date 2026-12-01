@@ -33,8 +33,10 @@ pub fn wait_limit() -> Duration {
 }
 
 /// How many tests of this binary may have hubs running at once: half the machine's
-/// parallelism, at least 2, or `CROSSAGENTS_TEST_HUBS`. Each hub runs agents, git and MCP
-/// processes; 22 at once on Windows made single runs take longer than any wait.
+/// parallelism (at least 2, capped at 2 on macOS so concurrent subprocesses do not trigger
+/// Gatekeeper/XProtect stalls), or `CROSSAGENTS_TEST_HUBS` when explicitly set. Each hub
+/// runs agents, git and MCP processes; 22 at once on Windows made single runs take longer
+/// than any wait.
 fn hub_slots() -> &'static Arc<Semaphore> {
     static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| {
@@ -43,10 +45,15 @@ fn hub_slots() -> &'static Arc<Semaphore> {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n > 0)
             .unwrap_or_else(|| {
-                std::thread::available_parallelism()
+                let default_slots = std::thread::available_parallelism()
                     .map(|n| n.get() / 2)
                     .unwrap_or(2)
-                    .max(2)
+                    .max(2);
+                if cfg!(target_os = "macos") {
+                    default_slots.min(2)
+                } else {
+                    default_slots
+                }
             });
         Arc::new(Semaphore::new(n))
     })
