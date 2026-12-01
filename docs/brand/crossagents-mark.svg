@@ -1,8 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-labelledby="title">
   <title id="title">CrossAgents</title>
-  <g fill="#5b5bd6">
-    <polygon points="32,4 41,13 32,22 23,13"/>
-    <polygon points="20,16 29,25 15,39 26,50 18,58 2,42 2,34"/>
-    <polygon points="44,16 62,34 62,42 46,58 38,50 49,39 35,25"/>
+  <defs>
+    <linearGradient id="ca-blue" x1="0" y1="4" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B86FF"/>
+      <stop offset="50%" stop-color="#0071E3"/>
+      <stop offset="100%" stop-color="#0066D6"/>
+    </linearGradient>
+    <linearGradient id="ca-sky" x1="0" y1="16" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64B0FF"/>
+      <stop offset="50%" stop-color="#52A4FF"/>
+      <stop offset="100%" stop-color="#4397F7"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0, 1)">
+    <polygon points="32,4 41,13 32,22 23,13" fill="url(#ca-blue)"/>
+    <polygon points="20,16 29,25 15,39 26,50 18,58 2,42 2,34" fill="url(#ca-blue)"/>
+    <polygon points="44,16 62,34 62,42 46,58 38,50 49,39 35,25" fill="url(#ca-sky)"/>
   </g>
 </svg>
