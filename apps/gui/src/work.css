@@ -48,8 +48,8 @@
   margin: 2px 4px;
   padding: 4px 8px;
   font: inherit;
-  font-size: 12.5px;
-  border-radius: 6px;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--focus);
   background: var(--surface);
   color: var(--text);
@@ -59,15 +59,17 @@
 .work-toast {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  bottom: var(--space-5);
   transform: translateX(-50%);
   z-index: 95;
-  padding: 7px 14px;
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
-  font-size: 12.5px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-overlay), var(--glass-specular);
+  font-size: var(--text-sm);
   color: var(--text-2);
 }
 
@@ -335,8 +337,8 @@
   padding: 0;
   gap: 0;
   overflow: hidden;
-  background: var(--surface);
-  border-left: 1px solid var(--line);
+  background: var(--color-canvas);
+  border-left: 1px solid var(--glass-border);
 }
 .pane.with-rail.run-side.ca-work-pane .convo,
 .pane.with-rail.run-side.ca-work-pane .dock { padding-right: var(--run-side-w, 300px); }
@@ -475,8 +477,10 @@ a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface);
-  border-left: 1px solid var(--line);
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-left: 1px solid var(--glass-border);
 }
 .pane.run-side.ca-work-pane > .rail.rail-drawer .rail-drawer-head { padding: var(--sp-2) var(--sp-2) 0 18px; flex: none; }
 .pane.run-side.ca-work-pane > .rail.rail-drawer .ca-work-prog { padding-top: var(--sp-1); }
@@ -498,9 +502,9 @@ a.ca-work-task:focus-visible { outline: 2px solid var(--act); outline-offset: -2
 .ca-end .q { flex: 1; min-width: 0; }
 .ca-end .q b { display: block; font-size: var(--fs-body); font-weight: var(--fw-strong); }
 .ca-end .q span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); color: var(--ink-2); }
-.ca-end.quiet { padding: 10px 12px 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ca-end.quiet { padding: var(--space-3) var(--space-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); }
 .ca-end.quiet .q b { color: var(--ok); }
-.ca-end-detail { padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
+.ca-end-detail { padding: var(--space-3) var(--space-4); border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--fs-ui); }
 .ca-end-detail > p { margin: 0 0 6px; }
 .ca-end-by { margin-left: 6px; color: var(--ink-3); }
 

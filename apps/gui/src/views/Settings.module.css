@@ -62,7 +62,7 @@
   min-height: var(--hit);
   padding: var(--space-1) var(--space-3);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-md);
@@ -148,10 +148,10 @@
 }
 
 .content :global(.setting-card) {
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
   background: var(--color-raised);
-  box-shadow: none;
+  box-shadow: var(--shadow-raised);
 }
 
 .content :global(.setting-line) {
@@ -171,7 +171,7 @@
   left: var(--space-4);
   right: 0;
   height: 1px;
-  background: var(--color-line);
+  background: var(--glass-border);
 }
 
 .content :global(.setting-label) {
@@ -188,9 +188,10 @@
 /* AI 服务这样的表格也是一张卡片：表头不画线，行间细线和上面一样内缩。 */
 .content :global(.ca-svc) {
   overflow: hidden;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
   background: var(--color-raised);
+  box-shadow: var(--shadow-raised);
 }
 .content :global(.ca-svc-head),
 .content :global(.ca-svc-row) {
@@ -208,7 +209,7 @@
   left: var(--space-4);
   right: 0;
   height: 1px;
-  background: var(--color-line);
+  background: var(--glass-border);
 }
 
 /* 关于 → 下载加速 */
@@ -269,7 +270,7 @@
   }
   .list {
     overflow: hidden;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-lg);
     background: var(--color-raised);
   }
   .row,

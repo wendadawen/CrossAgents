@@ -20,12 +20,12 @@
 }
 
 .rowHint {
-  color: var(--muted);
+  color: var(--color-text-tertiary);
   margin-top: var(--space-1);
 }
 
 .rowHintMono {
-  color: var(--muted);
+  color: var(--color-text-tertiary);
   margin-top: var(--space-1);
   overflow: hidden;
   text-overflow: ellipsis;
