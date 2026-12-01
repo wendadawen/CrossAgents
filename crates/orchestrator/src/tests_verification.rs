@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -34,6 +34,9 @@ use crate::workspace::{Synced, WorkspaceProvider};
 struct FakeHost {
     will_not_go_home: AtomicBool,
     will_not_archive: AtomicBool,
+    fail_stop: AtomicBool,
+    hang_stop: AtomicBool,
+    stop_calls: AtomicUsize,
     busy: AtomicBool,
     notices: Mutex<Vec<String>>,
     delivered: Mutex<Vec<(AgentId, String)>>,
@@ -126,6 +129,13 @@ impl AgentHost for FakeHost {
         Ok(())
     }
     async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+        self.stop_calls.fetch_add(1, Ordering::SeqCst);
+        if self.hang_stop.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+        if self.fail_stop.load(Ordering::SeqCst) {
+            return Err(CoreError::Agent("driver stop failed".into()));
+        }
         Ok(())
     }
     async fn send_home(&self, _: AgentId) -> Result<bool, CoreError> {
@@ -700,27 +710,56 @@ async fn a_restart_settles_verifying_even_with_continuations_and_a_busy_worker()
 }
 
 // ---------------------------------------------------------------------------------------
-// 3. A run is not cancelled under a verification
+// 3. Cancelling a run pre-empts a Verifying task cleanly
 
 #[tokio::test]
-async fn a_run_is_not_cancelled_while_a_task_is_verified() {
+async fn cancelling_a_run_preempts_a_verifying_task() {
     let f = Fixture::new(&["cargo test"]).await;
     let mut task = f.task().await;
     task.status = TaskStatus::Verifying;
     task.report.verification = Some("token".into());
     f.store.update_task(&task).await.unwrap();
 
-    let refused = f.orchestrator.cancel(f.run.id).await.unwrap_err();
-    let why = refused.to_string();
-    assert!(why.contains("still being verified"), "{why}");
-    assert!(why.contains("then cancel the run"), "{why}");
-    // Nothing happened: the task, its checkout and the run are as they were.
-    assert_eq!(f.task().await.status, TaskStatus::Verifying);
-    assert_eq!(f.run().await.status, RunStatus::Running);
-    assert!(
-        f.task().await.worktree.unwrap().exists(),
-        "the checkout the checks run in"
-    );
+    let cancelled = f.orchestrator.cancel(f.run.id).await.unwrap();
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    assert_eq!(f.run().await.status, RunStatus::Cancelled);
+    let task = f.task().await;
+    assert_eq!(task.status, TaskStatus::Cancelled);
+    assert!(task.report.verification.is_none(), "{task:?}");
+    assert_eq!(task.report.failure.as_deref(), Some("run cancelled"));
+}
+
+#[tokio::test]
+async fn cancelling_a_run_ignores_stop_agent_errors_with_verifying_task() {
+    let f = Fixture::new(&["cargo test"]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Verifying;
+    task.report.verification = Some("token".into());
+    f.store.update_task(&task).await.unwrap();
+    f.host.fail_stop.store(true, Ordering::SeqCst);
+
+    let cancelled = f.orchestrator.cancel(f.run.id).await.unwrap();
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    assert_eq!(f.run().await.status, RunStatus::Cancelled);
+    let task = f.task().await;
+    assert_eq!(task.status, TaskStatus::Cancelled);
+    assert!(task.report.verification.is_none(), "{task:?}");
+    assert!(f.store.list_claims(Some(f.run.id)).await.unwrap().is_empty());
+    assert!(f.host.stop_calls.load(Ordering::SeqCst) >= 2);
+}
+
+#[tokio::test]
+async fn cancelling_a_run_completes_even_when_stop_agent_hangs() {
+    let f = Fixture::new(&["cargo test"]).await;
+    *f.orchestrator.cancel_timeout.lock().unwrap() = std::time::Duration::from_millis(40);
+    f.host.hang_stop.store(true, Ordering::SeqCst);
+
+    let started = std::time::Instant::now();
+    let cancelled = f.orchestrator.cancel(f.run.id).await.unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(cancelled.status, RunStatus::Cancelled);
+    assert_eq!(f.run().await.status, RunStatus::Cancelled);
+    assert_eq!(f.task().await.status, TaskStatus::Cancelled);
 }
 
 // ---------------------------------------------------------------------------------------

@@ -55,7 +55,8 @@ impl Orchestrator {
     /// are the whole team, in order; at least one, each existing and not archived, and never
     /// the group's lead. The default worker is `worker` when it is a member, else stays as it
     /// was when still a member, else the first member. A removed teammate's running task goes
-    /// on; it only gets no new one. An open round's lead hears who is on the team now.
+    /// on; it only gets no new one. An open round's lead hears who is on the team now and any
+    /// scheduling runs asynchronously in the background so this call returns immediately.
     pub async fn set_work_team(
         &self,
         id: WorkId,
@@ -104,42 +105,113 @@ impl Orchestrator {
         else {
             return Ok(work);
         };
-        let _guard = self.lock(latest.id).await;
-        let mut run = self.store().get_run(latest.id).await?;
+        let mut needs_background = true;
+        if let Some(_guard) = self.try_lock(latest.id).await {
+            let mut run = self.store().get_run(latest.id).await?;
+            Self::apply_team_to_run(&mut run, &team, worker);
+            self.store().update_run(&run).await?;
+            needs_background = !run.status.is_terminal();
+        }
+        if needs_background && let Some(this) = self.weak_self.upgrade() {
+            let run_id = latest.id;
+            tokio::spawn(async move {
+                this.sync_and_schedule_work_team(id, run_id, team, worker)
+                    .await;
+            });
+        }
+        Ok(work)
+    }
+
+    fn apply_team_to_run(run: &mut Run, team: &[AgentId], worker: Option<AgentId>) {
         run.config.worker = match worker {
             Some(w) if team.contains(&w) => w,
             _ if team.contains(&run.config.worker) => run.config.worker,
             _ => team[0],
         };
-        run.config.team = team.clone();
+        run.config.team = team.to_vec();
         run.updated_at = Utc::now();
-        self.store().update_run(&run).await?;
-        if !run.status.is_terminal() {
-            let mut names = Vec::new();
-            for member in &team {
-                let agent = self.store().get_agent(&AgentKey::Id(*member)).await?;
+    }
+
+    async fn sync_and_schedule_work_team(
+        &self,
+        work_id: WorkId,
+        run_id: crossagents_core::RunId,
+        fallback_team: Vec<AgentId>,
+        worker: Option<AgentId>,
+    ) {
+        let _guard = self.lock(run_id).await;
+        let work = match self.store().get_work(work_id).await {
+            Ok(work) => work,
+            Err(err) => {
+                tracing::warn!(work = %work_id, error = %err, "cannot reload work after team update");
+                return;
+            }
+        };
+        let mut run = match self.store().get_run(run_id).await {
+            Ok(run) => run,
+            Err(err) => {
+                tracing::warn!(work = %work_id, run = %run_id, error = %err, "cannot reload run after team update");
+                return;
+            }
+        };
+        let effective_team = if work.team.is_empty() {
+            fallback_team
+        } else {
+            work.team
+        };
+        if run.config.team != effective_team
+            || worker.is_some_and(|w| effective_team.contains(&w) && run.config.worker != w)
+        {
+            Self::apply_team_to_run(&mut run, &effective_team, worker);
+            if let Err(err) = self.store().update_run(&run).await {
+                tracing::warn!(work = %work_id, run = %run.id, error = %err, "cannot persist run team update");
+                self.publish(EventKind::AgentWarning {
+                    id: run.planner,
+                    message: format!("Cannot update team on run {}: {err}", run.id),
+                })
+                .await;
+                return;
+            }
+        }
+        if run.status.is_terminal() {
+            return;
+        }
+        let mut names = Vec::new();
+        for member in &run.config.team {
+            if let Ok(agent) = self.store().get_agent(&AgentKey::Id(*member)).await {
                 names.push(if *member == run.config.worker {
                     format!("{} (default)", agent.name)
                 } else {
                     agent.name
                 });
             }
-            self.notice(
-                run.planner,
-                &format!("run:{}:team", run.id),
-                &format!(
-                    "The team changed: now {}. Each teammate does one task at a time, so at most {} task(s) run at once; a task with no assignee goes to whoever is idle. A removed teammate finishes the task they are on and gets no new one.",
-                    names.join(", "),
-                    team.len()
-                ),
-                crossagents_core::NoticeClass::Batch,
-            )
-            .await;
-            if run.status == RunStatus::Running {
-                self.schedule(&mut run).await?;
-            }
         }
-        Ok(work)
+        self.notice(
+            run.planner,
+            &format!("run:{}:team", run.id),
+            &format!(
+                "The team changed: now {}. Each teammate does one task at a time, so at most {} task(s) run at once; a task with no assignee goes to whoever is idle. A removed teammate finishes the task they are on and gets no new one.",
+                names.join(", "),
+                run.config.team.len()
+            ),
+            crossagents_core::NoticeClass::Batch,
+        )
+        .await;
+        if run.status == RunStatus::Running
+            && let Err(err) = self.schedule(&mut run).await
+        {
+            tracing::warn!(
+                work = %work_id,
+                run = %run.id,
+                error = %err,
+                "cannot schedule run after team update"
+            );
+            self.publish(EventKind::AgentWarning {
+                id: run.planner,
+                message: format!("Cannot schedule run {} after team update: {err}", run.id),
+            })
+            .await;
+        }
     }
 
     /// The group an agent leads, if any (the latest, when it has led several).
@@ -768,5 +840,386 @@ impl Orchestrator {
         if let Err(err) = self.host.tell_later(agent, topic, line).await {
             tracing::warn!(%agent, topic, error = %err, "cannot keep a notice for the agent's next message");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use crossagents_core::{
+        Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, LandMode, MessageId,
+        MessageSource, Role, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task, TaskId,
+        TaskReport, TaskSpec, TaskStatus, Work, WorkId,
+    };
+    use crossagents_store_sqlite::SqliteStore;
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+
+    use crate::engine::{Orchestrator, OrchestratorConfig};
+    use crate::host::AgentHost;
+    use crate::verify::Verifier;
+    use crate::workspace::{Synced, WorkspaceProvider};
+
+    #[derive(Default)]
+    struct TeamTestHost;
+
+    #[async_trait]
+    impl AgentHost for TeamTestHost {
+        async fn send(&self, _: AgentId, _: MessageSource, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_envelope(
+            &self,
+            _: AgentId,
+            _: Envelope,
+            _: bool,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn interrupt(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn withdraw(&self, _: AgentId, _: MessageId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn notify(
+            &self,
+            _: AgentId,
+            _: &str,
+            _: &str,
+            _: crossagents_core::NoticeClass,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("spawn".into()))
+        }
+        async fn available_models(&self, _: &str) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn denied_name_words(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn set_model(&self, _: AgentId, _: Option<String>) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("model".into()))
+        }
+        async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
+            Ok(json!({}))
+        }
+        async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn place(&self, _: AgentId, _: &Path, _: bool) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_home(&self, _: AgentId) -> Result<bool, CoreError> {
+            Ok(true)
+        }
+        async fn is_busy(&self, _: AgentId) -> bool {
+            false
+        }
+        async fn can_move(&self, _: &Agent) -> bool {
+            true
+        }
+    }
+
+    #[derive(Default)]
+    struct BlockingWorkspaces {
+        block_create: std::sync::atomic::AtomicBool,
+        create_started: Notify,
+        create_release: Notify,
+    }
+
+    #[async_trait]
+    impl WorkspaceProvider for BlockingWorkspaces {
+        async fn versioned(&self, _: &Path) -> bool {
+            true
+        }
+        async fn current_branch(&self, _: &Path) -> Result<String, CoreError> {
+            Ok("main".into())
+        }
+        async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
+            if self.block_create.load(std::sync::atomic::Ordering::SeqCst) {
+                self.create_started.notify_one();
+                self.create_release.notified().await;
+            }
+            Ok(())
+        }
+        async fn commit_all(&self, _: &Path, _: &str) -> Result<bool, CoreError> {
+            Ok(false)
+        }
+        async fn diff_stat(&self, _: &Path, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn diff(&self, _: &Path, _: &str, _: &[String]) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn branch_diff(&self, _: &Path, _: &str, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn merge(&self, _: &Path, _: &str, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn land(
+            &self,
+            repo: &Path,
+            _: &str,
+            _: &str,
+            _: LandMode,
+            _: &str,
+        ) -> Result<String, CoreError> {
+            Ok(repo.display().to_string())
+        }
+        async fn checkout(&self, _: &Path, _: &str, _: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn sync_base(&self, _: &Path, _: &str) -> Result<Synced, CoreError> {
+            Ok(Synced::UpToDate)
+        }
+        async fn remove(&self, _: &Path, _: &Path, _: Option<&str>) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn delete_branch(&self, _: &Path, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn uncommitted(&self, _: &Path) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        async fn head(&self, _: &Path) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+    }
+
+    struct NoChecks;
+
+    #[async_trait]
+    impl Verifier for NoChecks {
+        async fn check(&self, _: &Path, _: &[String]) -> Vec<crossagents_core::CheckResult> {
+            Vec::new()
+        }
+    }
+
+    fn make_agent(name: &str, role: Role, home: &Path) -> Agent {
+        Agent {
+            node: None,
+            id: AgentId::new(),
+            name: name.into(),
+            name_source: Default::default(),
+            plugin: "mock".into(),
+            driver: None,
+            model: None,
+            role,
+            home: home.to_path_buf(),
+            cwd: home.to_path_buf(),
+            config: json!({}),
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            profile: Default::default(),
+            topic: None,
+            archived_at: None,
+        }
+    }
+
+    async fn setup_team_fixture(
+        block_create: bool,
+    ) -> (
+        tempfile::TempDir,
+        Arc<dyn Store>,
+        Arc<BlockingWorkspaces>,
+        Arc<Orchestrator>,
+        Work,
+        Run,
+        Task,
+        Agent,
+        Agent,
+    ) {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let ws = Arc::new(BlockingWorkspaces::default());
+        ws.block_create
+            .store(block_create, std::sync::atomic::Ordering::SeqCst);
+        let orchestrator = Orchestrator::new(
+            store.clone(),
+            Arc::new(EventBus::new(store.clone())),
+            Arc::new(TeamTestHost),
+            ws.clone(),
+            Arc::new(NoChecks),
+            OrchestratorConfig {
+                worktrees: home.path().join("worktrees"),
+                locks: home.path().join("locks"),
+                shims: None,
+                tool_dirs: Vec::new(),
+                build_cache_limit: u64::MAX,
+            },
+        );
+        let lead = make_agent("Ada", Role::Planner, &repo);
+        let ann = make_agent("Ann", Role::Worker, &repo);
+        let bob = make_agent("Bob", Role::Worker, &repo);
+        for a in [&lead, &ann, &bob] {
+            store.insert_agent(a).await.unwrap();
+        }
+        let now = Utc::now();
+        let work = Work {
+            id: WorkId::new(),
+            title: "team work".into(),
+            repo: repo.clone(),
+            lead: lead.id,
+            team: vec![ann.id],
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_work(&work).await.unwrap();
+        let run = Run {
+            origin_chat_id: None,
+            work_id: Some(work.id),
+            continuation: None,
+            id: RunId::new(),
+            title: "r".into(),
+            request: "do it".into(),
+            planner: lead.id,
+            status: RunStatus::Running,
+            config: RunConfig {
+                worker: ann.id,
+                reviewer: None,
+                auto_approve: true,
+                max_attempts: 2,
+                team: vec![ann.id],
+                policy: RunPolicy::default(),
+            },
+            repo,
+            base_branch: "main".into(),
+            branch: "crossagents/team".into(),
+            in_place: false,
+            mode: crossagents_core::RunMode::worktree(),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_run(&run).await.unwrap();
+        let task = Task {
+            id: TaskId::new(),
+            run_id: run.id,
+            key: "a".into(),
+            title: "task a".into(),
+            spec: TaskSpec {
+                goal: "do a".into(),
+                ..TaskSpec::default()
+            },
+            depends_on: Vec::new(),
+            issuer: Some(lead.id),
+            assignee: None,
+            reviewer: None,
+            worker_template: Some(bob.id),
+            reviewer_template: None,
+            worker_fresh: false,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Pending,
+            attempts: 0,
+            runs: Vec::new(),
+            nudges: 0,
+            branch: None,
+            worktree: None,
+            report: TaskReport::default(),
+            parent: None,
+            progress: None,
+            handoffs: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_task(&task).await.unwrap();
+        (home, store, ws, orchestrator, work, run, task, ann, bob)
+    }
+
+    #[tokio::test]
+    async fn set_work_team_returns_immediately_while_schedule_runs_in_background() {
+        let (_home, store, ws, orchestrator, work, run, task, ann, bob) =
+            setup_team_fixture(true).await;
+
+        let started = std::time::Instant::now();
+        let updated = orchestrator
+            .set_work_team(work.id, vec![ann.id, bob.id], Some(bob.id))
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(updated.team, vec![ann.id, bob.id]);
+        let stored_run = store.get_run(run.id).await.unwrap();
+        assert_eq!(stored_run.config.team, vec![ann.id, bob.id]);
+        assert_eq!(stored_run.config.worker, bob.id);
+
+        // Background schedule reaches BlockingWorkspaces::create and finishes after release.
+        tokio::time::timeout(Duration::from_secs(2), ws.create_started.notified())
+            .await
+            .expect("background schedule should start");
+        ws.create_release.notify_one();
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let current = store.get_task(task.id).await.unwrap();
+                if current.status == TaskStatus::Running {
+                    assert_eq!(current.assignee, Some(bob.id));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("task should dispatch after schedule unblocks");
+    }
+
+    #[tokio::test]
+    async fn set_work_team_returns_immediately_even_when_run_lock_is_held() {
+        let (_home, store, _ws, orchestrator, work, run, task, ann, bob) =
+            setup_team_fixture(false).await;
+
+        let guard = orchestrator.lock_run(run.id).await;
+        let started = std::time::Instant::now();
+        let updated = orchestrator
+            .set_work_team(work.id, vec![ann.id, bob.id], Some(bob.id))
+            .await
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(updated.team, vec![ann.id, bob.id]);
+        assert_eq!(store.get_work(work.id).await.unwrap().team, vec![ann.id, bob.id]);
+
+        drop(guard);
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let stored_run = store.get_run(run.id).await.unwrap();
+                let current = store.get_task(task.id).await.unwrap();
+                if stored_run.config.team == vec![ann.id, bob.id]
+                    && current.status == TaskStatus::Running
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("background task should sync run config and dispatch once lock is released");
     }
 }

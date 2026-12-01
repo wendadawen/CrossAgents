@@ -1,0 +1,490 @@
+//! Run creation, work-round carryovers, and candidate session/chat discovery.
+
+use std::path::Path;
+
+use chrono::Utc;
+use crossagents_core::{
+    AgentKey, CoreError, Envelope, EventKind, HumanItemKind, LeadPlace, MessageSource, NoteScope,
+    Run, RunId, RunMode, RunStatus, WorkspaceVcs,
+};
+
+use crate::brief;
+
+use super::{COPIED_LEAD_NOTE, NewRun, NotReady, Orchestrator, SessionCandidate, first_line, renew_for_round, short};
+
+impl Orchestrator {
+    pub async fn create_run(&self, new: NewRun) -> Result<Run, CoreError> {
+        self.create_run_with_choice(new, None, false).await
+    }
+
+    pub async fn create_run_with_choice(
+        &self,
+        new: NewRun,
+        fresh: Option<bool>,
+        restore: bool,
+    ) -> Result<Run, CoreError> {
+        if new.origin_chat_id == Some(new.planner) && fresh != Some(true) {
+            return Err(CoreError::Conflict(
+                "a conversation's child run needs a fresh lead".into(),
+            ));
+        }
+        self.create_run_for_work(new, fresh, restore, None).await
+    }
+
+    pub async fn create_run_for_work(
+        &self,
+        new: NewRun,
+        fresh: Option<bool>,
+        restore: bool,
+        work_id: Option<crossagents_core::WorkId>,
+    ) -> Result<Run, CoreError> {
+        self.create_run_for_work_from(new, fresh, restore, work_id, false)
+            .await
+    }
+
+    pub(crate) async fn create_run_for_work_from(
+        &self,
+        new: NewRun,
+        fresh: Option<bool>,
+        restore: bool,
+        work_id: Option<crossagents_core::WorkId>,
+        from_base: bool,
+    ) -> Result<Run, CoreError> {
+        self.create_run_for_work_from_checked(new, fresh, restore, work_id, from_base, None)
+            .await
+    }
+
+    pub(crate) async fn create_run_for_work_from_checked(
+        &self,
+        new: NewRun,
+        fresh: Option<bool>,
+        restore: bool,
+        work_id: Option<crossagents_core::WorkId>,
+        from_base: bool,
+        source: Option<(RunId, crossagents_core::AgentId)>,
+    ) -> Result<Run, CoreError> {
+        let _work_guard = if let Some(id) = work_id {
+            Some(self.lock_card(&format!("work:{id}")).await)
+        } else {
+            None
+        };
+        if let Some(id) = work_id {
+            let work = self.store.get_work(id).await?;
+            if let Some((source_id, lead)) = source {
+                let runs = self.store.list_runs().await?;
+                let latest = runs.iter().find(|run| run.work_id == Some(id));
+                if work.lead != lead
+                    || new.planner != lead
+                    || !latest.is_some_and(|run| {
+                        run.id == source_id && run.planner == lead && run.status.is_terminal()
+                    })
+                {
+                    return Err(CoreError::Conflict(
+                        "the source round or work lead changed while the next round was scheduled"
+                            .into(),
+                    ));
+                }
+                let agent = self.store.get_agent(&AgentKey::Id(lead)).await?;
+                if agent.archived_at.is_some()
+                    || !self
+                        .tools_for(&agent)
+                        .await
+                        .iter()
+                        .any(|tool| tool.name == "run_next")
+                {
+                    return Err(CoreError::Conflict(
+                        "the lead's access changed while the next round was scheduled".into(),
+                    ));
+                }
+            }
+            if let Some(open) = self
+                .store
+                .list_runs()
+                .await?
+                .into_iter()
+                .find(|r| r.work_id == Some(id) && !r.status.is_terminal())
+            {
+                return Err(CoreError::Conflict(format!(
+                    "work {id} already has open run {} ({})",
+                    open.id, open.title
+                )));
+            }
+        }
+        let previous = self
+            .store
+            .list_runs()
+            .await?
+            .into_iter()
+            .find(|r| work_id.is_some() && r.work_id == work_id);
+        let planner = self.store.get_agent(&AgentKey::Id(new.planner)).await?;
+        self.store
+            .get_agent(&AgentKey::Id(new.config.worker))
+            .await?;
+        if let Some(reviewer) = new.config.reviewer {
+            self.store.get_agent(&AgentKey::Id(reviewer)).await?;
+        }
+        if new.request.trim().is_empty() {
+            return Err(CoreError::Conflict("the request is empty".into()));
+        }
+        // The planner's workspace, not where it works now (a run's checkout, say).
+        let repo = new
+            .repo
+            .clone()
+            .unwrap_or_else(|| planner.home().to_path_buf());
+        let mut new = new;
+        let team = self.gather_team(&new.config).await?;
+        new.config.team = team.iter().map(|a| a.id).collect();
+        // A directory outside version control has its lead and its work in it; a repository
+        // follows the person's choice. `in_place` marks a directory with no branch of the
+        // hub's at all.
+        let versioned = self.workspaces.versioned(&repo).await;
+        let mode = if versioned {
+            match new.lead_place {
+                LeadPlace::InPlace => RunMode::in_place(WorkspaceVcs::Git),
+                LeadPlace::Worktree => RunMode::worktree(),
+            }
+        } else {
+            RunMode::in_place(WorkspaceVcs::None)
+        };
+        let in_place = mode.vcs == WorkspaceVcs::None;
+        let base_branch = if let Some(old) = previous.as_ref().filter(|r| r.works_in_checkout()) {
+            let tasks = self.store.list_tasks(old.id).await?;
+            if !from_base
+                && old.landed.is_none()
+                && matches!(old.status, RunStatus::Completed | RunStatus::Failed)
+                && self.has_changes(old, &tasks).await?
+            {
+                old.branch.clone()
+            } else {
+                self.round_base(old).await?.0
+            }
+        } else if !versioned {
+            String::new()
+        } else if let Some(base) = new.base_branch.clone() {
+            base
+        } else {
+            self.workspaces.current_branch(&repo).await?
+        };
+        let id = RunId::new();
+        let now = Utc::now();
+        let mut run = Run {
+            origin_chat_id: new.origin_chat_id,
+            work_id,
+            continuation: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            id,
+            title: new.title.unwrap_or_else(|| first_line(&new.request, 60)),
+            request: new.request,
+            planner: planner.id,
+            status: RunStatus::Planning,
+            config: new.config,
+            repo: repo.clone(),
+            base_branch: base_branch.clone(),
+            branch: if !versioned || mode.lead == LeadPlace::InPlace {
+                // In place, the person's own branch is the branch: the hub makes none.
+                String::new()
+            } else if let Some(old) = &previous {
+                format!(
+                    "crossagents/{}-round-{}",
+                    self.integration_key(old),
+                    short(id)
+                )
+            } else {
+                format!("crossagents/{}", short(id))
+            },
+            in_place,
+            mode,
+            note: None,
+            plan: Vec::new(),
+            lead_note: previous.as_ref().and_then(|r| r.lead_note.clone()),
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        if versioned && !run.branch.is_empty() {
+            let original = run.branch.clone();
+            let mut suffix = 2;
+            while self.workspaces.has_branch(&repo, &run.branch).await {
+                run.branch = format!("{original}-{suffix}");
+                suffix += 1;
+            }
+        }
+        run.config.max_attempts = run.config.max_attempts.max(1);
+        let reused = previous
+            .as_ref()
+            .is_some_and(|old| old.works_in_checkout() && self.integration_path(old).exists());
+        // The previous round's checkout can be gone (an explicit cleanup released it): the
+        // round still starts from its branch, but the lead's session lived in a directory
+        // that no longer exists, so a copy continues there instead of moving it.
+        let previous_home = previous
+            .as_ref()
+            .is_some_and(|old| old.works_in_checkout() && self.integration_path(old).exists());
+        if reused {
+            // Claim the same session before touching its checkout. No place/copy is needed.
+            self.lead_self(&run, &planner, restore, source.is_some())
+                .await?;
+            if let Err(err) = self
+                .switch_round(&self.integration_path(&run), &run.branch, &base_branch)
+                .await
+            {
+                self.store.release_agent(planner.id, run.id).await?;
+                return Err(err);
+            }
+        } else if mode.lead == LeadPlace::Worktree {
+            self.ws_for(&run)
+                .create(
+                    &repo,
+                    &run.branch,
+                    &base_branch,
+                    &self.integration_path(&run),
+                )
+                .await?;
+        }
+        // What the project says a fresh checkout needs before anyone works in it
+        // (dependencies). A reused checkout and a run whose lead
+        // works in the person's own directory are not fresh: nothing to prepare, and nothing
+        // of the hub's to run there.
+        let setup = if mode.lead == LeadPlace::InPlace || reused {
+            None
+        } else {
+            Some(
+                crate::setup::prepare(
+                    &self.integration_path(&run),
+                    &self.config.worktrees,
+                    &self.config.locks,
+                    self.config.shims.as_deref(),
+                    &self.config.tool_dirs,
+                )
+                .await,
+            )
+        };
+        // The lead works in the run's own checkout: what it changes stays on the run branch
+        // until it is landed. In place, it works where it is: the
+        // agent itself, claimed as it is, no copy and no move.
+        let _dir_guard = if mode.lead == LeadPlace::InPlace {
+            // Read the directory's occupancy and record this run in it as one step, so that
+            // a second run for the same checkout cannot find it free meanwhile.
+            let guard = Some(self.dir_gate(&repo).await);
+            self.dir_free(&repo, None).await?;
+            guard
+        } else {
+            None
+        };
+        let lead = if mode.lead == LeadPlace::InPlace {
+            self.claim_in_place(&run, &planner).await
+        } else if reused {
+            Ok((planner.clone(), false))
+        } else if (previous.is_some() && previous_home) || fresh == Some(false) {
+            self.lead_self(&run, &planner, restore, source.is_some())
+                .await
+        } else if fresh == Some(true) {
+            self.fresh_lead(&planner, run.id, &self.integration_path(&run))
+                .await
+        } else {
+            self.lead_in(&planner, run.id, &self.integration_path(&run))
+                .await
+        };
+        let (lead, copied) = match lead {
+            Ok(lead) => lead,
+            Err(err) => {
+                if !in_place && !reused {
+                    self.remove_integration(&run).await;
+                }
+                return Err(err);
+            }
+        };
+        run.planner = lead.id;
+        if copied {
+            run.lead_note = Some(COPIED_LEAD_NOTE.into());
+        }
+        if let Err(err) = self.store.insert_run(&run).await {
+            if reused {
+                self.store.release_agent(planner.id, run.id).await?;
+            } else {
+                self.let_go_run(run.id).await;
+            }
+            return Err(err);
+        }
+        self.publish(EventKind::RunCreated {
+            run: Box::new(run.clone()),
+        })
+        .await;
+        if let Some(id) = work_id {
+            let mut work = self.store.get_work(id).await?;
+            work.lead = run.planner;
+            work.updated_at = Utc::now();
+            self.store.update_work(&work).await?;
+            self.publish(EventKind::WorkUpdated { work }).await;
+        }
+        // The request is the person's; the roster and ids are facts the lead needs.
+        let mut sessions = self.sessions_section(&run.repo, run.planner).await;
+        let rounds: Vec<_> = self
+            .store
+            .list_runs()
+            .await?
+            .into_iter()
+            .filter(|r| work_id.is_some() && r.work_id == work_id && r.id != run.id)
+            .take(5)
+            .collect();
+        sessions.push_str(&brief::previous_rounds(&rounds));
+        let checkout = self.integration_path(&run);
+        let env = crate::workspace::worktree_run_env(&self.config.worktrees, &checkout);
+        // A round the lead started itself is not a message from the person: what they said is
+        // already in the conversation.
+        let kickoff_from = if source.is_some() {
+            MessageSource::Orchestrator {
+                run_id: run.id,
+                task_id: None,
+            }
+        } else {
+            MessageSource::Human
+        };
+        // Who is on a task now, so the lead sees who is idle.
+        let busy = self.current_tasks().await.unwrap_or_default();
+        let mut kickoff_text = brief::kickoff(
+            &run,
+            &team,
+            run.config.worker,
+            &crate::project::run_checks(&checkout),
+            env.as_ref(),
+            &sessions,
+            &busy,
+        );
+        // A round the lead asked for starts from its previous round's handoff: the facts a new
+        // session starts from, read from the hub's records (brief::handoff).
+        if let Some((previous, _)) = source {
+            let handoff = match self.carryover(previous).await {
+                Ok(carry) => brief::handoff(&run.request, &carry),
+                Err(err) => format!(
+                    "\n\nHandoff: the hub could not read round {previous}'s records ({err}); look at it before you continue."
+                ),
+            };
+            kickoff_text.push_str(&handoff);
+        }
+        // A checkout the hub could not prepare says so in the kickoff, not only in a log
+        if let Some(note) = setup.as_ref().and_then(crate::setup::Prepared::note) {
+            kickoff_text.push_str("\n\n");
+            kickoff_text.push_str(&note);
+        }
+        let kickoff = Envelope {
+            attachments: new.attachments,
+            ..Envelope::new(kickoff_from, kickoff_text)
+        };
+        let host = self.host.clone();
+        let lead = run.planner;
+        // A round the lead asked for opens a new session. The lead is idle when the round
+        // starts from a scheduled run_next; in the direct path the turn that asked is still
+        // running, so the renewal waits for it. Subscribed before the spawn, so no turn end is
+        // missed between the two.
+        let renewal = source
+            .is_some()
+            .then(|| (self.bus.subscribe(), self.round_wait_limit()));
+        tokio::spawn(async move {
+            if let Some((events, limit)) = renewal {
+                let _ = renew_for_round(host.as_ref(), events, lead, limit).await;
+            }
+            if let Err(err) = host.send_envelope(lead, kickoff, false).await {
+                tracing::warn!(agent = %lead, error = %err, "cannot deliver the kickoff");
+            }
+        });
+        Ok(run)
+    }
+
+    async fn switch_round(&self, path: &Path, branch: &str, base: &str) -> Result<(), CoreError> {
+        if !self.workspaces.uncommitted(path).await?.is_empty() {
+            return Err(CoreError::Conflict("the retained checkout has uncommitted changes; commit them on the previous round before starting the next round".into()));
+        }
+        self.workspaces.create_branch(path, branch, base).await
+    }
+
+    /// What a round handed on from `previous` carries (`brief::handoff`): its records, and the
+    /// team's constraints as the team note holds them.
+    async fn carryover(&self, previous: RunId) -> Result<brief::Carryover, CoreError> {
+        let previous = self.store.get_run(previous).await?;
+        let constraints = self
+            .store
+            .get_note(NoteScope::Team, None, brief::CONSTRAINTS_NOTE)
+            .await?
+            .map(|note| note.text);
+        // Open questions only: a notice is for reading, and nothing waits on it.
+        let waiting = self
+            .store
+            .list_human_items(true)
+            .await?
+            .into_iter()
+            .filter(|item| item.run_id == Some(previous.id) && item.kind == HumanItemKind::Question)
+            .map(|item| item.text)
+            .collect();
+        Ok(brief::Carryover {
+            previous,
+            constraints,
+            waiting,
+        })
+    }
+
+    /// Workspace sessions in recent-use order, with advisory availability for a lead.
+    pub async fn session_candidates(
+        &self,
+        repo: &Path,
+    ) -> Result<Vec<SessionCandidate>, CoreError> {
+        let mut result = Vec::new();
+        let needs_move = self.workspaces.versioned(repo).await;
+        for s in self.workspace_sessions(repo, None).await? {
+            // What blocks use comes first, so a session that is both busy and archived reads
+            // as busy: restoring it would not help.
+            let reason = if s.busy_with.is_some() {
+                Some(NotReady::Busy)
+            } else if needs_move && !self.host.can_move(&s.agent).await {
+                Some(NotReady::CannotMove)
+            } else if s.agent.archived_at.is_some() {
+                Some(NotReady::Archived)
+            } else {
+                None
+            };
+            result.push(SessionCandidate {
+                agent: s.agent,
+                state: s.state.to_owned(),
+                busy_with: s.busy_with,
+                last_execution: s.last,
+                reason,
+            });
+        }
+        Ok(result)
+    }
+
+    /// The standalone chats, each in its own directory under `chats`, newest first: where
+    /// "carry on that chat" is picked from when no workspace is chosen. A chat never moves,
+    /// so only a run holding it or its archive stands in the way.
+    pub async fn chat_candidates(&self, chats: &Path) -> Result<Vec<SessionCandidate>, CoreError> {
+        let mut result = Vec::new();
+        for agent in self.store.list_agents().await? {
+            if !agent.home().starts_with(chats) {
+                continue;
+            }
+            let claim = self.store.claim_of(agent.id).await?;
+            let busy_with = match &claim {
+                Some(claim) => Some(self.held_by(&agent, claim).await),
+                None => None,
+            };
+            let (state, reason) = match (&busy_with, agent.archived_at) {
+                (Some(_), _) => ("busy", Some(NotReady::Busy)),
+                (None, Some(_)) => ("archived", Some(NotReady::Archived)),
+                (None, None) => ("idle", None),
+            };
+            result.push(SessionCandidate {
+                agent,
+                state: state.to_owned(),
+                busy_with,
+                last_execution: None,
+                reason,
+            });
+        }
+        result.sort_by_key(|c| std::cmp::Reverse(c.agent.created_at));
+        Ok(result)
+    }
+}
