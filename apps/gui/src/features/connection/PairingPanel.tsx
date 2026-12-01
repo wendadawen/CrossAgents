@@ -13,9 +13,10 @@ export type PairingPanelProps = {
   canScanQr: boolean;
   onPairCode: (code: string, name: string) => Promise<void>;
   onSubscribePairStep: (listener: (step: PairStep) => void) => () => void;
+  onCancel?: () => void;
 };
 
-export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep }: PairingPanelProps) {
+export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep, onCancel }: PairingPanelProps) {
   const [code, setCode] = useState("");
   const [name, setName] = useState(state.defaultDeviceName);
   const [busy, setBusy] = useState(false);
@@ -46,6 +47,7 @@ export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep
     const off = onSubscribePairStep(setStep);
     try {
       await onPairCode(code.trim(), name.trim() || state.defaultDeviceName);
+      setCode("");
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       setFailure({ error, next: codeFailure(error) });
@@ -58,22 +60,26 @@ export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep
 
   const index = codeStepIndex(step);
   return (
-    <section className="settings-section" data-section="join">
-      <div className="settings-head">
-        <h2 className="title-with-tip">
-          {state.remote ? "配对另一台主机" : "连接主机"}
+    <div className={`setting-card ${styles.pairingWrap}`} data-section="join">
+      <div className={styles.pairingHead}>
+        <h3 className={`title-with-tip ${styles.pairingTitle}`}>
+          配对新主机
           <InfoTip text="粘贴配对码即可加密连接，无需配置端口。" />
-        </h2>
+        </h3>
+        {onCancel && (
+          <button type="button" className="ghost small" disabled={busy} onClick={onCancel}>
+            取消
+          </button>
+        )}
       </div>
-      <div className="setting-card">
-        <form className="form conn-form" onSubmit={pair}>
-          <ol className="guide-steps">
-            <li>
-              <div className="guide-step-title">
-                在中心生成配对码
-                <InfoTip text="在中心打开「设置 → 连接 → 共享本机」生成；无界面主机运行 crossagents link on && crossagents link invite。" />
-              </div>
-            </li>
+      <form className="form conn-form" onSubmit={pair}>
+        <ol className="guide-steps">
+          <li>
+            <div className="guide-step-title">
+              在目标主机生成配对码
+              <InfoTip text="在桌面端打开「设置 → 主机与连接 → 共享本机」生成；无界面主机运行 crossagents link on && crossagents link invite。" />
+            </div>
+          </li>
             <li>
               <div className="guide-step-title">{canScanQr ? "粘贴或扫码填入配对码" : "粘贴配对码"}</div>
               {canScanQr && (
@@ -154,7 +160,6 @@ export function PairingPanel({ state, canScanQr, onPairCode, onSubscribePairStep
             />
           </Suspense>
         )}
-      </div>
-    </section>
+    </div>
   );
 }

@@ -35,11 +35,11 @@ export function useHomePrefs(isRemoteNode: boolean) {
   useEffect(() => {
     const onMode = (e: Event) => {
       const m = (e as CustomEvent<unknown>).detail;
-      if (isMode(m)) setModeState(m);
+      if (isMode(m) && !(isRemoteNode && m === "run")) setModeState(m);
     };
     window.addEventListener("crossagents:mode", onMode);
     return () => window.removeEventListener("crossagents:mode", onMode);
-  }, []);
+  }, [isRemoteNode]);
 
   const [chatPick, setChatPickState] = useState<Choice | undefined>(() =>
     load(HOME_STORAGE_KEYS.chatModel, undefined, (v) => !!v && typeof v === "object"),

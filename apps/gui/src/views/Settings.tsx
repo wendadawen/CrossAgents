@@ -15,7 +15,6 @@ import {
   Globe,
   Info,
   MonitorSmartphone,
-  Network,
   NotebookPen,
   Palette,
   PanelLeftClose,
@@ -30,7 +29,7 @@ import { navigate, stepBack, useRoute } from "../router";
 import { isImeEvent } from "../lib/ime";
 import { ErrorBox, SettingLabel } from "../components";
 import { useConnectionStatus, useHubInfo, usePlugins, useSharedHubResource, useSharedNetwork } from "../hub";
-import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
+import { useHosts } from "../lib/useHosts";
 import { useFeatureSupport } from "../lib/features";
 import { useIsNarrow } from "../lib/layout";
 import { buildTag } from "../lib/build";
@@ -44,7 +43,6 @@ import { NetworkPage } from "./Network";
 import { ServicesPage } from "./Services";
 import { QuotaSection } from "./Quota";
 import { GitView } from "./Git";
-import { NodesView } from "./NodesView";
 import { HubPage, NotesPage } from "../features/settings";
 import styles from "./Settings.module.css";
 import "../usage.css";
@@ -67,10 +65,9 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
     key: "connect",
     label: "连接与机器",
     pages: [
-      { key: "connection", label: "连接", icon: Cable, hint: "管理连接方式，配对远程中心、开启本机共享或接入外部客户端。" },
+      { key: "connection", label: "主机与连接", icon: Cable, hint: "管理已配对主机，或共享本机供其他设备连接。" },
       { key: "devices", label: "设备", icon: MonitorSmartphone, hint: "管理中心与已配对设备，可改名、调整权限或吊销。" },
       { key: "hub", label: "Hub", icon: Server, hint: "本机后台 Hub：状态、启停、重启换新、日志。" },
-      { key: "nodes", label: "节点", icon: Network, hint: "中心与已接入节点，浏览它们的目录。" },
     ],
   },
   {
@@ -114,7 +111,7 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
   const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter(shown) }));
   const pages = groups.flatMap((g) => g.pages);
   const routePage = page === "models" || page === "agents" ? "services" : page;
-  const normalizedPage = routePage === "proxy" ? "network" : routePage;
+  const normalizedPage = routePage === "proxy" ? "network" : routePage === "nodes" ? "connection" : routePage;
   const current = pages.find((p) => p.key === normalizedPage) ?? pages[0];
   const isNarrow = useIsNarrow();
   const isWide = current.key === "git";
@@ -166,7 +163,7 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
   // Every row says where it stands now; nothing when it is not known yet.
   const network = useSharedNetwork();
-  const remote = useRemoteSnapshot();
+  const { hosts, activeHost, isMultiHost } = useHosts();
   const deviceList = useSharedHubResource(
     isNarrow && devices.show && !devices.disabled ? "devices" : null,
     () => api.listDevices().then((r) => r.devices),
@@ -190,8 +187,7 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
                 : "跟随系统"
           : undefined;
       case "connection":
-        // A phone reaches a hub by pairing: that hub's host. The desktop app is its own hub.
-        return remote ? remote.pairing?.host || undefined : "本机";
+        return activeHost ? (hosts.length > 1 ? `${activeHost.name} · ${hosts.length} 台` : activeHost.name) : undefined;
       case "devices":
         return liveDevices ? `${liveDevices} 台` : undefined;
       case "about":
@@ -266,7 +262,7 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
                 <h1 className={styles.title} title={current.hint}>{current.label}</h1>
               </div>
             )}
-            <SettingsBody page={current.key} rest={rest} />
+            <SettingsBody page={current.key} rest={rest} hostName={isMultiHost ? activeHost?.name : undefined} />
           </div>
         </div>
       </div>
@@ -274,18 +270,17 @@ export function SettingsView({ page, rest = [] }: { page?: string; rest?: string
   );
 }
 
-function SettingsBody({ page, rest }: { page: string; rest: string[] }) {
+function SettingsBody({ page, rest, hostName }: { page: string; rest: string[]; hostName?: string }) {
   switch (page) {
     case "services": return <ServicesPage />;
     case "network": return <NetworkPage />;
     case "connection": return <ConnectionPage />;
     case "devices": return <DevicesPage />;
     case "about": return <AboutPage />;
-    case "usage": return <QuotaSection />;
+    case "usage": return <QuotaSection hostName={hostName} />;
     case "git": return <GitView path={rest[0]} />;
     case "notes": return <NotesPage />;
     case "hub": return <HubPage />;
-    case "nodes": return <NodesView />;
     default: return <AppearancePage />;
   }
 }

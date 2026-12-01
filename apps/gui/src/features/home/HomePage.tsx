@@ -237,7 +237,7 @@ export function HomePage() {
 
   const pickFolder = can.pickFolder ? window.crossagents?.pickFolder : undefined;
 
-  const centreLabel = localNode?.hostname || "中心";
+  const centreLabel = localNode?.hostname || hubSubject(perspective);
   const browseTargetNode = isRemoteNode ? activeRemote.id : "local";
   const browseTargetLabel = isRemoteNode ? activeRemote.name : centreLabel;
   const browseTargetOs = isRemoteNode ? activeRemote.os : localNode?.os;
@@ -393,7 +393,7 @@ export function HomePage() {
           wsTitle={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
           nodeItems={nodeItems}
           nodeLabel={isRemoteNode ? activeRemote.name : centreLabel}
-          nodeTitle={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（中心）`}`}
+          nodeTitle={`执行机器：${isRemoteNode ? `${activeRemote.name}（${activeRemote.os}）` : `${centreLabel}（当前主机）`}`}
           nodeOs={normalizeMachineOs(isRemoteNode ? activeRemote.os : localNode?.os)}
           chatPermLabel={chatPermNow.short}
           chatPermTitle={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}

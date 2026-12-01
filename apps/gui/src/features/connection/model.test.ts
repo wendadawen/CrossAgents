@@ -1,62 +1,79 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConnectionState, RemoteClientSnapshot } from "../../bridge";
+import type { RemoteClientSnapshot } from "../../bridge";
+import type { HostSummary } from "../../hostTypes";
 import {
+  canReconnectHost,
   hostActionErrorText,
-  inferDefaultGoal,
+  hostSecondaryText,
+  hostStatusBadge,
   inviteExpiryState,
-  nodeStatusChip,
   p2pDiagView,
   relayHostLabel,
-  resolveEffectiveState,
   toneChipClass,
 } from "./model.ts";
 
-function remoteState(host = "old-host"): ConnectionState {
+function host(overrides: Partial<HostSummary> = {}): HostSummary {
   return {
-    mode: "remote",
-    bundledHub: true,
-    defaultDeviceName: "Mac",
-    remote: {
-      target: { host, port: 8443 },
-      deviceName: "Laptop",
-      pairedAt: "2026-12-01T00:00:00Z",
-      via: "link",
-    },
-  } as unknown as ConnectionState;
+    id: "h-1",
+    kind: "remote",
+    name: "Mac-Mini",
+    rawHost: "Mac-Mini.local",
+    status: "connected",
+    path: "direct",
+    waitingCount: 0,
+    runningCount: 0,
+    ...overrides,
+  };
 }
 
-test("resolveEffectiveState updates remote host from liveHub hostname when different", () => {
-  const base = remoteState("10.0.0.1");
-  assert.equal(resolveEffectiveState(base, "  mac-studio.local  ").remote?.target.host, "mac-studio.local");
-  assert.equal(resolveEffectiveState(base, "10.0.0.1"), base);
-  assert.equal(resolveEffectiveState(base, "   "), base);
-  const local = { mode: "local", bundledHub: true, defaultDeviceName: "Mac" } as ConnectionState;
-  assert.equal(resolveEffectiveState(local, "other"), local);
+test("hostStatusBadge maps local and remote host states cleanly", () => {
+  assert.deepEqual(hostStatusBadge(host({ id: "local", kind: "local", status: "connected" })), {
+    label: "本机",
+    toneClass: "",
+  });
+  assert.deepEqual(hostStatusBadge(host({ id: "local", kind: "local", status: "offline" })), {
+    label: "离线",
+    toneClass: "danger",
+  });
+  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "direct" })), {
+    label: "P2P 直连",
+    toneClass: "ok",
+  });
+  assert.deepEqual(hostStatusBadge(host({ status: "connected", path: "relay" })), {
+    label: "中继在线",
+    toneClass: "warn",
+  });
+  assert.deepEqual(hostStatusBadge(host({ status: "connecting" })), {
+    label: "连接中",
+    toneClass: "warn",
+  });
+  assert.deepEqual(hostStatusBadge(host({ status: "offline" })), {
+    label: "离线",
+    toneClass: "danger",
+  });
+  assert.deepEqual(hostStatusBadge(host({ status: "revoked" })), {
+    label: "离线",
+    toneClass: "danger",
+  });
 });
 
-test("inferDefaultGoal picks host only when local with bundledHub, unpaired, and not pairing client", () => {
-  assert.equal(inferDefaultGoal({ isPairingClient: false, mode: "local", bundledHub: true, hasPairedRemote: false }), "host");
-  assert.equal(inferDefaultGoal({ isPairingClient: false, mode: "local", bundledHub: true, hasPairedRemote: true }), "join");
-  assert.equal(inferDefaultGoal({ isPairingClient: false, mode: "local", bundledHub: false, hasPairedRemote: false }), "join");
-  assert.equal(inferDefaultGoal({ isPairingClient: true, mode: "local", bundledHub: true, hasPairedRemote: false }), "join");
-  assert.equal(inferDefaultGoal({ isPairingClient: false, mode: "remote", bundledHub: true, hasPairedRemote: true }), "join");
+test("hostSecondaryText and canReconnectHost derive concise factual metadata", () => {
+  assert.equal(hostSecondaryText(host({ status: "offline", reason: "连接超时" })), "连接超时");
+  assert.equal(hostSecondaryText(host({ name: "主力机", alias: "主力机", rawHost: "mac-pro.local" })), "mac-pro");
+  assert.equal(hostSecondaryText(host({ status: "connected", rttMs: 22 })), "RTT 22ms");
+  assert.equal(hostSecondaryText(host({ id: "local", kind: "local", name: "本机", rawHost: "本机" })), undefined);
+
+  assert.equal(canReconnectHost(host({ kind: "local", status: "offline" })), false);
+  assert.equal(canReconnectHost(host({ kind: "remote", status: "connected" })), false);
+  assert.equal(canReconnectHost(host({ kind: "remote", status: "offline" })), true);
+  assert.equal(canReconnectHost(host({ kind: "remote", status: "connecting" })), true);
 });
 
 test("relayHostLabel extracts URL host or falls back to raw text", () => {
   assert.equal(relayHostLabel("https://relay.example.com:8443/path"), "relay.example.com:8443");
   assert.equal(relayHostLabel("not a url"), "not a url");
   assert.equal(relayHostLabel(null), "");
-});
-
-test("nodeStatusChip maps all node statuses cleanly", () => {
-  assert.deepEqual(nodeStatusChip("connected"), { label: "已接入", toneClass: "ok" });
-  assert.deepEqual(nodeStatusChip("connecting"), { label: "接入中", toneClass: "warn" });
-  assert.deepEqual(nodeStatusChip("disabled"), { label: "已关闭", toneClass: "" });
-  assert.deepEqual(nodeStatusChip("unsupported"), { label: "需更新中心", toneClass: "danger" });
-  assert.deepEqual(nodeStatusChip("missing"), { label: "缺少组件", toneClass: "danger" });
-  assert.deepEqual(nodeStatusChip("error: timeout"), { label: "离线", toneClass: "danger" });
-  assert.equal(nodeStatusChip(undefined), undefined);
 });
 
 test("p2pDiagView derives badge, tone, and fallback note", () => {

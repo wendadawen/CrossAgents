@@ -8,6 +8,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { ErrorBox, VendorMark } from "../components";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
+import { useHosts } from "../lib/useHosts";
 import { useNodePlugins, useNodes } from "../nodes";
 import { Dot } from "../ui/Dot";
 import { VendorCliSection } from "./Agents";
@@ -30,6 +31,7 @@ const DETAIL_TABS: { key: ServiceTab; label: string }[] = [
  * quick actions, and the chosen service's CLI / accounts / models tabs underneath.
  */
 export function ServicesPage() {
+  const { activeHost, isMultiHost } = useHosts();
   const nodes = useNodes();
   const remoteNodes = (nodes.data ?? []).filter((n) => !n.local);
   const [selectedNodeId, setSelectedNodeId] = useState<string>("");
@@ -95,9 +97,12 @@ export function ServicesPage() {
     </div>
   );
 
+  const hostScope = isMultiHost && activeHost ? <p className="muted small">当前主机：{activeHost.name}</p> : null;
+
   if (!vendors.length) {
     return (
       <div className="services-page">
+        {hostScope}
         {nodeSelector}
         <ErrorBox error={plugins.error ?? (isRemote ? undefined : quota.error)} />
         {!plugins.data && !plugins.error && <p className="ca-pg-quiet">正在加载</p>}
@@ -123,6 +128,7 @@ export function ServicesPage() {
 
   return (
     <div className="services-page">
+      {hostScope}
       {nodeSelector}
       <ErrorBox error={plugins.error ?? (isRemote ? undefined : quota.error)} />
       {/* The list is the service picker (retains service-tabs hook). */}

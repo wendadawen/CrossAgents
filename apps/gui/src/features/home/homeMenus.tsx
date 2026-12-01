@@ -87,11 +87,11 @@ export function buildWorkspaceMenuItems(input: {
           {
             kind: "item",
             key: "path",
-            label: isRemoteNode && activeRemote ? `手动输入 ${activeRemote.name} 路径…` : "手动输入中心路径…",
+            label: isRemoteNode && activeRemote ? `手动输入 ${activeRemote.name} 路径…` : `手动输入 ${browseTargetLabel} 路径…`,
             sub:
               isRemoteNode && activeRemote
                 ? `这个路径在 ${activeRemote.name}（${activeRemote.os}）上`
-                : "这个路径在中心那台机器上；建 agent 时 hub 会校验",
+                : `这个路径在 ${browseTargetLabel} 上`,
             icon: <Icon name="folder" size={14} />,
             onPick: onOpenPathEntry,
           } satisfies MenuItem,

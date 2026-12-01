@@ -1,8 +1,4 @@
-// 设置 → 连接 (docs/ARCHITECTURE.md): which hub this window talks to, and guided ways
-// to join two machines: this one is the centre (turn on the built-in hole punching and hand out
-// a one-time pairing code), or this one joins a centre (paste the code). The
-// token never reaches this page: pairing runs in the main process (`bridge.connection`), and a
-// switch reloads the window.
+// 设置 → 主机与连接: Multi-Hub host pool management, inline pairing, and desktop host sharing.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DeviceLevel } from "@bindings/DeviceLevel";
@@ -10,18 +6,16 @@ import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
 import { ApiError, api, errorText } from "../../api";
 import type { ConnectionState, CrossAgentsBridge, RemoteClientBridge } from "../../bridge";
-import { InfoTip } from "../../components";
-import { useHubInfo } from "../../hub";
 import { useFeatureSupport } from "../../lib/features";
 import { useConnectionState } from "../../lib/useConnection";
+import { useHosts } from "../../lib/useHosts";
 import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
-import { useArmed } from "../../parts";
 import { usePlatform } from "../../platform";
 import { HostGuide } from "./HostGuide";
-import { hostActionErrorText, inferDefaultGoal, resolveEffectiveState, type Goal } from "./model";
-import { PairedCenterCard } from "./PairedCenterCard";
+import { HostPoolCard } from "./HostPoolCard";
+import { hostActionErrorText } from "./model";
 import { PairingPanel } from "./PairingPanel";
-import { CurrentConnectionCard, RemoteTunnelDiagnostics } from "./TunnelStatus";
+import { RemoteTunnelDiagnostics } from "./TunnelStatus";
 
 type Bridge = NonNullable<CrossAgentsBridge["connection"]>;
 
@@ -37,7 +31,7 @@ export function ConnectionPage({ client }: ConnectionPageProps) {
     return (
       <section className="settings-section">
         <p className="settings-lead">
-          浏览器仅支持连接当前中心；配对远程中心请使用桌面端或手机 App。
+          浏览器仅支持连接当前主机；配对远程主机请使用桌面端或手机 App。
         </p>
       </section>
     );
@@ -57,24 +51,13 @@ function ConnectionContent({
 }) {
   const { can } = usePlatform();
   const isPairingClient = can.pairing;
-  const hubInfo = useHubInfo();
+  const { hosts, activeHostId, switchHost, renameHost, reconnectHost, forgetHost } = useHosts();
   const remoteSnapshot = useRemoteSnapshot();
   const linkSupport = useFeatureSupport("link");
-  const liveHost = state.mode === "remote" ? hubInfo.data?.machine?.hostname?.trim() : undefined;
-  const effectiveState = resolveEffectiveState(state, liveHost);
-  const paired = effectiveState.remote;
 
-  const [goal, setGoal] = useState<Goal>(() =>
-    inferDefaultGoal({
-      isPairingClient,
-      mode: state.mode,
-      bundledHub: state.bundledHub,
-      hasPairedRemote: !!paired,
-    }),
-  );
+  const [pairingOpen, setPairingOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const forget = useArmed();
 
   // Host guide state & hub link API calls (kept in *Page.tsx).
   const [linkStatus, setLinkStatus] = useState<LinkStatus>();
@@ -89,9 +72,8 @@ function ConnectionContent({
 
   const canLoadHostLink =
     !isPairingClient &&
-    goal === "host" &&
-    effectiveState.mode === "local" &&
-    !!effectiveState.bundledHub &&
+    state.mode === "local" &&
+    !!state.bundledHub &&
     (!linkSupport.known || linkSupport.show);
 
   const loadLinkStatus = useCallback(
@@ -128,6 +110,7 @@ function ConnectionContent({
       await run();
     } catch (err) {
       setActionError(errorText(err));
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -166,48 +149,45 @@ function ConnectionContent({
       },
     );
 
+  const showPairing = pairingOpen || hosts.length === 0;
+
   return (
     <>
-      <CurrentConnectionCard state={effectiveState} />
+      <HostPoolCard
+        hosts={hosts}
+        activeHostId={activeHostId}
+        busy={busy}
+        actionError={actionError}
+        pairingOpen={showPairing}
+        canTogglePairing={hosts.length > 0}
+        onTogglePairing={() => setPairingOpen((open) => !open)}
+        onSwitchHost={(hostId) => void act(() => switchHost(hostId, "#/settings/connection")).catch(() => {})}
+        onRenameHost={(hostId, alias) => act(() => renameHost(hostId, alias))}
+        onReconnectHost={(hostId) => void act(() => reconnectHost(hostId)).catch(() => {})}
+        onForgetHost={(hostId) => void act(() => forgetHost(hostId)).catch(() => {})}
+        pairingPanel={
+          showPairing ? (
+            <PairingPanel
+              state={state}
+              canScanQr={isPairingClient}
+              onCancel={hosts.length > 0 ? () => setPairingOpen(false) : undefined}
+              onPairCode={async (code, name) => {
+                try {
+                  await bridge.pairCode(code, name);
+                  setPairingOpen(false);
+                } catch (err) {
+                  throw new Error(errorText(err));
+                }
+              }}
+              onSubscribePairStep={(listener) => bridge.onPairStep(listener)}
+            />
+          ) : undefined
+        }
+      />
 
-      {!isPairingClient && (
-        <section className="settings-section" data-section="guide">
-          <div className="settings-head">
-            <h2>要做什么</h2>
-          </div>
-          <div className="guide-goals" role="tablist" aria-label="要做什么">
-            <button type="button" role="tab" aria-selected={goal === "join"} className={goal === "join" ? "active" : ""} data-action="goal-join" onClick={() => setGoal("join")}>
-              <span className="guide-goal-title">
-                连接主机
-                <InfoTip focusable={false} text="连到另一台中心，并自动接入本机 CLI" />
-              </span>
-            </button>
-            <button type="button" role="tab" aria-selected={goal === "host"} className={goal === "host" ? "active" : ""} data-action="goal-host" onClick={() => setGoal("host")}>
-              <span className="guide-goal-title">
-                共享本机
-                <InfoTip focusable={false} text="将本机设为中心，生成配对码供其他设备连接" />
-              </span>
-            </button>
-          </div>
-        </section>
-      )}
-
-      {isPairingClient || goal === "join" ? (
-        <PairingPanel
-          state={effectiveState}
-          canScanQr={isPairingClient}
-          onPairCode={async (code, name) => {
-            try {
-              await bridge.pairCode(code, name);
-            } catch (err) {
-              throw new Error(errorText(err));
-            }
-          }}
-          onSubscribePairStep={(listener) => bridge.onPairStep(listener)}
-        />
-      ) : (
+      {!isPairingClient && state.bundledHub && (
         <HostGuide
-          state={effectiveState}
+          state={state}
           linkSupported={{ known: linkSupport.known, show: linkSupport.show }}
           status={linkStatus}
           invite={invite}
@@ -215,6 +195,8 @@ function ConnectionContent({
           onInviteLevelChange={setInviteLevel}
           error={hostError}
           busy={hostBusy}
+          switchBusy={busy}
+          onSwitchLocal={() => void act(() => switchHost("local", "#/settings/connection")).catch(() => {})}
           relay={relay}
           onRelayChange={(value) => {
             relayTouched.current = true;
@@ -227,23 +209,6 @@ function ConnectionContent({
           onTurnOn={turnOnLink}
           onTurnOff={turnOffLink}
           onCreateInvite={createInvite}
-        />
-      )}
-
-      {paired && (
-        <PairedCenterCard
-          state={effectiveState}
-          paired={paired}
-          isPairingClient={isPairingClient}
-          hasShareNodeToggle={!!bridge.setShareNode}
-          busy={busy}
-          forgetArmed={forget.armed}
-          actionError={actionError}
-          onUseLocal={() => void act(() => bridge.use("local"))}
-          onUseRemote={() => void act(() => bridge.use("remote"))}
-          onReconnect={() => void act(() => bridge.reconnect())}
-          onToggleShareNode={(enabled) => void act(() => bridge.setShareNode!(enabled))}
-          onForgetClick={() => forget.click(() => void act(() => bridge.forget()))}
         />
       )}
 

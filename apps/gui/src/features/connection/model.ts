@@ -1,32 +1,12 @@
-// Pure view-model & state helpers for 设置 → 连接.
+// Pure view-model & state helpers for 设置 → 主机与连接.
 // Zero React, DOM, or data-layer imports.
 
 import type { LinkInvite } from "@bindings/LinkInvite";
-import type { ConnectionState, RemoteClientSnapshot } from "../../bridge";
+import type { RemoteClientSnapshot } from "../../bridge";
+import type { HostSummary } from "../../hostTypes";
 import type { Tone } from "../../lib/connection.ts";
+import { cleanHostName } from "../../lib/hosts.ts";
 import { countdown } from "../../lib/link.ts";
-import { when } from "../../lib/time.ts";
-
-/** What the person came to do: join a centre, or let other machines join this one. */
-export type Goal = "join" | "host";
-
-export function resolveEffectiveState(state: ConnectionState, liveHost?: string | null): ConnectionState {
-  const host = liveHost?.trim();
-  if (state.mode === "remote" && state.remote && host && host !== state.remote.target.host) {
-    return { ...state, remote: { ...state.remote, target: { ...state.remote.target, host } } };
-  }
-  return state;
-}
-
-export function inferDefaultGoal(input: {
-  isPairingClient: boolean;
-  mode: ConnectionState["mode"];
-  bundledHub?: boolean;
-  hasPairedRemote: boolean;
-}): Goal {
-  const canHost = !input.isPairingClient && input.mode === "local" && !!input.bundledHub;
-  return canHost && !input.hasPairedRemote ? "host" : "join";
-}
 
 export function relayHostLabel(url?: string | null): string {
   if (!url) return "";
@@ -44,29 +24,41 @@ export function toneChipClass(tone: Tone): "danger" | "warn" | "ok" | "" {
   return "";
 }
 
-export function nodeStatusChip(nodeStatus?: string): { label: string; toneClass: "ok" | "danger" | "warn" | "" } | undefined {
-  if (!nodeStatus) return undefined;
-  const toneClass =
-    nodeStatus === "connected"
-      ? "ok"
-      : nodeStatus === "unsupported" || nodeStatus === "missing" || nodeStatus.startsWith("error")
-        ? "danger"
-        : nodeStatus === "connecting"
-          ? "warn"
-          : "";
-  const label =
-    nodeStatus === "connected"
-      ? "已接入"
-      : nodeStatus === "connecting"
-        ? "接入中"
-        : nodeStatus === "disabled"
-          ? "已关闭"
-          : nodeStatus === "unsupported"
-            ? "需更新中心"
-            : nodeStatus === "missing"
-              ? "缺少组件"
-              : "离线";
-  return { label, toneClass };
+export function hostStatusBadge(host: HostSummary): { label: string; toneClass: "ok" | "warn" | "danger" | "" } {
+  if (host.kind === "local") {
+    return host.status === "offline"
+      ? { label: "离线", toneClass: "danger" }
+      : { label: "本机", toneClass: "" };
+  }
+  switch (host.status) {
+    case "connecting":
+      return { label: "连接中", toneClass: "warn" };
+    case "offline":
+    case "revoked":
+      return { label: "离线", toneClass: "danger" };
+    case "connected":
+      return host.path === "relay"
+        ? { label: "中继在线", toneClass: "warn" }
+        : { label: "P2P 直连", toneClass: "ok" };
+  }
+}
+
+export function hostSecondaryText(host: HostSummary): string | undefined {
+  if ((host.status === "offline" || host.status === "revoked" || host.status === "connecting") && host.reason?.trim()) {
+    return host.reason.trim();
+  }
+  if (host.alias?.trim() && host.rawHost?.trim()) {
+    const cleaned = cleanHostName(host.rawHost);
+    if (cleaned && cleaned !== host.name) return cleaned;
+  }
+  if (host.kind === "remote" && host.status === "connected" && host.rttMs && host.rttMs > 0) {
+    return `RTT ${host.rttMs}ms`;
+  }
+  return undefined;
+}
+
+export function canReconnectHost(host: HostSummary): boolean {
+  return host.kind === "remote" && (host.status === "offline" || host.status === "connecting");
 }
 
 export function p2pDiagView(ls: RemoteClientSnapshot["linkStatus"]): {
@@ -102,11 +94,6 @@ export function p2pDiagView(ls: RemoteClientSnapshot["linkStatus"]): {
 export function inviteExpiryState(invite: LinkInvite | undefined, now: Date): { left: string; expired: boolean } {
   const left = invite ? countdown(new Date(invite.expires_at), now) : "";
   return { left, expired: !!invite && !left };
-}
-
-export function formatPairedDeviceSummary(paired: NonNullable<ConnectionState["remote"]>): string {
-  const viaSuffix = paired.via === "link" ? " · 内置打洞" : paired.via === "direct" ? " · HTTPS 直连" : "";
-  return `配对设备：${paired.deviceName} · 配对于 ${when(paired.pairedAt)}${viaSuffix}`;
 }
 
 export function hostActionErrorText(message: string, isForbidden: boolean): string {

@@ -29,7 +29,7 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 }
 
 /** 用量: one card per account — what is left in each limit window and when it resets. */
-export function QuotaSection() {
+export function QuotaSection({ hostName }: { hostName?: string } = {}) {
   const quota = useQuota();
   const nodes = useSharedNodes();
   const perspective = useHubPerspective();
@@ -38,7 +38,7 @@ export function QuotaSection() {
 
   return (
     <section className="quota-section">
-      {hasRemoteNodes && <p className="muted small">当前显示托管在中心 Hub 上的账号额度。</p>}
+      {(hostName || hasRemoteNodes) && <p className="muted small">{hostName ? `当前主机：${hostName}` : "当前显示托管在中心 Hub 上的账号额度。"}</p>}
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
         <p className="muted quota-empty">还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>

@@ -3,8 +3,7 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
 import type { ConnectionState } from "../../bridge";
-import { CopyButton, ErrorBox, Field, InfoTip } from "../../components";
-import { targetWords } from "../../lib/connection";
+import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../../components";
 import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../PairingQr";
 import { inviteExpiryState, toneChipClass } from "./model";
@@ -18,6 +17,8 @@ export type HostGuideProps = {
   onInviteLevelChange: (level: DeviceLevel) => void;
   error?: string;
   busy: boolean;
+  switchBusy?: boolean;
+  onSwitchLocal?: () => void;
   relay: string;
   onRelayChange: (value: string) => void;
   advanced: boolean;
@@ -38,6 +39,8 @@ export function HostGuide({
   onInviteLevelChange,
   error,
   busy,
+  switchBusy,
+  onSwitchLocal,
   relay,
   onRelayChange,
   advanced,
@@ -68,8 +71,18 @@ export function HostGuide({
         <div className="settings-head">
           <h2>共享本机</h2>
         </div>
-        <div className="notice">
-          当前连接远程中心 {state.remote ? targetWords(state.remote.target) : ""}，请在中心本机生成配对码（无界面运行 <code>crossagents link invite</code>）。
+        <div className="setting-card">
+          <div className="setting-line">
+            <SettingLabel
+              label="生成本机配对码"
+              hint="需先切回本机，才能管理本机共享并生成配对码。"
+            />
+            {onSwitchLocal && (
+              <button type="button" className="primary small" disabled={switchBusy} onClick={onSwitchLocal}>
+                切回本机
+              </button>
+            )}
+          </div>
         </div>
       </section>
     );
@@ -214,7 +227,7 @@ export function HostGuide({
           <li className={invite && !expired ? "now" : ""}>
             <div className="guide-step-title">
               扫码或复制配对码
-              <InfoTip text="手机端扫码连接；电脑端在「设置 → 连接 → 连接主机」粘贴。" />
+              <InfoTip text="手机端扫码连接；电脑端在「设置 → 主机与连接」粘贴。" />
             </div>
             {invite && !expired ? (
               <div className="pairing-invite-layout">

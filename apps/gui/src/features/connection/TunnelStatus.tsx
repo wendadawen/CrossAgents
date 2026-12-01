@@ -1,57 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ConnectionState, RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../../bridge";
+import type { RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../../bridge";
 import { SettingLabel } from "../../components";
-import { connectionWords } from "../../lib/connection";
-import { pathWords } from "../../lib/link";
 import styles from "./Connection.module.css";
-import { formatPairedDeviceSummary, p2pDiagView, relayHostLabel, toneChipClass } from "./model";
-
-export type CurrentConnectionCardProps = {
-  state: ConnectionState;
-};
-
-export function CurrentConnectionCard({ state }: CurrentConnectionCardProps) {
-  const words = connectionWords(state);
-  const paired = state.remote;
-  const path = paired?.via === "link" ? pathWords(state.tunnel) : undefined;
-  return (
-    <section className="settings-section">
-      <div className="settings-head">
-        <h2>现在连的是</h2>
-      </div>
-      <div className="setting-card">
-        <div className="setting-line">
-          <div>
-            {words.mode === "local" ? (
-              <SettingLabel
-                label={words.label}
-                hint={state.bundledHub ? "后台常驻运行，关闭窗口不中断。" : "此安装包未附带中心，仅可连接远程中心。"}
-              />
-            ) : (
-              <>
-                <div className="setting-label">{words.label}</div>
-                <div className="setting-hint">
-                  {paired
-                    ? formatPairedDeviceSummary(paired)
-                    : "配对设备：未知"}
-                </div>
-              </>
-            )}
-            {words.detail && <div className="setting-hint">{words.detail}</div>}
-          </div>
-          <div className="row">
-            {path && (
-              <span className={`chip small ${path.word === "P2P 直连" ? "ok" : ""}`} title={path.title} data-role="path">
-                {path.word}
-              </span>
-            )}
-            <span className={`chip small ${toneChipClass(words.tone)}`}>{words.status}</span>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
+import { p2pDiagView, relayHostLabel } from "./model";
 
 export type RemoteTunnelDiagnosticsProps = {
   client: RemoteClientBridge;

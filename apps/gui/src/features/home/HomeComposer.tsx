@@ -245,7 +245,7 @@ export function HomeComposer({
               aria-checked={mode === "run"}
               disabled={isRemoteNode}
               onClick={() => onModeChange("run")}
-              title={isRemoteNode ? "远程节点只能单人对话，团队请切回中心电脑" : "Leader 拆成任务，分给几个 agent 一起做"}
+              title={isRemoteNode ? "节点仅支持单人对话" : "Leader 拆成任务，分给几个 agent 一起做"}
             >
               团队
             </button>
