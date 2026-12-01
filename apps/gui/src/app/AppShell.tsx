@@ -28,6 +28,7 @@ export type AppShellProps = {
   /** Narrow only: leave the main page (swipe back). */
   onBack: () => void;
   banners?: ReactNode;
+  hostRail?: ReactNode;
   list: ReactNode;
   main: ReactNode;
   panel?: ReactNode;
@@ -68,34 +69,37 @@ export function AppShell(p: AppShellProps) {
   return (
     <div className={`ca-shell frame-host ${p.detail ? "ca-is-detail" : ""}`} ref={registerShellRoot}>
       {p.banners}
-      <div
-        ref={frameRef}
-        className={`frame ${p.listHidden ? "ca-chats-collapsed" : ""} ${p.panelOpen && wide ? "with-drawer" : ""}`.trim()}
-        data-screen={p.screen}
-        data-list={p.listHidden ? "hidden" : "shown"}
-        data-panel={p.panelOpen ? "open" : "closed"}
-      >
+      <div className="frame-body">
+        {desktop && p.hostRail ? <div className="frame-rail">{p.hostRail}</div> : null}
         <div
-          key="list"
-          className={`frame-list ${narrow && p.direction === "pop" && p.transitionKey > 0 ? styles.pop : ""}`.trim()}
+          ref={frameRef}
+          className={`frame ${p.listHidden ? "ca-chats-collapsed" : ""} ${p.panelOpen && wide ? "with-drawer" : ""}`.trim()}
+          data-screen={p.screen}
+          data-list={p.listHidden ? "hidden" : "shown"}
+          data-panel={p.panelOpen ? "open" : "closed"}
         >
-          {p.list}
+          <div
+            key="list"
+            className={`frame-list ${narrow && p.direction === "pop" && p.transitionKey > 0 ? styles.pop : ""}`.trim()}
+          >
+            {p.list}
+          </div>
+          {desktop && !p.listHidden && (
+            <div className="frame-resize frame-resize-list" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
+          )}
+          <div key={p.pageKey} ref={swipe.ref} className={`frame-main ${motion}`.trim()} {...swipe.handlers}>
+            {p.main}
+          </div>
+          <div className="frame-scrim" onClick={p.onClosePanel} aria-hidden="true" />
+          {p.panel ? (
+            <aside className="frame-panel" ref={panelRef} tabIndex={-1} aria-label="面板">
+              {p.panel}
+            </aside>
+          ) : null}
+          {desktop && p.panel && p.panelOpen && (
+            <div className="frame-resize frame-resize-panel" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
+          )}
         </div>
-        {desktop && !p.listHidden && (
-          <div className="frame-resize frame-resize-list" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
-        )}
-        <div key={p.pageKey} ref={swipe.ref} className={`frame-main ${motion}`.trim()} {...swipe.handlers}>
-          {p.main}
-        </div>
-        <div className="frame-scrim" onClick={p.onClosePanel} aria-hidden="true" />
-        {p.panel ? (
-          <aside className="frame-panel" ref={panelRef} tabIndex={-1} aria-label="面板">
-            {p.panel}
-          </aside>
-        ) : null}
-        {desktop && p.panel && p.panelOpen && (
-          <div className="frame-resize frame-resize-panel" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
-        )}
       </div>
       {p.children}
     </div>

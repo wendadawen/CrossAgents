@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { api, getBridge } from "./api";
+import { api } from "./api";
 import { useHubData, useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
@@ -32,15 +32,13 @@ import { HubDown } from "./features/settings";
 import { startHub, useHubControl } from "./lib/hubControl";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 import {
-  consumeProgrammaticHostSwitch,
-  getSavedHostRoute,
+  AddHostModal,
+  HostRail,
   hostIndexFromShortcut,
-  isHostScopedRoute,
-  pendingHostSwitchTarget,
-  saveHostRoute,
   switchHostWithRoute,
+  useHostRouteSync,
   useHosts,
-} from "./lib/useHosts";
+} from "./features/hosts";
 
 export { navigate };
 
@@ -189,37 +187,7 @@ export function App() {
   const { hosts, activeHostId } = useHosts();
   const hostsRef = useRef({ hosts, activeHostId });
   hostsRef.current = { hosts, activeHostId };
-  const trackedHostRouteRef = useRef<{ hostId: string; hash: string }>({
-    hostId: activeHostId,
-    hash: window.location.hash || "#/",
-  });
-
-  useEffect(() => {
-    const onHash = () => {
-      const hostId = pendingHostSwitchTarget() ?? hostsRef.current.activeHostId;
-      const nextHash = window.location.hash || "#/";
-      trackedHostRouteRef.current = { hostId, hash: nextHash };
-      saveHostRoute(hostId, nextHash);
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
-  useEffect(() => {
-    const currentHash = window.location.hash || "#/";
-    const prev = trackedHostRouteRef.current;
-    if (prev.hostId && prev.hostId !== activeHostId) {
-      saveHostRoute(prev.hostId, prev.hash);
-      const handled = consumeProgrammaticHostSwitch(activeHostId);
-      if (!handled && isHostScopedRoute(currentHash)) {
-        const dest = getSavedHostRoute(activeHostId) ?? "#/";
-        if (window.location.hash !== dest) window.location.replace(dest);
-      }
-    }
-    const nextHash = window.location.hash || "#/";
-    trackedHostRouteRef.current = { hostId: activeHostId, hash: nextHash };
-    saveHostRoute(activeHostId, nextHash);
-  }, [activeHostId]);
+  useHostRouteSync(activeHostId);
 
   const shows = useTabShows();
   const docks = state.docks;
@@ -259,7 +227,7 @@ export function App() {
         requestConvSearch();
       } else if (e.key === "F11") {
         e.preventDefault();
-        getBridge()?.command?.("fullscreen");
+        window.crossagents?.command?.("fullscreen");
       } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleSidebar();
@@ -368,6 +336,7 @@ export function App() {
     </div>
   );
 
+  const remotePairBridge = window.crossagents?.remoteClient;
   const app = (
     <AppShell
       screen={screen}
@@ -387,6 +356,7 @@ export function App() {
           <UpdateBanner />
         </>
       }
+      hostRail={<HostRail />}
       list={
         <div className="ca-master">
           <ConversationListPage />
@@ -407,6 +377,9 @@ export function App() {
       <BrowserHost />
       {tools && <TerminalScope follow={tools.follow} run={tools.run} />}
       <TerminalProblem />
+      <AddHostModal
+        onPairRecord={remotePairBridge ? (record) => remotePairBridge.pairWithRecord(record) : undefined}
+      />
     </AppShell>
   );
   if (!inDesktop) return app;

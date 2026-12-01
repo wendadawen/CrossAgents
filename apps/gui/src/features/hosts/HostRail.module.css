@@ -1,0 +1,194 @@
+.rail {
+  width: 54px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-2) 0;
+  background: var(--color-sidebar);
+  user-select: none;
+}
+
+.brandTile {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: var(--radius-md);
+  color: var(--color-accent);
+}
+
+.divider {
+  width: 24px;
+  height: 1px;
+  flex: none;
+  margin: var(--space-2) 0;
+  background: var(--glass-border);
+}
+
+.tiles {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.tiles::-webkit-scrollbar { display: none; }
+
+.tileRow {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+
+.indicator {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--color-accent);
+}
+
+.tile {
+  position: relative;
+  width: 38px;
+  height: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--space-1) / 2);
+  padding: var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+.tile:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.tile:active {
+  transform: scale(0.96);
+}
+.tile:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.tileActive {
+  background: var(--color-raised);
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-raised), var(--glass-specular);
+  color: var(--color-text);
+}
+
+.badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(var(--text-xs) - 2px);
+  font-weight: var(--weight-strong);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-sidebar);
+}
+.dot_ok { background: var(--color-ok); }
+.dot_relay { background: var(--color-accent); }
+.dot_connecting { background: var(--color-wait); }
+.dot_offline { background: var(--color-text-tertiary); }
+
+.waitBadge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 calc(var(--space-1) / 2);
+  border-radius: var(--radius-full);
+  background: var(--color-wait);
+  color: var(--color-on-accent);
+  font-size: calc(var(--text-xs) - 2px);
+  font-weight: var(--weight-strong);
+  line-height: 16px;
+  text-align: center;
+  box-shadow: var(--shadow-raised);
+}
+
+.addTile {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.addTile:hover {
+  background: var(--color-hover);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.addTile:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.footer {
+  flex: none;
+  width: 100%;
+  padding-top: var(--space-2);
+  display: flex;
+  justify-content: center;
+}
+
+.collapseBtn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.collapseBtn:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.collapseBtn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}

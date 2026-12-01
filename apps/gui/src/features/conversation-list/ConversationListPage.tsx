@@ -8,19 +8,17 @@ import { deliveryOf, useUnread } from "../../activity";
 import { api, errorText } from "../../api";
 import { useAgents } from "../../components";
 import { useHubInfo, useWorks } from "../../hub";
-import { connectionPill } from "../../lib/connection";
 import { onConvSearch } from "../../lib/convSearch";
 import { useFeatureSupport } from "../../lib/features";
 import { storedSet, togglePinned, usePinned } from "../../lib/pins";
 import { CENTRE_MACHINE, ownChatDir } from "../../lib/sidebarTree";
-import { useConnectionState } from "../../lib/useConnection";
-import { useRemoteSnapshot } from "../../lib/useRemoteSnapshot";
 import { agentMachineKey, useNodes } from "../../nodes";
 import { useQuestions } from "../../questions";
 import { navigate, useRoute } from "../../router";
 import { useRunTree } from "../../runTree";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { selectWorkspace, useWorkspaces } from "../../workspace";
+import { CrossHostWaitBar, HostSwitcher, useHosts } from "../hosts";
 import { doneWordFor, toWaitItems, waitResult, WaitList, type WaitEntry, type WaitItem } from "../wait";
 import { ConversationList } from "./ConversationList";
 import { ListHeader } from "./ListHeader";
@@ -71,10 +69,9 @@ export function ConversationListPage() {
   const order = rowOrder.use();
   const gOrder = groupOrder.use();
   const unread = useUnread();
-  const connPill = connectionPill(useConnectionState(), useRemoteSnapshot());
+  const { otherWaitingHosts, totalOtherWaiting, switchHost } = useHosts();
 
   const [query, setQuery] = useState("");
-  const [machine, setMachine] = useState("all");
   const searchRef = useRef<HTMLInputElement>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -214,12 +211,12 @@ export function ConversationListPage() {
         pinned,
         order: { rows: [...order], groups: [...gOrder] },
         query,
-        machine,
+        machine: "all",
         currentRoute,
         contentHits: content?.query === q ? content.hits : undefined,
         now,
       }),
-    [agents.data, works.data, runTree.data, nodes.data, hubInfo.data, waits, busyAgentIds, failedAgentIds, pinned, order, gOrder, query, machine, currentRoute, content, q, now],
+    [agents.data, works.data, runTree.data, nodes.data, hubInfo.data, waits, busyAgentIds, failedAgentIds, pinned, order, gOrder, query, currentRoute, content, q, now],
   );
 
   // ---- What a row's menu and dragging do ----
@@ -334,15 +331,16 @@ export function ConversationListPage() {
       <ListHeader
         query={query}
         onQuery={setQuery}
-        machines={view.machines}
-        machine={machine}
-        onMachine={setMachine}
-        connection={connPill}
-        onConnection={() => navigate("settings", "connection")}
+        hostControl={<HostSwitcher />}
         onNew={openNew}
         onSettings={() => navigate("settings")}
         settingsOn={route[0] === "settings"}
         searchRef={searchRef}
+      />
+      <CrossHostWaitBar
+        hosts={otherWaitingHosts}
+        total={totalOtherWaiting}
+        onSwitch={(hostId) => void switchHost(hostId)}
       />
       <div className={styles.scroll} data-scroll>
         {!q && <WaitList entries={entries} onAnswer={answer} onMerge={merge} onOpen={go} />}
