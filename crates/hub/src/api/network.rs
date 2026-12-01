@@ -90,7 +90,7 @@ async fn build_network_overview(
     let detected_system_proxy = crossagents_drivers::process::effective_proxy_url(&[]);
     let configured = collect_configured_proxies(state).await;
     let candidates =
-        crate::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
+        crate::network::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
             .await;
     let default_exit = if let Some(cached) =
         state.network.cached_exit_probe(cfg.default_proxy.as_deref()).await
@@ -218,7 +218,7 @@ pub(super) async fn egress_candidates(
 ) -> ApiResult<Json<EgressCandidatesResponse>> {
     let configured = collect_configured_proxies(&state).await;
     let candidates =
-        crate::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
+        crate::network::egress::discover_candidates(&state.home, state.accounts.echo_url(), &configured)
             .await;
     Ok(Json(EgressCandidatesResponse { candidates }))
 }
@@ -227,7 +227,7 @@ pub(super) async fn save_egress_proxy(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SaveEgressProxyRequest>,
 ) -> ApiResult<Json<EgressCandidatesResponse>> {
-    crate::egress::save_proxy(&state.home, req)?;
+    crate::network::egress::save_proxy(&state.home, req)?;
     let _ = state.bus.publish(EventKind::NetworkChanged).await;
     egress_candidates(State(state)).await
 }

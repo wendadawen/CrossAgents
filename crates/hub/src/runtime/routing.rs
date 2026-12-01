@@ -14,7 +14,7 @@ use crossagents_core::{AccountCandidate, AgentId, AgentKey, CoreError};
 use crossagents_orchestrator::{ExpiringQuota, Route, RouteDecision, RouteMode};
 
 use crate::accounts::{Fit, Health};
-use crate::collab::HubHost;
+use crate::runtime::collab::HubHost;
 
 /// A new segment hands the task to another account at this window fullness: what
 /// is left would not finish a turn, so starting there only wastes the switch.

@@ -139,14 +139,14 @@ pub(super) async fn require_token(
         .get::<MatchedPath>()
         .map(|p| p.as_str().to_owned())
         .unwrap_or_else(|| request.uri().path().to_owned());
-    if let crate::access::Grant::Device { name, level, .. } = &grant {
-        if crate::access::required(request.method(), &pattern) == crate::access::Level::Admin {
+    if let crate::transport::access::Grant::Device { name, level, .. } = &grant {
+        if crate::transport::access::required(request.method(), &pattern) == crate::transport::access::Level::Admin {
             tracing::info!(device = %name, ?level, method = %request.method(), route = %pattern, "device request");
         } else {
             tracing::debug!(device = %name, ?level, method = %request.method(), route = %pattern, "device request");
         }
     }
-    let device_cancel = if let crate::access::Grant::Device { id, .. } = &grant {
+    let device_cancel = if let crate::transport::access::Grant::Device { id, .. } = &grant {
         // A revoke between authentication and this lookup must refuse this request too.
         match state.devices.cancellation(id).await {
             Some(cancel) => Some(cancel),
@@ -163,7 +163,7 @@ pub(super) async fn require_token(
         None
     };
     let streaming = pattern == "/v1/events" || pattern == "/v1/terminals/{id}/output";
-    match crate::access::refusal(&grant, request.method(), &pattern) {
+    match crate::transport::access::refusal(&grant, request.method(), &pattern) {
         None => {
             // Handlers that act as the caller read who it is from here, never from the body.
             request.extensions_mut().insert(grant);
@@ -192,8 +192,8 @@ async fn grant_of(
     state: &AppState,
     token: &str,
     headers: &HeaderMap,
-) -> Option<crate::access::Grant> {
-    use crate::access::{Grant, Level};
+) -> Option<crate::transport::access::Grant> {
+    use crate::transport::access::{Grant, Level};
     if constant_time_eq(token.as_bytes(), state.token.as_bytes()) {
         Some(Grant::Level(Level::Admin))
     } else if constant_time_eq(token.as_bytes(), state.read_token.as_bytes()) {
@@ -252,7 +252,7 @@ pub(super) async fn require_agent_token(
     // A node credential is valid, but no existing HTTP channel is its node channel.
     if agent.is_none()
         && let Some(token) = presented
-        && let Some(crate::access::Grant::Device {
+        && let Some(crate::transport::access::Grant::Device {
             kind: crossagents_core::DeviceKind::Node,
             ..
         }) = grant_of(&state, token, &headers).await

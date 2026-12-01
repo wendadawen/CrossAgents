@@ -263,12 +263,12 @@ impl Runtime {
     }
 
     /// The command that carries the session on in its own CLI, in a terminal
-    /// (`GET /v1/agents/{key}/resume-command`, [`crate::resume`]). Runs nothing.
+    /// (`GET /v1/agents/{key}/resume-command`, [`crate::runtime::resume`]). Runs nothing.
     pub async fn resume_command(
         &self,
         key: &AgentKey,
     ) -> Result<crossagents_api_types::ResumeCommandResponse, CoreError> {
-        use crate::resume;
+        use crate::runtime::resume;
         let agent = self.store().get_agent(key).await?;
         if is_remote_agent(&agent) {
             let session_id = self.store().last_session_id(agent.id).await?;

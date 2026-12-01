@@ -1,13 +1,13 @@
 //! What each task spent: the task ledger.
 //!
-//! The ledger is replayed from the event log, as [`crate::usage`] is,
+//! The ledger is replayed from the event log, as [`crate::workspace::usage`] is,
 //! so a restart loses nothing. Every `agent.usage` report is put down to the task its agent was
 //! last given work on (a worker by `task.status_changed`, a reviewer by `task.reviewer`), so a
 //! task's spend keeps adding up across hand-overs, session restarts and rework: nothing resets
 //! when a new agent picks the task up.
 //!
 //! Agents report cumulative figures per session. A session that starts again (`starting`)
-//! counts from zero, as in [`crate::usage`]. Dollars are the agents' own reports (`cost_usd`)
+//! counts from zero, as in [`crate::workspace::usage`]. Dollars are the agents' own reports (`cost_usd`)
 //! and the price table's estimate; the two are kept apart, and neither is a hard cap.
 //!
 //! "Idle" counts from the last sign of progress on a task. An agent's own activity counts as
@@ -23,7 +23,7 @@ use crossagents_core::{
     TaskStatus, TokenUsage,
 };
 
-use crate::usage::{Price, Prices};
+use crate::workspace::usage::{Price, Prices};
 
 /// What an agent is doing right now, for attribution.
 #[derive(Default)]

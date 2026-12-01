@@ -20,7 +20,7 @@ use crossagents_core::{
 use tokio::sync::{Mutex, mpsc};
 
 use crate::accounts::Accounts;
-use crate::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
+use crate::plugins::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
 
 /// How long the one turn may take before the check gives up and marks a failure/timeout.
 const TURN_TIMEOUT: Duration = Duration::from_secs(60);

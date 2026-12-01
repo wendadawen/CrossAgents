@@ -2,12 +2,22 @@
 //! what happens inside a session into events.
 
 mod archive;
+pub mod collab;
 mod controls;
 mod delivery;
+pub mod event_log;
 mod inbox;
 mod lifecycle;
+pub mod notice_loop;
 mod notices;
+pub mod replies;
+pub mod resume;
+pub mod rounds;
+pub mod routing;
+pub mod rules;
 mod stream;
+pub mod stream_rules;
+pub mod transcript;
 
 #[cfg(test)]
 mod tests;
@@ -69,23 +79,23 @@ struct RuntimeInner {
     /// Agents whose background `ensure_started` task is currently running, keyed by token.
     starting: std::sync::Mutex<HashMap<AgentId, u64>>,
     starting_seq: AtomicU64,
-    /// Answers to teammates that were only written, to forward (crate::replies).
-    replies: std::sync::Mutex<crate::replies::ReplyTracker>,
+    /// Answers to teammates that were only written, to forward (crate::runtime::replies).
+    replies: std::sync::Mutex<replies::ReplyTracker>,
     /// Each fixed client id's first delivery, by agent: a repeat gets it instead of a new
     /// turn.
     clients: Mutex<ClientLog>,
     generation: AtomicU64,
     /// Where each session's CLI version is recorded as working or broken.
-    cli_runs: Option<Arc<crate::cli_runs::CliRuns>>,
+    cli_runs: Option<Arc<crate::plugins::cli_runs::CliRuns>>,
     /// Connected remote execution nodes (`crossagents node run`).
-    remote_nodes: Option<Arc<crate::remote_nodes::RemoteNodes>>,
+    remote_nodes: Option<Arc<crate::nodes::remote::RemoteNodes>>,
 }
 
 /// Whether `agent` executes on a remote node rather than the hub's built-in local node.
 pub fn is_remote_agent(agent: &Agent) -> bool {
     matches!(
         agent.node.as_deref().map(str::trim),
-        Some(n) if !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL)
+        Some(n) if !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL)
     )
 }
 
@@ -165,7 +175,7 @@ impl Runtime {
     }
 
     /// Attaches the remote node registry so agents with `agent.node` run on their target node.
-    pub fn with_remote_nodes(mut self, nodes: Arc<crate::remote_nodes::RemoteNodes>) -> Self {
+    pub fn with_remote_nodes(mut self, nodes: Arc<crate::nodes::remote::RemoteNodes>) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("with_remote_nodes must be called before sharing Runtime")
             .remote_nodes = Some(nodes);
@@ -181,7 +191,7 @@ impl Runtime {
             .node
             .as_deref()
             .map(str::trim)
-            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::builtin_node::LOCAL))
+            .filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(crate::nodes::builtin::LOCAL))
         {
             let nodes = self.inner.remote_nodes.as_ref().ok_or_else(|| {
                 CoreError::Unsupported(format!(
@@ -227,8 +237,8 @@ impl Runtime {
             .map(|r| r.driver.kind())
     }
 
-    /// Records what each session's CLI version did (`crate::cli_runs`).
-    pub fn with_cli_runs(mut self, runs: Arc<crate::cli_runs::CliRuns>) -> Self {
+    /// Records what each session's CLI version did (`crate::plugins::cli_runs`).
+    pub fn with_cli_runs(mut self, runs: Arc<crate::plugins::cli_runs::CliRuns>) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("with_cli_runs must be called before sharing Runtime")
             .cli_runs = Some(runs);
@@ -237,7 +247,7 @@ impl Runtime {
 
     /// A witness for a session of `agent`, when the runtime records CLI runs and the CLI
     /// it launches reports where it is and its version.
-    async fn witness(&self, agent: &Agent) -> Option<crate::cli_runs::Witness> {
+    async fn witness(&self, agent: &Agent) -> Option<crate::plugins::cli_runs::Witness> {
         if is_remote_agent(agent) {
             return None;
         }
@@ -249,7 +259,7 @@ impl Runtime {
             .ok()?;
         let located = resolved.driver.cli_status().await?.located?;
         let version = located.version?;
-        Some(crate::cli_runs::Witness::new(
+        Some(crate::plugins::cli_runs::Witness::new(
             runs,
             agent.plugin.clone(),
             located.path.display().to_string(),

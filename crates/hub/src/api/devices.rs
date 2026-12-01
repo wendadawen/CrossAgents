@@ -34,7 +34,7 @@ pub(super) async fn create_device(
 }
 
 /// Records a new device and returns its token (shown only here). `POST /v1/devices` and a
-/// redeemed pairing code (`crate::link`) both issue through this.
+/// redeemed pairing code (`crate::transport::link`) both issue through this.
 pub(crate) async fn issue_device(
     state: &AppState,
     name: &str,
@@ -67,7 +67,7 @@ pub(crate) async fn issue_device(
     );
     state
         .store()
-        .insert_device(&device, &crate::devices::hash(&token))
+        .insert_device(&device, &crate::transport::devices::hash(&token))
         .await?;
     tracing::info!(device = %device.name, level = ?device.level, kind = ?device.kind, "device created");
     if let Err(error) = state
@@ -223,10 +223,10 @@ pub(super) async fn rename_device(
 
 pub(super) async fn revoke_device(
     State(state): State<Arc<AppState>>,
-    Extension(grant): Extension<crate::access::Grant>,
+    Extension(grant): Extension<crate::transport::access::Grant>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<crossagents_core::Device>> {
-    if let crate::access::Grant::Device { id: caller_id, .. } = &grant
+    if let crate::transport::access::Grant::Device { id: caller_id, .. } = &grant
         && caller_id == &id
     {
         return Err(CoreError::Conflict("不能吊销当前正在使用的设备".into()).into());

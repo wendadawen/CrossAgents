@@ -387,7 +387,7 @@ pub(super) async fn lookup_fingerprint(
     proxy: &str,
 ) -> Option<(Option<String>, Option<String>, Option<String>)> {
     let body = crossagents_drivers::process::proxy_echo(url, proxy).await?;
-    crate::egress::parse_echo_body(&body)
+    crate::network::egress::parse_echo_body(&body)
 }
 
 fn fingerprint_item(from: AgentId, text: String, question: bool) -> HumanItem {

@@ -444,7 +444,7 @@ pub fn read_log(dir: &std::path::Path) -> std::io::Result<Vec<Event>> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            crate::event_log::date_of(&name).map(|date| (date, e.path()))
+            crate::runtime::event_log::date_of(&name).map(|date| (date, e.path()))
         })
         .collect();
     files.sort();

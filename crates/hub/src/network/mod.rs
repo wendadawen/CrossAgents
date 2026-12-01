@@ -6,6 +6,8 @@
 //! - `cn_guard_providers`: providers protected against accidental mainland-China (`CN`) direct
 //!   connections (`claude`, `codex`, `antigravity` by default).
 
+pub mod egress;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
@@ -219,7 +221,7 @@ impl NetworkService {
         }
 
         let started = Instant::now();
-        let (ip, asn, country) = crate::egress::probe_exit(echo_url, target.as_deref()).await;
+        let (ip, asn, country) = crate::network::egress::probe_exit(echo_url, target.as_deref()).await;
         let latency_ms = ip.is_some().then(|| started.elapsed().as_millis() as u64);
         let error = ip
             .is_none()
