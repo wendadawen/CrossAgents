@@ -1,0 +1,179 @@
+// Direct controller around Tauri's native child webview (`window.crossagents.nativeBrowser`).
+// Replaces the legacy DOM `<webview>` event shim while keeping bounds syncing and SPA load probing.
+
+import type { NativeBrowser } from "../../bridge";
+import {
+  canGoBack,
+  canGoForward,
+  createHistory,
+  pushHistory,
+  stepHistory,
+  type NavAction,
+  type NavHistory,
+} from "./model";
+
+/** Neutral thin scrollbar injected once after the webview finishes its first load. */
+const PAGE_SCROLLBAR = `
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.35); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; min-height: 32px; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, 0.6); }
+`;
+
+export type WebviewFinished = {
+  id: number;
+  url: string;
+  back: boolean;
+  forward: boolean;
+  firstReady: boolean;
+};
+
+export type NativeWebviewCallbacks = {
+  onStarted(): void;
+  onFinished(state: WebviewFinished): void;
+  onTitle(title: string): void;
+  onError(message: string): void;
+};
+
+export type NativeWebviewHandle = {
+  navigate(url: string): Promise<void>;
+  step(action: NavAction | "stop"): void;
+  attach(host: HTMLElement): () => void;
+  subscribeLoadEvent(listener: () => void): () => void;
+  dispose(): void;
+};
+
+const toMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+export function createNativeWebview(
+  native: NativeBrowser,
+  id: number,
+  initialUrl: string,
+  callbacks: NativeWebviewCallbacks,
+): NativeWebviewHandle {
+  let disposed = false;
+  let history: NavHistory = createHistory();
+  let direction: -1 | 0 | 1 = 0;
+  let styled = false;
+  const loadListeners = new Set<() => void>();
+
+  const notifyLoadEvent = () => {
+    for (const listener of [...loadListeners]) listener();
+  };
+
+  const fail = (err: unknown) => {
+    if (disposed) return;
+    notifyLoadEvent();
+    callbacks.onError(toMessage(err));
+  };
+
+  const ready = native.create(id, initialUrl, (event) => {
+    if (disposed) return;
+    if (event.kind === "title") {
+      callbacks.onTitle(event.title);
+      return;
+    }
+    if (event.kind === "started") {
+      notifyLoadEvent();
+      callbacks.onStarted();
+      return;
+    }
+    if (event.kind === "finished") {
+      const firstReady = history.index < 0;
+      if (direction === 0) {
+        history = pushHistory(history, event.url);
+      }
+      direction = 0;
+      if (!styled) {
+        styled = true;
+        void ready.then(() => native.style(id, PAGE_SCROLLBAR)).catch(() => undefined);
+      }
+      notifyLoadEvent();
+      callbacks.onFinished({
+        id,
+        url: event.url,
+        back: canGoBack(history),
+        forward: canGoForward(history),
+        firstReady,
+      });
+    }
+  });
+  void ready.catch(fail);
+
+  return {
+    navigate: (url: string) => ready.then(() => native.navigate(id, url)),
+    step(action: NavAction | "stop") {
+      const stepped = stepHistory(history, action);
+      history = stepped.next;
+      direction = stepped.direction;
+      void ready.then(() => native.step(id, action)).catch(fail);
+    },
+    subscribeLoadEvent(listener: () => void) {
+      loadListeners.add(listener);
+      return () => loadListeners.delete(listener);
+    },
+    attach(host: HTMLElement) {
+      let active = true;
+      let pending = 0;
+      let previous = "";
+      const send = (bounds: Parameters<NativeBrowser["bounds"]>[1]) => {
+        const key = JSON.stringify(bounds);
+        if (key === previous) return;
+        previous = key;
+        void ready
+          .then(() => {
+            if (!disposed && (active || bounds === null)) return native.bounds(id, bounds);
+          })
+          .catch(() => undefined);
+      };
+      const measure = () => {
+        pending = 0;
+        if (!active) return;
+        const rect = host.getBoundingClientRect();
+        const visible =
+          rect.width > 2 &&
+          rect.height > 2 &&
+          host.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        if (!visible || rect.left < 0 || rect.top < 0) send(null);
+        else {
+          send({
+            x: Math.round(rect.left),
+            y: Math.round(rect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          });
+        }
+      };
+      const schedule = () => {
+        if (!pending) pending = requestAnimationFrame(measure);
+      };
+      const resize = new ResizeObserver(schedule);
+      resize.observe(host);
+      const mutations = new MutationObserver(schedule);
+      mutations.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "style", "open", "hidden"],
+      });
+      window.addEventListener("resize", schedule);
+      window.addEventListener("scroll", schedule, true);
+      schedule();
+      return () => {
+        active = false;
+        resize.disconnect();
+        mutations.disconnect();
+        window.removeEventListener("resize", schedule);
+        window.removeEventListener("scroll", schedule, true);
+        cancelAnimationFrame(pending);
+        send(null);
+      };
+    },
+    dispose() {
+      disposed = true;
+      loadListeners.clear();
+      void ready.then(() => native.close(id)).catch(() => undefined);
+    },
+  };
+}

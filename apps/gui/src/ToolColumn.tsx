@@ -15,7 +15,7 @@ import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import type { BackgroundReminder } from "@bindings/BackgroundReminder";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import { api, errorText } from "./api";
-import { BrowserBody } from "./browser";
+import { BrowserBody } from "./features/browser";
 import { Avatar, ErrorBox, Icon, displayName, isAgent, sessionHref, useAgents } from "./components";
 import { countdown, elapsed, watchOn, withoutReminder } from "./lib/background";
 import { visibleTabs } from "./lib/browserTabs";
