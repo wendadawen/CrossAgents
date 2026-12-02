@@ -1,0 +1,280 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { posix, resolve } from "node:path";
+import {
+  checkScalarRatchet,
+  isRustTestFile,
+  rustProdCode,
+  stripComments,
+  walkFiles,
+} from "./common.mjs";
+
+export function checkAxis5(root, ratchet) {
+  const failures = [];
+  const notes = [];
+
+  // 5a. Immutable SQLite Migrations SHA-256 lock
+  const migrationFiles = walkFiles(root, "crates/store-sqlite/migrations", (p) => p.endsWith(".sql")).map((p) =>
+    posix.basename(p),
+  );
+  for (const [name, expectedHash] of Object.entries(ratchet.axis5.migrationsSha256)) {
+    const abs = resolve(root, "crates/store-sqlite/migrations", name);
+    if (!existsSync(abs)) {
+      failures.push(`SQLite migration missing: ${name}`);
+      continue;
+    }
+    const actualHash = createHash("sha256").update(readFileSync(abs)).digest("hex");
+    if (actualHash !== expectedHash) {
+      failures.push(`Immutable SQLite migration '${name}' was modified! expected=${expectedHash.slice(0, 12)} actual=${actualHash.slice(0, 12)}`);
+    }
+  }
+
+  // 5b. No unindexed WHERE json_extract regression in crates/store-sqlite/src/
+  const sqliteSrcFiles = walkFiles(root, "crates/store-sqlite/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let whereJsonExtract = 0;
+  for (const f of sqliteSrcFiles) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    whereJsonExtract += (prod.match(/\bWHERE\b[^;"\n]*\bjson_extract\s*\(/gi) || []).length;
+  }
+  checkScalarRatchet(
+    failures,
+    notes,
+    "store-sqlite WHERE json_extract",
+    whereJsonExtract,
+    ratchet.axis5.storeSqliteWhereJsonExtract,
+  );
+
+  return {
+    failures,
+    notes,
+    summary: `lockedMigrations=${Object.keys(ratchet.axis5.migrationsSha256).length} (total=${migrationFiles.length}), whereJsonExtract=${whereJsonExtract}`,
+  };
+}
+
+/**
+ * Axis 6d: Detects banned legacy subordinate-node/hub copy (`中心`, `远端执行节点`) in
+ * comment-stripped production TS/TSX or Rust source.
+ */
+export function checkLegacyTerminology(src, file = "<input>", { isRust = false } = {}) {
+  const prod = isRust ? rustProdCode(src) : src;
+  const clean = stripComments(prod, { backticks: !isRust, rust: isRust });
+  const violations = [];
+  const bannedRe = /中心|远端执行节点/g;
+  let m;
+  while ((m = bannedRe.exec(clean)) !== null) {
+    const line = clean.slice(0, m.index).split("\n").length;
+    violations.push(`Legacy terminology '${m[0]}' in ${file}:${line}`);
+  }
+  return violations;
+}
+
+export function checkAxis6(root, guiGraph) {
+  const failures = [];
+
+  // 6a. Forbidden legacy mobile CSS files
+  for (const legacy of ["apps/gui/src/phone.css", "apps/gui/src/mobile.css"]) {
+    if (existsSync(resolve(root, legacy))) {
+      failures.push(`Legacy mobile CSS file must not exist: ${legacy}`);
+    }
+  }
+
+  // 6b. Strict CSP in apps/gui/index.html
+  const indexHtml = readFileSync(resolve(root, "apps/gui/index.html"), "utf8");
+  const cspMatch = indexHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+  if (!cspMatch) {
+    failures.push("apps/gui/index.html missing Content-Security-Policy meta tag");
+  } else {
+    const csp = cspMatch[1];
+    if (csp.includes("crossagents-ext:")) {
+      failures.push("apps/gui/index.html CSP must not allow crossagents-ext:");
+    }
+    for (const directive of ["default-src", "script-src"]) {
+      const dm = csp.match(new RegExp(`${directive}\\s+([^;]+)`));
+      if (dm && /(?:^|\s)\*(?:\s|$)/.test(dm[1])) {
+        failures.push(`apps/gui/index.html CSP ${directive} must not use wildcard '*'`);
+      }
+    }
+  }
+
+  // 6c. No persistent will-change: transform in AppShell.module.css
+  const appShellCss = stripComments(readFileSync(resolve(root, "apps/gui/src/app/AppShell.module.css"), "utf8"), {
+    lineComments: false,
+    blockComments: true,
+  });
+  if (/will-change\s*:\s*[^;]*transform/i.test(appShellCss)) {
+    failures.push("apps/gui/src/app/AppShell.module.css must not use persistent will-change: transform");
+  }
+
+  // 6d. Zero legacy "中心" / "远端执行节点" user-facing strings across prod TS/TSX & Rust
+  let legacyTermHits = 0;
+  const prodTsFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  for (const f of prodTsFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    if (!/中心|远端执行节点/.test(src)) continue;
+    const hits = checkLegacyTerminology(src, f, { isRust: false });
+    legacyTermHits += hits.length;
+    failures.push(...hits);
+  }
+  const prodRustFiles = [
+    ...walkFiles(root, "crates", (p) => /\/src\//.test(p) && p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
+  for (const f of prodRustFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    if (!/中心|远端执行节点/.test(src)) continue;
+    const hits = checkLegacyTerminology(src, f, { isRust: true });
+    legacyTermHits += hits.length;
+    failures.push(...hits);
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: `no phone/mobile.css, strict CSP, no AppShell will-change: transform, legacyTerms=${legacyTermHits}`,
+  };
+}
+
+export function checkAxis7(root, ratchet) {
+  const failures = [];
+
+  // 7a. Heavy Test Pyramid Ceiling: crates/mock-agent/tests/*.rs
+  const mockTests = walkFiles(root, "crates/mock-agent/tests", (p) => /^crates\/mock-agent\/tests\/[^/]+\.rs$/.test(p));
+  let totalLoc = 0;
+  for (const f of mockTests) {
+    totalLoc += readFileSync(resolve(root, f), "utf8").split("\n").length;
+  }
+  if (mockTests.length > ratchet.axis7.mockAgentTestMaxFiles) {
+    failures.push(`mock-agent tests count ${mockTests.length} exceeds ceiling ${ratchet.axis7.mockAgentTestMaxFiles}`);
+  }
+  if (totalLoc > ratchet.axis7.mockAgentTestMaxLoc) {
+    failures.push(`mock-agent tests LOC ${totalLoc} exceeds ceiling ${ratchet.axis7.mockAgentTestMaxLoc}`);
+  }
+
+  // 7b. No large tracked binaries (> 500KB) outside allowlisted brand/icon assets
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+    .split("\0")
+    .filter(Boolean);
+  const allowlistedAssets = new Set(ratchet.axis7.allowlistedLargeAssets ?? []);
+  let largeCount = 0;
+  for (const rel of tracked) {
+    if (allowlistedAssets.has(rel)) continue;
+    const abs = resolve(root, rel);
+    if (!existsSync(abs)) continue;
+    const size = statSync(abs).size;
+    if (size > ratchet.axis7.maxTrackedBinaryBytes) {
+      largeCount++;
+      failures.push(`Tracked file '${rel}' is ${(size / 1024).toFixed(1)}KB (> ${(ratchet.axis7.maxTrackedBinaryBytes / 1024).toFixed(0)}KB limit)`);
+    }
+  }
+
+  // 7c. Root Directory Allowlist Guard (keeps repo top-level permanently clean)
+  const allowedRoot = new Set(ratchet.axis7.rootAllowlist || []);
+  const rootEntries = new Set(tracked.map((rel) => rel.split("/")[0]).filter(Boolean));
+  let strayRootCount = 0;
+  if (allowedRoot.size > 0) {
+    for (const entry of [...rootEntries].sort()) {
+      if (!allowedRoot.has(entry)) {
+        strayRootCount++;
+        failures.push(`Root allowlist: unexpected top-level entry '${entry}' (move under apps/, crates/, packages/, docs/, scripts/, or update scripts/arch-ratchet.json)`);
+      }
+    }
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: `mockTests=${mockTests.length}/${ratchet.axis7.mockAgentTestMaxFiles} (${totalLoc}/${ratchet.axis7.mockAgentTestMaxLoc} LOC), largeTracked=${largeCount}, rootEntries=${rootEntries.size} (stray=${strayRootCount})`,
+  };
+}
+
+export function checkAxis8(root) {
+  const failures = [];
+
+  // 8a. Critical contract test files must exist
+  const requiredTests = [
+    "crates/hub/tests/hub_purify.rs",
+    "apps/gui/src-tauri/src/remote/tests.rs",
+    "apps/android/src-tauri/src/pool.rs",
+    "apps/gui/src/lib/hostScope.test.ts",
+    "apps/gui/src/remote/slotMachine.test.ts",
+    "apps/gui/src/remote/remoteBridge.test.ts",
+    "apps/gui/scripts/e2e-multihost.mjs",
+    "apps/gui/scripts/e2e-real-hub.mjs",
+    "scripts/arch-guard.test.mjs",
+  ];
+  let presentTests = 0;
+  for (const rel of requiredTests) {
+    if (existsSync(resolve(root, rel))) {
+      presentTests++;
+    } else {
+      failures.push(`Baseline test pyramid: required test file missing '${rel}'`);
+    }
+  }
+
+  // 8b. apps/gui/package.json must wire remote tests, simulated E2E & real-Hub E2E scripts
+  const pkgPath = resolve(root, "apps/gui/package.json");
+  if (!existsSync(pkgPath)) {
+    failures.push("Baseline test pyramid: missing apps/gui/package.json");
+  } else {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const testScript = String(pkg.scripts?.test ?? "");
+    if (!testScript.includes("src/remote/*.test.ts")) {
+      failures.push("Baseline test pyramid: apps/gui/package.json scripts.test must include 'src/remote/*.test.ts'");
+    }
+    if (!pkg.scripts?.["test:e2e"]) {
+      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e']");
+    }
+    if (!pkg.scripts?.["test:e2e:real-hub"]) {
+      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e:real-hub']");
+    }
+  }
+
+  // 8c. .github/workflows/ci.yml must run full-crate Rust, Android, Desktop Tauri, WASM, GUI, E2E & Real-Hub E2E tests
+  const ciPath = resolve(root, ".github/workflows/ci.yml");
+  if (!existsSync(ciPath)) {
+    failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
+  } else {
+    const ci = readFileSync(ciPath, "utf8");
+    const requiredChecks = [
+      { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
+      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
+      { label: "Core tests", re: /crossagents-core\b/ },
+      { label: "API types tests", re: /crossagents-api-types\b/ },
+      { label: "SQLite store tests", re: /crossagents-store-sqlite\b/ },
+      { label: "Orchestrator tests", re: /crossagents-orchestrator\b/ },
+      { label: "Drivers tests", re: /crossagents-drivers\b/ },
+      { label: "Plugins tests", re: /crossagents-plugins\b/ },
+      { label: "Link tests", re: /crossagents-link\b/ },
+      { label: "CLI tests", re: /crossagents-cli\b/ },
+      { label: "Hub tests", re: /cargo\s+test\s+-p\s+crossagents-hub\b/ },
+      { label: "Mock-agent integration tests", re: /crossagents-mock-agent\b/ },
+      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
+      { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
+      { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
+      { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
+      { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
+      { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
+    ];
+    for (const check of requiredChecks) {
+      if (!check.re.test(ci)) {
+        failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
+      }
+    }
+    if (/\bmacos-latest\b/.test(ci)) {
+      failures.push("Baseline CI wiring: .github/workflows/ci.yml must not use macos-latest (queue starvation); use macos-15-intel");
+    }
+  }
+
+  return {
+    failures,
+    notes: [],
+    summary: `contractTests=${presentTests}/${requiredTests.length}, ciWired=${failures.length === 0}`,
+  };
+}

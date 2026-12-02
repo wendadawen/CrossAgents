@@ -1,0 +1,413 @@
+import { existsSync, readFileSync } from "node:fs";
+import { posix, resolve } from "node:path";
+import {
+  DEFAULT_ROOT,
+  checkScalarRatchet,
+  findMatchingDelim,
+  isRustTestFile,
+  rustProdCode,
+  stripComments,
+  walkFiles,
+} from "./common.mjs";
+import { extractImportSpecifiers } from "./graph.mjs";
+import { checkTauriIpcContracts } from "./axis3-ipc.mjs";
+
+/**
+ * Axis 3f: Zero Legacy Compatibility Shims (v1 migrations, 3-endpoint fallback counting,
+ * legacy single-remote IPC commands and Connection/ConnectionState fields).
+ */
+export function checkLegacyCompat(root = DEFAULT_ROOT) {
+  const failures = [];
+
+  const bannedGlobal = [
+    { label: "SavedV1 storage migration", re: /\bSavedV1\b/ },
+    { label: "migrate_v1 storage migration", re: /\bmigrate_v1\b/ },
+    { label: "remote-v1.json migration path", re: /remote-v1\.json/ },
+    { label: "PAIRING_KEY_V1 storage migration", re: /\bPAIRING_KEY_V1\b/ },
+    { label: "crossagents.mobile.pairing.v1 migration", re: /crossagents\.mobile\.pairing\.v1/ },
+    { label: "legacy IPC command connection_use", re: /\bconnection_use\b/ },
+    { label: "legacy IPC command connection_reconnect", re: /\bconnection_reconnect\b/ },
+    { label: "legacy IPC command connection_forget", re: /\bconnection_forget\b/ },
+    { label: "deleted local host coupling LOCAL_HOST_ID", re: /\bLOCAL_HOST_ID\b/ },
+    { label: "deleted local alias shim local_alias", re: /\blocal_alias\b/ },
+    { label: "deleted name-vs-id shim isAgent()", re: /\bisAgent\s*\(/ },
+    { label: "deleted name-vs-id shim matchesAgentRef", re: /\bmatchesAgentRef\b/ },
+    { label: "deleted local alias helper renameHubRecord", re: /\brenameHubRecord\b/ },
+    { label: "deleted dual-split helper openBeside", re: /\bopenBeside\b/ },
+    { label: "deleted profile type AgentProfile", re: /\bAgentProfile\b/ },
+    { label: "deleted node enum DeviceKind::Node", re: /\bDeviceKind::Node\b/ },
+  ];
+
+  const prodRust = walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  const prodTs = walkFiles(root, "apps/gui/src", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p));
+
+  for (const f of [...prodRust, ...prodTs]) {
+    const isRust = f.endsWith(".rs");
+    const raw = readFileSync(resolve(root, f), "utf8");
+    const clean = stripComments(isRust ? rustProdCode(raw) : raw, { backticks: !isRust, rust: isRust });
+    for (const rule of bannedGlobal) {
+      if (rule.re.test(clean)) {
+        failures.push(`Legacy compat (${rule.label}) forbidden in ${f}`);
+      }
+    }
+  }
+
+  // Ban 3-endpoint legacy fallback counting inside desktop & mobile remote polling modules.
+  const remotePollFiles = [
+    ...walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/gui/src/remote", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p)),
+  ];
+  const bannedFallback = [
+    { label: "legacy 3-endpoint fallback /v1/questions", re: /["'`]\/v1\/questions["'`]/ },
+    { label: "legacy 3-endpoint fallback /v1/runs", re: /["'`]\/v1\/runs["'`]/ },
+    { label: "legacy 3-endpoint fallback /v1/agents", re: /["'`]\/v1\/agents["'`]/ },
+    { label: "legacy fallback helper parseSlotCounts", re: /\bparseSlotCounts\b/ },
+  ];
+  for (const f of remotePollFiles) {
+    const isRust = f.endsWith(".rs");
+    const raw = readFileSync(resolve(root, f), "utf8");
+    const clean = stripComments(isRust ? rustProdCode(raw) : raw, { backticks: !isRust, rust: isRust });
+    for (const rule of bannedFallback) {
+      if (rule.re.test(clean)) {
+        failures.push(`Legacy compat (${rule.label}) forbidden in ${f}`);
+      }
+    }
+  }
+
+  // Ban legacy single-remote fields on desktop Rust Connection struct.
+  const rustTypesPath = resolve(root, "apps/gui/src-tauri/src/remote/types.rs");
+  if (existsSync(rustTypesPath)) {
+    const clean = stripComments(rustProdCode(readFileSync(rustTypesPath, "utf8")), { rust: true });
+    const m = clean.match(/pub\s+struct\s+Connection\s*\{([\s\S]*?)\}/);
+    if (m) {
+      for (const field of ["mode", "remote", "tunnel"]) {
+        if (new RegExp(`\\b${field}\\s*:`).test(m[1])) {
+          failures.push(`Legacy compat (single-remote field '${field}') forbidden on Connection in apps/gui/src-tauri/src/remote/types.rs`);
+        }
+      }
+    }
+  }
+
+  // Ban legacy single-remote fields on TS ConnectionState & legacy methods on CrossAgentsBridge.connection.
+  const bridgeDtsPath = resolve(root, "apps/gui/src/bridge.d.ts");
+  if (existsSync(bridgeDtsPath)) {
+    const clean = stripComments(readFileSync(bridgeDtsPath, "utf8"), { backticks: true });
+    const connStateIdx = clean.indexOf("export type ConnectionState");
+    if (connStateIdx !== -1) {
+      const braceStart = clean.indexOf("{", connStateIdx);
+      const braceEnd = braceStart !== -1 ? findMatchingDelim(clean, braceStart, "{", "}") : -1;
+      if (braceStart !== -1 && braceEnd !== -1) {
+        const body = clean.slice(braceStart + 1, braceEnd);
+        for (const field of ["mode", "remote", "tunnel"]) {
+          if (new RegExp(`\\b${field}\\??\\s*:`).test(body)) {
+            failures.push(`Legacy compat (single-remote field '${field}') forbidden on ConnectionState in apps/gui/src/bridge.d.ts`);
+          }
+        }
+      }
+    }
+    const connPropMatch = clean.match(/\bconnection\??\s*:\s*\{/);
+    if (connPropMatch && connPropMatch.index !== undefined) {
+      const braceStart = clean.indexOf("{", connPropMatch.index);
+      const braceEnd = findMatchingDelim(clean, braceStart, "{", "}");
+      if (braceEnd !== -1) {
+        const body = clean.slice(braceStart + 1, braceEnd);
+        for (const method of ["use", "reconnect", "forget"]) {
+          if (new RegExp(`\\b${method}\\??\\s*\\(`).test(body)) {
+            failures.push(`Legacy compat (single-remote method '${method}()') forbidden on CrossAgentsBridge.connection in apps/gui/src/bridge.d.ts`);
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
+/**
+ * Axis 3a helper: parses registered Axum routes across `crates/hub/src/` and verifies
+ * every static `(METHOD, /v1/...)` call in `apps/gui/src/api.ts` maps to a real Hub route.
+ */
+export function checkApiRouteParity(root = DEFAULT_ROOT) {
+  const failures = [];
+  const normalizePath = (raw) =>
+    raw
+      .replace(/\$\{[^}]*\?[^}]*\}/g, "")
+      .split("?")[0]
+      .replace(/\$\{[^}]+\}/g, "{}")
+      .replace(/\{[^}]+\}/g, "{}")
+      .replace(/\/+/g, "/")
+      .replace(/\/$/, "");
+
+  const hubRoutes = new Set();
+  const hubFiles = walkFiles(root, "crates/hub/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  for (const f of hubFiles) {
+    const clean = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    const routeRe = /\.route\s*\(\s*"(\/v1\/[^"]*)"\s*,/g;
+    let m;
+    while ((m = routeRe.exec(clean)) !== null) {
+      const path = normalizePath(m[1]);
+      const openIdx = clean.indexOf("(", m.index);
+      const closeIdx = findMatchingDelim(clean, openIdx, "(", ")", { rust: true });
+      if (closeIdx === -1) continue;
+      const body = clean.slice(m.index + m[0].length, closeIdx);
+      for (const method of ["get", "post", "put", "patch", "delete"]) {
+        if (new RegExp(`(?:^|[^a-zA-Z0-9_])${method}\\s*\\(`).test(body)) {
+          hubRoutes.add(`${method.toUpperCase()} ${path}`);
+        }
+      }
+    }
+  }
+
+  const readPathLiteral = (src, startIdx) => {
+    const q = src[startIdx];
+    if (q === '"' || q === "'") {
+      let i = startIdx + 1;
+      while (i < src.length && src[i] !== q) {
+        if (src[i] === "\\") i += 2;
+        else i++;
+      }
+      return src.slice(startIdx + 1, i);
+    }
+    if (q !== "`") return null;
+    let out = "";
+    let i = startIdx + 1;
+    while (i < src.length && src[i] !== "`") {
+      if (src[i] === "\\" && i + 1 < src.length) {
+        out += src.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (src[i] === "$" && src[i + 1] === "{") {
+        const end = findMatchingDelim(src, i + 1, "{", "}");
+        if (end === -1) break;
+        const inner = src.slice(i + 2, end).trim();
+        if (inner === "scopePath(scope)") out += "${scopePath(scope)}";
+        else if (inner.includes("?")) out += "";
+        else out += "{}";
+        i = end + 1;
+        continue;
+      }
+      out += src[i++];
+    }
+    return out;
+  };
+
+  const apiPath = resolve(root, "apps/gui/src/api.ts");
+  let checkedCalls = 0;
+  if (existsSync(apiPath) && hubRoutes.size > 0) {
+    const clean = stripComments(readFileSync(apiPath, "utf8"), { backticks: false });
+    const reqRe = /\brequest\s*(?:<[^>]*>)?\s*\(\s*"(GET|POST|PUT|PATCH|DELETE)"\s*,\s*/g;
+    let m;
+    while ((m = reqRe.exec(clean)) !== null) {
+      const method = m[1];
+      const rawExpr = readPathLiteral(clean, m.index + m[0].length);
+      if (!rawExpr) continue;
+      const expanded = rawExpr.startsWith("${scopePath(scope)}")
+        ? [
+            `/v1/agents/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+            `/v1/runs/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+            `/v1/runs/{}/tasks/{}${rawExpr.slice("${scopePath(scope)}".length)}`,
+          ]
+        : [rawExpr];
+      for (const candidate of expanded) {
+        const norm = normalizePath(candidate);
+        if (!norm.startsWith("/v1/")) continue;
+        checkedCalls++;
+        const key = `${method} ${norm}`;
+        if (!hubRoutes.has(key)) {
+          failures.push(`API route parity: apps/gui/src/api.ts calls '${key}', which is not registered in crates/hub/src/`);
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures, hubRouteCount: hubRoutes.size, checkedCalls };
+}
+
+export function checkApiVersionParity(root = DEFAULT_ROOT) {
+  const failures = [];
+  const rustRel = "crates/api-types/src/devices.rs";
+  const guiRel = "apps/gui/src/hubEvents.ts";
+  const rustPath = resolve(root, rustRel);
+  const guiPath = resolve(root, guiRel);
+  if (!existsSync(rustPath)) {
+    failures.push(`API version parity: missing ${rustRel}`);
+    return { ok: false, failures };
+  }
+  if (!existsSync(guiPath)) {
+    failures.push(`API version parity: missing ${guiRel}`);
+    return { ok: false, failures };
+  }
+  const rustVer = readFileSync(rustPath, "utf8").match(/pub\s+const\s+API_VERSION:\s*&str\s*=\s*"([^"]+)"/)?.[1];
+  const guiVer = readFileSync(guiPath, "utf8").match(/export\s+const\s+API_VERSION\s*=\s*"([^"]+)"/)?.[1];
+  if (!rustVer) failures.push(`API version parity: cannot parse API_VERSION in ${rustRel}`);
+  if (!guiVer) failures.push(`API version parity: cannot parse API_VERSION in ${guiRel}`);
+  if (rustVer && guiVer && rustVer !== guiVer) {
+    failures.push(`API version parity: ${rustRel} (${rustVer}) !== ${guiRel} (${guiVer})`);
+  }
+  return { ok: failures.length === 0, failures, rustVer, guiVer };
+}
+
+export function checkAxis3(root, ratchet, guiGraph) {
+  const failures = [];
+  const notes = [];
+
+  const apiVer = checkApiVersionParity(root);
+  failures.push(...apiVer.failures);
+
+  // 3a. API Route Parity & Deleted Artifact / Endpoint Resurrection Guards
+  const deletedArtifacts = [
+    "crates/hub/src/transport/webrtc.rs",
+    "apps/gui/src/remote/webrtc.ts",
+    "apps/gui/src/remote/transport/hybridTransport.ts",
+    "apps/gui/shared/hub-routes.json",
+    "apps/gui/src-tauri/src/startup.rs",
+    "apps/gui/src-tauri/src/routes.rs",
+    "apps/gui/src/lib/perspective.ts",
+    "apps/gui/src/lib/usePerspective.ts",
+    "apps/gui/src/lib/hubControl.ts",
+    "apps/gui/src/views/Git.tsx",
+    "apps/gui/src/features/session/SingleSessionInspector.tsx",
+    "apps/gui/src/features/session/ProfileDialog.tsx",
+    "apps/gui/src/views/ProfileEditor.tsx",
+    "apps/gui/src/strips.tsx",
+    "packages/protocol/bindings/AgentProfile.ts",
+    "packages/protocol/bindings/Role.ts",
+    "packages/protocol/bindings/ModelSwitch.ts",
+    "packages/ui",
+  ];
+  for (const df of deletedArtifacts) {
+    if (existsSync(resolve(root, df))) {
+      failures.push(`Deleted artifact guard: removed file '${df}' must not return`);
+    }
+  }
+
+  const routeParity = checkApiRouteParity(root);
+  failures.push(...routeParity.failures);
+
+  const forbiddenRoutes = [
+    /\/v1\/extensions\b/,
+    /\/v1\/avatars\b/,
+    /\/v1\/agents\/[^/]+\/chat\b/,
+    /\/v1\/agents\/[^/]+\/profile\b/,
+    /\/v1\/devices\/\{[^}]+\}\/name\b/,
+    /\/v1\/nodes\b/,
+    /\/v1\/link\/webrtc\b/,
+  ];
+  const routeCheckFiles = [
+    "apps/gui/src/api.ts",
+    ...walkFiles(root, "crates/hub/src", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+  ];
+  for (const f of routeCheckFiles) {
+    const src = readFileSync(resolve(root, f), "utf8");
+    const checkSrc = f.endsWith(".rs") ? rustProdCode(src) : src;
+    for (const re of forbiddenRoutes) {
+      if (re.test(checkSrc)) {
+        failures.push(`Route parity: deleted endpoint matching ${re} found in ${f}`);
+      }
+    }
+  }
+
+  // 3b. TS Type Escape Hatch Ratchet
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  const hatches = { any: 0, tsIgnore: 0, tsExpectError: 0, asUnknownAs: 0 };
+  for (const f of prodFiles) {
+    const clean = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
+    hatches.any += (clean.match(/:\s*any\b/g) || []).length;
+    hatches.asUnknownAs += (clean.match(/\bas\s+unknown\s+as\b/g) || []).length;
+    // Comments stripped above, so check raw source for @ts-ignore / @ts-expect-error directives.
+    const raw = readFileSync(resolve(root, f), "utf8");
+    hatches.tsIgnore += (raw.match(/@ts-ignore\b/g) || []).length;
+    hatches.tsExpectError += (raw.match(/@ts-expect-error\b/g) || []).length;
+  }
+  for (const [k, now] of Object.entries(hatches)) {
+    checkScalarRatchet(failures, notes, `TS escape hatch '${k}'`, now, ratchet.axis3.tsEscapeHatches[k] ?? 0);
+  }
+
+  // 3c. Orphan File Detector
+  const seeds = guiGraph.allTsFiles.filter(
+    (f) =>
+      f === "apps/gui/src/main.tsx" ||
+      f.endsWith(".d.ts") ||
+      /\.test\.tsx?$/.test(f) ||
+      f === "apps/gui/src/remote/wasmStub.ts",
+  );
+  const visited = new Set();
+  const queue = [...seeds];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    for (const nxt of guiGraph.adj.get(cur) || []) {
+      if (!visited.has(nxt)) queue.push(nxt);
+    }
+  }
+  const orphans = guiGraph.allTsFiles.filter((f) => !visited.has(f));
+  checkScalarRatchet(failures, notes, "TS orphan files", orphans.length, ratchet.axis3.tsOrphanFiles);
+
+  // Scan all .css / .module.css files under apps/gui/src/ to catch unimported stylesheet rot.
+  const allCssFiles = walkFiles(root, "apps/gui/src", (p) => p.endsWith(".css"));
+  const cssSet = new Set(allCssFiles);
+  const importedCss = new Set();
+  for (const f of visited) {
+    const { specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+    for (const rawSpec of specs) {
+      const spec = rawSpec.replace(/[?#].*$/, "");
+      if (!spec.startsWith(".") || !spec.endsWith(".css")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(f), spec));
+      if (cssSet.has(target)) importedCss.add(target);
+    }
+  }
+  const indexHtmlPath = resolve(root, "apps/gui/index.html");
+  if (existsSync(indexHtmlPath)) {
+    const html = readFileSync(indexHtmlPath, "utf8");
+    for (const m of html.matchAll(/(?:href|src)=["']([^"']+\.css)["']/g)) {
+      const clean = m[1].replace(/^\//, "");
+      const target = posix.normalize(posix.join("apps/gui", clean));
+      if (cssSet.has(target)) importedCss.add(target);
+    }
+  }
+  const cssQueue = [...importedCss];
+  while (cssQueue.length > 0) {
+    const cur = cssQueue.shift();
+    const cssSrc = readFileSync(resolve(root, cur), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const m of cssSrc.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?/g)) {
+      const spec = m[1].replace(/[?#].*$/, "");
+      if (!spec.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(cur), spec));
+      if (cssSet.has(target) && !importedCss.has(target)) {
+        importedCss.add(target);
+        cssQueue.push(target);
+      }
+    }
+  }
+  const cssOrphans = allCssFiles.filter((f) => !importedCss.has(f));
+  for (const f of cssOrphans) {
+    failures.push(`CSS orphan file: ${f} is not imported anywhere in apps/gui/src/`);
+  }
+
+  // 3d. Cross-Boundary Tauri IPC Contract Parity (Desktop + Android)
+  const ipc = checkTauriIpcContracts(root);
+  failures.push(...ipc.failures);
+
+  // 3e. No Raw serde_json::Value Hub Payload Guessing in apps/gui/src-tauri/src/remote/
+  const remoteRsFiles = walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let rawJsonValueHits = 0;
+  for (const f of remoteRsFiles) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    if (/\bserde_json::Value\b/.test(prod) || /use\s+serde_json::\{[^}]*\bValue\b/.test(prod)) {
+      rawJsonValueHits++;
+      failures.push(`Typed boundary: ${f} must not parse Hub payloads via raw serde_json::Value`);
+    }
+  }
+
+  // 3f. Zero Legacy Compatibility Shims (v1 migrations, 3-endpoint fallbacks, single-remote commands/fields)
+  const legacyCompat = checkLegacyCompat(root);
+  failures.push(...legacyCompat.failures);
+
+  return {
+    failures,
+    notes,
+    summary: `hubRoutes=${routeParity.hubRouteCount}, apiCalls=${routeParity.checkedCalls}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+  };
+}

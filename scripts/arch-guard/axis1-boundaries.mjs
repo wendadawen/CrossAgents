@@ -1,0 +1,236 @@
+import { existsSync, readFileSync } from "node:fs";
+import { posix, resolve } from "node:path";
+import {
+  checkMapRatchet,
+  checkScalarRatchet,
+  isRustTestFile,
+  rustProdCode,
+  stripComments,
+  walkFiles,
+} from "./common.mjs";
+import { extractImportSpecifiers, loadCrateGraph, tarjanScc } from "./graph.mjs";
+
+function checkMultiPlatformBoundaries(root, failures) {
+  const resolveSpec = (fromFile, spec) => (spec.startsWith(".") ? posix.normalize(posix.join(posix.dirname(fromFile), spec)) : spec);
+  const isReact = (spec) => spec === "react" || spec.startsWith("react/") || spec === "react-dom" || spec.startsWith("react-dom/");
+  const isTauri = (spec) => spec === "@tauri-apps" || spec.startsWith("@tauri-apps/");
+  const isApps = (spec, resolved) => spec.startsWith("apps/") || resolved.startsWith("apps/");
+  const isPkg = (pkg, spec, resolved) =>
+    spec === `@crossagents/${pkg}` ||
+    spec.startsWith(`@crossagents/${pkg}/`) ||
+    resolved === `packages/${pkg}` ||
+    resolved.startsWith(`packages/${pkg}/`);
+
+  let violations = 0;
+  const fail = (msg) => {
+    violations++;
+    failures.push(msg);
+  };
+
+  const pkgRules = [
+    {
+      dir: "packages/protocol/src",
+      noDom: true,
+      checkSpec: (f, spec, resolved) => {
+        if (isReact(spec)) fail(`Layer boundary: ${f} must not import React ('${spec}')`);
+        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
+        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
+        if (isPkg("core", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/core ('${spec}')`);
+      },
+    },
+    {
+      dir: "packages/core/src",
+      noDom: true,
+      checkSpec: (f, spec, resolved) => {
+        if (isReact(spec)) fail(`Layer boundary: ${f} must not import React ('${spec}')`);
+        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
+        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
+      },
+    },
+  ];
+
+  for (const rule of pkgRules) {
+    for (const f of walkFiles(root, rule.dir, (p) => /\.tsx?$/.test(p))) {
+      const { clean, specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+      for (const spec of specs) {
+        rule.checkSpec(f, spec, resolveSpec(f, spec));
+      }
+      if (rule.noDom && /\b(?:window|document)\./.test(clean)) {
+        fail(`Layer boundary: ${f} must not reference DOM globals (window./document.)`);
+      }
+    }
+  }
+
+  const shells = ["desktop", "mobile", "web"];
+  for (const self of shells) {
+    for (const f of walkFiles(root, `apps/${self}`, (p) => /\.(?:ts|tsx|js|mjs)$/.test(p))) {
+      const { specs } = extractImportSpecifiers(readFileSync(resolve(root, f), "utf8"));
+      for (const spec of specs) {
+        const resolved = resolveSpec(f, spec);
+        for (const other of shells) {
+          if (other === self) continue;
+          if (spec.startsWith(`apps/${other}/`) || resolved.startsWith(`apps/${other}/`)) {
+            fail(`Shell boundary: ${f} must not cross-import apps/${other} ('${spec}')`);
+          }
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
+  const failures = [];
+  const notes = [];
+
+  // 1a. Rust Crate DAG check
+  const { source, graph } = loadCrateGraph(root, requireCargo);
+  for (const isolated of ["crossagents-core", "crossagents-link"]) {
+    const entry = graph.get(isolated);
+    if (!entry) {
+      failures.push(`Rust DAG: missing workspace crate '${isolated}'`);
+    } else if (entry.all.size > 0) {
+      failures.push(`Rust DAG: '${isolated}' must have 0 workspace deps, found [${[...entry.all].join(", ")}]`);
+    }
+  }
+  for (const crate of [
+    "crossagents-api-types",
+    "crossagents-store-sqlite",
+    "crossagents-orchestrator",
+    "crossagents-drivers",
+    "crossagents-plugins",
+  ]) {
+    const entry = graph.get(crate);
+    if (entry?.all.has("crossagents-hub")) {
+      failures.push(`Rust DAG: '${crate}' must NEVER depend on 'crossagents-hub'`);
+    }
+  }
+  // Forbidden resurrection check for deleted subordinate-node cluster
+  for (const legacyPath of [
+    "crates/node",
+    "crates/node-proto",
+    "crates/hub/src/nodes",
+    "crates/hub/src/api/nodes.rs",
+    "crates/cli/src/cmd/node.rs",
+    "apps/gui/src/nodes.ts",
+  ]) {
+    if (existsSync(resolve(root, legacyPath))) {
+      failures.push(`Forbidden legacy resurrection: '${legacyPath}' must not exist (subordinate-node architecture deleted)`);
+    }
+  }
+  for (const legacyCrate of ["crossagents-node", "crossagents-node-proto"]) {
+    if (graph.has(legacyCrate)) {
+      failures.push(`Forbidden legacy resurrection: workspace crate '${legacyCrate}' must not exist`);
+    }
+  }
+  // Cycle check on normal crate dependencies
+  const visiting = new Set();
+  const visited = new Set();
+  const dfsCrate = (name, trail) => {
+    if (visiting.has(name)) {
+      failures.push(`Rust DAG cycle: ${[...trail, name].join(" -> ")}`);
+      return;
+    }
+    if (visited.has(name)) return;
+    visiting.add(name);
+    for (const dep of graph.get(name)?.normal || []) {
+      dfsCrate(dep, [...trail, name]);
+    }
+    visiting.delete(name);
+    visited.add(name);
+  };
+  for (const name of graph.keys()) dfsCrate(name, []);
+
+  // 1b. TS/TSX Tarjan Cycle Detector (production graph)
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  const prodSet = new Set(prodFiles);
+  const sccs = tarjanScc(prodFiles, guiGraph.adj, prodSet);
+  checkScalarRatchet(failures, notes, "TS Tarjan SCC cycles", sccs.length, ratchet.axis1.tsCycles);
+
+  // 1c. No Deep Imports (Public Barrel Encapsulation)
+  const barrels = [
+    { name: "features/browser", prefix: "apps/gui/src/features/browser/", allowed: new Set(["apps/gui/src/features/browser/index.ts"]) },
+    { name: "features/files", prefix: "apps/gui/src/features/files/", allowed: new Set(["apps/gui/src/features/files/index.ts"]) },
+    { name: "features/session", prefix: "apps/gui/src/features/session/", allowed: new Set(["apps/gui/src/features/session/index.ts"]) },
+    { name: "features/home", prefix: "apps/gui/src/features/home/", allowed: new Set(["apps/gui/src/features/home/index.ts"]) },
+    { name: "features/connection", prefix: "apps/gui/src/features/connection/", allowed: new Set(["apps/gui/src/features/connection/index.ts"]) },
+    { name: "features/hosts", prefix: "apps/gui/src/features/hosts/", allowed: new Set(["apps/gui/src/features/hosts/index.ts"]) },
+    { name: "features/conversation-list", prefix: "apps/gui/src/features/conversation-list/", allowed: new Set(["apps/gui/src/features/conversation-list/index.ts"]) },
+    { name: "features/wait", prefix: "apps/gui/src/features/wait/", allowed: new Set(["apps/gui/src/features/wait/index.ts"]) },
+    { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
+  ];
+  for (const barrel of barrels) {
+    let count = 0;
+    const hits = [];
+    for (const f of prodFiles) {
+      if (f.startsWith(barrel.prefix)) continue;
+      for (const target of guiGraph.adj.get(f) || []) {
+        if (target.startsWith(barrel.prefix) && !barrel.allowed.has(target)) {
+          count++;
+          hits.push(`${f} -> ${target}`);
+        }
+      }
+    }
+    const limit = ratchet.axis1.deepImports[barrel.name] ?? 0;
+    if (count > limit) {
+      failures.push(`Deep imports into ${barrel.name} (${count} > ${limit}): ${hits.join(", ")}`);
+    } else if (count < limit) {
+      notes.push(`Deep imports into ${barrel.name}: improved ${limit} -> ${count}`);
+    }
+  }
+
+  // 1d. Multi-Platform Monorepo Layer Boundaries (packages/{protocol,core,ui} + apps/{desktop,mobile,web})
+  const multiPlatformViolations = checkMultiPlatformBoundaries(root, failures);
+
+  // 1e. Rust pub(super) Encapsulation check across ALL 7 crates/hub/src/ domain subdirectories
+  const pubDeclRe = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
+  const pubSummary = {};
+  for (const dom of ["api", "runtime", "accounts", "transport", "workspace", "plugins", "network"]) {
+    const files = walkFiles(root, `crates/hub/src/${dom}`, (p) => p.endsWith(".rs") && !p.endsWith("/mod.rs") && !isRustTestFile(p));
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+      count += (prod.match(pubDeclRe) || []).length;
+    }
+    pubSummary[dom] = count;
+    checkScalarRatchet(failures, notes, `Hub '${dom}' bare pub leaks`, count, ratchet.axis1.hubPubLeaks[dom] ?? 0);
+  }
+
+  // 1f. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
+  const maxFanOut = ratchet.axis1.tsMaxFanOut;
+  const fanOutOver = {};
+  for (const f of prodFiles) {
+    const count = [...(guiGraph.adj.get(f) || [])].filter((t) => prodSet.has(t)).length;
+    if (count > maxFanOut) fanOutOver[f] = count;
+  }
+  checkMapRatchet(failures, notes, `TS fan-out > ${maxFanOut}`, fanOutOver, ratchet.axis1.tsFanOutOver12, maxFanOut);
+
+  const maxFeatureFanIn = ratchet.axis1.tsMaxFeatureFanIn;
+  const featureFanInOver = {};
+  for (const f of prodFiles) {
+    const m = f.match(/^apps\/gui\/src\/features\/([^/]+)\//);
+    if (!m) continue;
+    const feat = m[1];
+    const callers = [...(guiGraph.rev.get(f) || [])].filter((c) => {
+      if (!prodSet.has(c)) return false;
+      const cm = c.match(/^apps\/gui\/src\/features\/([^/]+)\//);
+      return !cm || cm[1] !== feat;
+    });
+    if (callers.length > maxFeatureFanIn) featureFanInOver[f] = callers.length;
+  }
+  checkMapRatchet(
+    failures,
+    notes,
+    `Cross-feature fan-in > ${maxFeatureFanIn}`,
+    featureFanInOver,
+    ratchet.axis1.tsFeatureFanInOver2,
+    maxFeatureFanIn,
+  );
+
+  return {
+    failures,
+    notes,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, pubLeaks=${JSON.stringify(pubSummary)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+  };
+}
