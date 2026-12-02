@@ -11,15 +11,16 @@ pub mod proto;
 
 pub use proto::{
     ALPN, CODE_PREFIX, DEFAULT_N0_RELAYS_NO_DOT, DIAL_TIMEOUT, FALLBACK_WAVE_SIZE, HELLO_TIMEOUT,
-    Hello, Invite, InviteCodecError, LineFrameError, MAX_LINE, QUIC_HANDSHAKE_TIMEOUT,
-    QUIC_KEEP_ALIVE, QUIC_MAX_IDLE_TIMEOUT, Refusal, Reply, TUNNEL_READ_BUF, decode_json_line,
-    decode_line_utf8, encode_json_line, encode_pipelined_tunnel,
+    Hello, Invite, InviteCodecError, LineFrameError, MAX_LINE, PairedCredentials, PairedDevice,
+    QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE, QUIC_MAX_IDLE_TIMEOUT, Refusal, Reply,
+    TUNNEL_READ_BUF, decode_json_line, decode_line_utf8, encode_json_line,
+    encode_pipelined_tunnel,
 };
 
 #[cfg(feature = "runtime")]
 mod runtime;
 #[cfg(feature = "runtime")]
 pub use runtime::{
-    Event, Gate, Network, Target, bind, direct_addrs, forward, forward_until, load_or_create_key,
-    redeem, relay_status, serve,
+    Event, Gate, LinkError, Network, Target, bind, direct_addrs, forward, forward_until,
+    load_or_create_key, redeem, relay_status, serve,
 };

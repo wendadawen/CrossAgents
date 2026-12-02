@@ -7,7 +7,8 @@ use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use crossagents_link::{Event, Invite, Target};
+use crossagents_link::{Event, Invite, PairedCredentials, Target};
+use serde::Serialize;
 
 #[derive(Parser)]
 #[command(
@@ -51,6 +52,19 @@ enum Command {
     },
 }
 
+/// What `redeem` prints: the paired device and token, and where its hub is.
+#[derive(Serialize)]
+struct RedeemedSummary<'a> {
+    #[serde(flatten)]
+    paired: PairedCredentials,
+    host: &'a str,
+    endpoint: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay: Option<&'a str>,
+    custom_relay: bool,
+    addrs: &'a [String],
+}
+
 fn stdin_line() -> Result<String> {
     let mut line = String::new();
     std::io::stdin()
@@ -90,15 +104,16 @@ async fn main() -> Result<()> {
                 invite.expires > now,
                 "the pairing code has expired; make a new one on the hub's machine"
             );
-            let mut paired = crossagents_link::redeem(&invite, &name, os.as_deref(), None).await?;
-            paired["host"] = invite.host.clone().into();
-            paired["endpoint"] = invite.endpoint.clone().into();
-            if let Some(relay) = &invite.relay {
-                paired["relay"] = relay.clone().into();
-            }
-            paired["custom_relay"] = invite.custom_relay.into();
-            paired["addrs"] = invite.addrs.clone().into();
-            println!("{paired}");
+            let paired = crossagents_link::redeem(&invite, &name, os.as_deref(), None).await?;
+            let summary = RedeemedSummary {
+                paired,
+                host: &invite.host,
+                endpoint: &invite.endpoint,
+                relay: invite.relay.as_deref(),
+                custom_relay: invite.custom_relay,
+                addrs: &invite.addrs,
+            };
+            println!("{}", serde_json::to_string(&summary)?);
             Ok(())
         }
         Command::Connect {

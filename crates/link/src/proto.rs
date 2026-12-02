@@ -166,9 +166,28 @@ pub struct Reply {
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// What a redeem gives: `{ device, token }` as `POST /v1/devices` answers it.
+    /// What a redeem gives: the device and its token, as `POST /v1/devices` answers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paired: Option<serde_json::Value>,
+    pub paired: Option<PairedCredentials>,
+}
+
+/// The device a redeemed pairing code created, as the hub's `Device` serializes it
+/// (`level` and `os` as lowercase words, `created_at` as RFC 3339).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub level: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+}
+
+/// What redeeming a pairing code gives: the new device and the token it tunnels with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairedCredentials {
+    pub device: PairedDevice,
+    pub token: String,
 }
 
 /// Why the hub refused a stream.
@@ -188,6 +207,24 @@ impl Refusal {
 }
 
 impl Reply {
+    /// The hub accepted the stream.
+    pub fn accepted() -> Self {
+        Self {
+            ok: true,
+            code: None,
+            error: None,
+            paired: None,
+        }
+    }
+
+    /// The hub redeemed a pairing code.
+    pub fn paired(paired: PairedCredentials) -> Self {
+        Self {
+            paired: Some(paired),
+            ..Self::accepted()
+        }
+    }
+
     pub fn refusal(refusal: Refusal) -> Self {
         Self {
             ok: false,
@@ -311,5 +348,26 @@ mod tests {
             decode_json_line::<Reply>(&vec![b'x'; MAX_LINE]),
             Err(LineFrameError::TooLong)
         ));
+    }
+
+    #[test]
+    fn paired_credentials_keep_the_hub_wire_format() {
+        let wire = r#"{"ok":true,"paired":{"device":{"id":"d1","name":"laptop","level":"write","created_at":"2026-01-02T03:04:05Z","os":"macos","last_seen_at":"2026-01-02T03:04:06Z"},"token":"cad_x"}}"#;
+        let reply: Reply = serde_json::from_str(wire).unwrap();
+        let paired = reply.paired.as_ref().unwrap();
+        assert_eq!(paired.device.level, "write");
+        assert_eq!(paired.device.os.as_deref(), Some("macos"));
+        assert_eq!(paired.token, "cad_x");
+        let again = serde_json::to_value(&reply).unwrap();
+        assert_eq!(again["paired"]["device"]["id"], "d1");
+        assert!(again["paired"]["device"].get("last_seen_at").is_none());
+        let no_os = PairedDevice {
+            id: "d2".into(),
+            name: "n".into(),
+            level: "read".into(),
+            created_at: "2026-01-02T03:04:05Z".into(),
+            os: None,
+        };
+        assert!(serde_json::to_value(&no_os).unwrap().get("os").is_none());
     }
 }
