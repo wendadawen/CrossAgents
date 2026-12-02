@@ -46,7 +46,8 @@ pub struct CodexNativeDriver {
     /// for a program, which the description finds when a session starts.
     command: Vec<String>,
     models: Vec<String>,
-    pool: tokio::sync::Mutex<HashMap<ProcessKey, Weak<AppServer>>>,
+    pool: std::sync::Mutex<HashMap<ProcessKey, Weak<AppServer>>>,
+    init_locks: std::sync::Mutex<HashMap<ProcessKey, Weak<tokio::sync::Mutex<()>>>>,
     /// The CLI the description names, found whenever a process starts.
     cli: Cli,
 }
@@ -86,7 +87,8 @@ impl CodexNativeDriver {
             name: name.into(),
             command,
             models,
-            pool: tokio::sync::Mutex::default(),
+            pool: std::sync::Mutex::default(),
+            init_locks: std::sync::Mutex::default(),
             cli,
         }
     }
@@ -100,24 +102,59 @@ impl CodexNativeDriver {
     pub async fn process_count(&self) -> usize {
         self.pool
             .lock()
-            .await
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter_map(Weak::upgrade)
             .filter(|s| !s.router.exited.load(Ordering::SeqCst))
             .count()
     }
 
+    fn init_lock_for(&self, key: &ProcessKey) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .init_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(key.clone(), Arc::downgrade(&lock));
+        lock
+    }
+
+    fn pooled_server(&self, key: &ProcessKey) -> Option<Arc<AppServer>> {
+        let mut pool = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pool.retain(|_, server| server.strong_count() > 0);
+        pool.get(key)
+            .and_then(Weak::upgrade)
+            .filter(|s| !s.router.exited.load(Ordering::SeqCst))
+    }
+
+    fn insert_server(&self, key: ProcessKey, server: &Arc<AppServer>) {
+        let mut pool = self
+            .pool
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pool.retain(|_, s| s.strong_count() > 0);
+        pool.insert(key, Arc::downgrade(server));
+    }
+
     async fn server_for(&self, spec: &SessionSpec) -> Result<Arc<AppServer>, CoreError> {
         let key = self.key_for(spec);
-        let mut pool = self.pool.lock().await;
-        pool.retain(|_, server| server.strong_count() > 0);
-        if let Some(server) = pool.get(&key).and_then(Weak::upgrade)
-            && !server.router.exited.load(Ordering::SeqCst)
-        {
+        if let Some(server) = self.pooled_server(&key) {
+            return Ok(server);
+        }
+        let init_lock = self.init_lock_for(&key);
+        let _guard = init_lock.lock().await;
+        if let Some(server) = self.pooled_server(&key) {
             return Ok(server);
         }
         let server = AppServer::spawn(&key, self.command_for(&key), self.owner_of(&key)).await?;
-        pool.insert(key, Arc::downgrade(&server));
+        self.insert_server(key, &server);
         Ok(server)
     }
 
@@ -154,17 +191,19 @@ impl CodexNativeDriver {
         spec: &SessionSpec,
     ) -> Result<Option<Arc<AppServer>>, CoreError> {
         let key = self.key_for(spec);
-        let mut pool = self.pool.lock().await;
-        if let Some(server) = pool.get(&key).and_then(Weak::upgrade)
-            && !server.router.exited.load(Ordering::SeqCst)
-        {
+        if let Some(server) = self.pooled_server(&key) {
+            return Ok(server.router.adopted.then_some(server));
+        }
+        let init_lock = self.init_lock_for(&key);
+        let _guard = init_lock.lock().await;
+        if let Some(server) = self.pooled_server(&key) {
             return Ok(server.router.adopted.then_some(server));
         }
         let Some(launched) = launch::adopt(&self.owner_of(&key)).await else {
             return Ok(None);
         };
         let server = AppServer::start(launched?, true);
-        pool.insert(key, Arc::downgrade(&server));
+        self.insert_server(key, &server);
         Ok(Some(server))
     }
 }

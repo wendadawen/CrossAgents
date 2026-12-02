@@ -346,3 +346,60 @@ fn spend_limit_usage_populates_team_windows_and_display_message_fallback() {
         Some("Team plan managed by admin")
     );
 }
+
+#[tokio::test]
+async fn transient_login_unknown_errors_are_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let count_file = dir.path().join("calls.txt");
+    let cmd = if cfg!(windows) {
+        let script = dir.path().join("cursor.ps1");
+        std::fs::write(
+            &script,
+            format!(
+                "$count = (Get-Content -Path '{}' -ErrorAction SilentlyContinue | Measure-Object -Line).Lines\n\
+                 Add-Content -Path '{}' -Value '1'\n\
+                 if ($count -eq 0) {{ Write-Error 'transient failure'; exit 1 }}\n\
+                 Write-Output '{{\"isAuthenticated\":false}}'\n",
+                count_file.display(),
+                count_file.display()
+            ),
+        )
+        .unwrap();
+        vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-File".into(),
+            script.display().to_string(),
+        ]
+    } else {
+        let script = dir.path().join("cursor.sh");
+        std::fs::write(
+            &script,
+            format!(
+                "count=$(wc -l < '{}' 2>/dev/null || echo 0)\n\
+                 printf '1\\n' >> '{}'\n\
+                 if [ \"$count\" -eq 0 ]; then echo 'transient failure' >&2; exit 1; fi\n\
+                 printf '{{\"isAuthenticated\":false}}\\n'\n",
+                count_file.display(),
+                count_file.display()
+            ),
+        )
+        .unwrap();
+        vec!["sh".into(), script.display().to_string()]
+    };
+
+    let provider = CursorAccounts::new(Some(cmd));
+    let acct = account(dir.path());
+
+    // First call hits transient CLI failure -> login_unknown = true, must NOT be cached.
+    let first = provider.status(&acct).await;
+    assert!(first.login_unknown);
+
+    // Second call must retry the CLI immediately without needing forget_status.
+    let second = provider.status(&acct).await;
+    assert!(!second.login_unknown);
+    assert!(!second.logged_in);
+    assert_eq!(second.note.as_deref(), Some("not logged in"));
+}

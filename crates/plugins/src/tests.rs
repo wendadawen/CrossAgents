@@ -400,3 +400,76 @@ fn qoder_is_built_in_and_runs_on_its_native_driver() {
         DriverKind::AcpGeneric
     );
 }
+
+#[test]
+fn load_overlays_config_on_top_of_directory_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin_dir = dir.path().join("custom");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        r#"
+name = "custom"
+command = ["custom-agent", "--acp"]
+model_env = "CUSTOM_MODEL"
+models = ["dir-model"]
+efforts = ["low", "high"]
+"#,
+    )
+    .unwrap();
+
+    // Config overrides only `min_version`: manifest command, model_env, models and efforts stay.
+    let over: PluginConfig = toml::from_str("min_version = \"1.2.0\"").unwrap();
+    let (registry, warnings) =
+        PluginRegistry::load(&BTreeMap::from([("custom".to_owned(), over)]), dir.path());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let cfg = registry.config("custom").unwrap();
+    assert_eq!(cfg.command, ["custom-agent", "--acp"]);
+    assert_eq!(cfg.model_env.as_deref(), Some("CUSTOM_MODEL"));
+    assert_eq!(cfg.models, ["dir-model"]);
+    assert_eq!(cfg.efforts, ["low", "high"]);
+    assert_eq!(cfg.min_version.as_deref(), Some("1.2.0"));
+    assert!(registry.models_pinned("custom"));
+
+    // Config overrides models: manifest command & model_env still stay.
+    let over_models: PluginConfig = toml::from_str("models = [\"cfg-model\"]").unwrap();
+    let (registry, warnings) = PluginRegistry::load(
+        &BTreeMap::from([("custom".to_owned(), over_models)]),
+        dir.path(),
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let cfg = registry.config("custom").unwrap();
+    assert_eq!(cfg.command, ["custom-agent", "--acp"]);
+    assert_eq!(cfg.model_env.as_deref(), Some("CUSTOM_MODEL"));
+    assert_eq!(cfg.models, ["cfg-model"]);
+    assert!(registry.models_pinned("custom"));
+}
+
+#[test]
+fn overlay_preserves_and_overrides_model_env() {
+    // Built-in `claude` sets `model_env = "ANTHROPIC_MODEL"`: an overlay without `model_env` preserves it.
+    let over_without: PluginConfig = toml::from_str("efforts = [\"low\"]").unwrap();
+    let reg = PluginRegistry::with_config(&BTreeMap::from([("claude".to_owned(), over_without)]));
+    assert_eq!(
+        reg.config("claude").unwrap().model_env.as_deref(),
+        Some("ANTHROPIC_MODEL")
+    );
+
+    // An overlay with `model_env` replaces it.
+    let over_with: PluginConfig = toml::from_str("model_env = \"OVERRIDE_MODEL\"").unwrap();
+    let reg = PluginRegistry::with_config(&BTreeMap::from([("claude".to_owned(), over_with)]));
+    assert_eq!(
+        reg.config("claude").unwrap().model_env.as_deref(),
+        Some("OVERRIDE_MODEL")
+    );
+}
+
+#[test]
+fn legacy_removed_driver_names_are_rejected() {
+    for old in ["gemini-native", "with-native"] {
+        assert!(
+            toml::from_str::<PluginConfig>(&format!("driver = {old:?}")).is_err(),
+            "{old} must be rejected"
+        );
+    }
+}

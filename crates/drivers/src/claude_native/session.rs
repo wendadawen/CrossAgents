@@ -19,6 +19,7 @@ use super::{
     launch_for, new_id, owner_of,
 };
 use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
+use crate::locate::Cli;
 use crate::process::{check_proxy, system_proxy_env_for};
 
 /// A Claude Code session in its own `claude -p` process.
@@ -26,6 +27,7 @@ pub struct ClaudeSession {
     pub(super) shared: Arc<Shared>,
     pub(super) process: Arc<ProcessHandle>,
     pub(super) command: Vec<String>,
+    pub(super) cli: Cli,
     pub(super) flavor: Flavor,
     pub(super) hooks: Arc<dyn StreamJsonHooks>,
     pub(super) last_limits: Mutex<Option<Instant>>,
@@ -93,6 +95,7 @@ impl ClaudeSession {
         launched: Launched,
         session_id: String,
         command: Vec<String>,
+        cli: Cli,
         spec: SessionSpec,
         flavor: Flavor,
         hooks: Arc<dyn StreamJsonHooks>,
@@ -116,6 +119,7 @@ impl ClaudeSession {
             shared,
             process,
             command,
+            cli,
             flavor,
             hooks,
             last_limits: Mutex::new(None),
@@ -124,6 +128,7 @@ impl ClaudeSession {
     }
     pub(super) async fn spawn(
         command: Vec<String>,
+        cli: Cli,
         launch: Launch,
         start: Start,
         spec: SessionSpec,
@@ -232,11 +237,21 @@ impl ClaudeSession {
             shared,
             process,
             command,
+            cli,
             flavor,
             hooks,
             last_limits: Mutex::new(None),
             adopted: Mutex::new(None),
         })
+    }
+
+    pub(super) fn fork_command(&self, spec: &SessionSpec) -> Vec<String> {
+        let resolved = super::command_for(&self.cli, spec);
+        if spec.command.is_none() && resolved.is_empty() {
+            self.command.clone()
+        } else {
+            resolved
+        }
     }
 
     fn check_open(&self) -> Result<(), CoreError> {
@@ -495,9 +510,10 @@ impl DriverSession for ClaudeSession {
                 at,
             },
         };
-        let command = spec.command.clone().unwrap_or_else(|| self.command.clone());
+        let command = self.fork_command(&spec);
         let session = ClaudeSession::spawn(
             command,
+            self.cli.clone(),
             launch_for(&spec),
             start,
             spec,

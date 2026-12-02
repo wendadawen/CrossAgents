@@ -28,13 +28,15 @@ pub(super) fn registry_path() -> Option<Vec<PathBuf>> {
     {
         type Cached = Option<(Instant, Option<Vec<PathBuf>>)>;
         static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
-        let mut cache = CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((at, dirs)) = cache.as_ref()
-            && at.elapsed() < REGISTRY_PATH_TTL
         {
-            return dirs.clone();
+            let cache = CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((at, dirs)) = cache.as_ref()
+                && at.elapsed() < REGISTRY_PATH_TTL
+            {
+                return dirs.clone();
+            }
         }
         let user = reg_path(r"HKCU\Environment");
         let machine =
@@ -44,6 +46,14 @@ pub(super) fn registry_path() -> Option<Vec<PathBuf>> {
                 std::env::var(name).ok()
             })
         });
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((at, cached_dirs)) = cache.as_ref()
+            && at.elapsed() < REGISTRY_PATH_TTL
+        {
+            return cached_dirs.clone();
+        }
         *cache = Some((Instant::now(), dirs.clone()));
         dirs
     }
@@ -52,15 +62,25 @@ pub(super) fn registry_path() -> Option<Vec<PathBuf>> {
         type Cached = Option<(Instant, Vec<PathBuf>)>;
         static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
         const UNIX_PATH_TTL: Duration = Duration::from_secs(30);
+        {
+            let cache = CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((at, dirs)) = cache.as_ref()
+                && at.elapsed() < UNIX_PATH_TTL
+            {
+                return (!dirs.is_empty()).then(|| dirs.clone());
+            }
+        }
+        let dirs = unix_extra_path_dirs();
         let mut cache = CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((at, dirs)) = cache.as_ref()
+        if let Some((at, cached_dirs)) = cache.as_ref()
             && at.elapsed() < UNIX_PATH_TTL
         {
-            return (!dirs.is_empty()).then(|| dirs.clone());
+            return (!cached_dirs.is_empty()).then(|| cached_dirs.clone());
         }
-        let dirs = unix_extra_path_dirs();
         *cache = Some((Instant::now(), dirs.clone()));
         (!dirs.is_empty()).then_some(dirs)
     }

@@ -383,8 +383,7 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
             "--strict-mcp-config",
         ])
         .stdin(Stdio::piped());
-    let mut child = child
-        .spawn()
+    let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut child)
         .map_err(|e| CoreError::Agent(format!("cannot start {program}: {e}")))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
@@ -406,7 +405,8 @@ pub async fn probe(command: &[String], env: &[(String, String)]) -> Result<Value
         Err(std::io::Error::other("codebuddy exited before answering"))
     };
     let answer = tokio::time::timeout(PROBE_TIMEOUT, ask).await;
-    let _ = child.start_kill();
+    drop(stdin);
+    crate::process::kill_and_reap(&mut child, &mut tree).await;
     match answer {
         Ok(Ok(Ok(init))) => Ok(init),
         Ok(Ok(Err(e))) => Err(CoreError::Agent(e)),

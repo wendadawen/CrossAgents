@@ -173,6 +173,7 @@ pub struct ProcessHandle {
     hosted: Option<u64>,
     exit: watch::Receiver<Option<ExitInfo>>,
     killer: Arc<dyn Killer>,
+    detach_feed: Option<std::sync::Mutex<tokio::sync::oneshot::Receiver<tokio::io::DuplexStream>>>,
 }
 
 impl ProcessHandle {
@@ -187,7 +188,16 @@ impl ProcessHandle {
             hosted,
             exit,
             killer,
+            detach_feed: None,
         }
+    }
+
+    pub(crate) fn with_detach_feed(
+        mut self,
+        rx: tokio::sync::oneshot::Receiver<tokio::io::DuplexStream>,
+    ) -> Self {
+        self.detach_feed = Some(std::sync::Mutex::new(rx));
+        self
     }
 
     /// The agent's process id.

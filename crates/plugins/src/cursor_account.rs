@@ -17,7 +17,6 @@
 
 mod parse;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
@@ -89,17 +88,6 @@ impl CursorAccounts {
         }
     }
 
-    fn is_default_home(&self, account: &Account) -> bool {
-        self.default_home()
-            .is_some_and(|home| crate::same_path(&home, &account.home))
-    }
-
-    /// What the CLI needs on top of the machine's own environment: nothing. The account is
-    /// the machine's login, so no directory, profile or `HOME` is moved.
-    fn env_for(&self, _account: &Account) -> Vec<(String, String)> {
-        Vec::new()
-    }
-
     /// The CLI's answer to `args`, as text. An empty-value env entry means "do not let the
     /// child see this variable".
     async fn output(&self, account: &Account, args: &[&str]) -> Result<String, String> {
@@ -113,10 +101,7 @@ impl CursorAccounts {
         let mut child = tokio::process::Command::new(&program_path);
         child.args(rest).args(args);
         let mut env = crate::proxy_env_with_base(
-            system_proxy_env()
-                .into_iter()
-                .chain(self.env_for(account))
-                .collect(),
+            system_proxy_env(),
             account.proxy.as_deref(),
             account.egress,
         );
@@ -138,16 +123,21 @@ impl CursorAccounts {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         hide_console(&mut child);
-        let output = tokio::time::timeout(CLI_TIMEOUT, child.output())
-            .await
-            .map_err(|_| {
-                format!(
-                    "`agent {}` did not answer in {} s",
-                    args.join(" "),
-                    CLI_TIMEOUT.as_secs()
-                )
-            })?
-            .map_err(|e| format!("cannot run the Cursor CLI: {e}"))?;
+        let output =
+            match crossagents_drivers::process::output_with_timeout(&mut child, CLI_TIMEOUT).await
+            {
+                Ok(output) => output,
+                Err(crossagents_drivers::process::TimedOutputError::TimedOut) => {
+                    return Err(format!(
+                        "`agent {}` did not answer in {} s",
+                        args.join(" "),
+                        CLI_TIMEOUT.as_secs()
+                    ));
+                }
+                Err(crossagents_drivers::process::TimedOutputError::Io(e)) => {
+                    return Err(format!("cannot run the Cursor CLI: {e}"));
+                }
+            };
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             let err = err.trim();
@@ -220,20 +210,13 @@ impl CursorAccounts {
         }
     }
 
-    /// The CLI's login file for this account, under the same variables that move the login
-    /// (see [`isolated_env`]); for the machine-wide login, the process's own values.
-    fn auth_file(&self, account: &Account) -> Option<PathBuf> {
-        let env: HashMap<String, String> = self.env_for(account).into_iter().collect();
-        auth_file_in(os_name(), |key| {
-            env.get(key)
-                .filter(|value| !value.is_empty())
-                .cloned()
-                .or_else(|| std::env::var(key).ok())
-        })
+    /// The CLI's login file for the machine-wide login.
+    fn auth_file(&self) -> Option<PathBuf> {
+        auth_file_in(os_name(), |key| std::env::var(key).ok())
     }
 
-    async fn read_access_token(&self, account: &Account) -> Result<String, String> {
-        if let Some(path) = self.auth_file(account) {
+    async fn read_access_token(&self) -> Result<String, String> {
+        if let Some(path) = self.auth_file() {
             match tokio::fs::read_to_string(&path).await {
                 Ok(text) => {
                     let login: Value = serde_json::from_str(&text)
@@ -241,19 +224,16 @@ impl CursorAccounts {
                     if let Some(token) = access_token(&login) {
                         return Ok(token.to_owned());
                     }
-                    if !self.is_default_home(account) {
-                        return Err("the Cursor login file has no access token".to_owned());
-                    }
+                    #[cfg(not(target_os = "macos"))]
+                    return Err("the Cursor login file has no access token".to_owned());
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("cannot read the Cursor login file: {e}")),
             }
         }
-        if self.is_default_home(account) {
-            #[cfg(target_os = "macos")]
-            {
-                return read_macos_keychain_token().await;
-            }
+        #[cfg(target_os = "macos")]
+        if matches!(self.command, CliLookup::Live(_)) {
+            return read_macos_keychain_token().await;
         }
         Err("no Cursor login file (log in first)".to_owned())
     }
@@ -266,7 +246,7 @@ impl CursorAccounts {
         account: &Account,
         team_id: Option<i64>,
     ) -> Result<Value, String> {
-        let token = self.read_access_token(account).await?;
+        let token = self.read_access_token().await?;
         let http = crate::http_client_for_proxy_async(
             account.proxy.as_deref(),
             CLI_TIMEOUT,
@@ -429,10 +409,20 @@ async fn read_macos_keychain_token() -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(10), child.output())
-        .await
-        .map_err(|_| "macOS 钥匙串读取超时（可能正在等待权限确认）".to_owned())?
-        .map_err(|e| format!("无法读取 macOS 钥匙串：{e}"))?;
+    let output = match crossagents_drivers::process::output_with_timeout(
+        &mut child,
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(crossagents_drivers::process::TimedOutputError::TimedOut) => {
+            return Err("macOS 钥匙串读取超时（可能正在等待权限确认）".to_owned());
+        }
+        Err(crossagents_drivers::process::TimedOutputError::Io(e)) => {
+            return Err(format!("无法读取 macOS 钥匙串：{e}"));
+        }
+    };
     if !output.status.success() {
         return Err("macOS 钥匙串未授权或未找到 Cursor 登录凭证".to_owned());
     }
@@ -496,7 +486,9 @@ impl AccountProvider for CursorAccounts {
             return status;
         }
         let (status, models) = self.read_status(account).await;
-        self.live.insert(account, (status.clone(), models));
+        if !status.login_unknown {
+            self.live.insert(account, (status.clone(), models));
+        }
         status
     }
 
@@ -522,16 +514,12 @@ impl AccountProvider for CursorAccounts {
     fn login_command(&self, account: &Account) -> LoginCommand {
         let mut command = self.command().unwrap_or_else(|| vec!["agent".into()]);
         command.push("login".into());
-        let combined: Vec<_> = self
-            .env_for(account)
-            .into_iter()
-            .chain([
-                ("NO_OPEN_BROWSER".to_owned(), "1".to_owned()),
-                // The login is the browser's, whatever the hub's environment says.
-                ("CURSOR_API_KEY".to_owned(), String::new()),
-                ("CURSOR_AUTH_TOKEN".to_owned(), String::new()),
-            ])
-            .collect();
+        let combined = vec![
+            ("NO_OPEN_BROWSER".to_owned(), "1".to_owned()),
+            // The login is the browser's, whatever the hub's environment says.
+            ("CURSOR_API_KEY".to_owned(), String::new()),
+            ("CURSOR_AUTH_TOKEN".to_owned(), String::new()),
+        ];
         let (env, env_remove) = crate::login_env_with_proxy(combined, account.proxy.as_deref());
         LoginCommand {
             command,
@@ -546,8 +534,8 @@ impl AccountProvider for CursorAccounts {
         self.live.invalidate_home(&account.home);
     }
 
-    fn agent_env(&self, account: &Account) -> Vec<(String, String)> {
-        self.env_for(account)
+    fn agent_env(&self, _account: &Account) -> Vec<(String, String)> {
+        Vec::new()
     }
 }
 

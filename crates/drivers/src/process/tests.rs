@@ -728,3 +728,63 @@ use super::*;
             ]
         );
     }
+
+    #[tokio::test]
+    async fn output_with_timeout_kills_process_tree_and_reaps_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let pids_path = dir.path().join("pids.txt");
+        let mut cmd = if cfg!(windows) {
+            let script = dir.path().join("hang.ps1");
+            std::fs::write(
+                &script,
+                format!(
+                    "$child = Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -PassThru -WindowStyle Hidden\n\
+                     Set-Content -Path '{}' -Value \"$PID $($child.Id)\"\n\
+                     Start-Sleep -Seconds 30\n",
+                    pids_path.display()
+                ),
+            )
+            .unwrap();
+            let script_arg = script.display().to_string();
+            let mut c = tokio::process::Command::new("powershell");
+            c.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_arg,
+            ]);
+            c
+        } else {
+            let script = dir.path().join("hang.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "sleep 30 &\nchild=$!\nprintf '%s %s\\n' \"$$\" \"$child\" > '{}'\nwait\n",
+                    pids_path.display()
+                ),
+            )
+            .unwrap();
+            let mut c = tokio::process::Command::new("sh");
+            c.arg(&script);
+            c
+        };
+        cmd.stdin(std::process::Stdio::null());
+
+        let result = output_with_timeout(&mut cmd, std::time::Duration::from_millis(500)).await;
+        assert!(matches!(result, Err(TimedOutputError::TimedOut)), "{result:?}");
+
+        let pids_text = std::fs::read_to_string(&pids_path).unwrap_or_default();
+        let pids: Vec<&str> = pids_text.split_whitespace().collect();
+        assert_eq!(pids.len(), 2, "expected parent and child pids, got: {pids_text:?}");
+
+        #[cfg(unix)]
+        for pid in pids {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", pid])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            assert!(!alive, "pid {pid} must be killed and reaped");
+        }
+    }

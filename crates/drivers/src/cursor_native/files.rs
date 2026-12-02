@@ -140,8 +140,8 @@ pub(super) async fn fetch_windows(
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => {
+    match crate::process::output_with_timeout(&mut cmd, Duration::from_secs(10)).await {
+        Ok(out) if out.status.success() => {
             parse_model_windows(&String::from_utf8_lossy(&out.stdout))
         }
         _ => Default::default(),

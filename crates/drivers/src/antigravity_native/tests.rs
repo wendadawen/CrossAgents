@@ -701,3 +701,78 @@ async fn solo_session_emits_no_mcp_warning_while_non_empty_mcp_emits_chinese_war
         ["Antigravity CLI（agy）不支持按单次会话临时挂载 MCP（仅读取全局 ~/.gemini/config/mcp_config.json），因此本次会话未挂载团队协作工具；普通单聊及你全局配置的 MCP 不受影响。"]
     );
 }
+
+#[tokio::test]
+async fn write_failure_resets_running_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let (spec, _events) = spec(dir.path());
+    let session = AntigravitySession::new(
+        "broken-stdin".into(),
+        vec!["agy".into()],
+        spec,
+        None,
+        Arc::default(),
+    );
+    session.install_broken_stdin_for_test().await;
+
+    let outcome = session.prompt("hello").await.unwrap();
+    assert_eq!(outcome.stop_reason, StopReason::Error);
+    assert!(
+        session.running.lock().unwrap().is_none(),
+        "running flag must be cleared when stdin.write_all fails"
+    );
+    session.shutdown().await;
+}
+
+#[tokio::test]
+async fn child_mutex_is_not_held_during_streaming_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (spec, mut events) = spec(dir.path());
+    let first_step = r#"{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"hello "}}"#;
+    let result_line = r#"{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"hello","num_turns":1}}"#;
+    let windows = format!(
+        "$null = [Console]::In.ReadLine()\n\
+         [Console]::Out.WriteLine('{first_step}')\n\
+         [Console]::Out.Flush()\n\
+         Start-Sleep -Milliseconds 350\n\
+         [Console]::Out.WriteLine('{result_line}')\n\
+         [Console]::Out.Flush()\n\
+         $null = [Console]::In.ReadToEnd()\n"
+    );
+    let unix = format!(
+        "IFS= read -r _line || exit 1\n\
+         printf '%s\\n' '{first_step}'\n\
+         sleep 0.35\n\
+         printf '%s\\n' '{result_line}'\n\
+         cat >/dev/null\n"
+    );
+    let command = mock_cli(dir.path(), &windows, &unix);
+    let session = Arc::new(AntigravitySession::new(
+        "nonblocking".into(),
+        command,
+        spec,
+        None,
+        Arc::default(),
+    ));
+    let turn = tokio::spawn({
+        let session = session.clone();
+        async move { session.prompt("hello").await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(ev) = events.recv().await {
+            if matches!(ev.kind, SessionEventKind::Output { .. }) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("must receive streaming output");
+    assert!(
+        session.child.try_lock().is_ok(),
+        "self.child mutex must not be held across the streaming turn loop"
+    );
+    let outcome = turn.await.unwrap().unwrap();
+    assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+    assert!(session.running.lock().unwrap().is_none());
+    session.shutdown().await;
+}

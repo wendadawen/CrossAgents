@@ -34,9 +34,8 @@ pub async fn auth_status(program: &Path, env: &[(String, String)]) -> Option<Val
         .stdin(Stdio::null())
         .kill_on_drop(true);
     hide_console(&mut command);
-    let output = tokio::time::timeout(CLEANUP_TIMEOUT, command.output())
+    let output = crate::process::output_with_timeout(&mut command, CLEANUP_TIMEOUT)
         .await
-        .ok()?
         .ok()?;
     serde_json::from_slice(&output.stdout).ok()
 }
@@ -84,8 +83,7 @@ pub async fn probe_account(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     hide_console(&mut command);
-    let mut child = command
-        .spawn()
+    let (mut child, mut tree) = crossagents_core::process::spawn_tree(&mut command)
         .map_err(|e| CoreError::Agent(format!("cannot start {}: {e}", program.display())))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
@@ -120,7 +118,8 @@ pub async fn probe_account(
         Err(std::io::Error::other("claude exited before answering"))
     };
     let answers = tokio::time::timeout(INIT_TIMEOUT, ask).await;
-    let _ = child.start_kill();
+    drop(stdin);
+    crate::process::kill_and_reap(&mut child, &mut tree).await;
     match answers {
         Ok(Ok((Ok(init), Ok(usage)))) => Ok((init, usage)),
         Ok(Ok((Err(e), _) | (_, Err(e)))) => Err(CoreError::Agent(e)),

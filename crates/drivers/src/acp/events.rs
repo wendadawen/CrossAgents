@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use crossagents_core::{
-    FileChange, OutputStream, PermissionPolicy, SessionEvent, SessionEventKind, ToolDetail,
-    ToolStatus,
+    FileChange, OutputStream, PermissionDecision, PermissionHandler, PermissionPolicy,
+    PermissionRequest, SessionEvent, SessionEventKind, ToolDetail, ToolStatus,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -16,6 +18,7 @@ use crate::jsonrpc::{RpcError, RpcHandler};
 pub(super) struct ClientHandler {
     pub(super) events: mpsc::UnboundedSender<SessionEvent>,
     pub(super) permission: PermissionPolicy,
+    pub(super) permissions: Option<Arc<dyn PermissionHandler>>,
 }
 
 #[async_trait]
@@ -25,7 +28,21 @@ impl RpcHandler for ClientHandler {
             method::SESSION_REQUEST_PERMISSION => {
                 let req: RequestPermissionRequest =
                     serde_json::from_value(params).map_err(RpcError::invalid_params)?;
-                let outcome = choose_permission(self.permission, &req.options);
+                let outcome = match &self.permissions {
+                    Some(handler) => {
+                        let asked = permission_request_from_acp(&req.tool_call);
+                        let decision = handler.decide(&asked).await;
+                        let _ = self.events.send(
+                            SessionEventKind::PermissionRequested {
+                                request: asked,
+                                decision,
+                            }
+                            .into(),
+                        );
+                        outcome_for_decision(decision, &req.options)
+                    }
+                    None => choose_permission(self.permission, &req.options),
+                };
                 serde_json::to_value(RequestPermissionResponse { outcome })
                     .map_err(|e| RpcError::new(crate::jsonrpc::INTERNAL_ERROR, e.to_string()))
             }
@@ -52,22 +69,71 @@ impl RpcHandler for ClientHandler {
     }
 }
 
+fn permission_request_from_acp(tool_call: &Value) -> PermissionRequest {
+    let id = tool_call
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let kind = tool_call
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_owned();
+    let title = tool_call
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            tool_call
+                .pointer("/rawInput/command")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| kind.clone());
+    PermissionRequest {
+        id,
+        turn_id: None,
+        kind,
+        title,
+    }
+}
+
+fn pick_option(options: &[PermissionOption], kinds: &[&str]) -> Option<PermissionOutcome> {
+    kinds
+        .iter()
+        .find_map(|kind| options.iter().find(|o| o.kind == *kind))
+        .map(|o| PermissionOutcome::Selected {
+            option_id: o.option_id.clone(),
+        })
+}
+
+pub(super) fn outcome_for_decision(
+    decision: PermissionDecision,
+    options: &[PermissionOption],
+) -> PermissionOutcome {
+    match decision {
+        PermissionDecision::Allow => pick_option(options, &["allow_once", "allow_always"]),
+        PermissionDecision::AllowForSession => {
+            pick_option(options, &["allow_always", "allow_once"])
+        }
+        PermissionDecision::Deny => pick_option(options, &["reject_once", "reject_always"]),
+        PermissionDecision::Cancel => return PermissionOutcome::Cancelled,
+    }
+    .unwrap_or(PermissionOutcome::Cancelled)
+}
+
 pub(super) fn choose_permission(
     policy: PermissionPolicy,
     options: &[PermissionOption],
 ) -> PermissionOutcome {
-    let pick = |kinds: &[&str]| {
-        kinds
-            .iter()
-            .find_map(|kind| options.iter().find(|o| o.kind == *kind))
-            .map(|o| PermissionOutcome::Selected {
-                option_id: o.option_id.clone(),
-            })
-    };
     let choice = match policy {
-        // ACP agents do not reach the hub's guard yet: guarded ones are let through.
-        PermissionPolicy::Bypass | PermissionPolicy::Guard => pick(&["allow_always", "allow_once"]),
-        PermissionPolicy::Deny => pick(&["reject_once", "reject_always"]),
+        PermissionPolicy::Bypass => pick_option(options, &["allow_always", "allow_once"]),
+        // Without a permission handler, Guard never auto-approves; fail closed.
+        PermissionPolicy::Deny | PermissionPolicy::Guard => {
+            pick_option(options, &["reject_once", "reject_always"])
+        }
     };
     choice.unwrap_or(PermissionOutcome::Cancelled)
 }

@@ -64,6 +64,7 @@ fn test_session(shared: Arc<Shared>, process: Arc<ProcessHandle>) -> ClaudeSessi
         shared,
         process,
         command: vec![],
+        cli: crate::locate::Cli::at(vec![]),
         flavor: Flavor::Claude,
         hooks: Arc::new(ClaudeHooks),
         last_limits: Mutex::new(None),
