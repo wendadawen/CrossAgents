@@ -22,6 +22,14 @@ use crate::launch::{self, LaunchSpec, Launched, ProcessHandle};
 use crate::locate::Cli;
 use crate::process::{check_proxy, system_proxy_env_for};
 
+/// Driver runtime bundle shared by spawned and adopted Claude-compatible sessions.
+pub(super) struct SessionRuntime {
+    pub(super) command: Vec<String>,
+    pub(super) cli: Cli,
+    pub(super) flavor: Flavor,
+    pub(super) hooks: Arc<dyn StreamJsonHooks>,
+}
+
 /// A Claude Code session in its own `claude -p` process.
 pub struct ClaudeSession {
     pub(super) shared: Arc<Shared>,
@@ -94,13 +102,16 @@ impl ClaudeSession {
     pub(super) fn adopt(
         launched: Launched,
         session_id: String,
-        command: Vec<String>,
-        cli: Cli,
+        runtime: SessionRuntime,
         spec: SessionSpec,
-        flavor: Flavor,
-        hooks: Arc<dyn StreamJsonHooks>,
         turn_running: bool,
     ) -> Self {
+        let SessionRuntime {
+            command,
+            cli,
+            flavor,
+            hooks,
+        } = runtime;
         let Launched {
             stdin,
             stdout,
@@ -127,14 +138,17 @@ impl ClaudeSession {
         }
     }
     pub(super) async fn spawn(
-        command: Vec<String>,
-        cli: Cli,
+        runtime: SessionRuntime,
         launch: Launch,
         start: Start,
         spec: SessionSpec,
-        flavor: Flavor,
-        hooks: Arc<dyn StreamJsonHooks>,
     ) -> Result<Self, CoreError> {
+        let SessionRuntime {
+            command,
+            cli,
+            flavor,
+            hooks,
+        } = runtime;
         let (program, extra) = command.split_first().ok_or_else(|| {
             CoreError::Agent(format!("empty {} launch command", flavor.program()))
         })?;
@@ -510,17 +524,13 @@ impl DriverSession for ClaudeSession {
                 at,
             },
         };
-        let command = self.fork_command(&spec);
-        let session = ClaudeSession::spawn(
-            command,
-            self.cli.clone(),
-            launch_for(&spec),
-            start,
-            spec,
-            self.flavor,
-            self.hooks.clone(),
-        )
-        .await?;
+        let runtime = SessionRuntime {
+            command: self.fork_command(&spec),
+            cli: self.cli.clone(),
+            flavor: self.flavor,
+            hooks: self.hooks.clone(),
+        };
+        let session = ClaudeSession::spawn(runtime, launch_for(&spec), start, spec).await?;
         Ok(Box::new(session))
     }
 

@@ -89,18 +89,18 @@ impl ClaudeNativeDriver {
         command_for(&self.cli, spec)
     }
 
+    fn runtime_for(&self, spec: &SessionSpec) -> session::SessionRuntime {
+        session::SessionRuntime {
+            command: self.command_for(spec),
+            cli: self.cli.clone(),
+            flavor: self.flavor,
+            hooks: self.hooks.clone(),
+        }
+    }
+
     async fn start(&self, spec: SessionSpec, start: Start) -> Result<ClaudeSession, CoreError> {
-        let command = self.command_for(&spec);
-        ClaudeSession::spawn(
-            command,
-            self.cli.clone(),
-            launch_for(&spec),
-            start,
-            spec,
-            self.flavor,
-            self.hooks.clone(),
-        )
-        .await
+        let runtime = self.runtime_for(&spec);
+        ClaudeSession::spawn(runtime, launch_for(&spec), start, spec).await
     }
 }
 
@@ -229,15 +229,12 @@ impl Driver for ClaudeNativeDriver {
         let Some(launched) = launch::adopt(&owner_of(self.flavor, session_id)).await else {
             return Ok(None);
         };
-        let command = self.command_for(&spec);
+        let runtime = self.runtime_for(&spec);
         Ok(Some(Box::new(ClaudeSession::adopt(
             launched?,
             session_id.to_owned(),
-            command,
-            self.cli.clone(),
+            runtime,
             spec,
-            self.flavor,
-            self.hooks.clone(),
             turn_running,
         ))))
     }
