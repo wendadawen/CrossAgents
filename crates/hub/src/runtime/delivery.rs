@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, DeliveryState, DeliveryStatus, DriverSession,
+    Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, DriverSession,
     Envelope, EventKind, MessageId, MessageSource, NoticeClass, PendingNotice, Prompt,
     QueuedReason,
 };
@@ -60,7 +60,7 @@ impl Runtime {
                 return;
             }
         }
-        let Ok(from) = self.store().get_agent(&AgentKey::Id(forward.from)).await else {
+        let Ok(from) = self.store().get_agent(forward.from).await else {
             return;
         };
         let id = MessageId::new();
@@ -184,7 +184,7 @@ impl Runtime {
     /// changed. The agent is read again, so a status
     /// changed just before this call (`stop`) is the one the state is worked out from.
     pub(super) async fn announce_delivery(&self, id: AgentId) {
-        let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
+        let Ok(agent) = self.store().get_agent(id).await else {
             return;
         };
         let delivery = self.delivery_state(&agent).await;
@@ -214,7 +214,7 @@ impl Runtime {
             generation,
         } = channels;
         // The stream rules of the agent's workspace, read as its session starts.
-        let (rules, witness) = match self.store().get_agent(&AgentKey::Id(id)).await {
+        let (rules, witness) = match self.store().get_agent(id).await {
             Ok(agent) => (
                 StreamRules::new(stream_rules::load(&agent.cwd)),
                 self.witness(&agent).await,
@@ -346,7 +346,7 @@ impl Runtime {
         client_message_id: Option<MessageId>,
     ) -> Result<Delivery, SteerFailure> {
         self.note_send(id, &envelope);
-        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let stored = self.store().get_agent(id).await?;
         let claim = self.claim_client(stored.id, client_message_id).await;
         let claimed = match claim {
             ClientClaim::Repeat(delivery) => return Ok(delivery),
@@ -377,7 +377,7 @@ impl Runtime {
         envelope: Envelope,
     ) -> Result<Delivery, SteerFailure> {
         let message_id = envelope.id;
-        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let stored = self.store().get_agent(id).await?;
         let live = if stored.archived_at.is_none() {
             self.inner.live.lock().await.get(&stored.id).cloned()
         } else {
@@ -584,7 +584,7 @@ impl Runtime {
         line: &str,
         class: NoticeClass,
     ) -> Result<(), CoreError> {
-        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let stored = self.store().get_agent(id).await?;
         let _gate = self.inner.notice_state.gate.lock().await;
         let now = Utc::now();
         self.store()
@@ -642,7 +642,7 @@ impl Runtime {
         client_message_id: Option<MessageId>,
         queued_reason: Option<QueuedReason>,
     ) -> Result<Delivery, CoreError> {
-        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let stored = self.store().get_agent(id).await?;
         let claimed = match self.claim_client(stored.id, client_message_id).await {
             ClientClaim::Repeat(delivery) => return Ok(delivery),
             ClientClaim::RepeatUnknown(_) => {
@@ -681,7 +681,7 @@ impl Runtime {
             },
             None => (None, None),
         };
-        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let stored = self.store().get_agent(id).await?;
         if stored.archived_at.is_some() {
             return Err(CoreError::Conflict(format!(
                 "{} is archived; its conversation has to be restored before it gets messages",
@@ -843,7 +843,7 @@ impl Runtime {
         id: AgentId,
         message_id: MessageId,
     ) -> Result<Delivery, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let (inbox, live) = {
             let live_map = self.inner.live.lock().await;
             if let Some(live) = live_map

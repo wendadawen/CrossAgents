@@ -2,16 +2,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crossagents_core::{Device, DeviceKind, DeviceLevel, DeviceOs};
+use crossagents_core::{Device, DeviceLevel, DeviceOs};
 
-/// Issue a device credential; omitted kind and level default to client and write.
+/// Issue a device credential; omitted level defaults to write.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct CreateDeviceRequest {
     pub name: String,
-    #[serde(default)]
-    #[ts(optional)]
-    pub kind: Option<DeviceKind>,
     #[serde(default)]
     #[ts(optional)]
     pub level: Option<DeviceLevel>,

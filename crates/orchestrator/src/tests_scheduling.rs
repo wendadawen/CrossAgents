@@ -685,7 +685,7 @@ async fn a_created_task_with_nothing_to_wait_for_starts_at_once() {
                 "key": "a",
                 "title": "task a",
                 "spec": { "goal": "do a" },
-                "assignee": "Rex",
+                "assignee": f.rex.id,
                 "fresh": false
             }] }),
         )
@@ -754,7 +754,7 @@ async fn a_created_task_that_waits_on_another_stays_pending() {
                 "title": "task a",
                 "spec": { "goal": "do a" },
                 "depends_on": ["dep"],
-                "assignee": "Rex",
+                "assignee": f.rex.id,
                 "fresh": false
             }] }),
         )
@@ -782,7 +782,7 @@ async fn an_assigned_pending_task_starts_at_once() {
 
     let out = f
         .orchestrator
-        .task_assign(&f.lead, json!({ "task": "b", "to": "Max", "fresh": false }))
+        .task_assign(&f.lead, json!({ "task": "b", "to": f.max.id, "fresh": false }))
         .await
         .unwrap();
 
@@ -856,18 +856,18 @@ async fn learned_unavailable_model_refuses_assignments_until_cleared() {
     f.insert("b", TaskStatus::Pending, &[], None).await;
     let assign = f
         .orchestrator
-        .task_assign(&f.lead, json!({"task":"b", "to":"Max", "fresh":false}))
+        .task_assign(&f.lead, json!({"task":"b", "to": f.max.id, "fresh":false}))
         .await
         .unwrap_err();
     assert!(assign.to_string().contains("invalid model"));
-    let create = f.orchestrator.task_create(&f.lead, json!({"tasks":[{"key":"c", "title":"c", "spec":{"goal":"c"}, "assignee":"Max", "fresh":false}]})).await.unwrap_err();
+    let create = f.orchestrator.task_create(&f.lead, json!({"tasks":[{"key":"c", "title":"c", "spec":{"goal":"c"}, "assignee": f.max.id, "fresh":false}]})).await.unwrap_err();
     assert!(create.to_string().contains("invalid model"));
     f.store
         .clear_unavailable_model("mock", "", "retired")
         .await
         .unwrap();
     f.orchestrator
-        .task_assign(&f.lead, json!({"task":"b", "to":"Max", "fresh":false}))
+        .task_assign(&f.lead, json!({"task":"b", "to": f.max.id, "fresh":false}))
         .await
         .unwrap();
 }

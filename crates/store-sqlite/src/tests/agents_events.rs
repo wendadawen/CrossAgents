@@ -2,9 +2,8 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, EventKind, MessageId, MessageSource,
-    NameSource, NoticeClass, OutputStream, RunId, SessionSearchQuery, StopReason, Store, TaskId,
-    TaskStatus,
+    Agent, AgentId, AgentStatus, CoreError, EventKind, MessageId, MessageSource, NameSource,
+    NoticeClass, OutputStream, RunId, SessionSearchQuery, StopReason, Store, TaskId, TaskStatus,
 };
 
 use super::agent;
@@ -20,10 +19,7 @@ async fn agent_legacy_columns_are_ignored_on_read() {
         .execute(store.pool())
         .await
         .unwrap();
-    let back = store
-        .get_agent(&AgentKey::Id(local.id))
-        .await
-        .unwrap();
+    let back = store.get_agent(local.id).await.unwrap();
     assert_eq!(back, local);
 }
 
@@ -34,17 +30,11 @@ async fn agent_crud() {
     store.insert_agent(&alice).await.unwrap();
     store.insert_agent(&agent("bob")).await.unwrap();
 
-    assert_eq!(
-        store.get_agent(&AgentKey::Id(alice.id)).await.unwrap(),
-        alice
-    );
-    assert_eq!(
-        store
-            .get_agent(&AgentKey::Name("alice".into()))
-            .await
-            .unwrap(),
-        alice
-    );
+    assert_eq!(store.get_agent(alice.id).await.unwrap(), alice);
+    assert!(matches!(
+        store.get_agent(AgentId::new()).await,
+        Err(CoreError::NotFound { kind: "agent", .. })
+    ));
     let names: Vec<_> = store
         .list_agents()
         .await
@@ -58,12 +48,12 @@ async fn agent_crud() {
         .update_agent_status(alice.id, AgentStatus::Idle)
         .await
         .unwrap();
-    let updated = store.get_agent(&AgentKey::Id(alice.id)).await.unwrap();
+    let updated = store.get_agent(alice.id).await.unwrap();
     assert_eq!(updated.status, AgentStatus::Idle);
 
     store.delete_agent(alice.id).await.unwrap();
     assert!(matches!(
-        store.get_agent(&AgentKey::Id(alice.id)).await,
+        store.get_agent(alice.id).await,
         Err(CoreError::NotFound { .. })
     ));
     assert!(matches!(
@@ -394,7 +384,7 @@ async fn agent_updated_at_defaults_and_advances_on_activity() {
         .execute(store.pool())
         .await
         .unwrap();
-    let fallback = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    let fallback = store.get_agent(a.id).await.unwrap();
     assert_eq!(fallback.updated_at, past);
 
     // Appending an AgentInput event bumps updated_at.
@@ -414,7 +404,7 @@ async fn agent_updated_at_defaults_and_advances_on_activity() {
         })
         .await
         .unwrap();
-    let after_input = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    let after_input = store.get_agent(a.id).await.unwrap();
     assert_eq!(after_input.updated_at, ev1.ts);
     assert!(after_input.updated_at > past);
 
@@ -427,6 +417,101 @@ async fn agent_updated_at_defaults_and_advances_on_activity() {
         })
         .await
         .unwrap();
-    let after_turn = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    let after_turn = store.get_agent(a.id).await.unwrap();
     assert_eq!(after_turn.updated_at, ev2.ts);
+}
+
+#[tokio::test]
+async fn timeline_events_merges_agent_and_shared_lifecycle_events_in_seq_order() {
+    use crossagents_core::{ClaimRole, Handoff, HandoffId, HandoffKind, RunStatus};
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let lead = agent("lead");
+    let worker = agent("worker");
+    store.insert_agent(&lead).await.unwrap();
+    store.insert_agent(&worker).await.unwrap();
+    let mut run = super::finished_run();
+    run.planner = lead.id;
+    run.status = RunStatus::Running;
+    run.config.worker = worker.id;
+    let task_id = TaskId::new();
+    let e1 = store
+        .append_event(EventKind::RunCreated {
+            run: Box::new(run.clone()),
+        })
+        .await
+        .unwrap();
+    let e2 = store
+        .append_event(EventKind::AgentSegmentStarted {
+            id: worker.id,
+            run_id: run.id,
+            task_id,
+            key: "a".into(),
+            title: "Task A".into(),
+            role: ClaimRole::Worker,
+            session_id: None,
+        })
+        .await
+        .unwrap();
+    let e3 = store
+        .append_event(EventKind::TaskHandedOff {
+            run_id: run.id,
+            handoff: Handoff {
+                id: HandoffId::new(),
+                run_id: run.id,
+                task_id,
+                task_key: "a".into(),
+                kind: HandoffKind::Assign,
+                from: Some(lead.id),
+                from_name: Some("lead".into()),
+                to: worker.id,
+                to_name: "worker".into(),
+                template: None,
+                reason: None,
+                goal: "do a".into(),
+                files: Vec::new(),
+                summary: None,
+                decisions: Vec::new(),
+                open_questions: Vec::new(),
+                context_tokens: None,
+                fresh: false,
+                outcome: None,
+                at: Utc::now(),
+            },
+        })
+        .await
+        .unwrap();
+    let e4 = store
+        .append_event(EventKind::RunStatusChanged {
+            id: run.id,
+            from: RunStatus::Running,
+            to: RunStatus::Completed,
+            note: None,
+        })
+        .await
+        .unwrap();
+    assert!(store.agent_events(lead.id, 0, 50).await.unwrap().is_empty());
+    let lead_seqs: Vec<u64> = store
+        .timeline_events(lead.id, 0, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(lead_seqs, vec![e1.seq, e3.seq, e4.seq]);
+    let paged: Vec<u64> = store
+        .timeline_events(lead.id, e1.seq, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(paged, vec![e3.seq, e4.seq]);
+    let worker_seqs: Vec<u64> = store
+        .timeline_events(worker.id, 0, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(worker_seqs, vec![e1.seq, e2.seq, e3.seq, e4.seq]);
 }

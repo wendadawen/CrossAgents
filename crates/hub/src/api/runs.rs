@@ -9,7 +9,7 @@ use crossagents_api_types::{
     LandRequest, ListRunsResponse, RejectRunRequest, RunDetail, RunTrace, TaskTrace,
     UpdateRunPolicyRequest,
 };
-use crossagents_core::{AgentKey, CoreError, EventKind, LandMode, Run, RunConfig, RunId, TaskId};
+use crossagents_core::{CoreError, EventKind, LandMode, Run, RunConfig, RunId, TaskId};
 use crossagents_orchestrator::{Approval, DeleteRun, NewRun};
 use serde::Deserialize;
 
@@ -36,7 +36,7 @@ pub(super) async fn create_run(
     };
     // The planner's workspace, wherever it works now (an ended run's checkout, say), from
     // the branch it is on.
-    let planner_agent = state.store().get_agent(&AgentKey::Id(planner)).await?;
+    let planner_agent = state.store().get_agent(planner).await?;
     let (repo, base_branch) = (planner_agent.home().to_path_buf(), None);
     let attachments = store_uploads(
         &state,

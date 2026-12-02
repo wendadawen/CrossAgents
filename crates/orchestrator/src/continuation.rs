@@ -3,7 +3,7 @@
 
 use chrono::{Duration, Utc};
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, ContinuationState, CoreError, EventKind, HumanItem,
+    Agent, AgentId, AgentStatus, ContinuationState, CoreError, EventKind, HumanItem,
     HumanItemKind, HumanItemStatus, Run, RunId, RunStatus, TaskStatus,
 };
 
@@ -71,7 +71,7 @@ impl Orchestrator {
     /// queued messages for it. This says a process holds the agent, nothing about whether it
     /// is getting anywhere.
     async fn continuation_busy(&self, id: AgentId) -> Result<Option<Agent>, CoreError> {
-        let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store.get_agent(id).await?;
         let busy = matches!(agent.status, AgentStatus::Running | AgentStatus::Starting)
             || self.host.is_busy(id).await;
         Ok(busy.then_some(agent))
@@ -98,7 +98,7 @@ impl Orchestrator {
                 "Wait for the person to approve the plan.".into(),
             ));
         }
-        let lead = self.store.get_agent(&AgentKey::Id(run.planner)).await?;
+        let lead = self.store.get_agent(run.planner).await?;
         if lead.archived_at.is_some() {
             return Ok(waiting(
                 "unavailable",

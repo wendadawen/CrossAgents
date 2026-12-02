@@ -8,7 +8,7 @@ use crossagents_api_types::{
     ArchiveWorkRequest, ListHistoryResponse, ListWorksResponse, RenameWorkRequest,
     UpdateWorkTeamRequest, WorkDetail,
 };
-use crossagents_core::{AgentId, AgentKey, CoreError, EventKind, RunId};
+use crossagents_core::{AgentId, CoreError, EventKind, RunId};
 use serde::Deserialize;
 
 use super::{ApiResult, AppError, AppState};
@@ -50,7 +50,7 @@ pub(crate) async fn resolve_run(state: &AppState, key: &str) -> ApiResult<RunId>
 }
 
 pub(super) async fn agent_id(state: &AppState, key: &str) -> ApiResult<AgentId> {
-    Ok(state.store().get_agent(&AgentKey::parse(key)).await?.id)
+    Ok(super::agent_by_key(state, key).await?.id)
 }
 
 /// `POST /v1/works/{id}/title`: renames a work group. A blank title is refused, as

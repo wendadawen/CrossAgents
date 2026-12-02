@@ -21,7 +21,7 @@ use crate::output::print_json;
 
 #[derive(Debug, Args)]
 pub struct SendArgs {
-    /// Agent name or id.
+    /// Agent id.
     pub agent: String,
     /// The message; several words are joined with spaces.
     #[arg(required = true, num_args = 1..)]
@@ -36,7 +36,7 @@ pub struct SendArgs {
 
 #[derive(Debug, Args)]
 pub struct AttachArgs {
-    /// Agent name or id.
+    /// Agent id.
     pub agent: String,
 }
 
@@ -48,7 +48,7 @@ pub enum SessionCommand {
 
 #[derive(Debug, Args)]
 pub struct DiffArgs {
-    /// Agent name or id.
+    /// Agent id.
     pub agent: String,
     /// The turn, counting from 1 among the turns that started; negative counts from the end.
     #[arg(long, allow_hyphen_values = true)]

@@ -177,12 +177,14 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
     )?;
     let existing: ListAgentsResponse = client.get("/v1/agents").await?;
     let mut created = Vec::new();
+    let mut agents_by_name = Vec::new();
     for (name, model) in [
         (format!("{}-planner", account.id), planner_model),
         (format!("{}-worker", account.id), worker_model),
     ] {
-        if existing.agents.iter().any(|a| a.name == name) {
+        if let Some(found) = existing.agents.iter().find(|a| a.name == name) {
             println!("{name} already exists; keeping it");
+            agents_by_name.push((found.name.clone(), found.id));
             continue;
         }
         let agent: Agent = client
@@ -205,6 +207,7 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
             agent.name,
             agent.model.as_deref().unwrap_or("default model")
         );
+        agents_by_name.push((agent.name.clone(), agent.id));
         created.push(agent.name);
     }
 
@@ -212,10 +215,10 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
     let worker = format!("{}-worker", account.id);
     if args.skip_test || !prompt.confirm(&format!("Send {worker} a test message"))? {
         println!("skipped");
-    } else {
+    } else if let Some((_, worker_id)) = agents_by_name.iter().find(|(n, _)| n == &worker) {
         let resp: serde_json::Value = client
             .post(
-                &format!("/v1/agents/{worker}/messages"),
+                &format!("/v1/agents/{worker_id}/messages"),
                 &SendMessageRequest {
                     text: "Reply with exactly: READY. Do not run any tools.".into(),
                     now: None,
@@ -227,7 +230,7 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
             .await?;
         let _ = resp;
         println!("sent; the first start downloads the Codex adapter and can take a minute");
-        println!("watch it with: crossagents attach {worker}");
+        println!("watch it with: crossagents attach {worker_id}");
     }
 
     println!("\nDone. Next:");

@@ -1,6 +1,6 @@
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, Handoff, HandoffId, HandoffKind,
+    Agent, AgentId, ClaimRole, CoreError, EventKind, Handoff, HandoffId, HandoffKind, HandoffOutcome,
     NoticeClass, PlannedTask, Run, Task, TaskStatus,
 };
 
@@ -143,7 +143,7 @@ impl Orchestrator {
 
     pub(crate) async fn name_of(&self, agent: AgentId) -> Option<String> {
         self.store
-            .get_agent(&AgentKey::Id(agent))
+            .get_agent(agent)
             .await
             .ok()
             .map(|a| a.name)
@@ -163,12 +163,7 @@ impl Orchestrator {
     pub(crate) async fn check_routes(&self, tasks: &[PlannedTask]) -> Result<(), String> {
         let mut sessions = Vec::new();
         for name in route_names(tasks) {
-            if self
-                .store
-                .get_agent(&AgentKey::Name(name.clone()))
-                .await
-                .is_ok()
-            {
+            if self.agent_by_ref(&name).await.is_ok() {
                 sessions.push(name);
             }
         }
@@ -497,7 +492,7 @@ impl Orchestrator {
         {
             tracing::warn!(task = %task.key, error = %err, "cannot let go of the worker before");
         }
-        let worker = self.store.get_agent(&AgentKey::Id(template.id)).await?;
+        let worker = self.store.get_agent(template.id).await?;
         task.worker_session = None;
         task.worker_template = Some(template.id);
         task.worker_fresh = true;

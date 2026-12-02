@@ -1,5 +1,5 @@
 use crossagents_core::{
-    Agent, AgentId, AgentKey, ClaimRole, CoreError, EventKind, HandoffOutcome, Run,
+    Agent, AgentId, ClaimRole, CoreError, EventKind, HandoffOutcome, Run, Task, TaskStatus,
     SegmentPlan, SegmentSession, Task, TaskReport, TaskRunOutcome, TaskStatus,
 };
 use serde::Deserialize;
@@ -37,7 +37,7 @@ impl Orchestrator {
         let template = match &a.reviewer {
             // Any session may review: its role is how it was made, not what it may do
             // (whether it can take this one itself is checked below).
-            Some(name) => self.store.get_agent(&AgentKey::parse(name)).await?.id,
+            Some(name) => self.agent_by_ref(name).await?.id,
             None => task
                 .reviewer_template
                 .or(run.config.reviewer)
@@ -96,7 +96,7 @@ impl Orchestrator {
         // The reviewer is a teammate too: it moves into the worktree for a segment of its
         // own (a new CLI session by default, or its own conversation), and goes home when
         // the task ends. Nobody is cloned for it.
-        let me = self.store.get_agent(&AgentKey::Id(template)).await?;
+        let me = self.store.get_agent(template).await?;
         let session = if fresh {
             SegmentSession::New
         } else {
@@ -111,7 +111,7 @@ impl Orchestrator {
             &SegmentPlan::new(session),
         )
         .await?;
-        let reviewer = self.store.get_agent(&AgentKey::Id(template)).await?;
+        let reviewer = self.store.get_agent(template).await?;
         task.reviewer_session = None;
         // A review that waited for its reviewer is open: what it said while waiting is stale.
         task.progress = None;

@@ -8,7 +8,7 @@ use crossagents_api_types::{
     AgentCommandsResponse, AgentExecution, AgentExecutionResponse, AgentSettingsRequest,
     ArchiveAgentRequest, RenameAgentRequest, SetModelRequest, SetTopicRequest,
 };
-use crossagents_core::{Agent, AgentKey, AgentStatus, EventKind, Task};
+use crossagents_core::{Agent, AgentStatus, EventKind, Task};
 
 use super::super::{ApiResult, AppError, AppState};
 use super::{CURSOR_WINDOWS_GUARD_ERROR, resolve_agent_id};
@@ -21,7 +21,7 @@ pub(super) async fn agent_settings(
     Path(key): Path<String>,
     Json(req): Json<AgentSettingsRequest>,
 ) -> ApiResult<Json<Agent>> {
-    let mut agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let mut agent = super::super::agent_by_key(&state, &key).await?;
     if !agent.config.is_object() {
         agent.config = serde_json::json!({});
     }
@@ -130,7 +130,7 @@ pub(super) async fn start_agent(
     let id = resolve_agent_id(&state, &key).await?;
     let agent = state.runtime.start(id).await?;
     Ok(Json(
-        state.store().get_agent(&AgentKey::Id(agent.id)).await?,
+        state.store().get_agent(agent.id).await?,
     ))
 }
 
@@ -162,7 +162,7 @@ pub(super) async fn set_agent_cwd(
     if raw.is_empty() {
         return Err(AppError::bad_request("cwd must not be empty"));
     }
-    let existing = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let existing = super::super::agent_by_key(&state, &key).await?;
     // Moving a session out of its project: its own chat directory under the hub home,
     // which a session started in a project never had (made as `create_agent` makes it).
     let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
@@ -186,7 +186,7 @@ pub(super) async fn agent_execution(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<AgentExecutionResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::super::agent_by_key(&state, &key).await?;
     let execution = state
         .orchestrator
         .execution_of(agent.id)
@@ -220,7 +220,7 @@ pub(super) async fn interrupt_execution(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Task>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::super::agent_by_key(&state, &key).await?;
     Ok(Json(
         state.orchestrator.interrupt_execution(agent.id).await?,
     ))
@@ -255,7 +255,7 @@ pub(super) async fn set_model(
         .map(|m| m.trim().to_owned())
         .filter(|m| !m.is_empty());
     let effort = req.effort.map(|e| e.trim().to_owned());
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::super::agent_by_key(&state, &key).await?;
     let speed = compatible_speed(&state, &agent, model.as_deref(), req.speed).await;
     Ok(Json(
         state

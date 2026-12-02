@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CarriedNotice, CoreError, Envelope, EventKind, MessageId,
-    MessageSource, NoticeClass, PendingNotice, Store,
+    Agent, AgentId, CarriedNotice, CoreError, Envelope, EventKind, MessageId, MessageSource,
+    NoticeClass, PendingNotice, Store,
 };
 use tokio::sync::Mutex;
 
@@ -23,7 +23,7 @@ impl Runtime {
             by_agent.entry(row.agent).or_default().push(row);
         }
         for (id, rows) in by_agent {
-            let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
+            let Ok(agent) = self.store().get_agent(id).await else {
                 continue;
             };
             // Archived agents are not delivered to. The rows stay on this agent id, so a

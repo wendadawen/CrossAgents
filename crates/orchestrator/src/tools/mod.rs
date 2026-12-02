@@ -28,6 +28,18 @@ pub(crate) fn args<T: DeserializeOwned>(value: Value) -> Result<T, CoreError> {
 }
 
 impl Orchestrator {
+    pub(crate) fn parse_agent_id(raw: &str) -> Result<crossagents_core::AgentId, CoreError> {
+        let trimmed = raw.trim();
+        trimmed.parse().map_err(|_| CoreError::NotFound {
+            kind: "agent",
+            id: trimmed.to_owned(),
+        })
+    }
+
+    pub(crate) async fn agent_by_ref(&self, raw: &str) -> Result<Agent, CoreError> {
+        self.store.get_agent(Self::parse_agent_id(raw)?).await
+    }
+
     /// The tools `agent` may call, by its permission groups.
     pub async fn tools_for(&self, agent: &Agent) -> Vec<ToolInfo> {
         let groups = self.groups(agent).await;
@@ -273,12 +285,7 @@ impl Orchestrator {
             return Err(CoreError::InvalidName("query cannot be empty".into()));
         }
         let agent = match a.agent.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(key) => Some(
-                self.store
-                    .get_agent(&crossagents_core::AgentKey::parse(key))
-                    .await?
-                    .id,
-            ),
+            Some(key) => Some(self.agent_by_ref(key).await?.id),
             None => None,
         };
         let cwd = a
@@ -320,10 +327,7 @@ impl Orchestrator {
             limit: Option<usize>,
         }
         let a: A = args(input)?;
-        let agent = self
-            .store
-            .get_agent(&crossagents_core::AgentKey::parse(a.agent.trim()))
-            .await?;
+        let agent = self.agent_by_ref(&a.agent).await?;
         let target_msg: Option<crossagents_core::MessageId> = match a
             .message_id
             .as_deref()

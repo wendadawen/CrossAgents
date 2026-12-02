@@ -10,7 +10,7 @@
 //! prompt cache it is building on.
 
 use chrono::{DateTime, Utc};
-use crossagents_core::{AccountCandidate, AgentId, AgentKey, CoreError};
+use crossagents_core::{AccountCandidate, AgentId, CoreError};
 use crossagents_orchestrator::{ExpiringQuota, Route, RouteDecision, RouteMode};
 
 use crate::accounts::{Fit, Health};
@@ -97,10 +97,10 @@ pub(super) async fn route(
 ) -> Result<RouteDecision, CoreError> {
     let store = host.bus.store();
     let accounts = &host.accounts;
-    let template = store.get_agent(&AgentKey::Id(template)).await?;
+    let template = store.get_agent(template).await?;
     let mut failed_now = None;
     if let Some(limited) = limited
-        && let Ok(agent) = store.get_agent(&AgentKey::Id(limited)).await
+        && let Ok(agent) = store.get_agent(limited).await
         && let Some(id) = accounts.account_for(&agent).await
     {
         accounts.mark_reached(&id, "rate limited");
@@ -224,7 +224,7 @@ pub(super) async fn route(
 
     // Every account of the vendor is done for now: a teammate with quota is next.
     for mate in team.iter().filter(|m| **m != template.id) {
-        let Ok(mate) = store.get_agent(&AgentKey::Id(*mate)).await else {
+        let Ok(mate) = store.get_agent(*mate).await else {
             continue;
         };
         let mate_account = accounts.account_for(&mate).await;

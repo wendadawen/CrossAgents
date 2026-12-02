@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use crossagents_core::{AgentKey, CoreError, RunId, TaskId};
+use crossagents_core::{CoreError, RunId, TaskId};
 use crossagents_orchestrator::files::{FileError, FilesScope, resolve_in_root};
 use serde::Deserialize;
 use std::{io::Read, path::Path as FsPath, sync::Arc};
@@ -28,7 +28,7 @@ async fn agent_raw(
     Path(key): Path<String>,
     Query(q): Query<RawQuery>,
 ) -> Result<Response, AppError> {
-    let agent = state.bus.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     raw(&state, FilesScope::Agent(&agent), q).await
 }
 async fn run_raw(

@@ -25,10 +25,6 @@ fn device_row(row: SqliteRow) -> Result<Device, CoreError> {
     Ok(Device {
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
-        kind: serde_json::from_value(serde_json::Value::String(
-            row.try_get("kind").map_err(storage)?,
-        ))
-        .map_err(storage)?,
         level: serde_json::from_value(serde_json::Value::String(
             row.try_get("level").map_err(storage)?,
         ))
@@ -50,16 +46,10 @@ impl SqliteStore {
         hash: &str,
     ) -> Result<(), CoreError> {
         let result = sqlx::query(
-            "INSERT INTO devices (id,name,kind,level,token_hash,created_at,os) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO devices (id,name,kind,level,token_hash,created_at,os) VALUES (?,?,'client',?,?,?,?)",
         )
         .bind(&d.id)
         .bind(&d.name)
-        .bind(
-            serde_json::to_value(d.kind)
-                .map_err(storage)?
-                .as_str()
-                .unwrap(),
-        )
         .bind(
             serde_json::to_value(d.level)
                 .map_err(storage)?

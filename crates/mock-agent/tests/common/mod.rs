@@ -371,13 +371,13 @@ impl TestHub {
         resp.json().await.unwrap()
     }
 
-    pub async fn agent(&self, key: &str) -> Agent {
+    pub async fn agent(&self, key: impl std::fmt::Display) -> Agent {
         let resp = self.get(&format!("/v1/agents/{key}")).await;
         assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
         resp.json().await.unwrap()
     }
 
-    pub async fn send(&self, agent: &str, text: &str) -> Value {
+    pub async fn send(&self, agent: impl std::fmt::Display, text: &str) -> Value {
         let resp = self
             .post(
                 &format!("/v1/agents/{agent}/messages"),
@@ -488,7 +488,7 @@ pub fn types(events: &[Event]) -> Vec<&'static str> {
 pub async fn lead_accepts_when_waiting(
     t: &TestHub,
     w: &mut Watcher,
-    lead: &str,
+    lead: impl std::fmt::Display,
     key: &str,
     text: &str,
 ) {

@@ -221,7 +221,7 @@ impl Orchestrator {
         let what = self.describe_watch_target(&watch.target).await;
         let owner = self
             .store()
-            .get_agent(&crossagents_core::AgentKey::Id(watch.owner))
+            .get_agent(watch.owner)
             .await
             .map(|agent| agent.name)
             .unwrap_or_else(|_| watch.owner.to_string());
@@ -246,7 +246,7 @@ impl Orchestrator {
             WatchTarget::Agent { agent_id } => {
                 let name = self
                     .store()
-                    .get_agent(&crossagents_core::AgentKey::Id(*agent_id))
+                    .get_agent(*agent_id)
                     .await
                     .ok()
                     .map(|a| a.name);
@@ -390,7 +390,7 @@ impl Orchestrator {
         for id in ids {
             if let Ok(agent) = self
                 .store()
-                .get_agent(&crossagents_core::AgentKey::Id(id))
+                .get_agent(id)
                 .await
             {
                 members.push((agent.id, agent.name));

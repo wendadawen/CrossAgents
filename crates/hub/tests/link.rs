@@ -37,7 +37,7 @@ impl TestHub {
 
     async fn device(&self, level: &str) -> CreateDeviceResponse {
         self.request(Method::POST, "/v1/devices", &self.hub.token)
-            .json(&json!({ "name": format!("{level}-gui"), "kind": "client", "level": level }))
+            .json(&json!({ "name": format!("{level}-gui"), "level": level }))
             .send()
             .await
             .unwrap()

@@ -210,7 +210,7 @@ async fn exercise(
     let token = format!("sandbox smoke {}", std::process::id());
     let _: serde_json::Value = client
         .post(
-            &format!("/v1/agents/{}/messages", agent.name),
+            &format!("/v1/agents/{}/messages", agent.id),
             &json!({ "text": token }),
         )
         .await
@@ -220,12 +220,12 @@ async fn exercise(
     while !answered || !completed {
         let next = match tokio::time::timeout_at(deadline, events.next()).await {
             Ok(next) => next,
-            Err(_) => bail!("the agent did not answer: {}", why(&client, NAME).await),
+            Err(_) => bail!("the agent did not answer: {}", why(&client, agent.id).await),
         };
         let Some(event) = next else {
             bail!(
                 "the hub stopped sending events: {}",
-                why(&client, NAME).await
+                why(&client, agent.id).await
             );
         };
         report.events += 1;
@@ -235,7 +235,7 @@ async fn exercise(
             EventKind::AgentStatusChanged {
                 to: AgentStatus::Error,
                 ..
-            } => bail!("agent {NAME} went into error: {}", why(&client, NAME).await),
+            } => bail!("agent {NAME} went into error: {}", why(&client, agent.id).await),
             _ => {}
         }
     }
@@ -331,15 +331,15 @@ fn tail_of(paths: &Paths, lines: usize) -> Option<(PathBuf, Vec<String>)> {
 
 /// Why the agent is where it is: its transcript's error (a CLI that could not be started),
 /// else the state it is in.
-async fn why(client: &Client, name: &str) -> String {
+async fn why(client: &Client, id: crossagents_api_types::AgentId) -> String {
     if let Ok(transcript) = client
-        .get::<Transcript>(&format!("/v1/agents/{name}/transcript"))
+        .get::<Transcript>(&format!("/v1/agents/{id}/transcript"))
         .await
         && let Some((error, _)) = transcript.latest_error()
     {
         return error.lines().next().unwrap_or_default().to_owned();
     }
-    match client.get::<Agent>(&format!("/v1/agents/{name}")).await {
+    match client.get::<Agent>(&format!("/v1/agents/{id}")).await {
         Ok(agent) => format!("it is {:?}", agent.status),
         Err(err) => format!("cannot read the agent: {err:#}"),
     }

@@ -16,21 +16,13 @@ pub enum Grant {
     Device {
         id: String,
         name: String,
-        kind: crossagents_core::DeviceKind,
         level: Level,
     },
 }
 
 impl Grant {
     pub fn is_person(&self) -> bool {
-        matches!(
-            self,
-            Self::Level(_)
-                | Self::Device {
-                    kind: crossagents_core::DeviceKind::Client,
-                    ..
-                }
-        )
+        matches!(self, Self::Level(_) | Self::Device { .. })
     }
 }
 
@@ -118,7 +110,7 @@ mod tests {
 
     #[test]
     fn devices_follow_levels() {
-        use crossagents_core::{DeviceKind, DeviceLevel};
+        use crossagents_core::DeviceLevel;
         assert!(Grant::Level(Level::Admin).is_person());
         assert!(Grant::Level(Level::Read).is_person());
         assert!(!Grant::Agent.is_person());
@@ -140,7 +132,6 @@ mod tests {
             let device = Grant::Device {
                 id: "id".into(),
                 name: "laptop".into(),
-                kind: DeviceKind::Client,
                 level,
             };
             assert!(device.is_person());

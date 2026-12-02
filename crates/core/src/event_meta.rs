@@ -198,4 +198,13 @@ impl EventKind {
             | Self::AgentError { id, .. } => Some(*id),
         }
     }
+
+    /// True for shared run/handoff lifecycle events whose `agent_id` is absent or names another
+    /// participant, so per-agent timeline folds still receive them in exact `seq` order.
+    pub fn is_timeline_shared(&self) -> bool {
+        matches!(
+            self,
+            Self::RunCreated { .. } | Self::RunStatusChanged { .. } | Self::TaskHandedOff { .. }
+        )
+    }
 }

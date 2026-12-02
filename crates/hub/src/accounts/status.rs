@@ -3,8 +3,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, AgentId, AgentKey, CoreError, DataSource, EventKind,
-    RateLimits,
+    Account, AccountProvider, AccountStatus, AgentId, CoreError, DataSource, EventKind, RateLimits,
 };
 
 use super::judge::{Fit, Health, expiring_of, judge_for_model_with_top, matching_top_group};
@@ -20,7 +19,7 @@ impl Accounts {
     /// Records the quota an agent saw. Returns the account it belongs to when the figures
     /// changed.
     pub(super) async fn observe(&self, agent: AgentId, limits: &RateLimits) -> Option<String> {
-        let agent = self.store().get_agent(&AgentKey::Id(agent)).await.ok()?;
+        let agent = self.store().get_agent(agent).await.ok()?;
         let id = self.account_for(&agent).await?;
         // A relay has no plan or quota: what a session reports about limits is not shown as one.
         if self

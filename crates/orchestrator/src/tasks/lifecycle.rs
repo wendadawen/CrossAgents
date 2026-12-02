@@ -1,6 +1,6 @@
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentKey, ClaimRole, CoreError, EventKind, HandoffKind, HandoffOutcome, PlannedTask,
+    Agent, ClaimRole, CoreError, EventKind, HandoffKind, HandoffOutcome, PlannedTask, Run,
     RunStatus, SegmentPlan, SegmentSession, Task, TaskId, TaskReport, TaskRunOutcome, TaskSpec,
     TaskStatus,
 };
@@ -279,7 +279,7 @@ impl Orchestrator {
         let fresh = a.fresh.unwrap_or(true);
         // A teammate that has the task already goes on where it is unless told to start over.
         let carries_on = a.fresh != Some(true);
-        let to = self.store.get_agent(&AgentKey::parse(&a.to)).await?;
+        let to = self.agent_by_ref(&a.to).await?;
         self.require_teammate(&run, &to).await?;
         if let Some(reason) =
             crate::approval::unusable_for(self.store.as_ref(), &to, Some(&run.config.policy))
@@ -406,7 +406,7 @@ impl Orchestrator {
             task.model = None;
             task.effort = None;
         }
-        let worker = self.store.get_agent(&AgentKey::Id(to.id)).await?;
+        let worker = self.store.get_agent(to.id).await?;
         task.worker_session = None;
         task.worker_template = Some(to.id);
         task.worker_fresh = fresh;

@@ -37,7 +37,12 @@ fn commit_on_main(repo: &Path, file: &str, text: &str) {
 
 /// A run whose one task writes a.txt and is accepted by the lead; returns the run id once
 /// the task is merged (landing is left to the person).
-async fn merged_run(t: &TestHub, w: &mut common::Watcher) -> String {
+async fn merged_run(
+    t: &TestHub,
+    w: &mut common::Watcher,
+    boss: crossagents_core::AgentId,
+    coder: crossagents_core::AgentId,
+) -> String {
     let goal = format!(
         "[write a.txt=from the run] {}",
         call(
@@ -53,7 +58,7 @@ async fn merged_run(t: &TestHub, w: &mut common::Watcher) -> String {
     let resp = t
         .post(
             "/v1/runs",
-            json!({ "request": req, "planner": "boss", "worker": "coder", "policy": { "plan_approval": "auto" } }),
+            json!({ "request": req, "planner": boss, "worker": coder, "policy": { "plan_approval": "auto" } }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
@@ -62,7 +67,7 @@ async fn merged_run(t: &TestHub, w: &mut common::Watcher) -> String {
     common::lead_accepts_when_waiting(
         t,
         w,
-        "boss",
+        boss,
         "a",
         &call(
             "task_accept",
@@ -74,19 +79,19 @@ async fn merged_run(t: &TestHub, w: &mut common::Watcher) -> String {
     run["id"].as_str().unwrap().to_owned()
 }
 
-async fn setup(repo: &Path) -> TestHub {
+async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    t.add_agent_in("boss", Some("opus"), "planner", repo).await;
-    t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
-    t
+    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
+    let coder = t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    (t, boss.id, coder.id)
 }
 
 #[tokio::test]
 async fn main_that_moved_cleanly_is_merged_in_before_landing() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
-    let id = merged_run(&t, &mut w).await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
 
     commit_on_main(repo.path(), "b.txt", "from main");
     let resp = t
@@ -109,9 +114,9 @@ async fn main_that_moved_cleanly_is_merged_in_before_landing() {
 #[tokio::test]
 async fn a_conflict_with_main_becomes_a_task_and_lands_after_it() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
-    let id = merged_run(&t, &mut w).await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
 
     commit_on_main(repo.path(), "a.txt", "from main");
     let resp = t
@@ -174,7 +179,7 @@ async fn a_conflict_with_main_becomes_a_task_and_lands_after_it() {
     common::lead_accepts_when_waiting(
         &t,
         &mut w,
-        "boss",
+        boss,
         "sync-main",
         &call(
             "task_accept",
@@ -204,9 +209,9 @@ async fn a_conflict_with_main_becomes_a_task_and_lands_after_it() {
 #[tokio::test]
 async fn accepting_a_worker_cleans_its_tree_while_the_lead_stays() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
-    let id = merged_run(&t, &mut w).await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
     let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
     let task = &detail["tasks"][0];
     let worker_tree = Path::new(task["worktree"].as_str().unwrap());
@@ -228,9 +233,9 @@ async fn the_landing_commit_is_the_repository_owners() {
     let repo = git_repo();
     git(repo.path(), &["config", "user.name", "Wen"]);
     git(repo.path(), &["config", "user.email", "wen@example.com"]);
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
-    let id = merged_run(&t, &mut w).await;
+    let id = merged_run(&t, &mut w, boss, coder).await;
 
     let resp = t
         .post(&format!("/v1/runs/{id}/land"), json!({ "mode": "merge" }))

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentKey, CoreError, Reminder, Watch, WatchOn, WatchTarget,
+    Agent, CoreError, Reminder, Watch, WatchOn, WatchTarget,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -115,7 +115,7 @@ impl Orchestrator {
                 task_id: self.find_task(caller, &task).await?.id,
             },
             (None, Some(name)) => WatchTarget::Agent {
-                agent_id: self.store().get_agent(&AgentKey::parse(&name)).await?.id,
+                agent_id: self.agent_by_ref(&name).await?.id,
             },
             _ => {
                 return Err(CoreError::Conflict(

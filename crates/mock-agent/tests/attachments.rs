@@ -17,13 +17,14 @@ fn turn_completed(e: &crossagents_api_types::Event) -> bool {
 #[tokio::test]
 async fn files_travel_with_a_message() {
     let t = TestHub::start().await;
-    t.add_agent("alice", Some("haiku")).await;
+    let alice = t.add_agent("alice", Some("haiku")).await;
+    let alice_id = alice.id;
     let mut w = t.watch().await;
 
     // "notes" and "\x89PNG", base64.
     let resp = t
         .post(
-            "/v1/agents/alice/messages",
+            &format!("/v1/agents/{alice_id}/messages"),
             json!({
                 "text": "look at these",
                 "attachments": [
@@ -46,7 +47,7 @@ async fn files_travel_with_a_message() {
     assert!(output.contains("[image image/png 4 bytes]"), "{output}");
 
     let transcript: Value = t
-        .get("/v1/agents/alice/transcript")
+        .get(&format!("/v1/agents/{alice_id}/transcript"))
         .await
         .json()
         .await
@@ -74,7 +75,7 @@ async fn files_travel_with_a_message() {
     );
 
     let content: Value = t
-        .get(&format!("/v1/agents/alice/attachments/{id}"))
+        .get(&format!("/v1/agents/{alice_id}/attachments/{id}"))
         .await
         .json()
         .await
@@ -82,7 +83,7 @@ async fn files_travel_with_a_message() {
     assert_eq!(content["data"], "iVBORw==");
     assert_eq!(content["mime"], "image/png");
     assert_eq!(
-        t.get("/v1/agents/alice/attachments/..%2Ftoken")
+        t.get(&format!("/v1/agents/{alice_id}/attachments/..%2Ftoken"))
             .await
             .status(),
         404
@@ -91,7 +92,7 @@ async fn files_travel_with_a_message() {
     // Refused types and sizes say why.
     let resp = t
         .post(
-            "/v1/agents/alice/messages",
+            &format!("/v1/agents/{alice_id}/messages"),
             json!({ "text": "x", "attachments": [{ "name": "a.exe", "mime": "application/x-msdownload", "data": "TVo=" }] }),
         )
         .await;
@@ -100,7 +101,7 @@ async fn files_travel_with_a_message() {
 
     // Removing the agent takes its files with it.
     assert!(path.exists());
-    assert_eq!(t.delete("/v1/agents/alice").await.status(), 204);
+    assert_eq!(t.delete(&format!("/v1/agents/{alice_id}")).await.status(), 204);
     assert!(!path.parent().unwrap().exists(), "{path:?}");
 }
 
@@ -131,10 +132,11 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
         .await;
     assert_eq!(resp.status(), 201);
     let agent: Value = resp.json().await.unwrap();
+    let bob_id = agent["id"].as_str().unwrap();
 
     // Before it has said anything the hub does not know what it takes.
     let transcript: Value = t
-        .get("/v1/agents/bob/transcript")
+        .get(&format!("/v1/agents/{bob_id}/transcript"))
         .await
         .json()
         .await
@@ -144,14 +146,14 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
     // A text message starts it; it declares text only.
     let mut w = t.watch().await;
     assert_eq!(
-        t.post("/v1/agents/bob/messages", json!({ "text": "hello" }))
+        t.post(&format!("/v1/agents/{bob_id}/messages"), json!({ "text": "hello" }))
             .await
             .status(),
         202
     );
     w.until("turn completed", turn_completed).await;
     let transcript: Value = t
-        .get("/v1/agents/bob/transcript")
+        .get(&format!("/v1/agents/{bob_id}/transcript"))
         .await
         .json()
         .await
@@ -164,7 +166,7 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
     // An image is refused with a reason naming the file, the kind and the driver.
     let resp = t
         .post(
-            "/v1/agents/bob/messages",
+            &format!("/v1/agents/{bob_id}/messages"),
             json!({
                 "text": "and this",
                 "attachments": [{ "name": "ui.png", "mime": "image/png", "data": "iVBORw==" }],
@@ -182,12 +184,12 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
         .home
         .path()
         .join("attachments")
-        .join(agent["id"].as_str().unwrap());
+        .join(bob_id);
     assert!(!dir.exists(), "{dir:?}");
     // A PDF is not declared either.
     let resp = t
         .post(
-            "/v1/agents/bob/messages",
+            &format!("/v1/agents/{bob_id}/messages"),
             json!({
                 "text": "also this",
                 "attachments": [{ "name": "spec.pdf", "mime": "application/pdf", "data": "JVBERg==" }],
@@ -226,7 +228,8 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     std::fs::write(ws.join("notes.txt"), "notes").unwrap();
     std::fs::write(outer.path().join("secret.png"), PNG).unwrap();
     std::fs::write(outer.path().join("secret.txt"), "secret").unwrap();
-    t.add_agent_in("vera", Some("haiku"), "worker", &ws).await;
+    let vera = t.add_agent_in("vera", Some("haiku"), "worker", &ws).await;
+    let vera_id = vera.id;
 
     let secret_txt = outer.path().join("secret.txt").display().to_string();
     let mut refused = vec![
@@ -250,7 +253,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     // The image a tool call named: inside is read, everything else is 403.
     let ok = t
         .get(&format!(
-            "/v1/agents/vera/files/image?path={}",
+            "/v1/agents/{vera_id}/files/image?path={}",
             encode("shot.png")
         ))
         .await;
@@ -264,7 +267,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     for path in &refused_image {
         let resp = t
             .get(&format!(
-                "/v1/agents/vera/files/image?path={}",
+                "/v1/agents/{vera_id}/files/image?path={}",
                 encode(path)
             ))
             .await;
@@ -274,7 +277,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     // The file browser's reads: the same.
     let ok = t
         .get(&format!(
-            "/v1/agents/vera/files/content?path={}",
+            "/v1/agents/{vera_id}/files/content?path={}",
             encode("notes.txt")
         ))
         .await;
@@ -286,13 +289,13 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     for path in &refused_text {
         let resp = t
             .get(&format!(
-                "/v1/agents/vera/files/content?path={}",
+                "/v1/agents/{vera_id}/files/content?path={}",
                 encode(path)
             ))
             .await;
         assert_eq!(resp.status(), 403, "{path}: {}", resp.text().await.unwrap());
         let resp = t
-            .get(&format!("/v1/agents/vera/files/tree?path={}", encode(path)))
+            .get(&format!("/v1/agents/{vera_id}/files/tree?path={}", encode(path)))
             .await;
         assert_eq!(resp.status(), 403, "{path}: {}", resp.text().await.unwrap());
     }
@@ -301,7 +304,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     let mut inputs = vec!["notes.txt".to_owned()];
     inputs.extend(refused_text.iter().cloned());
     let resolved: Value = t
-        .post("/v1/agents/vera/files/resolve", json!({ "paths": inputs }))
+        .post(&format!("/v1/agents/{vera_id}/files/resolve"), json!({ "paths": inputs }))
         .await
         .json()
         .await
@@ -323,7 +326,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
         "%5C%5Cs%5Cshare%5Cx",
     ] {
         assert_eq!(
-            t.get(&format!("/v1/agents/vera/attachments/{id}"))
+            t.get(&format!("/v1/agents/{vera_id}/attachments/{id}"))
                 .await
                 .status(),
             404,
@@ -336,14 +339,14 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
 #[tokio::test]
 async fn files_given_with_a_run_reach_its_lead() {
     let t = TestHub::start().await;
-    t.add_agent("boss", Some("haiku")).await;
+    let boss = t.add_agent("boss", Some("haiku")).await;
     let mut w = t.watch().await;
     let resp = t
         .post(
             "/v1/runs",
             json!({
                 "request": "Make it look like the screenshot.",
-                "planner": "boss",
+                "planner": boss.id,
                 "attachments": [{ "name": "mock.png", "mime": "image/png", "data": "iVBORw==" }],
             }),
         )
@@ -363,7 +366,7 @@ async fn files_given_with_a_run_reach_its_lead() {
             "/v1/runs",
             json!({
                 "request": "x",
-                "planner": "boss",
+                "planner": boss.id,
                 "attachments": [{ "name": "a.exe", "mime": "application/x-msdownload", "data": "TVo=" }],
             }),
         )

@@ -2,8 +2,7 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use crossagents_core::{
-    Account, AccountApi, Agent, AgentId, AgentKey, AgentStatus, CoreError, EgressRecord,
-    NameSource, Store,
+    Account, AccountApi, Agent, AgentId, AgentStatus, CoreError, EgressRecord, NameSource, Store,
 };
 
 use crate::{SqliteStore, time_from};
@@ -184,7 +183,7 @@ async fn rename_account_atomically_updates_account_egress_models_and_agents() {
             .unwrap()
             .is_empty()
     );
-    let reloaded = store.get_agent(&AgentKey::Id(agent_id)).await.unwrap();
+    let reloaded = store.get_agent(agent_id).await.unwrap();
     assert_eq!(reloaded.config["account"], "new-id");
     assert_eq!(reloaded.config["extra"], true);
 }

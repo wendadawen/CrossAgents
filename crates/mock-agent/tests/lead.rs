@@ -22,9 +22,9 @@ fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&crossagents_api_types::E
 }
 
 /// Starts a run led by `boss` with no worker given; returns the run.
-async fn start(t: &TestHub, request: String) -> Value {
+async fn start(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
-        .post("/v1/runs", json!({ "request": request, "planner": "boss" }))
+        .post("/v1/runs", json!({ "request": request, "planner": planner }))
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     resp.json().await.unwrap()
@@ -105,27 +105,27 @@ async fn until_gone(dir: &Path) {
 }
 
 /// Starts a run led by a fresh copy of `boss` (archived when the run lands).
-async fn start_fresh(t: &TestHub, request: String) -> Value {
+async fn start_fresh(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
         .post(
             "/v1/runs",
-            json!({ "request": request, "planner": "boss", "fresh": true }),
+            json!({ "request": request, "planner": planner, "fresh": true }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     resp.json().await.unwrap()
 }
 
-async fn setup(repo: &Path) -> TestHub {
+async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    t.add_agent_in("boss", Some("opus"), "planner", repo).await;
-    t
+    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
+    (t, boss.id)
 }
 
 #[tokio::test]
 async fn the_lead_changes_the_run_branch_and_it_lands() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     let request = format!(
@@ -135,15 +135,16 @@ async fn the_lead_changes_the_run_branch_and_it_lands() {
             json!({ "summary": "added notes", "message": "docs: add notes" })
         )
     );
-    let run = start(&t, request).await;
+    let run = start(&t, boss, request).await;
     let id = run["id"].as_str().unwrap().to_owned();
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
 
     // boss led it itself, in the run's checkout rather than the person's (the change is on
     // the run branch only); finishing keeps it there.
-    assert_eq!(run["planner"], agent(&t, "boss").await["id"], "{run}");
-    let retained = agent(&t, "boss").await;
+    let boss_id = boss.to_string();
+    assert_eq!(run["planner"], agent(&t, &boss_id).await["id"], "{run}");
+    let retained = agent(&t, &boss_id).await;
     assert!(retained["archived_at"].is_null());
     let checkout = std::path::PathBuf::from(retained["cwd"].as_str().unwrap());
     assert!(checkout.join("notes.txt").exists());
@@ -218,7 +219,7 @@ async fn the_projects_checks_hold_back_run_finish() {
     };
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "checks"]);
-    let t = setup(repo.path()).await;
+    let (t, boss) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     // The first close is refused (no ok.txt yet); after the fix the second goes through.
@@ -227,7 +228,7 @@ async fn the_projects_checks_hold_back_run_finish() {
         json!({ "summary": "added notes", "message": "docs: add notes" }),
     );
     let request = format!("Add notes. [write notes.txt=x] {finish} [write ok.txt=yes] {finish}");
-    let id = start(&t, request).await["id"].as_str().unwrap().to_owned();
+    let id = start(&t, boss, request).await["id"].as_str().unwrap().to_owned();
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
     w.until("turn completed", |e| {
@@ -273,13 +274,13 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
     git_out(repo.path(), &["add", "staged.txt"]);
     std::fs::write(repo.path().join("README.md"), "edited by the person\n").unwrap();
     let head = git_out(repo.path(), &["rev-parse", "HEAD"]);
-    let t = setup(repo.path()).await;
-    let boss = agent(&t, "boss").await["id"].as_str().unwrap().to_owned();
+    let (t, boss) = setup(repo.path()).await;
+    let boss = boss.to_string();
     let mut w = t.watch().await;
 
     let run = start_in_place(
         &t,
-        "boss",
+        &boss,
         format!(
             "Add notes. [write notes.txt=from the lead] {}",
             call("run_finish", json!({ "summary": "added notes" }))
@@ -305,7 +306,7 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
         .await;
 
     // The lead's own directory: same session, same place.
-    let lead = agent(&t, "boss").await;
+    let lead = agent(&t, &boss).await;
     assert_eq!(lead["id"], boss);
     assert!(lead["archived_at"].is_null());
     assert!(
@@ -354,12 +355,13 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
 #[tokio::test]
 async fn archiving_the_lead_clears_its_checkout_and_restoring_brings_it_back() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     // A fresh copied lead works in the run's checkout and is archived automatically on land.
     let landed = start_fresh(
         &t,
+        boss,
         format!(
             "One. [write one.txt=1] {}",
             call("run_finish", json!({ "summary": "ok" }))

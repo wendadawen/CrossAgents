@@ -1,6 +1,6 @@
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, Run, Task, TaskId, TaskReport, TaskStatus,
+    Agent, AgentId, CoreError, Run, Task, TaskId, TaskReport, TaskStatus,
 };
 use serde_json::{Value, json};
 
@@ -173,11 +173,11 @@ impl Orchestrator {
     /// the step it names is worked by.
     pub(super) async fn reject_route(&self, tasks: &[Task], target: &Target) -> Option<Agent> {
         let id = match target {
-            Target::Teammate(name) => self.store.get_agent(&AgentKey::parse(name)).await.ok()?.id,
+            Target::Teammate(name) => self.agent_by_ref(name).await.ok()?.id,
             // A step goes back to the teammate it is for.
             Target::Step(key) => tasks.iter().find(|t| t.key == *key)?.worker_template?,
         };
-        self.store.get_agent(&AgentKey::Id(id)).await.ok()
+        self.store.get_agent(id).await.ok()
     }
 
     /// Who works a step, as a person reads it.
@@ -193,7 +193,7 @@ impl Orchestrator {
 
     /// The teammate `name` of the run, if it has one: its worker, reviewer, or a member of its team.
     pub(super) async fn teammate(&self, run: &Run, name: &str) -> Option<Agent> {
-        let agent = self.store.get_agent(&AgentKey::parse(name)).await.ok()?;
+        let agent = self.agent_by_ref(name).await.ok()?;
         let in_run = run.config.worker == agent.id
             || run.config.reviewer == Some(agent.id)
             || run.config.team.contains(&agent.id);

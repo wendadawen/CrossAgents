@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use crossagents_api_types::{CreateAgentRequest, ErrorCode, ListAgentsResponse};
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, DriverKind, EventKind,
+    Agent, AgentId, AgentStatus, CoreError, DriverKind, EventKind,
 };
 use serde::Deserialize;
 
@@ -400,21 +400,21 @@ pub(super) async fn create_agent(
 }
 
 pub(super) async fn resolve_agent_id(state: &AppState, key: &str) -> Result<AgentId, CoreError> {
-    Ok(state.store().get_agent(&AgentKey::parse(key)).await?.id)
+    Ok(super::agent_by_key(state, key).await?.id)
 }
 
 pub(super) async fn get_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Agent>> {
-    Ok(Json(state.store().get_agent(&AgentKey::parse(&key)).await?))
+    Ok(Json(super::agent_by_key(&state, &key).await?))
 }
 
 pub(super) async fn delete_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     state.runtime.stop(agent.id).await?;
     // A lead keeping an ended run's checkout: the checkout goes with it.
     if let Err(err) = state.orchestrator.lead_left(&agent).await {

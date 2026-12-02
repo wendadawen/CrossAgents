@@ -20,9 +20,9 @@ fn input_of(event: &crossagents_core::Event) -> Option<(&str, &MessageSource)> {
 #[tokio::test]
 async fn whoami_lists_groups_and_tools() {
     let t = TestHub::start().await;
-    t.add_agent("alice", None).await;
+    let alice = t.add_agent("alice", None).await;
     let mut w = t.watch().await;
-    t.send("alice", "[call whoami {}]").await;
+    t.send(alice.id, "[call whoami {}]").await;
     w.find("turn completed", |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { .. })
     })
@@ -56,8 +56,8 @@ async fn replies_join_the_thread_and_retries_send_once() {
     let mut w = t.watch().await;
 
     t.send(
-        "alice",
-        r#"[call agent_send {"to":"bob","text":"ping, are you there?"}]"#,
+        alice.id,
+        &format!(r#"[call agent_send {{"to":"{}","text":"ping, are you there?"}}]"#, bob.id),
     )
     .await;
     let ping = w
@@ -85,8 +85,8 @@ async fn replies_join_the_thread_and_retries_send_once() {
     })
     .await;
     t.send(
-        "alice",
-        r#"[call agent_send {"to":"bob","text":"ping, are you there?"}]"#,
+        alice.id,
+        &format!(r#"[call agent_send {{"to":"{}","text":"ping, are you there?"}}]"#, bob.id),
     )
     .await;
     w.until("alice done again", |e| {
@@ -97,9 +97,11 @@ async fn replies_join_the_thread_and_retries_send_once() {
     assert!(w.output().contains(r#""repeated": true"#), "{}", w.output());
 
     // Bob answers; Alice's input joins the thread and quotes what it answers.
-    let reply =
-        format!(r#"[call agent_send {{"to":"alice","text":"pong","reply_to":"{ping_id}"}}]"#);
-    t.send("bob", &reply).await;
+    let reply = format!(
+        r#"[call agent_send {{"to":"{}","text":"pong","reply_to":"{ping_id}"}}]"#,
+        alice.id
+    );
+    t.send(bob.id, &reply).await;
     let pong = w
         .until("alice gets pong", |e| {
             e.kind.agent_id() == Some(alice.id)
@@ -133,13 +135,16 @@ async fn replies_join_the_thread_and_retries_send_once() {
 async fn reminders_and_watches_arrive_as_one_digest() {
     let t = TestHub::start().await;
     let alice = t.add_agent("alice", None).await;
-    t.add_agent("bob", None).await;
+    let bob = t.add_agent("bob", None).await;
     let mut w = t.watch().await;
 
     // A reminder comes due and arrives as a notice.
     t.send(
-        "alice",
-        r#"[call remind_set {"after_minutes":0.02,"note":"check the build"}] [call watch {"agent":"bob","on":["done"]}]"#,
+        alice.id,
+        &format!(
+            r#"[call remind_set {{"after_minutes":0.02,"note":"check the build"}}] [call watch {{"agent":"{}","on":["done"]}}]"#,
+            bob.id
+        ),
     )
     .await;
     w.find("reminder fired", |e| {
@@ -160,13 +165,13 @@ async fn reminders_and_watches_arrive_as_one_digest() {
         |e| matches!(e.kind, EventKind::AgentTurnCompleted { id, .. } if id == alice.id),
     )
     .await;
-    t.send("alice", "[slow]").await;
+    t.send(alice.id, "[slow]").await;
     w.until(
         "alice busy",
         |e| matches!(e.kind, EventKind::AgentTurnStarted { id, .. } if id == alice.id),
     )
     .await;
-    t.send("bob", "one").await;
+    t.send(bob.id, "one").await;
     w.until("first notice queued", |e| {
         e.kind.agent_id() == Some(alice.id)
             && input_of(e).is_some_and(|(text, from)| {
@@ -174,7 +179,7 @@ async fn reminders_and_watches_arrive_as_one_digest() {
             })
     })
     .await;
-    t.send("bob", "two").await;
+    t.send(bob.id, "two").await;
     w.until(
         "digest updated",
         |e| matches!(e.kind, EventKind::AgentInputUpdated { id, .. } if id == alice.id),
@@ -191,7 +196,7 @@ async fn reminders_and_watches_arrive_as_one_digest() {
         })
         .count();
     assert_eq!(queued_notices, 1, "notices piled up instead of merging");
-    t.post("/v1/agents/alice/cancel", serde_json::json!({}))
+    t.post(&format!("/v1/agents/{}/cancel", alice.id), serde_json::json!({}))
         .await;
 }
 
@@ -217,8 +222,8 @@ async fn an_answer_only_written_reaches_the_teammate_who_asked() {
 
     // Bob (the mock) answers in text only: its echo of the question.
     t.send(
-        "alice",
-        r#"[call agent_send {"to":"bob","text":"what did the tests say?"}]"#,
+        alice.id,
+        &format!(r#"[call agent_send {{"to":"{}","text":"what did the tests say?"}}]"#, bob.id),
     )
     .await;
     let ask = w
@@ -267,7 +272,7 @@ async fn an_answer_only_written_reaches_the_teammate_who_asked() {
     })
     .await;
     // A forward would be on its way by now; a person's message to bob goes in after it.
-    let sent = t.send("bob", "a person's message").await;
+    let sent = t.send(bob.id, "a person's message").await;
     let settled: crossagents_core::MessageId =
         serde_json::from_value(sent["message_id"].clone()).unwrap();
     w.until("bob takes the person's message", |e| {

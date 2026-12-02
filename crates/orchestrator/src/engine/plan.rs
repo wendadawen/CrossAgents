@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EventKind, MessageSource, NoticeClass, PlannedTask, Run,
+    Agent, AgentId, CoreError, EventKind, MessageSource, NoticeClass, PlannedTask, Run, RunId,
     RunId, RunPolicy, RunStatus, Task, TaskId, TaskReport, TaskStatus,
 };
 
@@ -112,7 +112,7 @@ impl Orchestrator {
             let next_name = match worker {
                 None => None,
                 Some(id) => {
-                    let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
+                    let agent = self.store.get_agent(id).await?;
                     self.require_teammate(run, &agent).await?;
                     Some(agent.name)
                 }
@@ -121,7 +121,7 @@ impl Orchestrator {
                 let prev_name = match run.plan[index].assignee {
                     Some(id) => self
                         .store
-                        .get_agent(&AgentKey::Id(id))
+                        .get_agent(id)
                         .await
                         .map(|a| a.name)
                         .unwrap_or_else(|_| id.to_string()),
@@ -182,7 +182,7 @@ impl Orchestrator {
         let mut who = Vec::new();
         for (planned, (worker_template, _)) in run.plan.iter().zip(&assignments) {
             let template = worker_template.unwrap_or(run.config.worker);
-            let name = match self.store.get_agent(&AgentKey::Id(template)).await {
+            let name = match self.store.get_agent(template).await {
                 Ok(agent) => format!(
                     "{} ({})",
                     agent.name,

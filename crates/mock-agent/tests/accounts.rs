@@ -287,8 +287,10 @@ async fn account_status_usage_models_and_binding() {
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    let cx: Value = resp.json().await.unwrap();
+    let cx_id = cx["id"].as_str().unwrap();
     let mut w = t.watch().await;
-    t.send("cx", "[env CODEX_HOME]").await;
+    t.send(cx_id, "[env CODEX_HOME]").await;
     w.until("turn completed", |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { .. })
     })

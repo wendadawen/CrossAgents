@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use crossagents_api_types::{ApiError, ErrorCode, QueuedReason};
-use crossagents_core::{AgentKey, CoreError};
+use crossagents_core::CoreError;
 use crossagents_orchestrator::{FileError, GitError};
 
 use super::AppState;
@@ -205,7 +205,6 @@ async fn grant_of(
             Ok(Some((d, _))) => Some(Grant::Device {
                 id: d.id,
                 name: d.name,
-                kind: d.kind,
                 level: d.level,
             }),
             Ok(None) => None,
@@ -240,7 +239,7 @@ pub(super) async fn require_agent_token(
         .and_then(|v| v.strip_prefix("Bearer "));
     let agent = match presented {
         Some(token) => match state.tokens.agent(token).await {
-            Some(id) => state.store().get_agent(&AgentKey::Id(id)).await.ok(),
+            Some(id) => state.store().get_agent(id).await.ok(),
             None => None,
         },
         None => None,

@@ -9,7 +9,7 @@ pub mod claim;
 pub mod cli;
 pub mod device;
 pub mod driver;
-pub use device::{Device, DeviceKind, DeviceLevel, DeviceOs};
+pub use device::{Device, DeviceLevel, DeviceOs};
 pub mod error;
 pub mod event;
 mod event_meta;
@@ -74,5 +74,5 @@ pub use segment::{
     NEW_SESSION, RESUME_SESSION, SEGMENT_HOME, SegmentHome, SegmentPlan, SegmentSession,
 };
 pub use state::TaskStatus;
-pub use store::{AgentKey, SessionSearchHit, SessionSearchQuery, Store};
+pub use store::{SessionSearchHit, SessionSearchQuery, Store};
 pub use tool::ToolInfo;

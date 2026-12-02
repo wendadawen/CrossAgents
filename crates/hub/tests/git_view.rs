@@ -605,11 +605,12 @@ async fn a_runs_repository_is_a_project() {
     })
     .await;
     let (repo, root) = repository();
-    t.create_agent("planner", repo.path()).await;
+    let planner: crossagents_api_types::Agent =
+        t.create_agent("planner", repo.path()).await.json().await.unwrap();
 
     let created = t
         .post("/v1/runs")
-        .json(&json!({ "request": "look at the history", "planner": "planner" }))
+        .json(&json!({ "request": "look at the history", "planner": planner.id }))
         .send()
         .await
         .unwrap();

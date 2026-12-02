@@ -141,4 +141,31 @@ impl SqliteStore {
             .map(event_from_row)
             .collect()
     }
+
+    pub(super) async fn timeline_events_impl(
+        &self,
+        agent: AgentId,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<Event>, CoreError> {
+        sqlx::query(
+            "SELECT * FROM events WHERE agent_id = ?1 AND seq > ?2
+             UNION ALL
+             SELECT * FROM events
+             WHERE type IN ('run.created', 'run.status_changed', 'task.handed_off')
+               AND (agent_id IS NULL OR agent_id != ?1)
+               AND seq > ?2
+             ORDER BY seq
+             LIMIT ?3",
+        )
+        .bind(agent.to_string())
+        .bind(after as i64)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .iter()
+        .map(event_from_row)
+        .collect()
+    }
 }

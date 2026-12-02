@@ -34,6 +34,15 @@ pub(crate) struct FoldSlot {
     pub scanned: u64,
 }
 
+impl FoldSlot {
+    pub(crate) fn for_agent(agent: AgentId) -> Self {
+        Self {
+            fold: Fold::for_agent(agent),
+            scanned: 0,
+        }
+    }
+}
+
 impl FoldCache {
     pub(crate) const MAX_ENTRIES: usize = 64;
     pub(crate) const MAX_BYTES: usize = 512 * 1024 * 1024;
@@ -46,7 +55,7 @@ impl FoldCache {
             inner.tick += 1;
             let tick = inner.tick;
             let entry = inner.slots.entry(agent).or_insert_with(|| CacheEntry {
-                slot: Default::default(),
+                slot: std::sync::Arc::new(tokio::sync::Mutex::new(FoldSlot::for_agent(agent))),
                 bytes: 0,
                 used: tick,
             });

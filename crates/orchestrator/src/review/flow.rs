@@ -1,5 +1,5 @@
 use crossagents_core::model::{FindingStatus, ReviewFinding, ReviewVerdict};
-use crossagents_core::{AgentId, AgentKey, CoreError, NoticeClass, Run, RunId, Task, TaskStatus};
+use crossagents_core::{AgentId, CoreError, NoticeClass, Run, RunId, Task, TaskStatus};
 
 use crate::brief;
 use crate::engine::Orchestrator;
@@ -140,7 +140,7 @@ impl Orchestrator {
                 let reviewer = match task.reviewer {
                     Some(id) => self
                         .store
-                        .get_agent(&AgentKey::Id(id))
+                        .get_agent(id)
                         .await
                         .ok()
                         .filter(|a| a.archived_at.is_none()),

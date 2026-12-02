@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, EventKind, MessageId, MessageSource, Prompt,
+    Agent, AgentId, AgentStatus, CoreError, EventKind, MessageId, MessageSource, Prompt,
     SessionSpec, StopReason,
 };
 use tokio::sync::mpsc;
@@ -95,7 +95,7 @@ impl Runtime {
             if work.waiting.is_empty() {
                 continue;
             }
-            let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
+            let Ok(agent) = self.store().get_agent(id).await else {
                 continue;
             };
             if agent.archived_at.is_some() {

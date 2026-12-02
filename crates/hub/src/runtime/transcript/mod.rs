@@ -7,9 +7,10 @@ use crossagents_api_types::{
     AgentExit, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
     TurnDiffStat,
 };
-use crossagents_core::{Event, EventKind, MessageId};
+use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 mod cache;
+mod timeline;
 
 pub(crate) use cache::{FoldCache, FoldSlot};
 
@@ -29,9 +30,17 @@ pub(crate) struct Fold {
     read_early: HashSet<MessageId>,
     /// The turn the agent is actively running right now.
     current: Option<MessageId>,
+    lifecycle: timeline::LifecycleState,
 }
 
 impl Fold {
+    pub(crate) fn for_agent(agent: AgentId) -> Self {
+        Self {
+            lifecycle: timeline::LifecycleState::for_agent(agent),
+            ..Self::default()
+        }
+    }
+
     /// Iterates over all turns in chronological order.
     pub(crate) fn turns(&self) -> impl DoubleEndedIterator<Item = &TranscriptTurn> {
         self.entries.iter().filter_map(TimelineEntry::as_turn)
@@ -146,8 +155,7 @@ impl Fold {
                 TimelineEntry::Turn(t) => {
                     256 + t.input.len() + t.items.iter().map(item).sum::<usize>()
                 }
-                TimelineEntry::Notice { message, .. } => 128 + message.len(),
-                TimelineEntry::ModelSwitch { .. } => 128,
+                other => timeline::non_turn_approx_bytes(other),
             })
             .sum::<usize>()
             + self.diffs.values().map(String::len).sum::<usize>()
@@ -155,6 +163,9 @@ impl Fold {
 
     pub(crate) fn push(&mut self, event: &Event) {
         self.last_seq = self.last_seq.max(event.seq);
+        if self.lifecycle.push(event, &mut self.entries) {
+            return;
+        }
         match &event.kind {
             EventKind::AgentInput {
                 message_id,

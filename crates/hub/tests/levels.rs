@@ -17,7 +17,7 @@ async fn settings_and_repo_init_are_admin_but_creating_runs_is_write() {
         let device: CreateDeviceResponse = client
             .post(format!("{base}/v1/devices"))
             .bearer_auth(&hub.token)
-            .json(&json!({"name": level, "kind": "client", "level": level}))
+            .json(&json!({"name": level, "level": level}))
             .send()
             .await
             .unwrap()

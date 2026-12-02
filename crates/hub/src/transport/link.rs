@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak};
 
 use chrono::{DateTime, Duration, Utc};
 use crossagents_api_types::{LinkInvite, LinkState, LinkStatus};
-use crossagents_core::{DeviceKind, DeviceLevel, DeviceOs};
+use crossagents_core::{DeviceLevel, DeviceOs};
 use crossagents_link::{Gate, Invite, Network, Refusal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -372,11 +372,7 @@ impl Gate for HubGate {
             .authenticate(state.bus.store().as_ref(), token)
             .await
         {
-            Ok(Some((device, _))) if device.kind == DeviceKind::Client => Ok(()),
-            Ok(Some(_)) => Err(Refusal::new(
-                "unauthorized",
-                "only client devices connect this way",
-            )),
+            Ok(Some(_)) => Ok(()),
             Ok(None) => Err(Refusal::new(
                 "unauthorized",
                 "this device was revoked or its token is not valid",
@@ -401,7 +397,6 @@ impl Gate for HubGate {
         let created = crate::api::issue_device(
             &state,
             name,
-            DeviceKind::Client,
             level,
             os.and_then(DeviceOs::parse_reported),
         )

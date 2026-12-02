@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, AttachmentSupport, CoreError, DriverSession, EventKind,
+    Agent, AgentId, AgentStatus, AttachmentSupport, CoreError, DriverSession, EventKind,
     McpServerSpec, MessageId, PermissionPolicy, RESUME_SESSION, SessionEvent, SessionSpec,
 };
 use tokio::sync::mpsc;
@@ -152,14 +152,14 @@ impl Runtime {
 
     /// Starts the agent's session if it is not running. Idempotent.
     pub(crate) async fn start(&self, id: AgentId) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         if self.is_live(agent.id).await {
             return Ok(agent);
         }
         // Read again under the lock: `place` may have moved it meanwhile.
-        let agent = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        let agent = self.store().get_agent(agent.id).await?;
         self.open(&agent, false).await?;
         Ok(agent)
     }
@@ -181,7 +181,7 @@ impl Runtime {
             self.clear_starting_token(id, token);
             return;
         }
-        let agent = match self.store().get_agent(&AgentKey::Id(id)).await {
+        let agent = match self.store().get_agent(id).await {
             Ok(agent) => agent,
             Err(err) => {
                 self.fail_pending_startup(id, token, &err).await;
@@ -211,7 +211,7 @@ impl Runtime {
             self.clear_starting_token(id, token);
         }
         self.inner.clients.lock().await.forget(id);
-        if let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await
+        if let Ok(agent) = self.store().get_agent(id).await
             && agent.status != AgentStatus::Error
         {
             publish(
@@ -431,7 +431,7 @@ impl Runtime {
 
     /// Stops the agent's session. Stopping a stopped agent is fine.
     pub(crate) async fn stop(&self, id: AgentId) -> Result<(), CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         // Nothing can repeat a send to a session that is gone.
@@ -459,7 +459,7 @@ impl Runtime {
     /// behind, the queue moves to the new session ([`RuntimeInner::carried`]), ahead of what is sent
     /// after this call. `false` for an agent that runs outside the hub.
     pub(crate) async fn renew(&self, id: AgentId) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         // An archived one gets no mark: its next open would start fresh without a handoff,
         // dropping its context on restore.
         if agent.archived_at.is_some() {
@@ -504,7 +504,7 @@ impl Runtime {
     /// Records that the agent's next session starts fresh ([`NEW_SESSION`]); the open drops
     /// the mark once it has started.
     async fn mark_new_session(&self, id: AgentId) -> Result<(), CoreError> {
-        let mut record = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let mut record = self.store().get_agent(id).await?;
         if !record.config.is_object() {
             record.config = serde_json::json!({});
         }

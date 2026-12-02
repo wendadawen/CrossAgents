@@ -44,7 +44,9 @@ async fn raw_files() {
     std::fs::write(root.path().join("中文 空.txt"), [0, 1, 255]).unwrap();
     let response = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token).json(&json!({"name":"bytes-test", "plugin":"claude", "role":"worker", "cwd":root.path().display().to_string()})).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
-    let r = get("/v1/agents/bytes-test/files/raw?path=%E4%B8%AD%E6%96%87%20%E7%A9%BA.txt".into())
+    let agent: crossagents_api_types::Agent = response.json().await.unwrap();
+    let agent_id = agent.id;
+    let r = get(format!("/v1/agents/{agent_id}/files/raw?path=%E4%B8%AD%E6%96%87%20%E7%A9%BA.txt"))
         .send()
         .await
         .unwrap();
@@ -55,7 +57,7 @@ async fn raw_files() {
     );
     assert_eq!(&r.bytes().await.unwrap()[..], &[0, 1, 255]);
     assert_eq!(
-        get("/v1/agents/bytes-test/files/raw?path=missing".into())
+        get(format!("/v1/agents/{agent_id}/files/raw?path=missing"))
             .send()
             .await
             .unwrap()
@@ -64,14 +66,14 @@ async fn raw_files() {
     );
     let outside_file = outside.path().join("secret.js").display().to_string();
     let encoded: String = outside_file.bytes().map(|b| format!("%{b:02X}")).collect();
-    let r = get(format!("/v1/agents/bytes-test/files/raw?path={encoded}"))
+    let r = get(format!("/v1/agents/{agent_id}/files/raw?path={encoded}"))
         .send()
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
     link_dir(outside.path(), &root.path().join("escape"));
     assert_eq!(
-        get("/v1/agents/bytes-test/files/raw?path=escape/secret.js".into())
+        get(format!("/v1/agents/{agent_id}/files/raw?path=escape/secret.js"))
             .send()
             .await
             .unwrap()
@@ -82,7 +84,7 @@ async fn raw_files() {
     big.set_len(crossagents_hub::api_bytes::MAX_RAW_FILE_BYTES + 1)
         .unwrap();
     assert_eq!(
-        get("/v1/agents/bytes-test/files/raw?path=big".into())
+        get(format!("/v1/agents/{agent_id}/files/raw?path=big"))
             .send()
             .await
             .unwrap()
@@ -115,10 +117,11 @@ async fn raw_reads_run_and_task_by_key_and_id() {
         .json(&json!({"name":"planner", "plugin":"claude", "role":"worker", "cwd":workspace.path().display().to_string()}))
         .send().await.unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
+    let planner: crossagents_api_types::Agent = created.json().await.unwrap();
     let created = client
         .post(format!("{base}/v1/runs"))
         .bearer_auth(&hub.token)
-        .json(&json!({"request":"read files", "planner":"planner"}))
+        .json(&json!({"request":"read files", "planner": planner.id}))
         .send()
         .await
         .unwrap();

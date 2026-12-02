@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, PlannedTask, Run, RunConfig,
+    Agent, AgentId, AgentStatus, ClaimRole, CoreError, PlannedTask, Run, RunConfig, RunId,
     RunId, SegmentPlan, SegmentSession,
 };
 
@@ -33,7 +33,7 @@ impl Orchestrator {
                 let _ = self.store.release_agent(planner.id, run).await;
                 return Err(err);
             }
-            let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
+            let lead = self.store.get_agent(planner.id).await?;
             return Ok((lead, false));
         }
         // Its driver cannot resume a session in another directory: like a teammate on a task,
@@ -54,7 +54,7 @@ impl Orchestrator {
             let _ = self.host.send_home(planner.id).await;
             return Err(err);
         }
-        let lead = self.store.get_agent(&AgentKey::Id(planner.id)).await?;
+        let lead = self.store.get_agent(planner.id).await?;
         Ok((lead, false))
     }
 
@@ -104,7 +104,7 @@ impl Orchestrator {
             return Err(err);
         }
         Ok((
-            self.store.get_agent(&AgentKey::Id(planner.id)).await?,
+            self.store.get_agent(planner.id).await?,
             false,
         ))
     }
@@ -163,13 +163,13 @@ impl Orchestrator {
                 team.push(agent);
             }
         };
-        let worker = self.store.get_agent(&AgentKey::Id(config.worker)).await?;
+        let worker = self.store.get_agent(config.worker).await?;
         if worker.id != planner {
             add(worker);
         }
         if !config.team.is_empty() {
             for id in config.team.iter().copied().chain(config.reviewer) {
-                add(self.store.get_agent(&AgentKey::Id(id)).await?);
+                add(self.store.get_agent(id).await?);
             }
         }
         Ok(team)
@@ -188,7 +188,7 @@ impl Orchestrator {
         let mut team = Vec::new();
         for id in ids {
             // A teammate removed since the run started is simply no longer assignable.
-            if let Ok(agent) = self.store.get_agent(&AgentKey::Id(id)).await {
+            if let Ok(agent) = self.store.get_agent(id).await {
                 team.push(agent);
             }
         }
@@ -200,7 +200,7 @@ impl Orchestrator {
         // The run's own reviewer reviews though it does no tasks of its own.
         if let Some(reviewer) = run.config.reviewer
             && !team.iter().any(|a| a.id == reviewer)
-            && let Ok(agent) = self.store.get_agent(&AgentKey::Id(reviewer)).await
+            && let Ok(agent) = self.store.get_agent(reviewer).await
         {
             team.push(agent);
         }
@@ -314,7 +314,7 @@ impl Orchestrator {
     ) -> Result<(), CoreError> {
         if let Ok(agent) = self
             .store
-            .get_agent(&AgentKey::Id(worker.unwrap_or(run.config.worker)))
+            .get_agent(worker.unwrap_or(run.config.worker))
             .await
             && let Some(reason) = crate::approval::unusable_for(
                 self.store.as_ref(),
@@ -349,19 +349,16 @@ impl Orchestrator {
             }
             return None;
         };
-        let key = AgentKey::parse(raw);
-        let mate = match &key {
-            AgentKey::Id(id) => match team.iter().find(|a| a.id == *id) {
-                Some(agent) => Some(agent.clone()),
-                None if *id == run.planner => self.store.get_agent(&AgentKey::Id(*id)).await.ok(),
-                None => None,
-            },
-            AgentKey::Name(name) => match team.iter().find(|a| a.name == *name) {
-                Some(agent) => Some(agent.clone()),
-                None => match self.store.get_agent(&AgentKey::Name(name.clone())).await {
-                    Ok(agent) if agent.id == run.planner => Some(agent),
-                    _ => None,
-                },
+        let mate = Self::parse_agent_id(raw).ok().and_then(|id| {
+            team.iter()
+                .find(|a| a.id == id)
+                .cloned()
+        });
+        let mate = match mate {
+            Some(agent) => Some(agent),
+            None => match Self::parse_agent_id(raw) {
+                Ok(id) if id == run.planner => self.store.get_agent(id).await.ok(),
+                _ => None,
             },
         };
         let Some(agent) = mate else {
@@ -403,7 +400,7 @@ impl Orchestrator {
         };
         let mate = match team.iter().find(|a| a.id == id) {
             Some(agent) => Some(agent.clone()),
-            None if id == run.planner => self.store.get_agent(&AgentKey::Id(id)).await.ok(),
+            None if id == run.planner => self.store.get_agent(id).await.ok(),
             None => None,
         };
         let Some(agent) = mate else {

@@ -319,7 +319,7 @@ async fn sse_revocation_delivers_device_revoked_then_closes_and_rejects_with_401
 
     let victim: CreateDeviceResponse = t
         .request(Method::POST, "/v1/devices", &t.hub.token)
-        .json(&json!({ "name": "iphone-sse", "kind": "client", "level": "read" }))
+        .json(&json!({ "name": "iphone-sse", "level": "read" }))
         .send()
         .await
         .unwrap()
@@ -330,7 +330,7 @@ async fn sse_revocation_delivers_device_revoked_then_closes_and_rejects_with_401
         .unwrap();
     let bystander: CreateDeviceResponse = t
         .request(Method::POST, "/v1/devices", &t.hub.token)
-        .json(&json!({ "name": "ipad-bystander", "kind": "client", "level": "read" }))
+        .json(&json!({ "name": "ipad-bystander", "level": "read" }))
         .send()
         .await
         .unwrap()

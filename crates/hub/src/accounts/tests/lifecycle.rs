@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, Agent, AgentId, AgentKey, AgentStatus, CoreError,
-    DataSource, EventKind, LoginCommand, ModelInfo, SessionUsage,
+    Account, AccountProvider, AccountStatus, Agent, AgentId, AgentStatus, CoreError, DataSource,
+    EventKind, LoginCommand, ModelInfo, SessionUsage,
 };
 
 use super::{
@@ -502,7 +502,7 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
 
     // Every agent bound to it is stopped.
     let stopped = store
-        .get_agent(&AgentKey::Id(agent.id))
+        .get_agent(agent.id)
         .await
         .unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -565,7 +565,7 @@ async fn a_human_check_in_a_rate_limit_report_pauses_through_observe() {
     assert!(accounts.weigh(&account.id, None).await.at_risk.is_some());
     assert_eq!(
         bus.store()
-            .get_agent(&AgentKey::Id(agent.id))
+            .get_agent(agent.id)
             .await
             .unwrap()
             .status,

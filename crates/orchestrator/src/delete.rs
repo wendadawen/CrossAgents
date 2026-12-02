@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crossagents_core::{AgentKey, CoreError, EventKind, Run, RunId};
+use crossagents_core::{CoreError, EventKind, Run, RunId};
 use serde::Serialize;
 
 use crate::claims::LetGo;
@@ -112,7 +112,7 @@ impl Orchestrator {
         }
         let lead = self
             .store
-            .get_agent(&AgentKey::Id(run.planner))
+            .get_agent(run.planner)
             .await
             .ok()
             .filter(|l| l.cwd == dir && l.archived_at.is_none());
@@ -144,7 +144,7 @@ impl Orchestrator {
             tracing::info!(run = %id, removed = %done.worktrees.join(", "), "removed the landed run's checkout");
         }
         if lost && let Some(lead) = lead {
-            let moved = self.store.get_agent(&AgentKey::Id(lead.id)).await?;
+            let moved = self.store.get_agent(lead.id).await?;
             if moved.cwd != dir {
                 self.mark_context_lost(
                     moved,
@@ -276,7 +276,7 @@ impl Orchestrator {
         // elsewhere, belongs to this cleanup. Never take a session from a newer run.
         let dir = self.integration_path(&run);
         if self.owns_checkout(&run, &dir)
-            && let Ok(lead) = self.store.get_agent(&AgentKey::Id(run.planner)).await
+            && let Ok(lead) = self.store.get_agent(run.planner).await
             && lead.cwd == dir
             && lead.archived_at.is_none()
         {
@@ -302,7 +302,7 @@ impl Orchestrator {
                         // the callback, exactly as in claims::put_away.
                         let archived = self
                             .store
-                            .get_agent(&AgentKey::Id(lead.id))
+                            .get_agent(lead.id)
                             .await?
                             .archived_at
                             .is_some();
@@ -516,7 +516,7 @@ impl Orchestrator {
             }
             match self.store.update_agent_cwd(agent.id, agent.home()).await {
                 Ok(()) => {
-                    if let Ok(agent) = self.store.get_agent(&AgentKey::Id(agent.id)).await {
+                    if let Ok(agent) = self.store.get_agent(agent.id).await {
                         self.publish(EventKind::AgentUpdated { agent }).await;
                     }
                 }
