@@ -34,7 +34,7 @@ use chrono::{DateTime, Utc};
 use crossagents_core::CoreError;
 use serde::{Deserialize, Serialize};
 
-use crate::verify::{ShellVerifier, Verifier};
+use crate::verify::Verifier;
 use git::{
     Merged, changed_between, current_tree, entries, merge_trees, ops_between, prefix_of,
     worker_diff, write_ops,
@@ -189,13 +189,21 @@ pub(super) struct Op {
 
 /// Applies `result` (an integration commit) to `dir`, whose changes are the ones made on top
 /// of `base` (the last applied result, or the dispatch snapshot). `state_path` is the journal.
+#[cfg(test)]
 pub(crate) async fn apply(
     dir: &Path,
     base: &str,
     result: &str,
     state_path: &Path,
 ) -> Result<Outcome, CoreError> {
-    apply_with(dir, base, result, state_path, &ShellVerifier::default()).await
+    apply_with(
+        dir,
+        base,
+        result,
+        state_path,
+        &crate::verify::ShellVerifier::default(),
+    )
+    .await
 }
 
 /// [`apply`] using a caller-supplied [`Verifier`] for post-apply check reruns.

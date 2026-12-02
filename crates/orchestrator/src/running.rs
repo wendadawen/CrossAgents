@@ -156,6 +156,7 @@ pub(crate) struct RunningCommands {
 
 /// Past it a command whose end was never reported is taken as gone: a command put in the
 /// background reports its end long before the command does.
+#[cfg(test)]
 const STALE_AFTER_HOURS: i64 = 2;
 
 impl RunningCommands {

@@ -66,6 +66,7 @@ pub(crate) async fn snapshot(dir: &Path) -> Result<String, CoreError> {
 }
 
 /// Whether `dir` still holds what `recorded` (a [`snapshot`]) says it did.
+#[cfg(test)]
 pub(crate) async fn unchanged(dir: &Path, recorded: &str) -> bool {
     matches!(snapshot(dir).await, Ok(now) if now == recorded)
 }
