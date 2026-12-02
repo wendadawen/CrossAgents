@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  checkLegacyCompat,
   checkLegacyTerminology,
   checkTauriIpcContracts,
   checkUseSyncExternalStoreStability,
@@ -163,6 +164,61 @@ test("checkLegacyTerminology catches legacy strings/JSX while ignoring comments 
     }
   `;
   assert.equal(checkLegacyTerminology(badRust, "bad.rs", { isRust: true }).length, 1);
+});
+
+test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and single-remote compat", () => {
+  const root = makeTempRepo({
+    "apps/gui/src-tauri/src/remote/types.rs": `
+      pub struct SavedV1 { pub remote: bool }
+      pub struct Connection {
+        pub mode: &'static str,
+        pub active_host_id: String,
+      }
+    `,
+    "apps/gui/src-tauri/src/remote/pool.rs": `
+      pub async fn poll() { let _ = "/v1/questions"; }
+    `,
+    "apps/gui/src/remote/storage.ts": `
+      const PAIRING_KEY_V1 = "crossagents.mobile.pairing.v1";
+      export const x = PAIRING_KEY_V1;
+    `,
+    "apps/gui/src/remote/hubSlot.ts": `
+      export function poll() { return "/v1/runs"; }
+    `,
+    "apps/gui/src/bridge.d.ts": `
+      export type ConnectionState = { mode: "local" | "remote"; activeHostId: string; hosts: []; bundledHub: boolean; defaultDeviceName: string };
+      export interface CrossAgentsBridge {
+        connection?: {
+          get(): Promise<ConnectionState>;
+          use(mode: "local" | "remote"): Promise<ConnectionState>;
+        };
+      }
+    `,
+    "apps/gui/src/tauriBridge.ts": `
+      export const f = () => invoke("connection_use", {});
+    `,
+  });
+
+  try {
+    const res = checkLegacyCompat(root);
+    assert.equal(res.ok, false);
+    for (const needle of [
+      "SavedV1",
+      "PAIRING_KEY_V1",
+      "connection_use",
+      "/v1/questions",
+      "/v1/runs",
+      "single-remote field 'mode'",
+      "single-remote method 'use()'",
+    ]) {
+      assert.ok(
+        res.failures.some((f) => f.includes(needle)),
+        `expected checkLegacyCompat to catch '${needle}', got:\n${res.failures.join("\n")}`,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("runArchGuard passes all 8 axes with cargo metadata on the real repository", () => {

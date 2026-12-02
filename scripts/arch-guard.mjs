@@ -963,6 +963,109 @@ export function checkUseSyncExternalStoreStability(src, file = "<input>") {
 }
 
 /**
+ * Axis 3f: Zero Legacy Compatibility Shims (v1 migrations, 3-endpoint fallback counting,
+ * legacy single-remote IPC commands and Connection/ConnectionState fields).
+ */
+export function checkLegacyCompat(root = DEFAULT_ROOT) {
+  const failures = [];
+
+  const bannedGlobal = [
+    { label: "SavedV1 storage migration", re: /\bSavedV1\b/ },
+    { label: "migrate_v1 storage migration", re: /\bmigrate_v1\b/ },
+    { label: "remote-v1.json migration path", re: /remote-v1\.json/ },
+    { label: "PAIRING_KEY_V1 storage migration", re: /\bPAIRING_KEY_V1\b/ },
+    { label: "crossagents.mobile.pairing.v1 migration", re: /crossagents\.mobile\.pairing\.v1/ },
+    { label: "legacy IPC command connection_use", re: /\bconnection_use\b/ },
+    { label: "legacy IPC command connection_reconnect", re: /\bconnection_reconnect\b/ },
+    { label: "legacy IPC command connection_forget", re: /\bconnection_forget\b/ },
+  ];
+
+  const prodRust = walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  const prodTs = walkFiles(root, "apps/gui/src", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p));
+
+  for (const f of [...prodRust, ...prodTs]) {
+    const isRust = f.endsWith(".rs");
+    const raw = readFileSync(resolve(root, f), "utf8");
+    const clean = stripComments(isRust ? rustProdCode(raw) : raw, { backticks: !isRust, rust: isRust });
+    for (const rule of bannedGlobal) {
+      if (rule.re.test(clean)) {
+        failures.push(`Legacy compat (${rule.label}) forbidden in ${f}`);
+      }
+    }
+  }
+
+  // Ban 3-endpoint legacy fallback counting inside desktop & mobile remote polling modules.
+  const remotePollFiles = [
+    ...walkFiles(root, "apps/gui/src-tauri/src/remote", (p) => p.endsWith(".rs") && !isRustTestFile(p)),
+    ...walkFiles(root, "apps/gui/src/remote", (p) => /\.(ts|tsx)$/.test(p) && !/\.test\.tsx?$/.test(p)),
+  ];
+  const bannedFallback = [
+    { label: "legacy 3-endpoint fallback /v1/questions", re: /["'`]\/v1\/questions["'`]/ },
+    { label: "legacy 3-endpoint fallback /v1/runs", re: /["'`]\/v1\/runs["'`]/ },
+    { label: "legacy 3-endpoint fallback /v1/agents", re: /["'`]\/v1\/agents["'`]/ },
+    { label: "legacy fallback helper parseSlotCounts", re: /\bparseSlotCounts\b/ },
+  ];
+  for (const f of remotePollFiles) {
+    const isRust = f.endsWith(".rs");
+    const raw = readFileSync(resolve(root, f), "utf8");
+    const clean = stripComments(isRust ? rustProdCode(raw) : raw, { backticks: !isRust, rust: isRust });
+    for (const rule of bannedFallback) {
+      if (rule.re.test(clean)) {
+        failures.push(`Legacy compat (${rule.label}) forbidden in ${f}`);
+      }
+    }
+  }
+
+  // Ban legacy single-remote fields on desktop Rust Connection struct.
+  const rustTypesPath = resolve(root, "apps/gui/src-tauri/src/remote/types.rs");
+  if (existsSync(rustTypesPath)) {
+    const clean = stripComments(rustProdCode(readFileSync(rustTypesPath, "utf8")), { rust: true });
+    const m = clean.match(/pub\s+struct\s+Connection\s*\{([\s\S]*?)\}/);
+    if (m) {
+      for (const field of ["mode", "remote", "tunnel"]) {
+        if (new RegExp(`\\b${field}\\s*:`).test(m[1])) {
+          failures.push(`Legacy compat (single-remote field '${field}') forbidden on Connection in apps/gui/src-tauri/src/remote/types.rs`);
+        }
+      }
+    }
+  }
+
+  // Ban legacy single-remote fields on TS ConnectionState & legacy methods on CrossAgentsBridge.connection.
+  const bridgeDtsPath = resolve(root, "apps/gui/src/bridge.d.ts");
+  if (existsSync(bridgeDtsPath)) {
+    const clean = stripComments(readFileSync(bridgeDtsPath, "utf8"), { backticks: true });
+    const connStateIdx = clean.indexOf("export type ConnectionState");
+    if (connStateIdx !== -1) {
+      const braceStart = clean.indexOf("{", connStateIdx);
+      const braceEnd = braceStart !== -1 ? findMatchingDelim(clean, braceStart, "{", "}") : -1;
+      if (braceStart !== -1 && braceEnd !== -1) {
+        const body = clean.slice(braceStart + 1, braceEnd);
+        for (const field of ["mode", "remote", "tunnel"]) {
+          if (new RegExp(`\\b${field}\\??\\s*:`).test(body)) {
+            failures.push(`Legacy compat (single-remote field '${field}') forbidden on ConnectionState in apps/gui/src/bridge.d.ts`);
+          }
+        }
+      }
+    }
+    const connPropMatch = clean.match(/\bconnection\??\s*:\s*\{/);
+    if (connPropMatch && connPropMatch.index !== undefined) {
+      const braceStart = clean.indexOf("{", connPropMatch.index);
+      const braceEnd = findMatchingDelim(clean, braceStart, "{", "}");
+      if (braceEnd !== -1) {
+        const body = clean.slice(braceStart + 1, braceEnd);
+        for (const method of ["use", "reconnect", "forget"]) {
+          if (new RegExp(`\\b${method}\\??\\s*\\(`).test(body)) {
+            failures.push(`Legacy compat (single-remote method '${method}()') forbidden on CrossAgentsBridge.connection in apps/gui/src/bridge.d.ts`);
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: failures.length === 0, failures };
+}
+
+/**
  * Axis 6d: Detects banned legacy subordinate-node/hub copy (`中心`, `远端执行节点`) in
  * comment-stripped production TS/TSX or Rust source.
  */
@@ -1117,10 +1220,14 @@ function checkAxis3(root, ratchet, guiGraph) {
     }
   }
 
+  // 3f. Zero Legacy Compatibility Shims (v1 migrations, 3-endpoint fallbacks, single-remote commands/fields)
+  const legacyCompat = checkLegacyCompat(root);
+  failures.push(...legacyCompat.failures);
+
   return {
     failures,
     notes,
-    summary: `routes=${routes.length}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
+    summary: `routes=${routes.length}, ipcCalls=${ipc.checkedCalls}, remoteRawJson=${rawJsonValueHits}, legacyCompat=${legacyCompat.failures.length}, hatches=${JSON.stringify(hatches)}, orphans=${orphans.length}, cssOrphans=${cssOrphans.length}`,
   };
 }
 
@@ -1431,6 +1538,7 @@ function checkAxis8(root) {
     "apps/gui/src/remote/slotMachine.test.ts",
     "apps/gui/src/remote/remoteBridge.test.ts",
     "apps/gui/scripts/e2e-multihost.mjs",
+    "apps/gui/scripts/e2e-real-hub.mjs",
     "scripts/arch-guard.test.mjs",
   ];
   let presentTests = 0;
@@ -1442,7 +1550,7 @@ function checkAxis8(root) {
     }
   }
 
-  // 8b. apps/gui/package.json must wire remote tests & E2E script
+  // 8b. apps/gui/package.json must wire remote tests, simulated E2E & real-Hub E2E scripts
   const pkgPath = resolve(root, "apps/gui/package.json");
   if (!existsSync(pkgPath)) {
     failures.push("Baseline test pyramid: missing apps/gui/package.json");
@@ -1455,20 +1563,32 @@ function checkAxis8(root) {
     if (!pkg.scripts?.["test:e2e"]) {
       failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e']");
     }
+    if (!pkg.scripts?.["test:e2e:real-hub"]) {
+      failures.push("Baseline test pyramid: apps/gui/package.json missing scripts['test:e2e:real-hub']");
+    }
   }
 
-  // 8c. .github/workflows/ci.yml must run Hub, Android, Desktop Tauri, GUI, and E2E tests
+  // 8c. .github/workflows/ci.yml must run full-crate Rust, Android, Desktop Tauri, WASM, GUI, E2E & Real-Hub E2E tests
   const ciPath = resolve(root, ".github/workflows/ci.yml");
   if (!existsSync(ciPath)) {
     failures.push("Baseline CI wiring: missing .github/workflows/ci.yml");
   } else {
     const ci = readFileSync(ciPath, "utf8");
     const requiredChecks = [
+      { label: "Core tests", re: /crossagents-core\b/ },
+      { label: "SQLite store tests", re: /crossagents-store-sqlite\b/ },
+      { label: "Orchestrator tests", re: /crossagents-orchestrator\b/ },
+      { label: "Drivers tests", re: /crossagents-drivers\b/ },
+      { label: "Plugins tests", re: /crossagents-plugins\b/ },
+      { label: "Link tests", re: /crossagents-link\b/ },
+      { label: "CLI tests", re: /crossagents-cli\b/ },
       { label: "Hub tests", re: /cargo\s+test\s+-p\s+crossagents-hub\b/ },
+      { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
       { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
       { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
       { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
-      { label: "E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
+      { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
+      { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
     ];
     for (const check of requiredChecks) {
       if (!check.re.test(ci)) {
