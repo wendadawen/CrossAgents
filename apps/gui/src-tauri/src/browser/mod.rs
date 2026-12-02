@@ -209,11 +209,7 @@ pub(crate) fn reconcile_active_host(app: &AppHandle, active_host: Option<&str>) 
     let Some(state) = app.try_state::<BrowserState>() else {
         return;
     };
-    let stale = state
-        .registry
-        .lock()
-        .expect("browser state")
-        .sync_active_host(active_host);
+    let stale = crate::lock_unpoisoned(&state.registry).sync_active_host(active_host);
     close_ids(app, &stale);
 }
 
@@ -233,7 +229,7 @@ fn owned_tab_with_host(
 ) -> Result<(Webview, String), String> {
     let active = remote.active_host_id();
     let (auth, stale) = {
-        let mut registry = state.registry.lock().expect("browser state");
+        let mut registry = crate::lock_unpoisoned(&state.registry);
         let auth = registry.authorize_tab(id, active.as_deref());
         let stale = registry.sync_active_host(active.as_deref());
         (auth, stale)
@@ -255,10 +251,7 @@ fn tab_host_still_active(app: &AppHandle, id: u32, expected_host: &str) -> bool 
         return false;
     }
     app.try_state::<BrowserState>().is_some_and(|state| {
-        state
-            .registry
-            .lock()
-            .expect("browser state")
+        crate::lock_unpoisoned(&state.registry)
             .tabs
             .get(&id)
             .is_some_and(|owner| owner.host_id == expected_host)
@@ -359,19 +352,19 @@ pub async fn browser_create(
     ) {
         Ok(webview) => webview,
         Err(err) => {
-            state.registry.lock().expect("browser state").remove_tab(id);
+            crate::lock_unpoisoned(&state.registry).remove_tab(id);
             previews.unbind(&view_label);
             return Err(err.to_string());
         }
     };
     if let Err(err) = webview.hide() {
-        state.registry.lock().expect("browser state").remove_tab(id);
+        crate::lock_unpoisoned(&state.registry).remove_tab(id);
         previews.unbind(&view_label);
         let _ = webview.close();
         return Err(err.to_string());
     }
     if let Err(err) = ensure_active_host(&remote, &host_id) {
-        state.registry.lock().expect("browser state").remove_tab(id);
+        crate::lock_unpoisoned(&state.registry).remove_tab(id);
         previews.unbind(&view_label);
         let _ = webview.close();
         return Err(err);
@@ -492,7 +485,7 @@ pub fn browser_close(
 ) -> Result<(), String> {
     let active = remote.active_host_id();
     let stale = {
-        let mut registry = state.registry.lock().expect("browser state");
+        let mut registry = crate::lock_unpoisoned(&state.registry);
         registry.remove_tab(id);
         registry.sync_active_host(active.as_deref())
     };
@@ -506,7 +499,7 @@ pub fn browser_close(
 
 pub fn close_all(app: &AppHandle) {
     if let Some(state) = app.try_state::<BrowserState>() {
-        let ids = state.registry.lock().expect("browser state").drain_all();
+        let ids = crate::lock_unpoisoned(&state.registry).drain_all();
         close_ids(app, &ids);
     }
     for (label, view) in app.webviews() {
@@ -587,7 +580,7 @@ pub async fn browser_action(
     let (send, receive) = tokio::sync::oneshot::channel();
     let send = Mutex::new(Some(send));
     tab.eval_with_callback(source, move |raw| {
-        if let Some(send) = send.lock().expect("browser evaluation").take() {
+        if let Some(send) = crate::lock_unpoisoned(&send).take() {
             let _ = send.send(raw);
         }
     })

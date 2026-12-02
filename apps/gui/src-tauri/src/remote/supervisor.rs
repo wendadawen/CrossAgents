@@ -20,7 +20,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(6);
 
 impl Remote {
     pub(super) fn start_all_supervisors(&self, app: &AppHandle) {
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         let saved_hosts = state.saved.hosts.clone();
         let mut old_hosts = std::mem::take(&mut state.hosts);
         let mut prev_gens = HashMap::with_capacity(old_hosts.len());
@@ -49,7 +49,7 @@ impl Remote {
     }
 
     pub(super) fn spawn_host_supervisor(&self, app: &AppHandle, host_id: &str, pairing: Pairing) {
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         let next_gen = state
             .hosts
             .get(host_id)
@@ -79,7 +79,7 @@ fn update_host_tunnel(
     token: Option<String>,
 ) -> bool {
     let remote = app.state::<Remote>();
-    let mut state = remote.state.lock().expect("remote state");
+    let mut state = crate::lock_unpoisoned(&remote.state);
     let Some(rt) = state.hosts.get_mut(host_id) else {
         return false;
     };
@@ -103,7 +103,7 @@ fn update_host_tunnel_path(
     path: &'static str,
 ) -> bool {
     let remote = app.state::<Remote>();
-    let mut state = remote.state.lock().expect("remote state");
+    let mut state = crate::lock_unpoisoned(&remote.state);
     let Some(rt) = state.hosts.get_mut(host_id) else {
         return false;
     };
@@ -119,7 +119,7 @@ fn update_host_tunnel_path(
 async fn sync_client_name_if_needed(app: &AppHandle, client: &Client, hub: &Hub) {
     let remote = app.state::<Remote>();
     let desired = {
-        let state = remote.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&remote.state);
         let current = state
             .saved
             .hosts
@@ -169,7 +169,7 @@ async fn poll_host_loop(
     loop {
         let prev = {
             let remote = app.state::<Remote>();
-            let state = remote.state.lock().expect("remote state");
+            let state = crate::lock_unpoisoned(&remote.state);
             let Some(rt) = state.hosts.get(&host_id) else {
                 return Ok(());
             };
@@ -220,7 +220,7 @@ async fn supervise_link_once(
     )));
     let info = probe_link(client, &mut child, port, token).await?;
     let path = *path_rx.borrow();
-    let base = loopback(port);
+    let base = loopback(port).map_err(Failure::Offline)?;
     if !update_host_tunnel(
         app,
         host_id,

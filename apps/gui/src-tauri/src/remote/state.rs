@@ -116,9 +116,7 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
 
 impl Remote {
     pub(crate) fn client_name(&self) -> String {
-        self.state
-            .lock()
-            .expect("remote state")
+        crate::lock_unpoisoned(&self.state)
             .saved
             .client_name
             .clone()
@@ -126,7 +124,7 @@ impl Remote {
 
     pub(super) fn replace_saved(&self, saved: Saved) -> Result<(), String> {
         let saved = normalize_saved(saved);
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         persist_saved(&self.file, &saved)?;
         state.saved = saved;
         Ok(())
@@ -134,7 +132,7 @@ impl Remote {
 
     pub(super) fn set_client_name_state(&self, name: &str) -> Result<(String, Vec<Hub>), String> {
         let clean = validate_client_name(name)?;
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         let mut next_saved = state.saved.clone();
         next_saved.client_name = clean.clone();
         let next_saved = normalize_saved(next_saved);
@@ -161,7 +159,7 @@ impl Remote {
     }
 
     pub(super) fn connected_hub(&self, host_id: &str) -> Result<Option<Hub>, String> {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         let Some(host) = state.saved.hosts.iter().find(|h| h.id == host_id) else {
             return Err("找不到指定主机".into());
         };
@@ -186,7 +184,7 @@ impl Remote {
         let new_hub_id = normalize_hub_id(hub_id.as_deref());
         let new_route_id = route_identity(&pairing.route);
         let (active_changed, replaced_device_ids) = {
-            let mut state = self.state.lock().expect("remote state");
+            let mut state = crate::lock_unpoisoned(&self.state);
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             let mut first_idx = None;
@@ -244,7 +242,7 @@ impl Remote {
 
     pub(super) fn switch_host_state(&self, host_id: &str) -> Result<bool, String> {
         let (next_saved, changed) = {
-            let state = self.state.lock().expect("remote state");
+            let state = crate::lock_unpoisoned(&self.state);
             if !state.saved.hosts.iter().any(|h| h.id == host_id) {
                 return Err("找不到指定主机".into());
             }
@@ -262,7 +260,7 @@ impl Remote {
 
     pub(super) fn forget_host_state(&self, host_id: &str) -> Result<(SavedHost, bool), String> {
         let (removed, active_changed) = {
-            let mut state = self.state.lock().expect("remote state");
+            let mut state = crate::lock_unpoisoned(&self.state);
             let mut next_saved = state.saved.clone();
             let Some(pos) = next_saved.hosts.iter().position(|h| h.id == host_id) else {
                 return Err("找不到指定主机".into());
@@ -293,7 +291,7 @@ impl Remote {
     }
 
     pub(super) fn resolve_reconnect_target(&self, host_id: &str) -> Result<SavedHost, String> {
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         state
             .saved
             .hosts
@@ -308,7 +306,7 @@ impl Remote {
         if trimmed.is_empty() {
             return false;
         }
-        let mut state = self.state.lock().expect("remote state");
+        let mut state = crate::lock_unpoisoned(&self.state);
         let Some(host) = state.saved.hosts.iter_mut().find(|h| h.id == host_id) else {
             return false;
         };
@@ -331,7 +329,7 @@ impl Remote {
     ) -> Option<(String, String, String)> {
         let target_hub_id = normalize_hub_id(hub_id);
         let target_url = normalize_direct_url(url);
-        let state = self.state.lock().expect("remote state");
+        let state = crate::lock_unpoisoned(&self.state);
         let matched = target_hub_id
             .as_deref()
             .and_then(|id| {
@@ -381,7 +379,7 @@ impl Remote {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let (pairing, active_changed, route_changed, is_active) = {
-            let mut state = self.state.lock().expect("remote state");
+            let mut state = crate::lock_unpoisoned(&self.state);
             let prev_active = resolved_active_host_id(&state.saved).to_owned();
             let mut next_saved = state.saved.clone();
             let Some(saved_host) = next_saved.hosts.iter_mut().find(|h| h.id == host_id) else {

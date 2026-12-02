@@ -114,16 +114,12 @@ pub(super) fn next_check_delay(failures: u32) -> Duration {
 /// Installs a downloaded update once the person is away: a short notice counts down first,
 /// and any input or 「稍后」 stops it.
 pub(super) async fn watch_idle(app: AppHandle) {
-    app.state::<Updates>()
-        .activity
-        .lock()
-        .expect("update activity")
-        .last_input = Some(Instant::now());
+    crate::lock_unpoisoned(&app.state::<Updates>().activity).last_input = Some(Instant::now());
     loop {
         tokio::time::sleep(WATCH_EVERY).await;
         let updates = app.state::<Updates>();
-        let ready = updates.ready.lock().expect("downloaded update").is_some()
-            && updates.current.lock().expect("update state")["state"].as_str() == Some("ready");
+        let ready = crate::lock_unpoisoned(&updates.ready).is_some()
+            && crate::lock_unpoisoned(&updates.current)["state"].as_str() == Some("ready");
         if !ready {
             continue;
         }
@@ -138,7 +134,7 @@ pub(super) async fn watch_idle(app: AppHandle) {
             .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
         let now = Instant::now();
         let moment = {
-            let mut activity = updates.activity.lock().expect("update activity");
+            let mut activity = crate::lock_unpoisoned(&updates.activity);
             if focused {
                 activity.away_since = None;
             } else if activity.away_since.is_none() {
@@ -219,7 +215,7 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
             }
             Countdown::Cancel => {
                 {
-                    let mut activity = updates.activity.lock().expect("update activity");
+                    let mut activity = crate::lock_unpoisoned(&updates.activity);
                     if activity.countdown_from == Some(started) {
                         activity.countdown_from = None;
                     }
@@ -232,7 +228,7 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
                 return false;
             }
             Countdown::Install => {
-                updates.activity.lock().expect("update activity").countdown_from = None;
+                crate::lock_unpoisoned(&updates.activity).countdown_from = None;
                 return true;
             }
         }
@@ -282,7 +278,7 @@ pub fn install_on_exit(app: &AppHandle) {
     let Ok(_operation) = updates.operation.try_lock() else {
         return;
     };
-    let Some((update, bytes)) = updates.ready.lock().expect("downloaded update").take() else {
+    let Some((update, bytes)) = crate::lock_unpoisoned(&updates.ready).take() else {
         return;
     };
     if let Err(error) = update.install(&bytes) {

@@ -77,7 +77,7 @@ fn attach_connected_runtime(
         HostRuntime {
             tunnel: Tunnel {
                 status: "connected",
-                base_url: Some(loopback(port)),
+                base_url: Some(loopback(port).unwrap()),
                 reason: None,
                 stopped: false,
                 path: Some("direct"),
@@ -244,7 +244,7 @@ impl FakeHubServer {
 
     fn hub(&self, host_id: &str, generation: u64) -> Hub {
         Hub {
-            base: loopback(self.port),
+            base: loopback(self.port).unwrap(),
             token: self.state.token.clone(),
             host_id: host_id.to_owned(),
             device_id: host_id.to_owned(),
@@ -791,4 +791,51 @@ fn self_link_pair_is_rejected_when_hub_id_matches_local_machine() {
     assert!(err.contains("不能使用配对码配对当前本机"), "unexpected error: {err}");
     assert!(reject_self_link_pair(Some("hub-remote-456"), Some("hub-self-123")).is_ok());
     assert!(reject_self_link_pair(Some("hub-remote-456"), None).is_ok());
+}
+
+#[test]
+fn apply_hub_info_notifies_active_switch_when_deduplicating_active_duplicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = Remote::from_dir(dir.path());
+
+    remote
+        .upsert_host_state(
+            sample_direct_pairing("dev-old", "HostA.local", "http://127.0.0.1:4123"),
+            None,
+        )
+        .unwrap();
+    remote
+        .upsert_host_state(
+            sample_link_pairing("dev-new", "HostA.local", "ep-new"),
+            None,
+        )
+        .unwrap();
+    assert!(remote.switch_host_state("dev-old").unwrap());
+    assert_eq!(remote.active_host_id().as_deref(), Some("dev-old"));
+
+    {
+        let mut state = remote.state.lock().unwrap();
+        let old = state.saved.hosts.iter_mut().find(|h| h.id == "dev-old").unwrap();
+        old.hub_id = Some("hub-shared".to_owned());
+    }
+
+    let mut switch_rx = remote.subscribe_active_switch();
+    let _ = switch_rx.borrow_and_update();
+
+    let updated = remote.apply_hub_info(
+        "dev-new",
+        &HubInfoPayload {
+            hub_id: Some("hub-shared".to_owned()),
+            version: None,
+            machine: None,
+            summary: None,
+        },
+    );
+    assert!(updated);
+    assert_eq!(remote.active_host_id().as_deref(), Some("dev-new"));
+    assert_eq!(remote.status().hosts.len(), 1);
+    assert!(
+        switch_rx.has_changed().unwrap(),
+        "deduplicating active dup_id into host_id must emit active switch notification"
+    );
 }

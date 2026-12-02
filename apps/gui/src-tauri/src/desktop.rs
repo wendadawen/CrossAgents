@@ -54,7 +54,7 @@ pub fn listen_for_notice(
     channel: Channel<String>,
 ) {
     if webview.label() == "main" {
-        *listener.0.lock().expect("notice listener") = Some(channel);
+        *crate::lock_unpoisoned(&listener.0) = Some(channel);
     }
 }
 
@@ -85,11 +85,7 @@ pub fn install_notice_actions(app: &AppHandle) -> tauri_plugin_notification::Res
             .notification()
             .and_then(|toast| toast.extra().get("agentId"))
             .and_then(serde_json::Value::as_str)
-            && let Some(channel) = &*handle
-                .state::<NoticeListener>()
-                .0
-                .lock()
-                .expect("notice listener")
+            && let Some(channel) = &*crate::lock_unpoisoned(&handle.state::<NoticeListener>().0)
         {
             let _ = channel.send(agent.to_owned());
         }
@@ -151,7 +147,7 @@ pub fn window_command(
             Ok(())
         }
         action => {
-            let mut step = zoom.0.lock().expect("window zoom");
+            let mut step = crate::lock_unpoisoned(&zoom.0);
             let next = match action {
                 WindowAction::ZoomIn => (*step + 1).min(8),
                 WindowAction::ZoomOut => (*step - 1).max(-6),

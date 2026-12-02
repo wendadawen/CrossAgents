@@ -4,7 +4,7 @@ use super::idle::{
     CHECK_BACKOFF_MAX, CHECK_EVERY, COUNTDOWN, Countdown, IDLE_AWAY, IDLE_FOCUSED, Moment,
     countdown_step, next_check_delay, should_auto_install,
 };
-use super::mirror::{MirrorConfig, build_download_urls};
+use super::mirror::{MirrorConfig, build_download_urls, normalize_mirror_prefix};
 
 fn away() -> Moment {
     Moment {
@@ -166,4 +166,33 @@ fn build_download_urls_prioritizes_direct_when_direct_won_check() {
         Some("https://gh-proxy.org/https://github.com/wendadawen/CrossAgents/releases/download/v0.6.3/CrossAgents.dmg")
     );
     assert_eq!(mirror_won.last(), Some(&original));
+}
+
+#[test]
+fn normalize_mirror_prefix_rejects_userinfo_query_and_fragment() {
+    assert_eq!(
+        normalize_mirror_prefix(" https://mirror.example.com/prefix/ ").as_deref(),
+        Some("https://mirror.example.com/prefix/")
+    );
+    assert_eq!(
+        normalize_mirror_prefix("https://mirror.example.com").as_deref(),
+        Some("https://mirror.example.com/")
+    );
+    for invalid in [
+        "",
+        "http://mirror.example.com/",
+        "https://user@mirror.example.com/",
+        "https://user:pass@mirror.example.com/",
+        "https://@mirror.example.com/",
+        "https://mirror.example.com/?token=1",
+        "https://mirror.example.com/?",
+        "https://mirror.example.com/#frag",
+        "https://mirror.example.com/#",
+    ] {
+        assert_eq!(
+            normalize_mirror_prefix(invalid),
+            None,
+            "expected mirror prefix {invalid:?} to be rejected"
+        );
+    }
 }

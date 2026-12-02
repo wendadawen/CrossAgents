@@ -34,6 +34,10 @@ impl std::fmt::Display for SseError {
     }
 }
 
+fn has_control_char(value: &str) -> bool {
+    value.chars().any(char::is_control)
+}
+
 /// Serializes an HTTP/1.1 request carrying CrossAgents Bearer authentication and client OS header.
 pub fn build_http1_request(
     method: &str,
@@ -42,7 +46,28 @@ pub fn build_http1_request(
     client_os: &str,
     body: Option<&str>,
     accept: Option<&str>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
+    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(format!("不支持的 HTTP 方法：{method:?}"));
+    }
+    if !path.starts_with("/v1/")
+        || path.contains('#')
+        || path.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("仅允许访问有效的 /v1/* Hub 接口路径".into());
+    }
+    if has_control_char(token) {
+        return Err("设备凭据包含非法控制字符".into());
+    }
+    if has_control_char(client_os) {
+        return Err("客户端系统标识包含非法控制字符".into());
+    }
+    if let Some(accept) = accept
+        && has_control_char(accept)
+    {
+        return Err("Accept 请求头包含非法控制字符".into());
+    }
+
     let mut out = String::with_capacity(256 + body.map_or(0, str::len));
     out.push_str(method);
     out.push(' ');
@@ -74,7 +99,7 @@ pub fn build_http1_request(
     } else {
         out.push_str("\r\n");
     }
-    out.into_bytes()
+    Ok(out.into_bytes())
 }
 
 struct ParsedHeaders {
@@ -423,7 +448,7 @@ mod tests {
 
     #[test]
     fn builds_http1_requests_with_headers() {
-        let req = build_http1_request("GET", "/v1/agents", "cad_abc", "ios", None, None);
+        let req = build_http1_request("GET", "/v1/agents", "cad_abc", "ios", None, None).unwrap();
         let text = String::from_utf8(req).unwrap();
         assert!(text.starts_with("GET /v1/agents HTTP/1.1\r\n"));
         assert!(text.contains("Authorization: Bearer cad_abc\r\n"));
@@ -437,11 +462,78 @@ mod tests {
             "ios",
             Some("{\"answer\":\"yes\"}"),
             None,
-        );
+        )
+        .unwrap();
         let post_text = String::from_utf8(post).unwrap();
         assert!(post_text.contains("Content-Type: application/json\r\n"));
         assert!(post_text.contains("Content-Length: 16\r\n"));
         assert!(post_text.ends_with("\r\n\r\n{\"answer\":\"yes\"}"));
+
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            assert!(
+                build_http1_request(method, "/v1/events?since=1", "cad_abc", "", None, Some("text/event-stream"))
+                    .is_ok(),
+                "expected valid method {method}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_http1_request_injection_and_invalid_targets() {
+        for bad_method in ["", "get", "HEAD", "OPTIONS", "TRACE", "GET\r\nHost: evil"] {
+            assert!(
+                build_http1_request(bad_method, "/v1/agents", "cad_abc", "android", None, None).is_err(),
+                "expected invalid method {bad_method:?} to fail"
+            );
+        }
+
+        for bad_path in [
+            "",
+            "/health",
+            "/v1",
+            "https://evil.example/v1/agents",
+            "/v1/agents#frag",
+            "/v1/agents HTTP/1.1\r\nHost: evil",
+            "/v1/agents\r\nX-Inject: 1",
+            "/v1/agents\nX-Inject: 1",
+            "/v1/agents\0",
+            "/v1/agents\x1f",
+            "/v1/agents\x7f",
+            "/v1/agents foo",
+            "/v1/agents\tfoo",
+        ] {
+            assert!(
+                build_http1_request("GET", bad_path, "cad_abc", "android", None, None).is_err(),
+                "expected invalid path {bad_path:?} to fail"
+            );
+        }
+
+        for bad_token in ["cad\r\nX-Inject: 1", "cad\n", "cad\0", "cad\x7f"] {
+            assert!(
+                build_http1_request("GET", "/v1/agents", bad_token, "android", None, None).is_err(),
+                "expected invalid token {bad_token:?} to fail"
+            );
+        }
+
+        for bad_os in ["android\r\nX-Inject: 1", "android\n", "android\0", "android\x1b"] {
+            assert!(
+                build_http1_request("GET", "/v1/agents", "cad_abc", bad_os, None, None).is_err(),
+                "expected invalid client_os {bad_os:?} to fail"
+            );
+        }
+
+        for bad_accept in [
+            "text/event-stream\r\nX-Inject: 1",
+            "text/event-stream\n",
+            "text/plain\0",
+            "text/plain\x7f",
+        ] {
+            assert!(
+                build_http1_request("GET", "/v1/events", "cad_abc", "android", None, Some(bad_accept))
+                    .is_err(),
+                "expected invalid accept {bad_accept:?} to fail"
+            );
+        }
     }
 
     #[tokio::test]

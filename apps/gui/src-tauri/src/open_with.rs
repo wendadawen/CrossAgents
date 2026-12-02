@@ -385,12 +385,17 @@ async fn open_with_chooser(app: &AppHandle, target: &str) -> Result<(), String> 
         .map_err(|err| err.to_string())
 }
 
+#[cfg(any(windows, test))]
+fn windows_chooser_args(target: &str) -> [String; 2] {
+    [
+        "shell32.dll,OpenAs_RunDLL".to_owned(),
+        target.to_owned(),
+    ]
+}
+
 #[cfg(windows)]
 async fn open_with_chooser(_app: &AppHandle, target: &str) -> Result<(), String> {
-    spawn_detached(
-        Path::new("rundll32.exe"),
-        &[format!("shell32.dll,OpenAs_RunDLL {target}")],
-    )
+    spawn_detached(Path::new("rundll32.exe"), &windows_chooser_args(target))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -412,6 +417,18 @@ mod tests {
         if cfg!(any(target_os = "macos", windows)) {
             assert_eq!(apps.last().map(|a| a.id.as_str()), Some("choose"));
         }
+    }
+
+    #[test]
+    fn windows_chooser_passes_dll_entry_and_target_as_separate_args() {
+        let target = r"C:\Users\Test User\My Project\hello world.txt";
+        assert_eq!(
+            windows_chooser_args(target),
+            [
+                "shell32.dll,OpenAs_RunDLL".to_owned(),
+                target.to_owned(),
+            ]
+        );
     }
 
     #[test]

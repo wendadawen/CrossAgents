@@ -99,7 +99,7 @@ pub(super) async fn capture_windows(tab: Webview) -> Result<Vec<u8>, String> {
                     let result = status
                         .and_then(|()| read(&callback_stream))
                         .map_err(|err| err.to_string());
-                    if let Some(send) = callback_send.lock().expect("browser capture").take() {
+                    if let Some(send) = crate::lock_unpoisoned(&callback_send).take() {
                         let _ = send.send(result);
                     }
                     Ok(())
@@ -112,7 +112,7 @@ pub(super) async fn capture_windows(tab: Webview) -> Result<Vec<u8>, String> {
             })()
         };
         if let Err(error) = capture
-            && let Some(send) = send.lock().expect("browser capture").take()
+            && let Some(send) = crate::lock_unpoisoned(&send).take()
         {
             let _ = send.send(Err(error.to_string()));
         }

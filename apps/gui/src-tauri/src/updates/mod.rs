@@ -67,7 +67,7 @@ fn state(app: &AppHandle, updates: &Updates) -> Value {
     if !configured(app) {
         return json!({ "state": "manual", "current": version, "reason": "此预览版使用手动更新" });
     }
-    let saved = updates.current.lock().expect("update state");
+    let saved = crate::lock_unpoisoned(&updates.current);
     if saved.is_null() {
         json!({ "state": "idle", "current": version })
     } else {
@@ -85,9 +85,9 @@ fn publish(
     events: Option<&Channel<Value>>,
     value: Value,
 ) -> Value {
-    *updates.current.lock().expect("update state") = value.clone();
+    *crate::lock_unpoisoned(&updates.current) = value.clone();
     let has_watcher = {
-        let watcher = updates.watcher.lock().expect("update watcher");
+        let watcher = crate::lock_unpoisoned(&updates.watcher);
         if let Some(watcher) = watcher.as_ref() {
             let _ = watcher.send(value.clone());
             true
@@ -117,7 +117,7 @@ pub fn updates_watch(
     if webview.label() == "main" {
         let current = state(&app, &updates);
         let _ = events.send(current);
-        *updates.watcher.lock().expect("update watcher") = Some(events);
+        *crate::lock_unpoisoned(&updates.watcher) = Some(events);
     }
 }
 
@@ -130,9 +130,9 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
     };
     let current = app.package_info().version.to_string();
     let is_ready_state =
-        updates.current.lock().expect("update state")["state"].as_str() == Some("ready");
+        crate::lock_unpoisoned(&updates.current)["state"].as_str() == Some("ready");
     {
-        let mut ready = updates.ready.lock().expect("downloaded update");
+        let mut ready = crate::lock_unpoisoned(&updates.ready);
         let keep_cached =
             is_ready_state || updates.install_failed.swap(false, Ordering::Relaxed);
         if keep_cached && let Some((ref cached_update, _)) = *ready {
@@ -279,7 +279,7 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
             return Err(download_error.unwrap_or_else(|| "下载安装包失败".to_owned()));
         };
         updates.install_failed.store(false, Ordering::Relaxed);
-        *updates.ready.lock().expect("downloaded update") = Some((update, bytes));
+        *crate::lock_unpoisoned(&updates.ready) = Some((update, bytes));
         Ok::<_, String>(
             json!({ "state": "ready", "current": current, "version": version, "auto_install": mirror_cfg.auto_install }),
         )
@@ -302,10 +302,7 @@ async fn run_install(
         .operation
         .try_lock()
         .map_err(|_| "正在处理另一个更新")?;
-    let (update, bytes) = updates
-        .ready
-        .lock()
-        .expect("downloaded update")
+    let (update, bytes) = crate::lock_unpoisoned(&updates.ready)
         .take()
         .ok_or("还没有下载可安装的更新")?;
     let current = app.package_info().version.to_string();
@@ -324,7 +321,7 @@ async fn run_install(
     .map_err(|err| err.to_string())?;
     if let Err(error) = res {
         updates.install_failed.store(true, Ordering::Relaxed);
-        *updates.ready.lock().expect("downloaded update") = Some((update, bytes));
+        *crate::lock_unpoisoned(&updates.ready) = Some((update, bytes));
         publish(
             app,
             updates,
@@ -403,7 +400,7 @@ pub fn updates_set_auto_install(
     // A countdown already on screen stops when the switch goes off; the banner follows the state.
     let mut current = state(&app, &updates);
     if current["state"].as_str() == Some("ready") {
-        updates.activity.lock().expect("update activity").countdown_from = None;
+        crate::lock_unpoisoned(&updates.activity).countdown_from = None;
         current["auto_install"] = json!(enabled);
         if let Some(obj) = current.as_object_mut() {
             obj.remove("restart_in");
@@ -417,7 +414,7 @@ pub fn updates_set_auto_install(
 /// could not be kept in storage, which a restart would lose. Neither ever leaves the machine.
 #[tauri::command]
 pub fn updates_activity(updates: State<'_, Updates>, input: bool, hold: bool) {
-    let mut activity = updates.activity.lock().expect("update activity");
+    let mut activity = crate::lock_unpoisoned(&updates.activity);
     activity.hold = hold;
     if input {
         activity.last_input = Some(Instant::now());
@@ -428,7 +425,7 @@ pub fn updates_activity(updates: State<'_, Updates>, input: bool, hold: bool) {
 #[tauri::command]
 pub fn updates_snooze(app: AppHandle, updates: State<'_, Updates>) {
     {
-        let mut activity = updates.activity.lock().expect("update activity");
+        let mut activity = crate::lock_unpoisoned(&updates.activity);
         activity.snoozed_until = Some(Instant::now() + SNOOZE);
         activity.countdown_from = None;
     }
