@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkHubPubLeaks, checkOrchPubLeaks } from "./axis1-boundaries.mjs";
-import { countTsAnyEscapeHatches } from "./axis3-parity.mjs";
+import { checkGuiLayerEdges, checkHubPubLeaks, checkOrchPubLeaks } from "./axis1-boundaries.mjs";
+import { checkTauriRawJsonCommands, countTsAnyEscapeHatches } from "./axis3-parity.mjs";
 import { checkRustProdExpects, checkRustProdUnwraps } from "./axis4-runtime.mjs";
 import { checkAxis6, checkLegacyTerminology } from "./axis5-8-guards.mjs";
+import { buildGuiGraph } from "./graph.mjs";
 
 function makeTempRepo(files) {
   const root = mkdtempSync(join(tmpdir(), "arch-guard-unit-"));
@@ -170,6 +171,80 @@ test("checkAxis6 scans .kt and .md files for legacy terminology when scanKtAndDo
 
     assert.equal(checkLegacyTerminology("// 中心\nval s = \"主机\"", "a.kt", { isKt: true }).length, 0);
     assert.equal(checkLegacyTerminology("<!-- 中心 -->\n主机", "a.md", { isMarkdown: true }).length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkTauriRawJsonCommands reports all raw Value commands across desktop and android and enforces when configured", () => {
+  const root = makeTempRepo({
+    "apps/gui/src-tauri/src/browser.rs": `
+      #[tauri::command]
+      pub fn typed_cmd(id: u32) -> Result<String, String> { Ok(id.to_string()) }
+
+      #[tauri::command]
+      pub async fn untyped_desktop(input: serde_json::Value) -> Result<Value, String> { Ok(input) }
+
+      fn internal_helper(v: serde_json::Value) -> serde_json::Value { v }
+    `,
+    "apps/android/src-tauri/src/lib.rs": `
+      #[tauri::command]
+      fn untyped_android(code: String) -> Value { Value::Null }
+
+      #[cfg(test)]
+      mod tests {
+        #[tauri::command]
+        fn test_only() -> Value { Value::Null }
+      }
+    `,
+  });
+
+  try {
+    const reportOnly = checkTauriRawJsonCommands(root, {});
+    assert.equal(reportOnly.ok, true);
+    assert.equal(reportOnly.count, 2);
+
+    const enforced = checkTauriRawJsonCommands(root, {
+      axis3: { forbidAllTauriRawJson: true },
+    });
+    assert.equal(enforced.ok, false);
+    assert.equal(enforced.failures.length, 2);
+    assert.ok(enforced.failures.some((f) => f.includes("untyped_desktop")));
+    assert.ok(enforced.failures.some((f) => f.includes("untyped_android")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkGuiLayerEdges flags ui/ -> shell/ when enabled and enforces maxFeaturesToViews ratchet", () => {
+  const root = makeTempRepo({
+    "apps/gui/src/shell/AdaptiveSheet.tsx": "export const AdaptiveSheet = () => null;\n",
+    "apps/gui/src/ui/Menu.tsx": "import { AdaptiveSheet } from '../shell/AdaptiveSheet';\nexport const Menu = AdaptiveSheet;\n",
+    "apps/gui/src/views/Widget.tsx": "export const Widget = () => null;\n",
+    "apps/gui/src/features/home/HomePage.tsx": "import { Widget } from '../../views/Widget';\nexport const HomePage = Widget;\n",
+    "apps/gui/src/ui/Menu.test.tsx": "import { AdaptiveSheet } from '../shell/AdaptiveSheet';\nvoid AdaptiveSheet;\n",
+  });
+
+  try {
+    const graph = buildGuiGraph(root);
+    const reportOnly = checkGuiLayerEdges(graph, {});
+    assert.equal(reportOnly.ok, true);
+    assert.equal(reportOnly.uiToShellCount, 1);
+    assert.equal(reportOnly.featuresToViewsCount, 1);
+
+    const enforced = checkGuiLayerEdges(graph, {
+      axis1: { forbidUiToShell: true, maxFeaturesToViews: 0 },
+    });
+    assert.equal(enforced.ok, false);
+    assert.equal(enforced.failures.length, 2);
+    assert.ok(enforced.failures.some((f) => f.includes("ui/ must not import shell/")));
+    assert.ok(enforced.failures.some((f) => f.includes("GUI features/ -> views/ edges")));
+
+    const improved = checkGuiLayerEdges(graph, {
+      axis1: { forbidUiToShell: false, maxFeaturesToViews: 5 },
+    });
+    assert.equal(improved.ok, true);
+    assert.ok(improved.notes.some((n) => n.includes("improved 5 -> 1")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

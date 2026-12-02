@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  isProtocolPath,
-  isSupportedRpcMethod,
-  PROTOCOL_PREFIX,
-  SUPPORTED_RPC_METHODS,
-  type AccountQuota,
-  type PluginInfo,
-} from "../../protocol/src/index.ts";
-import { createMemoryHost, defaultCapabilitiesFor } from "./host.ts";
+import type { AccountQuota, PluginInfo } from "../../protocol/src/index.ts";
+import { createBrowserHost, createMemoryHost, defaultCapabilitiesFor } from "./host.ts";
 import {
   applyModelPolicy,
   catalogModels,
@@ -41,13 +34,43 @@ function makeQuota(id: string, provider: string, loggedIn: boolean, modelId: str
   };
 }
 
-test("protocol helpers validate RPC methods and /v1/ paths", () => {
-  assert.equal(PROTOCOL_PREFIX, "/v1/");
-  assert.deepEqual(SUPPORTED_RPC_METHODS, ["GET", "POST", "PUT", "PATCH", "DELETE"]);
-  assert.equal(isSupportedRpcMethod("POST"), true);
-  assert.equal(isSupportedRpcMethod("TRACE"), false);
-  assert.equal(isProtocolPath("/v1/agents"), true);
-  assert.equal(isProtocolPath("/healthz"), false);
+test("createBrowserHost applies kind defaults, memory-storage fallback, and overrides", async () => {
+  const copied: string[] = [];
+  const opened: string[] = [];
+  const notified: string[] = [];
+  const desktop = createBrowserHost({
+    kind: "desktop",
+    writeClipboard: async (text) => {
+      copied.push(text);
+    },
+    openExternal: async (url) => {
+      opened.push(url);
+    },
+    openPath: async () => ({ copy: true }),
+    notify: (notice) => {
+      notified.push(notice.title);
+    },
+  });
+
+  assert.equal(desktop.kind, "desktop");
+  assert.equal(desktop.transport, "local-hub");
+  desktop.storage.set("k", "v");
+  assert.equal(desktop.storage.get("k"), "v");
+  desktop.storage.remove("k");
+  assert.equal(desktop.storage.get("k"), null);
+
+  await desktop.clipboard.writeText("hello");
+  await desktop.external.openUrl("https://example.com");
+  assert.deepEqual(await desktop.external.openPath?.("/v1/agents/a1", "a.md"), { copy: true });
+  await desktop.notify.send({ title: "Hi", body: "World" });
+
+  assert.deepEqual(copied, ["hello"]);
+  assert.deepEqual(opened, ["https://example.com"]);
+  assert.deepEqual(notified, ["Hi"]);
+
+  const mobile = createBrowserHost({ kind: "mobile" });
+  assert.equal(mobile.transport, "iroh-quic");
+  assert.equal(mobile.external.openPath, undefined);
 });
 
 test("createMemoryHost provides deterministic headless ports without DOM", async () => {
@@ -83,26 +106,22 @@ test("capability flags distinguish desktop, mobile, and web host shells", () => 
 
   assert.equal(desktop.localHub, true);
   assert.equal(desktop.openPath, true);
-  assert.equal(desktop.titlebarDrag, true);
   assert.equal(desktop.nativeBrowser, true);
-  assert.equal(desktop.safeAreaInsets, false);
+  assert.equal(desktop.windowCommands, true);
   assert.equal(desktop.webPush, false);
 
   assert.equal(mobile.localHub, false);
   assert.equal(mobile.tunnel, true);
   assert.equal(mobile.pairing, true);
-  assert.equal(mobile.safeAreaInsets, true);
-  assert.equal(mobile.backGesture, true);
-  assert.equal(mobile.virtualKeyboardResize, true);
+  assert.equal(mobile.updates, true);
   assert.equal(mobile.openPath, false);
-  assert.equal(mobile.titlebarDrag, false);
+  assert.equal(mobile.windowCommands, false);
 
   assert.equal(web.localHub, false);
   assert.equal(web.tunnel, true);
   assert.equal(web.webPush, true);
-  assert.equal(web.virtualKeyboardResize, true);
   assert.equal(web.updates, false);
-  assert.equal(web.backGesture, false);
+  assert.equal(web.windowCommands, false);
 });
 
 test("core modelPicker projects runnable plugins, usable accounts, and empty reasons purely", () => {

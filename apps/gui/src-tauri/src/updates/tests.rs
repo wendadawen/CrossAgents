@@ -1,10 +1,13 @@
 use std::time::{Duration, Instant};
 
+use super::UpdateState;
 use super::idle::{
     CHECK_BACKOFF_MAX, CHECK_EVERY, COUNTDOWN, Countdown, IDLE_AWAY, IDLE_FOCUSED, Moment,
     countdown_step, next_check_delay, should_auto_install,
 };
-use super::mirror::{MirrorConfig, build_download_urls, normalize_mirror_prefix};
+use super::mirror::{
+    MirrorConfig, MirrorMode, build_download_urls, mirror_config_view, normalize_mirror_prefix,
+};
 
 fn away() -> Moment {
     Moment {
@@ -145,7 +148,7 @@ fn build_download_urls_prioritizes_direct_when_direct_won_check() {
     .unwrap();
 
     let auto_cfg = MirrorConfig {
-        mode: "auto".into(),
+        mode: MirrorMode::Auto,
         custom_url: String::new(),
         auto_install: true,
     };
@@ -153,7 +156,7 @@ fn build_download_urls_prioritizes_direct_when_direct_won_check() {
     assert_eq!(auto_direct_won.first(), Some(&original));
 
     let custom_cfg = MirrorConfig {
-        mode: "custom".into(),
+        mode: MirrorMode::Custom,
         custom_url: "https://mirror.example.com/".into(),
         auto_install: true,
     };
@@ -195,4 +198,31 @@ fn normalize_mirror_prefix_rejects_userinfo_query_and_fragment() {
             "expected mirror prefix {invalid:?} to be rejected"
         );
     }
+}
+
+#[test]
+fn update_state_and_mirror_view_preserve_wire_shapes() {
+    let ready = UpdateState::Ready {
+        current: "0.6.4".into(),
+        version: "0.6.5".into(),
+        permission_needed: None,
+        auto_install: Some(true),
+        restart_in: Some(9),
+    };
+    assert_eq!(
+        serde_json::to_value(&ready).unwrap(),
+        serde_json::json!({
+            "state": "ready",
+            "current": "0.6.4",
+            "version": "0.6.5",
+            "auto_install": true,
+            "restart_in": 9,
+        })
+    );
+
+    let view = mirror_config_view(&MirrorConfig::default());
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["mode"], "auto");
+    assert_eq!(json["customUrl"], "");
+    assert!(json["builtinMirrors"].is_array());
 }

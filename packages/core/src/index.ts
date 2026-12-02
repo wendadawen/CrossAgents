@@ -1,6 +1,8 @@
 export {
+  createBrowserHost,
   createMemoryHost,
   defaultCapabilitiesFor,
+  type BrowserHostOptions,
   type ClipboardPort,
   type HostCapabilities,
   type HostKind,

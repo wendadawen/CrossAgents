@@ -5,7 +5,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use reqwest::Url;
-use serde_json::{Value, json};
+use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Webview, ipc::Channel};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -13,20 +13,71 @@ mod idle;
 mod mirror;
 
 pub use idle::{install_on_exit, take_hidden_restart};
+pub use mirror::{MirrorConfigView, MirrorMode};
 
 use idle::{Activity, SNOOZE, next_check_delay, watch_idle};
 use mirror::{
     MirrorConfig, apply_mirror_prefix, build_check_attempts, build_download_urls,
-    load_mirror_config, mirror_config_json, normalize_mirror_prefix, save_mirror_config,
+    load_mirror_config, mirror_config_view, normalize_mirror_prefix, save_mirror_config,
     system_proxy_url,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum UpdateState {
+    Manual {
+        current: String,
+        reason: String,
+    },
+    Idle {
+        current: String,
+    },
+    Checking {
+        current: String,
+    },
+    Latest {
+        current: String,
+        checked_at: String,
+    },
+    Available {
+        current: String,
+        version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        size: Option<u64>,
+        checked_at: String,
+    },
+    Downloading {
+        current: String,
+        version: String,
+        percent: u64,
+    },
+    Ready {
+        current: String,
+        version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        permission_needed: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        auto_install: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restart_in: Option<u64>,
+    },
+    Installing {
+        current: String,
+        version: String,
+    },
+    Error {
+        current: String,
+        message: String,
+        checked_at: String,
+    },
+}
+
 #[derive(Default)]
 pub struct Updates {
-    current: Mutex<Value>,
+    current: Mutex<Option<UpdateState>>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     install_failed: AtomicBool,
-    watcher: Mutex<Option<Channel<Value>>>,
+    watcher: Mutex<Option<Channel<UpdateState>>>,
     operation: tokio::sync::Mutex<()>,
     activity: Mutex<Activity>,
 }
@@ -62,30 +113,30 @@ fn now() -> String {
         .unwrap_or_default()
 }
 
-fn state(app: &AppHandle, updates: &Updates) -> Value {
+fn state(app: &AppHandle, updates: &Updates) -> UpdateState {
     let version = app.package_info().version.to_string();
     if !configured(app) {
-        return json!({ "state": "manual", "current": version, "reason": "此预览版使用手动更新" });
+        return UpdateState::Manual {
+            current: version,
+            reason: "此预览版使用手动更新".to_owned(),
+        };
     }
-    let saved = crate::lock_unpoisoned(&updates.current);
-    if saved.is_null() {
-        json!({ "state": "idle", "current": version })
-    } else {
-        saved.clone()
-    }
+    crate::lock_unpoisoned(&updates.current)
+        .clone()
+        .unwrap_or(UpdateState::Idle { current: version })
 }
 
-pub fn current_state(app: &AppHandle) -> Value {
+pub fn current_state(app: &AppHandle) -> UpdateState {
     state(app, &app.state::<Updates>())
 }
 
 fn publish(
     app: &AppHandle,
     updates: &Updates,
-    events: Option<&Channel<Value>>,
-    value: Value,
-) -> Value {
-    *crate::lock_unpoisoned(&updates.current) = value.clone();
+    events: Option<&Channel<UpdateState>>,
+    value: UpdateState,
+) -> UpdateState {
+    *crate::lock_unpoisoned(&updates.current) = Some(value.clone());
     let has_watcher = {
         let watcher = crate::lock_unpoisoned(&updates.watcher);
         if let Some(watcher) = watcher.as_ref() {
@@ -103,7 +154,7 @@ fn publish(
 }
 
 #[tauri::command]
-pub fn updates_get(app: AppHandle, updates: State<'_, Updates>) -> Value {
+pub fn updates_get(app: AppHandle, updates: State<'_, Updates>) -> UpdateState {
     state(&app, &updates)
 }
 
@@ -112,7 +163,7 @@ pub fn updates_watch(
     webview: Webview,
     app: AppHandle,
     updates: State<'_, Updates>,
-    events: Channel<Value>,
+    events: Channel<UpdateState>,
 ) {
     if webview.label() == "main" {
         let current = state(&app, &updates);
@@ -121,7 +172,11 @@ pub fn updates_watch(
     }
 }
 
-async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<Value>>) -> Value {
+async fn run_check(
+    app: &AppHandle,
+    updates: &Updates,
+    events: Option<&Channel<UpdateState>>,
+) -> UpdateState {
     if !configured(app) {
         return state(app, updates);
     }
@@ -129,8 +184,10 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         return state(app, updates);
     };
     let current = app.package_info().version.to_string();
-    let is_ready_state =
-        crate::lock_unpoisoned(&updates.current)["state"].as_str() == Some("ready");
+    let is_ready_state = matches!(
+        crate::lock_unpoisoned(&updates.current).as_ref(),
+        Some(UpdateState::Ready { .. })
+    );
     {
         let mut ready = crate::lock_unpoisoned(&updates.ready);
         let keep_cached =
@@ -143,7 +200,13 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
                 app,
                 updates,
                 events,
-                json!({ "state": "ready", "current": current, "version": version, "auto_install": auto_install }),
+                UpdateState::Ready {
+                    current,
+                    version,
+                    permission_needed: None,
+                    auto_install: Some(auto_install),
+                    restart_in: None,
+                },
             );
         }
         *ready = None;
@@ -152,7 +215,9 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         app,
         updates,
         events,
-        json!({ "state": "checking", "current": current }),
+        UpdateState::Checking {
+            current: current.clone(),
+        },
     );
     let result = async {
         let proxy = tauri::async_runtime::spawn_blocking(system_proxy_url)
@@ -224,7 +289,10 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
             }
         };
         let Some(mut update) = maybe_update else {
-            return Ok(json!({ "state": "latest", "current": current, "checked_at": now() }));
+            return Ok(UpdateState::Latest {
+                current: current.clone(),
+                checked_at: now(),
+            });
         };
 
         let version = update.version.clone();
@@ -240,7 +308,11 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
                 app,
                 updates,
                 events,
-                json!({ "state": "downloading", "current": current, "version": version, "percent": 0 }),
+                UpdateState::Downloading {
+                    current: current.clone(),
+                    version: version.clone(),
+                    percent: 0,
+                },
             );
             let mut downloaded = 0_u64;
             let mut previous = 0;
@@ -256,7 +328,11 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
                                     app,
                                     updates,
                                     events,
-                                    json!({ "state": "downloading", "current": current, "version": version, "percent": percent }),
+                                    UpdateState::Downloading {
+                                        current: current.clone(),
+                                        version: version.clone(),
+                                        percent,
+                                    },
                                 );
                             }
                         }
@@ -280,15 +356,19 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
         };
         updates.install_failed.store(false, Ordering::Relaxed);
         *crate::lock_unpoisoned(&updates.ready) = Some((update, bytes));
-        Ok::<_, String>(
-            json!({ "state": "ready", "current": current, "version": version, "auto_install": mirror_cfg.auto_install }),
-        )
+        Ok::<_, String>(UpdateState::Ready {
+            current: current.clone(),
+            version,
+            permission_needed: None,
+            auto_install: Some(mirror_cfg.auto_install),
+            restart_in: None,
+        })
     }
     .await;
-    let next = result.unwrap_or_else(|message| {
-        json!({
-            "state": "error", "current": current, "message": message, "checked_at": now(),
-        })
+    let next = result.unwrap_or_else(|message| UpdateState::Error {
+        current,
+        message,
+        checked_at: now(),
     });
     publish(app, updates, events, next)
 }
@@ -296,7 +376,7 @@ async fn run_check(app: &AppHandle, updates: &Updates, events: Option<&Channel<V
 async fn run_install(
     app: &AppHandle,
     updates: &Updates,
-    events: Option<&Channel<Value>>,
+    events: Option<&Channel<UpdateState>>,
 ) -> Result<(), String> {
     let _operation = updates
         .operation
@@ -311,7 +391,10 @@ async fn run_install(
         app,
         updates,
         events,
-        json!({ "state": "installing", "current": current, "version": version }),
+        UpdateState::Installing {
+            current: current.clone(),
+            version,
+        },
     );
     let (res, update, bytes) = tauri::async_runtime::spawn_blocking(move || {
         let res = update.install(&bytes);
@@ -326,9 +409,11 @@ async fn run_install(
             app,
             updates,
             events,
-            json!({
-                "state": "error", "current": current, "message": error.to_string(), "checked_at": now(),
-            }),
+            UpdateState::Error {
+                current,
+                message: error.to_string(),
+                checked_at: now(),
+            },
         );
         return Err(error.to_string());
     }
@@ -340,8 +425,8 @@ async fn run_install(
 pub async fn updates_check(
     app: AppHandle,
     updates: State<'_, Updates>,
-    events: Channel<Value>,
-) -> Result<Value, String> {
+    events: Channel<UpdateState>,
+) -> Result<UpdateState, String> {
     Ok(run_check(&app, &updates, Some(&events)).await)
 }
 
@@ -349,38 +434,38 @@ pub async fn updates_check(
 pub async fn updates_install(
     app: AppHandle,
     updates: State<'_, Updates>,
-    events: Channel<Value>,
+    events: Channel<UpdateState>,
 ) -> Result<(), String> {
     run_install(&app, &updates, Some(&events)).await
 }
 
 #[tauri::command]
-pub fn updates_get_mirror(app: AppHandle) -> Value {
-    mirror_config_json(&load_mirror_config(&app))
+pub fn updates_get_mirror(app: AppHandle) -> MirrorConfigView {
+    mirror_config_view(&load_mirror_config(&app))
 }
 
 #[tauri::command]
-pub fn updates_set_mirror(app: AppHandle, mode: String, custom_url: String) -> Result<Value, String> {
-    let clean_mode = match mode.trim() {
-        "auto" | "direct" | "custom" => mode.trim().to_owned(),
-        _ => "auto".to_owned(),
-    };
+pub fn updates_set_mirror(
+    app: AppHandle,
+    mode: MirrorMode,
+    custom_url: String,
+) -> Result<MirrorConfigView, String> {
     let clean_custom = if custom_url.trim().is_empty() {
         String::new()
     } else {
         normalize_mirror_prefix(&custom_url)
             .ok_or_else(|| "自定义镜像必须是有效的 https:// 网址".to_owned())?
     };
-    if clean_mode == "custom" && clean_custom.is_empty() {
+    if mode == MirrorMode::Custom && clean_custom.is_empty() {
         return Err("选择自定义镜像时，请填写 https:// 镜像地址".to_owned());
     }
     let cfg = MirrorConfig {
-        mode: clean_mode,
+        mode,
         custom_url: clean_custom,
         auto_install: load_mirror_config(&app).auto_install,
     };
     save_mirror_config(&app, &cfg)?;
-    Ok(mirror_config_json(&cfg))
+    Ok(mirror_config_view(&cfg))
 }
 
 #[tauri::command]
@@ -398,14 +483,26 @@ pub fn updates_set_auto_install(
     cfg.auto_install = enabled;
     save_mirror_config(&app, &cfg)?;
     // A countdown already on screen stops when the switch goes off; the banner follows the state.
-    let mut current = state(&app, &updates);
-    if current["state"].as_str() == Some("ready") {
+    if let UpdateState::Ready {
+        current,
+        version,
+        permission_needed,
+        ..
+    } = state(&app, &updates)
+    {
         crate::lock_unpoisoned(&updates.activity).countdown_from = None;
-        current["auto_install"] = json!(enabled);
-        if let Some(obj) = current.as_object_mut() {
-            obj.remove("restart_in");
-        }
-        publish(&app, &updates, None, current);
+        publish(
+            &app,
+            &updates,
+            None,
+            UpdateState::Ready {
+                current,
+                version,
+                permission_needed,
+                auto_install: Some(enabled),
+                restart_in: None,
+            },
+        );
     }
     Ok(enabled)
 }
@@ -429,12 +526,26 @@ pub fn updates_snooze(app: AppHandle, updates: State<'_, Updates>) {
         activity.snoozed_until = Some(Instant::now() + SNOOZE);
         activity.countdown_from = None;
     }
-    let mut current = state(&app, &updates);
-    if current["state"].as_str() == Some("ready")
-        && let Some(obj) = current.as_object_mut()
-        && obj.remove("restart_in").is_some()
+    if let UpdateState::Ready {
+        current,
+        version,
+        permission_needed,
+        auto_install,
+        restart_in: Some(_),
+    } = state(&app, &updates)
     {
-        publish(&app, &updates, None, current);
+        publish(
+            &app,
+            &updates,
+            None,
+            UpdateState::Ready {
+                current,
+                version,
+                permission_needed,
+                auto_install,
+                restart_in: None,
+            },
+        );
     }
 }
 
@@ -465,10 +576,12 @@ pub fn start_auto_check(app: AppHandle) {
                 let updates = checker.state::<Updates>();
                 run_check(&checker, &updates, None).await
             };
-            match next["state"].as_str() {
-                Some("error") => failures = failures.saturating_add(1),
-                // `checking`/`downloading`: another check (the tray, the page) holds the lock.
-                Some("checking" | "downloading" | "installing") => {}
+            match next {
+                UpdateState::Error { .. } => failures = failures.saturating_add(1),
+                // `checking`/`downloading`/`installing`: another check (the tray, the page) holds the lock.
+                UpdateState::Checking { .. }
+                | UpdateState::Downloading { .. }
+                | UpdateState::Installing { .. } => {}
                 _ => failures = 0,
             }
             tokio::time::sleep(next_check_delay(failures)).await;

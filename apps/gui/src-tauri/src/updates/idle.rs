@@ -2,11 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
 use tauri::{AppHandle, Manager};
 
 use super::mirror::load_mirror_config;
-use super::{Updates, configured, publish, run_install, state};
+use super::{UpdateState, Updates, configured, publish, run_install, state};
 
 /// What the automatic install looks at, besides the window itself.
 #[derive(Default)]
@@ -119,7 +118,10 @@ pub(super) async fn watch_idle(app: AppHandle) {
         tokio::time::sleep(WATCH_EVERY).await;
         let updates = app.state::<Updates>();
         let ready = crate::lock_unpoisoned(&updates.ready).is_some()
-            && crate::lock_unpoisoned(&updates.current)["state"].as_str() == Some("ready");
+            && matches!(
+                crate::lock_unpoisoned(&updates.current).as_ref(),
+                Some(UpdateState::Ready { .. })
+            );
         if !ready {
             continue;
         }
@@ -184,11 +186,17 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
         .countdown_from = Some(started);
     let mut shown = None;
     loop {
-        let mut current = state(app, updates);
-        if current["state"].as_str() != Some("ready") {
+        let UpdateState::Ready {
+            current: ready_current,
+            version,
+            permission_needed,
+            auto_install: current_auto,
+            restart_in,
+        } = state(app, updates)
+        else {
             return false;
-        }
-        let enabled = current["auto_install"].as_bool().unwrap_or(auto_install);
+        };
+        let enabled = current_auto.unwrap_or(auto_install);
         let step = {
             let activity = updates.activity.lock().unwrap_or_else(|e| e.into_inner());
             if activity.countdown_from != Some(started) {
@@ -207,9 +215,18 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
             Countdown::Wait(left) => {
                 if shown != Some(left) {
                     shown = Some(left);
-                    current["restart_in"] = json!(left);
-                    current["auto_install"] = json!(enabled);
-                    publish(app, updates, None, current);
+                    publish(
+                        app,
+                        updates,
+                        None,
+                        UpdateState::Ready {
+                            current: ready_current,
+                            version,
+                            permission_needed,
+                            auto_install: Some(enabled),
+                            restart_in: Some(left),
+                        },
+                    );
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
@@ -220,10 +237,19 @@ async fn run_countdown(app: &AppHandle, updates: &Updates, auto_install: bool) -
                         activity.countdown_from = None;
                     }
                 }
-                if let Some(obj) = current.as_object_mut()
-                    && obj.remove("restart_in").is_some()
-                {
-                    publish(app, updates, None, current);
+                if restart_in.is_some() {
+                    publish(
+                        app,
+                        updates,
+                        None,
+                        UpdateState::Ready {
+                            current: ready_current,
+                            version,
+                            permission_needed,
+                            auto_install: current_auto,
+                            restart_in: None,
+                        },
+                    );
                 }
                 return false;
             }

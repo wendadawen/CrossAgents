@@ -119,6 +119,52 @@ export function checkOrchPubLeaks(root, ratchet = {}) {
   return { ok: failures.length === 0, failures, notes, count };
 }
 
+export function checkGuiLayerEdges(guiGraph, ratchet = {}) {
+  const failures = [];
+  const notes = [];
+  const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
+  const prodSet = new Set(prodFiles);
+  const uiToShell = [];
+  const featuresToViews = [];
+
+  for (const f of prodFiles) {
+    for (const target of guiGraph.adj.get(f) || []) {
+      if (!prodSet.has(target)) continue;
+      if (f.startsWith("apps/gui/src/ui/") && target.startsWith("apps/gui/src/shell/")) {
+        uiToShell.push(`${f} -> ${target}`);
+      }
+      if (f.startsWith("apps/gui/src/features/") && target.startsWith("apps/gui/src/views/")) {
+        featuresToViews.push(`${f} -> ${target}`);
+      }
+    }
+  }
+
+  if (ratchet.axis1?.forbidUiToShell === true) {
+    for (const edge of uiToShell) {
+      failures.push(`Layer boundary: ui/ must not import shell/ (${edge})`);
+    }
+  }
+  if (typeof ratchet.axis1?.maxFeaturesToViews === "number") {
+    checkScalarRatchet(
+      failures,
+      notes,
+      "GUI features/ -> views/ edges",
+      featuresToViews.length,
+      ratchet.axis1.maxFeaturesToViews,
+    );
+  }
+
+  return {
+    ok: failures.length === 0,
+    failures,
+    notes,
+    uiToShellCount: uiToShell.length,
+    featuresToViewsCount: featuresToViews.length,
+    uiToShell,
+    featuresToViews,
+  };
+}
+
 export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   const failures = [];
   const notes = [];
@@ -262,9 +308,14 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     maxFeatureFanIn,
   );
 
+  // 1g. GUI Layer Edges: ui/ -> shell/ and features/ -> views/
+  const guiLayers = checkGuiLayerEdges(guiGraph, ratchet);
+  failures.push(...guiLayers.failures);
+  notes.push(...guiLayers.notes);
+
   return {
     failures,
     notes,
-    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, pubLeaks=${JSON.stringify(pubSummary)}, orchPubLeaks=${orchPub.count}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, uiToShell=${guiLayers.uiToShellCount}, featuresToViews=${guiLayers.featuresToViewsCount}, pubLeaks=${JSON.stringify(pubSummary)}, orchPubLeaks=${orchPub.count}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
   };
 }

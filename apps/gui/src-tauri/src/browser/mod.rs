@@ -6,7 +6,6 @@ use crate::file_preview::{Previews, is_preview, same_preview};
 use crate::remote::Remote;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, State, Webview, WebviewUrl, Window,
     ipc::Channel,
@@ -16,6 +15,11 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod capture;
+mod types;
+
+pub use types::{
+    Action, Bounds, BrowserActionResult, BrowserConsoleEntry, OkReply, ScreenshotReply,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TabOwner {
@@ -372,14 +376,6 @@ pub async fn browser_create(
     Ok(())
 }
 
-#[derive(Deserialize)]
-pub struct Bounds {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
 #[tauri::command]
 pub fn browser_bounds(
     app: AppHandle,
@@ -463,7 +459,7 @@ pub fn browser_open_external(
     app: AppHandle,
     remote: State<'_, Remote>,
     url: String,
-) -> Result<Value, String> {
+) -> Result<OkReply, String> {
     remote.active_host_id().ok_or("尚未连接任何主机")?;
     let hub_ports = internal_ports(&app);
     let parsed = Url::parse(url.trim())
@@ -473,7 +469,7 @@ pub fn browser_open_external(
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
         .map_err(|err| err.to_string())?;
-    Ok(serde_json::json!({ "ok": true }))
+    Ok(OkReply { ok: true })
 }
 
 #[tauri::command]
@@ -510,52 +506,21 @@ pub fn close_all(app: &AppHandle) {
     }
 }
 
-fn default_true() -> bool {
-    true
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PageEvalOutput {
+    Error { error: String },
+    Ok(BrowserActionResult),
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "lowercase")]
-pub enum Action {
-    Snapshot {
-        #[serde(default)]
-        selector: Option<String>,
-        #[serde(default)]
-        max_chars: Option<u32>,
-    },
-    Console,
-    Click {
-        reference: u32,
-    },
-    Type {
-        reference: u32,
-        text: String,
-        submit: bool,
-        #[serde(default = "default_true")]
-        clear: bool,
-    },
-    Select {
-        reference: u32,
-        value: String,
-    },
-    Press {
-        key: String,
-    },
-    Scroll {
-        dy: f64,
-        #[serde(default)]
-        reference: Option<u32>,
-    },
-    Probe {
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        text_gone: Option<String>,
-        #[serde(default)]
-        selector: Option<String>,
-        #[serde(default)]
-        url: Option<String>,
-    },
+pub(crate) fn parse_page_eval_output(raw: &str) -> Result<BrowserActionResult, String> {
+    let parsed: Option<PageEvalOutput> =
+        serde_json::from_str(raw).map_err(|_| "浏览器返回了无效的结果".to_owned())?;
+    match parsed {
+        Some(PageEvalOutput::Error { error }) => Err(error),
+        Some(PageEvalOutput::Ok(result)) => Ok(result),
+        None => Err("浏览器页面没有返回结果".into()),
+    }
 }
 
 #[tauri::command]
@@ -565,7 +530,7 @@ pub async fn browser_action(
     state: State<'_, BrowserState>,
     id: u32,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<BrowserActionResult, String> {
     let (tab, expected_host) = owned_tab_with_host(&app, &remote, &state, id)?;
     let hub_ports = internal_ports(&app);
     if !tab
@@ -590,15 +555,7 @@ pub async fn browser_action(
         .map_err(|_| "浏览器页面没有回应".to_owned())?
         .map_err(|err| err.to_string())?;
     ensure_active_host(&remote, &expected_host)?;
-    let result: Value =
-        serde_json::from_str(&raw).map_err(|_| "浏览器返回了无效的结果".to_owned())?;
-    if let Some(error) = result["error"].as_str() {
-        return Err(error.to_owned());
-    }
-    if result.is_null() {
-        return Err("浏览器页面没有返回结果".into());
-    }
-    Ok(result)
+    parse_page_eval_output(&raw)
 }
 
 #[tauri::command]
@@ -607,7 +564,7 @@ pub async fn browser_screenshot(
     remote: State<'_, Remote>,
     state: State<'_, BrowserState>,
     id: u32,
-) -> Result<Value, String> {
+) -> Result<ScreenshotReply, String> {
     let (tab, expected_host) = owned_tab_with_host(&app, &remote, &state, id)?;
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -617,7 +574,10 @@ pub async fn browser_screenshot(
         #[cfg(target_os = "macos")]
         let bytes = capture::capture_macos(tab).await?;
         ensure_active_host(&remote, &expected_host)?;
-        Ok(serde_json::json!({ "base64": STANDARD.encode(bytes), "mime": "image/png" }))
+        Ok(ScreenshotReply {
+            base64: STANDARD.encode(bytes),
+            mime: "image/png".to_owned(),
+        })
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {

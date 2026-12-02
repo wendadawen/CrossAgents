@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 const BUILTIN_MIRRORS: &[&str] = &["https://ghfast.top/", "https://gh-proxy.org/"];
@@ -16,10 +15,28 @@ const GITHUB_HOSTS: &[&str] = &[
     "raw.githubusercontent.com",
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MirrorMode {
+    #[default]
+    #[serde(other)]
+    Auto,
+    Direct,
+    Custom,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorConfigView {
+    pub mode: MirrorMode,
+    pub custom_url: String,
+    pub builtin_mirrors: &'static [&'static str],
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct MirrorConfig {
-    #[serde(default = "default_mirror_mode")]
-    pub(super) mode: String,
+    #[serde(default)]
+    pub(super) mode: MirrorMode,
     #[serde(default)]
     pub(super) custom_url: String,
     /// Install a downloaded update by itself (when the person is away, or on quit). On by default.
@@ -31,14 +48,10 @@ fn default_auto_install() -> bool {
     true
 }
 
-fn default_mirror_mode() -> String {
-    "auto".to_owned()
-}
-
 impl Default for MirrorConfig {
     fn default() -> Self {
         Self {
-            mode: default_mirror_mode(),
+            mode: MirrorMode::default(),
             custom_url: String::new(),
             auto_install: default_auto_install(),
         }
@@ -100,9 +113,6 @@ pub(super) fn load_mirror_config(app: &AppHandle) -> MirrorConfig {
         return MirrorConfig::default();
     };
     let mut cfg: MirrorConfig = serde_json::from_slice(&bytes).unwrap_or_default();
-    if !matches!(cfg.mode.as_str(), "auto" | "direct" | "custom") {
-        cfg.mode = default_mirror_mode();
-    }
     cfg.custom_url = normalize_mirror_prefix(&cfg.custom_url).unwrap_or_default();
     cfg
 }
@@ -116,12 +126,12 @@ pub(super) fn save_mirror_config(app: &AppHandle, cfg: &MirrorConfig) -> Result<
     fs::write(path, body).map_err(|e| format!("保存下载加速配置失败：{e}"))
 }
 
-pub(super) fn mirror_config_json(cfg: &MirrorConfig) -> Value {
-    json!({
-        "mode": cfg.mode,
-        "customUrl": cfg.custom_url,
-        "builtinMirrors": BUILTIN_MIRRORS,
-    })
+pub(super) fn mirror_config_view(cfg: &MirrorConfig) -> MirrorConfigView {
+    MirrorConfigView {
+        mode: cfg.mode,
+        custom_url: cfg.custom_url.clone(),
+        builtin_mirrors: BUILTIN_MIRRORS,
+    }
 }
 
 fn push_unique_attempt(out: &mut Vec<(Option<String>, bool)>, item: (Option<String>, bool)) {
@@ -135,8 +145,8 @@ pub(super) fn build_check_attempts(
     has_proxy: bool,
 ) -> Vec<(Option<String>, bool)> {
     let mut attempts = Vec::new();
-    match cfg.mode.as_str() {
-        "custom" => {
+    match cfg.mode {
+        MirrorMode::Custom => {
             if let Some(custom) = normalize_mirror_prefix(&cfg.custom_url) {
                 push_unique_attempt(&mut attempts, (Some(custom), false));
             }
@@ -148,7 +158,7 @@ pub(super) fn build_check_attempts(
             }
             push_unique_attempt(&mut attempts, (None, false));
         }
-        "auto" => {
+        MirrorMode::Auto => {
             // Try direct China release mirrors first so users with slow system proxies still get fast checks/downloads.
             for m in BUILTIN_MIRRORS {
                 push_unique_attempt(&mut attempts, (Some((*m).to_owned()), false));
@@ -158,7 +168,7 @@ pub(super) fn build_check_attempts(
             }
             push_unique_attempt(&mut attempts, (None, false));
         }
-        _ => {
+        MirrorMode::Direct => {
             if has_proxy {
                 push_unique_attempt(&mut attempts, (None, true));
             }
@@ -179,7 +189,7 @@ pub(super) fn build_download_urls(
             urls.push(url);
         }
     };
-    if cfg.mode == "direct" {
+    if cfg.mode == MirrorMode::Direct {
         push_url(original.clone());
         return urls;
     }
@@ -187,7 +197,7 @@ pub(super) fn build_download_urls(
         Some(prefix) => push_url(apply_mirror_prefix(Some(prefix), original)),
         None => push_url(original.clone()),
     }
-    if cfg.mode == "custom"
+    if cfg.mode == MirrorMode::Custom
         && let Some(custom) = normalize_mirror_prefix(&cfg.custom_url)
     {
         push_url(apply_mirror_prefix(Some(&custom), original));

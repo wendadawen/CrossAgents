@@ -35,7 +35,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       sha: ${{ steps.meta.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.sha }}
 
@@ -70,7 +70,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASES_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -86,7 +86,7 @@ jobs:
             .
             apps/gui/src-tauri
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -157,7 +157,7 @@ jobs:
           fi
           ls -la upload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-mac-arm64
           path: apps/gui/src-tauri/target/aarch64-apple-darwin/release/bundle/upload/*
@@ -184,7 +184,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASES_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -200,7 +200,7 @@ jobs:
             .
             apps/gui/src-tauri
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -246,7 +246,7 @@ jobs:
           fi
           ls -la upload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-win-x64
           path: apps/gui/src-tauri/target/release/bundle/upload/*
@@ -281,7 +281,7 @@ jobs:
       ARCH: ${{ matrix.arch }}
       RELEASES_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -317,7 +317,7 @@ jobs:
           tar -czf "dist-linux/upload/CrossAgents-Headless-${VERSION}-linux-${ARCH}.tar.gz" -C dist-linux/stage crossagents crossagents-link
           ls -lh dist-linux/upload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CrossAgents-${{ needs.prepare.outputs.tag }}-linux-${{ matrix.arch }}
           path: dist-linux/upload/*
@@ -342,11 +342,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASES_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-artifacts
           merge-multiple: true

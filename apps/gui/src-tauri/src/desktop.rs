@@ -172,6 +172,33 @@ fn tray_status_label(active: Option<(String, bool)>) -> String {
     }
 }
 
+fn tray_update_item(state: crate::updates::UpdateState) -> Option<(&'static str, String, bool)> {
+    use crate::updates::UpdateState;
+    match state {
+        UpdateState::Manual { .. } => None,
+        UpdateState::Ready { version, .. } => {
+            Some(("update-install", format!("重启并更新到 {version}"), true))
+        }
+        UpdateState::Downloading {
+            version, percent, ..
+        } => Some((
+            "update-status",
+            format!("正在下载 {version}（{percent}%）"),
+            false,
+        )),
+        UpdateState::Installing { version, .. } => {
+            Some(("update-status", format!("正在安装 {version}…"), false))
+        }
+        UpdateState::Checking { .. } => Some(("update-status", "正在检查更新…".into(), false)),
+        UpdateState::Idle { current }
+        | UpdateState::Latest { current, .. }
+        | UpdateState::Available { current, .. }
+        | UpdateState::Error { current, .. } => {
+            Some(("update-check", format!("检查更新（当前 {current}）"), true))
+        }
+    }
+}
+
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
@@ -185,36 +212,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     menu.append(&sep1)?;
     menu.append(&show)?;
 
-    let update_state = crate::updates::current_state(app);
-    let update_kind = update_state["state"].as_str().unwrap_or("idle");
-    if update_kind != "manual" {
-        let (id, label, enabled) = match update_kind {
-            "ready" => {
-                let version = update_state["version"].as_str().unwrap_or("");
-                ("update-install", format!("重启并更新到 {version}"), true)
-            }
-            "downloading" => {
-                let version = update_state["version"].as_str().unwrap_or("");
-                let percent = update_state["percent"].as_u64().unwrap_or(0);
-                (
-                    "update-status",
-                    format!("正在下载 {version}（{percent}%）"),
-                    false,
-                )
-            }
-            "installing" => {
-                let version = update_state["version"].as_str().unwrap_or("");
-                ("update-status", format!("正在安装 {version}…"), false)
-            }
-            "checking" => ("update-status", "正在检查更新…".into(), false),
-            _ => {
-                let current = update_state["current"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| app.package_info().version.to_string());
-                ("update-check", format!("检查更新（当前 {current}）"), true)
-            }
-        };
+    if let Some((id, label, enabled)) = tray_update_item(crate::updates::current_state(app)) {
         let item = MenuItem::with_id(app, id, label, enabled, None::<&str>)?;
         menu.append(&item)?;
     }
@@ -228,25 +226,24 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 }
 
 pub fn refresh_tray(app: &AppHandle) {
+    use crate::updates::UpdateState;
+
     if let Some(tray) = app.tray_by_id("main") {
         if let Ok(menu) = build_tray_menu(app) {
             let _ = tray.set_menu(Some(menu));
         }
-        let update_state = crate::updates::current_state(app);
-        let tooltip = match update_state["state"].as_str() {
-            Some("ready") => update_state["version"]
-                .as_str()
-                .map(|v| format!("CrossAgents：{v} 已下载，退出时安装"))
-                .unwrap_or_else(|| "CrossAgents".to_owned()),
-            Some("downloading") => update_state["version"]
-                .as_str()
-                .map(|v| format!("CrossAgents：正在下载 {v}"))
-                .unwrap_or_else(|| "CrossAgents".to_owned()),
-            Some("installing") => update_state["version"]
-                .as_str()
-                .map(|v| format!("CrossAgents：正在安装 {v}…"))
-                .unwrap_or_else(|| "CrossAgents".to_owned()),
-            _ => "CrossAgents".to_owned(),
+        let tooltip = match crate::updates::current_state(app) {
+            UpdateState::Ready { version, .. } => {
+                format!("CrossAgents：{version} 已下载，退出时安装")
+            }
+            UpdateState::Downloading { version, .. } => format!("CrossAgents：正在下载 {version}"),
+            UpdateState::Installing { version, .. } => format!("CrossAgents：正在安装 {version}…"),
+            UpdateState::Manual { .. }
+            | UpdateState::Idle { .. }
+            | UpdateState::Checking { .. }
+            | UpdateState::Latest { .. }
+            | UpdateState::Available { .. }
+            | UpdateState::Error { .. } => "CrossAgents".to_owned(),
         };
         let _ = tray.set_tooltip(Some(&tooltip));
     }
@@ -329,17 +326,16 @@ impl OpenCopies {
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn open_path(
     app: AppHandle,
-    client: State<'_, Client>,
-    remote: State<'_, Remote>,
-    copies: State<'_, OpenCopies>,
     scope: String,
     path: String,
     with: Option<String>,
     line: Option<u32>,
 ) -> Result<OpenedPath, String> {
+    let client = app.state::<Client>();
+    let remote = app.state::<Remote>();
+    let copies = app.state::<OpenCopies>();
     let hub = remote.hub().await?;
     let entry = resolve_path(&client, &remote, &hub, &scope, &path).await?;
     let relative = entry.path.ok_or("文件不存在或不在工作区内")?;
