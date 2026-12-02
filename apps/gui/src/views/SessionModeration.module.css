@@ -3,22 +3,22 @@
 :global(.moderation-bar) {
   max-width: 780px;
   width: calc(100% - 48px);
-  margin: 0 auto 8px;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  margin: 0 auto var(--space-2);
+  padding: var(--space-2-5) var(--space-3-5);
+  border: 1px solid var(--edge-warn);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+  background: var(--warn-bg);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
   color: var(--text);
 }
 
 :global(.moderation-head) {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   color: var(--warn-text);
 }
 
@@ -35,14 +35,14 @@
 :global(.moderation-actions) {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-top: 2px;
+  margin-top: var(--space-0-5);
 }
 
 :global(.moderation-why) {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 :global(.moderation-error) {
@@ -56,16 +56,16 @@
 }
 
 :global(.moderation-why-text p) {
-  margin: 0 0 6px;
+  margin: 0 0 var(--space-1-5);
 }
 
 :global(.moderation-raw) {
-  margin: 6px 0 0;
-  padding: 6px 8px;
+  margin: var(--space-1-5) 0 0;
+  padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius);
   background: var(--surface-sunk);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
