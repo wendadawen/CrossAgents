@@ -7,8 +7,6 @@ import {
   Cable,
   ChevronRight,
   MonitorSmartphone,
-  PanelLeftClose,
-  PanelLeftOpen,
   SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
@@ -32,10 +30,10 @@ type Page = { key: SettingsPageKey; label: string; icon: LucideIcon; hint?: stri
 const GROUPS: { key: string; label: string; pages: Page[] }[] = [
   {
     key: "connect",
-    label: "主机与设备",
+    label: "连接与Hub",
     pages: [
-      { key: "hosts", label: "主机与连接", icon: Cable, hint: "管理已配对主机与连接状态。" },
-      { key: "device", label: "当前主机与设备", icon: MonitorSmartphone, hint: "管理当前主机名称、共享配对码与已授权客户端。" },
+      { key: "hosts", label: "我的连接", icon: Cable, hint: "管理客户端名称、已连接主机与本机服务" },
+      { key: "device", label: "我的Hub", icon: MonitorSmartphone, hint: "管理当前主机名称、共享配对码与已授权客户端" },
     ],
   },
   {
@@ -43,15 +41,16 @@ const GROUPS: { key: string; label: string; pages: Page[] }[] = [
     label: "服务与偏好",
     pages: [
       { key: "services", label: "AI 服务与用量", icon: Bot, hint: "按厂商管理 CLI 引擎、账号、模型、用量与代理。" },
-      { key: "preferences", label: "偏好与关于", icon: SlidersHorizontal, hint: "外观主题、设置迁移、版本信息与更新。" },
+      { key: "preferences", label: "偏好与关于", icon: SlidersHorizontal, hint: "外观主题、字体大小、设置迁移、版本信息与更新。" },
     ],
   },
 ];
 
 const NAV_WIDTH_KEY = "crossagents.settings.navWidth";
 const NAV_COLLAPSED_KEY = "crossagents.settings.navCollapsed";
-const NAV_MIN = 160;
+const NAV_MIN = 156;
 const NAV_MAX = 300;
+const NAV_COLLAPSE = 96;
 
 const readNavWidth = (): number | null => {
   try {
@@ -81,7 +80,6 @@ export function SettingsView({ page }: { page?: string }) {
   const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
   const [navWidth, setNavWidth] = useState<number | null>(readNavWidth);
   const layoutRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLElement>(null);
   const route = useRoute();
   const isSubpage = Boolean(page);
   const activeKey = isNarrow && !isSubpage ? undefined : current.key;
@@ -106,26 +104,46 @@ export function SettingsView({ page }: { page?: string }) {
   useEffect(() => {
     const el = layoutRef.current;
     if (!el) return;
-    if (isNarrow || navCollapsed || navWidth === null) el.style.removeProperty("--settings-nav-width");
+    if (isNarrow || navWidth === null) el.style.removeProperty("--settings-nav-width");
     else el.style.setProperty("--settings-nav-width", `${navWidth}px`);
-  }, [isNarrow, navCollapsed, navWidth]);
+  }, [isNarrow, navWidth]);
 
   const onNavResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const navEl = navRef.current;
-    if (!navEl || e.button !== 0) return;
+    const layoutEl = layoutRef.current;
+    if (!layoutEl || e.button !== 0) return;
     e.preventDefault();
-    const left = navEl.getBoundingClientRect().left;
+    const left = layoutEl.getBoundingClientRect().left;
+    let collapsed = navCollapsed;
     document.body.classList.add("col-resizing");
     const move = (ev: PointerEvent) => {
-      saveNavWidth(Math.min(NAV_MAX, Math.max(NAV_MIN, ev.clientX - left)));
+      const raw = ev.clientX - left;
+      if (raw < NAV_COLLAPSE) {
+        if (!collapsed) {
+          collapsed = true;
+          setCollapsed(true);
+        }
+      } else {
+        if (collapsed) {
+          collapsed = false;
+          setCollapsed(false);
+        }
+        saveNavWidth(Math.min(NAV_MAX, Math.max(NAV_MIN, raw)));
+      }
     };
     const up = () => {
       document.body.classList.remove("col-resizing");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+
+  const onNavResizeDoubleClick = () => {
+    setCollapsed(false);
+    saveNavWidth(null);
   };
 
   const plugins = usePlugins();
@@ -155,73 +173,60 @@ export function SettingsView({ page }: { page?: string }) {
       {/* Below 720 the list and the section are two pages: `sub` says which one shows. */}
       <div className={`${styles.root}${isSubpage ? ` ${styles.sub}` : ""}`}>
         <div ref={layoutRef} className={`${styles.layout}${!isNarrow && navCollapsed ? ` ${styles.layoutCollapsed}` : ""}`}>
-          {(isNarrow || !navCollapsed) && (
-            <nav ref={navRef} className={styles.nav} aria-label="设置分类">
-              {!isNarrow && (
-                <div className={styles.navHead}>
-                  <button type="button" className={styles.navToggle} onClick={() => setCollapsed(true)} title="收起分类" aria-label="收起分类">
-                    <PanelLeftClose size={14} aria-hidden="true" />
-                    <span>收起分类</span>
-                  </button>
-                </div>
-              )}
-              {groups.map((g) =>
-                g.pages.length === 0 ? null : (
-                  <section key={g.key} className={styles.group} aria-label={g.label}>
-                    <h2 className={styles.groupLabel}>{g.label}</h2>
-                    <div className={styles.list}>
-                      {g.pages.map((p) => {
-                        const off = p.key === "device" && devices.disabled;
-                        const isActive = p.key === activeKey;
-                        const value = isNarrow ? valueOf(p.key) : undefined;
-                        const Icon = p.icon;
-                        return (
-                          <button
-                            key={p.key}
-                            type="button"
-                            className={styles.row}
-                            aria-current={isActive ? "page" : undefined}
-                            aria-disabled={off || undefined}
-                            title={off ? devices.reason : p.hint}
-                            disabled={off}
-                            onClick={() => navigate("settings", p.key)}
-                          >
-                            <Icon className={styles.icon} strokeWidth={1.75} aria-hidden="true" />
-                            <span className={styles.label}>{p.label}</span>
-                            {value && <span className={styles.value}>{value}</span>}
-                            <ChevronRight className={styles.chev} aria-hidden="true" />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ),
-              )}
-              {!isNarrow && (
-                <div
-                  className={styles.navResize}
-                  role="separator"
-                  aria-orientation="vertical"
-                  title="拖动调整分类栏宽度，双击还原"
-                  onPointerDown={onNavResizeDown}
-                  onDoubleClick={() => saveNavWidth(null)}
-                />
-              )}
-            </nav>
-          )}
-          <div className={styles.content}>
-            {!isNarrow && (
-              <div className={styles.contentHead}>
-                {navCollapsed && (
-                  <button type="button" className={styles.navExpand} onClick={() => setCollapsed(false)} title="展开分类" aria-label="展开分类">
-                    <PanelLeftOpen size={14} aria-hidden="true" />
-                    <span>展开分类</span>
-                  </button>
-                )}
-                <h1 className={styles.title} title={current.hint}>{current.label}</h1>
-              </div>
+          <nav
+            className={styles.nav}
+            aria-label="设置分类"
+            aria-hidden={!isNarrow && navCollapsed ? true : undefined}
+          >
+            {groups.map((g) =>
+              g.pages.length === 0 ? null : (
+                <section key={g.key} className={styles.group} aria-label={g.label}>
+                  <h2 className={styles.groupLabel}>{g.label}</h2>
+                  <div className={styles.list}>
+                    {g.pages.map((p) => {
+                      const off = p.key === "device" && devices.disabled;
+                      const isActive = p.key === activeKey;
+                      const value = isNarrow ? valueOf(p.key) : undefined;
+                      const Icon = p.icon;
+                      return (
+                        <button
+                          key={p.key}
+                          type="button"
+                          className={styles.row}
+                          aria-current={isActive ? "page" : undefined}
+                          aria-disabled={off || undefined}
+                          title={off ? devices.reason : p.hint}
+                          disabled={off}
+                          onClick={() => navigate("settings", p.key)}
+                        >
+                          <Icon className={styles.icon} strokeWidth={1.75} aria-hidden="true" />
+                          <span className={styles.label}>{p.label}</span>
+                          {value && <span className={styles.value}>{value}</span>}
+                          <ChevronRight className={styles.chev} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ),
             )}
-            <SettingsBody page={current.key} hostName={isMultiHost ? activeHost?.name : undefined} />
+          </nav>
+          {!isNarrow && (
+            <div
+              className={styles.navResize}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调节设置分类栏宽度"
+              title={navCollapsed ? "向右拖动或双击展开分类" : "拖动调节宽度，拖到最左收起，双击还原"}
+              onPointerDown={onNavResizeDown}
+              onDoubleClick={onNavResizeDoubleClick}
+            />
+          )}
+          <div className={styles.contentScroll}>
+            <div className={styles.content}>
+              {!isNarrow && <h1 className={styles.title} title={current.hint}>{current.label}</h1>}
+              <SettingsBody page={current.key} hostName={isMultiHost ? activeHost?.name : undefined} />
+            </div>
           </div>
         </div>
       </div>

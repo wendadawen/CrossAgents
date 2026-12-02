@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { errorText } from "../../api";
 import { exportPreferences, importPreferences, PREFERENCES_MAX_BYTES } from "../../lib/preferencesTransfer";
-import { MODES, setTheme, useTheme } from "../../lib/theme";
+import { FONT_SIZES, MODES, setTheme, useTheme } from "../../lib/theme";
 import { ErrorBox, SettingLabel } from "../../ui";
 import { AboutPage } from "./AboutPage";
 
@@ -28,6 +28,23 @@ export function PreferencesPage() {
                   onClick={() => setTheme({ mode: m.key })}
                 >
                   {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="setting-line">
+            <SettingLabel label="字体大小" hint="全局缩放界面与对话文字大小。" />
+            <div className="segmented" role="radiogroup" aria-label="字体大小" title="全局缩放界面与对话文字大小">
+              {FONT_SIZES.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme.fontSize === f.key}
+                  className={theme.fontSize === f.key ? "active" : ""}
+                  onClick={() => setTheme({ fontSize: f.key })}
+                >
+                  {f.label}
                 </button>
               ))}
             </div>

@@ -5,24 +5,20 @@
 .root {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--color-canvas);
 }
 
 .layout {
-  --settings-nav-width: calc(var(--space-7) * 4);
-  display: grid;
-  grid-template-columns: var(--settings-nav-width) minmax(0, var(--content-width));
-  justify-content: center;
-  align-items: start;
-  column-gap: var(--space-7);
-  min-height: 100%;
-  padding: var(--space-6) var(--space-6) var(--space-7);
-}
-.layoutCollapsed {
-  grid-template-columns: minmax(0, var(--content-width));
+  --settings-nav-width: 200px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
 }
 
 .subPage {
@@ -39,55 +35,49 @@
 /* ---- 列表 ---- */
 
 .nav {
-  position: sticky;
-  top: var(--space-6);
+  flex: none;
+  width: var(--settings-nav-width);
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  padding: var(--space-5) var(--space-3);
+  border-right: 1px solid var(--glass-border);
+  transition:
+    width var(--duration-base) var(--ease-standard),
+    padding var(--duration-base) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard),
+    visibility var(--duration-base) var(--ease-standard);
 }
-.navHead {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 var(--space-1);
-  margin-bottom: calc(-1 * var(--space-3));
+:global(body.col-resizing) .nav,
+:global(body.col-resizing) .navResize {
+  transition: none;
 }
-.navToggle,
-.navExpand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: auto;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+.layoutCollapsed .nav {
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right-color: transparent;
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
 }
-.navToggle:hover,
-.navExpand:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-.navExpand {
-  border-color: var(--glass-border);
-  background: var(--color-raised);
-}
+
 .navResize {
   position: absolute;
   top: 0;
-  right: calc(-1 * var(--space-3));
   bottom: 0;
+  left: calc(var(--settings-nav-width) - 4px);
   width: 8px;
   cursor: col-resize;
   touch-action: none;
   z-index: 2;
+  transition: left var(--duration-base) var(--ease-standard);
 }
 .navResize::after {
   content: "";
@@ -103,6 +93,13 @@
 .navResize:hover::after,
 :global(body.col-resizing) .navResize::after {
   background: var(--color-accent);
+}
+.layoutCollapsed .navResize {
+  left: 0;
+  width: 10px;
+}
+.layoutCollapsed .navResize::after {
+  left: 1px;
 }
 
 .group {
@@ -202,16 +199,22 @@
 
 /* ---- 一节的内容 ---- */
 
+.contentScroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  padding: var(--space-6) var(--space-6) var(--space-7);
+}
+
 .content {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  min-width: 0;
-}
-.contentHead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  width: 100%;
+  max-width: var(--content-width);
   min-width: 0;
 }
 
@@ -316,6 +319,9 @@
 
 @container app (max-width: 719px) {
   .root {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     scrollbar-gutter: auto;
     background: var(--color-sidebar);
   }
@@ -326,23 +332,34 @@
 
   .layout,
   .layoutCollapsed {
-    grid-template-columns: minmax(0, 1fr);
-    justify-content: stretch;
+    display: block;
     height: auto;
+    overflow: visible;
     padding: var(--space-2) var(--space-4) var(--space-7);
   }
-  .navHead,
-  .navResize,
-  .contentHead {
+  .navResize {
     display: none;
   }
   .sub .nav,
-  .root:not(.sub) .content {
+  .root:not(.sub) .contentScroll {
     display: none;
   }
 
-  .nav {
-    position: static;
+  .nav,
+  .layoutCollapsed .nav {
+    width: auto;
+    padding: 0;
+    border-right: 0;
+    overflow: visible;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: none;
+  }
+  .contentScroll {
+    overflow: visible;
+    padding: 0;
+    scrollbar-gutter: auto;
   }
   .group {
     gap: var(--space-2);
@@ -389,6 +406,7 @@
   }
 
   .content {
+    max-width: none;
     gap: var(--space-4);
   }
   .title {

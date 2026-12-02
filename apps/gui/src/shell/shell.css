@@ -232,7 +232,7 @@
   font-size: 13px;
 }
 
-.ca-only-narrow {
+button.ca-only-narrow, .ca-only-narrow {
   display: none;
 }
 
@@ -247,7 +247,7 @@
 /* ---- Narrow Mobile Transform (< 720px) ---------------------------------------------- */
 
 @container app (max-width: 719px) {
-  .ca-only-narrow {
+  button.ca-only-narrow, .ca-only-narrow {
     display: inline-flex;
   }
 
