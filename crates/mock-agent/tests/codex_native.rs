@@ -1,6 +1,8 @@
 //! The `codex-native` driver against the mock app-server (`crossagents-mock-agent
 //! app-server`). No Codex involved; every CODEX_HOME is a temp dir.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -8,6 +10,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use common::{MOCK_AGENT, pid_in, wait_limit};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, Driver, DriverSession, McpServerSpec, MessageId,
     OutputStream, PermissionDecision, PermissionHandler, PermissionPolicy, PermissionRequest,
@@ -18,12 +21,10 @@ use crossagents_drivers::locate::Cli;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-const MOCK: &str = env!("CARGO_BIN_EXE_crossagents-mock-agent");
-
 fn driver() -> CodexNativeDriver {
     CodexNativeDriver::new(
         "codex",
-        Cli::at(vec![MOCK.into(), "app-server".into()]),
+        Cli::at(vec![MOCK_AGENT.into(), "app-server".into()]),
         vec![],
     )
 }
@@ -118,25 +119,39 @@ fn kinds(events: &[SessionEvent]) -> Vec<&SessionEventKind> {
     events.iter().map(|e| &e.kind).collect()
 }
 
-fn pid_of(text: &str) -> String {
-    text.split("pid=")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-        .expect("no pid in reply")
-        .to_owned()
+async fn recv_until(
+    rx: &mut mpsc::UnboundedReceiver<SessionEvent>,
+    what: &str,
+    pred: impl Fn(&SessionEventKind) -> bool,
+) {
+    let deadline = tokio::time::Instant::now() + wait_limit();
+    let mut seen = Vec::new();
+    loop {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}; saw {seen:?}"))
+            .unwrap_or_else(|| panic!("event channel closed waiting for {what}; saw {seen:?}"));
+        let matched = pred(&event.kind);
+        seen.push(event);
+        if matched {
+            return;
+        }
+    }
 }
 
 async fn wait_for_processes(driver: &CodexNativeDriver, count: usize) {
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + wait_limit();
+    loop {
         if driver.process_count().await == count {
             return;
         }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected {count} app-server processes, have {}",
+            driver.process_count().await
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!(
-        "expected {count} app-server processes, have {}",
-        driver.process_count().await
-    );
 }
 
 #[tokio::test]
@@ -214,8 +229,8 @@ async fn sessions_share_one_process_per_account() {
     );
     let (_, rc_text, _) = turn(&*c, &mut c_rx, "[pid] c").await;
     assert!(ra.1.ends_with("): [pid] a") && rb.1.ends_with("): [pid] b"));
-    assert_eq!(pid_of(&ra.1), pid_of(&rb.1));
-    assert_ne!(pid_of(&ra.1), pid_of(&rc_text));
+    assert_eq!(pid_in(&ra.1), pid_in(&rb.1));
+    assert_ne!(pid_in(&ra.1), pid_in(&rc_text));
 
     // The process ends with its last session.
     a.shutdown().await;
@@ -240,7 +255,16 @@ async fn interrupt_cancels_the_running_turn() {
         let session = session.clone();
         async move { session.prompt("[slow]").await }
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    recv_until(&mut rx, "working output", |k| {
+        matches!(
+            k,
+            SessionEventKind::Output {
+                stream: OutputStream::Text,
+                text,
+            } if text.contains("working")
+        )
+    })
+    .await;
     // A second prompt is refused rather than merged into the running turn.
     assert!(matches!(
         session.prompt("more").await,
@@ -279,9 +303,18 @@ async fn steering_into_a_running_turn() {
 
     let running = tokio::spawn({
         let session = session.clone();
-        async move { session.prompt("[sleep 800]").await }
+        async move { session.prompt("[wait-steer]").await }
     });
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    recv_until(&mut rx, "waiting output", |k| {
+        matches!(
+            k,
+            SessionEventKind::Output {
+                stream: OutputStream::Text,
+                text,
+            } if text.contains("waiting")
+        )
+    })
+    .await;
     let message_id = MessageId::new();
     session
         .steer(message_id, &Prompt::text("STEER BANANA"))
@@ -387,7 +420,7 @@ async fn suspended_session_resumes_in_a_new_process() {
     let thread_id = session.session_id().to_owned();
     turn(&*session, &mut rx, "first").await;
     let (_, text, _) = turn(&*session, &mut rx, "second [pid]").await;
-    let old_pid = pid_of(&text);
+    let old_pid = pid_in(&text);
 
     session.suspend().await.unwrap();
     assert!(matches!(
@@ -406,7 +439,7 @@ async fn suspended_session_resumes_in_a_new_process() {
     );
     let (_, text, _) = turn(&*session, &mut rx, "[history] [pid]").await;
     assert!(text.contains("history=first|second [pid] "), "{text}");
-    assert_ne!(pid_of(&text), old_pid);
+    assert_ne!(pid_in(&text), old_pid);
     session.shutdown().await;
 
     let (unknown_spec, _rx) = spec(Opts::new(home.path(), work.path()));

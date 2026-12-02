@@ -1,7 +1,10 @@
 //! The ACP driver against the mock agent process.
 
+mod common;
+
 use std::time::Duration;
 
+use common::{MOCK_AGENT, wait_limit};
 use crossagents_core::{
     DriverSession, OutputStream, PermissionPolicy, SessionEvent, SessionEventKind, StopReason,
     ToolStatus,
@@ -11,7 +14,7 @@ use tokio::sync::mpsc;
 
 fn launch() -> AcpLaunch {
     AcpLaunch {
-        program: env!("CARGO_BIN_EXE_crossagents-mock-agent").into(),
+        program: MOCK_AGENT.into(),
         args: vec![],
         env: vec![],
         cwd: std::env::temp_dir(),
@@ -135,13 +138,28 @@ async fn permissions_follow_policy() {
 
 #[tokio::test]
 async fn interrupt_stops_a_running_turn() {
-    let (session, _rx) = start(PermissionPolicy::Bypass, None, None).await;
+    let (session, mut rx) = start(PermissionPolicy::Bypass, None, None).await;
     let session = std::sync::Arc::new(session);
     let turn = tokio::spawn({
         let session = session.clone();
         async move { session.prompt("[slow]").await }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(wait_limit(), async {
+        while let Some(event) = rx.recv().await {
+            if matches!(
+                event.kind,
+                SessionEventKind::Output {
+                    stream: OutputStream::Text,
+                    ref text,
+                } if text.contains("working")
+            ) {
+                return;
+            }
+        }
+        panic!("event channel closed before working output");
+    })
+    .await
+    .expect("timed out waiting for working output");
     session.interrupt().await.unwrap();
     let outcome = tokio::time::timeout(Duration::from_secs(5), turn)
         .await
@@ -175,8 +193,15 @@ async fn crash_is_reported() {
 async fn shutdown_is_not_reported_as_exit() {
     let (session, mut rx) = start(PermissionPolicy::Bypass, None, None).await;
     session.shutdown().await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let (_, others) = drain_text(&mut rx);
+    drop(session);
+    let mut others = Vec::new();
+    tokio::time::timeout(wait_limit(), async {
+        while let Some(event) = rx.recv().await {
+            others.push(event.kind);
+        }
+    })
+    .await
+    .expect("event channel did not close after shutdown");
     assert!(
         !others
             .iter()

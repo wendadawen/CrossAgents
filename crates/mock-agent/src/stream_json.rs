@@ -7,7 +7,8 @@
 //! Each turn answers `echo(model=<m>): <text>` after acting on these markers:
 //!
 //! - `[slow]`      keep the turn running until interrupted
-//! - `[sleep MS]`  keep the turn running for MS milliseconds
+//! - `[sleep MS]`  keep the turn running for MS milliseconds (woken early by a steer)
+//! - `[wait-steer]` keep the turn running until steered or interrupted
 //! - `[pid]`       say this process's id
 //! - `[cwd]`       say the process's working directory
 //! - `[compact]`   print the `compact_boundary` notice, as the CLI does when it compacts its
@@ -56,6 +57,8 @@ struct Mock {
     model: Mutex<String>,
     /// Woken by an `interrupt` control request.
     interrupt: Notify,
+    /// Woken when a steer arrives during a running turn.
+    steer_arrived: Notify,
     /// One turn at a time, as Claude Code runs them.
     turn: Mutex<()>,
     counter: AtomicU64,
@@ -247,17 +250,28 @@ impl Mock {
                 () = tokio::time::sleep(Duration::from_secs(600)) => {}
             }
         }
-        if !interrupted
-            && let Some(ms) = text
-                .split("[sleep ")
+        let wait = if text.contains("[wait-steer]") {
+            Some(("waiting ", 600_000))
+        } else {
+            text.split("[sleep ")
                 .nth(1)
                 .and_then(|rest| rest.split(']').next())
                 .and_then(|ms| ms.trim().parse::<u64>().ok())
+                .map(|ms| ("sleeping ", ms))
+        };
+        if !interrupted
+            && let Some((label, ms)) = wait
         {
-            self.say("sleeping ").await;
-            tokio::select! {
-                () = self.interrupt.notified() => interrupted = true,
-                () = tokio::time::sleep(Duration::from_millis(ms)) => {}
+            let steered = self.steer_arrived.notified();
+            tokio::pin!(steered);
+            steered.as_mut().enable();
+            self.say(label).await;
+            if self.steers.lock().await.is_empty() {
+                tokio::select! {
+                    () = self.interrupt.notified() => interrupted = true,
+                    () = &mut steered => {}
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                }
             }
         }
         if text.contains("[compact]") {
@@ -447,6 +461,7 @@ pub async fn run(args: Vec<String>) {
         session_id,
         model: Mutex::new(flag(&args, "--model").unwrap_or_else(|| "mock-default".into())),
         interrupt: Notify::new(),
+        steer_arrived: Notify::new(),
         turn: Mutex::new(()),
         counter: AtomicU64::new(0),
         turns: AtomicU64::new(0),
@@ -483,6 +498,7 @@ pub async fn run(args: Vec<String>) {
                         let uuid = message["uuid"].as_str().unwrap_or_default().to_owned();
                         let text = message_text(&message);
                         mock.steers.lock().await.push((uuid, text));
+                        mock.steer_arrived.notify_waiters();
                         return;
                     }
                     if queued {

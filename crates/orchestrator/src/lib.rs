@@ -62,7 +62,7 @@ pub use host::{AgentHost, ExpiringQuota, Route, RouteDecision, RouteMode};
 pub use landing::LandOutcome;
 pub use review::Changes;
 pub use verify::{ShellVerifier, Verifier};
-pub use workspace::{GitWorkspaces, InPlaceWorkspaces, WorkspaceProvider};
+pub use workspace::{GitWorkspaces, WorkspaceProvider};
 
 #[cfg(test)]
 mod tests_scheduling;

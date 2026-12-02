@@ -46,7 +46,7 @@ impl Relations {
     }
 
     /// The facts of one agent, as the MCP tools show them.
-    pub fn json(&self, agent: AgentId) -> serde_json::Value {
+    pub(crate) fn json(&self, agent: AgentId) -> serde_json::Value {
         serde_json::json!({
             "now": self.now.get(&agent),
         })

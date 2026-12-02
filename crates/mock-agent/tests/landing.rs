@@ -6,17 +6,9 @@ mod common;
 
 use std::path::Path;
 
-use common::{TestHub, git_repo};
-use crossagents_api_types::{EventKind, TaskStatus};
+use common::{TestHub, call, git_repo, setup_team, task_is, until_gone};
+use crossagents_api_types::TaskStatus;
 use serde_json::{Value, json};
-
-fn call(tool: &str, args: Value) -> String {
-    format!("[call {tool} {args}]")
-}
-
-fn task_is(key: &'static str, want: TaskStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    move |e| matches!(&e.kind, EventKind::TaskStatusChanged { key: k, to, .. } if k == key && *to == want)
-}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
@@ -79,17 +71,10 @@ async fn merged_run(
     run["id"].as_str().unwrap().to_owned()
 }
 
-async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
-    let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
-    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
-    (t, boss.id, coder.id)
-}
-
 #[tokio::test]
 async fn main_that_moved_cleanly_is_merged_in_before_landing() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
     let id = merged_run(&t, &mut w, boss, coder).await;
 
@@ -114,7 +99,7 @@ async fn main_that_moved_cleanly_is_merged_in_before_landing() {
 #[tokio::test]
 async fn a_conflict_with_main_becomes_a_task_and_lands_after_it() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
     let id = merged_run(&t, &mut w, boss, coder).await;
 
@@ -209,19 +194,13 @@ async fn a_conflict_with_main_becomes_a_task_and_lands_after_it() {
 #[tokio::test]
 async fn accepting_a_worker_cleans_its_tree_while_the_lead_stays() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
     let id = merged_run(&t, &mut w, boss, coder).await;
     let detail: Value = t.get(&format!("/v1/runs/{id}")).await.json().await.unwrap();
     let task = &detail["tasks"][0];
     let worker_tree = Path::new(task["worktree"].as_str().unwrap());
-    for _ in 0..100 {
-        if !worker_tree.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(!worker_tree.exists(), "accepted worker checkout goes");
+    until_gone(worker_tree).await;
     let lead = t.agent(detail["run"]["planner"].as_str().unwrap()).await;
     assert!(lead.cwd.join("a.txt").exists());
     assert!(lead.archived_at.is_none());
@@ -233,7 +212,7 @@ async fn the_landing_commit_is_the_repository_owners() {
     let repo = git_repo();
     git(repo.path(), &["config", "user.name", "Wen"]);
     git(repo.path(), &["config", "user.email", "wen@example.com"]);
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
     let id = merged_run(&t, &mut w, boss, coder).await;
 

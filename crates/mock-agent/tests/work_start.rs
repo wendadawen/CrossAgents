@@ -3,13 +3,9 @@
 
 mod common;
 
-use common::{TestHub, git_repo};
+use common::{TestHub, call, git_repo};
 use crossagents_api_types::{AgentStatus, EventKind};
 use serde_json::{Value, json};
-
-fn call(tool: &str, args: Value) -> String {
-    format!("[call {tool} {args}]")
-}
 
 /// The open Work card `lyra` put up.
 async fn card(t: &TestHub) -> Value {

@@ -7,8 +7,8 @@ mod common;
 
 use std::time::Duration;
 
-use common::{MOCK_AGENT, TestHub, crossagents_bin, hub_permit, mock_plugins, wait_limit};
-use crossagents_api_types::{Event, EventKind, StopReason};
+use common::{MOCK_AGENT, TestHub, crossagents_bin, hub_permit, mock_plugins, pid_in, wait_limit};
+use crossagents_api_types::{EventKind, StopReason};
 use crossagents_core::DriverKind;
 use crossagents_hub::{HubConfig, Paths};
 use crossagents_plugins::PluginConfig;
@@ -71,29 +71,6 @@ async fn leave(t: TestHub) -> tempfile::TempDir {
     t.hub.shutdown();
     t.hub.wait().await.unwrap();
     t.home
-}
-
-/// Every event so far.
-async fn history(t: &TestHub) -> Vec<Event> {
-    let text = t
-        .get("/v1/events?since=0&follow=false")
-        .await
-        .text()
-        .await
-        .unwrap();
-    text.lines()
-        .filter_map(|l| l.strip_prefix("data:"))
-        .filter_map(|d| serde_json::from_str(d.trim_start()).ok())
-        .collect()
-}
-
-fn pid_in(output: &str) -> String {
-    output
-        .split("pid=")
-        .nth(1)
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or_else(|| panic!("no pid in {output}"))
-        .to_owned()
 }
 
 async fn add_codex(t: &TestHub) -> crossagents_core::Agent {
@@ -172,7 +149,7 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
     assert_eq!(adopted["status"], "running", "{adopted}");
     let deadline = std::time::Instant::now() + wait_limit();
     let (events, completed) = loop {
-        let events = history(&t).await;
+        let events = t.events("").await;
         let completed = events.iter().find_map(|e| match &e.kind {
             EventKind::AgentTurnCompleted {
                 message_id,
@@ -248,10 +225,30 @@ async fn host_died_is_interrupted() {
     if let Some(pid) = records[0].child_pid {
         kill(pid);
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let deadline = tokio::time::Instant::now() + wait_limit();
+    for pid in std::iter::once(records[0].host_pid).chain(records[0].child_pid) {
+        while alive(pid) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "pid {pid} still alive after kill"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    while tokio::net::TcpStream::connect(("127.0.0.1", records[0].port))
+        .await
+        .is_ok()
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "host port {} still accepting after kill",
+            records[0].port
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     let t = start(home).await;
-    let events = history(&t).await;
+    let events = t.events("").await;
     let completed = events.iter().find_map(|e| match &e.kind {
         EventKind::AgentTurnCompleted {
             message_id,
@@ -303,4 +300,34 @@ fn kill(pid: u32) {
             .status()
     };
     let _ = status;
+}
+
+fn alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
+    } else {
+        let kill_ok = std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !kill_ok {
+            return false;
+        }
+        // `host_pid` is a direct child of this test process, so after SIGKILL it remains a
+        // zombie (`Z`) until this process exits; treat zombies as gone.
+        !std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout)
+                        .trim_start()
+                        .starts_with('Z')
+            })
+    }
 }

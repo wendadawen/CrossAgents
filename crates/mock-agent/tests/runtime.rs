@@ -2,13 +2,9 @@
 
 mod common;
 
-use common::{TestHub, types};
+use common::{TestHub, turn_completed, types};
 use crossagents_api_types::{AgentStatus, EventKind, StopReason};
 use serde_json::{Value, json};
-
-fn turn_completed(e: &crossagents_api_types::Event) -> bool {
-    matches!(e.kind, EventKind::AgentTurnCompleted { .. })
-}
 
 #[tokio::test]
 async fn send_starts_agent_and_streams_answer() {
@@ -20,7 +16,7 @@ async fn send_starts_agent_and_streams_answer() {
     let sent = t.send(alice_id, "hello there").await;
     assert_eq!(sent["queued"], false);
 
-    let done = w.until("turn completed", turn_completed).await;
+    let done = w.turn_completed().await;
     let EventKind::AgentTurnCompleted {
         stop_reason,
         message_id,
@@ -374,7 +370,7 @@ async fn transcript_groups_the_conversation_by_turn() {
     let erin = t.add_agent("erin", None).await;
     let mut w = t.watch().await;
     let sent = t.send(dave_id, "first").await;
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
     t.send(erin.id, "not dave's").await;
     w.until("erin's turn completed", turn_completed).await;
 
@@ -482,21 +478,11 @@ async fn events_can_be_filtered_by_agent() {
     let gina = t.add_agent("gina", None).await;
     let mut w = t.watch().await;
     t.send(frank.id, "a").await;
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
     t.send(gina.id, "b").await;
     w.until("gina's turn completed", turn_completed).await;
 
-    let body = t
-        .get(&format!("/v1/events?agent={}&follow=false", frank.id))
-        .await
-        .text()
-        .await
-        .unwrap();
-    let events: Vec<crossagents_api_types::Event> = body
-        .lines()
-        .filter_map(|l| l.strip_prefix("data:"))
-        .map(|d| serde_json::from_str(d.trim()).unwrap())
-        .collect();
+    let events = t.events(&format!("agent={}&follow=false", frank.id)).await;
     assert!(events.iter().any(turn_completed));
     assert!(events.iter().all(|e| e.kind.agent_id() == Some(frank.id)));
 

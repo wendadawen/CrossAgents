@@ -209,15 +209,14 @@ impl Orchestrator {
             }
         }
         run.config.max_attempts = run.config.max_attempts.max(1);
-        let reused = previous
-            .as_ref()
-            .is_some_and(|old| old.works_in_checkout() && self.integration_path(old).exists());
         // The previous round's checkout can be gone (an explicit cleanup released it): the
-        // round still starts from its branch, but the lead's session lived in a directory
-        // that no longer exists, so a copy continues there instead of moving it.
-        let previous_home = previous
-            .as_ref()
-            .is_some_and(|old| old.works_in_checkout() && self.integration_path(old).exists());
+        // round still starts from its branch, but cannot reuse that directory.
+        let reused = match previous.as_ref().filter(|old| old.works_in_checkout()) {
+            Some(old) => tokio::fs::try_exists(self.integration_path(old))
+                .await
+                .unwrap_or(false),
+            None => false,
+        };
         if reused {
             // Claim the same session before touching its checkout. No place/copy is needed.
             self.lead_self(&run, &planner, restore, source.is_some())
@@ -273,7 +272,7 @@ impl Orchestrator {
             self.claim_in_place(&run, &planner).await
         } else if reused {
             Ok((planner.clone(), false))
-        } else if (previous.is_some() && previous_home) || fresh == Some(false) {
+        } else if fresh == Some(false) {
             self.lead_self(&run, &planner, restore, source.is_some())
                 .await
         } else if fresh == Some(true) {

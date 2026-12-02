@@ -3,25 +3,9 @@
 
 mod common;
 
-use common::{TestHub, Watcher, native_plugin_with};
+use common::{TestHub, native_plugin_with};
 use crossagents_api_types::{EventKind, MessageId, QueuedReason};
 use serde_json::{Value, json};
-
-/// Waits for an `agent.output` whose text contains `needle`.
-async fn output_with(w: &mut Watcher, needle: &str) {
-    w.until(
-        needle,
-        |e| matches!(&e.kind, EventKind::AgentOutput { text, .. } if text.contains(needle)),
-    )
-    .await;
-}
-
-async fn turn_completed(w: &mut Watcher) {
-    w.until("turn completed", |e| {
-        matches!(&e.kind, EventKind::AgentTurnCompleted { .. })
-    })
-    .await;
-}
 
 fn message_id(body: &Value) -> MessageId {
     body["message_id"].as_str().unwrap().parse().unwrap()
@@ -36,7 +20,7 @@ async fn a_queued_send_says_what_it_waits_for() {
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first [slow]").await;
-    output_with(&mut w, "working").await;
+    w.output_with("working").await;
 
     let second = t.send(&agent.id.to_string(), "SECOND PEAR").await;
     assert_eq!(second["queued"], true, "{second}");
@@ -56,8 +40,8 @@ async fn a_message_steers_into_the_running_turn() {
     let agent = t.add_native("Nova", t.home.path()).await;
     let mut w = t.watch().await;
 
-    t.send(&agent.id.to_string(), "first [sleep 3000]").await;
-    output_with(&mut w, "sleeping").await;
+    t.send(&agent.id.to_string(), "first [wait-steer]").await;
+    w.output_with("waiting").await;
 
     let resp = t
         .post(
@@ -80,7 +64,7 @@ async fn a_message_steers_into_the_running_turn() {
         matches!(&e.kind, EventKind::AgentSteerRead { message_id, .. } if *message_id == id)
     })
     .await;
-    turn_completed(&mut w).await;
+    w.turn_completed().await;
 
     let output = w.output();
     assert!(output.contains("first") && output.contains("STEER KIWI"), "{output}");
@@ -115,7 +99,7 @@ async fn a_driver_without_steer_queues_with_its_reason() {
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first [slow]").await;
-    output_with(&mut w, "working").await;
+    w.output_with("working").await;
 
     let resp = t
         .post(
@@ -156,8 +140,8 @@ async fn a_driver_without_steer_queues_with_its_reason() {
         .post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
         .await;
     assert_eq!(resp.status(), 204, "{}", resp.text().await.unwrap());
-    output_with(&mut w, "QUEUED PEAR").await;
-    turn_completed(&mut w).await;
+    w.output_with("QUEUED PEAR").await;
+    w.turn_completed().await;
     assert!(
         !w.seen
             .iter()
@@ -175,7 +159,7 @@ async fn a_steer_after_the_turn_ended_says_no_active_turn() {
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first").await;
-    turn_completed(&mut w).await;
+    w.turn_completed().await;
 
     let resp = t
         .post(
@@ -206,8 +190,8 @@ async fn a_steer_after_the_turn_ended_says_no_active_turn() {
     );
 
     // It is the next turn, read by the model.
-    output_with(&mut w, "NEXT PLUM").await;
-    turn_completed(&mut w).await;
+    w.output_with("NEXT PLUM").await;
+    w.turn_completed().await;
 }
 
 /// A steer the CLI cannot take (its stdin is gone) is a visible failure: the response says
@@ -222,7 +206,7 @@ async fn a_failed_steer_write_is_shown_and_never_queued() {
     t.send(&agent.id.to_string(), "first [slow]").await;
     // The mock stopped reading its input when it took this message: the steer below
     // cannot be written into it.
-    output_with(&mut w, "working").await;
+    w.output_with("working").await;
 
     let resp = t
         .post(
@@ -266,7 +250,7 @@ async fn a_failed_steer_write_is_shown_and_never_queued() {
     })
     .await;
     t.send(&agent.id.to_string(), "after failure").await;
-    output_with(&mut w, "after failure").await;
+    w.output_with("after failure").await;
     assert!(!w.output().contains("WREN"), "{}", w.output());
 }
 
@@ -293,7 +277,7 @@ async fn the_same_client_message_id_twice_is_one_message() {
     );
     assert_eq!(repeat["queued"], first["queued"], "{first} {repeat}");
 
-    turn_completed(&mut w).await;
+    w.turn_completed().await;
     // One turn in the conversation, and the model read the words once.
     let transcript: Value = t
         .get(&format!("/v1/agents/{}/transcript", agent.id))
@@ -334,7 +318,7 @@ async fn a_repeat_after_it_started_is_the_first_message() {
         .await
         .unwrap();
     let id = message_id(&first);
-    output_with(&mut w, "RUNNING FIG").await;
+    w.output_with("RUNNING FIG").await;
 
     let repeat: Value = t
         .post(
@@ -348,7 +332,7 @@ async fn a_repeat_after_it_started_is_the_first_message() {
     assert_eq!(message_id(&repeat), id, "{first} {repeat}");
     assert_eq!(repeat["queued"], first["queued"], "{first} {repeat}");
 
-    turn_completed(&mut w).await;
+    w.turn_completed().await;
     let transcript: Value = t
         .get(&format!("/v1/agents/{}/transcript", agent.id))
         .await
@@ -382,7 +366,7 @@ async fn send_now_promotes_the_waiting_message_in_place() {
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first [slow]").await;
-    output_with(&mut w, "working").await;
+    w.output_with("working").await;
     let second = t.send(&agent.id.to_string(), "SECOND PEAR").await;
     let third = t.send(&agent.id.to_string(), "THIRD PLUM").await;
     let third_id = message_id(&third);
@@ -403,8 +387,8 @@ async fn send_now_promotes_the_waiting_message_in_place() {
 
     // The running turn is interrupted, and the promoted message is the next turn: it runs
     // before the one that was ahead of it.
-    output_with(&mut w, "THIRD PLUM").await;
-    output_with(&mut w, "SECOND PEAR").await;
+    w.output_with("THIRD PLUM").await;
+    w.output_with("SECOND PEAR").await;
     let output = w.output();
     assert!(
         output.find("THIRD PLUM") < output.find("SECOND PEAR"),
@@ -440,7 +424,7 @@ async fn send_now_on_a_started_message_is_a_conflict() {
 
     let first = t.send(&agent.id.to_string(), "first [slow]").await;
     let first_id = message_id(&first);
-    output_with(&mut w, "working").await;
+    w.output_with("working").await;
     t.send(&agent.id.to_string(), "SECOND PEAR").await;
 
     let resp = t
@@ -459,5 +443,5 @@ async fn send_now_on_a_started_message_is_a_conflict() {
         .post(&format!("/v1/agents/{}/cancel", agent.id), json!({}))
         .await;
     assert_eq!(resp.status(), 204, "{}", resp.text().await.unwrap());
-    output_with(&mut w, "SECOND PEAR").await;
+    w.output_with("SECOND PEAR").await;
 }

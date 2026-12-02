@@ -9,13 +9,9 @@ mod common;
 
 use std::path::Path;
 
-use common::{TestHub, git_repo, types};
+use common::{TestHub, call, git_repo, run_status_is, setup_team, task_is, types};
 use crossagents_api_types::{EventKind, RunStatus, TaskStatus};
 use serde_json::{Value, json};
-
-fn call(tool: &str, args: Value) -> String {
-    format!("[call {tool} {args}]")
-}
 
 /// The planner's step after a task is reported: accept it. Most tasks here have no checks, so
 /// the accept is a forced one: it says why it takes the work unverified.
@@ -85,25 +81,6 @@ async fn start_run(
     run["id"].as_str().unwrap().to_owned()
 }
 
-async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
-    let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
-    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
-    (t, boss.id, coder.id)
-}
-
-fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    let id = id.to_owned();
-    move |e| {
-        matches!(&e.kind, EventKind::RunStatusChanged { id: rid, to, .. }
-            if rid.to_string() == id && *to == want)
-    }
-}
-
-fn task_is(key: &'static str, want: TaskStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    move |e| matches!(&e.kind, EventKind::TaskStatusChanged { key: k, to, .. } if k == key && *to == want)
-}
-
 fn git_show(repo: &Path, spec: &str) -> String {
     let out = std::process::Command::new("git")
         .args(["show", spec])
@@ -120,7 +97,7 @@ async fn detail(t: &TestHub, id: &str) -> Value {
 #[tokio::test]
 async fn the_planner_accepts_what_workers_report() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
 
     let mut a = task("a", goal("[write a.txt=alpha]", "wrote a"), &[]);
@@ -225,7 +202,7 @@ async fn the_planner_accepts_what_workers_report() {
 #[tokio::test]
 async fn rework_sends_the_task_back_with_notes() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
 
     let rework = call(
@@ -267,7 +244,7 @@ async fn rework_sends_the_task_back_with_notes() {
 #[tokio::test]
 async fn questions_go_to_the_issuer_and_answers_come_back() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
 
     // The planner's answer carries the worker's next steps; the question carries the answer.
@@ -306,7 +283,7 @@ async fn questions_go_to_the_issuer_and_answers_come_back() {
 #[tokio::test]
 async fn a_reviewer_judges_and_the_issuer_decides() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let critic = t
         .add_agent_in("critic", Some("opus"), repo.path())
         .await;
@@ -366,7 +343,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
 #[tokio::test]
 async fn reject_then_cancel() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
 
     let plan = json!([task("f", goal("[write f.txt=1]", "done"), &[])]);
@@ -404,7 +381,7 @@ async fn reject_then_cancel() {
 #[tokio::test]
 async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     let repo = git_repo();
-    let (t, boss, coder) = setup(repo.path()).await;
+    let (t, boss, coder) = setup_team(repo.path()).await;
     let mut w = t.watch().await;
 
     let close = format!(

@@ -10,10 +10,6 @@ use crossagents_core::DriverKind;
 use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
 
-fn turn_completed(e: &crossagents_api_types::Event) -> bool {
-    matches!(e.kind, EventKind::AgentTurnCompleted { .. })
-}
-
 #[tokio::test]
 async fn dangerous_commands_wait_for_the_person() {
     let t = TestHub::start_with(|config| {
@@ -41,7 +37,7 @@ async fn dangerous_commands_wait_for_the_person() {
 
     // Safe: allowed at once, nobody asked.
     t.send(cx_id, "[tool cargo test --workspace]").await;
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
     assert!(w.output().contains("permission=accept"), "{}", w.output());
     assert!(
         !w.seen
@@ -69,7 +65,7 @@ async fn dangerous_commands_wait_for_the_person() {
         .await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     while w.output().matches("permission=").count() < 2 {
-        w.until("turn completed", turn_completed).await;
+        w.turn_completed().await;
     }
     assert!(
         last_permission(&w.output()).starts_with("decline"),
@@ -98,7 +94,7 @@ async fn dangerous_commands_wait_for_the_person() {
         .unwrap();
     assert_eq!(answered["status"], "answered");
     while w.output().matches("permission=").count() < 3 {
-        w.until("turn completed", turn_completed).await;
+        w.turn_completed().await;
     }
     assert!(
         last_permission(&w.output()).starts_with("accept"),

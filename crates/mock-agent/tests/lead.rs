@@ -5,21 +5,9 @@ mod common;
 
 use std::path::Path;
 
-use common::{TestHub, git_repo};
+use common::{TestHub, call, git_repo, run_status_is, setup_lead, until_gone};
 use crossagents_api_types::{EventKind, RunStatus};
 use serde_json::{Value, json};
-
-fn call(tool: &str, args: Value) -> String {
-    format!("[call {tool} {args}]")
-}
-
-fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
-    let id = id.to_owned();
-    move |e| {
-        matches!(&e.kind, EventKind::RunStatusChanged { id: rid, to, .. }
-            if rid.to_string() == id && *to == want)
-    }
-}
 
 /// Starts a run led by `boss` with no worker given; returns the run.
 async fn start(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
@@ -89,21 +77,6 @@ async fn until_back(repo: &Path, dir: &Path, file: &str) {
     }
 }
 
-/// Waits for a directory to be removed (archiving or deleting a lead removes what the run
-/// left, from the event that announces it).
-async fn until_gone(dir: &Path) {
-    let deadline = tokio::time::Instant::now() + common::wait_limit();
-    loop {
-        if !dir.exists() {
-            return;
-        }
-        if tokio::time::Instant::now() > deadline {
-            panic!("{} is still there", dir.display());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-}
-
 /// Starts a run led by a fresh copy of `boss` (archived when the run lands).
 async fn start_fresh(t: &TestHub, planner: crossagents_core::AgentId, request: String) -> Value {
     let resp = t
@@ -116,16 +89,10 @@ async fn start_fresh(t: &TestHub, planner: crossagents_core::AgentId, request: S
     resp.json().await.unwrap()
 }
 
-async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId) {
-    let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
-    (t, boss.id)
-}
-
 #[tokio::test]
 async fn the_lead_changes_the_run_branch_and_it_lands() {
     let repo = git_repo();
-    let (t, boss) = setup(repo.path()).await;
+    let (t, boss) = setup_lead(repo.path()).await;
     let mut w = t.watch().await;
 
     let request = format!(
@@ -219,7 +186,7 @@ async fn the_projects_checks_hold_back_run_finish() {
     };
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "checks"]);
-    let (t, boss) = setup(repo.path()).await;
+    let (t, boss) = setup_lead(repo.path()).await;
     let mut w = t.watch().await;
 
     // The first close is refused (no ok.txt yet); after the fix the second goes through.
@@ -274,7 +241,7 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
     git_out(repo.path(), &["add", "staged.txt"]);
     std::fs::write(repo.path().join("README.md"), "edited by the person\n").unwrap();
     let head = git_out(repo.path(), &["rev-parse", "HEAD"]);
-    let (t, boss) = setup(repo.path()).await;
+    let (t, boss) = setup_lead(repo.path()).await;
     let boss = boss.to_string();
     let mut w = t.watch().await;
 
@@ -355,7 +322,7 @@ async fn a_lead_in_place_keeps_the_directory_branch_and_index_as_they_are() {
 #[tokio::test]
 async fn archiving_the_lead_clears_its_checkout_and_restoring_brings_it_back() {
     let repo = git_repo();
-    let (t, boss) = setup(repo.path()).await;
+    let (t, boss) = setup_lead(repo.path()).await;
     let mut w = t.watch().await;
 
     // A fresh copied lead works in the run's checkout and is archived automatically on land.

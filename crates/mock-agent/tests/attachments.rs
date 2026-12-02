@@ -6,13 +6,8 @@
 mod common;
 
 use common::{MOCK_AGENT, TestHub};
-use crossagents_api_types::EventKind;
 use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
-
-fn turn_completed(e: &crossagents_api_types::Event) -> bool {
-    matches!(e.kind, EventKind::AgentTurnCompleted { .. })
-}
 
 #[tokio::test]
 async fn files_travel_with_a_message() {
@@ -35,7 +30,7 @@ async fn files_travel_with_a_message() {
         )
         .await;
     assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
 
     // The agent got the text file inline and the image as an image block.
     let output = w.output();
@@ -151,7 +146,7 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
             .status(),
         202
     );
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
     let transcript: Value = t
         .get(&format!("/v1/agents/{bob_id}/transcript"))
         .await
@@ -352,7 +347,7 @@ async fn files_given_with_a_run_reach_its_lead() {
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-    w.until("kickoff answered", turn_completed).await;
+    w.turn_completed().await;
     let output = w.output();
     assert!(
         output.contains("Make it look like the screenshot."),
@@ -413,7 +408,7 @@ async fn a_standalone_chat_is_offered_and_carried_on_with_files() {
         )
         .await;
     assert_eq!(resp.status(), 202, "{}", resp.text().await.unwrap());
-    w.until("turn completed", turn_completed).await;
+    w.turn_completed().await;
     let output = w.output();
     assert!(
         output.contains("<file name=\"notes.md\">\nnotes\n</file>"),

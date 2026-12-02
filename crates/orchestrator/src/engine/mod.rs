@@ -101,7 +101,7 @@ impl NotReady {
     }
 
     /// Whether picking the session can still work. Only `Archived` can.
-    pub fn can_use(self) -> bool {
+    pub(crate) fn can_use(self) -> bool {
         matches!(self, Self::Archived)
     }
 }
@@ -274,7 +274,7 @@ impl Orchestrator {
         })
     }
 
-    pub fn store(&self) -> &Arc<dyn Store> {
+    pub(crate) fn store(&self) -> &Arc<dyn Store> {
         &self.store
     }
 

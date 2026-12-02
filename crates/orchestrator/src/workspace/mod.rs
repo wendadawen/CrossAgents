@@ -147,7 +147,7 @@ pub enum Synced {
 /// [`WorkspaceProvider`] for a directory outside version control: every task works in the
 /// directory itself, so there is nothing to create, commit, merge, land or remove.
 #[derive(Debug, Clone, Default)]
-pub struct InPlaceWorkspaces;
+pub(crate) struct InPlaceWorkspaces;
 
 const NOT_VERSIONED: &str =
     "this directory is not under version control, so there is no diff; read the files instead";

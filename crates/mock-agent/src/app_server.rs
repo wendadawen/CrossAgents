@@ -5,7 +5,8 @@
 //! Each turn answers `echo(model=<m>,effort=<e>): <text>` after acting on these markers:
 //!
 //! - `[slow]`      keep the turn running until interrupted
-//! - `[sleep MS]`  keep the turn running for MS milliseconds
+//! - `[sleep MS]`  keep the turn running for MS milliseconds (woken early by a steer)
+//! - `[wait-steer]` keep the turn running until steered or interrupted
 //! - `[tool]`      ask for command approval, then say `permission=<decision>`; `[tool CMD]`
 //!   asks about the command CMD
 //! - `[write P=C]` write file P (relative to the thread's cwd), report a file change and diff
@@ -36,9 +37,10 @@ use tokio::sync::{Mutex, Notify};
 
 struct Active {
     turn_id: String,
-    interrupt: Arc<Notify>,
+    interrupt: Notify,
+    steer_arrived: Notify,
     /// Inputs steered into the turn, read at its next boundary.
-    steers: Arc<Mutex<Vec<String>>>,
+    steers: Mutex<Vec<String>>,
 }
 
 struct MockAppServer {
@@ -46,7 +48,7 @@ struct MockAppServer {
     peer_ready: Notify,
     home: PathBuf,
     threads: Mutex<HashMap<String, Value>>,
-    active: Mutex<HashMap<String, Active>>,
+    active: Mutex<HashMap<String, Arc<Active>>>,
     counter: AtomicU64,
     /// `--slow-steer`: how long `turn/steer` takes to answer.
     slow_steer: u64,
@@ -251,24 +253,17 @@ impl MockAppServer {
         thread["tierSent"] = params.get("serviceTier").is_some().into();
         drop(threads);
         let turn_id = self.new_id("turn");
-        let interrupt = Arc::new(Notify::new());
-        let steers = Arc::new(Mutex::new(Vec::new()));
-        active.insert(
-            thread_id.clone(),
-            Active {
-                turn_id: turn_id.clone(),
-                interrupt: interrupt.clone(),
-                steers: steers.clone(),
-            },
-        );
+        let run = Arc::new(Active {
+            turn_id: turn_id.clone(),
+            interrupt: Notify::new(),
+            steer_arrived: Notify::new(),
+            steers: Mutex::default(),
+        });
+        active.insert(thread_id.clone(), run.clone());
         drop(active);
         tokio::spawn({
             let this = self.clone();
-            let turn_id = turn_id.clone();
-            async move {
-                this.run_turn(thread_id, turn_id, text, interrupt, steers)
-                    .await
-            }
+            async move { this.run_turn(thread_id, run, text).await }
         });
         Ok(json!({ "turn": { "id": turn_id, "status": "inProgress", "items": [] } }))
     }
@@ -281,7 +276,7 @@ impl MockAppServer {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let (turn_id, steers) = {
+        let running = {
             let active = self.active.lock().await;
             let Some(running) = active.get(&thread_id) else {
                 return Err(rpc_error("no active turn to steer"));
@@ -292,15 +287,16 @@ impl MockAppServer {
             {
                 return Err(rpc_error(format!("turn {expected} has ended")));
             }
-            (running.turn_id.clone(), running.steers.clone())
+            running.clone()
         };
-        steers.lock().await.push(text);
+        running.steers.lock().await.push(text);
         if self.slow_steer > 0 {
             // The caller waits for this answer; what the turn writes meanwhile still comes.
-            self.say(&thread_id, &turn_id, "still working ").await;
+            self.say(&thread_id, &running.turn_id, "still working ").await;
             tokio::time::sleep(Duration::from_millis(self.slow_steer)).await;
         }
-        Ok(json!({ "turnId": turn_id }))
+        running.steer_arrived.notify_waiters();
+        Ok(json!({ "turnId": running.turn_id }))
     }
 
     async fn say(&self, thread_id: &str, turn_id: &str, text: &str) {
@@ -311,16 +307,9 @@ impl MockAppServer {
         .await;
     }
 
-    async fn run_turn(
-        &self,
-        thread_id: String,
-        turn_id: String,
-        mut text: String,
-        interrupt: Arc<Notify>,
-        steers: Arc<Mutex<Vec<String>>>,
-    ) {
+    async fn run_turn(&self, thread_id: String, active: Arc<Active>, mut text: String) {
         let tid = thread_id.as_str();
-        let uid = turn_id.as_str();
+        let uid = active.turn_id.as_str();
         self.notify(
             "thread/status/changed",
             json!({ "threadId": tid, "status": { "type": "active", "activeFlags": [] } }),
@@ -346,25 +335,37 @@ impl MockAppServer {
         if text.contains("[slow]") {
             self.say(tid, uid, "working ").await;
             tokio::select! {
-                _ = interrupt.notified() => status = "interrupted",
-                _ = tokio::time::sleep(Duration::from_secs(600)) => {}
+                () = active.interrupt.notified() => status = "interrupted",
+                () = tokio::time::sleep(Duration::from_secs(600)) => {}
             }
         }
-        if let Some(ms) = text
-            .split("[sleep ")
-            .nth(1)
-            .and_then(|rest| rest.split(']').next())
-            .and_then(|ms| ms.trim().parse::<u64>().ok())
+        let wait = if text.contains("[wait-steer]") {
+            Some(("waiting ", 600_000))
+        } else {
+            text.split("[sleep ")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .and_then(|ms| ms.trim().parse::<u64>().ok())
+                .map(|ms| ("sleeping ", ms))
+        };
+        if status == "completed"
+            && let Some((label, ms)) = wait
         {
-            self.say(tid, uid, "sleeping ").await;
-            tokio::select! {
-                _ = interrupt.notified() => status = "interrupted",
-                _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
+            let steered = active.steer_arrived.notified();
+            tokio::pin!(steered);
+            steered.as_mut().enable();
+            self.say(tid, uid, label).await;
+            if active.steers.lock().await.is_empty() {
+                tokio::select! {
+                    () = active.interrupt.notified() => status = "interrupted",
+                    () = &mut steered => {}
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                }
             }
         }
         if status == "completed" {
             // The model reads what was steered in at this boundary.
-            let read: Vec<String> = steers.lock().await.drain(..).collect();
+            let read: Vec<String> = active.steers.lock().await.drain(..).collect();
             for steer in read {
                 self.say(tid, uid, &format!("steered {steer} ")).await;
                 text.push_str("\n[steered] ");

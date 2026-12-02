@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
-use crossagents_api_types::{Agent, Event, EventKind};
+use crossagents_api_types::{Agent, Event, EventKind, RunStatus, TaskStatus};
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_plugins::PluginConfig;
 use futures::StreamExt;
@@ -387,6 +387,17 @@ impl TestHub {
         resp.json().await.unwrap()
     }
 
+    /// Reads SSE events from `/v1/events` (pass `""` for the full history).
+    pub async fn events(&self, query: &str) -> Vec<Event> {
+        let path = if query.is_empty() {
+            "/v1/events?since=0&follow=false".to_owned()
+        } else {
+            format!("/v1/events?{query}")
+        };
+        let text = self.get(&path).await.text().await.unwrap();
+        parse_sse_events(&text)
+    }
+
     /// Starts collecting events published from now on.
     pub async fn watch(&self) -> Watcher {
         let resp = self
@@ -404,12 +415,8 @@ impl TestHub {
                 buf.push_str(&String::from_utf8_lossy(&chunk));
                 while let Some(end) = buf.find("\n\n") {
                     let block: String = buf.drain(..end + 2).collect();
-                    for line in block.lines() {
-                        if let Some(data) = line.strip_prefix("data:")
-                            && let Ok(event) = serde_json::from_str::<Event>(data.trim_start())
-                        {
-                            let _ = tx.send(event);
-                        }
+                    for event in parse_sse_events(&block) {
+                        let _ = tx.send(event);
                     }
                 }
             }
@@ -419,6 +426,71 @@ impl TestHub {
             seen: Vec::new(),
             claimed: Default::default(),
         }
+    }
+}
+
+pub fn parse_sse_events(body: &str) -> Vec<Event> {
+    body.lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .filter_map(|d| serde_json::from_str(d.trim_start()).ok())
+        .collect()
+}
+
+pub fn turn_completed(e: &Event) -> bool {
+    matches!(e.kind, EventKind::AgentTurnCompleted { .. })
+}
+
+pub fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&Event) -> bool {
+    let id = id.to_owned();
+    move |e| {
+        matches!(&e.kind, EventKind::RunStatusChanged { id: rid, to, .. }
+            if rid.to_string() == id && *to == want)
+    }
+}
+
+pub fn task_is(key: &'static str, want: TaskStatus) -> impl Fn(&Event) -> bool {
+    move |e| matches!(&e.kind, EventKind::TaskStatusChanged { key: k, to, .. } if k == key && *to == want)
+}
+
+pub fn call(tool: &str, args: Value) -> String {
+    format!("[call {tool} {args}]")
+}
+
+pub fn pid_in(output: &str) -> String {
+    output
+        .split("pid=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no pid in {output}"))
+        .to_owned()
+}
+
+pub async fn setup_lead(repo: &std::path::Path) -> (TestHub, crossagents_core::AgentId) {
+    let t = TestHub::start().await;
+    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
+    (t, boss.id)
+}
+
+pub async fn setup_team(
+    repo: &std::path::Path,
+) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
+    let (t, boss) = setup_lead(repo).await;
+    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
+    (t, boss, coder.id)
+}
+
+pub async fn until_gone(dir: &std::path::Path) {
+    let deadline = tokio::time::Instant::now() + wait_limit();
+    loop {
+        if !dir.exists() {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} is still there",
+            dir.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -461,6 +533,19 @@ impl Watcher {
             return event.clone();
         }
         self.until(what, pred).await
+    }
+
+    pub async fn turn_completed(&mut self) -> Event {
+        self.until("turn completed", turn_completed).await
+    }
+
+    /// Waits for an `agent.output` whose text contains `needle`.
+    pub async fn output_with(&mut self, needle: &str) -> Event {
+        self.until(
+            needle,
+            |e| matches!(&e.kind, EventKind::AgentOutput { text, .. } if text.contains(needle)),
+        )
+        .await
     }
 
     /// Concatenated `agent.output` text seen so far.
