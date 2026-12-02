@@ -477,7 +477,6 @@ body.col-resizing iframe, body.col-resizing webview { pointer-events: none; }
 .composer-bar-chips > * { flex-shrink: 0; }
 .composer-bar-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .composer .send { border-radius: var(--radius-full); width: var(--hit); height: var(--hit); padding: 0; display: grid; place-items: center; }
-.composer-hint { max-width: 780px; margin: 6px auto 0; font-size: var(--text-xs); color: var(--muted); text-align: center; }
 /* @ in a composer (src/mention.tsx): the menu opens above the box, from its left edge. */
 .mention-menu { left: 0; min-width: min(280px, calc(100vw - var(--space-4))); max-width: min(320px, calc(100vw - var(--space-4))); max-height: min(320px, 42dvh); }
 /* / in a composer (src/slash.tsx): the same menu, each row starting with the command's name. */

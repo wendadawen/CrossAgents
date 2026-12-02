@@ -27,7 +27,7 @@ import { ModelEffortPicks } from "../modelPick";
 import { sendMessage } from "../outbox";
 import { StateWord } from "../parts";
 import { useSlash, type SlashMenuGroup } from "../slash";
-import { ErrorBox, Icon, Vendor } from "../ui";
+import { ErrorBox, Icon, InfoTip, Vendor } from "../ui";
 import { PlanTasks, usePlanApproval } from "./Run";
 import { refusedTasks } from "../lib/unusable";
 
@@ -265,32 +265,45 @@ export function Composer({
             ) : (
               <ModelEffortPicks agent={agent} />
             )}
+            {compact.busy && <span className="muted small">压缩中…</span>}
           </div>
-          <div className="composer-bar-actions">
-            {agent.plugin !== "external" && files.picker}
-            {/* One button: stop while it works and nothing is typed, else send (which queues). */}
-            {canInterrupt && !draft.trim() && !files.held.length ? (
-              <button type="button" className="primary send" onClick={interrupt} title="打断 AI 当前这轮输出，保留会话与排队消息（Esc）" aria-label="停止回复">
-                <Icon name="stop" size={14} />
-              </button>
-            ) : (
-              <button type="button" className="primary send" disabled={busy || (!draft.trim() && !files.held.length)} onClick={() => send()} title="发送" aria-label="发送">
-                <Icon name="send" size={16} />
-              </button>
-            )}
-          </div>
+          {(() => {
+            const shortcutHint =
+              narrow && touch
+                ? ""
+                : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
+            return (
+              <div className="composer-bar-actions">
+                {shortcutHint && <InfoTip label="快捷键说明" text={shortcutHint} />}
+                {agent.plugin !== "external" && files.picker}
+                {/* One button: stop while it works and nothing is typed, else send (which queues). */}
+                {canInterrupt && !draft.trim() && !files.held.length ? (
+                  <button
+                    type="button"
+                    className="primary send"
+                    onClick={interrupt}
+                    title={shortcutHint || "打断 AI 当前这轮输出，保留会话与排队消息（Esc）"}
+                    aria-label="停止回复"
+                  >
+                    <Icon name="stop" size={14} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary send"
+                    disabled={busy || (!draft.trim() && !files.held.length)}
+                    onClick={() => send()}
+                    title={shortcutHint || "发送"}
+                    aria-label="发送"
+                  >
+                    <Icon name="send" size={16} />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
-      {(() => {
-        // A phone says only what is under way (压缩中): how sending queues is already in the placeholder.
-        const hintText = compact.busy
-          ? "压缩中…"
-          : narrow && touch
-            ? ""
-            : composerHint({ state: delivery.state, steer, interrupt: canInterrupt, platform: shortcutPlatform, touch });
-        if (!hintText) return null;
-        return <div className="composer-hint">{hintText}</div>;
-      })()}
     </div>
   );
 }

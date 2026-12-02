@@ -199,7 +199,8 @@ export interface CrossAgentsBridge {
    * Opens a file of a scope (`scope` is its API prefix, e.g. `/v1/agents/Rex`; `path` is relative
    * to its root) with the system's default program via a Hub-downloaded temporary copy.
    */
-  openPath?(scope: string, path: string): Promise<{ copy: boolean }>;
+  openPath?(scope: string, path: string, withApp?: string, line?: number): Promise<{ copy: boolean }>;
+  listOpenApps?(): Promise<{ id: string; label: string }[]>;
   /** The page's theme changed: the window frame follows it (`dark: null` restores OS system theme and returns whether OS is dark). */
   setTheme?(theme: { dark: boolean | null; background: string; foreground: string }): Promise<boolean> | void;
   /**

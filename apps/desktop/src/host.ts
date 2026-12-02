@@ -13,7 +13,8 @@ export interface DesktopHostOptions {
   readonly storage?: StoragePort;
   readonly writeClipboard?: (text: string) => Promise<void>;
   readonly openExternal?: (url: string) => Promise<void>;
-  readonly openPath?: (scope: string, path: string) => Promise<{ copy: boolean }>;
+  readonly openPath?: (scope: string, path: string, withApp?: string, line?: number) => Promise<{ copy: boolean }>;
+  readonly listOpenApps?: () => Promise<{ id: string; label: string }[]>;
   readonly notify?: (notice: NoticePayload) => Promise<void> | void;
 }
 
@@ -78,6 +79,7 @@ export function createDesktopHost(options: DesktopHostOptions = {}): PlatformHos
         }
       },
       openPath: options.openPath,
+      listOpenApps: options.listOpenApps,
     },
     notify: {
       send: (notice) => options.notify?.(notice),

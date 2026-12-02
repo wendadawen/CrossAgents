@@ -122,7 +122,7 @@ export function HomeComposer({
 }: HomeComposerProps) {
   const modelLabel = (name: string) => <ModelChipLabel name={name} reasoning={reasoning} />;
 
-  // The model and its reasoning, one chip: the menu lists the models, its footer the reasoning.
+  // The model and its reasoning, one quiet borderless menu inside the card's bottom-right.
   const setup = (
     <>
       {mode === "chat" && chatModel && (
@@ -135,6 +135,7 @@ export function HomeComposer({
           searchable
           footer={effortFooter}
           openSignal={modelOpenSignal}
+          align="right"
           up
         />
       )}
@@ -148,6 +149,7 @@ export function HomeComposer({
           searchable
           footer={effortFooter}
           openSignal={modelOpenSignal}
+          align="right"
           up
         />
       )}
@@ -168,128 +170,136 @@ export function HomeComposer({
   );
 
   return (
-    <div className={`composer home-composer ${styles.composer}`} onDrop={onDrop} onDragOver={onDragOver}>
-      {mentionMenu}
-      <HeldFiles files={heldFiles} onRemove={onRemoveFile} />
-      {draftNote && <div className="small dim">{draftNote}</div>}
-      <textarea
-        onPaste={onPaste}
-        ref={textareaRef}
-        rows={3}
-        value={request}
-        onChange={(e) => {
-          onRequestChange(e.target.value);
-          onSyncMention();
-        }}
-        onClick={onSyncMention}
-        onKeyDown={onKeyDown}
-        placeholder={mode === "chat" ? t("home.placeholder") : t("home.runPlaceholder")}
-        title={t("home.chatPlaceholder")}
-        autoFocus={!touch}
-      />
-      {pathEntry && (
-        <div className="home-path">
-          <input
-            data-field="cwd"
-            value={manualPath}
-            onChange={(e) => onManualPathChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !isImeEvent(e)) {
-                e.preventDefault();
-                onUseManualPath();
-              } else if (e.key === "Escape") onClosePathEntry();
-            }}
-            placeholder={manualPathPlaceholder}
-            aria-label={manualPathAriaLabel}
-            autoFocus
+    <div className={styles.stack}>
+      {/* Quiet borderless context strip above the card (workspace, worktree, permission / hosting). */}
+      <div className={styles.contextBar}>
+        <ChipMenu
+          className={styles.quietChip}
+          icon={wsDotClass ? <span className={wsDotClass} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
+          label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
+          title={wsTitle}
+          items={wsItems}
+        />
+        {showWorktreeToggle && (
+          <label
+            className={`${styles.quietToggle} ${chatWorktree ? styles.quietToggleOn : ""}`}
+            title="在独立 Git worktree 中开启，不改动当前分支"
+          >
+            <input type="checkbox" checked={chatWorktree} onChange={(e) => onChatWorktreeChange(e.target.checked)} />
+            <Icon name="branch" size={13} />
+            <span>worktree</span>
+          </label>
+        )}
+        {mode === "chat" && (
+          <ChipMenu
+            className={styles.quietChip}
+            icon={<Icon name="shield" size={13} />}
+            label={chatPermLabel}
+            title={chatPermTitle}
+            items={chatPermItems}
           />
-          <button type="button" className="primary small" onClick={onUseManualPath} disabled={!manualPath.trim()}>
-            用这个路径
-          </button>
-          <button type="button" className="ghost small" onClick={onOpenDirPicker}>
-            浏览目录
-          </button>
-          <button type="button" className="ghost small" onClick={onClosePathEntry}>
-            取消
-          </button>
-        </div>
-      )}
-      {dirPicker}
-      {/* Two parts that keep their place in both modes: the chips a start is set up with
-          (as in Cursor's box: 单人 / 团队, the model and its reasoning, where, which
-          machine) on the left, scrolling sideways when there is no room; the actions stay
-          pinned to the bottom right. */}
-      <div className={`bar ${styles.bar}`}>
-        <div className={`bar-chips ${styles.chips} ${narrow ? styles.narrow : ""}`}>
-          <div className={`v3-seg mode-pick ${styles.mode}`} role="radiogroup" aria-label="方式">
-            <button type="button" className={mode === "chat" ? "on" : ""} role="radio" aria-checked={mode === "chat"} onClick={() => onModeChange("chat")} title={t("home.chatHint")}>
-              单人
+        )}
+        {mode === "run" && (
+          <ChipMenu
+            className={`chip-preset ${styles.quietChip}`}
+            icon={<Icon name="rocket" size={13} />}
+            label={presetLabel}
+            title={presetTitle}
+            items={presetItems}
+          />
+        )}
+      </div>
+
+      {/* Main composer card: textarea + uncluttered bottom bar (attach left; quiet model & send right). */}
+      <div className={`composer home-composer ${styles.composer}`} onDrop={onDrop} onDragOver={onDragOver}>
+        {mentionMenu}
+        <HeldFiles files={heldFiles} onRemove={onRemoveFile} />
+        {draftNote && <div className="small dim">{draftNote}</div>}
+        <textarea
+          onPaste={onPaste}
+          ref={textareaRef}
+          rows={narrow ? 2 : 3}
+          value={request}
+          onChange={(e) => {
+            onRequestChange(e.target.value);
+            onSyncMention();
+          }}
+          onClick={onSyncMention}
+          onKeyDown={onKeyDown}
+          placeholder={mode === "chat" ? t("home.placeholder") : t("home.runPlaceholder")}
+          title={t("home.chatPlaceholder")}
+          autoFocus={!touch}
+        />
+        {pathEntry && (
+          <div className="home-path">
+            <input
+              data-field="cwd"
+              value={manualPath}
+              onChange={(e) => onManualPathChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !isImeEvent(e)) {
+                  e.preventDefault();
+                  onUseManualPath();
+                } else if (e.key === "Escape") onClosePathEntry();
+              }}
+              placeholder={manualPathPlaceholder}
+              aria-label={manualPathAriaLabel}
+              autoFocus
+            />
+            <button type="button" className="primary small" onClick={onUseManualPath} disabled={!manualPath.trim()}>
+              用这个路径
             </button>
-            <button
-              type="button"
-              className={mode === "run" ? "on" : ""}
-              role="radio"
-              aria-checked={mode === "run"}
-              onClick={() => onModeChange("run")}
-              title="Leader 拆成任务，分给几个 agent 一起做"
-            >
-              团队
+            <button type="button" className="ghost small" onClick={onOpenDirPicker}>
+              浏览目录
+            </button>
+            <button type="button" className="ghost small" onClick={onClosePathEntry}>
+              取消
             </button>
           </div>
-          {setup}
-          <ChipMenu
-            className={styles.shrink}
-            icon={wsDotClass ? <span className={wsDotClass} /> : <Icon name={mode === "chat" ? "chat" : "folder"} size={14} />}
-            label={wsLabel ?? t(mode === "chat" ? "home.noProject" : "home.chooseWorkspace")}
-            title={wsTitle}
-            items={wsItems}
-            up
-          />
-          {mode === "chat" && (
-            <ChipMenu
-              className={styles.shrink}
-              icon={<Icon name="shield" size={14} />}
-              label={chatPermLabel}
-              title={chatPermTitle}
-              items={chatPermItems}
-              up
-            />
-          )}
-          {showWorktreeToggle && (
-            <label
-              className={`chip-pick ${styles.worktreeChip} ${chatWorktree ? styles.worktreeOn : ""}`}
-              title="在独立 Git worktree 中开启，不改动当前分支"
+        )}
+        {dirPicker}
+        <div className={`bar ${styles.bar}`}>
+          <div className={styles.leftActions}>
+            {filesPicker}
+            {mode === "run" && optionsButton}
+          </div>
+          <div className={`bar-actions ${styles.actions}`}>
+            <div className={styles.modelPick}>{setup}</div>
+            <button
+              className={`primary send ${styles.send}`}
+              disabled={!ready}
+              onClick={onSubmit}
+              aria-label={t(mode === "chat" ? "home.send" : "home.start")}
+              title={t(mode === "chat" ? "home.sendHint" : "home.startHint")}
             >
-              <input type="checkbox" checked={chatWorktree} onChange={(e) => onChatWorktreeChange(e.target.checked)} />
-              <Icon name="branch" size={13} />
-              <span>worktree</span>
-            </label>
-          )}
-          {mode === "run" && (
-            // How far the group goes alone; each level's sentence is its tooltip.
-            <ChipMenu
-              className={`chip-preset ${styles.shrink}`}
-              icon={<Icon name="rocket" size={14} />}
-              label={presetLabel}
-              title={presetTitle}
-              items={presetItems}
-              up
-            />
-          )}
+              <Icon name="send" size={16} />
+            </button>
+          </div>
         </div>
-        <div className={`bar-actions ${styles.actions}`}>
-          {mode === "run" && optionsButton}
-          {filesPicker}
-          <button
-            className={`primary send ${styles.send}`}
-            disabled={!ready}
-            onClick={onSubmit}
-            aria-label={t(mode === "chat" ? "home.send" : "home.start")}
-            title={t(mode === "chat" ? "home.sendHint" : "home.startHint")}
-          >
-            <Icon name="send" size={16} />
-          </button>
-        </div>
+      </div>
+
+      {/* Quiet mode pills below the composer card. */}
+      <div className={styles.modeRow} role="radiogroup" aria-label="方式">
+        <button
+          type="button"
+          className={`${styles.modePill} ${mode === "chat" ? styles.modePillOn : ""}`}
+          role="radio"
+          aria-checked={mode === "chat"}
+          onClick={() => onModeChange("chat")}
+          title={t("home.chatHint")}
+        >
+          单人
+        </button>
+        <button
+          type="button"
+          className={`${styles.modePill} ${mode === "run" ? styles.modePillOn : ""}`}
+          role="radio"
+          aria-checked={mode === "run"}
+          onClick={() => onModeChange("run")}
+          title="Leader 拆成任务，分给几个 agent 一起做"
+        >
+          团队
+        </button>
       </div>
     </div>
   );

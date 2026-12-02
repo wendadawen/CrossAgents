@@ -37,7 +37,8 @@ export interface ClipboardPort {
 
 export interface OpenExternalPort {
   openUrl(url: string): Promise<void>;
-  openPath?(scope: string, path: string): Promise<{ copy: boolean }>;
+  openPath?(scope: string, path: string, withApp?: string, line?: number): Promise<{ copy: boolean }>;
+  listOpenApps?(): Promise<{ id: string; label: string }[]>;
 }
 
 export interface NoticePayload {

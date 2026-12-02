@@ -356,3 +356,65 @@ test("user message bubble and assistant code blocks use distinct surface tokens"
   assert.equal(/\.bubble\s*\{[^}]*background:\s*var\(--color-user-bubble\)/.test(stylesCss), true);
   assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(stylesCss), true);
 });
+
+test("HomeComposer uses Cursor-style 3-tier layout (quiet context bar above, clean card, mode pills below)", () => {
+  const homeTsx = readGui("features/home/HomeComposer.tsx");
+  const homeCss = readGui("features/home/Home.module.css");
+
+  assert.equal(homeTsx.includes("styles.contextBar"), true);
+  assert.equal(homeTsx.includes("styles.modeRow"), true);
+  assert.equal(homeTsx.includes("styles.modelPick"), true);
+  assert.equal(homeCss.includes(".contextBar"), true);
+  assert.equal(homeCss.includes(".modeRow"), true);
+});
+
+test("Conversation sidebar uses compact Cursor-style single-line rows with fade mask and folder-chevron morph", () => {
+  const rowTsx = readGui("features/conversation-list/ConversationRow.tsx");
+  const rowCss = readGui("features/conversation-list/ConversationRow.module.css");
+  const headerCss = readGui("features/conversation-list/GroupHeader.module.css");
+
+  assert.equal(rowTsx.includes("styles.sub"), false, "ConversationRow must stay single-line without noisy second subtitle line");
+  assert.equal(rowTsx.includes("styles.idleDot"), true);
+  assert.equal(rowCss.includes("mask-image"), true);
+  assert.equal(headerCss.includes(".folderIcon"), true);
+  assert.equal(headerCss.includes(".chevronIcon"), true);
+});
+
+test("SessionComposer keeps shortcut hints in hover tooltip without jumping bottom hint row", () => {
+  const composerTsx = readGui("views/SessionComposer.tsx");
+  const stylesCss = readGui("styles.css");
+
+  assert.equal(composerTsx.includes('className="composer-hint"'), false);
+  assert.equal(/^\.composer-hint\s*\{/m.test(stylesCss), false);
+});
+
+test("File viewer lets users choose which app opens a file (OpenWithMenu + list_open_apps)", () => {
+  const viewerTsx = readGui("features/files/FileViewerPage.tsx");
+  const headerTsx = readGui("features/files/FilesPaneHeader.tsx");
+  const openWithTsx = readGui("features/files/OpenWithMenu.tsx");
+  const bridgeTs = readGui("tauriBridge.ts");
+
+  assert.equal(viewerTsx.includes("OpenWithMenu"), true);
+  assert.equal(headerTsx.includes("OpenWithMenu"), true);
+  assert.equal(openWithTsx.includes("打开方式"), true);
+  assert.equal(bridgeTs.includes('"list_open_apps"'), true);
+});
+
+test("CodePreview supports VS Code-style code folding and FileViewer floats non-blockingly with drag and resize", () => {
+  const codeTsx = readGui("features/files/CodePreview.tsx");
+  const viewerTsx = readGui("features/files/FileViewerPage.tsx");
+  const viewerCss = readGui("features/files/FileViewer.module.css");
+
+  assert.equal(codeTsx.includes("computeFoldRanges"), true);
+  assert.equal(codeTsx.includes("hiddenLinesForFolds"), true);
+  assert.equal(viewerTsx.includes("startDrag"), true);
+  assert.equal(viewerTsx.includes("startResize"), true);
+  assert.equal(viewerCss.includes("pointer-events: none"), true);
+});
+
+test("ConversationStream persists and restores scroll position across session switches", () => {
+  const streamTsx = readGui("features/session/ConversationStream.tsx");
+  assert.equal(streamTsx.includes("sessionScroll.save"), true);
+  assert.equal(streamTsx.includes("sessionScroll.load"), true);
+  assert.equal(streamTsx.includes("sessionScroll.resolveTop"), true);
+});

@@ -15,10 +15,25 @@ export type GroupHeaderProps = {
 
 export function GroupHeader({ name, icon = "none", fold, action }: GroupHeaderProps) {
   if (fold) {
+    const isFolder = icon === "folder";
+    const chevron = fold.open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />;
     return (
-      <div className={styles.row}>
-        <button type="button" className={styles.head} onClick={fold.onToggle} onPointerDown={fold.onPointerDown} aria-expanded={fold.open}>
-          {fold.open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+      <div className={`${styles.row} ${isFolder ? styles.folderRow : ""}`}>
+        <button
+          type="button"
+          className={`${styles.head} ${isFolder ? styles.folderHead : ""}`}
+          onClick={fold.onToggle}
+          onPointerDown={fold.onPointerDown}
+          aria-expanded={fold.open}
+        >
+          {isFolder ? (
+            <span className={styles.iconSlot} aria-hidden="true">
+              <span className={styles.folderIcon}><Folder size={15} /></span>
+              <span className={styles.chevronIcon}>{chevron}</span>
+            </span>
+          ) : (
+            <span className={styles.iconSlot} aria-hidden="true">{chevron}</span>
+          )}
           <span className={styles.name}>{name}</span>
           {fold.count !== undefined && <span className={styles.count}>{fold.count}</span>}
         </button>
@@ -39,7 +54,7 @@ export function GroupHeader({ name, icon = "none", fold, action }: GroupHeaderPr
   }
   return (
     <h3 className={styles.head}>
-      {icon === "pin" ? <PinIcon size={14} /> : icon === "folder" ? <Folder size={14} aria-hidden="true" /> : null}
+      {icon === "pin" ? <PinIcon size={13} /> : icon === "folder" ? <Folder size={15} aria-hidden="true" /> : null}
       <span className={styles.name}>{name}</span>
     </h3>
   );

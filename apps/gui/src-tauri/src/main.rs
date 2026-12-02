@@ -20,6 +20,7 @@ mod chrome;
 mod desktop;
 mod file_preview;
 mod local_hub_switch;
+mod open_with;
 mod remote;
 mod terminal;
 mod updates;
@@ -255,6 +256,7 @@ fn main() {
         hub_request,
         hub_events,
         desktop::open_path,
+        open_with::list_open_apps,
         desktop::write_clipboard,
         desktop::set_theme,
         desktop::window_command,

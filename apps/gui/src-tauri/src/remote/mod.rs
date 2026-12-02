@@ -106,6 +106,24 @@ impl Remote {
         self.active_hub().await
     }
 
+    pub fn is_direct_loopback(&self, host_id: &str) -> bool {
+        let state = self.state.lock().expect("remote state");
+        state
+            .saved
+            .hosts
+            .iter()
+            .find(|h| h.id == host_id)
+            .is_some_and(|h| match &h.route {
+                types::Route::Direct { url } => reqwest::Url::parse(url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .is_some_and(|host| {
+                        matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]")
+                    }),
+                types::Route::Link { .. } => false,
+            })
+    }
+
     pub fn unauthorized(&self, hub: &Hub) -> bool {
         self.handle_revoked(&hub.host_id, hub.generation)
     }

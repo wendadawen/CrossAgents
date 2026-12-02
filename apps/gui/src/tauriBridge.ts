@@ -247,7 +247,14 @@ export function installTauriBridge() {
       statuses.add(listener);
       return () => statuses.delete(listener);
     },
-    openPath: (scope, path) => invoke<{ copy: boolean }>("open_path", { scope, path }),
+    openPath: (scope, path, withApp, line) =>
+      invoke<{ copy: boolean }>("open_path", {
+        scope,
+        path,
+        ...(withApp ? { with: withApp } : {}),
+        ...(line !== undefined ? { line } : {}),
+      }),
+    listOpenApps: () => invoke<{ id: string; label: string }[]>("list_open_apps", {}),
     writeClipboard: (text) => invoke<void>("write_clipboard", { text }),
     setTheme: ({ dark }) => invoke<boolean>("set_theme", { dark }),
     command: (action) => { void invoke("window_command", { action }).catch(console.warn); },

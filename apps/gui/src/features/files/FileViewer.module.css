@@ -1,0 +1,187 @@
+/* Non-blocking floating draggable/resizable FileViewer + VS Code-style code folding gutter. */
+
+.floatingLayer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  pointer-events: none;
+}
+
+.floatingWindow {
+  pointer-events: auto;
+  position: fixed;
+  left: var(--fv-x, 120px);
+  top: var(--fv-y, 56px);
+  width: var(--fv-w, 820px);
+  height: var(--fv-h, 640px);
+  max-width: calc(100vw - var(--space-4));
+  max-height: calc(100vh - var(--space-4));
+  display: flex;
+  flex-direction: column;
+  background: var(--color-raised);
+  color: var(--color-text);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+}
+
+.dragHead {
+  cursor: grab;
+  user-select: none;
+}
+.dragging .dragHead {
+  cursor: grabbing;
+}
+
+.bodyNoTree {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Edge and corner resize handles on desktop floating window. */
+.resizeE {
+  position: absolute;
+  top: var(--space-2);
+  right: 0;
+  bottom: var(--space-3);
+  width: 6px;
+  cursor: ew-resize;
+}
+.resizeW {
+  position: absolute;
+  top: var(--space-2);
+  left: 0;
+  bottom: var(--space-3);
+  width: 6px;
+  cursor: ew-resize;
+}
+.resizeS {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.resizeSE {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+.resizeSE::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--color-line-strong);
+  border-bottom: 2px solid var(--color-line-strong);
+  border-radius: 1px;
+  opacity: 0.65;
+}
+.resizeSW {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nesw-resize;
+}
+
+/* VS Code-style code folding gutter & collapsed placeholder pill. */
+.codeToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-canvas);
+}
+
+.foldCol {
+  width: 18px;
+  padding: 0;
+  vertical-align: top;
+  text-align: center;
+  user-select: none;
+}
+
+.foldBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  opacity: 0.25;
+  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard);
+}
+
+tr:hover .foldBtn,
+.foldBtn:hover,
+.foldBtn:focus-visible,
+.foldBtnFolded {
+  opacity: 1;
+}
+
+.foldBtn:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.foldPill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.foldPill:hover {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+@container app (max-width: 719px) {
+  .floatingLayer {
+    pointer-events: auto;
+  }
+  .floatingWindow {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .dragHead {
+    cursor: default;
+  }
+  .resizeE,
+  .resizeW,
+  .resizeS,
+  .resizeSE,
+  .resizeSW {
+    display: none;
+  }
+}

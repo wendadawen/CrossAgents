@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Theme, Webview, Window, ipc::Channel};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     Hub,
@@ -308,6 +307,8 @@ struct ResolvedPaths {
 #[derive(Deserialize)]
 pub(crate) struct ResolvedPath {
     pub path: Option<String>,
+    #[serde(default)]
+    pub abs_path: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -319,6 +320,7 @@ pub struct OpenedPath {
 pub struct OpenCopies(Mutex<Vec<tempfile::TempDir>>);
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn open_path(
     app: AppHandle,
     client: State<'_, Client>,
@@ -326,14 +328,23 @@ pub async fn open_path(
     copies: State<'_, OpenCopies>,
     scope: String,
     path: String,
+    with: Option<String>,
+    line: Option<u32>,
 ) -> Result<OpenedPath, String> {
     let hub = remote.hub().await?;
     let entry = resolve_path(&client, &remote, &hub, &scope, &path).await?;
     let relative = entry.path.ok_or("文件不存在或不在工作区内")?;
+    if remote.is_direct_loopback(&hub.host_id)
+        && let Some(abs) = entry.abs_path.as_deref()
+    {
+        let local = Path::new(abs);
+        if local.is_file() && !runs_when_opened(local) {
+            crate::open_with::open_file_with(&app, local, with.as_deref(), line).await?;
+            return Ok(OpenedPath { copy: false });
+        }
+    }
     let (directory, temp_path) = download_copy(&client, &remote, &hub, &scope, &relative).await?;
-    app.opener()
-        .open_path(temp_path, None::<&str>)
-        .map_err(|err| err.to_string())?;
+    crate::open_with::open_file_with(&app, Path::new(&temp_path), with.as_deref(), line).await?;
     copies.0.lock().expect("remote copies").push(directory);
     Ok(OpenedPath { copy: true })
 }

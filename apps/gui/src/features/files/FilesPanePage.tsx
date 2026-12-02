@@ -359,9 +359,9 @@ export function FilesPane({ scope }: { scope: FileScope }) {
     if (b.active) setSource((current) => ({ ...current, [b.active!]: value }));
   };
 
-  const openExternal = (path: string) => {
+  const openExternal = (path: string, appId?: string) => {
     window.crossagents
-      ?.openPath?.(scopePath(scope), path)
+      ?.openPath?.(scopePath(scope), path, appId, b.line)
       .then(({ copy }) => notice.show(copy))
       .catch((e) => b.setFile({ error: errorText(e) }));
   };

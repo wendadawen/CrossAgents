@@ -12,6 +12,8 @@ import { entryAt } from "../../lib/transcriptFold.ts";
 import { failed, type ActionTool, type Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
+export { sessionScroll } from "./scrollMemory.ts";
+
 export const HISTORY_PAGE = 50;
 
 const STOP_TEXT: Record<string, string> = {

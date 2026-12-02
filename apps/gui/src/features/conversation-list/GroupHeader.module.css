@@ -1,6 +1,6 @@
 .row {
   display: flex; align-items: center; gap: var(--space-1); width: 100%;
-  border-radius: var(--radius-sm); min-height: var(--hit);
+  border-radius: var(--radius-sm); min-height: 30px;
   transition: background var(--duration-fast) var(--ease-standard);
 }
 .row:hover { background: var(--color-hover); }
@@ -10,7 +10,24 @@
   padding: var(--space-1) var(--space-2); border: 0; background: none; text-align: left;
   font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-tertiary);
 }
-button.head { cursor: pointer; border-radius: var(--radius-sm); min-height: var(--hit); }
+.folderHead {
+  font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--color-text-secondary);
+}
+button.head { cursor: pointer; border-radius: var(--radius-sm); min-height: 30px; }
+.iconSlot {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; flex: none; color: var(--color-text-tertiary);
+}
+.folderIcon,
+.chevronIcon {
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.chevronIcon { position: absolute; inset: 0; opacity: 0; }
+.folderRow:hover .folderIcon,
+.folderRow:focus-within .folderIcon { opacity: 0; }
+.folderRow:hover .chevronIcon,
+.folderRow:focus-within .chevronIcon { opacity: 1; color: var(--color-text-secondary); }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { margin-left: var(--space-1); }
 .action {
@@ -29,5 +46,6 @@ button.head { cursor: pointer; border-radius: var(--radius-sm); min-height: var(
   .row:focus-within .action { opacity: 1; }
 }
 @media (hover: none) {
+  .row, button.head { min-height: var(--hit); }
   .action { opacity: 0.72; width: var(--hit); height: var(--hit); margin-right: 0; }
 }

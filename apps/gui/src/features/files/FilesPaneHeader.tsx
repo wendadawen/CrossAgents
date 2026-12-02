@@ -1,6 +1,7 @@
-import { ChevronLeft, ExternalLink, Maximize2, RefreshCw, X } from "lucide-react";
+import { ChevronLeft, Maximize2, RefreshCw, X } from "lucide-react";
 import { baseOf } from "../../lib/files";
 import { DisplayControls } from "./CodePreview";
+import { OpenWithMenu } from "./OpenWithMenu";
 
 /** The files open in the pane, with a close button each. */
 export function FileTabs({
@@ -70,7 +71,7 @@ export function FileCrumbs({
   onZoom: () => void;
   onReload: () => void;
   canOpen: boolean;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, appId?: string) => void;
 }) {
   const parts = path.split("/");
   return (
@@ -97,16 +98,7 @@ export function FileCrumbs({
         <button className="ghost icon" onClick={onReload} title="重新读取" aria-label="重新读取">
           <RefreshCw size={13} />
         </button>
-        {canOpen && (
-          <button
-            className="ghost icon"
-            onClick={() => onOpen(path)}
-            title="用系统默认程序打开这个文件"
-            aria-label="用系统默认程序打开"
-          >
-            <ExternalLink size={13} />
-          </button>
-        )}
+        {canOpen && <OpenWithMenu compact onOpen={(appId) => onOpen(path, appId)} />}
         <button className="ghost icon" onClick={onZoom} title="在中间弹窗打开当前文件和行" aria-label="放大">
           <Maximize2 size={14} />
         </button>

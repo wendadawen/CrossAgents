@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Search, X } from "
 import { baseOf, changeMark, dirOf, type ChangeMark } from "../../lib/files";
 import { rootLabel, type DirState } from "./model";
 
+export const EMPTY_MARKS: ChangeMark = { files: new Map(), dirs: new Set() };
+
 export function FilesTree({
   root,
   showAll,

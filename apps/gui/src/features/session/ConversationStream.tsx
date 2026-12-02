@@ -21,12 +21,30 @@ import {
   type RoundMark,
 } from "./ConversationNotes";
 import { TurnRow } from "./TurnRow";
-import { HISTORY_PAGE, byTime } from "./model";
+import { HISTORY_PAGE, byTime, sessionScroll } from "./model";
 import { CwdContext } from "./sessionContext";
+
+type SavedScroll = NonNullable<ReturnType<typeof sessionScroll.load>>;
 
 const findEntry = (element: HTMLElement, id: string) =>
   element.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`) ??
   element.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`);
+
+function captureScroll(el: HTMLDivElement, stick: boolean): SavedScroll {
+  if (stick) return { scrollTop: el.scrollTop, stick: true };
+  const containerTop = el.getBoundingClientRect().top;
+  const nodes = el.querySelectorAll<HTMLElement>("[data-turn], [data-entry]");
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > containerTop) {
+      const anchorId = node.dataset.turn ?? node.dataset.entry;
+      if (anchorId) {
+        return { scrollTop: el.scrollTop, stick: false, anchorId, anchorOffset: rect.top - containerTop };
+      }
+    }
+  }
+  return { scrollTop: el.scrollTop, stick: false };
+}
 
 /**
  * Scrollable conversation stream backed by the unified `TimelineEntry[]` timeline with
@@ -71,7 +89,10 @@ export function ConversationStream({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  const initialSaved = !focusMessageId && !focusSegment ? sessionScroll.load(agent.id) : undefined;
+  const stick = useRef(initialSaved ? initialSaved.stick : true);
+  const pendingRestore = useRef<SavedScroll | null>(initialSaved && !initialSaved.stick ? initialSaved : null);
+  const activeAgentRef = useRef(agent.id);
   const scrollRaf = useRef<number | null>(null);
   const entries = useMemo(
     () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
@@ -196,17 +217,43 @@ export function ConversationStream({
     if (index >= 0 && index < first) setFirstId(entryKey(entries[Math.max(0, index - 1)]));
   }, [focusSegment, segments, entries, first]);
 
+  // Persist scroll position per conversation when switching A -> B -> A.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (activeAgentRef.current !== agent.id) {
+      if (el && !pendingRestore.current && el.scrollHeight > el.clientHeight) {
+        sessionScroll.save(activeAgentRef.current, captureScroll(el, stick.current));
+      }
+      activeAgentRef.current = agent.id;
+      const saved = !focusMessageId && !focusSegment ? sessionScroll.load(agent.id) : undefined;
+      stick.current = saved ? saved.stick : true;
+      pendingRestore.current = saved && !saved.stick ? saved : null;
+    }
+    return () => {
+      const node = ref.current;
+      if (node && !pendingRestore.current && node.scrollHeight > node.clientHeight) {
+        sessionScroll.save(agent.id, captureScroll(node, stick.current));
+      }
+    };
+  }, [agent.id, focusMessageId, focusSegment]);
+
   // Keep pinned to the bottom via ResizeObserver + single rAF so streaming text and live
   // status updates follow smoothly without synchronous layout-reflow thrashing.
   useEffect(() => {
     const inner = innerRef.current;
     if (!inner) return;
     const scheduleBottom = () => {
-      if (!stick.current || pendingScroll.current || scrollRaf.current !== null) return;
+      if (!stick.current || pendingScroll.current || pendingRestore.current || scrollRaf.current !== null) return;
       scrollRaf.current = requestAnimationFrame(() => {
         scrollRaf.current = null;
         const el = ref.current;
-        if (el && stick.current && !pendingScroll.current && el.scrollHeight - el.scrollTop - el.clientHeight >= 1) {
+        if (
+          el &&
+          stick.current &&
+          !pendingScroll.current &&
+          !pendingRestore.current &&
+          el.scrollHeight - el.scrollTop - el.clientHeight >= 1
+        ) {
           el.scrollTop = el.scrollHeight;
         }
       });
@@ -226,18 +273,39 @@ export function ConversationStream({
 
   useLayoutEffect(() => {
     const el = ref.current;
+    if (!el) return;
     const pending = pendingScroll.current;
-    if (!el || !pending) return;
-    pendingScroll.current = null;
-    const target = findEntry(el, pending.id);
-    if (!target) return;
-    if (pending.offset === undefined) {
-      target.scrollIntoView({ block: "start" });
-      target.classList.remove("turn-flash");
-      void target.offsetWidth;
-      target.classList.add("turn-flash");
-    } else {
-      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
+    if (pending) {
+      pendingScroll.current = null;
+      pendingRestore.current = null;
+      const target = findEntry(el, pending.id);
+      if (!target) return;
+      if (pending.offset === undefined) {
+        target.scrollIntoView({ block: "start" });
+        target.classList.remove("turn-flash");
+        void target.offsetWidth;
+        target.classList.add("turn-flash");
+      } else {
+        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - pending.offset;
+      }
+      return;
+    }
+    const restore = pendingRestore.current;
+    if (restore && visible.length > 0) {
+      const anchor = restore.anchorId ? findEntry(el, restore.anchorId) : null;
+      const nextTop = sessionScroll.resolveTop(
+        restore,
+        anchor
+          ? {
+              currentTop: anchor.getBoundingClientRect().top,
+              containerTop: el.getBoundingClientRect().top,
+              currentScrollTop: el.scrollTop,
+            }
+          : undefined,
+      );
+      el.scrollTop = nextTop;
+      stick.current = false;
+      pendingRestore.current = null;
     }
   }, [visible, first, focusMessageId, focusSegment]);
 
@@ -251,8 +319,10 @@ export function ConversationStream({
         className="convo"
         ref={ref}
         onScroll={(e) => {
+          if (pendingRestore.current) return;
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          sessionScroll.save(agent.id, captureScroll(el, stick.current));
           if (!stick.current && el.scrollTop < 24) loadEarlier();
         }}
       >

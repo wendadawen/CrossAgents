@@ -138,6 +138,7 @@ export class MockBridge implements CrossAgentsBridge {
   }
   terminalStop(id: string) { const t = this.terminals.get(id); if (t) t.relayed = false; }
   async openPath() { return { copy: false }; }
+  async listOpenApps() { return [{ id: "default", label: "默认程序" }, { id: "reveal", label: "在访达中显示" }]; }
   setTheme() {}
 
   private play(step: Step) { step.act?.(this.state, this); if (step.event) this.emit(step.event); }
