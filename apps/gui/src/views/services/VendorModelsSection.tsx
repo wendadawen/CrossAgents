@@ -3,8 +3,9 @@ import type { AccountQuota } from "@bindings/AccountQuota";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import { api, errorText } from "../../api";
-import { refreshPluginCatalog } from "../../hub";
-import { ErrorBox, FamilyMark, Icon, InfoTip } from "../../components";
+import { refreshPluginCatalog } from "../../hubInstallJobs";
+import { ErrorBox, Icon, InfoTip } from "../../ui";
+import { FamilyMark } from "../../ui/Marks";
 import {
   groupModels,
   prettyModel,

@@ -3,7 +3,8 @@
 import { errorText } from "../../api";
 import { getBrowserBridge, runBrowserWait } from "../../lib/browserControl";
 import { ownedBy, refusal } from "../../lib/browserTabs";
-import { showDockOf, viewerNow } from "../../panes";
+import { showDockOf } from "../../paneTabs";
+import { viewerNow } from "../../paneStore";
 import {
   HUMAN_CONTROL,
   isChromeTab,

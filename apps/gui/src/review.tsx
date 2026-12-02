@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api } from "./api";
-import { ErrorBox } from "./components";
+import { ErrorBox } from "./ui";
 import { ChangeStat, DiffView } from "./diffview";
 import { useHubData } from "./hub";
 import { parseDiff, type DiffFile } from "./lib/diff";

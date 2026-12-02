@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BookmarkEntry } from "../../bridge";
-import { Icon } from "../../components";
+import { Icon } from "../../ui/Marks";
 import styles from "./Browser.module.css";
 
 export type BrowserBookmarksProps = {

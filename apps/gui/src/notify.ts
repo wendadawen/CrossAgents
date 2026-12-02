@@ -4,8 +4,9 @@
 // something finished, and sitting in the window does not produce toasts.
 
 import { useEffect, useRef } from "react";
-import { sessionHref, useAgents } from "./components";
-import { onHubEvent } from "./hub";
+import { sessionHref } from "./lib/text";
+import { useAgents } from "./components";
+import { onHubEvent } from "./hubEvents";
 import { noticeName, noticeText, noticeWho } from "./lib/notify";
 import { useRunTree } from "./runTree";
 

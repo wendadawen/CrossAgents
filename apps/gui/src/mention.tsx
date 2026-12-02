@@ -6,7 +6,10 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { Avatar, VendorMark, agentModel, displayName } from "./components";
+import { Avatar } from "./components";
+import { VendorMark } from "./ui";
+import { agentModel } from "./lib/brands";
+import { displayName } from "./lib/text";
 import { prettyModel, vendorLabel } from "./lib/models";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import { unusableOf } from "./lib/unusable";

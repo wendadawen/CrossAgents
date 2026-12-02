@@ -5,7 +5,7 @@
 
 import type { ReactNode } from "react";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { Icon, VendorMark } from "./components";
+import { Icon, VendorMark } from "./ui";
 import { effortLevels, speedKept, speedsOf } from "./lib/models";
 import { type Member, nextMember, teamLine } from "./lib/team";
 import { sameChoice, useModelChoices } from "./modelChoices";

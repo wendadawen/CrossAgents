@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { InfoTip } from "../components";
+import { InfoTip } from "../InfoTip";
 import styles from "./SettingRow.module.css";
 
 export type SettingRowProps = {

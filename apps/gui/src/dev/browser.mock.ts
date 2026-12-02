@@ -1,7 +1,6 @@
 // Compact `window.crossagents.browser` mock for `preview:mock`.
 import type { BrowserBridge, BrowserConsoleEntry } from "../bridge";
-import type { WebTab } from "../panes";
-
+import type { WebTab } from "../paneTypes";
 type MockPage = { url: string; title: string; lines: string[] };
 export type MockBrowser = BrowserBridge & {
   attach(tab: WebTab, url: string): number;

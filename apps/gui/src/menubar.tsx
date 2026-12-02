@@ -7,13 +7,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, getBridge } from "./api";
 import type { HubInfo } from "@bindings/HubInfo";
 import type { CrossAgentsBridge } from "./bridge";
-import { Icon } from "./components";
+import { Icon } from "./ui/Marks";
 import { buildTag } from "./lib/build";
 import { useMedia } from "./lib/media";
 import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MODES, setTheme, useTheme } from "./lib/theme";
 import { toggleRail, useRail } from "./rail";
-import { COMPACT, toggleSidebar, useSidebarHidden } from "./titlebar";
+import { COMPACT, toggleSidebar, useSidebarHidden } from "./sidebarState";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 
 type Command = Parameters<NonNullable<CrossAgentsBridge["command"]>>[0];

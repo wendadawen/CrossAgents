@@ -1,124 +1,10 @@
-// The layout around conversations, kept on this device in localStorage `crossagents.panes`:
-//
-// - Two conversations side by side: the routed session on the left, one more beside it.
-//   Ctrl/⌘-click or middle-click an agent in the sidebar to open it beside.
-// - Tabs in two docks (lib/docks.ts), one on the right and one under the conversations: 文件
-//   (browsing the workspace), 任务 (the task's details), 提交图 (the run's branches on a run page,
-//   else the conversation's checkout) and 后台 (the agents' reminders, watches and the tasks being
-//   verified). 改动 (per-turn diffs) is not a standing tab: only a turn's 「查看改动」 or a task
-//   card's turn opens it, and a reload does not bring it back. Which dock holds what is
-//   the same everywhere; what a tab shows follows the focused conversation: the routed one, or
-//   the one beside it once it was clicked last. Something opened on purpose (a turn's "查看改动",
-//   a task card's turn) is `target` until the focus moves to another conversation. Terminals
-//   (terminal.tsx) are tabs too, with their own project instead; so are the built-in browser's
-//   pages (browser.tsx), each `web:<id>` remembering its url in this same saved layout.
-//
-// 事件流 (raw hub events) is for debugging, so only a development page or the mock preview offers
-// it, and a saved layout that still names it loses just that tab.
+// Primary pane layout hooks and session/dock actions (persisted in localStorage `crossagents.panes`).
 
 import { useSyncExternalStore } from "react";
-import { closeTab, dockOf, moveTab, restoreDocks, showTab, type DockId, type Docks } from "./lib/docks.ts";
-
-export type PaneKind = "changes" | "files" | "task" | "events" | "graph" | "background";
-/** A terminal's tab, by its id in the hub. */
-export type TermTab = `term:${string}`;
-/** A built-in browser tab (browser.tsx): its page is the `<id>`, the tab is `web:<id>`. */
-export type WebTab = `web:${string}`;
-export type TabId = PaneKind | TermTab | WebTab;
-export const isTermTab = (tab: TabId): tab is TermTab => tab.startsWith("term:");
-export const termTab = (id: string): TermTab => `term:${id}`;
-export const isWebTab = (tab: TabId): tab is WebTab => tab.startsWith("web:");
-export const webTab = (id: string): WebTab => `web:${id}`;
-export type DockTarget = DockId;
-const LABELS: Record<PaneKind, string> = { changes: "改动", files: "文件", task: "任务", events: "事件流", graph: "提交图", background: "后台" };
-/** Raw hub events: shown by the dev server and `preview:mock`, not by a packaged build. */
-export const DEBUG_PANES = __BUILD__.dev || __MOCK__;
-/** Opened only from a link that asks for it (「查看改动」): never offered, never kept across reloads. */
-const ON_DEMAND: ReadonlySet<PaneKind> = new Set(["changes"]);
-/** What the tool column's menu offers, in order. */
-export const PANE_KINDS: { kind: PaneKind; label: string }[] = (Object.keys(LABELS) as PaneKind[])
-  .filter((k) => (k !== "events" || DEBUG_PANES) && !ON_DEMAND.has(k))
-  .map((kind) => ({ kind, label: LABELS[kind] }));
-
-/** What a pane was opened for: an agent's turn (and file), or a task. */
-export type Target = { agent?: string; turn?: string; file?: string; run?: string; task?: string };
-
-/** What a saved browser tab remembers: its page, and the conversation (agent id) it belongs to. */
-export type WebEntry = { url: string; owner: string };
-type Panes = { beside: string | null; ratio: number; docks: Docks<TabId>; web: Record<string, WebEntry> };
-
-const KEY = "crossagents.panes";
-const clamp = (r: number) => Math.min(0.75, Math.max(0.25, r));
-/** Any kind a saved layout may name — including a pane the menu no longer offers, so `load` can recognise it. */
-const isKind = (k: unknown): k is PaneKind => typeof k === "string" && k in LABELS;
-/** Whether this build offers `kind` in a dock's + menu (事件流 only where debugging is on; 改动 never). */
-export const offered = (k: PaneKind) => PANE_KINDS.some((p) => p.kind === k);
-/**
- * Whether a saved layout may name `k`: an offered pane, a terminal, or a browser page.
- * A saved 改动 or 活动 (no longer a pane) is dropped on load.
- */
-export const isTab = (k: unknown): k is TabId =>
-  (typeof k === "string" && (k.startsWith("term:") || k.startsWith("web:"))) || (isKind(k) && offered(k));
-/** Whether this build offers `kind` in its menu. */
-export const isPaneKind = isKind;
-/** What a tab is called. */
-export const paneLabel = (k: PaneKind) => LABELS[k];
-/** The tabs a first start has, all on the right. */
-const FRESH: TabId[] = PANE_KINDS.map((p) => p.kind).filter((k) => k !== "events");
-const listeners = new Set<() => void>();
-let state: Panes = load();
-/** The conversation clicked last, and what a tab was opened for: not kept across reloads. */
-let focus: string | null = null;
-let target: Target | null = null;
-/**
- * In the floating drawer both docks are one row of tabs: the one showing, and whether something
- * opened on purpose asked for the drawer (its tab may be in the bottom dock, which floating hides).
- */
-let floatTab: TabId | null = null;
-let peek = false;
-const sessionTargets = new Map<string, Target | null>();
-let view: { state: Panes; focus: string | null; target: Target | null; floatTab: TabId | null; peek: boolean } = { state, focus, target, floatTab, peek };
-
-/** The browser tabs a saved layout names, by tab; entries without a page or an owner are dropped. */
-function readWeb(raw: unknown): Record<string, WebEntry> {
-  const out: Record<string, WebEntry> = {};
-  if (raw && typeof raw === "object") {
-    for (const [tab, entry] of Object.entries(raw as Record<string, unknown>)) {
-      const e = entry as { url?: unknown; owner?: unknown } | null;
-      if (tab.startsWith("web:") && typeof e?.url === "string" && e.url && typeof e.owner === "string" && e.owner) out[tab] = { url: e.url, owner: e.owner };
-    }
-  }
-  return out;
-}
-
-function load(): Panes {
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved.ratio === "number")
-      return { beside: saved.beside ?? null, ratio: clamp(saved.ratio), docks: restoreDocks(saved, isTab, FRESH), web: readWeb(saved.web) };
-  } catch {
-    // Fall through to the default.
-  }
-  return { beside: null, ratio: 0.5, docks: restoreDocks(null, isTab, FRESH), web: {} };
-}
-
-function changed() {
-  view = { state, focus, target, floatTab, peek };
-  listeners.forEach((l) => l());
-}
-
-function set(next: Panes) {
-  state = next;
-  try {
-    const { docks, ...rest } = state;
-    localStorage.setItem(KEY, JSON.stringify({ ...rest, ...docks }));
-  } catch {
-    // The layout then lasts for this page only.
-  }
-  changed();
-}
-
-const setDocks = (docks: Docks<TabId>) => set({ ...state, docks });
+import { dockOf, moveTab, showTab } from "./lib/docks.ts";
+import { PANE_KINDS } from "./paneKinds.ts";
+import { paneStore } from "./paneStore.ts";
+import type { PaneKind, Target } from "./paneTypes.ts";
 
 /** Opens `name` beside the routed session; without one, just goes to it. */
 export function openBeside(name: string) {
@@ -126,144 +12,68 @@ export function openBeside(name: string) {
     window.location.hash = `/s/${encodeURIComponent(name)}`;
     return;
   }
-  set({ ...state, beside: name });
+  paneStore.setState({ ...paneStore.getState(), beside: name });
 }
 
-export const closeBeside = () => set({ ...state, beside: null });
-export const setRatio = (ratio: number) => set({ ...state, ratio: clamp(ratio) });
+export const closeBeside = () => paneStore.setState({ ...paneStore.getState(), beside: null });
+export const setRatio = (ratio: number) => paneStore.setState({ ...paneStore.getState(), ratio: paneStore.clamp(ratio) });
 
 /** A conversation was clicked: the tabs follow it. */
 export function focusSession(name: string) {
+  const focus = paneStore.getFocus();
   if (focus === name) return;
   // The first click since the page loaded moves nothing: the tabs already show this one.
   if (!focus) {
-    focus = name;
-    changed();
+    paneStore.setFocus(name);
+    paneStore.changed();
     return;
   }
-  sessionTargets.set(focus, target);
-  focus = name;
-  target = sessionTargets.get(name) ?? null;
-  changed();
+  paneStore.sessionTargets.set(focus, paneStore.getTarget());
+  paneStore.setFocus(name);
+  paneStore.setTarget(paneStore.sessionTargets.get(name) ?? null);
+  paneStore.changed();
 }
 
 /** Shows `kind` wherever its tab is (on the right if it has none), for `what`. */
 export function openTool(kind: PaneKind, what?: Target) {
-  target = what ?? target;
-  floatTab = kind;
-  peek = true;
-  setDocks(showTab(state.docks, kind));
+  paneStore.setTarget(what ?? paneStore.getTarget());
+  paneStore.setFloatTab(kind);
+  paneStore.setPeek(true);
+  paneStore.setDocks(showTab(paneStore.getState().docks, kind));
 }
 
 /** Shows the tab the route opened, without unfolding the right dock for good. */
 export function routeTool(kind: PaneKind) {
-  floatTab = kind;
-  setDocks(showTab(state.docks, kind, false));
+  paneStore.setFloatTab(kind);
+  paneStore.setDocks(showTab(paneStore.getState().docks, kind, false));
 }
 
 /** The right dock's switch. Empty, it starts again with a closed tab, or the bottom dock's first. */
 export function toggleTools() {
-  const { right, bottom } = state.docks;
+  const docks = paneStore.getState().docks;
+  const { right, bottom } = docks;
   if (right.open) return closeTools();
-  if (right.tabs.length) return setDocks({ ...state.docks, right: { ...right, open: true } });
-  const closed = PANE_KINDS.find((p) => !dockOf(state.docks, p.kind))?.kind ?? bottom.tabs[0];
-  if (closed) setDocks(moveTab(state.docks, closed, "right"));
+  if (right.tabs.length) return paneStore.setDocks({ ...docks, right: { ...right, open: true } });
+  const closed = PANE_KINDS.find((p) => !dockOf(docks, p.kind))?.kind ?? bottom.tabs[0];
+  if (closed) paneStore.setDocks(moveTab(docks, closed, "right"));
 }
 
 export function closeTools() {
-  peek = false;
-  setDocks({ ...state.docks, right: { ...state.docks.right, open: false } });
+  const docks = paneStore.getState().docks;
+  paneStore.setPeek(false);
+  paneStore.setDocks({ ...docks, right: { ...docks.right, open: false } });
 }
 
-export const toggleBottom = () => setDocks({ ...state.docks, bottom: { ...state.docks.bottom, open: !state.docks.bottom.open } });
-export const closeBottom = () => setDocks({ ...state.docks, bottom: { ...state.docks.bottom, open: false } });
-export const clearTarget = () => {
-  target = null;
-  changed();
+export const closeBottom = () => {
+  const docks = paneStore.getState().docks;
+  paneStore.setDocks({ ...docks, bottom: { ...docks.bottom, open: false } });
 };
 
-/** Shows `tab` where it is, and asks for the drawer when docking does not fit. */
-export function peekTab(tab: TabId) {
-  floatTab = tab;
-  peek = true;
-  setDocks(showTab(state.docks, tab));
-}
+const getPanesSnapshot = () => paneStore.getView().state;
+const getLayoutSnapshot = () => paneStore.getView();
 
-/** Puts a new tab in `dock`. `show`: it comes to the front; else it just joins the row. */
-export function placeTab(tab: TabId, dock: DockId, show = true) {
-  if (show) {
-    floatTab = tab;
-    peek = true;
-    return setDocks(moveTab(state.docks, tab, dock));
-  }
-  const { tabs, active, open } = state.docks[dock];
-  setDocks({ ...state.docks, [dock]: { tabs: [...tabs, tab], active: active ?? tab, open: open || tabs.length === 0 } });
-}
-
-export function pickTab(dock: DockId, tab: TabId) {
-  floatTab = tab;
-  setDocks({ ...state.docks, [dock]: { ...state.docks[dock], active: tab } });
-}
-
-/**
- * Unfolds the dock `tab` is in and shows it there, so a tab opened from outside (an agent's
- * browser_open) is on screen rather than only built. A tab in no dock is left alone.
- */
-export function showDockOf(tab: TabId) {
-  const dock = dockOf(state.docks, tab);
-  if (!dock) return;
-  const current = state.docks[dock];
-  if (!current.tabs.includes(tab) || (current.open && current.active === tab)) return;
-  setDocks({ ...state.docks, [dock]: { ...current, active: tab, open: true } });
-}
-
-export const dropTab = (tab: TabId, dock: DockId, index?: number) => setDocks(moveTab(state.docks, tab, dock, index));
-
-/**
- * Where a browser tab's page was, kept with the layout (crossagents.panes) so the tabs come
- * back at the same pages after a reload.
- */
-export const webUrl = (tab: WebTab) => state.web[tab]?.url;
-
-/** The conversation (agent id) a browser tab belongs to; only that conversation's toolbar shows it. */
-export const webOwner = (tab: WebTab) => state.web[tab]?.owner;
-
-/** Remembers where `tab` is and whose it is; the page calls this on every navigation. */
-export function rememberWeb(tab: WebTab, url: string, owner: string) {
-  const known = state.web[tab];
-  if (known?.url === url && known.owner === owner) return;
-  set({ ...state, web: { ...state.web, [tab]: { url, owner } } });
-}
-
-/** The conversation (agent id) whose toolbars are on screen now; a tab the person opens is its. */
-let viewer: string | null = null;
-export const setViewer = (agent: string | null) => {
-  viewer = agent;
-};
-export const viewerNow = () => viewer;
-
-export function shutTab(tab: TabId) {
-  if (floatTab === tab) floatTab = null;
-  if (!isWebTab(tab)) return setDocks(closeTab(state.docks, tab));
-  // A browser page goes with its tab: a reload does not bring back one that was closed.
-  const web = { ...state.web };
-  delete web[tab];
-  set({ ...state, docks: closeTab(state.docks, tab), web });
-}
-
-/** Kinds with no tab now, for a dock's + menu. */
-export const closedKinds = (docks: Docks<TabId>) => PANE_KINDS.filter((p) => !dockOf(docks, p.kind));
-
-/** The docks as they stand, for code outside React (a new browser tab's home dock). */
-export const docksNow = (): Docks<TabId> => state.docks;
-
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => listeners.delete(l);
-};
-
-export const usePanes = () => useSyncExternalStore(subscribe, () => view.state);
-export const useLayout = () => useSyncExternalStore(subscribe, () => view);
+export const usePanes = () => useSyncExternalStore(paneStore.subscribe, getPanesSnapshot);
+export const useLayout = () => useSyncExternalStore(paneStore.subscribe, getLayoutSnapshot);
 
 /** Of the open conversations, the one the tool panes follow. */
 export function focusedOf(primary: string, beside: string | null, focus: string | null): string {

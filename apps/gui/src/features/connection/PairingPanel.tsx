@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import type { ConnectionState, PairStep } from "../../bridge";
-import { ErrorBox, Field, InfoTip } from "../../components";
+import { ErrorBox, Field, InfoTip } from "../../ui";
 import { CODE_STEPS, codeFailure, codeStepIndex, countdown, previewCode, type CodeFailure } from "../../lib/link";
 import styles from "./Connection.module.css";
 

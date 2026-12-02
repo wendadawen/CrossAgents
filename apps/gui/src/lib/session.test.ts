@@ -54,7 +54,7 @@ const { applyEvent, toolCallNeedsDetail } = await import("../session.ts");
 const { quietBaseline } = await import("../liveTurn.tsx");
 const { noteTurn, pulseKnown } = await import("../activity.ts");
 const { foldRunTreeEvent, runIdFromEvent } = await import("../runTree.ts");
-const { noteKnownSeq } = await import("../hub.ts");
+const { noteKnownSeq } = await import("../hubEvents.ts");
 const { api } = await import("../api.ts");
 
 function makeTranscript(turns: Transcript["turns"] = [], lastSeq = 10): Transcript {

@@ -1,0 +1,21 @@
+import { loadAgentImage } from "./agentImage";
+import { openFile } from "./FileViewer";
+import { useResolved } from "./fileResolve";
+import { MediaCard } from "./MediaCard";
+import { Prose as BaseProse, type ProseProps, type ProseRuntime } from "./ui/Prose";
+
+export { loadAgentImage } from "./agentImage";
+export { AgentImageContext, DiffStat, FileScopeProvider, ImageThumb, useFileScope, type ImageLoad } from "./ui/Prose";
+
+const DEFAULT_PROSE_RUNTIME: ProseRuntime = {
+  onOpenFile: openFile,
+  loadImage: loadAgentImage,
+  useResolve: useResolved,
+  renderMedia: ({ kind, alt, path, agent }) => (
+    <MediaCard source={{ kind: "agentMedia", agent, path }} mediaKind={kind} label={alt || path} />
+  ),
+};
+
+export function Prose(props: ProseProps) {
+  return <BaseProse {...props} runtime={props.runtime ?? DEFAULT_PROSE_RUNTIME} />;
+}

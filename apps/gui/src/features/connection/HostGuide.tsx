@@ -3,7 +3,7 @@ import type { DeviceLevel } from "@bindings/DeviceLevel";
 import type { LinkInvite } from "@bindings/LinkInvite";
 import type { LinkStatus } from "@bindings/LinkStatus";
 import type { ConnectionState } from "../../bridge";
-import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../../components";
+import { CopyButton, ErrorBox, Field, InfoTip, SettingLabel } from "../../ui";
 import { entranceWords, linkDetails } from "../../lib/link";
 import { PairingQr } from "../../PairingQr";
 import { inviteExpiryState, toneChipClass } from "./model";

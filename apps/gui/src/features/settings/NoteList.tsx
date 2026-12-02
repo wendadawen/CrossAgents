@@ -1,6 +1,6 @@
 // The team notes, one row each; a row opens in place to the whole note, rendered as Markdown.
 import { ChevronRight } from "lucide-react";
-import { Prose } from "../../components";
+import { Prose } from "../../Prose";
 import { Tooltip } from "../../ui/Tooltip";
 import type { NoteRow } from "./model";
 import styles from "./NoteList.module.css";

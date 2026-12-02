@@ -1,30 +1,17 @@
 // Compact in-memory CrossAgentsBridge for `npm run preview:mock` and screenshot/browser regressions.
-import { API_VERSION, type HubEvent } from "../hub";
+import { API_VERSION, type HubEvent } from "../hubEvents";
 import type { Account } from "@bindings/Account";
 import type { Agent } from "@bindings/Agent";
-import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
-import type { AgentExecution } from "@bindings/AgentExecution";
 import type { AgentProfile } from "@bindings/AgentProfile";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
-import type { CommitGraph } from "@bindings/CommitGraph";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
-import type { Device } from "@bindings/Device";
-import type { EgressCandidate } from "@bindings/EgressCandidate";
-import type { HumanItem } from "@bindings/HumanItem";
 import type { LandMode } from "@bindings/LandMode";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
-import type { Note } from "@bindings/Note";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { QuotaResponse } from "@bindings/QuotaResponse";
-import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
-import type { RunDetail } from "@bindings/RunDetail";
 import type { SendMessageRequest } from "@bindings/SendMessageRequest";
-import type { SessionCandidate } from "@bindings/SessionCandidate";
 import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
-import type { Work } from "@bindings/Work";
-import type { BackgroundResponse } from "@bindings/BackgroundResponse";
 import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/features";
@@ -34,7 +21,8 @@ import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
 import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, transcript, uid } from "./fixtures";
 import { mockGit } from "./git.mock";
-import { createMockConnection, type MockConnection, type MockConnectionOptions } from "./mockConnection";
+import { createMockConnection, type MockConnection } from "./mockConnection";
+import type { MockState } from "./mockState";
 
 const MOCK_NAMES = ["Nova", "Iris", "Atlas", "Orion", "Vega", "Lyra", "Mira", "Sage"];
 const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -43,54 +31,9 @@ const json = (status: number, body?: unknown): HubResponse => ({ status, body: b
 const notFound = (what: string) => json(404, { error: { code: "not_found", message: `${what} not found` } });
 const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-export type MockState = {
-  agents: Agent[];
-  agentCommands?: Record<string, AgentCommandsResponse>;
-  runs: RunDetail[];
-  works?: Work[];
-  transcripts: Map<string, Transcript>;
-  diffs: Map<string, string>;
-  taskDiffs: Map<string, string>;
-  runDiffs: Map<string, string>;
-  graphs?: Map<string, CommitGraph>;
-  commitDiffs?: Map<string, string>;
-  files: Map<string, { mime: string; data: string }>;
-  questions: HumanItem[];
-  notes: Note[];
-  background?: BackgroundResponse;
-  quota: QuotaResponse;
-  network?: { default_proxy?: string; cn_guard_providers?: string[]; extra_candidates?: EgressCandidate[] };
-  devices?: Device[];
-  revokeForbidden?: string;
-  plugins: PluginInfo[];
-  api?: string;
-  features?: string[] | null;
-  version?: string;
-  freshStart?: string;
-  forbidden?: Partial<Record<string, string>>;
-  executions?: Record<string, AgentExecution>;
-  resume?: Record<string, ResumeCommandResponse>;
-  sessions?: SessionCandidate[];
-  remote?: { phase: RemoteClientSnapshot["phase"]; detail: string };
-  update?: UpdateState;
-  hub?: { status?: HubStatus; logs?: string[] };
-  connection?: MockConnectionOptions;
-  link?: { enabled?: boolean; startMs?: number; stuck?: boolean; proxy?: string };
-  browserDelay?: number;
-};
-
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Payload = DistributiveOmit<HubEvent, "seq" | "id" | "ts" | "schema">;
 export type Step = { at: number; event?: Payload; act?: (s: MockState, bridge: MockBridge) => void };
-
-export function emptyState(): MockState {
-  return {
-    agents: [], runs: [], transcripts: new Map(), diffs: new Map(), taskDiffs: new Map(), runDiffs: new Map(),
-    files: new Map(), questions: [], notes: [],
-    quota: { accounts: [], providers: ["claude", "codex", "codebuddy", "cursor", "antigravity"] },
-    plugins: [],
-  };
-}
 
 export class MockBridge implements CrossAgentsBridge {
   private seq = 1000;

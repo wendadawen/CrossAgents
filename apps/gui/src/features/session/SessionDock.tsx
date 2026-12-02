@@ -5,7 +5,7 @@ import type { Capabilities } from "@bindings/Capabilities";
 import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { Icon } from "../../components";
+import { Icon } from "../../ui";
 import { questionsFrom } from "../../lib/conversation";
 import { errorHint } from "../../lib/errors";
 import { isModerationError } from "../../lib/moderation";

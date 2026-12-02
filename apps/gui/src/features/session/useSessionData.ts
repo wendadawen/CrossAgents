@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useRunTree, useRunsLedBy } from "../../App";
+import { useRunTree, useRunsLedBy } from "../../runTree";
 import { view } from "../../activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../components";

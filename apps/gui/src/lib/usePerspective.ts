@@ -1,7 +1,9 @@
 import { useHubInfo } from "../hub";
 import { activeHostOfConnection } from "./hosts";
 import { useConnectionState } from "./useConnection";
-import type { HubPerspective } from "./perspective";
+import { hubSubject, type HubPerspective } from "./perspective";
+
+export { hubSubject };
 
 /** Current device perspective relative to the connected Hub. */
 export function useHubPerspective(): HubPerspective {

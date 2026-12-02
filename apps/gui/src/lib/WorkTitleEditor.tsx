@@ -3,6 +3,8 @@ import { useRef, useState } from "react";
 import { isImeEvent } from "./ime.ts";
 import { workTitleChange } from "./workTitle.ts";
 
+export { WORK_RENAMED_TOAST } from "./workTitle.ts";
+
 export function WorkTitleEditor({
   value,
   onSave,

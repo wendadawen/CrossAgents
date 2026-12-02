@@ -2,8 +2,9 @@
 // The hub keeps one set for all projects, so there is nothing to group or filter by.
 import { useMemo, useState } from "react";
 import { api } from "../../api";
-import { agentName, useAgents } from "../../components";
-import { useSharedHubResource } from "../../hub";
+import { agentName } from "../../lib/text";
+import { useAgents } from "../../components";
+import { useSharedHubResource } from "../../hubCacheStore";
 import { Banner } from "../../ui/Banner";
 import { toNoteRows } from "./model";
 import { NoteList } from "./NoteList";

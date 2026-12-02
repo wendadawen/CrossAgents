@@ -5,12 +5,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import { api, errorText } from "./api";
-import { Avatar, ErrorBox, displayName, sessionHref } from "./components";
+import { Avatar } from "./components";
+import { ErrorBox } from "./ui";
+import { displayName, sessionHref } from "./lib/text";
 import { useSharedQuestions } from "./hub";
 import { remaining } from "./lib/policy";
 import { questionsFrom } from "./lib/conversation";
 import { pending } from "./lib/questionRoute";
-import { navigate } from "./App";
+import { navigate } from "./router";
 
 /** Cards shown before the rest go behind "还有 N 个". */
 const FIT = 3;

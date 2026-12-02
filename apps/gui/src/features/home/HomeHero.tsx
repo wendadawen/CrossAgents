@@ -1,4 +1,4 @@
-import { BrandMark } from "../../components";
+import { BrandMark } from "../../ui/Marks";
 import styles from "./Home.module.css";
 
 export type HomeHeroProps = {

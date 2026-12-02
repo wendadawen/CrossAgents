@@ -7,7 +7,11 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { HandoffKind } from "@bindings/HandoffKind";
 import type { HandoffOutcome } from "@bindings/HandoffOutcome";
-import { Avatar, List, Prose, displayName, isAgent, time } from "./components";
+import { Avatar } from "./components";
+import { List } from "./ui";
+import { Prose } from "./Prose";
+import { displayName, isAgent } from "./lib/text";
+import { full as time } from "./lib/time";
 import { clock } from "./lib/time";
 
 export const KIND_LABEL: Record<HandoffKind, string> = {

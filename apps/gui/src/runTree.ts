@@ -3,18 +3,19 @@ import type { RunDetail } from "@bindings/RunDetail";
 import type { RunStatus } from "@bindings/RunStatus";
 import { ApiError, api } from "./api";
 import {
-  WORKS_KEY,
-  onHubEvent,
+  HUB_KEYS,
   onHubReset,
   patchHubResource,
   peekHubResource,
   refreshHubResource,
   useSharedHubResource,
-  type HubEvent,
-} from "./hub";
+} from "./hubCacheStore";
+import { onHubEvent, type HubEvent } from "./hubEvents";
 
 /** Runs shown in the sidebar, newest first. */
 export const SIDEBAR_RUNS = 12;
+/** Runs whose sessions stay listed under them; finished runs fold theirs away. */
+export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"];
 const RUN_TREE_KEY = "runTree";
 const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 400;
@@ -202,7 +203,7 @@ export async function stopProjectRun(runId: string): Promise<RunDetail> {
   try {
     const detail = await api.cancelRun(runId);
     patchHubResource<RunDetail[]>(RUN_TREE_KEY, (list) => (list ? mergeRunDetail(list, detail) : undefined));
-    void refreshHubResource(WORKS_KEY);
+    void refreshHubResource(HUB_KEYS.works);
     return detail;
   } finally {
     stoppingRuns.delete(runId);
@@ -223,5 +224,21 @@ export function useRunTree() {
     // Targeted per-run refreshes are handled by `startRunTreeEvents` above.
     () => false,
     { pinned: true },
+  );
+}
+
+/**
+ * Every run `agent` leads, with its tasks, however old: a lead's conversation shows their
+ * handoffs, which must not depend on how many runs the sidebar lists.
+ */
+export function useRunsLedBy(agent: string | undefined) {
+  return useSharedHubResource(
+    agent ? `runsLed:${agent}` : null,
+    async () => {
+      if (!agent) return [];
+      const { runs } = await api.listRuns();
+      return Promise.all(runs.filter((r) => r.planner === agent).map((r) => api.getRun(r.id)));
+    },
+    (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
   );
 }

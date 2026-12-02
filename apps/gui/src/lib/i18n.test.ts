@@ -4,7 +4,13 @@ import { test } from "node:test";
 import { dictionaries, hasKey, missingKeys, setLocale, t } from "./i18n.ts";
 
 /** Files that take their strings from the dictionary. */
-const MIGRATED = ["../features/home/HomeComposer.tsx", "../features/home/HomePage.tsx", "../strips.tsx", "../views/Run.tsx", "./continuation.ts"];
+const MIGRATED = [
+  "../features/home/HomeComposer.tsx",
+  "../features/home/HomePage.tsx",
+  "../strips.tsx",
+  "../views/run/TaskRowPicks.tsx",
+  "./continuation.ts",
+];
 
 /** Every literal key passed to `t(...)` in `file`. */
 function keysIn(file: string): string[] {

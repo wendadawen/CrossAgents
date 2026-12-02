@@ -179,7 +179,7 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   assert.equal(quotaTsx.includes("EgressPicker"), false);
   assert.equal(quotaTsx.includes("probeNetwork"), false);
   assert.equal(quotaTsx.includes("测 IP"), false);
-  const quotaSectionSrc = quotaTsx.slice(quotaTsx.indexOf("export function QuotaSection"), quotaTsx.indexOf("export function VendorAccountsSection"));
+  const quotaSectionSrc = quotaTsx.slice(quotaTsx.indexOf("export function QuotaSection"));
   assert.equal(quotaSectionSrc.includes("添加账号"), false);
   assert.equal(quotaSectionSrc.includes("管理账号"), false);
   assert.equal(usageTsx.includes("管理账号"), false);
@@ -196,7 +196,7 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
 test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCard, supports editing & self-check, and fixes Network add-proxy UX", () => {
   const servicesTsx = readGui("views/Services.tsx");
   const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
-  const quotaTsx = readGui("views/Quota.tsx");
+  const serviceCardSrc = readGui("views/services/ServiceAccountCard.tsx");
   const networkTsx = readGui("views/Network.tsx");
   const stylesCss = readGui("styles.css");
 
@@ -206,10 +206,7 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(servicesTsx.includes("key={activeVendor}"), false);
   assert.equal(vendorModelsTsx.includes("model-account-pills"), true);
 
-  const cardStart = quotaTsx.indexOf("function ServiceAccountCard(");
-  const cardEnd = quotaTsx.indexOf("/** Account i's colour in every chart", cardStart);
-  assert.ok(cardStart !== -1 && cardEnd > cardStart);
-  const serviceCardSrc = quotaTsx.slice(cardStart, cardEnd);
+  assert.ok(serviceCardSrc.includes("export function ServiceAccountCard("));
   assert.equal(serviceCardSrc.includes("<TokenUsage"), false);
   assert.equal(serviceCardSrc.includes("实时"), false);
   assert.equal(serviceCardSrc.includes("api.updateAccount"), true);

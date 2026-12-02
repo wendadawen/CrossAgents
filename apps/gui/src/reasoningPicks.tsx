@@ -1,5 +1,5 @@
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { Icon } from "./components";
+import { Icon } from "./ui";
 import { ChipMenu, type MenuItem } from "./menu";
 import { DEFAULT_EFFORT_LABEL, vendorLabel } from "./lib/models";
 import { t } from "./lib/i18n";

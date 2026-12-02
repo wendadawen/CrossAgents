@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GitGraph } from "@bindings/GitGraph";
 import type { GitRefKind } from "@bindings/GitRefKind";
 import type { GraphRef } from "@bindings/GraphRef";
-import { ago, time } from "./components";
+import { when as ago, full as time } from "./lib/time";
 import { layoutGraph, type GraphEdge, type GraphRow } from "./lib/graphlayout";
 import "./commitgraph.css";
 

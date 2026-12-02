@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Icon } from "./components";
+import { Icon } from "./ui";
 import { filterMenu } from "./lib/menuSearch";
 import { isImeEvent } from "./lib/ime";
 import { useBackHandler } from "./lib/useBackHandler";

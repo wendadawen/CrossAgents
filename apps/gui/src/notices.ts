@@ -9,7 +9,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { HumanItem } from "@bindings/HumanItem";
-import { onHubEvent } from "./hub";
+import { onHubEvent } from "./hubEvents";
 import { registerHostScoped, scopedStorageKey } from "./lib/hostScope";
 
 /**

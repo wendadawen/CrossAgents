@@ -9,84 +9,27 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
-import { ErrorBox, FileScopeProvider, time, useAgents } from "../components";
+import { useAgents } from "../components";
 import { useHubData } from "../hub";
 import { waitingInRun } from "../notices";
 import { openTool } from "../panes";
+import { FileScopeProvider } from "../Prose";
 import { useQuestions } from "../questions";
-import { ChipMenu, type MenuItem } from "../menu";
-import { navigate } from "../App";
 import { DeleteRunDialog } from "../deleteRun";
 import { replaceNavigate } from "../router";
 import { NarrowBackButton } from "../shell/BackButton";
-import { WorkTitleEditor } from "../lib/WorkTitleEditor";
-import { WORK_RENAMED_TOAST } from "../lib/workTitle";
+import { ErrorBox } from "../ui";
+import { WORK_RENAMED_TOAST, WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
-import { ProgressStrip, RunNeeds, RunSide, StopRunButton, headWord, runWord, stClass } from "./RunSide";
+import { ProgressStrip, RunNeeds, RunSide, StopRunButton, headWord } from "./RunSide";
 import { SessionView, type HeaderMenuItem, type RoundMark } from "./Session";
+import { RoundPicker } from "./WorkRoundPicker";
 import "../work.css";
 
 /** How a round reads in the conversation's separators. */
 function marksOf(runs: Run[]): RoundMark[] {
   return runs.map((run, i) => ({ id: run.id, n: i + 1, title: run.title, status: run.status, at: run.created_at }));
-}
-
-/**
- * 第 N 轮 ⌄ at the top of the side: every round one item (its state word and its title), the
- * deleted ones listed under them; picking one moves the conversation to it.
- */
-function RoundPicker({ workId, rounds, selected, deleted }: { workId: string; rounds: Run[]; selected?: Run; deleted: { id: string; title: string; at: string }[] }) {
-  if (!selected) return null;
-  const n = rounds.findIndex((r) => r.id === selected.id) + 1;
-  const items: MenuItem[] = [
-    ...rounds
-      .map((run, i): MenuItem => {
-        const word = runWord(run);
-        return {
-          kind: "item",
-          key: run.id,
-          label: (
-            <span className="ca-round-item">
-              <span>第 {i + 1} 轮</span>
-              <span className={`v3-st ${stClass(word.tone)}`}>{word.word}</span>
-            </span>
-          ),
-          sub: run.title,
-          subDir: "ltr",
-          searchText: run.title,
-          on: run.id === selected.id,
-          onPick: () => navigate("work", workId, run.id),
-        };
-      })
-      .reverse(),
-    ...(deleted.length ? [{ kind: "header", key: "h-deleted", label: "已删除" } satisfies MenuItem] : []),
-    ...deleted.map(
-      (d): MenuItem => ({
-        kind: "item",
-        key: `deleted-${d.id}`,
-        label: d.title,
-        sub: `删除于 ${time(d.at)}`,
-        subDir: "ltr",
-        disabled: true,
-        onPick: () => {},
-      }),
-    ),
-  ];
-  return (
-    <ChipMenu
-      className="ca-round-pick"
-      menuClassName="ca-round-menu"
-      label={
-        <>
-          第 {n} 轮
-          {rounds.length > 1 && <span className="ca-round-of"> / {rounds.length}</span>}
-        </>
-      }
-      title="这个团队的每一轮"
-      items={items}
-    />
-  );
 }
 
 export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { workId: string; roundId?: string; selectedTask?: string; confirmDelete?: boolean }) {

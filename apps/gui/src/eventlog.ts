@@ -2,7 +2,7 @@
 // Kept per agent, newest last, at most `KEEP` each.
 
 import { useSyncExternalStore } from "react";
-import { onHubEvent, type HubEvent } from "./hub";
+import { onHubEvent, type HubEvent } from "./hubEvents";
 import { registerHostScoped } from "./lib/hostScope";
 
 const KEEP = 1000;

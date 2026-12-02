@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from "react-dom";
 import { Copy, Quote } from "lucide-react";
 import type { RunDetail } from "@bindings/RunDetail";
-import { CopyButton, Prose, time } from "../components";
+import { CopyButton } from "../ui";
+import { Prose } from "../Prose";
+import { full as time } from "../lib/time";
 import { FOLD_INPUT, foldText, KICKOFF_SEPARATOR } from "../lib/messageText";
 import { typedByPerson } from "../lib/conversation";
 import { writeClipboard } from "../lib/clipboard";

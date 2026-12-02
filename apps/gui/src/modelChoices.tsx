@@ -3,7 +3,7 @@
 // One place for the home composer and the team editor (team.tsx).
 
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { VendorMark } from "./components";
+import { VendorMark } from "./ui";
 import { preferredAccount } from "./lib/accounts";
 import { modelDisplay } from "./lib/modelDisplay";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "./lib/modelFavorites";

@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
 import type { Attachment } from "@bindings/Attachment";
 import { TurnFiles } from "../attach";
-import { CopyButton, Prose, useFileScope } from "../components";
+import { CopyButton } from "../ui";
+import { Prose, useFileScope } from "../Prose";
 import type { TranscriptItem } from "../session";
 import { PersonMessage } from "./SessionMessage";
 import "./steer.css";

@@ -6,7 +6,7 @@ import type { BookmarkEntry, ChromeBridgeStatus } from "../../bridge";
 import { resolvePath } from "../../fileResolve";
 import { getBrowserBridge, isHashOnlyChange } from "../../lib/browserControl";
 import type { DockId } from "../../lib/docks";
-import { rememberWeb } from "../../panes";
+import { rememberWeb } from "../../paneStore";
 import { browserUrl, type NavAction } from "./model";
 import {
   mockBrowser,

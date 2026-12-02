@@ -4,10 +4,12 @@
 
 import { useState } from "react";
 import type { RunDetail } from "@bindings/RunDetail";
-import { ACTIVE_RUN, navigate } from "./App";
+import { navigate } from "./router";
+import { ACTIVE_RUN } from "./runTree";
 import { ApiError, api, errorText } from "./api";
-import { ErrorBox, agentName, useAgents } from "./components";
-
+import { ErrorBox } from "./ui";
+import { agentName } from "./lib/text";
+import { useAgents } from "./components";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
   const agents = useAgents();

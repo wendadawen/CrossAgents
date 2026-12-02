@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ErrorBox, VendorMark } from "../components";
+import { ErrorBox, VendorMark } from "../ui";
 import { usePlugins } from "../hub";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";

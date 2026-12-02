@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { Icon } from "../components";
+import { Icon } from "../ui";
 import { useCompact } from "../contextusage";
 import { homeOf, isChat, selectWorkspace, wsKey } from "../workspace";
 import "./moderation.css";

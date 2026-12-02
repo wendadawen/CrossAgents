@@ -1,5 +1,5 @@
 import type { Agent } from "@bindings/Agent";
-import { ErrorBox } from "../../components";
+import { ErrorBox } from "../../ui";
 import { conversationName } from "../../lib/workGroup";
 import { navigate, replaceNavigate } from "../../router";
 import { NarrowBackButton } from "../../shell/BackButton";

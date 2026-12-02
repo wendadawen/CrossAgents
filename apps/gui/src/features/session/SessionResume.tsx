@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
-import { ErrorBox, Icon } from "../../components";
+import { ErrorBox, Icon } from "../../ui";
 import { writeClipboard } from "../../lib/clipboard";
 import { isImeEvent } from "../../lib/ime";
 import { clock } from "../../lib/time";

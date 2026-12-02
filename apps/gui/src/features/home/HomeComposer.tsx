@@ -1,6 +1,6 @@
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 import { HeldFiles, type Held } from "../../attach";
-import { Icon, VendorMark } from "../../components";
+import { Icon, VendorMark } from "../../ui";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import type { Choice } from "../../lib/team";

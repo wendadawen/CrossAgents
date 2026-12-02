@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUp, Edit3, Folder, Home, RefreshCw } from "lucide-react";
 import type { ListDirsResponse } from "@bindings/ListDirsResponse";
 import { api, errorText } from "./api";
-import { ErrorBox } from "./components";
+import { ErrorBox } from "./ui";
 import { OsIcon } from "./osIcon";
 import { AdaptiveSheet } from "./shell/AdaptiveSheet";
 import { isTouchPrimary } from "./lib/useInputMode";

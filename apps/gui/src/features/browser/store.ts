@@ -12,7 +12,9 @@ import {
 } from "../../lib/browserControl";
 import { ownedBy, refusal } from "../../lib/browserTabs";
 import { dockOf, type DockId } from "../../lib/docks";
-import { docksNow, isWebTab, placeTab, rememberWeb, shutTab, viewerNow, webTab, type WebTab } from "../../panes";
+import { docksNow, rememberWeb, viewerNow } from "../../paneStore";
+import { isWebTab, webTab, type WebTab } from "../../paneTypes";
+import { placeTab, shutTab } from "../../paneTabs";
 import { browserUrl, formatFailLoadError, pageName, tabIdFromValue } from "./model";
 import { createNativeWebview, type NativeWebviewHandle } from "./nativeWebview";
 

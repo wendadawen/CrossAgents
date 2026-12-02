@@ -1,12 +1,11 @@
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Transcript } from "@bindings/Transcript";
-import { ACTIVE_RUN } from "../../App.tsx";
 import { inNextUp } from "../../lib/conversation.ts";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
 import type { LiveTurn } from "../../liveTurn.tsx";
-import { isRunActive } from "../../runTree.ts";
+import { ACTIVE_RUN, isRunActive } from "../../runTree.ts";
 import { homeOf, isChat, wsKey } from "../../workspace.ts";
 import { moderationTurn, selectWorkingTask } from "./model.ts";
 import type { HeaderExtras } from "./types.ts";

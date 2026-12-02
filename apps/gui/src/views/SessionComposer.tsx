@@ -7,19 +7,18 @@ import type { DeliveryStatus } from "@bindings/DeliveryStatus";
 import type { Run } from "@bindings/Run";
 import type { RunDetail } from "@bindings/RunDetail";
 import { api, errorText } from "../api";
-import { HeldFiles, MiniFiles, useHeld } from "../attach";
-import { ErrorBox, Icon, Vendor, displayName, useWorkGroupMembers, vendorName } from "../components";
+import { HeldFiles, useHeld } from "../attach";
+import { useWorkGroupMembers } from "../components";
+import { vendorName } from "../lib/brands";
 import { goesByName } from "../lib/workGroup";
 import { prettyModel } from "../lib/models";
 import { useCompact } from "../contextusage";
 import { useHubData, usePlugins } from "../hub";
 // `draft` is this file's word for the text being typed, so the module keeps the plural.
 import * as drafts from "../lib/draft";
-import { queueHeading } from "../lib/delivery";
-import { queueSourceLabel } from "../lib/queueSource";
-import { inQueue } from "../lib/conversation";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
+import { displayName } from "../lib/text";
 import { useIsTouch } from "../lib/useInputMode";
 import { useIsNarrow } from "../lib/layout";
 import { isImeEvent } from "../lib/ime";
@@ -27,85 +26,12 @@ import { mentionsFor, useMention } from "../mention";
 import { ModelEffortPicks } from "../modelPick";
 import { sendMessage } from "../outbox";
 import { StateWord } from "../parts";
-import type { TranscriptTurn } from "../session";
 import { useSlash, type SlashMenuGroup } from "../slash";
+import { ErrorBox, Icon, Vendor } from "../ui";
 import { PlanTasks, usePlanApproval } from "./Run";
-import { isKickoff } from "../lib/messageText";
 import { refusedTasks } from "../lib/unusable";
 
-const QUEUE_OPEN = "crossagents.queueOpen";
-
-/**
- * "接下来": messages from the orchestrator waiting for their turn, on the composer's top edge.
- * A person's own message never moves here — its row stays in the conversation, which says
- * 排队中 · 原因 on the bubble itself. These are shown
- * as they are; the hub owns when they go out.
- */
-export function QueuePanel({ agent, agents, queued: waiting, delivery, compact = false }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact?: boolean }) {
-  // System notices never wait in 排队 and are not shown at all.
-  const queued = waiting.filter(inQueue);
-  return <Queue agent={agent} agents={agents} queued={queued} delivery={delivery} compact={compact} />;
-}
-
-function Queue({ agent, agents, queued, delivery, compact }: { agent: Agent; agents: Agent[]; queued: TranscriptTurn[]; delivery: DeliveryStatus; compact: boolean }) {
-  const [remembered, setRemembered] = useState(() => {
-    try {
-      return localStorage.getItem(QUEUE_OPEN) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  // A phone: one line over the composer, opened by a tap and never
-  // remembered open, so it does not stand on the conversation every time it is opened.
-  const [opened, setOpened] = useState(false);
-  const open = compact ? opened : remembered;
-  if (!queued.length) return null;
-
-  const toggle = () => {
-    if (compact) {
-      setOpened(!opened);
-      return;
-    }
-    setRemembered(!remembered);
-    try {
-      localStorage.setItem(QUEUE_OPEN, remembered ? "0" : "1");
-    } catch {
-      // Remembered for this page only.
-    }
-  };
-  const firstText = queued[0]?.input ? (isKickoff(queued[0].input) ? "开始新一轮" : queued[0].input.split("\n")[0]) : "";
-
-  return (
-    <div className={`queue ${compact ? "queue-compact" : ""}`.trim()}>
-      <button className="queue-head" onClick={toggle} aria-expanded={open}>
-        <span className="disclosure" aria-hidden="true">
-          {open ? "▾" : "▸"}
-        </span>
-        接下来 · {queued.length}
-        {compact && !open ? (
-          <span className="queue-peek">{firstText}</span>
-        ) : (
-          <span className="muted small">{queueHeading(delivery.state, displayName(agent))}</span>
-        )}
-      </button>
-      {open &&
-        queued.map((turn) => {
-          const label = queueSourceLabel(turn.from, agents);
-          return (
-            <div key={turn.message_id} className="queue-row">
-              {label && (
-                <span className="queue-kind" title={`来自${label}`}>
-                  {label}
-                </span>
-              )}
-              {!!turn.attachments?.length && <MiniFiles agent={agent.id} files={turn.attachments} />}
-              {turn.input && <span className="queue-text">{isKickoff(turn.input) ? "开始新一轮" : turn.input.split("\n")[0]}</span>}
-            </div>
-          );
-        })}
-    </div>
-  );
-}
+export { QueuePanel } from "./composer/QueuePanel";
 
 export function Composer({
   agent,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../../bridge";
-import { SettingLabel } from "../../components";
+import { SettingLabel } from "../../ui";
 import styles from "./Connection.module.css";
 import { p2pDiagView, relayHostLabel } from "./model";
 

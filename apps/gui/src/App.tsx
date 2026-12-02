@@ -1,20 +1,18 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { api } from "./api";
-import { useHubData, useSharedHubResource, useVersionMismatch, type VersionMismatch } from "./hub";
+import { useHubData } from "./hub";
+import { useVersionMismatch, type VersionMismatch } from "./hubEvents";
 import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
 import { shownTab } from "./lib/docks";
-import { FileViewerHost } from "./FileViewer";
-import { TabDragLayer } from "./tabs";
-import { TerminalHydrate, TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
-import { BrowserHost } from "./features/browser";
+import { TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
 import { buildHash, navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPage } from "./features/conversation-list";
-import { useRunTree } from "./runTree";
 import { NarrowBackButton } from "./shell/BackButton";
-import { Titlebar, inDesktop, toggleSidebar, useSidebar } from "./titlebar";
+import { toggleSidebar, useSidebar } from "./sidebarState";
+import { Titlebar, inDesktop } from "./titlebar";
 import { ToolColumn } from "./ToolColumn";
 import { BOTTOM, COLLAPSE, dragBottom, setBottomHeight, useBottomHeight } from "./lib/widths";
 import { HomeView } from "./views/Home";
@@ -26,6 +24,7 @@ import { useFeatureSupport } from "./lib/features";
 import { TitleTipLayer } from "./TitleTip";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
+import { AppHosts } from "./app/AppHosts";
 import { AppShell } from "./app/AppShell";
 import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
 import { HubDown } from "./features/settings";
@@ -40,29 +39,6 @@ import {
   useHostRouteSync,
   useHosts,
 } from "./features/hosts";
-
-export { navigate };
-
-export { useRunTree };
-
-/** Runs whose sessions stay listed under them; finished runs fold theirs away. */
-export const ACTIVE_RUN = ["planning", "awaiting_approval", "running", "paused"];
-
-/**
- * Every run `agent` leads, with its tasks, however old: a lead's conversation shows their
- * handoffs, which must not depend on how many runs the sidebar lists.
- */
-export function useRunsLedBy(agent: string | undefined) {
-  return useSharedHubResource(
-    agent ? `runsLed:${agent}` : null,
-    async () => {
-      if (!agent) return [];
-      const { runs } = await api.listRuns();
-      return Promise.all(runs.filter((r) => r.planner === agent).map((r) => api.getRun(r.id)));
-    },
-    (e) => e.type.startsWith("run.") || e.type === "task.handed_off",
-  );
-}
 
 /** A split half dragged narrower than this closes on release. */
 const SPLIT_COLLAPSE = 180;
@@ -372,10 +348,7 @@ export function App() {
         ) : null
       }
     >
-      <FileViewerHost />
-      <TabDragLayer />
-      <TerminalHydrate />
-      <BrowserHost />
+      <AppHosts />
       {tools && <TerminalScope follow={tools.follow} run={tools.run} />}
       <TerminalProblem />
       <AddHostModal

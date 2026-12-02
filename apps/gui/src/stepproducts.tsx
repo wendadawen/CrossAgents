@@ -3,7 +3,7 @@
 // product is seen without opening every step. The naming itself is lib/stepOutcome.ts.
 
 import { useContext, useEffect, useMemo, useState } from "react";
-import { AgentImageContext, ImageThumb, loadAgentImage, type ImageLoad } from "./components";
+import { AgentImageContext, ImageThumb, loadAgentImage, type ImageLoad } from "./Prose";
 import { outcomeOf } from "./lib/stepOutcome";
 import type { Step } from "./lib/workGroups";
 import "./stepproducts.css";

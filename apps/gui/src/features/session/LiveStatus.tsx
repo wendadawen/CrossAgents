@@ -8,6 +8,7 @@ import { useSpeakerName } from "../../components";
 import { reasonText } from "../../lib/delivery";
 import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workGroups";
 import { LiveExtras, quietBaseline } from "../../liveTurn";
+import { openTool } from "../../panes";
 import { PersonMessage } from "../../views/SessionMessage";
 import { turnStopNote } from "./model";
 import { useLiveLineContexts } from "./sessionContext";
@@ -202,5 +203,20 @@ export function TurnFoot({ turn }: { turn: TranscriptTurn }) {
     <div className={`turn-note ${note.danger ? "danger" : ""}`} title={note.title}>
       {note.text}
     </div>
+  );
+}
+
+export function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agent }) {
+  const files = turn.diff!.files;
+  if (!files.length) return null;
+  return (
+    <button
+      type="button"
+      className={`v3-link ca-chat-changes ${styles.chatChanges}`}
+      onClick={() => openTool("changes", { agent: agent.name, turn: turn.message_id })}
+      title={files.map((f) => f.path).join("\n")}
+    >
+      查看改动
+    </button>
   );
 }

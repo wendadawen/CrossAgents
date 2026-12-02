@@ -6,7 +6,8 @@ import type { Attachment } from "@bindings/Attachment";
 import type { AttachmentSupport } from "@bindings/AttachmentSupport";
 import type { AttachmentUpload } from "@bindings/AttachmentUpload";
 import { api } from "./api";
-import { Icon, ImageThumb } from "./components";
+import { Icon } from "./ui";
+import { ImageThumb } from "./Prose";
 import { MediaCard } from "./MediaCard";
 
 export { ImageThumb };

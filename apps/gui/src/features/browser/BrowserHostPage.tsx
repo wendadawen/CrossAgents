@@ -4,10 +4,13 @@
 import { useEffect, useRef } from "react";
 import { api } from "../../api";
 import { useAgents } from "../../components";
-import { onHubEvent } from "../../hub";
+import { onHubEvent } from "../../hubEvents";
 import { getBrowserBridge } from "../../lib/browserControl";
 import { orphanTabs } from "../../lib/browserTabs";
-import { isWebTab, shutTab, useLayout, webOwner, webUrl, type WebTab } from "../../panes";
+import { isWebTab, type WebTab } from "../../paneTypes";
+import { shutTab } from "../../paneTabs";
+import { useLayout } from "../../panes";
+import { webOwner, webUrl } from "../../paneStore";
 import { serveBrowserRequest } from "./agentTools";
 import { parseBrowserRequest } from "./model";
 import { adoptTab, browserAvailable, closeBrowserTab, openBrowserUrl, syncClosedTabs } from "./store";

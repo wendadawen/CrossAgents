@@ -4,7 +4,7 @@ import type { Handoff } from "@bindings/Handoff";
 import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import type { IconName } from "../../components";
+import type { IconName } from "../../ui/Marks";
 import type { SegmentMark } from "../../lib/segments";
 import type { Word } from "../../lib/taskWord";
 import type { WorkDecision } from "../../lib/workNotes";

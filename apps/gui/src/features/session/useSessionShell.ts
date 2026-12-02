@@ -3,7 +3,7 @@ import { useBackHandler } from "../../lib/useBackHandler";
 import { focusSession, openTool, useLayout } from "../../panes";
 import { usePlatform } from "../../platform";
 import { RAIL_ROOM, SIDE_ROOM, useRail } from "../../rail";
-import { useSidebar } from "../../titlebar";
+import { useSidebar } from "../../sidebarState";
 
 /** Pane measurement, rail vs drawer responsiveness, and keyboard/back dismissal for SessionPage. */
 export function useSessionShell(name: string, hasSide: boolean) {

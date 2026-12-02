@@ -2,7 +2,7 @@ import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorText } from "../api";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
-import { ErrorBox, InfoTip, VendorMark } from "../components";
+import { ErrorBox, InfoTip, VendorMark } from "../ui";
 import { seedNetworkOverview, useSharedNetwork } from "../hub";
 import { isImeEvent } from "../lib/ime";
 import {

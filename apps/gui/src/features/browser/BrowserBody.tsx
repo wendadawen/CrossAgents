@@ -2,7 +2,7 @@
 // takeover status bar, and native child webview viewport (or mock preview).
 
 import { useEffect, useRef } from "react";
-import type { WebTab } from "../../panes";
+import type { WebTab } from "../../paneTypes";
 import { Button } from "../../ui/Button";
 import styles from "./Browser.module.css";
 import { BrowserBookmarks } from "./BrowserBookmarks";

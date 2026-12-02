@@ -11,11 +11,15 @@ import "@xterm/xterm/css/xterm.css";
 import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
 import { api, errorText, getBridge } from "./api";
-import { Icon, isAgent, useAgents } from "./components";
+import { Icon } from "./ui";
+import { isAgent } from "./lib/text";
+import { useAgents } from "./components";
 import { useHubData } from "./hub";
 import { registerHostScoped } from "./lib/hostScope";
 import { fromBase64, takeBatch, termLabels } from "./lib/terminals";
-import { closeBottom, isTermTab, peekTab, placeTab, shutTab, termTab, useLayout, type DockTarget, type TabId, type TermTab } from "./panes";
+import { closeBottom, useLayout } from "./panes";
+import { isTermTab, termTab, type DockTarget, type TabId, type TermTab } from "./paneTypes";
+import { peekTab, placeTab, shutTab } from "./paneTabs";
 import { CHATS, homeOf, isChat, wsKey } from "./workspace";
 
 /** What a terminal's connection is doing, for the line above its screen. */

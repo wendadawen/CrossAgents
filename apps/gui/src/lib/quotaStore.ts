@@ -1,12 +1,12 @@
 import { useEffect } from "react";
+import type { Event as HubEvent } from "@bindings/Event";
 import { api } from "../api";
 import {
-  QUOTA_KEY,
+  HUB_KEYS,
   prefetchHubResource,
   refreshHubResource,
   useSharedHubResource,
-  type HubEvent,
-} from "../hub";
+} from "../hubCacheStore";
 
 /** Live figures are cached by the hub for a minute; re-read about as often. */
 const REFRESH_MS = 60_000;
@@ -22,7 +22,7 @@ let quotaTimer: ReturnType<typeof setInterval> | undefined;
 
 function ensureQuotaIfVisible() {
   if (!quotaVisible()) return;
-  prefetchHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
+  prefetchHubResource(HUB_KEYS.quota, loadQuota, isQuotaEvent, {
     maxAgeMs: REFRESH_MS,
     canLoad: quotaVisible,
     pinned: true,
@@ -30,7 +30,7 @@ function ensureQuotaIfVisible() {
 }
 
 function periodicQuotaRefresh() {
-  if (quotaVisible()) void refreshHubResource(QUOTA_KEY);
+  if (quotaVisible()) void refreshHubResource(HUB_KEYS.quota);
 }
 
 export function prefetchQuota() {
@@ -39,7 +39,7 @@ export function prefetchQuota() {
 
 export function useQuota() {
   // Even the sidebar's quota summary can start vendor CLIs through the hub.
-  const quota = useSharedHubResource(QUOTA_KEY, loadQuota, isQuotaEvent, {
+  const quota = useSharedHubResource(HUB_KEYS.quota, loadQuota, isQuotaEvent, {
     maxAgeMs: REFRESH_MS,
     canLoad: quotaVisible,
     pinned: true,

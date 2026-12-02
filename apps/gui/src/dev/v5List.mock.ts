@@ -4,7 +4,8 @@ import type { HumanItem } from "@bindings/HumanItem";
 import type { Work } from "@bindings/Work";
 import { replacePinned } from "../lib/pins";
 import { agent, ago, clone, emptyHub, planned, run, uid } from "./fixtures";
-import type { MockState, Step } from "./MockBridge";
+import type { Step } from "./MockBridge";
+import type { MockState } from "./mockState";
 
 const HOME = "/Users/dev";
 const CROSS = `${HOME}/code/crossagents`;

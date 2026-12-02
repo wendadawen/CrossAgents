@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ErrorBox } from "../../components";
+import { ErrorBox } from "../../ui";
 import type { HostSummary } from "../../hostTypes";
 import { OsIcon } from "../../osIcon";
 import styles from "./Connection.module.css";

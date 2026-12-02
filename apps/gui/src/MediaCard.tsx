@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Download, Eye, FileAudio, FileText, FileVideo, Film, File as FileIcon, Loader2, Play, X } from "lucide-react";
-import { CopyButton } from "./components";
+import { CopyButton } from "./ui/CopyControls";
 import { bytes, type Kind } from "./lib/attachments";
 import {
   attachmentCacheKey,

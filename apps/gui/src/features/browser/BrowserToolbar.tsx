@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChromeBridgeStatus } from "../../bridge";
-import { Icon } from "../../components";
+import { Icon } from "../../ui/Marks";
 import { writeClipboard } from "../../lib/clipboard";
 import { Button } from "../../ui/Button";
 import { Dot } from "../../ui/Dot";

@@ -1,7 +1,8 @@
 import { shownTab } from "../../lib/docks";
 import { togglePinned, usePinned } from "../../lib/pins";
 import { shortcut, shortcutPlatform } from "../../lib/shortcuts";
-import { closeTools, isTermTab, toggleTools, useLayout } from "../../panes";
+import { closeTools, toggleTools, useLayout } from "../../panes";
+import { isTermTab } from "../../paneTypes";
 import { usePlatform } from "../../platform";
 import { toggleRail } from "../../rail";
 import { terminalsAvailable, toggleTerminal, useTabShows, useTerminalScope } from "../../terminal";

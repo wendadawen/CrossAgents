@@ -1,8 +1,11 @@
-import { Icon, hueOf } from "../../components";
 import { t } from "../../lib/i18n";
 import { PRESETS, type Preset } from "../../lib/policy";
+import { hueOf } from "../../lib/text";
 import type { MenuItem } from "../../menu";
+import { Icon } from "../../ui";
 import type { Mode, WorkspaceOption } from "./model";
+
+export const wsDotClass = (key: string) => `ws-dot av-${hueOf(key)}`;
 
 export function buildWorkspaceMenuItems(input: {
   mode: Mode;

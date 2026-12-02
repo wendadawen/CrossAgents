@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "./api";
-import { VendorMark } from "./components";
+import { VendorMark } from "./ui";
 import { usePlugins } from "./hub";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "./lib/modelFavorites";
 import { accountOf, effortOf, prettyModel, speedKept, speedOf, speedsOf } from "./lib/models";

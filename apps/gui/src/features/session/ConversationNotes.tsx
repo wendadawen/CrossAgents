@@ -1,14 +1,31 @@
+import type { Agent } from "@bindings/Agent";
 import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunDetail } from "@bindings/RunDetail";
-import { Icon, firstLine, time } from "../../components";
+import { useWorkGroupMembers } from "../../components";
 import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { runState } from "../../lib/taskState";
-import { clock } from "../../lib/time";
+import { displayName, firstLine } from "../../lib/text";
+import { clock, full as time } from "../../lib/time";
+import { chatTitleOf, goesByName } from "../../lib/workGroup";
 import type { WorkDecision } from "../../lib/workNotes";
+import { Icon } from "../../ui";
 import type { Execution, RoundMark } from "./types";
 
 export type { RoundMark };
+
+/** Empty conversation welcome banner before the first turn. */
+export function ConversationEmpty({ agent }: { agent: Agent }) {
+  const named = goesByName(agent, useWorkGroupMembers());
+  return (
+    <div className="empty">
+      <h1>{named ? `和 ${displayName(agent)} 开始对话` : chatTitleOf(agent)}</h1>
+      <p>
+        <code title={agent.model ? `${agent.plugin}/${agent.model}` : agent.plugin}>{agent.cwd}</code>
+      </p>
+    </div>
+  );
+}
 
 /** Only the lead's note: a teammate's tasks are segments of its own conversation, marked in it. */
 export function WorkContext({ led, execution: x }: { led: RunDetail[]; execution?: Execution }) {

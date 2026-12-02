@@ -4,15 +4,14 @@ import type { Handoff } from "@bindings/Handoff";
 import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
-import { AgentImageContext, FileScopeProvider, displayName, useFileScope, useWorkGroupMembers } from "../../components";
 import { HandoffLine } from "../../handoff";
 import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
-import { chatTitleOf, goesByName } from "../../lib/workGroup";
 import type { WorkDecision } from "../../lib/workNotes";
+import { AgentImageContext, FileScopeProvider, useFileScope } from "../../Prose";
 import { ScrollThumb } from "../../scrollthumb";
 import { TurnMap, type MapEntry } from "../../turnmap";
-import { RoundDivider, SegmentDivider, SwitchNote, WorkNote, type RoundMark } from "./ConversationNotes";
+import { ConversationEmpty, RoundDivider, SegmentDivider, SwitchNote, WorkNote, type RoundMark } from "./ConversationNotes";
 import { TurnRow } from "./TurnRow";
 import { HISTORY_PAGE, byTime } from "./model";
 import { CwdContext, Follow } from "./sessionContext";
@@ -83,7 +82,6 @@ export function ConversationStream({
     ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id })),
     ...(segments ?? []).map((segment) => ({ ...segment, segment_id: `${segment.id}:${segment.role}` })),
   ];
-  const named = goesByName(agent, useWorkGroupMembers());
 
   const [fetching, setFetching] = useState<"idle" | "loading" | "failed">("idle");
   const fetchingRef = useRef(false);
@@ -233,14 +231,7 @@ export function ConversationStream({
                   : `加载更早的消息（还有 ${first + olderCount} 回合）`}
             </button>
           )}
-          {turns.length === 0 && !top && (
-            <div className="empty">
-              <h1>{named ? `和 ${displayName(agent)} 开始对话` : chatTitleOf(agent)}</h1>
-              <p>
-                <code title={agent.model ? `${agent.plugin}/${agent.model}` : agent.plugin}>{agent.cwd}</code>
-              </p>
-            </div>
-          )}
+          {turns.length === 0 && !top && <ConversationEmpty agent={agent} />}
           <FileScopeProvider value={fileScope}>
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>

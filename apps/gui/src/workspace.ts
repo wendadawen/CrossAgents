@@ -5,15 +5,15 @@
 import { useSyncExternalStore } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { RunDetail } from "@bindings/RunDetail";
-import { ACTIVE_RUN, useRunTree } from "./App";
+import { ACTIVE_RUN, useRunTree } from "./runTree";
 import { api } from "./api";
-import { useSharedHubResource, useWorks } from "./hub";
+import { useSharedHubResource } from "./hubCacheStore";
+import { useWorks } from "./hub";
 import { useFeatureSupport } from "./lib/features";
 import { registerHostScoped, scopedStorageKey } from "./lib/hostScope";
 import { homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "./lib/projectView";
 export { homeOf, isChat, wsKey, wsName } from "./lib/projectView";
 import { useAgents } from "./components";
-
 export type Workspace = {
   key: string;
   path: string;

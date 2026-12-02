@@ -1,18 +1,17 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Agent } from "@bindings/Agent";
 import { api, errorText } from "../../api";
-import { ErrorBox, hueOf, useAgents } from "../../components";
+import { useAgents } from "../../components";
 import { upsertAgentInCache, useHubInfo, usePlugins } from "../../hub";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import { accountOf, effortOf, speedOf } from "../../lib/models";
 import { PERMISSION_OPTIONS, type PermissionChoice } from "../../lib/permission";
-import { hubSubject } from "../../lib/perspective";
 import { PRESETS } from "../../lib/policy";
 import { useQuota } from "../../lib/quotaStore";
 import { reasoningChoices, reasoningText } from "../../lib/reasoning";
 import type { Choice } from "../../lib/team";
-import { useHubPerspective } from "../../lib/usePerspective";
+import { hubSubject, useHubPerspective } from "../../lib/usePerspective";
 import { mentionsFor, useMention } from "../../mention";
 import { sameChoice, useModelChoices } from "../../modelChoices";
 import { sendMessage } from "../../outbox";
@@ -22,6 +21,7 @@ import { reasoningFooter } from "../../reasoningRows";
 import { RemoteDirPicker } from "../../RemoteDirPicker";
 import { replaceNavigate } from "../../router";
 import { createAgentOn } from "../../teamAgents";
+import { ErrorBox } from "../../ui";
 import "../../usage.css";
 import { useAutoHeight } from "../../views/composer/autoHeight";
 import { HomeWorkOptions } from "../../views/HomeWorkOptions";
@@ -29,7 +29,7 @@ import { selectWorkspace, useSelectedWorkspace, useWorkspaces, wsKey } from "../
 import styles from "./Home.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";
-import { buildPresetMenuItems, buildWorkspaceMenuItems } from "./homeMenus";
+import { buildPresetMenuItems, buildWorkspaceMenuItems, wsDotClass } from "./homeMenus";
 import {
   buildCreateRunPayload,
   buildStartChatPayload,
@@ -347,7 +347,7 @@ export function HomePage() {
           modelOpenSignal={modelOpenSignal}
           wsItems={wsItems}
           wsLabel={wsLabel}
-          wsDotClass={wsLabel ? `ws-dot av-${hueOf(wsKey(folder ?? current?.path ?? fallbackScopePath ?? ""))}` : undefined}
+          wsDotClass={wsLabel ? wsDotClass(wsKey(folder ?? current?.path ?? fallbackScopePath ?? "")) : undefined}
           wsTitle={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
           chatPermLabel={chatPermNow.short}
           chatPermTitle={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Ellipsis } from "lucide-react";
-import { Icon } from "../../components";
+import { Icon } from "../../ui";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { getVisualViewportBox, placeFloating, type Placement } from "../../ui/floating";
 import type { HeaderMenuItem } from "./types";

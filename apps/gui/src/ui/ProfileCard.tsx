@@ -1,5 +1,7 @@
 import type { Agent } from "@bindings/Agent";
-import { Avatar, Icon, vendorName } from "../components";
+import { Avatar } from "../components";
+import { Icon } from "./Marks";
+import { vendorName } from "../lib/brands";
 import { prettyModel } from "../lib/models";
 import styles from "./ProfileCard.module.css";
 

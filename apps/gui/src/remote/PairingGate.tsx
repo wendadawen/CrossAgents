@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Activity, AlertTriangle, Clipboard, Globe, QrCode, Share, ShieldCheck, X } from "lucide-react";
-import { BrandMark, InfoTip } from "../components";
+import { BrandMark } from "../ui/Marks";
+import { InfoTip } from "../ui";
 import { UpdateBanner } from "../app/BannersPage";
 import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";

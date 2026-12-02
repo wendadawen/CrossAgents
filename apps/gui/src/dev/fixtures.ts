@@ -22,7 +22,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import type { TurnDiffStat } from "@bindings/TurnDiffStat";
 import { turnStat } from "../lib/diff";
 import type { AgentNow, AgentRelations } from "../lib/relations";
-import { emptyState, type MockState } from "./MockBridge";
+import { emptyState, type MockState } from "./mockState";
 
 export const REPO = "C:/work/shop";
 export const NOTES_REPO = "C:/work/notes";
