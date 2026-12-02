@@ -11,7 +11,6 @@
       "features/hosts": 0,
       "features/conversation-list": 0,
       "features/wait": 0,
-      "features/settings": 0,
       "remote/transport": 0
     },
     "hubPubLeaks": {

@@ -187,7 +187,7 @@ test("checkLegacyCompat catches v1 migrations, 3-endpoint fallback counting, and
       export function poll() { return "/v1/runs"; }
     `,
     "apps/gui/src/bridge.d.ts": `
-      export type ConnectionState = { mode: "local" | "remote"; activeHostId: string; hosts: []; bundledHub: boolean; defaultDeviceName: string };
+      export type ConnectionState = { mode: "local" | "remote"; activeHostId: string; hosts: []; clientName: string };
       export interface CrossAgentsBridge {
         connection?: {
           get(): Promise<ConnectionState>;

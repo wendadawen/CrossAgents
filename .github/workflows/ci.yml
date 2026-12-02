@@ -130,6 +130,8 @@ jobs:
       - run: npm --prefix apps/gui ci
       - run: npm --prefix apps/gui run typecheck
       - run: npm --prefix apps/gui test
+      - run: node --test packages/core/src/host.test.ts apps/android/scripts/patch-android-manifest.test.mjs
+      - run: npm --prefix apps/gui run test:browser-page
       - run: npm --prefix apps/gui run build
       - run: npm --prefix apps/gui run build:android
       - run: npm --prefix apps/gui run test:e2e

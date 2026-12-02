@@ -194,7 +194,6 @@ function checkMultiPlatformBoundaries(root, failures) {
         if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
         if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
         if (isPkg("core", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/core ('${spec}')`);
-        if (isPkg("ui", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/ui ('${spec}')`);
       },
     },
     {
@@ -202,15 +201,6 @@ function checkMultiPlatformBoundaries(root, failures) {
       noDom: true,
       checkSpec: (f, spec, resolved) => {
         if (isReact(spec)) fail(`Layer boundary: ${f} must not import React ('${spec}')`);
-        if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
-        if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
-        if (isPkg("ui", spec, resolved)) fail(`Layer boundary: ${f} must not import packages/ui ('${spec}')`);
-      },
-    },
-    {
-      dir: "packages/ui/src",
-      noDom: false,
-      checkSpec: (f, spec, resolved) => {
         if (isTauri(spec)) fail(`Layer boundary: ${f} must not import Tauri ('${spec}')`);
         if (isApps(spec, resolved)) fail(`Layer boundary: ${f} must not import apps/* ('${spec}')`);
       },
@@ -471,7 +461,6 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
     { name: "features/hosts", prefix: "apps/gui/src/features/hosts/", allowed: new Set(["apps/gui/src/features/hosts/index.ts"]) },
     { name: "features/conversation-list", prefix: "apps/gui/src/features/conversation-list/", allowed: new Set(["apps/gui/src/features/conversation-list/index.ts"]) },
     { name: "features/wait", prefix: "apps/gui/src/features/wait/", allowed: new Set(["apps/gui/src/features/wait/index.ts"]) },
-    { name: "features/settings", prefix: "apps/gui/src/features/settings/", allowed: new Set(["apps/gui/src/features/settings/index.ts"]) },
     { name: "remote/transport", prefix: "apps/gui/src/remote/transport/", allowed: new Set(["apps/gui/src/remote/transport/index.ts"]) },
   ];
   for (const barrel of barrels) {
@@ -1214,6 +1203,7 @@ function checkAxis3(root, ratchet, guiGraph) {
     "packages/protocol/bindings/AgentProfile.ts",
     "packages/protocol/bindings/Role.ts",
     "packages/protocol/bindings/ModelSwitch.ts",
+    "packages/ui",
   ];
   for (const df of deletedArtifacts) {
     if (existsSync(resolve(root, df))) {
