@@ -1,0 +1,301 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crossagents_core::{
+    Agent, AgentId, AgentKey, AgentStatus, CoreError, EventKind, MessageId, MessageSource, Prompt,
+    SessionSpec, StopReason,
+};
+use tokio::sync::mpsc;
+
+use super::controls::{command_of, permission_of};
+use super::lifecycle::Live;
+use super::{Channels, Control, Recovery, Runtime, publish, set_status};
+
+/// One agent's unfinished business in the event log.
+#[derive(Debug, Default)]
+struct Unfinished {
+    /// The turn that started and did not end.
+    running: Option<MessageId>,
+    /// Messages delivered that never started, in order.
+    waiting: Vec<(MessageId, Prompt)>,
+}
+
+impl Runtime {
+    /// Picks up where the previous hub left off, at hub start before anything else runs: takes over the agent processes it left running in
+    /// runtime hosts, closes the turns lost with it as `interrupted`, queues again the
+    /// messages that never started, and marks every other agent stopped. `since`: the
+    /// event seq to look back from (`None`: nothing to pick up but processes).
+    pub(crate) async fn recover(self: &Arc<Self>, since: Option<u64>) -> Result<Recovery, CoreError> {
+        let discovery = crossagents_drivers::host::discover().await;
+        let unfinished = match since {
+            Some(since) => self.unfinished(since).await?,
+            None => HashMap::new(),
+        };
+        // A wake that never started is rebuilt from the table. A turn this hub takes over
+        // keeps its notices, so poll does not open a second one.
+        let keep: Vec<MessageId> = unfinished
+            .values()
+            .filter_map(|work| work.running)
+            .collect();
+        if let Err(err) = self.store().release_stranded_notices(&keep).await {
+            tracing::warn!(error = %err, "cannot release notices the previous hub left");
+        }
+        let mut recovery = Recovery::default();
+        for agent in self.store().list_agents().await? {
+            let running = unfinished.get(&agent.id).and_then(|u| u.running);
+            let was_live = matches!(
+                agent.status,
+                AgentStatus::Idle | AgentStatus::Running | AgentStatus::Starting
+            );
+            let adopt = was_live
+                && !discovery.live.is_empty()
+                && agent.archived_at.is_none();
+            if adopt {
+                match self.adopt(&agent, running).await {
+                    Ok(true) => {
+                        recovery.adopted.push(agent.id);
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!(agent = %agent.name, error = %err, "cannot take the agent over");
+                    }
+                }
+            }
+            set_status(&self.inner.bus, agent.id, AgentStatus::Stopped).await;
+            if let Some(message_id) = running {
+                publish(
+                    &self.inner.bus,
+                    EventKind::AgentWarning {
+                        id: agent.id,
+                        message: "the turn was interrupted: its process ended with the previous hub; it is not run again".into(),
+                    },
+                )
+                .await;
+                publish(
+                    &self.inner.bus,
+                    EventKind::AgentTurnCompleted {
+                        id: agent.id,
+                        message_id,
+                        stop_reason: StopReason::Interrupted,
+                    },
+                )
+                .await;
+                if let Err(err) = self.store().settle_carried_notices(message_id, false).await {
+                    tracing::warn!(%message_id, error = %err, "cannot release notices from an interrupted turn");
+                }
+                recovery.interrupted.push(agent.id);
+            }
+        }
+        recovery.released = crossagents_drivers::host::release_unclaimed().await.len();
+        // Messages that never started go back in line, in the background: their agents
+        // start (or resume) as for any message.
+        for (id, work) in unfinished {
+            if work.waiting.is_empty() {
+                continue;
+            }
+            let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await else {
+                continue;
+            };
+            if agent.archived_at.is_some() {
+                continue;
+            }
+            recovery.requeued += work.waiting.len();
+            let this = self.clone();
+            tokio::spawn(async move {
+                if let Err(err) = this.requeue(id, work.waiting).await {
+                    tracing::warn!(agent = %agent.name, error = %err, "cannot queue the agent's waiting messages again");
+                }
+            });
+        }
+        Ok(recovery)
+    }
+
+    /// What every agent left unfinished in the events after `since`: a turn that started
+    /// and did not end, messages that never started.
+    async fn unfinished(&self, since: u64) -> Result<HashMap<AgentId, Unfinished>, CoreError> {
+        let mut out: HashMap<AgentId, Unfinished> = HashMap::new();
+        let mut after = since;
+        loop {
+            let page = self.store().events_since(after, 500).await?;
+            let Some(last) = page.last().map(|e| e.seq) else {
+                return Ok(out);
+            };
+            after = last;
+            for event in page {
+                match event.kind {
+                    EventKind::AgentInput {
+                        id,
+                        message_id,
+                        text,
+                        attachments,
+                        from,
+                        ..
+                    } => {
+                        // A notice wake is rebuilt from the pending table, which survives
+                        // restart. Requeueing the message as well would deliver it twice.
+                        if from == Some(MessageSource::Notice) {
+                            continue;
+                        }
+                        out.entry(id)
+                            .or_default()
+                            .waiting
+                            .push((message_id, Prompt { text, attachments }));
+                    }
+                    EventKind::AgentInputUpdated {
+                        id,
+                        message_id,
+                        text,
+                    } => {
+                        if let Some(waiting) = out
+                            .get_mut(&id)
+                            .and_then(|u| u.waiting.iter_mut().find(|(m, _)| *m == message_id))
+                        {
+                            waiting.1.text = text;
+                        }
+                    }
+                    EventKind::AgentInputWithdrawn { id, message_id } => {
+                        if let Some(u) = out.get_mut(&id) {
+                            u.waiting.retain(|(m, _)| *m != message_id);
+                        }
+                    }
+                    EventKind::AgentTurnStarted { id, message_id } => {
+                        let u = out.entry(id).or_default();
+                        u.waiting.retain(|(m, _)| *m != message_id);
+                        u.running = Some(message_id);
+                    }
+                    EventKind::AgentTurnCompleted { id, message_id, .. } => {
+                        if let Some(u) = out.get_mut(&id)
+                            && u.running == Some(message_id)
+                        {
+                            u.running = None;
+                        }
+                    }
+                    EventKind::AgentRemoved { id, .. } => {
+                        out.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Takes over the agent's process left running by the previous hub; `false` when there
+    /// is none to take over.
+    async fn adopt(&self, agent: &Agent, running: Option<MessageId>) -> Result<bool, CoreError> {
+        let Ok(resolved) = self.resolve_driver(agent).await else {
+            return Ok(false);
+        };
+        let Some(session_id) = self.store().last_session_id(agent.id).await? else {
+            return Ok(false);
+        };
+        // The same environment as at its start: it names the process to take over.
+        let env = match &self.inner.setup {
+            Some(setup) => setup.environment(agent).await?,
+            None => Vec::new(),
+        };
+        let (permission, permissions) = match &self.inner.setup {
+            Some(setup) => setup.permissions(agent).await,
+            None => (None, None),
+        };
+        let (account, context_windows) = match &self.inner.setup {
+            Some(setup) => setup.context_windows(agent).await,
+            None => (None, HashMap::new()),
+        };
+        let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let generation = self.inner.generation.fetch_add(1, Ordering::Relaxed);
+        let spec = SessionSpec {
+            agent: agent.clone(),
+            mcp_servers: Vec::new(),
+            permission: permission.unwrap_or_else(|| permission_of(agent)),
+            permissions,
+            command: command_of(agent),
+            instructions: None,
+            env,
+            events: events_tx,
+            context_windows,
+        };
+        let Some(session) = resolved
+            .driver
+            .adopt(&session_id, running.is_some(), spec)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let diff_dir = (!resolved.driver.capabilities().structured_diff).then(|| agent.cwd.clone());
+        self.install(
+            agent.id,
+            Arc::from(session),
+            Channels {
+                account,
+                events: events_rx,
+                control_tx,
+                control_rx,
+                generation,
+            },
+            diff_dir,
+            running,
+            resolved.driver.capabilities().steer,
+        )
+        .await;
+        let status = if running.is_some() {
+            AgentStatus::Running
+        } else {
+            AgentStatus::Idle
+        };
+        set_status(&self.inner.bus, agent.id, status).await;
+        publish(
+            &self.inner.bus,
+            EventKind::AgentAdopted {
+                id: agent.id,
+                message_id: running,
+            },
+        )
+        .await;
+        Ok(true)
+    }
+
+    /// Puts messages delivered before the hub restarted back in the agent's line (they
+    /// were announced then; they are not announced again).
+    async fn requeue(
+        &self,
+        id: AgentId,
+        waiting: Vec<(MessageId, Prompt)>,
+    ) -> Result<(), CoreError> {
+        let agent = self.start(id).await?;
+        let live = self
+            .inner
+            .live
+            .lock()
+            .await
+            .get(&agent.id)
+            .cloned()
+            .filter(|l| !l.inbox.is_closed())
+            .ok_or_else(|| CoreError::Agent(format!("agent {} stopped", agent.name)))?;
+        for message in waiting {
+            live.inbox.push(message, false);
+        }
+        self.announce_delivery(agent.id).await;
+        Ok(())
+    }
+
+    /// The hub is going away: agents running in runtime hosts are left running for the
+    /// next hub to take over (their waiting messages with them); the others are stopped.
+    pub(crate) async fn leave(&self) {
+        crossagents_drivers::host::leave();
+        let lives: Vec<(AgentId, Arc<Live>)> = self.inner.live.lock().await.drain().collect();
+        for (id, live) in lives {
+            if live.session.outlives_hub() {
+                let _ = live.control.send(Control::Detached);
+                continue;
+            }
+            self.withdraw_waiting(id, &live).await;
+            let _ = live.session.interrupt().await;
+            live.session.shutdown().await;
+            let _ = live.control.send(Control::Stopped);
+            set_status(&self.inner.bus, id, AgentStatus::Stopped).await;
+        }
+    }
+}

@@ -1,0 +1,138 @@
+use std::time::{Duration, Instant};
+
+use super::idle::{
+    CHECK_BACKOFF_MAX, CHECK_EVERY, COUNTDOWN, Countdown, IDLE_AWAY, IDLE_FOCUSED, Moment,
+    countdown_step, next_check_delay, should_auto_install,
+};
+use super::mirror::MirrorConfig;
+
+fn away() -> Moment {
+    Moment {
+        enabled: true,
+        ready: true,
+        hold: false,
+        snoozed: false,
+        focused: false,
+        idle: IDLE_AWAY,
+        away: IDLE_AWAY,
+    }
+}
+
+#[test]
+fn installs_once_the_person_has_been_away() {
+    assert!(should_auto_install(&away()));
+    assert!(should_auto_install(&Moment {
+        focused: true,
+        idle: IDLE_FOCUSED,
+        away: Duration::ZERO,
+        ..away()
+    }));
+}
+
+#[test]
+fn waits_while_the_person_is_here() {
+    // Typing a minute ago, window in front.
+    assert!(!should_auto_install(&Moment {
+        focused: true,
+        idle: Duration::from_secs(60),
+        away: Duration::ZERO,
+        ..away()
+    }));
+    // In front and quiet, but not for long enough yet.
+    assert!(!should_auto_install(&Moment {
+        focused: true,
+        idle: IDLE_FOCUSED - Duration::from_secs(1),
+        away: Duration::ZERO,
+        ..away()
+    }));
+    // Just switched to another app after typing.
+    assert!(!should_auto_install(&Moment {
+        away: Duration::from_secs(10),
+        ..away()
+    }));
+    // Out of focus, but input arrived recently (e.g. scrolling over it).
+    assert!(!should_auto_install(&Moment {
+        idle: Duration::from_secs(30),
+        ..away()
+    }));
+}
+
+#[test]
+fn never_without_the_switch_an_update_or_while_something_would_be_lost() {
+    assert!(!should_auto_install(&Moment {
+        enabled: false,
+        ..away()
+    }));
+    assert!(!should_auto_install(&Moment {
+        ready: false,
+        ..away()
+    }));
+    assert!(!should_auto_install(&Moment {
+        hold: true,
+        ..away()
+    }));
+    assert!(!should_auto_install(&Moment {
+        snoozed: true,
+        ..away()
+    }));
+}
+
+#[test]
+fn countdown_installs_unless_the_person_comes_back() {
+    let start = Instant::now();
+    assert_eq!(
+        countdown_step(start, start, None, false, true),
+        Countdown::Wait(10)
+    );
+    assert_eq!(
+        countdown_step(
+            start,
+            start + Duration::from_millis(9_200),
+            None,
+            false,
+            true
+        ),
+        Countdown::Wait(1)
+    );
+    assert_eq!(
+        countdown_step(
+            start,
+            start + COUNTDOWN,
+            Some(start - Duration::from_secs(1)),
+            false,
+            true
+        ),
+        Countdown::Install
+    );
+    let touched = Some(start + Duration::from_secs(3));
+    assert_eq!(
+        countdown_step(start, start + Duration::from_secs(4), touched, false, true),
+        Countdown::Cancel
+    );
+    assert_eq!(
+        countdown_step(start, start, None, true, true),
+        Countdown::Cancel
+    );
+    assert_eq!(
+        countdown_step(start, start, None, false, false),
+        Countdown::Cancel
+    );
+}
+
+#[test]
+fn checks_every_twenty_minutes_and_back_off_on_failures() {
+    assert_eq!(next_check_delay(0), CHECK_EVERY);
+    assert_eq!(next_check_delay(1), CHECK_EVERY * 2);
+    assert_eq!(next_check_delay(2), CHECK_EVERY * 4);
+    assert_eq!(next_check_delay(4), CHECK_BACKOFF_MAX);
+    assert_eq!(next_check_delay(u32::MAX), CHECK_BACKOFF_MAX);
+}
+
+#[test]
+fn auto_install_defaults_on_and_survives_older_config_files() {
+    assert!(MirrorConfig::default().auto_install);
+    let old: MirrorConfig = serde_json::from_str(r#"{"mode":"direct","custom_url":""}"#).unwrap();
+    assert!(old.auto_install);
+    let off: MirrorConfig = serde_json::from_str(r#"{"auto_install":false}"#).unwrap();
+    assert!(!off.auto_install);
+}

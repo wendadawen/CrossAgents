@@ -53,7 +53,20 @@ impl Remote {
     }
 
     pub fn start(app: &AppHandle) {
-        app.state::<Self>().start_all_supervisors(app);
+        let remote = app.state::<Self>();
+        remote.start_all_supervisors(app);
+        let mut switch_rx = remote.subscribe_active_switch();
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while switch_rx.changed().await.is_ok() {
+                let active = app_handle.state::<Self>().active_host_id();
+                crate::browser::reconcile_active_host(&app_handle, active.as_deref());
+                if let Some(chrome) = app_handle.try_state::<std::sync::Arc<crate::chrome::Chrome>>()
+                {
+                    chrome.reconcile_active_host(active.as_deref());
+                }
+            }
+        });
     }
 
     pub fn stop(&self) {
@@ -139,6 +152,12 @@ impl Remote {
     pub(super) fn notify_active_switch(&self) {
         self.active_switch_tx
             .send_modify(|counter| *counter = counter.wrapping_add(1));
+    }
+
+    pub fn active_host_id(&self) -> Option<String> {
+        let state = self.state.lock().expect("remote state");
+        let active_id = resolved_active_host_id(&state.saved);
+        (!active_id.is_empty()).then(|| active_id.to_owned())
     }
 
     pub fn workspace_key(&self) -> Option<String> {

@@ -1,29 +1,19 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, DiffSource, DriverSession, EventBus, EventKind,
-    MessageId, MessageSource, OutputStream, Prompt, QueuedReason, SessionEvent, SessionEventKind,
-    StopReason, Store,
+    MessageId, MessageSource, Prompt, SessionEvent, SessionEventKind, StopReason, Store,
 };
 use tokio::sync::mpsc;
 
-use crate::runtime::stream_rules::{Injection, StreamRules};
+use crate::runtime::stream_rules::StreamRules;
 
 use super::inbox::Inbox;
 use super::notices::NoticeState;
+use super::stream_coalesce::{Coalescer, DETAIL_OUTPUT_LIMIT, FLUSH_INTERVAL, Stream, tail};
+use super::stream_inject::inject;
 use super::{Control, LiveMap, announce_inbox, publish, set_status};
-
-const FLUSH_INTERVAL: Duration = Duration::from_millis(32);
-const IMMEDIATE_FLUSH_BYTES: usize = 256;
-
-/// Live output of one tool call kept in the event log; the rest is dropped (the call's
-/// detail still carries the tail of it).
-const TOOL_OUTPUT_LIMIT: usize = 64 * 1024;
-/// Output kept in a tool call's detail.
-const DETAIL_OUTPUT_LIMIT: usize = 32 * 1024;
 
 /// Runs one prompt at a time from the inbox. With `diff_dir` (drivers without
 /// `structured_diff`), snapshots that directory around each turn to tell what it changed.
@@ -559,198 +549,4 @@ async fn handle_session_event(
         }
     }
     false
-}
-
-/// Sends stream rules into the session's running turn: steered when the driver can take
-/// them in; otherwise the turn is interrupted and the rules run next, ahead of what waits.
-/// Only the session that matched is served; a session already replaced gets nothing.
-///
-/// Runs as its own task: the driver's steer and interrupt are calls that can take seconds
-/// (an ACP interrupt may wait on the agent's process), and the event pump must not wait for
-/// them.
-async fn inject(
-    bus: Arc<EventBus>,
-    id: AgentId,
-    live: LiveMap,
-    generation: u64,
-    injections: Vec<Injection>,
-) {
-    if injections.is_empty() {
-        return;
-    }
-    let Some(live) = live
-        .lock()
-        .await
-        .get(&id)
-        .filter(|l| l.generation == generation)
-        .cloned()
-    else {
-        return;
-    };
-    if live.inbox.is_closed() {
-        return;
-    }
-    let mut queued = Vec::new();
-    for injection in injections {
-        let message_id = MessageId::new();
-        if live.steer && live.inbox.is_running() {
-            let prompt = Prompt {
-                text: injection.text.clone(),
-                attachments: Vec::new(),
-            };
-            if live.session.steer(message_id, &prompt).await.is_ok() {
-                tracing::debug!(rule = %injection.rule, "stream rule steered into the turn");
-                publish(
-                    &bus,
-                    EventKind::AgentSteered {
-                        id,
-                        message_id,
-                        text: injection.text,
-                        // A stream rule is the hub's own text; it is counted as a notice.
-                        from: Some(MessageSource::Notice),
-                        attachments: Vec::new(),
-                    },
-                )
-                .await;
-                continue;
-            }
-        }
-        queued.push(injection);
-    }
-    if queued.is_empty() {
-        return;
-    }
-    // The driver cannot take them into the turn: interrupt it, and run the rules next.
-    let text = queued
-        .iter()
-        .map(|injection| injection.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let message_id = MessageId::new();
-    if live.inbox.is_running() {
-        let _ = live.session.interrupt().await;
-    }
-    live.inbox.push(
-        (
-            message_id,
-            Prompt {
-                text: text.clone(),
-                attachments: Vec::new(),
-            },
-        ),
-        true,
-    );
-    tracing::debug!(
-        rules = queued.len(),
-        "stream rules interrupt the turn and run next"
-    );
-    publish(
-        &bus,
-        EventKind::AgentInput {
-            id,
-            message_id,
-            text,
-            queued: true,
-            from: Some(MessageSource::Notice),
-            reply_to: None,
-            thread: None,
-            reply_excerpt: None,
-            attachments: Vec::new(),
-            notices: Vec::new(),
-            queued_reason: Some(QueuedReason::TurnRunning),
-        },
-    )
-    .await;
-    // What waits changed: say the new state with it.
-    publish(
-        &bus,
-        EventKind::AgentDeliveryChanged {
-            id,
-            delivery: live.inbox.delivery(),
-        },
-    )
-    .await;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Stream {
-    Output(OutputStream),
-    Tool(String),
-}
-
-/// Joins streamed text into fewer events while flushing leading tokens promptly.
-#[derive(Default)]
-struct Coalescer {
-    buffer: Option<(Stream, String)>,
-    last_flush: Option<tokio::time::Instant>,
-    /// Bytes of live output published per tool call.
-    tool_bytes: HashMap<String, usize>,
-}
-
-impl Coalescer {
-    async fn push(&mut self, bus: &EventBus, id: AgentId, stream: Stream, text: String) {
-        let is_output = matches!(stream, Stream::Output(_));
-        let text = match &stream {
-            Stream::Tool(call) => {
-                let used = self.tool_bytes.entry(call.clone()).or_default();
-                let room = TOOL_OUTPUT_LIMIT.saturating_sub(*used);
-                if room == 0 { return; }
-                let text = head(text, room);
-                *used += text.len();
-                text
-            }
-            Stream::Output(_) => text,
-        };
-        match &mut self.buffer {
-            Some((current, buf)) if *current == stream => buf.push_str(&text),
-            _ => {
-                self.flush(bus, id).await;
-                self.buffer = Some((stream, text));
-            }
-        }
-        let should_flush = is_output
-            && self.buffer.as_ref().is_some_and(|(_, b)| {
-                b.len() >= IMMEDIATE_FLUSH_BYTES
-                    || self.last_flush.is_none_or(|t| t.elapsed() >= FLUSH_INTERVAL)
-            });
-        if should_flush { self.flush(bus, id).await; }
-    }
-    async fn flush(&mut self, bus: &EventBus, id: AgentId) {
-        let Some((stream, text)) = self.buffer.take() else { return; };
-        if text.is_empty() { return; }
-        self.last_flush = Some(tokio::time::Instant::now());
-        let kind = match stream {
-            Stream::Output(stream) => EventKind::AgentOutput { id, stream, text },
-            Stream::Tool(tool_call_id) => EventKind::AgentToolOutput { id, tool_call_id, text },
-        };
-        publish(bus, kind).await;
-    }
-}
-
-/// At most `limit` bytes from the start of `text`, cut at a character boundary.
-fn head(mut text: String, limit: usize) -> String {
-    if text.len() > limit {
-        let mut end = limit;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
-    text
-}
-
-/// At most `limit` bytes from the end of `text`, marked when something was cut.
-fn tail(text: String, limit: usize) -> String {
-    if text.len() <= limit {
-        return text;
-    }
-    let mut start = text.len() - limit;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!(
-        "…（前面省略 {start} 字节）
-{}",
-        &text[start..]
-    )
 }

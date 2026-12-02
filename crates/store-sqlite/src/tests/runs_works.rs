@@ -1,0 +1,379 @@
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use crossagents_core::{
+    AgentId, CoreError, HumanItem, HumanItemKind, HumanItemStatus, Note, NoteScope, Run,
+    RunConfig, RunId, RunMode, RunStatus, Store, Task, TaskId, TaskReport, TaskRun,
+    TaskRunOutcome, TaskSpec, TaskStatus, Work, WorkId,
+};
+
+use super::{finished_run, history_of};
+use crate::{SqliteStore, time_from};
+
+#[tokio::test]
+async fn runs_and_tasks_round_trip() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let now = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let mut run = Run {
+        origin_chat_id: Some(AgentId::new()),
+        work_id: None,
+        continuation: None,
+        landed: None,
+        lead_note: None,
+        summary: None,
+        checks: Vec::new(),
+        checks_state: None,
+        id: RunId::new(),
+        title: "t".into(),
+        request: "do things".into(),
+        planner: AgentId::new(),
+        status: RunStatus::Planning,
+        config: RunConfig {
+            worker: AgentId::new(),
+            reviewer: None,
+            auto_approve: false,
+            max_attempts: 3,
+            team: vec![],
+            policy: Default::default(),
+        },
+        repo: PathBuf::from("/repo"),
+        base_branch: "main".into(),
+        branch: "crossagents/x".into(),
+        in_place: false,
+        mode: RunMode::worktree(),
+        note: None,
+        plan: vec![],
+        checks_snapshot: None,
+        checks_commit: None,
+        nothing_to_land: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_run(&run).await.unwrap();
+    run.status = RunStatus::Running;
+    store.update_run(&run).await.unwrap();
+    assert_eq!(store.get_run(run.id).await.unwrap(), run);
+    assert_eq!(store.list_runs().await.unwrap(), vec![run.clone()]);
+
+    let mut tasks = Vec::new();
+    for key in ["a", "b"] {
+        let task = Task {
+            issuer: None,
+            progress: None,
+            handoffs: Vec::new(),
+            parent: None,
+            id: TaskId::new(),
+            run_id: run.id,
+            key: key.into(),
+            title: key.into(),
+            spec: TaskSpec {
+                goal: "g".into(),
+                ..Default::default()
+            },
+            depends_on: vec![],
+            assignee: None,
+            reviewer: None,
+            worker_template: None,
+            reviewer_template: None,
+            worker_fresh: true,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Pending,
+            attempts: 0,
+            runs: Vec::new(),
+            nudges: 0,
+            branch: None,
+            worktree: None,
+            report: TaskReport::default(),
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_task(&task).await.unwrap();
+        tasks.push(task);
+    }
+    tasks[1].status = TaskStatus::Running;
+    store.update_task(&tasks[1]).await.unwrap();
+    assert_eq!(store.list_tasks(run.id).await.unwrap(), tasks);
+    assert_eq!(store.get_task(tasks[1].id).await.unwrap(), tasks[1]);
+    assert!(matches!(
+        store.get_task(TaskId::new()).await,
+        Err(CoreError::NotFound { .. })
+    ));
+
+    // A task's runs are part of its record: when each started, ended and how it went
+    // They survive the round trip.
+    let mut with_runs = tasks[0].clone();
+    with_runs.runs.push(TaskRun {
+        index: 1,
+        started_at: now,
+        ended_at: Some(now),
+        outcome: TaskRunOutcome::Infrastructure,
+        agent: Some(AgentId::new()),
+        message: None,
+        note: Some("request timed out".into()),
+        retried: true,
+    });
+    store.update_task(&with_runs).await.unwrap();
+    assert_eq!(store.get_task(with_runs.id).await.unwrap(), with_runs);
+}
+
+/// what the run owned goes with it; the log and other runs' things
+/// stay; deleting it again says it is not there.
+#[tokio::test]
+async fn deleting_a_run_takes_its_tasks_items_and_notes() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let now = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let run = Run {
+        origin_chat_id: None,
+        work_id: None,
+        continuation: None,
+        landed: None,
+        lead_note: None,
+        summary: None,
+        checks: Vec::new(),
+        checks_state: None,
+        id: RunId::new(),
+        title: "t".into(),
+        request: "do things".into(),
+        planner: AgentId::new(),
+        status: RunStatus::Completed,
+        config: RunConfig {
+            worker: AgentId::new(),
+            reviewer: None,
+            auto_approve: false,
+            max_attempts: 3,
+            team: vec![],
+            policy: Default::default(),
+        },
+        repo: PathBuf::from("/repo"),
+        base_branch: "main".into(),
+        branch: "crossagents/x".into(),
+        in_place: false,
+        mode: RunMode::worktree(),
+        note: None,
+        plan: vec![],
+        checks_snapshot: None,
+        checks_commit: None,
+        nothing_to_land: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_run(&run).await.unwrap();
+    let task = Task {
+        issuer: None,
+        progress: None,
+        handoffs: Vec::new(),
+        parent: None,
+        id: TaskId::new(),
+        run_id: run.id,
+        key: "a".into(),
+        title: "a".into(),
+        spec: TaskSpec {
+            goal: "g".into(),
+            ..Default::default()
+        },
+        depends_on: vec![],
+        assignee: None,
+        reviewer: None,
+        worker_template: None,
+        reviewer_template: None,
+        worker_fresh: true,
+        worker_restore: false,
+        worker_session: None,
+        reviewer_session: None,
+        model: None,
+        effort: None,
+        reviewer_fresh: true,
+        status: TaskStatus::Merged,
+        attempts: 0,
+        runs: Vec::new(),
+        nudges: 0,
+        branch: None,
+        worktree: None,
+        report: TaskReport::default(),
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_task(&task).await.unwrap();
+    let item = |id: &str, run_id: Option<RunId>| HumanItem {
+        id: id.into(),
+        kind: HumanItemKind::Notice,
+        from: run.planner,
+        run_id,
+        task_id: None,
+        text: id.into(),
+        detail: None,
+        options: vec![],
+        default: None,
+        timeout_at: None,
+        status: HumanItemStatus::Open,
+        answer: None,
+        answered_at: None,
+        action: None,
+        created_at: now,
+    };
+    store
+        .put_human_item(&item("about-the-run", Some(run.id)))
+        .await
+        .unwrap();
+    store
+        .put_human_item(&item("about-something-else", None))
+        .await
+        .unwrap();
+    let note = |scope: NoteScope, run_id: Option<RunId>, key: &str| Note {
+        scope,
+        run_id,
+        key: key.into(),
+        text: key.into(),
+        author: run.planner,
+        updated_at: now,
+    };
+    store
+        .put_note(&note(NoteScope::Run, Some(run.id), "progress"))
+        .await
+        .unwrap();
+    store
+        .put_note(&note(NoteScope::Team, None, "conventions"))
+        .await
+        .unwrap();
+
+    store.delete_run(run.id).await.unwrap();
+
+    assert!(matches!(
+        store.get_run(run.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(store.list_tasks(run.id).await.unwrap().is_empty());
+    let items = store.list_human_items(true).await.unwrap();
+    assert_eq!(
+        items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        vec!["about-something-else"],
+        "{items:?}"
+    );
+    assert!(
+        store
+            .list_notes(NoteScope::Run, Some(run.id), "")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .list_notes(NoteScope::Team, None, "")
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "a team note is not the run's"
+    );
+    // A run that is not there any more: NotFound, not a silent success.
+    assert!(matches!(
+        store.delete_run(run.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+}
+
+#[tokio::test]
+async fn run_history_round_trip() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let run = finished_run();
+    let mut history = history_of(&run);
+    store.upsert_run_history(&history).await.unwrap();
+    // Idempotent: the same run writes its record again, in place, with what it now says.
+    history.summary = Some("两个按钮加好了。".into());
+    let ended = history.ended_at.unwrap();
+    history.ended_at = Some(ended + chrono::Duration::hours(1));
+    store.upsert_run_history(&history).await.unwrap();
+
+    let stored = store.list_run_history(None).await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].summary.as_deref(), Some("两个按钮加好了。"));
+    assert_eq!(stored[0].tasks, history.tasks);
+    assert_eq!(stored[0].merged_commits, vec!["c0ffee1".to_owned()]);
+    // The first time it ended is the one kept.
+    assert_eq!(stored[0].ended_at, Some(ended));
+    assert!(!stored[0].deleted);
+    assert_eq!(
+        store
+            .list_run_history(Some(Path::new("/repo")))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .list_run_history(Some(Path::new("/elsewhere")))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_run_keeps_its_history() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let run = finished_run();
+    store.insert_run(&run).await.unwrap();
+    store.upsert_run_history(&history_of(&run)).await.unwrap();
+
+    store.delete_run(run.id).await.unwrap();
+    assert!(matches!(
+        store.get_run(run.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    let history = store
+        .list_run_history(Some(Path::new("/repo")))
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].run_id, run.id);
+    assert_eq!(history[0].title, run.title);
+    assert!(history[0].deleted, "the run is gone, its record says so");
+    // A write after the delete does not bring the run back.
+    store.upsert_run_history(&history_of(&run)).await.unwrap();
+    assert!(store.list_run_history(None).await.unwrap()[0].deleted);
+}
+
+#[tokio::test]
+async fn archive_work_round_trips() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let created = Utc::now() - chrono::Duration::minutes(5);
+    let work = Work {
+        id: WorkId::new(),
+        title: "Auth".into(),
+        repo: PathBuf::from("/tmp/repo"),
+        lead: AgentId::new(),
+        team: vec![AgentId::new()],
+        created_at: created,
+        updated_at: created,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    assert_eq!(store.get_work(work.id).await.unwrap().archived_at, None);
+
+    let archive_ts = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let archived = store.archive_work(work.id, Some(archive_ts)).await.unwrap();
+    assert_eq!(archived.archived_at, Some(archive_ts));
+    assert!(archived.updated_at > created);
+
+    let loaded = store.get_work(work.id).await.unwrap();
+    assert_eq!(loaded.archived_at, Some(archive_ts));
+    assert_eq!(
+        store.list_works().await.unwrap()[0].archived_at,
+        Some(archive_ts)
+    );
+
+    let restored = store.archive_work(work.id, None).await.unwrap();
+    assert_eq!(restored.archived_at, None);
+    assert_eq!(store.get_work(work.id).await.unwrap().archived_at, None);
+
+    assert!(matches!(
+        store.archive_work(WorkId::new(), Some(archive_ts)).await,
+        Err(CoreError::NotFound { kind: "work", .. })
+    ));
+}

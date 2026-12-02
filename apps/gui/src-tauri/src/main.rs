@@ -318,6 +318,7 @@ fn main() {
         )
         .manage(client)
         .manage(HubRelay::default())
+        .manage(browser::BrowserState::default())
         .manage(terminal::TerminalRelays::default())
         .manage(desktop::Zoom::default())
         .manage(desktop::OpenCopies::default())
