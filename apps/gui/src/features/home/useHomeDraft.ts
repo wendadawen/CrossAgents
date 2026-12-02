@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useHeld } from "../../views/widgets/attach";
+import { useHeld } from "../../lib/useHeld";
 import * as draft from "../../lib/draft";
 import { t } from "../../lib/i18n";
 import { deliverInitialChat, restoreDraftHeld } from "./draftHelpers";

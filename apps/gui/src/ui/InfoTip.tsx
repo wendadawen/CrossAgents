@@ -12,8 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
-import { computePopoverPosition, type PopoverPosition } from "../lib/popoverPosition";
-import { getVisualViewportBox } from "./floating";
+import { computePopoverPosition, getVisualViewportBox, type PopoverPosition } from "./floating";
 import "./InfoTip.module.css";
 
 type DismissListener = () => void;

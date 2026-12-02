@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { getVisualViewportBox, placeFloating } from "./floating.ts";
+import { computePopoverPosition, getVisualViewportBox, type PopoverPosition } from "./floating.ts";
 import styles from "./Tooltip.module.css";
 
 export type TooltipProps = {
@@ -15,7 +15,7 @@ export function Tooltip({ text, children }: TooltipProps) {
   const wrap = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; maxWidth: number; maxHeight: number } | null>(null);
+  const [pos, setPos] = useState<PopoverPosition | null>(null);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -25,13 +25,7 @@ export function Tooltip({ text, children }: TooltipProps) {
     const a = wrap.current?.getBoundingClientRect();
     const t = tip.current?.getBoundingClientRect();
     if (!a || !t) return;
-    const p = placeFloating(
-      { top: a.top, left: a.left + a.width / 2 - t.width / 2, width: 0, height: a.height },
-      { width: t.width, height: t.height },
-      getVisualViewportBox(),
-      { align: "start", prefer: "below" },
-    );
-    setPos({ top: p.top, left: p.left, maxWidth: p.maxWidth, maxHeight: p.maxHeight });
+    setPos(computePopoverPosition({ anchor: a, bubble: { width: t.width, height: t.height }, viewport: getVisualViewportBox() }));
   }, [open, text]);
 
   return (

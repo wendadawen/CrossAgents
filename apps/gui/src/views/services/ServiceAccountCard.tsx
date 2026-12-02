@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { LoginStarted } from "@bindings/LoginStarted";
-import { api, errorText } from "../../api";
+import { errorText } from "../../lib/apiClient";
+import { deleteServiceAccount, loginServiceAccount, rearmServiceAccount, selfCheckServiceAccount, updateServiceAccount } from "../../state/servicesActions";
 import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
 import { planLabel } from "../../lib/quota";
-import { useArmed } from "../widgets/parts";
+import { useArmed } from "../../lib/useArmed";
 import { ErrorBox, Field } from "../../ui";
 import { MoreMenu, type MoreItem } from "../../ui/Menu";
 import { checkIsRecent, lastCheckTip } from "../../ui/selfCheck";
@@ -129,7 +130,7 @@ export function ServiceAccountCard({
     setSavingEdit(true);
     setEditError(undefined);
     try {
-      await api.updateAccount(account.id, {
+      await updateServiceAccount(account.id, {
         id: nextId !== account.id ? nextId : undefined,
         label: nextLabel !== account.label ? nextLabel : undefined,
         api: apiChanged ? apiChange : undefined,
@@ -147,7 +148,7 @@ export function ServiceAccountCard({
     setChecking(true);
     setError(undefined);
     try {
-      await api.selfCheckAccount(account.id);
+      await selfCheckServiceAccount(account.id);
       onChange();
     } catch (err) {
       setError(errorText(err));
@@ -160,7 +161,7 @@ export function ServiceAccountCard({
     setRearming(true);
     setError(undefined);
     try {
-      await api.rearmAccount(account.id);
+      await rearmServiceAccount(account.id);
       onChange();
     } catch (err) {
       setError(errorText(err));
@@ -172,7 +173,7 @@ export function ServiceAccountCard({
   async function startLogin() {
     setError(undefined);
     try {
-      setLogin(await api.login(account.id));
+      setLogin(await loginServiceAccount(account.id));
     } catch (err) {
       setError(errorText(err));
     }
@@ -211,7 +212,7 @@ export function ServiceAccountCard({
             label: "移除",
             confirm: "再点一次移除",
             danger: true,
-            onPick: () => void api.deleteAccount(account.id).then(onChange, (err) => setError(errorText(err))),
+            onPick: () => void deleteServiceAccount(account.id).then(onChange, (err) => setError(errorText(err))),
           },
         ]
       : []),

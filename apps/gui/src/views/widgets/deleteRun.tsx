@@ -2,53 +2,21 @@
 // does. A run that has not ended is cancelled first. A checkout with work that never landed
 // answers 409 with the files; the dialog lists them and offers to go ahead anyway.
 
-import { useState } from "react";
 import type { RunDetail } from "@bindings/RunDetail";
-import { navigate } from "../../state/router";
-import { ACTIVE_RUN } from "../../state/runTree";
-import { ApiError, api, errorText } from "../../api";
 import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
 import { useEscapeKey } from "../../lib/useEscapeKey";
-import { useAgents } from "../../state/agents";
+import { worksInCheckout } from "../../lib/runMode.ts";
+import { useDeleteRun } from "./useDeleteRun";
+import styles from "../../ui/RunWidgets.module.css";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
-  const agents = useAgents();
-  const lead = agentName(agents.data, run.planner);
-  // Sessions are not the run's: a lead still in the run's checkout is
-  // a copy made for it and is archived; the lead itself went home when the run ended.
-  const leadAgent = agents.data?.find((a) => a.id === run.planner);
+  const { agents, live, landed, branches, setBranches, files, error, busy, remove } = useDeleteRun(detail, onClose);
+  const lead = agentName(agents, run.planner);
+  const leadAgent = agents?.find((a) => a.id === run.planner);
   const copiedLead = !!leadAgent && leadAgent.cwd !== leadAgent.home;
-  const live = ACTIVE_RUN.includes(run.status);
-  const landed = !!run.landed;
-  // A landed run's branches carry nothing the base branch lacks; an unlanded one's carry
-  // everything, so they stay unless the person says so.
-  const [branches, setBranches] = useState(landed);
-  const [cancelled, setCancelled] = useState(false);
-  const [files, setFiles] = useState<string[]>([]);
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
 
   useEscapeKey(!busy, onClose);
-
-  async function remove(force: boolean) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (live && !cancelled) {
-        await api.cancelRun(run.id);
-        setCancelled(true);
-      }
-      await api.deleteRun(run.id, { branches, force });
-      const here = window.location.hash.startsWith(`#/work/${run.work_id}`);
-      onClose();
-      if (here) navigate("");
-    } catch (err) {
-      setFiles(err instanceof ApiError ? err.files : []);
-      setError(errorText(err));
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -68,13 +36,13 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
             )}
           </dd>
           <dt>工作区</dt>
-          <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+          <dd className={`mono ${styles.deleteRepo}`}>
             {run.repo}
           </dd>
           <dt>分支</dt>
           <dd>
-            {run.in_place ? (
-              <span className="muted">没有版本控制，直接改在工作目录里</span>
+            {!worksInCheckout(run) ? (
+              <span className="muted">没有单独的分支，直接改在工作目录里</span>
             ) : (
               <>
                 <code>{run.branch}</code>
@@ -90,7 +58,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
                 已落地到 <code>{run.base_branch}</code>
                 <span className="muted">（{run.landed!.reference}）</span>
               </>
-            ) : run.in_place ? (
+            ) : !worksInCheckout(run) ? (
               <span className="muted">改动已直接写在工作目录里</span>
             ) : (
               <span className="chip warn" title="改动只在分支上，还没有进 base 分支">
@@ -99,8 +67,8 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
             )}
           </dd>
         </dl>
-        {!run.in_place && (
-          <label className="row small" style={{ gap: 8 }}>
+        {worksInCheckout(run) && (
+          <label className={`row small ${styles.deleteBranchRow}`}>
             <input type="checkbox" checked={branches} disabled={busy} onChange={(e) => setBranches(e.target.checked)} />
             <span>
               同时删除分支 <code>{run.branch}</code>
@@ -111,7 +79,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         {files.length > 0 && (
           <div className="item-warn">
             <div>工作区里还有没提交的改动，删掉就没了：</div>
-            <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            <ul className={`small ${styles.deleteFilesList}`}>
               {files.map((file) => (
                 <li key={file}>
                   <code>{file}</code>
@@ -122,7 +90,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         )}
         {/* The files say it better than the hub's own sentence; anything else shows as it is. */}
         <ErrorBox error={files.length ? undefined : error} />
-        <div className="row" style={{ justifyContent: "flex-end" }}>
+        <div className={`row ${styles.deleteActions}`}>
           <button className="ghost" disabled={busy} onClick={onClose}>
             取消
           </button>

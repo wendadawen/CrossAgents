@@ -14,6 +14,7 @@ import type { Target } from "../../state/paneTypes";
 import { useSession, type TranscriptTurn } from "../../state/session";
 import { ErrorBox } from "../../ui";
 import { Avatar } from "../../ui/Avatar";
+import s from "./Tools.module.css";
 
 function Blank({ text }: { text: string }) {
   return <p className="muted small tool-blank">{text}</p>;
@@ -23,7 +24,7 @@ function Blank({ text }: { text: string }) {
 function Whose({ agent }: { agent?: Agent }) {
   if (!agent) return null;
   return (
-    <span className="tool-whose">
+    <span className={s.toolWhose}>
       <Avatar agent={agent} size={16} />
       {displayName(agent)}
     </span>
@@ -47,8 +48,8 @@ export function ChangesPane({ agent, target }: { agent: string; target: Target |
   if (!chosen) return <Blank text={`${displayName(transcript.agent)} 还没有改过文件。只读的轮次不显示在这里。`} />;
   const stat = chosen.turn.diff!;
   return (
-    <div className="changes-pane">
-      <div className="turn-picker">
+    <div className={s.changesPane}>
+      <div className={s.turnPicker}>
         <Whose agent={transcript.agent} />
         <button className="ghost icon" disabled={at <= 0} onClick={() => setPicked(changed[at - 1].turn.message_id)} aria-label="上一轮">
           ‹
@@ -64,7 +65,7 @@ export function ChangesPane({ agent, target }: { agent: string; target: Target |
           ›
         </button>
       </div>
-      <div className="turn-files small muted">
+      <div className={`${s.turnFiles} small muted`}>
         {stat.files.length} 个文件 <ChangeStat files={[stat]} />
         {stat.source === "hub" && <span title="驱动没有报告改动，由 hub 比较本轮前后的工作区得出"> · hub 算出</span>}
       </div>
@@ -104,21 +105,21 @@ export function EventsPane({ agent }: { agent: string }) {
   const f = filter.trim().toLowerCase();
   const shown = events.filter((e) => !f || e.type.includes(f) || JSON.stringify(e).toLowerCase().includes(f)).slice(-300).reverse();
   return (
-    <div className="events-pane">
-      <div className="events-filter">
+    <div className={s.eventsPane}>
+      <div className={s.eventsFilter}>
         <Whose agent={who} />
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="过滤：类型或内容，如 tool_call" aria-label="过滤事件" />
       </div>
       {!events.length && <Blank text="打开页面以来还没有这个会话的事件。" />}
-      <div className="events-list">
+      <div className={s.eventsList}>
         {shown.map((e) => (
-          <div key={e.seq} className={`ev ${open === e.seq ? "open" : ""}`}>
-            <button className="ev-line" onClick={() => setOpen(open === e.seq ? undefined : e.seq)} title={full(e.ts)}>
-              <span className="ev-seq">{e.seq}</span>
-              <span className="ev-type">{e.type}</span>
-              <span className="ev-sum">{summary(e)}</span>
+          <div key={e.seq} className={`${s.ev} ${open === e.seq ? s.open : ""}`}>
+            <button className={s.evLine} onClick={() => setOpen(open === e.seq ? undefined : e.seq)} title={full(e.ts)}>
+              <span className={s.evSeq}>{e.seq}</span>
+              <span className={s.evType}>{e.type}</span>
+              <span className={s.evSum}>{summary(e)}</span>
             </button>
-            {open === e.seq && <pre className="ev-json">{JSON.stringify(e, null, 2)}</pre>}
+            {open === e.seq && <pre className={s.evJson}>{JSON.stringify(e, null, 2)}</pre>}
           </div>
         ))}
       </div>

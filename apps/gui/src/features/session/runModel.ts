@@ -4,10 +4,11 @@ import type { Task } from "@bindings/Task";
 import { runHash } from "../../lib/routes.ts";
 import { taskWord, type Word } from "../../lib/taskWord.ts";
 import type { Line } from "./types.ts";
+import { worksInCheckout } from "../../lib/runMode.ts";
 
 /** Whether a round's result still has to be merged by the person. */
 export const awaitsLanding = (run: Run): boolean =>
-  run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
+  run.status === "completed" && !run.landed && worksInCheckout(run) && !run.nothing_to_land;
 
 /**
  * A round in one word, for the round picker: 在做 while the Leader plans, works or wraps up;
@@ -35,7 +36,7 @@ export function runWord(run: Run, tasks: Task[] = []): Word {
           ? `已经在 ${run.base_branch} 上`
           : run.nothing_to_land
             ? "没有改动"
-            : run.in_place
+            : !worksInCheckout(run)
               ? "改动已直接写在文件夹里"
               : "完成",
       };

@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { CodePreview } from "./CodePreview";
+import fs from "./Files.module.css";
 import type { FileScope, FileState } from "./model";
 
 export function FileContentView({
@@ -33,8 +34,8 @@ export function FileContentView({
 }) {
   return (
     <>
-      {copyNoticeVisible && <div className="fv-banner" role="status">打开的是副本，改动不会写回主机</div>}
-      <section className="fv-code-pane">
+      {copyNoticeVisible && <div className={fs.fvBanner} role="status">打开的是副本，改动不会写回主机</div>}
+      <section className={fs.fvCodePane}>
         <CodePreview
           scope={scope}
           file={file}

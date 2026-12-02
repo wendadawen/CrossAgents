@@ -3,7 +3,7 @@ import jsQR from "jsqr";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
 import { useEscapeKey } from "../lib/useEscapeKey";
-import "./PairingGate.module.css";
+import styles from "./PairingGate.module.css";
 
 export function QrScannerModal({
   onScanned,
@@ -91,17 +91,17 @@ export function QrScannerModal({
   }, [onScanned]);
 
   return (
-    <div className="qr-fullscreen" role="dialog" aria-modal="true" aria-label="扫码配对">
-      <div className="qr-topbar">
-        <button type="button" className="qr-close-btn" onClick={onClose} aria-label="关闭扫码">
+    <div className={styles.qrFullscreen} role="dialog" aria-modal="true" aria-label="扫码配对">
+      <div className={styles.qrTopbar}>
+        <button type="button" className={styles.qrCloseBtn} onClick={onClose} aria-label="关闭扫码">
           <X size={20} />
         </button>
-        <h1 className="qr-title">扫码配对</h1>
+        <h1 className={styles.qrTitle}>扫码配对</h1>
       </div>
 
-      <div className="qr-video-wrap">
+      <div className={styles.qrVideoWrap}>
         {error ? (
-          <div className="qr-error-box">
+          <div className={styles.qrErrorBox}>
             <h3>无法调用相机</h3>
             <p>{error}</p>
             <button type="button" className="primary" onClick={onClose}>
@@ -111,10 +111,10 @@ export function QrScannerModal({
         ) : (
           <>
             <video ref={videoRef} playsInline muted />
-            <canvas ref={canvasRef} style={{ display: "none" }} />
-            <div className="qr-frame" />
-            <div className="qr-hint-wrap">
-              <span className="qr-hint-pill">{hint}</span>
+            <canvas ref={canvasRef} className={styles.hiddenCanvas} />
+            <div className={styles.qrFrame} />
+            <div className={styles.qrHintWrap}>
+              <span className={styles.qrHintPill}>{hint}</span>
             </div>
           </>
         )}

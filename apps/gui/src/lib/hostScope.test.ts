@@ -3,6 +3,7 @@ import { beforeEach, test } from "node:test";
 import { forget, keyOf, read, write } from "./draft.ts";
 import { currentState, noteHub } from "./features.ts";
 import {
+  adoptUnscoped,
   getActiveHostScopeId,
   notifyHostScopeChange,
   registerHostScoped,
@@ -145,7 +146,7 @@ test("draft, pins, and features stay completely isolated per host and purge remo
   assert.equal(keyOf({ kind: "home" }), "crossagents.draft.home@mac-a");
   write({ kind: "home" }, { text: "Mac A draft", title: "", held: [] });
   pinStore.toggle("s:agent-a");
-  noteHub(["git", "work"]);
+  noteHub(["devices", "work"]);
   assert.equal(currentState().known, true);
   assert.equal(read({ kind: "home" })?.text, "Mac A draft");
   assert.equal(storageMap.get("crossagents.testPins@mac-a"), JSON.stringify(["s:agent-a"]));
@@ -187,4 +188,16 @@ test("HostSnapshotPark never re-parks removed hosts or unpaired identity", () =>
   assert.equal(park.get("mac-a"), undefined);
   park.save("unpaired", { resources: new Map([["agents", ["stale"]]]), seq: 1 });
   assert.equal(park.get("unpaired"), undefined);
+});
+
+test("adoptUnscoped moves only work from before the first identity to that host", () => {
+  const items = [
+    { key: 1, hostId: "" },
+    { key: 2, hostId: "host-a" },
+  ];
+  assert.deepEqual(adoptUnscoped(items, "host-b"), [
+    { key: 1, hostId: "host-b" },
+    { key: 2, hostId: "host-a" },
+  ]);
+  assert.equal(items[0]?.hostId, "");
 });

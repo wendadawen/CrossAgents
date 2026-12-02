@@ -1,11 +1,13 @@
 // The connection banner actions. Kept here so app/ never touches the bridge itself.
 
+import { getConnectionBridge, getRemoteClient } from "../platform/bridge.ts";
+
 export function reconnectNow(): void {
-  void window.crossagents?.remoteClient?.reconnectNow();
+  void getRemoteClient()?.reconnectNow();
 }
 
 export function forgetPairing(hostId?: string): void {
-  const conn = window.crossagents?.connection;
+  const conn = getConnectionBridge();
   if (!conn) return;
   if (hostId) {
     void conn.forgetHost(hostId);
@@ -19,5 +21,5 @@ export function forgetPairing(hostId?: string): void {
 }
 
 export function dismissRevokedNotice(): void {
-  void window.crossagents?.connection?.dismissRevokedNotice();
+  void getConnectionBridge()?.dismissRevokedNotice();
 }

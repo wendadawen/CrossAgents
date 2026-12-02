@@ -12,6 +12,7 @@ import type { Task } from "@bindings/Task";
 import type { Work } from "@bindings/Work";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { runState } from "../../lib/taskState.ts";
+import { worksInCheckout } from "../../lib/runMode.ts";
 
 /** question 回答；confirm 允许 / 不允许等确认；plan 批准计划；merge 合并一轮。 */
 export type WaitKind = "question" | "confirm" | "plan" | "merge";
@@ -94,7 +95,7 @@ export function roundNumber(run: Run, runs: readonly { run: Run }[]): number {
 
 /** 一轮做完了，还没合并：与 features/session/runModel.ts 的 awaitsLanding 一致（在原目录里做的没有合并这回事）。 */
 export function awaitsMerge(run: Run): boolean {
-  return run.status === "completed" && !run.landed && !run.in_place && !run.nothing_to_land;
+  return run.status === "completed" && !run.landed && worksInCheckout(run) && !run.nothing_to_land;
 }
 
 /**

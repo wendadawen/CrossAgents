@@ -29,7 +29,9 @@ function isPageVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
-export function createRemoteBridge(platform: "android" | "web", deps: RemoteBridgeDeps = {}): CrossAgentsBridge {
+export type RemoteBridge = CrossAgentsBridge & { destroy(): void };
+
+export function createRemoteBridge(platform: "android" | "web", deps: RemoteBridgeDeps = {}): RemoteBridge {
   const connectImpl =
     deps.connectTransport ??
     (async (record, onStage) => (await loadTransportMod()).connectTransport(record, onStage));
@@ -179,7 +181,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       if (parsed.type === "device.updated" && slot.record.deviceId && eventDevice?.id === slot.record.deviceId) {
         syncDeviceMeta(slot, eventDevice.name, eventDevice.level);
       }
-      if (parsed.type === "node.changed" || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
+      if (parsed.type === "hub.changed" || (parsed.type && STATUS_REFRESH_EVENTS.has(parsed.type))) {
         scheduleSlotStatusRefresh(lifecycleHost, slot);
       }
     } catch {
@@ -336,7 +338,7 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     await reconnectHost(active.id);
   }
 
-  bindBrowserLifecycle(lifecycleHost, () => {
+  const disposeLifecycle = bindBrowserLifecycle(lifecycleHost, () => {
     syncKeepAliveForActive(true);
     notifySnapshots();
   });
@@ -370,7 +372,8 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
       : {}),
   };
 
-  const bridge: CrossAgentsBridge = {
+  const bridge: RemoteBridge = {
+    destroy: disposeLifecycle,
     connection: {
       get: async () => buildConnectionState(),
       setClientName: async (name) => { await setClientName(name); return buildConnectionState(); },

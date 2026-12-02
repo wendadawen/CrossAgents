@@ -11,7 +11,8 @@ import { useSharedHubResource } from "./hubCacheStore";
 import { useWorks } from "./hub";
 import { useFeatureSupport } from "../lib/features";
 import { registerHostScoped, scopedStorageKey } from "../lib/hostScope";
-import { homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "../lib/projectView";
+import { CHATS, homeOf, isChat, projectMembers, standaloneSessions, wsKey, wsName } from "../lib/projectView";
+export { CHATS };
 import { useAgents } from "./agents";
 export type Workspace = {
   key: string;
@@ -85,7 +86,7 @@ export function useProjectRuns(key: string) {
 }
 
 /** The group of chats outside any project; not a repository, so never offered as a workspace. */
-export const CHATS = "__chats";
+// Sentinel workspace key for single-person chats without a project folder (defined in lib/projectView.ts).
 
 /**
  * A conversation rather than Work: a chat outside any project, one started in a project (chats

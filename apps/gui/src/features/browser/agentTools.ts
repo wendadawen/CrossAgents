@@ -1,6 +1,6 @@
 // Executes hub `browser.request` tool calls against built-in tabs or the Chrome companion bridge.
 
-import { errorText } from "../../api";
+import { errorText } from "../../lib/apiClient";
 import { getBrowserBridge, runBrowserWait } from "../../lib/browserControl";
 import { ownedBy, refusal } from "../../lib/browserTabs";
 import { showDockOf } from "../../state/paneTabs";

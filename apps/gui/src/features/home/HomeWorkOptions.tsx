@@ -1,8 +1,8 @@
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { PermissionChoice } from "../../lib/permission";
 import type { Member } from "../../lib/team";
-import { PermissionPicks } from "../../views/widgets/permissionPicks";
-import { TeamDraftEditor } from "../../views/widgets/team";
+import { PermissionPicks } from "../../ui/PermissionPicks";
+import { TeamDraftEditor } from "../../ui/TeamEditor";
 import styles from "./HomeWorkOptions.module.css";
 
 /** Work-group permission and team draft options tucked behind the Home composer's options toggle. */

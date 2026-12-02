@@ -58,7 +58,7 @@ function makeRun(partial: Partial<Run> = {}): Run {
       policy: { plan_approval: "auto", land: "manual" } as unknown as Run["config"]["policy"],
     } as unknown as Run["config"],
     landed: null,
-    in_place: false,
+    mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" },
     nothing_to_land: false,
     note: null,
     ...partial,
@@ -160,7 +160,7 @@ test("turnStopNote returns null on end_turn and danger metadata on failure stops
 });
 
 test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => {
-  const awaitingLand = makeRun({ status: "completed", landed: null, in_place: false, nothing_to_land: false });
+  const awaitingLand = makeRun({ status: "completed", landed: null, nothing_to_land: false });
   assert.equal(awaitsLanding(awaitingLand), true);
   assert.equal(runWord(awaitingLand).word, "等你");
   assert.equal(headWord(awaitingLand)?.word, "等你");
@@ -289,13 +289,13 @@ test("terminalRunNote localizes cancelled runs and surfaces failure notes withou
 test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team permissions, zero profile UI", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const read = (rel: string) => readFileSync(join(here, rel), "utf8");
-  const composer = read("../../views/SessionComposer.tsx");
+  const composer = read("./SessionComposer.tsx");
   const moreMenu = read("./SessionMoreMenu.tsx");
   const header = read("./SessionHeader.tsx");
   const runSide = read("./RunSidePanel.tsx");
   const roundSettings = read("./RoundSettings.tsx");
   const teamPanel = read("./TeamPanel.tsx");
-  const ctx = read("../../views/widgets/contextusage.tsx");
+  const ctx = read("./ContextUsageButton.tsx");
 
   assert.equal(composer.includes('aria-label="停止回复"'), true);
   assert.equal(composer.includes("打断 AI 当前这轮输出，保留会话与排队消息（Esc）"), true);
@@ -320,7 +320,7 @@ test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team per
   assert.equal(existsSync(join(here, "SingleSessionInspector.tsx")), false);
   assert.equal(existsSync(join(here, "ProfileDialog.tsx")), false);
   assert.equal(ctx.includes("menu pop ctx-menu"), false);
-  assert.equal(ctx.includes("menu ctx-menu"), true);
+  assert.equal(ctx.includes("menu ${s.ctxMenu}"), true);
   assert.equal(ctx.includes("<Ring pct={0} neutral />"), true);
 });
 

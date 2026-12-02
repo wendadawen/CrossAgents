@@ -93,7 +93,7 @@ test("remoteBridge syncs device.updated metadata and handles POST outcome_unknow
 
 test("mobile focus guards suppress unwanted keyboard popups on touchscreens", () => {
   const menuTsx = readGui("ui/Menu.tsx");
-  const composerTsx = readGui("views/SessionComposer.tsx");
+  const composerTsx = readGui("features/session/SessionComposer.tsx");
   const homeTsx = readGui("features/home/HomeComposer.tsx");
   assert.equal(menuTsx.includes("!touch"), true);
   assert.equal(composerTsx.includes("if (!touch && !plan)"), true);
@@ -142,9 +142,9 @@ test("network UI uses zero proxy jargon and lives inside unified ServicesSetting
 });
 
 test("screenshot UI fixes: ctx-pop-topbar, no auto-name badge, icon-only copy/quote", () => {
-  const ctxTsx = readGui("views/widgets/contextusage.tsx");
+  const ctxTsx = readGui("features/session/ContextUsageButton.tsx");
   const sessionTsx = readGui("features/session/SessionPage.tsx");
-  const msgTsx = readGui("views/SessionMessage.tsx");
+  const msgTsx = readGui("features/session/SessionMessage.tsx");
 
   assert.equal(ctxTsx.includes("ctx-pop-topbar"), true);
   assert.equal(/variant === "rail" \? "ctx-pop-rail" : "topbar"/.test(ctxTsx), false);
@@ -193,7 +193,7 @@ test("Settings consolidates to 4 crisp pages with zero legacy aliases, no Device
   assert.equal(existsSync(join(srcDir, "strips.tsx")), false);
 
   assert.equal(devicesTsx.includes("renameDeviceById"), false);
-  assert.equal(devicesTsx.includes("setHubName"), true);
+  assert.equal((devicesTsx + readGui("views/useDevicesData.ts")).includes("setHubName"), true);
   assert.equal(apiTs.includes("renameSelfDevice"), true);
   assert.equal(apiTs.includes("updateProfile"), false);
 
@@ -237,11 +237,14 @@ test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCa
   assert.equal(servicesTsx.includes("key={activeVendor}"), false);
   assert.equal(vendorModelsTsx.includes("model-account-pills"), true);
 
+  const servicesActionsSrc = readGui("state/servicesActions.ts");
   assert.ok(serviceCardSrc.includes("export function ServiceAccountCard("));
   assert.equal(serviceCardSrc.includes("<TokenUsage"), false);
   assert.equal(serviceCardSrc.includes("实时"), false);
-  assert.equal(serviceCardSrc.includes("api.updateAccount"), true);
-  assert.equal(serviceCardSrc.includes("api.selfCheckAccount"), true);
+  assert.equal(serviceCardSrc.includes("updateServiceAccount"), true);
+  assert.equal(serviceCardSrc.includes("selfCheckServiceAccount"), true);
+  assert.equal(servicesActionsSrc.includes("api.updateAccount"), true);
+  assert.equal(servicesActionsSrc.includes("api.selfCheckAccount"), true);
 
   assert.equal(networkTsx.includes("仅添加到列表"), true);
   assert.equal(networkTsx.includes("保存并设为默认"), true);
@@ -397,7 +400,7 @@ test("Conversation sidebar uses compact Cursor-style single-line rows with fade 
 });
 
 test("SessionComposer keeps shortcut hints in hover tooltip without jumping bottom hint row", () => {
-  const composerTsx = readGui("views/SessionComposer.tsx");
+  const composerTsx = readGui("features/session/SessionComposer.tsx");
   const pagesCss = readGui("styles/pages.css");
 
   assert.equal(composerTsx.includes('className="composer-hint"'), false);
@@ -442,7 +445,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(workTsx.includes("[data-round="), true);
   assert.equal(workTsx.includes("getElementById(`round-${roundId}`)"), false);
 
-  const taskDetailTsx = readGui("views/run/TaskDetail.tsx");
+  const taskDetailTsx = readGui("features/tools/TaskDetail.tsx");
   assert.equal(taskDetailTsx.includes("<summary>执行结果</summary>"), true);
 
   for (const f of walkFiles(srcDir)) {
@@ -451,7 +454,7 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
     assert.equal(/\?{4,}/.test(text), false, `${f} must not contain ???? placeholder copy`);
   }
 
-  const planDockTsx = readGui("views/composer/PlanDock.tsx");
+  const planDockTsx = readGui("features/session/PlanDock.tsx");
   assert.equal(planDockTsx.includes("e.target !== e.currentTarget"), false);
   assert.equal(planDockTsx.includes("input, textarea, select"), true);
 
@@ -460,4 +463,17 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
   assert.equal(homeSubmitTs.includes("api.deleteAgent"), true);
 
   assert.equal(existsSync(join(srcDir, "views/useRailResize.ts")), false);
+});
+
+test("Round 4 UX/domain guards: ban window.confirm, Run.in_place, and unguarded autoFocus", () => {
+  for (const f of walkFiles(srcDir)) {
+    if (!/\.(ts|tsx)$/.test(f) || /\.test\.tsx?$/.test(f)) continue;
+    const text = readFileSync(f, "utf8");
+    assert.equal(/\bwindow\.confirm\s*\(/.test(text), false, `${f} must not call blocking window.confirm()`);
+    assert.equal(/\.in_place\b/.test(text), false, `${f} must not read deprecated Run.in_place (use lib/runMode.ts)`);
+    if (f.endsWith(".tsx")) {
+      assert.equal(/<[a-zA-Z][^>]*\bautoFocus(?!\s*=)/.test(text), false, `${f} must guard autoFocus against touch input`);
+      assert.equal(/\bautoFocus=\{true\}/.test(text), false, `${f} must not hardcode autoFocus={true}`);
+    }
+  }
 });

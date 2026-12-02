@@ -1,18 +1,15 @@
 import { useState } from "react";
 import type { Run } from "@bindings/Run";
-import { api, errorText } from "../api";
-import { useHubData } from "../state/hub";
+import { errorText } from "../lib/apiClient";
+import { finishRun, landRun, useRunDiff } from "./useRunEnding";
 import { firstSentence } from "../lib/text";
 import { full as time, when as ago } from "../lib/time";
 import { Prose } from "../ui/Prose";
 import { RunChanges } from "./widgets/review";
 import { ErrorBox } from "../ui";
-import "./widgets/RunWidgets.module.css";
+import "../ui/RunWidgets.module.css";
+import { worksInCheckout } from "../lib/runMode.ts";
 
-export { useRun } from "./run/useRun";
-export { PlanTasks, SpecView } from "./run/PlanTasks";
-export { usePlanApproval } from "./run/usePlanApproval";
-export { TaskDetail } from "./run/TaskDetail";
 
 /**
  * The end of a run: while the lead wraps up (every task ended), or once it is done. A result
@@ -49,9 +46,9 @@ export function Ending({
   }
   const landed = run.landed;
   // A run that only answered has nothing to land.
-  const diff = useHubData(() => (landed || run.in_place ? Promise.resolve(undefined) : api.runDiff(run.id)), [run.id, !!landed], () => false);
+  const diff = useRunDiff(run.id, !landed && worksInCheckout(run));
   const empty = !!diff.data && !diff.data.diff.trim();
-  const landable = !landed && !run.in_place && !empty;
+  const landable = !landed && worksInCheckout(run) && !empty;
   // The line's gist: what the lead concluded, else where it ended.
   const gist = run.summary
     ? firstSentence(run.summary)
@@ -59,7 +56,7 @@ export function Ending({
       ? "任务都结束了，等 Leader 合并和写总结"
       : landed
         ? `已经在 ${run.base_branch} 上`
-        : run.in_place
+        : !worksInCheckout(run)
           ? "改动已直接写在文件夹里"
           : empty
             ? "没有改动，不用合并"
@@ -67,7 +64,7 @@ export function Ending({
   const heading = title ?? (closing ? "在收尾" : "做完了");
   const waits = landable || closing;
   const land = landable && (
-    <button type="button" className="v3-btn primary" disabled={busy} onClick={() => act(() => api.landRun(run.id, "merge"))} title={`把 ${run.branch} 合并到 ${run.base_branch}`}>
+    <button type="button" className="v3-btn primary" disabled={busy} onClick={() => act(() => landRun(run.id, "merge"))} title={`把 ${run.branch} 合并到 ${run.base_branch}`}>
       合并到 {run.base_branch}
     </button>
   );
@@ -83,14 +80,14 @@ export function Ending({
         </button>
         {land}
         {closing && (
-          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => api.finishRun(run.id))} title="立即结束任务">
+          <button type="button" className="v3-btn" disabled={busy} onClick={() => act(() => finishRun(run.id))} title="立即结束任务">
             结束
           </button>
         )}
       </div>
       {open && (
         <div className="ca-end-detail">
-          {run.in_place ? (
+          {!worksInCheckout(run) ? (
             <p>
               改动已直接写在 <code>{run.repo}</code>
             </p>

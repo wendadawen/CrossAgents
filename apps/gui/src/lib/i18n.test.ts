@@ -7,7 +7,7 @@ import { dictionaries, hasKey, missingKeys, setLocale, t } from "./i18n.ts";
 const MIGRATED = [
   "../features/home/HomeComposer.tsx",
   "../features/home/HomePage.tsx",
-  "../views/run/TaskRowPicks.tsx",
+  "../ui/TaskRowPicks.tsx",
   "./continuation.ts",
 ];
 

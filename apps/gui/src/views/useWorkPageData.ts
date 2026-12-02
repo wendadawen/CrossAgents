@@ -4,8 +4,8 @@ import { WORK_RENAMED_TOAST } from "../lib/WorkTitleEditor";
 import { useAgents } from "../state/agents";
 import { useHubData } from "../state/hub";
 import { waitingInRun } from "../state/notices";
-import { useRun } from "./Run";
-import { useQuestions } from "./widgets/questions";
+import { useRun } from "../lib/useRun";
+import { useQuestions } from "../state/humanItems";
 
 export function useWorkPageData({ workId, roundId }: { workId: string; roundId?: string }) {
   const detail = useHubData(

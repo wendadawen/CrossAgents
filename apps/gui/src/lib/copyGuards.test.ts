@@ -61,7 +61,7 @@ test("teamLine outputs concise member count only; concurrency note lives in hove
   const teamTs = readSrc("lib/team.ts");
   assert.equal(teamTs.includes("最多同时做"), false, "team.ts must not concatenate visible concurrency prose");
 
-  const teamTsx = readSrc("views/widgets/team.tsx");
+  const teamTsx = readSrc("ui/TeamEditor.tsx");
   assert.match(teamTsx, /<span[^>]*title=\{[^}]+\}[^>]*>\s*\{teamLine\(size\)\}/, "TeamFoot should place concurrency explanation in title tooltip");
 });
 

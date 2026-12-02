@@ -10,7 +10,7 @@ import { displayName } from "../../lib/text";
 import type { Target } from "../../state/paneTypes";
 import { ErrorBox } from "../../ui";
 import { Avatar } from "../../ui/Avatar";
-import { TaskDetail } from "../../views/Run";
+import { TaskDetail } from "./TaskDetail";
 
 function Blank({ text }: { text: string }) {
   return <p className="muted small tool-blank">{text}</p>;
@@ -25,7 +25,7 @@ export function TaskPane({ follow, target, routeTask }: { follow?: string; targe
   const run = routeTask?.run ?? target?.run ?? x?.run_id;
   const task = routeTask?.task ?? target?.task ?? (target?.run ? undefined : x?.task_id);
   const detail = useHubData(() => run ? api.getRun(run) : Promise.resolve(null), [run], (e) => e.type.startsWith("run.") || e.type === "task.status_changed");
-  if (run && task) return <TaskDetail key={task} runId={run} taskId={task} />;
+  if (run && task) return <TaskDetail key={task} taskId={task} detail={detail} agents={agents.data} />;
   if (detail.data && detail.data.run.id === run) return <div className="session-plan"><a href={runHash(detail.data.run)}>{detail.data.run.title}</a><PaneTasks run={detail.data.run} tasks={detail.data.tasks} /></div>;
   if (detail.error) return <ErrorBox error={detail.error} />;
   if (run) return <Blank text="正在读取任务。" />;

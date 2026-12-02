@@ -3,6 +3,7 @@ import type { ApplyRerun } from "@bindings/ApplyRerun";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import { refusalHint } from "./errors";
 import { noteForbidden } from "./features";
+import { sendBridgeRequest } from "../platform/bridge.ts";
 
 /**
  * Whose files a path is relative to: a session's working directory, a run's integration
@@ -71,11 +72,11 @@ function errorFromBody(status: number, body: string): ApiError {
 
 async function send(method: HttpMethod, path: string, body?: unknown): Promise<{ status: number; body: string }> {
   const json = body === undefined ? null : JSON.stringify(body);
-  const bridge = typeof window !== "undefined" ? window.crossagents : undefined;
-  if (bridge) {
+  const pending = sendBridgeRequest(method, path, json);
+  if (pending) {
     let reply: { status: number; body: string };
     try {
-      reply = await bridge.request(method, path, json);
+      reply = await pending;
     } catch (err) {
       throw new ApiError(0, "unreachable", err instanceof Error ? err.message : String(err));
     }

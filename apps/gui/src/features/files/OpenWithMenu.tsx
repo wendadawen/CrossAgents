@@ -2,6 +2,7 @@
 // system file manager, or a custom application picker.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
+import { hasListOpenApps, listOpenApps } from "../../platform/desktop";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { createRetryingLoader } from "./helpers";
 
@@ -15,10 +16,7 @@ let appsLoader: ReturnType<typeof createRetryingLoader<OpenApp[]>> | null = null
 function getAppsLoader() {
   if (!appsLoader) {
     appsLoader = createRetryingLoader(
-      () => {
-        const fetcher = window.crossagents?.listOpenApps;
-        return fetcher ? fetcher() : Promise.resolve(FALLBACK_APPS);
-      },
+      () => listOpenApps() ?? Promise.resolve(FALLBACK_APPS),
       (apps) => (apps.length ? apps : FALLBACK_APPS),
     );
   }
@@ -26,7 +24,7 @@ function getAppsLoader() {
 }
 
 function loadOpenApps(): Promise<OpenApp[]> {
-  if (!window.crossagents?.listOpenApps) return Promise.resolve(FALLBACK_APPS);
+  if (!hasListOpenApps()) return Promise.resolve(FALLBACK_APPS);
   return getAppsLoader().load(FALLBACK_APPS);
 }
 

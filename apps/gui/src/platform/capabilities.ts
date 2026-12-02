@@ -1,4 +1,7 @@
 import type { CrossAgentsBridge } from "../bridge";
+import { getTarget, type Target } from "./target.ts";
+
+export type WindowCommand = Parameters<NonNullable<CrossAgentsBridge["command"]>>[0];
 
 /** What this build can do, read off the optional members of the bridge (bridge.d.ts). */
 export type Can = {
@@ -47,4 +50,20 @@ export function getCapabilities(): Can {
   const bridge = typeof window === "undefined" ? undefined : window.crossagents;
   if (!cached || cached.bridge !== bridge) cached = { bridge, can: capabilitiesOf(bridge) };
   return cached.can;
+}
+
+/** Whether the page runs inside the Tauri desktop shell. */
+export function isTauriDesktop(
+  hasTauri = typeof window !== "undefined" && "__TAURI__" in window,
+  target: Target = getTarget(),
+): boolean {
+  return hasTauri && target === "desktop";
+}
+
+/** Sends a native window command when the desktop bridge supports it. */
+export function windowCommand(
+  name: WindowCommand,
+  bridge: CrossAgentsBridge | undefined = typeof window !== "undefined" ? window.crossagents : undefined,
+): void {
+  bridge?.command?.(name);
 }

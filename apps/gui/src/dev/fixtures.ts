@@ -77,7 +77,6 @@ export const clone = (of: Agent, suffix: string, status: AgentStatus, cwd: strin
 export const devices = (): Device[] => [
   { id: "dev-mock", name: "工作站", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },
   { id: uid(), name: "我的 iPhone", level: "write", created_at: ago(60 * 24 * 5), last_seen_at: ago(60 * 3), os: "ios" },
-  { id: uid(), name: "旧笔记本", level: "write", created_at: ago(60 * 24 * 30), last_seen_at: ago(60 * 24 * 9), revoked_at: ago(60 * 24 * 8) },
 ];
 
 const plugins = (): PluginInfo[] => [

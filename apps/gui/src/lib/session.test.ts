@@ -52,7 +52,7 @@ Object.assign(globalThis, { __BUILD__: { dev: false }, __MOCK__: false });
 
 const { applyEvent, toolCallNeedsDetail } = await import("../state/session.ts");
 const { turnsOf } = await import("./transcriptFold.ts");
-const { quietBaseline } = await import("../views/widgets/liveTurn.tsx");
+const { quietBaseline } = await import("../features/session/liveTurnModel.ts");
 const { noteTurn, pulseKnown } = await import("../state/activity.ts");
 const { foldRunTreeEvent, runIdFromEvent } = await import("../state/runTree.ts");
 const { noteKnownSeq } = await import("../hubEvents.ts");

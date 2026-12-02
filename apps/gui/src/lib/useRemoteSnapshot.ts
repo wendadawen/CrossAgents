@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { RemoteClientSnapshot } from "../bridge";
+import { getRemoteClient } from "../platform/bridge.ts";
 
 export function useRemoteSnapshot(): RemoteClientSnapshot | undefined {
-  const client = window.crossagents?.remoteClient;
+  const client = getRemoteClient();
   const [snap, setSnap] = useState<RemoteClientSnapshot | undefined>(() => client?.getSnapshot());
 
   useEffect(() => {

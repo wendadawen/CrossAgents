@@ -10,17 +10,17 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
-import { api, errorText, getBridge } from "../api";
+import { errorText } from "../lib/apiClient";
 import { Icon } from "../ui";
 import { useAgents } from "../state/agents";
-import { useHubData } from "../state/hub";
+import { closeTerminal as closeTerminalApi, createTerminal, resizeTerminal, takeoverTerminal, terminalInput, terminalRelay, useRunRepo, useTerminalList } from "../state/terminals";
 import { registerHostScoped } from "../lib/hostScope";
 import { fromBase64, takeBatch, termLabels } from "../lib/terminals";
 import { closeBottom, useLayout } from "../state/panes";
 import { isTermTab, termTab, type DockTarget, type TabId, type TermTab } from "../state/paneTypes";
 import { peekTab, placeTab, shutTab } from "../state/paneTabs";
-import { homeOf, isChat, wsKey } from "../lib/projectView";
-import { CHATS } from "../state/workspace";
+import { CHATS, homeOf, isChat, wsKey } from "../lib/projectView";
+import tc from "./ToolColumn.module.css";
 
 /** What a terminal's connection is doing, for the line above its screen. */
 type Status =
@@ -69,7 +69,7 @@ function getTermsSnapshot() {
 }
 
 function disposeTermInstance(id: string, term: Term) {
-  getBridge()?.terminalStop?.(id);
+  terminalRelay.stop(id);
   term.xterm.dispose();
   term.host.remove();
 }
@@ -113,7 +113,7 @@ let themeWatch: MutationObserver | undefined;
 /** Starts listening once, the first time there is a terminal to listen for. */
 function listen() {
   if (!unsubscribe) {
-    unsubscribe = getBridge()?.onTerminal?.((id, data) => {
+    unsubscribe = terminalRelay.subscribe((id, data) => {
       const term = terms.get(id);
       if (!term) return;
       try {
@@ -178,7 +178,7 @@ function adopt(info: TerminalInfo): Term {
   const fit = new FitAddon();
   xterm.loadAddon(fit);
   const host = document.createElement("div");
-  host.className = "term-host";
+  host.className = tc.termHost;
   const term: Term = {
     info,
     xterm,
@@ -211,14 +211,14 @@ function adopt(info: TerminalInfo): Term {
     clearTimeout(sized);
     sized = setTimeout(() => {
       if (term.status.kind === "exited" || term.status.kind === "gone" || term.status.kind === "watching") return;
-      void api.resizeTerminal(info.id, { connection: term.connection, cols, rows }).catch(() => {
+      void resizeTerminal(info.id, { connection: term.connection, cols, rows }).catch(() => {
         // The next connection sets it again; a screen a little off until then does no harm.
       });
     }, 120);
   });
   terms.set(info.id, term);
   changed();
-  getBridge()?.terminalStart?.(info.id, term.connection);
+  terminalRelay.start(info.id, term.connection);
   if (info.exited) term.status = { kind: "exited", code: info.exit_code };
   return term;
 }
@@ -236,7 +236,7 @@ async function sendNext(term: Term) {
   while (term.queue.length) {
     const data = takeBatch(term.queue);
     try {
-      await api.terminalInput(term.info.id, { connection: term.connection, seq: ++term.seq, data });
+      await terminalInput(term.info.id, { connection: term.connection, seq: ++term.seq, data });
       if (term.status.kind === "unsent") setStatus(term, { kind: "live" });
     } catch {
       term.queue = [];
@@ -262,13 +262,13 @@ export const dismissTerminalProblem = () => {
 };
 
 /** Whether this build can open terminals at all (a plain browser page has no relay). */
-export const terminalsAvailable = () => !!getBridge()?.terminalStart;
+export const terminalsAvailable = () => terminalRelay.available();
 
 /** A new terminal where `dock` says, in the focused conversation's directory. */
 export async function newTerminal(dock: DockTarget = "bottom") {
   if (!scope || !terminalsAvailable()) return;
   try {
-    const info = await api.createTerminal({ cwd: scope.cwd, project: scope.project, cols: 100, rows: 30 });
+    const info = await createTerminal({ cwd: scope.cwd, project: scope.project, cols: 100, rows: 30 });
     const term = adopt(info);
     term.focusOnShow = true;
     placeTab(termTab(info.id), dock);
@@ -286,7 +286,7 @@ export function closeTerminal(tab: TermTab) {
   terms.delete(id);
   disposeTermInstance(id, term);
   changed();
-  if (term.status.kind !== "gone") void api.closeTerminal(id).catch(fail);
+  if (term.status.kind !== "gone") void closeTerminalApi(id).catch(fail);
 }
 
 const belongs = (term: Term, project: string | null) => term.info.project === project;
@@ -330,7 +330,7 @@ export function useTabLabel(): (tab: TermTab) => string {
 export function TerminalScope({ follow, run }: { follow?: string; run?: string }) {
   const agents = useAgents();
   const agent = follow ? agents.data?.find((a) => a.id === follow) : undefined;
-  const detail = useHubData(() => (run ? api.getRun(run) : Promise.resolve(null)), [run], () => false);
+  const detail = useRunRepo(run);
   const repo = run && detail.data?.run.id === run ? detail.data.run.repo : undefined;
   // A round's own directory wins over its Leader's (a work group follows both).
   const project = repo ? wsKey(repo) : agent ? (isChat(agent) ? CHATS : wsKey(homeOf(agent))) : null;
@@ -345,7 +345,7 @@ export function TerminalScope({ follow, run }: { follow?: string; run?: string }
 /** Picks up the hub's terminals as the page loads, and forgets tabs of ones long gone. */
 export function TerminalHydrate() {
   const { state } = useLayout();
-  const listed = useHubData(() => (terminalsAvailable() ? api.listTerminals() : Promise.resolve(null)), [], () => false);
+  const listed = useTerminalList(terminalsAvailable());
   const once = useRef(false);
   useEffect(() => {
     if (!listed.data) {
@@ -372,7 +372,7 @@ export function TerminalProblem() {
   const { problem: text } = useTerms();
   if (!text) return null;
   return (
-    <div className="term-problem" role="alert">
+    <div className={tc.termProblem} role="alert">
       <span>{text}</span>
       <button className="ghost icon" onClick={dismissTerminalProblem} aria-label="关闭">
         <Icon name="close" size={14} />
@@ -420,9 +420,9 @@ export function TerminalBody({ tab, dock }: { tab: TermTab; dock: DockTarget }) 
 
   if (!term) return <p className="muted small tool-blank">这个终端已经结束。</p>;
   return (
-    <div className="term-pane">
+    <div className={tc.termPane}>
       <TermStatus term={term} dock={dock} />
-      <div className="term-box" ref={box} onClick={() => term.xterm.focus()} />
+      <div className={tc.termBox} ref={box} onClick={() => term.xterm.focus()} />
     </div>
   );
 }
@@ -439,12 +439,12 @@ function TermStatus({ term, dock }: { term: Term; dock: DockTarget }) {
       return null;
     case "watching":
       return (
-        <div className="term-status">
+        <div className={tc.termStatus}>
           <span>另一个窗口正在输入，这里只能看。</span>
           <button
             className="ghost small"
             onClick={() => {
-              void api.takeoverTerminal(term.info.id, { connection: term.connection }).catch(fail);
+              void takeoverTerminal(term.info.id, { connection: term.connection }).catch(fail);
             }}
           >
             接管输入
@@ -453,26 +453,26 @@ function TermStatus({ term, dock }: { term: Term; dock: DockTarget }) {
       );
     case "reconnecting":
       return (
-        <div className="term-status">
+        <div className={tc.termStatus}>
           <span>和 hub 断开了，正在重连。终端还在运行。</span>
         </div>
       );
     case "unsent":
       return (
-        <div className="term-status warn">
+        <div className={`${tc.termStatus} ${tc.warn}`}>
           <span>刚才的输入没有送达，也不会重发。请看一下屏幕再继续。</span>
         </div>
       );
     case "gone":
       return (
-        <div className="term-status warn">
+        <div className={`${tc.termStatus} ${tc.warn}`}>
           <span>hub 重启后这个终端已经结束，这里是它结束前的内容。</span>
           {again}
         </div>
       );
     case "exited":
       return (
-        <div className="term-status">
+        <div className={tc.termStatus}>
           <span>Shell 已退出{term.status.code === null ? "" : `，退出码 ${term.status.code}`}。</span>
           {again}
         </div>

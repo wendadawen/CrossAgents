@@ -7,7 +7,8 @@ import type { ListQuestionsResponse } from "@bindings/ListQuestionsResponse";
 import type { NetworkOverview } from "@bindings/NetworkOverview";
 import type { PluginInfo } from "@bindings/PluginInfo";
 import type { Work } from "@bindings/Work";
-import { api, errorText, getBridge, refuseRequests } from "../api";
+import { api, errorText, refuseRequests } from "../api";
+import { startHubBridgeEvents } from "../platform/bridge";
 import {
   HUB_KEYS,
   hubStore,
@@ -37,7 +38,7 @@ function clearRetryTimer() {
   }
 }
 
-const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
+const isHubInfoEvent = (e: HubEvent) => e.type === "hub.changed" || e.type === "hub.started";
 const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
 const isWorkEvent = (e: HubEvent) => e.type.startsWith("work.") || e.type.startsWith("run.");
 const isQuestionEvent = (e: HubEvent) => e.type.startsWith("human.");
@@ -222,50 +223,28 @@ export function startEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") hubStore.schedulePlugins();
   });
-  const bridge = getBridge();
-  if (bridge) {
-    const onHostIdentity = (nextId: string, validIds?: readonly string[]) => {
-      const prevId = hostPark.currentHostId;
-      notifyHostScopeChange(nextId, validIds);
-      if (prevId === undefined) {
-        hostPark.currentHostId = nextId;
-        hostPark.prune(validIds);
-        if (nextId === "unpaired") switchHostCache("unpaired", validIds);
-        return;
-      }
-      if (prevId !== nextId) {
-        switchHostCache(nextId, validIds);
-      } else {
-        hostPark.prune(validIds);
-      }
-    };
-    if (bridge.remoteClient) {
-      let snapUpdates = 0;
-      bridge.remoteClient.onSnapshot((snap) => {
-        snapUpdates++;
-        onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
-      });
-      const snap = bridge.remoteClient.getSnapshot();
-      if (snapUpdates === 0) onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
-    } else if (bridge.connection) {
-      let connUpdates = 0;
-      bridge.connection.onState((next) => {
-        connUpdates++;
-        onHostIdentity(hostCacheIdentity(next), next.hosts?.map((h) => h.id));
-      });
-      const before = connUpdates;
-      void bridge.connection.get().then(
-        (next) => {
-          if (before === connUpdates) onHostIdentity(hostCacheIdentity(next), next.hosts?.map((h) => h.id));
-        },
-        () => {},
-      );
+  const onHostIdentity = (nextId: string, validIds?: readonly string[]) => {
+    const prevId = hostPark.currentHostId;
+    notifyHostScopeChange(nextId, validIds);
+    if (prevId === undefined) {
+      hostPark.currentHostId = nextId;
+      hostPark.prune(validIds);
+      if (nextId === "unpaired") switchHostCache("unpaired", validIds);
+      return;
     }
-    // Subscribe before starting the relay so no event is missed.
-    bridge.onStatus(setTransport);
-    bridge.onEvent(hubEventBus.dispatch);
-    bridge.startEvents();
-  } else {
+    if (prevId !== nextId) {
+      switchHostCache(nextId, validIds);
+    } else {
+      hostPark.prune(validIds);
+    }
+  };
+  const startedBridge = startHubBridgeEvents({
+    onSnapshot: (snap) => onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id)),
+    onConnection: (next) => onHostIdentity(hostCacheIdentity(next), next.hosts?.map((h) => h.id)),
+    onStatus: setTransport,
+    onEvent: hubEventBus.dispatch,
+  });
+  if (!startedBridge) {
     void webEvents();
   }
 }

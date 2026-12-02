@@ -7,12 +7,14 @@ import { useAgents } from "../../state/agents";
 import { onHubEvent } from "../../hubEvents";
 import { useHubData } from "../../state/hub";
 import { countdown, elapsed, watchOn, withoutReminder } from "../../lib/background";
+import { useClockTick } from "../../lib/clock";
 import { runHash } from "../../lib/routes";
 import { sessionHref } from "../../lib/text";
 import { clock, full } from "../../lib/time";
 import { useRunTree } from "../../state/runTree";
 import { ErrorBox } from "../../ui";
 import { scopedBackground } from "./backgroundScope";
+import s from "./Tools.module.css";
 
 /** Events after which the board is read again: what may add, end or rename one of its items. */
 const backgroundRelevant = (e: HubEvent) =>
@@ -25,16 +27,6 @@ const backgroundRelevant = (e: HubEvent) =>
   e.type === "agent.created" ||
   e.type === "agent.updated" ||
   e.type === "agent.removed";
-
-/** A clock that ticks every second while the tab shows, for the countdowns. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 /**
  * What the hub keeps going behind the conversations: the agents' reminders, their watches and
@@ -53,7 +45,8 @@ export function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun
   // Reminders gone here before the board is read again: fired (the event) or cancelled from here.
   const [gone, setGone] = useState<Set<string>>(() => new Set());
   const [failed, setFailed] = useState<string>();
-  const now = useNow();
+  const nowMs = useClockTick();
+  const now = useMemo(() => new Date(nowMs), [nowMs]);
   useEffect(
     () =>
       onHubEvent((e) => {
@@ -90,7 +83,7 @@ export function BackgroundPane({ follow, routeRun }: { follow?: string; routeRun
   if (!scoped) return loaded.error ? <ErrorBox error={loaded.error} /> : <p className="muted small tool-blank">加载中…</p>;
   const total = scoped.reminders.length + scoped.watches.length + scoped.verifying.length;
   return (
-    <div className="bg-pane">
+    <div className={s.bgPane}>
       {failed && <ErrorBox error={failed} />}
       {total ? <BgSections board={scoped} now={now} runHref={runHref} onCancel={cancel} /> : <p className="muted small tool-blank">没有后台任务</p>}
     </div>
@@ -112,27 +105,27 @@ function BgSections({
   return (
     <>
       {reminders.length > 0 && (
-        <section className="bg-section">
+        <section className={s.bgSection}>
           <h4>提醒 · {reminders.length}</h4>
           {reminders.map((r) => {
             const task = r.task_key ?? r.reminder.task;
             const href = r.run_id ? runHref(r.run_id) : undefined;
             return (
-              <div key={r.reminder.id} className="bg-item">
-                <div className="bg-line">
-                  <a href={sessionHref(r.reminder.owner)} className="bg-who">
+              <div key={r.reminder.id} className={s.bgItem}>
+                <div className={s.bgLine}>
+                  <a href={sessionHref(r.reminder.owner)} className={s.bgWho}>
                     {r.owner_name}
                   </a>
-                  <span className="bg-when" title={full(r.reminder.due_at)}>
+                  <span className={s.bgWhen} title={full(r.reminder.due_at)}>
                     {clock(r.reminder.due_at, now)} · {countdown(r.reminder.due_at, now)}
                   </span>
-                  <button className="ghost small bg-cancel" onClick={() => onCancel(r)} title="取消这个提醒，它不会再叫醒 agent">
+                  <button className={`ghost small ${s.bgCancel}`} onClick={() => onCancel(r)} title="取消这个提醒，它不会再叫醒 agent">
                     取消
                   </button>
                 </div>
-                {r.reminder.note && <div className="bg-note">{r.reminder.note}</div>}
+                {r.reminder.note && <div className={s.bgNote}>{r.reminder.note}</div>}
                 {task && (
-                  <div className="bg-meta small muted">
+                  <div className={`${s.bgMeta} small muted`}>
                     关联任务 {href ? <a href={href}>#{task}</a> : <span>#{task}</span>}
                     {r.reminder.only_if_open && " · 任务结束就不再提醒"}
                   </div>
@@ -143,14 +136,14 @@ function BgSections({
         </section>
       )}
       {watches.length > 0 && (
-        <section className="bg-section">
+        <section className={s.bgSection}>
           <h4>关注 · {watches.length}</h4>
           {watches.map((w) => {
             const href = w.run_id ? runHref(w.run_id) : undefined;
             return (
-              <div key={w.watch.id} className="bg-item">
-                <div className="bg-line">
-                  <a href={sessionHref(w.watch.owner)} className="bg-who">
+              <div key={w.watch.id} className={s.bgItem}>
+                <div className={s.bgLine}>
+                  <a href={sessionHref(w.watch.owner)} className={s.bgWho}>
                     {w.owner_name}
                   </a>
                   <span className="muted">在看</span>
@@ -162,7 +155,7 @@ function BgSections({
                     <span>{w.target_name}</span>
                   )}
                 </div>
-                <div className="bg-meta small muted" title={full(w.watch.created_at)}>
+                <div className={`${s.bgMeta} small muted`} title={full(w.watch.created_at)}>
                   关注：{watchOn(w.watch.on)} · {clock(w.watch.created_at, now)} 起
                 </div>
               </div>
@@ -171,26 +164,26 @@ function BgSections({
         </section>
       )}
       {verifying.length > 0 && (
-        <section className="bg-section">
+        <section className={s.bgSection}>
           <h4>验收中 · {verifying.length}</h4>
           {verifying.map((v) => {
             const href = runHref(v.run_id, v.task_id);
             return (
-              <div key={v.task_id} className="bg-item">
-                <div className="bg-line">
+              <div key={v.task_id} className={s.bgItem}>
+                <div className={s.bgLine}>
                   {href ? (
-                    <a href={href} className="bg-who">
+                    <a href={href} className={s.bgWho}>
                       #{v.key}
                     </a>
                   ) : (
-                    <span className="bg-who">#{v.key}</span>
+                    <span className={s.bgWho}>#{v.key}</span>
                   )}
-                  <span className="bg-title">{v.title}</span>
-                  <span className="bg-when" title={full(v.since)}>
+                  <span className={s.bgTitle}>{v.title}</span>
+                  <span className={s.bgWhen} title={full(v.since)}>
                     已跑 {elapsed(v.since, now)}
                   </span>
                 </div>
-                <div className="bg-meta small muted">
+                <div className={`${s.bgMeta} small muted`}>
                   {v.run_title}
                   {v.assignee_name && " · "}
                   {v.assignee_name && (v.assignee ? <a href={sessionHref(v.assignee)}>{v.assignee_name}</a> : v.assignee_name)}

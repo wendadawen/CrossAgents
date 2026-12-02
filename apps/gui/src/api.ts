@@ -94,6 +94,14 @@ import {
  */
 export const getBridge = () => (typeof window !== "undefined" ? window.crossagents : undefined);
 
+/** Terminal output relay for builds that host interactive terminals (desktop). */
+export const terminalRelay = {
+  available: () => Boolean(getBridge()?.terminalStart),
+  start: (id: string, connection: string) => getBridge()?.terminalStart?.(id, connection),
+  stop: (id: string) => getBridge()?.terminalStop?.(id),
+  subscribe: (listener: (id: string, data: string) => void) => getBridge()?.onTerminal?.(listener),
+};
+
 export { ApiError, errorText, refuseRequests, scopeKey, scopePath, type ApplyReport, type FileScope, type IntegrationStatus };
 
 const enc = encodeURIComponent;

@@ -24,7 +24,7 @@ export function run(init: { title: string; request: string; planner: Agent; work
       worker: init.worker.id, reviewer: null, auto_approve: false, max_attempts: 2, team: init.team.map((a) => a.id),
       policy: { continuation: null, plan_approval: "required", land: "manual", human_ask: "allow", ask_timeout_minutes: 30, spawn: false, max_agents: 6, spawn_models: null, approvals: "guard" },
     },
-    repo: REPO, base_branch: "main", branch: "crossagents/oauth-login", in_place: false,
+    repo: REPO, base_branch: "main", branch: "crossagents/oauth-login",
     mode: { lead: "worktree", vcs: "git", owner: "hub", retain: "keep" }, continuation: null, lead_note: null, note: null,
     plan: init.plan, landed: null, nothing_to_land: false, summary: null, checks: [], checks_state: null,
     created_at: ago(init.minutesAgo), updated_at: ago(Math.max(0, init.minutesAgo - 30)),

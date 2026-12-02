@@ -4,7 +4,7 @@ import { useFeatureSupport } from "../../lib/features";
 import { useAgents } from "../../state/agents";
 import { useWorks } from "../../state/hub";
 import { useRunTree } from "../../state/runTree";
-import { useQuestions } from "../../views/widgets/questions";
+import { useQuestions } from "../../state/humanItems";
 
 /** A handled 「等你」 card stays this long as one line with its result. */
 const RESULT_MS = 2800;

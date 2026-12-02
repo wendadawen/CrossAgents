@@ -7,7 +7,8 @@ import { useAgents, useWorkGroupMembers } from "../../state/agents";
 import { useHubData } from "../../state/hub";
 import { turnsOf } from "../../lib/transcriptFold";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../state/outbox";
-import { useQuestions } from "../../views/widgets/questions";
+import { selectWorkspace } from "../../state/workspace";
+import { useQuestions } from "../../state/humanItems";
 import { useSession, useToolCallDetail } from "../../state/session";
 import { HISTORY_PAGE } from "./model";
 
@@ -109,6 +110,7 @@ export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () 
       withdrawMessage: (messageId: string) => api.withdrawMessage(agentId!, messageId),
       retryOutbox: retryMessage,
       dismissOutbox: dismissMessage,
+      selectWorkspace,
     },
   };
 }

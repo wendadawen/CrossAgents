@@ -178,15 +178,20 @@ export function createNativeWebview(
       const mutations = new MutationObserver(schedule);
       observeWebviewOcclusion(host, mutations);
       window.addEventListener("resize", schedule);
-      window.addEventListener("scroll", schedule, true);
+      // Capture-phase scroll fires for every scroller on the page: only those moving the host matter.
+      const onScroll = (e: Event) => {
+        if (e.target instanceof Node && e.target.contains(host) && host.offsetParent !== null) schedule();
+      };
+      window.addEventListener("scroll", onScroll, true);
       schedule();
       return () => {
         active = false;
         resize.disconnect();
         mutations.disconnect();
         window.removeEventListener("resize", schedule);
-        window.removeEventListener("scroll", schedule, true);
+        window.removeEventListener("scroll", onScroll, true);
         cancelAnimationFrame(pending);
+        pending = 0;
         send(null);
       };
     },

@@ -1,10 +1,12 @@
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from "react";
-import { HeldFiles, type Held } from "../../views/widgets/attach";
+import type { Held } from "../../lib/useHeld";
+import { HeldFiles } from "../../ui/Attachments";
 import { Icon, VendorMark } from "../../ui";
 import { ChipMenu, type MenuItem } from "../../ui/Menu";
 import { t } from "../../lib/i18n";
 import { isImeEvent } from "../../lib/ime";
 import type { Choice } from "../../lib/team";
+import { useAutoFocus } from "../../platform/input";
 import { ModelChipLabel } from "../../ui/modelChipLabel";
 import styles from "./Home.module.css";
 import type { Lead, Mode } from "./model";
@@ -120,6 +122,7 @@ export function HomeComposer({
   ready,
   onSubmit,
 }: HomeComposerProps) {
+  const canAutoFocus = useAutoFocus();
   const modelLabel = (name: string) => <ModelChipLabel name={name} reasoning={reasoning} />;
 
   // The model and its reasoning, one quiet borderless menu inside the card's bottom-right.
@@ -244,7 +247,7 @@ export function HomeComposer({
               }}
               placeholder={manualPathPlaceholder}
               aria-label={manualPathAriaLabel}
-              autoFocus
+              autoFocus={canAutoFocus}
             />
             <button type="button" className="primary small" onClick={onUseManualPath} disabled={!manualPath.trim()}>
               用这个路径

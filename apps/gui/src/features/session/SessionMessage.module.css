@@ -1,0 +1,72 @@
+/* A message in the conversation (views/SessionMessage.tsx, parts.tsx PeerMessage): a person's
+   words as markdown inside their bubble, and the copy control a message carries. styles.css
+   loads after some component CSS, so anything overriding one of its rules is scoped to .turn. */
+
+/* A person's message rendered as markdown: the bubble's own voice and size, the writer's line
+   breaks kept, and code and quotes set against the sunk bubble rather than blending into it. */
+:global(.person-message), :global(.person-message > .person-message-content) { display: contents; }
+:global(.conversation-earlier) { align-self: center; }
+
+:global(.turn .bubble-md) { white-space: normal; }
+:global(.turn .bubble-md .prose) { font-size: inherit; line-height: 1.6; white-space: normal; }
+:global(.turn .bubble-md .prose p) { margin: 0 0 0.55em; white-space: pre-wrap; }
+:global(.turn .bubble-md .prose > :first-child) { margin-top: 0; }
+:global(.turn .bubble-md .prose > :last-child) { margin-bottom: 0; }
+:global(.turn .bubble-md .prose pre) { background: var(--surface); border: 1px solid var(--border); }
+:global(.turn .bubble-md .prose code) { background: var(--surface); }
+:global(.turn .bubble-md .prose a) { text-decoration: underline; text-underline-offset: 2px; }
+
+/* The copy control and the fold toggles sit under the text, on their own row, so neither a long
+   message nor a narrow window has its text squeezed by them. */
+:global(.turn .bubble-foot) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2-5); margin-top: var(--space-1); white-space: normal; }
+:global(.turn .bubble-foot .tools-more) { padding: 0; margin: 0; }
+:global(.turn .bubble-foot .msg-copy) { margin-left: auto; }
+:global(.copy-row) { display: flex; justify-content: flex-end; min-width: 0; margin-top: var(--space-0-5); }
+
+/* Hidden until looked at: it appears while the message is hovered and whenever the button (or
+   anything in the message) has keyboard focus, and it keeps its place either way (opacity, not
+   visibility or display), so nothing shifts and Tab always reaches it. A screen without hover
+   (touch) shows it faded, as it cannot be hovered into view. */
+:global(.turn .msg-copy) {
+  display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-1-5);
+  border-color: transparent; background: none; color: var(--muted);
+  font-size: var(--text-xs); line-height: 1.4;
+  opacity: 0; transition: opacity 0.12s, color 0.12s, background-color 0.12s;
+}
+:global(.turn .bubble:hover .msg-copy), :global(.turn .agent-text:hover .msg-copy), :global(.turn .peer-body:hover .msg-copy),
+:global(.turn .bubble:focus-within .msg-copy), :global(.turn .agent-text:focus-within .msg-copy), :global(.turn .peer-body:focus-within .msg-copy) { opacity: 0.7; }
+@media (hover: none) { :global(.turn .msg-copy) { opacity: 0.45; } }
+:global(.turn .msg-copy:hover:not(:disabled)), :global(.turn .msg-copy:focus-visible) { opacity: 1; background: var(--hover); color: var(--text-2); }
+:global(.turn .msg-copy:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+:global(.turn .msg-copy .copy-state) { padding: 0; background: none; color: inherit; font-size: inherit; }
+:global(.turn .msg-copy.copied) { opacity: 1; color: var(--ok-text); }
+/* The clipboard refused: say so in the danger colour, never in the success one. */
+:global(.turn .msg-copy.failed) { opacity: 1; color: var(--danger-text); }
+
+/* Out of the flow while hidden, so a message carries no empty row for a control nobody sees:
+   a bubble whose foot holds only the copy button gets it beside its bottom-left corner, in the
+   room the right-aligned bubble leaves; a reply gets it just under its right end, on its own
+   background when shown. Both stay inside their message, so hovering onto them keeps them shown. */
+:global(.turn .bubble) { position: relative; }
+:global(.turn .bubble:not(.system) > .bubble-foot:has(> .msg-copy:only-child)) {
+  position: absolute; right: 100%; bottom: 0; margin: 0 var(--space-1) 0 0; white-space: nowrap;
+}
+:global(.turn .agent-text) { position: relative; }
+:global(.turn .agent-text > .copy-row) {
+  position: absolute; right: 0; top: 100%; z-index: 1; margin: 0;
+}
+:global(.turn .agent-text > .copy-row .msg-copy) { background: var(--canvas); }
+:global(.turn .agent-text > .copy-row .msg-copy:hover:not(:disabled)), :global(.turn .agent-text > .copy-row .msg-copy:focus-visible) { background: linear-gradient(var(--hover), var(--hover)), var(--canvas); }
+
+/* The tag on a member's question to the issuer (parts.tsx PeerMessage): it is for the lead to
+   answer, so it reads as a note, not as a request waiting on the person. */
+:global(.turn .peer-badge) {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 var(--space-1-5);
+  font-size: var(--text-2xs);
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+}

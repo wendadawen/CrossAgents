@@ -82,6 +82,13 @@ button.icon {
   padding: var(--space-1) calc(var(--space-1) * 1.5);
 }
 button.ghost.icon, .icon-btn { background: transparent; border-color: transparent; }
+.brand-mark { color: var(--accent); flex-shrink: 0; }
+.icon-btn {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border-radius: 6px; color: var(--muted); flex-shrink: 0;
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); text-decoration: none; }
+.icon-btn.on { color: var(--text); }
 button.ghost.icon.on { color: var(--color-text); background: var(--color-selected); }
 button.link { border: none; background: none; padding: 0; color: var(--color-accent); font-size: inherit; }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }

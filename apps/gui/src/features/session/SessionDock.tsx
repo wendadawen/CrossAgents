@@ -11,10 +11,12 @@ import { errorHint } from "../../lib/errors";
 import { isModerationError } from "../../lib/moderation";
 import { lookupQuestion, pending } from "../../lib/questionRoute";
 import { usePlatform } from "../../platform";
-import { QuestionCards, useQuestions } from "../../views/widgets/questions";
+import { useQuestions } from "../../state/humanItems";
+import { QuestionCards } from "../../ui/QuestionCards";
 import { replaceNavigate } from "../../state/router";
-import { Composer, QueuePanel } from "../../views/SessionComposer";
-import { SessionModeration } from "../../views/SessionModeration";
+import { QueuePanel } from "./QueuePanel";
+import { Composer } from "./SessionComposer";
+import { SessionModeration } from "./SessionModeration";
 import styles from "./Session.module.css";
 
 /** Bottom dock of a conversation: pending questions, queue, error/moderation bars, and composer. */
@@ -38,6 +40,7 @@ export function SessionDock({
   onPlanDone,
   onUnarchive,
   onFocusComposer,
+  onNewChat,
 }: {
   name: string;
   agent: Agent;
@@ -58,6 +61,7 @@ export function SessionDock({
   onPlanDone: () => void;
   onUnarchive: () => Promise<unknown> | void;
   onFocusComposer: () => void;
+  onNewChat?: (wsKey: string) => void;
 }) {
   const touch = usePlatform().input === "touch";
   const questions = useQuestions();
@@ -107,6 +111,7 @@ export function SessionDock({
         return;
       }
       done = true;
+      observer.disconnect();
       card.id = `human-item-${questionId}`;
       card.scrollIntoView({ block: "nearest" });
       const input = card.querySelector<HTMLElement>("input, textarea");
@@ -123,7 +128,7 @@ export function SessionDock({
     <div className={`dock ${styles.dock}`}>
       {!hasSide && (
         <div className="dock-asks" ref={questionArea}>
-          <QuestionCards agents={everyone} from={agent.id} />
+          <QuestionCards items={questions.data?.items ?? []} agents={everyone} from={agent.id} />
           {questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}
           {questionLookup === "missing" && (
             <p role="alert" className="question-missing">找不到这条待办：它可能已过期或已被删除。</p>
@@ -139,7 +144,7 @@ export function SessionDock({
         </div>
       )}
       {poisoned && !agent.archived_at && (
-        <SessionModeration agent={agent} turn={poisoned} onCarryOn={onFocusComposer} />
+        <SessionModeration agent={agent} turn={poisoned} onCarryOn={onFocusComposer} onNewChat={onNewChat} />
       )}
       {agent.archived_at ? (
         <>

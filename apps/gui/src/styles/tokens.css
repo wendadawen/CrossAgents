@@ -11,6 +11,7 @@
 
   /* 字号 5 档（随 --font-scale 全局缩放） */
   --font-scale: 1;
+  --text-2xs: calc(11px * var(--font-scale));  /* 徽标、迷你标签 */
   --text-xs: calc(12px * var(--font-scale));   /* 时间、计数、代码行号 */
   --text-sm: calc(13px * var(--font-scale));   /* 次要说明、菜单、列表副行、代码 */
   --text-md: calc(14px * var(--font-scale));   /* 界面正文：列表标题、按钮、设置项 */
@@ -26,11 +27,16 @@
   --weight-medium: 500;
   --weight-strong: 600;
 
-  /* 间距 7 档（4 的倍数） */
+  /* 间距 7 档（4 的倍数）加半档（2、6、10、14、20） */
+  --space-0-5: 2px;
   --space-1: 4px;
+  --space-1-5: 6px;
   --space-2: 8px;
+  --space-2-5: 10px;
   --space-3: 12px;
+  --space-3-5: 14px;
   --space-4: 16px;
+  --space-4-5: 20px;
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
@@ -272,6 +278,43 @@
   --color-scroll-thumb: color-mix(in srgb, var(--color-text) 14%, transparent);
   --color-scroll-thumb-hover: color-mix(in srgb, var(--color-text) 26%, transparent);
   --color-scroll-thumb-active: color-mix(in srgb, var(--color-text) 40%, transparent);
+  --tint-accent-sm: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --tint-accent-md: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  --tint-ok-sm: color-mix(in srgb, var(--color-ok) 12%, transparent);
+  --tint-ok-md: color-mix(in srgb, var(--color-ok) 22%, transparent);
+  --tint-warn-sm: color-mix(in srgb, var(--color-wait) 12%, transparent);
+  --tint-warn-md: color-mix(in srgb, var(--color-wait) 22%, transparent);
+  --tint-danger-sm: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  --tint-danger-md: color-mix(in srgb, var(--color-danger) 22%, transparent);
+  --tint-muted-sm: color-mix(in srgb, var(--color-text-tertiary) 12%, transparent);
+  --tint-muted-md: color-mix(in srgb, var(--color-text-tertiary) 22%, transparent);
+  --tint-muted-lg: color-mix(in srgb, var(--color-text-tertiary) 35%, transparent);
+  --edge-accent: color-mix(in srgb, var(--color-accent) 50%, var(--color-line));
+  --edge-warn: color-mix(in srgb, var(--color-wait) 50%, var(--color-line));
+  --edge-danger: color-mix(in srgb, var(--color-danger) 50%, var(--color-line));
+  --overlay-strong: rgba(0, 0, 0, 0.7);
+  --overlay-soft: rgba(0, 0, 0, 0.45);
+  --overlay-on-media-line: rgba(255, 255, 255, 0.14);
+  --overlay-on-media-fill: rgba(255, 255, 255, 0.16);
+  --color-on-media: #ffffff;
+  --color-on-media-muted: #e5e7eb;
+  --color-media-bg: #000000;
+  --color-paper: #ffffff;
+  --color-usage: #c48a2c;
+  --color-win-close: #e81123;
+  --color-file-video: #8b5cf6;
+  --dev-bg: #18181b;
+  --dev-bg-hover: #27272a;
+  --dev-fg: #f4f4f5;
+  --dev-fg-soft: #d4d4d8;
+  --dev-fg-muted: #a1a1aa;
+  --dev-line: rgba(255, 255, 255, 0.13);
+  --dev-hover: rgba(255, 255, 255, 0.08);
+  --dev-dot: #f59e0b;
+  --dev-shadow: rgba(0, 0, 0, 0.3);
+  --dev-shadow-soft: rgba(0, 0, 0, 0.2);
+  --dev-stage-a: #d4d4d8;
+  --dev-stage-b: #e4e4e7;
 
   /* Pairing QR quiet zone stays bright white even in dark theme so cameras scan reliably */
   --qr-card-bg: #ffffff;

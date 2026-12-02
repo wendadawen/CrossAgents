@@ -104,7 +104,7 @@ function schedulePlugins() {
 onHubEvent((event) => {
   const change = catalogEvent(event.type);
   if (change) {
-    if (change === "reset") pluginCatalog.reset();
+    if (change === "reset") pluginCatalog.invalidate();
     schedulePlugins();
   }
 });

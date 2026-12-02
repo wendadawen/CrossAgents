@@ -1,5 +1,6 @@
 // An inline editor for a work group's title: Enter saves, Esc cancels, leaving the field saves.
 import { useRef, useState } from "react";
+import { useAutoFocus } from "../platform/input.ts";
 import { isImeEvent } from "./ime.ts";
 import { workTitleChange } from "./workTitle.ts";
 
@@ -20,6 +21,7 @@ export function WorkTitleEditor({
   label: string;
 }) {
   const [draft, setDraft] = useState(value);
+  const canAutoFocus = useAutoFocus();
   // Enter (or Esc) unmounts the field, which may also blur it: the first ending wins.
   const done = useRef(false);
   const finish = (save: boolean) => {
@@ -34,7 +36,7 @@ export function WorkTitleEditor({
       className={className}
       aria-label={label}
       value={draft}
-      autoFocus
+      autoFocus={canAutoFocus}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
         if (isImeEvent(e)) return;

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { listCovered, requestConvSearch } from "../lib/convSearch";
 import { hostIndexFromShortcut, switchHostWithRoute } from "../lib/useHosts";
+import { windowCommand } from "../platform/capabilities";
 import { toggleRail } from "../shell/rail";
 import { toggleTerminal } from "../shell/terminal";
 import type { TabId } from "../state/paneTypes";
@@ -57,7 +58,7 @@ export function useAppShortcuts({
         requestConvSearch();
       } else if (e.key === "F11") {
         e.preventDefault();
-        window.crossagents?.command?.("fullscreen");
+        windowCommand("fullscreen");
       } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleSidebar();

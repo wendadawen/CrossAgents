@@ -11,11 +11,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { ConnectionPage, HostGuide } from "../features/connection";
-import { usePlugins } from "../state/hub";
+import { useSettingsPlugins } from "./useSettingsPlugins";
 import { useFeatureSupport } from "../lib/features";
 import { startWindowPointerDrag } from "../lib/pointerDrag";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
+import { getRemoteClient } from "../platform/bridge";
 import { navigate, stepBack, useRoute } from "../state/router";
 import { NarrowBackButton } from "../shell/BackButton";
 import { DevicesPage } from "./Devices";
@@ -155,7 +156,7 @@ export function SettingsView({ page }: { page?: string }) {
     saveNavWidth(null);
   };
 
-  const plugins = usePlugins();
+  const plugins = useSettingsPlugins();
   const serviceCount = (plugins.data ?? []).filter((p) => p.name !== "external" && (p.cli || p.all_models.length > 0)).length;
   const { hosts, activeHost, isMultiHost } = useHosts();
   const valueOf = (key: SettingsPageKey): string | undefined => {
@@ -246,7 +247,7 @@ export function SettingsView({ page }: { page?: string }) {
 function SettingsBody({ page, hostName }: { page: SettingsPageKey; hostName?: string }) {
   switch (page) {
     case "hosts":
-      return <ConnectionPage client={window.crossagents?.remoteClient} />;
+      return <ConnectionPage client={getRemoteClient()} />;
     case "device":
       return (
         <>

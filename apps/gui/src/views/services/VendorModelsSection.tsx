@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { ModelSelection } from "@bindings/ModelSelection";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { api, errorText } from "../../api";
+import { errorText } from "../../lib/apiClient";
+import { setVendorPluginModels } from "../../state/servicesActions";
 import { refreshPluginCatalog } from "../../state/hubInstallJobs";
 import { ErrorBox, Icon, InfoTip } from "../../ui";
 import { FamilyMark } from "../../ui/Marks";
@@ -175,7 +176,7 @@ export function VendorModelsSection({
     const seq = ++saveSeqRef.current;
     setOptimisticSelection(payload);
     try {
-      await api.setPluginModels(p.name, payload);
+      await setVendorPluginModels(p.name, payload);
       await onSaved();
     } catch (err) {
       setError(errorText(err));

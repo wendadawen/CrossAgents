@@ -1,6 +1,6 @@
 /* AdaptiveSheet (modal on wide screens, bottom sheet on narrow screens). */
 
-:global(.ca-sheet-backdrop) {
+.backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-sheet);
@@ -13,12 +13,14 @@
   animation: ca-backdrop-in 190ms ease-out both;
 }
 
-:global(.ca-sheet-backdrop.closing) {
+.closing {}
+
+.backdrop.closing {
   animation: ca-backdrop-out 180ms ease-in both;
   pointer-events: none;
 }
 
-:global(.ca-sheet) {
+.sheet {
   width: min(560px, 100%);
   max-height: min(640px, calc(100dvh - var(--space-7)));
   display: flex;
@@ -32,15 +34,15 @@
   animation: ca-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-:global(.ca-sheet.closing) {
+.sheet.closing {
   animation: ca-modal-out 170ms ease-in both;
 }
 
-:global(.ca-sheet-grabber) {
+.grabber {
   display: none;
 }
 
-:global(.ca-sheet-head) {
+.head {
   flex: none;
   display: flex;
   align-items: center;
@@ -50,7 +52,7 @@
   border-bottom: 1px solid var(--color-line);
 }
 
-:global(.ca-sheet-title) {
+.title {
   flex: 1;
   min-width: 0;
   display: inline-flex;
@@ -60,7 +62,7 @@
   font-weight: var(--weight-strong);
 }
 
-:global(.ca-sheet-body) {
+.body {
   flex: 1 1 0%;
   min-height: 0;
   display: flex;
@@ -70,7 +72,7 @@
   -webkit-overflow-scrolling: touch;
 }
 
-:global(.ca-sheet-foot) {
+.foot {
   flex: none;
   display: flex;
   align-items: center;
@@ -81,12 +83,12 @@
   background: var(--color-raised);
 }
 
-:global(.ca-sheet-backdrop[data-narrow="true"]) {
+.backdrop[data-narrow="true"] {
   align-items: flex-end;
   padding: 0;
 }
 
-:global(.ca-sheet-backdrop[data-narrow="true"] .ca-sheet) {
+.backdrop[data-narrow="true"] .sheet {
   width: 100%;
   max-height: min(86dvh, calc(100dvh - var(--safe-top) - var(--space-4)));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -95,7 +97,7 @@
   animation: ca-sheet-up 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
-:global(.ca-sheet-backdrop[data-narrow="true"] .ca-sheet > .ca-sheet-grabber) {
+.backdrop[data-narrow="true"] .sheet > .grabber {
   display: block;
   width: 36px;
   height: 4px;
@@ -105,7 +107,7 @@
   flex: none;
 }
 
-:global(.ca-sheet-backdrop[data-narrow="true"] .ca-sheet.closing) {
+.backdrop[data-narrow="true"] .sheet.closing {
   animation: ca-sheet-down 190ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
@@ -152,10 +154,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :global(.ca-sheet-backdrop),
-  :global(.ca-sheet-backdrop.closing),
-  :global(.ca-sheet),
-  :global(.ca-sheet.closing) {
+  .backdrop,
+  .backdrop.closing,
+  .sheet,
+  .sheet.closing {
     animation: none !important;
   }
 }

@@ -1,5 +1,6 @@
 // 用量: each account's subscription quota; account management for 设置 → AI 服务.
 
+import { useLayoutEffect, useRef } from "react";
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
@@ -8,7 +9,7 @@ import { vendorName } from "../lib/brands";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
 import { ErrorBox, VendorMark } from "../ui";
-import "./Quota.module.css";
+import styles from "./Quota.module.css";
 
 export { prefetchQuota, useQuota };
 export { VendorAccountsSection } from "./services/VendorAccountsPage";
@@ -27,14 +28,14 @@ export function QuotaSection({ hostName }: { hostName?: string } = {}) {
   const accounts = quota.data?.accounts ?? [];
 
   return (
-    <section className="quota-section">
+    <section className={styles.quotaSection}>
       {hostName && <p className="muted small">当前主机：{hostName}</p>}
       <ErrorBox error={quota.error} />
       {quota.data && !accounts.length && (
-        <p className="muted quota-empty">还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>
+        <p className={`muted ${styles.quotaEmpty}`}>还没有账号。<a href="#/settings/services">去「设置 → AI 服务」添加</a></p>
       )}
       {accounts.length > 0 && (
-        <div className="accounts accounts-deck">
+        <div className={`${styles.accounts} ${styles.accountsDeck}`}>
           {accounts.map((a, i) => <AccountRow key={a.account.id} quota={a} color={seriesColor(i)} />)}
         </div>
       )}
@@ -54,17 +55,21 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
   const reset = resetText(w.resets_at);
   const pool = w.total != null && w.remaining != null ? `${creditNumber(w.remaining)} / ${creditNumber(w.total)}` : undefined;
   const amount = `剩余 ${pool ?? `${value}%`}`;
+  const barRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (barRef.current) barRef.current.style.width = `${value}%`;
+  }, [value]);
 
   return (
-    <div className="account-meter">
-      <div className="account-meter-heading">
-        <span className="account-meter-name">{name}</span>
-        <span className={`account-meter-value ${tone}`}>{amount}</span>
+    <div className={styles.accountMeter}>
+      <div className={styles.accountMeterHeading}>
+        <span className={styles.accountMeterName}>{name}</span>
+        <span className={`${styles.accountMeterValue} ${styles[tone] ?? ""}`}>{amount}</span>
       </div>
-      <div className={`quota-bar account-meter-bar ${tone}`} role="progressbar" aria-label={name} aria-valuenow={value} aria-valuetext={amount}>
-        <span style={{ width: `${value}%` }} />
+      <div className={`${styles.quotaBar} ${styles.accountMeterBar} ${styles[tone] ?? ""}`} role="progressbar" aria-label={name} aria-valuenow={value} aria-valuetext={amount}>
+        <span ref={barRef} />
       </div>
-      {reset && <span className="account-meter-reset" title={w.resets_at ?? undefined}>{reset}</span>}
+      {reset && <span className={styles.accountMeterReset} title={w.resets_at ?? undefined}>{reset}</span>}
     </div>
   );
 }
@@ -72,6 +77,10 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
 /** One account on 用量: identity and plan, a bar per limit window, extra credits, reset credits, one-line alerts. */
 function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
+  const vendorRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (vendorRef.current) vendorRef.current.style.borderColor = color;
+  }, [color]);
   const name = account.label?.trim() || account.id;
   const plan = planLabel(status.plan);
   // A relay has no plan and no quota: its host instead of bars.
@@ -91,35 +100,35 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
     : status.limit_reached ? "已达限额" : health === "danger" ? "快用完" : health === "warn" ? "偏紧" : undefined;
 
   return (
-    <article className={`account-row ${atRisk ? "is-risk" : blocked ? "is-blocked" : ""}`}>
-      <div className="account-summary">
-        <header className="account-heading">
-          <span className="account-vendor" style={{ borderColor: color }}>
+    <article className={`${styles.accountRow} ${atRisk ? styles.isRisk : blocked ? styles.isBlocked : ""}`}>
+      <div className={styles.accountSummary}>
+        <header className={styles.accountHeading}>
+          <span className={styles.accountVendor} ref={vendorRef}>
             <VendorMark plugin={account.provider} size={19} />
           </span>
-          <div className="account-identity">
-            <h3 className="account-name" title={name}>{name}</h3>
-            <p className="account-meta">
+          <div className={styles.accountIdentity}>
+            <h3 className={styles.accountName} title={name}>{name}</h3>
+            <p className={styles.accountMeta}>
               {vendorName(account.provider)}
               {relay ? host && ` · ${host}` : plan && ` · ${plan}`}
             </p>
           </div>
-          {stateLabel && <span className={`health ${blocked && !atRisk ? "warn" : health}`}>{stateLabel}</span>}
+          {stateLabel && <span className={`${styles.health} ${styles[blocked && !atRisk ? "warn" : health] ?? ""}`}>{stateLabel}</span>}
         </header>
 
         {atRisk && (
-          <p className="account-alert-line danger" title={atRisk}>
+          <p className={`${styles.accountAlertLine} ${styles.danger}`} title={atRisk}>
             风控暂停：先在厂商那边完成验证，再到「设置 → AI 服务」点「重新启用」。
           </p>
         )}
         {blocked && !atRisk && (
-          <p className="account-alert-line warn" title={blocked}>
+          <p className={`${styles.accountAlertLine} ${styles.warn}`} title={blocked}>
             出口变了：在通知里选「允许」后，才会用这个出口启动会话。
           </p>
         )}
 
         {!relay && status.logged_in && hasWindows && (
-          <div className="account-meters">
+          <div className={styles.accountMeters}>
             {windows.map((w) => <QuotaMeter key={w.name} window={w} reached={status.limit_reached} />)}
             {extraGroups.map((g) => g.windows.map((w) => (
               <QuotaMeter key={`${g.id}-${w.name}`} window={w} reached={g.reached} group={g.name ?? g.model ?? g.id} />
@@ -127,12 +136,12 @@ function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
           </div>
         )}
         {!relay && status.logged_in && !hasWindows && (
-          <div className="account-missing">
+          <div className={styles.accountMissing}>
             <span>{status.note ? "额度暂不可用" : "暂无额度数据"}</span>
           </div>
         )}
         {!relay && status.logged_in && balance != null && (
-          <div className="account-balance" title="限额用完后从额外额度扣费">
+          <div className={styles.accountBalance} title="限额用完后从额外额度扣费">
             <span>额外额度</span><strong>{balance}</strong>
           </div>
         )}
@@ -152,10 +161,10 @@ function ResetCredits({ credits }: { credits: ResetCredit[] }) {
     .sort()[0];
   const date = soonest ? new Date(soonest) : undefined;
   return (
-    <div className="account-balance" title={available.map((c) => `${c.title}${c.description ? ` — ${c.description}` : ""}`).join("\n")}>
+    <div className={styles.accountBalance} title={available.map((c) => `${c.title}${c.description ? ` — ${c.description}` : ""}`).join("\n")}>
       <div>
         额度重置券
-        <div className="quota-sub">用一张可以把限额清零，在 Codex 里使用</div>
+        <div className={styles.quotaSub}>用一张可以把限额清零，在 Codex 里使用</div>
       </div>
       <strong>
         {available.length} 张可用{date ? ` · 最早 ${date.getMonth() + 1}月${date.getDate()}日过期` : ""}

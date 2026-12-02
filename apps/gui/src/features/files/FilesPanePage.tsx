@@ -7,7 +7,7 @@ import { changeIndex, outlineOf } from "../../lib/files";
 import { langOf } from "../../lib/highlight";
 import { startWindowPointerDrag } from "../../lib/pointerDrag";
 import { usePlatform } from "../../platform";
-import "./Files.module.css";
+import fs from "./Files.module.css";
 import styles from "./FilesPane.module.css";
 import { FileContentView } from "./FileContentView";
 import { FileCrumbs, FileTabs } from "./FilesPaneHeader";
@@ -265,7 +265,7 @@ export function FilesPane({ scope }: { scope: FileScope }) {
   };
 
   const main = b.active ? (
-    <div className="fp-main">
+    <div className={fs.fpMain}>
       <FileTabs tabs={b.tabs} active={b.active} onPick={b.openPath} onClose={b.closeTab} narrow={!wide} onBack={b.clear} />
       <FileCrumbs
         path={b.active}
@@ -299,13 +299,13 @@ export function FilesPane({ scope }: { scope: FileScope }) {
       />
     </div>
   ) : (
-    <div className="fp-main fp-blank">
-      <div className="fv-empty">从{wide ? (treeCollapsed ? "右上角展开文件树后" : "右侧") : "文件列表"}打开一个文件。</div>
+    <div className={`${fs.fpMain} ${fs.fpBlank}`}>
+      <div className={fs.fvEmpty}>从{wide ? (treeCollapsed ? "右上角展开文件树后" : "右侧") : "文件列表"}打开一个文件。</div>
     </div>
   );
 
   return (
-    <div ref={box} className={`fp ${wide ? "fp-wide" : "fp-narrow"}`}>
+    <div ref={box} className={`${fs.fp} ${wide ? fs.fpWide : fs.fpNarrow}`}>
       {wide ? (
         <>
           {main}
@@ -322,7 +322,7 @@ export function FilesPane({ scope }: { scope: FileScope }) {
                   writeTreeWidth(null);
                 }}
               />
-              <aside className={`fp-tree ${styles.treeAside}`}>{tree}</aside>
+              <aside className={`${fs.fpTree} ${styles.treeAside}`}>{tree}</aside>
             </>
           ) : (
             <aside className={styles.collapsedRail} aria-label="文件树已收起">

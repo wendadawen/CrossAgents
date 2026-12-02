@@ -6,7 +6,7 @@ import { firstLine } from "../../lib/text";
 import { toolChanges, toolError, toolFailed, toolShowsStat } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { failed, stepLine, type Step } from "../../lib/workGroups";
-import { StepProducts } from "../../views/widgets/stepproducts";
+import { StepProducts } from "./StepProducts";
 import { Icon, OneLine } from "../../ui";
 import { needsToolDetail, summarizeProcessSteps } from "./model";
 import { ToolDetailView, formatStepDuration as took } from "./ToolDetailView";

@@ -3,7 +3,7 @@ import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
-import type { LiveTurn } from "../../views/widgets/liveTurn";
+import type { LiveTurn } from "./liveTurnModel";
 import type { SegmentMark } from "../../lib/segments";
 import { workDecisions } from "../../lib/workNotes";
 import { WorkContext } from "./ConversationNotes";

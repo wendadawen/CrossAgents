@@ -4,6 +4,7 @@ import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import { ErrorBox, Icon } from "../../ui";
 import { writeClipboard } from "../../lib/clipboard";
 import { isImeEvent } from "../../lib/ime";
+import { useAutoFocus } from "../../platform/input";
 import styles from "./Session.module.css";
 
 /** The command that carries this session on in its own CLI, in a terminal, by the same session id. */
@@ -89,6 +90,7 @@ export function AgentName({
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(agent.name);
   const [error, setError] = useState<string>();
+  const canAutoFocus = useAutoFocus();
   async function save() {
     const name = value.trim();
     if (!name || name === agent.name) return setEditing(false);
@@ -104,7 +106,7 @@ export function AgentName({
     return (
       <input
         className={`name-edit ${error ? "bad" : ""}`}
-        autoFocus
+        autoFocus={canAutoFocus}
         value={value}
         maxLength={32}
         title={error ?? "Enter 保存 · Esc 取消"}

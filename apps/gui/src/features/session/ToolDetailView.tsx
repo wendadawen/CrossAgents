@@ -6,7 +6,7 @@ import { toolChanges, toolError, toolFailed } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
 import { duration } from "../../lib/workLive";
 import { AgentImageContext, useProseRuntime, type ImageLoad } from "../../ui/Prose";
-import { ToolImages } from "../../views/widgets/toolimages";
+import { ToolImages } from "./ToolImages";
 import { useLazyToolDetail } from "./sessionContext";
 import type { ToolCall } from "./types";
 

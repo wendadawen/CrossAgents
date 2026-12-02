@@ -3,22 +3,18 @@
 // picked, what it changed (against its first parent) below.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CommitGraph as Graph } from "@bindings/CommitGraph";
 import type { GraphRef } from "@bindings/GraphRef";
-import { api } from "../../api";
 import { ErrorBox } from "../../ui";
 import { when as ago, full as time } from "../../lib/time";
 import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { openFile } from "../../lib/fileViewer";
-import { useHubData } from "../../state/hub";
-import type { Event as HubEvent } from "@bindings/Event";
 import { parseDiff } from "../../lib/diff";
 import { layoutGraph, windowOf, type GraphEdge, type GraphRow } from "../../lib/graphlayout";
 import { getPlatform } from "../../platform";
-import "./CommitGraph.module.css";
+import { useCommitDiff, useCommitGraph, type GraphScope } from "./useCommitGraph";
+import styles from "./CommitGraph.module.css";
 
-/** Whose commits: a run's branches, or a session's checkout. */
-export type GraphScope = { kind: "run"; run: string } | { kind: "agent"; agent: string };
+export type { GraphScope };
 
 const ROW = 28;
 const LANE = 14;
@@ -26,18 +22,8 @@ const PAD = 9;
 const MID = ROW / 2;
 const x = (lane: number) => PAD + lane * LANE;
 
-function relevant(scope: GraphScope, e: HubEvent): boolean {
-  if (scope.kind === "run") return (e.type === "task.status_changed" && e.data.run_id === scope.run) || (e.type === "run.status_changed" && e.data.id === scope.run);
-  return e.type === "agent.turn_completed" && e.data.id === scope.agent;
-}
-
 export function CommitGraphView({ scope, limit = 200 }: { scope: GraphScope; limit?: number }) {
-  const key = scope.kind === "run" ? scope.run : scope.agent;
-  const graph = useHubData<Graph>(
-    () => (scope.kind === "run" ? api.runGraph(scope.run, limit) : api.agentGraph(scope.agent, limit)),
-    [scope.kind, key, limit],
-    (e) => relevant(scope, e),
-  );
+  const graph = useCommitGraph(scope, limit);
   const layout = useMemo(() => (graph.data ? layoutGraph(graph.data) : undefined), [graph.data]);
   const [picked, setPicked] = useState<string>();
   const listRef = useRef<HTMLDivElement>(null);
@@ -71,13 +57,13 @@ export function CommitGraphView({ scope, limit = 200 }: { scope: GraphScope; lim
   const width = x(Math.max(layout.lanes, 1) - 1) + PAD;
 
   return (
-    <div className="cgraph" ref={boxRef}>
+    <div className={styles.cgraph} ref={boxRef}>
       <Legend refs={graph.data.refs} colors={layout.colors} rows={layout.rows.slice(visible.start, visible.end)} base={graph.data.base_branch} />
-      <div className="cgraph-list" ref={listRef} role="listbox" aria-label="提交">
+      <div className={styles.list} ref={listRef} role="listbox" aria-label="提交">
         {layout.rows.map((row) => (
           <Row key={row.commit.sha} row={row} width={width} active={picked === row.commit.sha} onPick={() => setPicked(picked === row.commit.sha ? undefined : row.commit.sha)} />
         ))}
-        {graph.data.truncated && <div className="cgraph-more muted small">只显示了最近 {layout.rows.length} 个提交，更早的没有列出</div>}
+        {graph.data.truncated && <div className={`${styles.more} muted small`}>只显示了最近 {layout.rows.length} 个提交，更早的没有列出</div>}
       </div>
       {picked && <CommitDiff scope={scope} sha={picked} subject={layout.rows.find((r) => r.commit.sha === picked)?.commit.subject} />}
     </div>
@@ -94,18 +80,18 @@ function Legend({ refs, colors, rows, base }: { refs: GraphRef[]; colors: Map<st
   const hidden = refs.filter((ref) => !primary.includes(ref));
   const matches = hidden.filter((ref) => `${ref.name} ${ref.task_title ?? ""}`.toLowerCase().includes(query.toLowerCase()));
   const item = (ref: GraphRef) => (
-    <span key={ref.name} className={`cgraph-legend-item g-c${colors.get(ref.name) ?? 0}`} title={ref.task_title ? `${ref.name} · ${ref.task_title}` : ref.name}>
-      <span className="cgraph-dot" />{refLabel(ref)} <span className="muted">{KIND_WORD[ref.kind]}</span>
+    <span key={ref.name} className={`${styles.legendItem} ${styles[`gc${colors.get(ref.name) ?? 0}`]}`} title={ref.task_title ? `${ref.name} · ${ref.task_title}` : ref.name}>
+      <span className={styles.dot} />{refLabel(ref)} <span className="muted">{KIND_WORD[ref.kind]}</span>
     </span>
   );
   if (!refs.length) return null;
-  return <div className="cgraph-legend-wrap">
-    <div className="cgraph-legend small">{primary.map(item)}</div>
-    {hidden.length > 0 && <div className="cgraph-legend-more">
+  return <div className={styles.legendWrap}>
+    <div className={`${styles.legend} small`}>{primary.map(item)}</div>
+    {hidden.length > 0 && <div className={styles.legendMore}>
       <button className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>+{hidden.length} 个分支</button>
-      {open && <div className="cgraph-legend-popover">
+      {open && <div className={styles.legendPopover}>
         <input autoFocus={getPlatform().input !== "touch"} aria-label="搜索分支" placeholder="搜索分支" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div className="cgraph-legend-results">{matches.map(item)}{!matches.length && <span className="muted small">没有匹配的分支</span>}</div>
+        <div className={styles.legendResults}>{matches.map(item)}{!matches.length && <span className="muted small">没有匹配的分支</span>}</div>
       </div>}
     </div>}
   </div>;
@@ -122,8 +108,8 @@ function Row({ row, width, active, onPick }: { row: GraphRow; width: number; act
   const { commit } = row;
   const cx = x(row.lane);
   return (
-    <button className={`cgraph-row ${active ? "active" : ""} ${row.merge ? "merge" : ""}`} onClick={onPick} role="option" aria-selected={active} title={`${commit.subject}\n${commit.author} \u00b7 ${time(commit.time)}\n${commit.sha}`}>
-      <svg className="cgraph-lanes" width={width} height={ROW} viewBox={`0 0 ${width} ${ROW}`} aria-hidden>
+    <button className={`${styles.row} ${active ? styles.active : ""} ${row.merge ? styles.merge : ""}`} onClick={onPick} role="option" aria-selected={active} title={`${commit.subject}\n${commit.author} \u00b7 ${time(commit.time)}\n${commit.sha}`}>
+      <svg className={styles.lanes} width={width} height={ROW} viewBox={`0 0 ${width} ${ROW}`} aria-hidden>
         {row.top.map((e, i) => (
           <Edge key={`t${i}`} edge={e} y0={0} y1={MID} />
         ))}
@@ -131,26 +117,26 @@ function Row({ row, width, active, onPick }: { row: GraphRow; width: number; act
           <Edge key={`b${i}`} edge={e} y0={MID} y1={ROW} />
         ))}
         {row.merge ? (
-          <circle className={`cgraph-node merge g-c${color(row.color)}`} cx={cx} cy={MID} r={4.5} />
+          <circle className={`${styles.node} ${styles.merge} ${styles[`gc${color(row.color)}`]}`} cx={cx} cy={MID} r={4.5} />
         ) : (
-          <circle className={`cgraph-node g-c${color(row.color)}`} cx={cx} cy={MID} r={3.5} />
+          <circle className={`${styles.node} ${styles[`gc${color(row.color)}`]}`} cx={cx} cy={MID} r={3.5} />
         )}
       </svg>
-      <span className="cgraph-text">
+      <span className={styles.text}>
         {row.refs.map((ref) => (
-          <span key={ref.name} className={`cgraph-ref g-c${color(row.color)} k-${ref.kind}`} title={ref.task_title ? `${ref.name} · ${ref.task_title}` : ref.name}>
+          <span key={ref.name} className={`${styles.ref} ${styles[`gc${color(row.color)}`]} ${ref.kind === "run" ? styles.kRun : ref.kind === "head" ? styles.kHead : ""}`} title={ref.task_title ? `${ref.name} · ${ref.task_title}` : ref.name}>
             {refLabel(ref)}
           </span>
         ))}
-        {row.refs.length > 1 && <span className="cgraph-ref-count" title={row.refs.map((ref) => ref.name).join(", ")}>+{row.refs.length - 1}</span>}
-        {row.merge && <span className="cgraph-merge-tag">合并</span>}
-        <span className="cgraph-subject">{commit.subject || "（无标题）"}</span>
+        {row.refs.length > 1 && <span className={styles.refCount} title={row.refs.map((ref) => ref.name).join(", ")}>+{row.refs.length - 1}</span>}
+        {row.merge && <span className={styles.mergeTag}>合并</span>}
+        <span className={styles.subject}>{commit.subject || "（无标题）"}</span>
       </span>
-      <span className="cgraph-author muted small">{commit.author}</span>
-      <span className="cgraph-time muted small" title={time(commit.time)}>
-        <span className="cgraph-time-full">{ago(commit.time)}</span><span className="cgraph-time-short">{shortTime(commit.time)}</span>
+      <span className={`${styles.author} muted small`}>{commit.author}</span>
+      <span className={`${styles.time} muted small`} title={time(commit.time)}>
+        <span className={styles.timeFull}>{ago(commit.time)}</span><span className={styles.timeShort}>{shortTime(commit.time)}</span>
       </span>
-      <code className="cgraph-sha">{commit.sha.slice(0, 7)}</code>
+      <code className={styles.sha}>{commit.sha.slice(0, 7)}</code>
     </button>
   );
 }
@@ -171,24 +157,19 @@ function Edge({ edge, y0, y1 }: { edge: GraphEdge; y0: number; y1: number }) {
   const x0 = x(edge.from);
   const x1 = x(edge.to);
   const d = x0 === x1 ? `M${x0} ${y0}V${y1}` : `M${x0} ${y0}C${x0} ${(y0 + y1) / 2} ${x1} ${(y0 + y1) / 2} ${x1} ${y1}`;
-  return <path className={`cgraph-edge g-c${color(edge.color)}`} d={d} />;
+  return <path className={`${styles.edge} ${styles[`gc${color(edge.color)}`]}`} d={d} />;
 }
 
 /** One commit's changes against its first parent; file names open the file. */
 function CommitDiff({ scope, sha, subject }: { scope: GraphScope; sha: string; subject?: string }) {
-  const key = scope.kind === "run" ? scope.run : scope.agent;
-  const changes = useHubData(
-    () => (scope.kind === "run" ? api.runCommitDiff(scope.run, sha) : api.agentCommitDiff(scope.agent, sha)),
-    [scope.kind, key, sha],
-    () => false,
-  );
+  const changes = useCommitDiff(scope, sha);
   const files = useMemo(() => (changes.data ? parseDiff(changes.data.diff) : []), [changes.data]);
   const fileScope = scope.kind === "run" ? ({ kind: "run", run: scope.run } as const) : ({ kind: "agent", agent: scope.agent } as const);
   return (
-    <div className="cgraph-diff">
-      <div className="cgraph-diff-head small">
+    <div className={styles.diff}>
+      <div className={`${styles.diffHead} small`}>
         <code>{sha.slice(0, 7)}</code>
-        <span className="cgraph-subject">{subject}</span>
+        <span className={styles.subject}>{subject}</span>
         {changes.data && (
           <span className="muted">
             {files.length} 个文件 <ChangeStat files={files} />

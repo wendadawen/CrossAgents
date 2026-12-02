@@ -11,7 +11,6 @@ import { GroupHeader } from "./GroupHeader";
 import { DEFAULT_VISIBLE_ROWS, selectGroupRows, type ConversationGroup, type ConversationListView, type ConversationRow as RowModel } from "./model";
 import { createClickSuppressor, useRowGestures, type DropTarget } from "./useRowGestures";
 import styles from "./ConversationList.module.css";
-import "../../shell/Sidebar.module.css";
 
 /** Groups folded in the list, per browser (by group.key). */
 const folded = storedSet("crossagents.listFolded");

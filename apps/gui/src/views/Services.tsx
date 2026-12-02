@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ErrorBox, VendorMark } from "../ui";
-import { usePlugins } from "../state/hub";
+import { useVendorPlugins } from "./services/useVendorPlugins";
 import { vendorLabel } from "../lib/models";
 import { useQuota } from "../lib/quotaStore";
 import { useHosts } from "../lib/useHosts";
@@ -31,7 +31,7 @@ const DETAIL_TABS: { key: ServiceTab; label: string }[] = [
  */
 export function ServicesPage() {
   const { activeHost, isMultiHost } = useHosts();
-  const plugins = usePlugins();
+  const plugins = useVendorPlugins();
   const quota = useQuota();
   const [selected, setSelected] = useState<string>();
   const [tab, setTab] = useState<ServiceTab>("models");
@@ -87,7 +87,7 @@ export function ServicesPage() {
           };
 
           return (
-            <div key={v} className={`ca-svc-row ${styles.row}${open ? " on" : ""}`} role="listitem" onClick={toggle}>
+            <div key={v} className={`ca-svc-row ${styles.row}${open ? " on" : ""}`} role="listitem">
               <div className={styles.main}>
                 <VendorMark plugin={v} size={22} />
                 <div className={styles.identity}>
@@ -96,10 +96,7 @@ export function ServicesPage() {
                       type="button"
                       className={styles.openBtn}
                       aria-expanded={open}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggle();
-                      }}
+                      onClick={toggle}
                     >
                       {vendorLabel(v)}
                     </button>
@@ -124,10 +121,7 @@ export function ServicesPage() {
                   <button
                     type="button"
                     className={`${styles.actionPill}${info.dotStatus === "wait" ? ` ${styles.actionPillWarn}` : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openVendor(v, info.quickAction!.tab);
-                    }}
+                    onClick={() => openVendor(v, info.quickAction!.tab)}
                   >
                     {info.quickAction.label}
                   </button>

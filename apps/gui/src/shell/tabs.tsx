@@ -3,7 +3,7 @@
 // terminal's canvas. Where a tab lands is lib/docks.ts `dropTarget`. In the floating drawer tabs
 // do not drag: there is nowhere else to put them.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "../ui";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browserDock";
@@ -14,6 +14,7 @@ import { dropTab, pickTab, shutTab } from "../state/paneTabs";
 import { isTermTab, isWebTab, type TabId } from "../state/paneTypes";
 import { openTool, useLayout } from "../state/panes";
 import { closeTerminal, newTerminal, terminalsAvailable, useTabLabel, useTerminalScope } from "./terminal";
+import tc from "./ToolColumn.module.css";
 
 /** Pixels a pointer moves before a press on a tab becomes a drag. */
 const DRAG_FROM = 5;
@@ -127,15 +128,15 @@ export function TabRow({ dock, tabs, active, narrow, onCloseTask }: { dock: Dock
     if (tab === "task") onCloseTask?.();
   };
   return (
-    <div className="tab-row" role="tablist" data-tabstrip={narrow ? undefined : dock} ref={row}>
+    <div className={tc.tabRow} role="tablist" data-tabstrip={narrow ? undefined : dock} ref={row}>
       {tabs.map((tab) => (
         <div
           key={tab}
           data-tab={tab}
-          className={`dock-tab ${tab === active ? "active" : ""} ${dragging?.tab === tab ? "dragged" : ""}`}
+          className={`${tc.dockTab} ${tab === active ? tc.active : ""} ${dragging?.tab === tab ? tc.dragged : ""}`}
           onPointerDown={(e) => {
             dragged.current = false;
-            if (!narrow && !(e.target as Element).closest(".dock-tab-x")) startDrag(e, tab, () => (dragged.current = true));
+            if (!narrow && !(e.target as Element).closest(`.${tc.dockTabX}`)) startDrag(e, tab, () => (dragged.current = true));
           }}
           onAuxClick={(e) => {
             if (e.button === 1) shut(tab);
@@ -144,7 +145,7 @@ export function TabRow({ dock, tabs, active, narrow, onCloseTask }: { dock: Dock
           <button
             type="button"
             role="tab"
-            className="dock-tab-pick"
+            className={tc.dockTabPick}
             aria-selected={tab === active}
             onClick={() => {
               if (!dragged.current) pickTab(dock, tab);
@@ -154,7 +155,7 @@ export function TabRow({ dock, tabs, active, narrow, onCloseTask }: { dock: Dock
             {isWebTab(tab) && <Icon name="globe" size={13} />}
             {label(tab)}
           </button>
-          <button type="button" className="dock-tab-x" onClick={() => shut(tab)} title={`关闭${label(tab)}`} aria-label={`关闭${label(tab)}`}>
+          <button type="button" className={tc.dockTabX} onClick={() => shut(tab)} title={`关闭${label(tab)}`} aria-label={`关闭${label(tab)}`}>
             <Icon name="close" size={12} />
           </button>
         </div>
@@ -198,7 +199,7 @@ function AddTab({ dock }: { dock: DockId }) {
     ),
   ];
   return (
-    <div className="dock-add">
+    <div className={tc.dockAdd}>
       <button
         ref={btnRef}
         type="button"
@@ -229,13 +230,38 @@ function AddTab({ dock }: { dock: DockId }) {
 export function TabDragLayer() {
   const d = useDrag();
   const label = useLabel();
+  const zoneRef = useRef<HTMLDivElement>(null);
+  const markerRef = useRef<HTMLDivElement>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
+
+  const zone = d?.drop?.zone;
+  const marker = d?.drop?.marker;
+
+  useLayoutEffect(() => {
+    if (!d) return;
+    if (ghostRef.current) {
+      ghostRef.current.style.left = `${d.x}px`;
+      ghostRef.current.style.top = `${d.y}px`;
+    }
+    if (zone && marker === undefined && zoneRef.current) {
+      zoneRef.current.style.left = `${zone.left}px`;
+      zoneRef.current.style.top = `${zone.top}px`;
+      zoneRef.current.style.width = `${zone.right - zone.left}px`;
+      zoneRef.current.style.height = `${zone.bottom - zone.top}px`;
+    }
+    if (zone && marker !== undefined && markerRef.current) {
+      markerRef.current.style.left = `${marker - 1}px`;
+      markerRef.current.style.top = `${zone.top + 6}px`;
+      markerRef.current.style.height = `${zone.bottom - zone.top - 12}px`;
+    }
+  }, [d, zone, marker]);
+
   if (!d) return null;
-  const zone = d.drop?.zone;
   return (
     <>
-      {zone && d.drop?.marker === undefined && <div className="drop-zone" style={{ left: zone.left, top: zone.top, width: zone.right - zone.left, height: zone.bottom - zone.top }} />}
-      {zone && d.drop?.marker !== undefined && <div className="drop-marker" style={{ left: d.drop.marker - 1, top: zone.top + 6, height: zone.bottom - zone.top - 12 }} />}
-      <div className="tab-ghost" style={{ left: d.x, top: d.y }}>
+      {zone && marker === undefined && <div className={tc.dropZone} ref={zoneRef} />}
+      {zone && marker !== undefined && <div className={tc.dropMarker} ref={markerRef} />}
+      <div className={tc.tabGhost} ref={ghostRef}>
         {label(d.tab)}
       </div>
     </>
