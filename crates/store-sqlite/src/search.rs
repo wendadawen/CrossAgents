@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use crossagents_core::{
     AgentId, CoreError, EventKind, MessageId, OutputStream, SessionSearchHit, SessionSearchQuery,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 
-use crate::{SqliteStore, storage};
+use crate::{SqliteStore, storage, time_from};
 
 const MAX_INDEXED_DOC_BYTES: usize = 128 * 1024;
 
@@ -138,9 +137,7 @@ impl SqliteStore {
                 .map_err(storage)?
                 .and_then(|s| s.parse().ok());
             let ts_raw: String = row.try_get("ts").map_err(storage)?;
-            let ts = DateTime::parse_from_rfc3339(&ts_raw)
-                .map(|t| t.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now());
+            let ts = time_from(&ts_raw)?;
             let seq: i64 = row.try_get("seq").map_err(storage)?;
             let role: String = row.try_get("role").map_err(storage)?;
             let agent_name: String = row.try_get("agent_name").map_err(storage)?;
@@ -170,6 +167,7 @@ impl SqliteStore {
     /// latest `events.seq`. Batches streaming `agent.output` chunks per message in memory so
     /// catching up even thousands of chunks takes a single transaction and zero overhead on writes.
     async fn sync_session_search_index(&self) -> Result<(), CoreError> {
+        let _sync_guard = self.search_sync.lock().await;
         let last_seq: i64 = sqlx::query_scalar(
             "SELECT CAST(value AS INTEGER) FROM session_search_meta WHERE key = 'last_seq'",
         )
@@ -194,7 +192,7 @@ impl SqliteStore {
                  WHERE seq IN (
                      SELECT MAX(seq) FROM events
                      WHERE seq <= ?1 AND type IN ('agent.turn_started', 'agent.input')
-                     GROUP BY json_extract(data, '$.id')
+                     GROUP BY agent_id
                  )",
             )
             .bind(last_seq)
@@ -228,10 +226,10 @@ impl SqliteStore {
             .fetch_all(&self.pool)
             .await
             .map_err(storage)?;
-            if batch.is_empty() {
+            let Some(last) = batch.last() else {
                 break;
-            }
-            let batch_end: i64 = batch.last().unwrap().try_get("seq").map_err(storage)?;
+            };
+            let batch_end: i64 = last.try_get("seq").map_err(storage)?;
 
             struct DocDelta {
                 agent_id: String,
@@ -347,7 +345,11 @@ impl SqliteStore {
                 }
             }
 
-            let mut tx = self.pool.begin().await.map_err(storage)?;
+            let mut tx = self
+                .pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(storage)?;
             for (doc_id, delta) in deltas {
                 let final_text = if delta.append {
                     let prev: Option<String> =

@@ -128,36 +128,44 @@ impl SqliteStore {
     }
 
     pub(super) async fn delete_agent_impl(&self, id: AgentId) -> Result<(), CoreError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let id_str = id.to_string();
         let result = sqlx::query("DELETE FROM agents WHERE id = ?")
-            .bind(id.to_string())
-            .execute(&self.pool)
+            .bind(&id_str)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
+            tx.rollback().await.map_err(storage)?;
             return Err(not_found(id));
         }
         sqlx::query("DELETE FROM agent_claims WHERE agent_id = ?")
-            .bind(id.to_string())
-            .execute(&self.pool)
+            .bind(&id_str)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         sqlx::query("DELETE FROM pending_notices WHERE agent = ?")
-            .bind(id.to_string())
-            .execute(&self.pool)
+            .bind(&id_str)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         sqlx::query(
             "DELETE FROM session_search_fts WHERE id IN (SELECT id FROM session_search_docs WHERE agent_id = ?)",
         )
-        .bind(id.to_string())
-        .execute(&self.pool)
+        .bind(&id_str)
+        .execute(&mut *tx)
         .await
         .map_err(storage)?;
         sqlx::query("DELETE FROM session_search_docs WHERE agent_id = ?")
-            .bind(id.to_string())
-            .execute(&self.pool)
+            .bind(&id_str)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 

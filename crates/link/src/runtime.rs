@@ -469,6 +469,7 @@ pub async fn forward_until(
         target,
         token,
         connection: Mutex::new(None),
+        dial_lock: Mutex::new(()),
         events: events.clone(),
         revoked: CancellationToken::new(),
     });
@@ -496,30 +497,46 @@ struct Link {
     target: Target,
     token: String,
     connection: Mutex<Option<Connection>>,
+    /// Serializes `dial(...)` attempts (singleflight) without blocking `connection` slot readers.
+    dial_lock: Mutex<()>,
     events: Arc<dyn Fn(Event) + Send + Sync>,
     revoked: CancellationToken,
 }
 
 impl Link {
+    async fn live_connection(&self) -> Option<Connection> {
+        let slot = self.connection.lock().await;
+        slot.as_ref()
+            .filter(|c| c.close_reason().is_none())
+            .cloned()
+    }
+
     /// The open connection, or a new one.
     async fn connection(&self) -> Option<Connection> {
-        let mut slot = self.connection.lock().await;
-        if let Some(connection) = slot.as_ref()
-            && connection.close_reason().is_none()
-        {
-            return Some(connection.clone());
+        if let Some(connection) = self.live_connection().await {
+            return Some(connection);
+        }
+        let _dial = self.dial_lock.lock().await;
+        if let Some(connection) = self.live_connection().await {
+            return Some(connection);
         }
         match dial(&self.endpoint, &self.target).await {
             Ok(connection) => {
+                {
+                    let mut slot = self.connection.lock().await;
+                    *slot = Some(connection.clone());
+                }
                 (self.events)(Event::Connected {
                     direct: direct(&connection),
                 });
                 self.watch_path(connection.clone());
-                *slot = Some(connection.clone());
                 Some(connection)
             }
             Err(err) => {
-                *slot = None;
+                {
+                    let mut slot = self.connection.lock().await;
+                    *slot = None;
+                }
                 (self.events)(Event::Unreachable {
                     error: format!("{err:#}"),
                 });
@@ -696,6 +713,42 @@ mod tests {
                 Err(Refusal::new("expired", "used"))
             }
         }
+    }
+
+    #[tokio::test]
+    async fn connection_slot_lock_is_not_held_while_dialing() {
+        let endpoint = bind(
+            None,
+            false,
+            &Network {
+                proxy: Some("direct".into()),
+                relay: None,
+            },
+        )
+        .await
+        .unwrap();
+        let id = SecretKey::generate().public().to_string();
+        let link = Arc::new(Link {
+            endpoint,
+            target: Target::new(&id, None).unwrap(),
+            token: "tok".into(),
+            connection: Mutex::new(None),
+            dial_lock: Mutex::new(()),
+            events: Arc::new(|_| {}),
+            revoked: CancellationToken::new(),
+        });
+
+        let dial_guard = link.dial_lock.lock().await;
+        // `connection` slot lock must remain uncontended while a dial is in progress.
+        assert!(link.connection.try_lock().is_ok());
+        // A concurrent `connection()` waits on `dial_lock` (singleflight) rather than dialing twice.
+        let waiter = link.clone();
+        let handle = tokio::spawn(async move { waiter.connection().await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!handle.is_finished());
+        handle.abort();
+        drop(dial_guard);
+        link.endpoint.close().await;
     }
 
     /// Both sides on this machine, through the real endpoint (direct paths on loopback; no

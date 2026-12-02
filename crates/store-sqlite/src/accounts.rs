@@ -265,22 +265,39 @@ impl SqliteStore {
     }
 
     pub(super) async fn delete_account_impl(&self, id: &str) -> Result<(), CoreError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let result = sqlx::query("DELETE FROM accounts WHERE id = ?")
-            .bind(id.to_owned())
-            .execute(&self.pool)
+            .bind(id)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
+            tx.rollback().await.map_err(storage)?;
             return Err(CoreError::NotFound {
                 kind: "account",
                 id: id.to_owned(),
             });
         }
         sqlx::query("DELETE FROM context_windows WHERE account = ?")
-            .bind(id.to_owned())
-            .execute(&self.pool)
+            .bind(id)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
+        sqlx::query("DELETE FROM unavailable_models WHERE account = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        sqlx::query("DELETE FROM egress_records WHERE account = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 

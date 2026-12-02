@@ -515,3 +515,65 @@ async fn timeline_events_merges_agent_and_shared_lifecycle_events_in_seq_order()
         .collect();
     assert_eq!(worker_seqs, vec![e1.seq, e2.seq, e3.seq, e4.seq]);
 }
+
+#[tokio::test]
+async fn concurrent_search_sessions_serializes_sync_without_duplicate_text() {
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("concurrent_search.db");
+    let store = Arc::new(SqliteStore::open(&path).await.unwrap());
+    let a1 = agent("gamma");
+    store.insert_agent(&a1).await.unwrap();
+    let m1 = MessageId::new();
+    store
+        .append_event(EventKind::AgentTurnStarted {
+            id: a1.id,
+            message_id: m1,
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "unique_part_one ".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "unique_part_two".into(),
+        })
+        .await
+        .unwrap();
+
+    let query = SessionSearchQuery {
+        query: "unique_part_two".into(),
+        include_archived: true,
+        limit: 10,
+        ..Default::default()
+    };
+    let (r1, r2, r3, r4) = tokio::join!(
+        store.search_sessions(&query),
+        store.search_sessions(&query),
+        store.search_sessions(&query),
+        store.search_sessions(&query),
+    );
+    for res in [r1, r2, r3, r4] {
+        let hits = res.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].agent_id, a1.id);
+    }
+
+    let doc_text: String = sqlx::query_scalar(
+        "SELECT text FROM session_search_docs WHERE agent_id = ? AND role = 'assistant'",
+    )
+    .bind(a1.id.to_string())
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(doc_text, "unique_part_one unique_part_two");
+}

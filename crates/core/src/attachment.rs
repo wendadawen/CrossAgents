@@ -26,65 +26,100 @@ pub enum AttachmentKind {
     File,
 }
 
+struct MimeSpec {
+    mime: &'static str,
+    kind: AttachmentKind,
+    /// Fixed extension from the MIME type, or `None` when the file name's suffix is kept
+    /// (falling back to `"txt"`).
+    ext: Option<&'static str>,
+}
+
+const MIME_SPECS: &[MimeSpec] = &[
+    MimeSpec { mime: "image/png", kind: AttachmentKind::Image, ext: Some("png") },
+    MimeSpec { mime: "image/jpeg", kind: AttachmentKind::Image, ext: Some("jpg") },
+    MimeSpec { mime: "image/gif", kind: AttachmentKind::Image, ext: Some("gif") },
+    MimeSpec { mime: "image/webp", kind: AttachmentKind::Image, ext: Some("webp") },
+    MimeSpec { mime: "image/bmp", kind: AttachmentKind::Image, ext: Some("bmp") },
+    MimeSpec { mime: "image/svg+xml", kind: AttachmentKind::Image, ext: Some("svg") },
+    MimeSpec { mime: "application/pdf", kind: AttachmentKind::Pdf, ext: Some("pdf") },
+    MimeSpec { mime: "application/json", kind: AttachmentKind::Text, ext: Some("json") },
+    MimeSpec { mime: "application/ld+json", kind: AttachmentKind::Text, ext: Some("json") },
+    MimeSpec { mime: "application/xml", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/javascript", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/x-javascript", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/typescript", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/yaml", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/x-yaml", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/toml", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/sql", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/x-sh", kind: AttachmentKind::Text, ext: None },
+    MimeSpec { mime: "application/rtf", kind: AttachmentKind::Text, ext: Some("rtf") },
+    MimeSpec { mime: "audio/mpeg", kind: AttachmentKind::Audio, ext: Some("mp3") },
+    MimeSpec { mime: "audio/mp3", kind: AttachmentKind::Audio, ext: Some("mp3") },
+    MimeSpec { mime: "audio/wav", kind: AttachmentKind::Audio, ext: Some("wav") },
+    MimeSpec { mime: "audio/x-wav", kind: AttachmentKind::Audio, ext: Some("wav") },
+    MimeSpec { mime: "audio/wave", kind: AttachmentKind::Audio, ext: Some("wav") },
+    MimeSpec { mime: "audio/mp4", kind: AttachmentKind::Audio, ext: Some("m4a") },
+    MimeSpec { mime: "audio/x-m4a", kind: AttachmentKind::Audio, ext: Some("m4a") },
+    MimeSpec { mime: "audio/m4a", kind: AttachmentKind::Audio, ext: Some("m4a") },
+    MimeSpec { mime: "audio/ogg", kind: AttachmentKind::Audio, ext: Some("ogg") },
+    MimeSpec { mime: "audio/opus", kind: AttachmentKind::Audio, ext: Some("opus") },
+    MimeSpec { mime: "audio/webm", kind: AttachmentKind::Audio, ext: Some("weba") },
+    MimeSpec { mime: "audio/flac", kind: AttachmentKind::Audio, ext: Some("flac") },
+    MimeSpec { mime: "audio/x-flac", kind: AttachmentKind::Audio, ext: Some("flac") },
+    MimeSpec { mime: "audio/aac", kind: AttachmentKind::Audio, ext: Some("aac") },
+    MimeSpec { mime: "video/mp4", kind: AttachmentKind::Video, ext: Some("mp4") },
+    MimeSpec { mime: "video/webm", kind: AttachmentKind::Video, ext: Some("webm") },
+    MimeSpec { mime: "video/quicktime", kind: AttachmentKind::Video, ext: Some("mov") },
+    MimeSpec { mime: "video/x-m4v", kind: AttachmentKind::Video, ext: Some("m4v") },
+    MimeSpec { mime: "video/ogg", kind: AttachmentKind::Video, ext: Some("ogv") },
+    MimeSpec { mime: "video/x-matroska", kind: AttachmentKind::Video, ext: Some("mkv") },
+    MimeSpec { mime: "application/zip", kind: AttachmentKind::File, ext: Some("zip") },
+    MimeSpec { mime: "application/x-zip-compressed", kind: AttachmentKind::File, ext: Some("zip") },
+    MimeSpec { mime: "application/gzip", kind: AttachmentKind::File, ext: Some("gz") },
+    MimeSpec { mime: "application/x-gzip", kind: AttachmentKind::File, ext: Some("gz") },
+    MimeSpec { mime: "application/x-tar", kind: AttachmentKind::File, ext: Some("tar") },
+    MimeSpec { mime: "application/msword", kind: AttachmentKind::File, ext: Some("doc") },
+    MimeSpec {
+        mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        kind: AttachmentKind::File,
+        ext: Some("docx"),
+    },
+    MimeSpec { mime: "application/vnd.ms-excel", kind: AttachmentKind::File, ext: Some("xls") },
+    MimeSpec {
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        kind: AttachmentKind::File,
+        ext: Some("xlsx"),
+    },
+    MimeSpec { mime: "application/vnd.ms-powerpoint", kind: AttachmentKind::File, ext: Some("ppt") },
+    MimeSpec {
+        mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        kind: AttachmentKind::File,
+        ext: Some("pptx"),
+    },
+    MimeSpec { mime: "application/epub+zip", kind: AttachmentKind::File, ext: Some("epub") },
+];
+
+fn normalize_mime(mime: &str) -> String {
+    mime.split(';')
+        .next()
+        .unwrap_or(mime)
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn lookup_mime(bare_lower: &str) -> Option<&'static MimeSpec> {
+    MIME_SPECS.iter().find(|spec| spec.mime == bare_lower)
+}
+
 impl AttachmentKind {
     /// The kind of an allowed `mime` (`api_types::attachment_mime_ok`); `None` for others.
     pub fn of_mime(mime: &str) -> Option<Self> {
-        let bare = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
-        match bare.as_str() {
-            "image/png"
-            | "image/jpeg"
-            | "image/gif"
-            | "image/webp"
-            | "image/bmp"
-            | "image/svg+xml" => Some(Self::Image),
-            "application/pdf" => Some(Self::Pdf),
-            "application/json"
-            | "application/ld+json"
-            | "application/xml"
-            | "application/javascript"
-            | "application/x-javascript"
-            | "application/typescript"
-            | "application/yaml"
-            | "application/x-yaml"
-            | "application/toml"
-            | "application/sql"
-            | "application/x-sh"
-            | "application/rtf" => Some(Self::Text),
-            "audio/mpeg"
-            | "audio/mp3"
-            | "audio/wav"
-            | "audio/x-wav"
-            | "audio/wave"
-            | "audio/mp4"
-            | "audio/x-m4a"
-            | "audio/m4a"
-            | "audio/ogg"
-            | "audio/opus"
-            | "audio/webm"
-            | "audio/flac"
-            | "audio/x-flac"
-            | "audio/aac" => Some(Self::Audio),
-            "video/mp4"
-            | "video/webm"
-            | "video/quicktime"
-            | "video/x-m4v"
-            | "video/ogg"
-            | "video/x-matroska" => Some(Self::Video),
-            "application/zip"
-            | "application/x-zip-compressed"
-            | "application/gzip"
-            | "application/x-gzip"
-            | "application/x-tar"
-            | "application/msword"
-            | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            | "application/vnd.ms-excel"
-            | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-powerpoint"
-            | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            | "application/epub+zip" => Some(Self::File),
-            _ if bare.starts_with("text/") => Some(Self::Text),
-            _ => None,
+        let bare = normalize_mime(mime);
+        if let Some(spec) = lookup_mime(&bare) {
+            return Some(spec.kind);
         }
+        bare.starts_with("text/").then_some(Self::Text)
     }
 
     /// How a person names it in a message ("image", "PDF", "text", "audio", "video", "file").
@@ -115,60 +150,18 @@ pub fn ext_for<'a>(mime: &str, name: &'a str) -> &'a str {
                 !ext.is_empty() && ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric())
             })
     };
-    let bare = mime.split(';').next().unwrap_or(mime).trim();
-    match bare {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "image/bmp" => "bmp",
-        "image/svg+xml" => "svg",
-        "application/pdf" => "pdf",
-        "application/json" | "application/ld+json" => "json",
-        "audio/mpeg" | "audio/mp3" => "mp3",
-        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
-        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => "m4a",
-        "audio/ogg" => "ogg",
-        "audio/opus" => "opus",
-        "audio/webm" => "weba",
-        "audio/flac" | "audio/x-flac" => "flac",
-        "audio/aac" => "aac",
-        "video/mp4" => "mp4",
-        "video/webm" => "webm",
-        "video/quicktime" => "mov",
-        "video/x-m4v" => "m4v",
-        "video/ogg" => "ogv",
-        "video/x-matroska" => "mkv",
-        "application/zip" | "application/x-zip-compressed" => "zip",
-        "application/gzip" | "application/x-gzip" => "gz",
-        "application/x-tar" => "tar",
-        "application/msword" => "doc",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
-        "application/vnd.ms-excel" => "xls",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
-        "application/vnd.ms-powerpoint" => "ppt",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
-        "application/rtf" => "rtf",
-        "application/epub+zip" => "epub",
-        _ if bare.starts_with("text/")
-            || matches!(
-                bare,
-                "application/xml"
-                    | "application/javascript"
-                    | "application/x-javascript"
-                    | "application/typescript"
-                    | "application/yaml"
-                    | "application/x-yaml"
-                    | "application/toml"
-                    | "application/sql"
-                    | "application/x-sh"
-            ) =>
-        {
-            safe_name_ext().unwrap_or("txt")
-        }
-        // Not offered for messages; named all the same rather than left bare.
-        _ => "bin",
+    let bare = normalize_mime(mime);
+    if let Some(spec) = lookup_mime(&bare) {
+        return match spec.ext {
+            Some(ext) => ext,
+            None => safe_name_ext().unwrap_or("txt"),
+        };
     }
+    if bare.starts_with("text/") {
+        return safe_name_ext().unwrap_or("txt");
+    }
+    // Not offered for messages; named all the same rather than left bare.
+    "bin"
 }
 
 /// Which kinds of file an agent takes. Other kinds are refused rather
@@ -390,6 +383,11 @@ mod tests {
         assert_eq!(ext_for("text/plain", "trailing."), "txt");
         assert_eq!(ext_for("text/plain", "a.b c"), "txt");
         assert_eq!(ext_for("application/x-msdownload", "a.exe"), "bin");
+        assert_eq!(ext_for("IMAGE/PNG", "shot"), "png");
+        assert_eq!(ext_for("Image/Jpeg; charset=utf-8", "x"), "jpg");
+        assert_eq!(ext_for("TEXT/MARKDOWN", "notes.md"), "md");
+        assert_eq!(ext_for("APPLICATION/YAML", "cfg.yml"), "yml");
+        assert_eq!(ext_for("APPLICATION/RTF", "doc"), "rtf");
     }
 
     #[test]

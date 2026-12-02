@@ -173,12 +173,19 @@ mod imp {
 pub(super) use imp::resume;
 
 /// Kills process group `group` (SIGKILL); a group that is already gone is fine.
+/// Ignores zero or non-positive process group ids so `killpg(0, ...)` never signals our own group.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 pub fn kill_group(group: u32) {
-    // SAFETY: killpg only sends a signal; it touches no memory of ours.
+    let Ok(pgid) = libc::pid_t::try_from(group) else {
+        return;
+    };
+    if pgid <= 0 {
+        return;
+    }
+    // SAFETY: killpg only sends a signal to a strictly positive process group id; it touches no memory of ours.
     unsafe {
-        libc::killpg(group as libc::pid_t, libc::SIGKILL);
+        libc::killpg(pgid, libc::SIGKILL);
     }
 }
 
@@ -187,10 +194,16 @@ pub fn kill_group(group: u32) {
 #[cfg(unix)]
 #[allow(unsafe_code)]
 pub(super) fn group_alive(group: u32) -> bool {
+    let Ok(pgid) = libc::pid_t::try_from(group) else {
+        return false;
+    };
+    if pgid <= 0 {
+        return false;
+    }
     // SAFETY: signal 0 sends nothing; it only asks whether the group exists. A group of
     // somebody else's processes answers `EPERM`, which still means it is there.
     unsafe {
-        if libc::kill(-(group as libc::pid_t), 0) == 0 {
+        if libc::kill(-pgid, 0) == 0 {
             return true;
         }
         std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
@@ -254,5 +267,16 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "still running");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn zero_process_group_is_ignored() {
+        kill_group(0);
+        assert!(!group_alive(0));
     }
 }

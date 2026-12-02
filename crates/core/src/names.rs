@@ -90,10 +90,14 @@ pub fn with_ordinal(base: &str, names: &[String]) -> String {
     if !taken(base, names) {
         return base.to_owned();
     }
-    (2..)
-        .map(|n| format!("{base} {n}"))
-        .find(|candidate| !taken(candidate, names))
-        .expect("some ordinal is free")
+    let limit = names.len().saturating_add(2);
+    for n in 2..=limit {
+        let candidate = format!("{base} {n}");
+        if !taken(&candidate, names) {
+            return candidate;
+        }
+    }
+    format!("{base} {}", limit.saturating_add(1))
 }
 
 /// A free name from the pool, starting at `seed` so new agents do not all line up in pool

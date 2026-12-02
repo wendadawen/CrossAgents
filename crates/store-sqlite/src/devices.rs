@@ -50,12 +50,7 @@ impl SqliteStore {
         )
         .bind(&d.id)
         .bind(&d.name)
-        .bind(
-            serde_json::to_value(d.level)
-                .map_err(storage)?
-                .as_str()
-                .unwrap(),
-        )
+        .bind(d.level.word())
         .bind(hash)
         .bind(d.created_at.to_rfc3339())
         .bind(d.os.map(|os| os.word()))

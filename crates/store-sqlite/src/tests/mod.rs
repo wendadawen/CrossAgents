@@ -11,6 +11,7 @@ use crate::time_from;
 mod accounts;
 mod agents_events;
 mod migrations_claims;
+mod notices;
 mod runs_works;
 
 pub(super) fn agent(name: &str) -> Agent {

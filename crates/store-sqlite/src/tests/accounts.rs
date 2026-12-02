@@ -267,3 +267,61 @@ async fn accounts_round_trip() {
         Err(CoreError::NotFound { .. })
     ));
 }
+
+#[tokio::test]
+async fn delete_account_cleans_associated_models_egress_and_context_windows() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let make = |id: &str| Account {
+        api: None,
+        egress: None,
+        proxy: None,
+        id: id.into(),
+        provider: "claude".into(),
+        label: id.into(),
+        home: PathBuf::from(format!("/tmp/{id}")),
+        created_at: time_from(&Utc::now().to_rfc3339()).unwrap(),
+    };
+    store.insert_account(&make("acct-a")).await.unwrap();
+    store.insert_account(&make("acct-b")).await.unwrap();
+
+    for acct in ["acct-a", "acct-b"] {
+        store
+            .record_context_window("claude", acct, "opus", 200_000)
+            .await
+            .unwrap();
+        store
+            .record_unavailable_model("claude", acct, "sonnet", "rate limit")
+            .await
+            .unwrap();
+        store
+            .insert_egress_record(&EgressRecord {
+                account: acct.into(),
+                egress_ip: Some("192.0.2.1".into()),
+                asn: None,
+                country: Some("US".into()),
+                at: Utc::now(),
+            })
+            .await
+            .unwrap();
+    }
+
+    store.delete_account("acct-a").await.unwrap();
+
+    assert!(store.context_windows("claude", "acct-a").await.unwrap().is_empty());
+    assert_eq!(
+        store.unavailable_model("claude", "acct-a", "sonnet").await.unwrap(),
+        None
+    );
+    assert!(store.list_egress_records("acct-a").await.unwrap().is_empty());
+
+    assert_eq!(store.context_windows("claude", "acct-b").await.unwrap().len(), 1);
+    assert_eq!(
+        store
+            .unavailable_model("claude", "acct-b", "sonnet")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("rate limit")
+    );
+    assert_eq!(store.list_egress_records("acct-b").await.unwrap().len(), 1);
+}

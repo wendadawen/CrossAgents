@@ -38,6 +38,7 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 pub struct SqliteStore {
     pub(crate) pool: SqlitePool,
+    pub(crate) search_sync: tokio::sync::Mutex<()>,
 }
 
 impl SqliteStore {
@@ -74,7 +75,10 @@ impl SqliteStore {
 
     async fn migrate(pool: SqlitePool) -> Result<Self, CoreError> {
         MIGRATOR.run(&pool).await.map_err(migration_failed)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            search_sync: tokio::sync::Mutex::new(()),
+        })
     }
 
     pub fn pool(&self) -> &SqlitePool {

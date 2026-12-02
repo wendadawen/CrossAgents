@@ -4,7 +4,7 @@ use crossagents_core::{
     Reminder, RunId, Watch,
 };
 
-use crate::{SqliteStore, storage, time_from};
+use crate::{SqliteStore, enum_str, storage, time_from};
 
 fn carried_by_from(value: Option<String>) -> Option<MessageId> {
     value.and_then(|text| text.parse().ok())
@@ -156,17 +156,27 @@ impl SqliteStore {
         agent: AgentId,
         versions: &[(String, DateTime<Utc>)],
     ) -> Result<(), CoreError> {
+        if versions.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let agent = agent.to_string();
         for (topic, updated_at) in versions {
             sqlx::query(
                 "DELETE FROM pending_notices WHERE agent = ?1 AND topic = ?2 AND updated_at = ?3",
             )
-            .bind(agent.to_string())
+            .bind(&agent)
             .bind(topic)
             .bind(updated_at.to_rfc3339())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         }
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -176,18 +186,30 @@ impl SqliteStore {
         versions: &[(String, DateTime<Utc>)],
         message: MessageId,
     ) -> Result<(), CoreError> {
-        for (topic, _) in versions {
+        if versions.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let message = message.to_string();
+        let agent = agent.to_string();
+        for (topic, updated_at) in versions {
             sqlx::query(
                 "UPDATE pending_notices SET carried_by = ?1
-                 WHERE agent = ?2 AND topic = ?3",
+                 WHERE agent = ?2 AND topic = ?3 AND updated_at = ?4",
             )
-            .bind(message.to_string())
-            .bind(agent.to_string())
+            .bind(&message)
+            .bind(&agent)
             .bind(topic)
-            .execute(&self.pool)
+            .bind(updated_at.to_rfc3339())
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         }
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -196,6 +218,11 @@ impl SqliteStore {
         message: MessageId,
         success: bool,
     ) -> Result<(), CoreError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let message = message.to_string();
         let sql = if success {
             "DELETE FROM pending_notices WHERE carried_by = ?1"
@@ -206,9 +233,10 @@ impl SqliteStore {
         };
         sqlx::query(sql)
             .bind(message)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -216,10 +244,15 @@ impl SqliteStore {
         &self,
         keep: &[MessageId],
     ) -> Result<(), CoreError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT agent, topic, carried_by FROM pending_notices WHERE carried_by IS NOT NULL",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
         for (agent, topic, carried) in rows {
@@ -234,10 +267,11 @@ impl SqliteStore {
             )
             .bind(agent)
             .bind(topic)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(storage)?;
         }
+        tx.commit().await.map_err(storage)?;
         Ok(())
     }
 
@@ -359,13 +393,7 @@ impl SqliteStore {
              ON CONFLICT(id) DO UPDATE SET status = ?2, data = ?4",
         )
         .bind(&item.id)
-        .bind(
-            serde_json::to_value(item.status)
-                .map_err(storage)?
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
+        .bind(enum_str(&item.status)?)
         .bind(item.created_at.to_rfc3339())
         .bind(serde_json::to_string(item).map_err(storage)?)
         .execute(&self.pool)

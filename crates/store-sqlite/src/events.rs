@@ -32,6 +32,11 @@ impl SqliteStore {
             .get_mut("data")
             .map(serde_json::Value::take)
             .unwrap_or(serde_json::Value::Null);
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
         let seq: i64 = sqlx::query_scalar(
             "INSERT INTO events (id, ts, schema, type, data, agent_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
         )
@@ -41,7 +46,7 @@ impl SqliteStore {
         .bind(kind.type_name())
         .bind(data.to_string())
         .bind(&agent_id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(storage)?;
         if matches!(
@@ -55,10 +60,11 @@ impl SqliteStore {
             sqlx::query("UPDATE agents SET updated_at = ? WHERE id = ?")
                 .bind(ts.to_rfc3339())
                 .bind(agent_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
         }
+        tx.commit().await.map_err(storage)?;
         Ok(Event {
             seq: seq as u64,
             id,
