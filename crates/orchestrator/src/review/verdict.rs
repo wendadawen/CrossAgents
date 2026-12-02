@@ -248,7 +248,7 @@ impl Orchestrator {
             return self.host.has_queued(reviewer).await;
         }
         let key = (task.id, reviewer, task.report.review_attempt);
-        if !self.review_reminders.lock().unwrap().insert(key) {
+        if !crate::engine::lock_unpoisoned(&self.review_reminders).insert(key) {
             return false;
         }
         let envelope = self.relay_envelope(issuer, verdict_reminder(task));

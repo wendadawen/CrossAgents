@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     path::Path,
     sync::{LazyLock, Mutex},
     time::Duration,
@@ -316,8 +317,20 @@ pub struct OpenedPath {
     copy: bool,
 }
 
+const MAX_OPEN_COPIES: usize = 32;
+
 #[derive(Default)]
-pub struct OpenCopies(Mutex<Vec<tempfile::TempDir>>);
+pub struct OpenCopies(Mutex<VecDeque<tempfile::TempDir>>);
+
+impl OpenCopies {
+    fn track(&self, directory: tempfile::TempDir) {
+        let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        while entries.len() >= MAX_OPEN_COPIES {
+            entries.pop_front();
+        }
+        entries.push_back(directory);
+    }
+}
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -345,7 +358,7 @@ pub async fn open_path(
     }
     let (directory, temp_path) = download_copy(&client, &remote, &hub, &scope, &relative).await?;
     crate::open_with::open_file_with(&app, Path::new(&temp_path), with.as_deref(), line).await?;
-    copies.0.lock().expect("remote copies").push(directory);
+    copies.track(directory);
     Ok(OpenedPath { copy: true })
 }
 
@@ -392,11 +405,11 @@ pub(crate) async fn resolve_path(
 }
 
 pub(crate) fn valid_scope(scope: &str) -> bool {
-    static FILE_SCOPE: LazyLock<Regex> = LazyLock::new(|| {
+    static FILE_SCOPE: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(r"\A/v1/(agents/[^/?#\\\p{C}]+|runs/[^/?#\\\p{C}]+(/tasks/[^/?#\\\p{C}]+)?)\z")
-            .unwrap()
+            .ok()
     });
-    FILE_SCOPE.is_match(scope)
+    FILE_SCOPE.as_ref().is_some_and(|re| re.is_match(scope))
 }
 
 async fn download_copy(
@@ -506,15 +519,17 @@ async fn download_copy(
 }
 
 fn runs_when_opened(path: &Path) -> bool {
-    static EXECUTABLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|cpl|hta|lnk|url|reg|jar|app|command|sh|desktop|appimage|terminal|fileloc)$").unwrap()
+    static EXECUTABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"(?i)\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|cpl|hta|lnk|url|reg|jar|app|command|sh|desktop|appimage|terminal|fileloc)$").ok()
     });
     path.components().any(|part| {
-        EXECUTABLE.is_match(
-            part.as_os_str()
-                .to_string_lossy()
-                .trim_end_matches(['.', ' ']),
-        )
+        EXECUTABLE.as_ref().is_none_or(|re| {
+            re.is_match(
+                part.as_os_str()
+                    .to_string_lossy()
+                    .trim_end_matches(['.', ' ']),
+            )
+        })
     })
 }
 
@@ -573,6 +588,27 @@ mod tests {
         assert!(
             !code.contains("get_webview_window"),
             "desktop.rs must use get_window instead of get_webview_window"
+        );
+    }
+
+    #[test]
+    fn open_copies_evicts_oldest_temp_dirs_past_bound() {
+        let copies = super::OpenCopies::default();
+        let mut first_path = None;
+        for i in 0..=super::MAX_OPEN_COPIES {
+            let dir = tempfile::Builder::new()
+                .prefix("crossagents-open-test-")
+                .tempdir()
+                .unwrap();
+            if i == 0 {
+                first_path = Some(dir.path().to_path_buf());
+            }
+            copies.track(dir);
+        }
+        assert_eq!(copies.0.lock().unwrap().len(), super::MAX_OPEN_COPIES);
+        assert!(
+            !first_path.unwrap().exists(),
+            "oldest tracked TempDir should be evicted and removed from disk"
         );
     }
 }

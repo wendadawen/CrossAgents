@@ -190,7 +190,10 @@ impl Accounts {
 
     pub(super) fn fresh_cached_model_infos(&self, effective: &Account) -> Option<Vec<ModelInfo>> {
         let identity = model_identity(effective);
-        let reads = self.model_reads.lock().unwrap();
+        let reads = self
+            .model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         reads
             .entries
             .get(&effective.id)
@@ -200,7 +203,10 @@ impl Accounts {
 
     pub(super) fn any_cached_model_infos(&self, effective: &Account) -> Vec<ModelInfo> {
         let identity = model_identity(effective);
-        let reads = self.model_reads.lock().unwrap();
+        let reads = self
+            .model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(read) = reads
             .entries
             .get(&effective.id)
@@ -414,31 +420,6 @@ impl Accounts {
         Ok(models)
     }
 
-    /// Returns the cached discovered model IDs for `account_id` (falling back to any
-    /// manually listed `api.models` before the first live probe finishes). Returns an empty
-    /// list when the account is unknown or belongs to another plugin.
-    #[cfg(test)]
-    pub(crate) async fn cached_account_models(&self, plugin: &str, account_id: &str) -> Vec<String> {
-        let Ok(account) = self.store().get_account(account_id).await else {
-            return Vec::new();
-        };
-        if account.provider != plugin {
-            return Vec::new();
-        }
-        let effective = self.with_effective_proxy(&account);
-        let identity = model_identity(&effective);
-        let reads = self.model_reads.lock().unwrap();
-        if let Some(read) = reads
-            .entries
-            .get(&effective.id)
-            .filter(|r| r.identity == identity)
-            && !read.models.is_empty()
-        {
-            return read.models.clone();
-        }
-        manual_api_models(&effective)
-    }
-
     /// Manually listed `api.models` across all relay accounts of `plugin`.
     pub(crate) async fn manual_models(&self, plugin: &str) -> HashSet<String> {
         let Ok(accounts) = self.store().list_accounts().await else {
@@ -481,7 +462,10 @@ impl Accounts {
         let Ok(accounts) = self.store().list_accounts().await else {
             return BTreeMap::new();
         };
-        let reads = self.model_reads.lock().unwrap();
+        let reads = self
+            .model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut by_model = BTreeMap::new();
         for account in accounts.into_iter().filter(|a| a.provider == plugin) {
             let account = self.with_effective_proxy(&account);
@@ -615,5 +599,35 @@ impl Accounts {
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Accounts {
+    /// Returns the cached discovered model IDs for `account_id` (falling back to any
+    /// manually listed `api.models` before the first live probe finishes). Returns an empty
+    /// list when the account is unknown or belongs to another plugin.
+    pub(crate) async fn cached_account_models(&self, plugin: &str, account_id: &str) -> Vec<String> {
+        let Ok(account) = self.store().get_account(account_id).await else {
+            return Vec::new();
+        };
+        if account.provider != plugin {
+            return Vec::new();
+        }
+        let effective = self.with_effective_proxy(&account);
+        let identity = model_identity(&effective);
+        let reads = self
+            .model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(read) = reads
+            .entries
+            .get(&effective.id)
+            .filter(|r| r.identity == identity)
+            && !read.models.is_empty()
+        {
+            return read.models.clone();
+        }
+        manual_api_models(&effective)
     }
 }

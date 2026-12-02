@@ -390,13 +390,14 @@ impl Accounts {
         let defaults = self.default_models.clone();
         let model_reads = self.model_reads.clone();
         let risk = self.risk.clone();
+        let stopper = self.stopper.clone();
         tokio::spawn(async move {
             let fresh = provider.status(&account).await;
             let (recorded, changed, signal) = record_status(&statuses, &account.id, fresh);
             clear_if_logged_out(&model_reads, &account.id, &recorded);
             if let Some(signal) = signal {
                 // A login that fell away is a risk signal: pause and stop, never retry.
-                record_risk_signal(&bus, &risk, &account.id, signal).await;
+                record_risk_signal(&bus, &risk, &stopper, &account.id, signal).await;
             }
             refreshing.lock().unwrap().remove(&account.id);
             if changed {

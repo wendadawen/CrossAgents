@@ -529,3 +529,29 @@ async fn in_place_never_touches_the_directory() {
     ws.remove(dir.path(), dir.path(), Some("b")).await.unwrap();
     assert!(dir.path().join("cv.md").exists());
 }
+
+#[test]
+fn build_cache_size_does_not_traverse_symlinked_directories() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("worktrees");
+    let target = target_dir(&root, "ab12cd34", "auth");
+    built(&target, 10);
+
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("big.bin"), vec![1u8; 100]).unwrap();
+    let out_link = target.join("out_link");
+    let self_loop = target.join("self_loop");
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(outside.path(), &out_link).is_ok()
+        && std::os::unix::fs::symlink(&target, &self_loop).is_ok();
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(outside.path(), &out_link).is_ok()
+        && std::os::windows::fs::symlink_dir(&target, &self_loop).is_ok();
+    #[cfg(not(any(unix, windows)))]
+    let made = false;
+    if !made {
+        return;
+    }
+
+    assert_eq!(build_cache_size(&root), 10);
+}

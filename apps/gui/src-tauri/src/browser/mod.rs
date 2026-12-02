@@ -117,29 +117,72 @@ fn label(id: u32) -> String {
     format!("browser-{id}")
 }
 
-pub(crate) fn is_internal_host(host: &str, port: Option<u16>) -> bool {
-    let clean = host.trim_end_matches('.');
-    matches!(
-        clean,
-        "tauri.localhost" | "ipc.localhost" | "crossagents-preview.localhost"
-    ) || (port == Some(7422)
-        && matches!(clean, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    let clean = host.trim_end_matches('.').to_ascii_lowercase();
+    let bare = clean
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&clean);
+    if bare == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6
+                        .to_ipv4_mapped()
+                        .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+            }
+        };
+    }
+    false
 }
 
-fn allowed(url: &Url) -> bool {
+pub(crate) fn is_internal_host(host: &str, port: Option<u16>, hub_ports: &[u16]) -> bool {
+    let clean = host.trim_end_matches('.').to_ascii_lowercase();
+    if matches!(
+        clean.as_str(),
+        "tauri.localhost" | "ipc.localhost" | "crossagents-preview.localhost"
+    ) {
+        return true;
+    }
+    let Some(port) = port else {
+        return false;
+    };
+    let blocked_port = matches!(port, 7422 | 1420) || hub_ports.contains(&port);
+    blocked_port && is_loopback_host(&clean)
+}
+
+pub(crate) fn internal_ports(app: &AppHandle) -> Vec<u16> {
+    let mut ports = app
+        .try_state::<Remote>()
+        .map(|remote| remote.internal_hub_ports())
+        .unwrap_or_default();
+    if let Some(port) = crate::local_hub_switch::known_local_hub_port()
+        && !ports.contains(&port)
+    {
+        ports.push(port);
+    }
+    ports
+}
+
+fn allowed(url: &Url, hub_ports: &[u16]) -> bool {
     url.as_str() == "about:blank"
         || (matches!(url.scheme(), "http" | "https")
             && url
                 .host_str()
-                .is_some_and(|host| !is_internal_host(host, url.port()))
+                .is_some_and(|host| !is_internal_host(host, url.port_or_known_default(), hub_ports))
             && url.username().is_empty()
             && url.password().is_none())
 }
 
-fn parse(url: &str) -> Result<Url, String> {
+fn parse(url: &str, hub_ports: &[u16]) -> Result<Url, String> {
     Url::parse(url)
         .ok()
-        .filter(|url| allowed(url) || is_preview(url))
+        .filter(|url| allowed(url, hub_ports) || is_preview(url))
         .ok_or_else(|| "浏览器仅能打开 HTTP 或 HTTPS 地址".into())
 }
 
@@ -232,14 +275,19 @@ pub async fn browser_create(
     url: String,
     events: Channel<Event>,
 ) -> Result<(), String> {
-    let url = parse(&url)?;
+    let hub_ports = internal_ports(&app);
+    let url = parse(&url, &hub_ports)?;
     if window.label() != "main" {
         return Err("浏览器只能从 CrossAgents 主窗口打开".into());
     }
     let host_id = remote.active_host_id().ok_or("尚未连接任何主机")?;
     reconcile_active_host(&app, Some(&host_id));
     {
-        state.registry.lock().expect("browser state").remove_tab(id);
+        state
+            .registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove_tab(id);
     }
     if let Some(existing) = app.get_webview(&label(id)) {
         existing.close().map_err(|err| err.to_string())?;
@@ -258,7 +306,7 @@ pub async fn browser_create(
         state
             .registry
             .lock()
-            .expect("browser state")
+            .unwrap_or_else(|e| e.into_inner())
             .bind_tab(id, Some(&host_id))
             .map_err(str::to_owned)?;
     }
@@ -274,11 +322,13 @@ pub async fn browser_create(
                 && if preview {
                     same_preview(&initial, url)
                 } else {
-                    allowed(url)
+                    allowed(url, &internal_ports(&app_nav))
                 }
         })
         .on_new_window(move |url, _| {
-            if tab_host_still_active(&app_open, id, &open_host) && allowed(&url) {
+            if tab_host_still_active(&app_open, id, &open_host)
+                && allowed(&url, &internal_ports(&app_open))
+            {
                 let _ = events.send(Event::Open { url: url.into() });
             }
             NewWindowResponse::Deny
@@ -371,7 +421,7 @@ pub fn browser_navigate(
     url: String,
 ) -> Result<(), String> {
     let (view, _) = owned_tab_with_host(&app, &remote, &state, id)?;
-    let next = parse(&url)?;
+    let next = parse(&url, &internal_ports(&app))?;
     let current = view.url().map_err(|err| err.to_string())?;
     if (is_preview(&next) || is_preview(&current)) && !same_preview(&current, &next) {
         return Err("请在新标签页打开其他地址".into());
@@ -422,9 +472,10 @@ pub fn browser_open_external(
     url: String,
 ) -> Result<Value, String> {
     remote.active_host_id().ok_or("尚未连接任何主机")?;
+    let hub_ports = internal_ports(&app);
     let parsed = Url::parse(url.trim())
         .ok()
-        .filter(|parsed| matches!(parsed.scheme(), "http" | "https") && allowed(parsed))
+        .filter(|parsed| matches!(parsed.scheme(), "http" | "https") && allowed(parsed, &hub_ports))
         .ok_or_else(|| "只允许在外部浏览器打开 http 或 https 链接".to_owned())?;
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
@@ -523,10 +574,11 @@ pub async fn browser_action(
     action: Action,
 ) -> Result<Value, String> {
     let (tab, expected_host) = owned_tab_with_host(&app, &remote, &state, id)?;
+    let hub_ports = internal_ports(&app);
     if !tab
         .url()
         .as_ref()
-        .is_ok_and(|url| allowed(url) || is_preview(url))
+        .is_ok_and(|url| allowed(url, &hub_ports) || is_preview(url))
     {
         return Err("浏览器页面不可用".into());
     }

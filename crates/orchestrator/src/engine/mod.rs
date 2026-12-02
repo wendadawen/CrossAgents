@@ -144,6 +144,11 @@ pub struct TaskOverride {
     pub effort: Option<String>,
 }
 
+/// Locks a standard mutex, recovering cleanly if a previous holder panicked.
+pub(crate) fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Locks by human card id. A plain mutex around the table, so a guard can clean up on drop.
 #[derive(Default)]
 pub(crate) struct CardLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
@@ -158,7 +163,7 @@ pub(crate) struct CardGuard<'a> {
 impl Drop for CardGuard<'_> {
     fn drop(&mut self) {
         drop(self.guard.take());
-        let mut locks = self.locks.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut locks = lock_unpoisoned(&self.locks.0);
         // Only the table holds it: nobody waits for this card. Waiters clone it under this
         // same table lock, so none can appear meanwhile.
         if locks
@@ -184,11 +189,8 @@ pub struct Orchestrator {
     /// Scheduled run_next requests, keyed by the work and the terminal source run.
     pub(crate) scheduled_rounds:
         std::sync::Mutex<std::collections::HashSet<(crossagents_core::WorkId, RunId)>>,
-    #[cfg(test)]
     pub(crate) round_wait_limit: std::sync::Mutex<std::time::Duration>,
-    #[cfg(test)]
     pub(crate) cancel_timeout: std::sync::Mutex<std::time::Duration>,
-    #[cfg(test)]
     relay_tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     pub(crate) messaging: Mutex<crate::messaging::MessagingState>,
     /// Approvals waiting for the person, by question id.
@@ -251,11 +253,12 @@ impl Orchestrator {
             locks: Mutex::default(),
             cards: CardLocks::default(),
             scheduled_rounds: std::sync::Mutex::default(),
-            #[cfg(test)]
             round_wait_limit: std::sync::Mutex::new(std::time::Duration::from_secs(120)),
-            #[cfg(test)]
-            cancel_timeout: std::sync::Mutex::new(std::time::Duration::from_secs(5)),
-            #[cfg(test)]
+            cancel_timeout: std::sync::Mutex::new(if cfg!(test) {
+                std::time::Duration::from_secs(5)
+            } else {
+                std::time::Duration::from_secs(10)
+            }),
             relay_tasks: std::sync::Mutex::new(Vec::new()),
             messaging: Mutex::default(),
             approvals: std::sync::Mutex::default(),
@@ -327,12 +330,12 @@ impl Orchestrator {
     /// One answer or dismissal of card `id` at a time: deciding a Work card starts a run,
     /// which takes seconds, and two decisions must not both act. The entry goes when the
     /// last holder or waiter lets go.
+    pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
+        *lock_unpoisoned(&self.round_wait_limit)
+    }
+
     pub(crate) async fn lock_card(&self, id: &str) -> CardGuard<'_> {
-        let lock = self
-            .cards
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        let lock = lock_unpoisoned(&self.cards.0)
             .entry(id.to_owned())
             .or_default()
             .clone();
@@ -474,27 +477,16 @@ impl Orchestrator {
                 tracing::warn!(agent = %to, error = %err, "cannot deliver message");
             }
         });
-        #[cfg(test)]
-        self.relay_tasks.lock().unwrap().push(handle);
-        #[cfg(not(test))]
-        drop(handle);
-    }
-
-    /// Tests await every relay started before their producer's completion barrier.
-    #[cfg(test)]
-    pub(crate) async fn drain_relays(&self) {
-        let tasks = std::mem::take(&mut *self.relay_tasks.lock().unwrap());
-        for task in tasks {
-            task.await.expect("relay task panicked");
+        if cfg!(test) {
+            lock_unpoisoned(&self.relay_tasks).push(handle);
         }
     }
 
-    /// Keeps a background send started elsewhere for [`Self::drain_relays`] (tests only).
+    /// Keeps a background send started elsewhere for `drain_relays` (tests only).
     pub(crate) fn track_relay(&self, handle: tokio::task::JoinHandle<()>) {
-        #[cfg(test)]
-        self.relay_tasks.lock().unwrap().push(handle);
-        #[cfg(not(test))]
-        drop(handle);
+        if cfg!(test) {
+            lock_unpoisoned(&self.relay_tasks).push(handle);
+        }
     }
 
     /// Sends in the background: starting an agent can take minutes.
@@ -559,5 +551,16 @@ impl Orchestrator {
         })
         .await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Orchestrator {
+    /// Tests await every relay started before their producer's completion barrier.
+    pub(crate) async fn drain_relays(&self) {
+        let tasks = std::mem::take(&mut *lock_unpoisoned(&self.relay_tasks));
+        for task in tasks {
+            task.await.expect("relay task panicked");
+        }
     }
 }

@@ -17,7 +17,7 @@ use crossagents_core::{
     Account, Agent, AgentId, AgentStatus, Driver, EventBus, EventKind, ExitCause, NameSource,
     PermissionPolicy, SessionEventKind, SessionSpec,
 };
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 
 use crate::accounts::Accounts;
 use crate::plugins::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
@@ -25,10 +25,34 @@ use crate::plugins::cli_runs::{CliRuns, SelfCheckRecord, protocol_failure};
 /// How long the one turn may take before the check gives up and marks a failure/timeout.
 const TURN_TIMEOUT: Duration = Duration::from_secs(60);
 
+fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Default)]
+struct RunningChecks {
+    plugins: HashSet<String>,
+    accounts: HashSet<String>,
+}
+
+struct CheckGuard {
+    check: Arc<SelfCheck>,
+    plugin: Option<String>,
+    account_id: Option<String>,
+}
+
+impl Drop for CheckGuard {
+    fn drop(&mut self) {
+        self.check
+            .release(self.plugin.as_deref(), self.account_id.as_deref());
+    }
+}
+
 #[derive(Default)]
 pub struct SelfCheck {
-    running: Mutex<HashSet<String>>,
-    account_running: std::sync::Mutex<HashSet<String>>,
+    running: std::sync::Mutex<RunningChecks>,
     account_results: std::sync::Mutex<HashMap<String, SelfCheckRecord>>,
 }
 
@@ -37,18 +61,41 @@ impl SelfCheck {
         Self::default()
     }
 
+    fn try_reserve(&self, plugin: Option<&str>, account_id: Option<&str>) -> bool {
+        let mut running = lock_unpoisoned(&self.running);
+        if plugin.is_some_and(|p| running.plugins.contains(p))
+            || account_id.is_some_and(|a| running.accounts.contains(a))
+        {
+            return false;
+        }
+        if let Some(p) = plugin {
+            running.plugins.insert(p.to_owned());
+        }
+        if let Some(a) = account_id {
+            running.accounts.insert(a.to_owned());
+        }
+        true
+    }
+
+    fn release(&self, plugin: Option<&str>, account_id: Option<&str>) {
+        let mut running = lock_unpoisoned(&self.running);
+        if let Some(p) = plugin {
+            running.plugins.remove(p);
+        }
+        if let Some(a) = account_id {
+            running.accounts.remove(a);
+        }
+    }
+
     /// Whether a check of `plugin` is running now.
     pub async fn running(&self, plugin: &str) -> bool {
-        self.running.lock().await.contains(plugin)
+        lock_unpoisoned(&self.running).plugins.contains(plugin)
     }
 
     /// Current or latest explicit self-check state for `account_id`.
     pub fn account_state(&self, account_id: &str) -> Option<AccountSelfCheck> {
-        let checking = self.account_running.lock().unwrap().contains(account_id);
-        let record = self
-            .account_results
-            .lock()
-            .unwrap()
+        let checking = lock_unpoisoned(&self.running).accounts.contains(account_id);
+        let record = lock_unpoisoned(&self.account_results)
             .get(account_id)
             .cloned();
         if !checking && record.is_none() {
@@ -65,7 +112,7 @@ impl SelfCheck {
 
     /// Moves any stored self-check result when an account id is renamed.
     pub fn rename_account(&self, old_id: &str, new_id: &str) {
-        let mut results = self.account_results.lock().unwrap();
+        let mut results = lock_unpoisoned(&self.account_results);
         if let Some(record) = results.remove(old_id) {
             results.insert(new_id.to_owned(), record);
         }
@@ -73,7 +120,7 @@ impl SelfCheck {
 
     /// Drops a stored `auth_required` per-account self-check result once that account logs in.
     pub fn clear_account_auth_required(&self, account_id: &str) -> bool {
-        let mut results = self.account_results.lock().unwrap();
+        let mut results = lock_unpoisoned(&self.account_results);
         if results
             .get(account_id)
             .is_some_and(|record| record.status == "auth_required")
@@ -122,7 +169,8 @@ impl SelfCheck {
     }
 
     /// Starts an end-to-end check of `driver`'s CLI in the background; false when one is
-    /// already running for it or the CLI reports no version to record against.
+    /// already running for it (or for its preferred account) or the CLI reports no version to
+    /// record against.
     pub async fn start(
         self: &Arc<Self>,
         bus: Arc<EventBus>,
@@ -138,13 +186,17 @@ impl SelfCheck {
         let Some(version) = located.version else {
             return false;
         };
-        if !self.running.lock().await.insert(plugin.clone()) {
-            return false;
-        }
         let path = located.path.display().to_string();
         let account_id = accounts.preferred_account_id(&plugin).await;
+        if !self.try_reserve(Some(&plugin), account_id.as_deref()) {
+            return false;
+        }
+        let guard = CheckGuard {
+            check: self.clone(),
+            plugin: Some(plugin.clone()),
+            account_id: account_id.clone(),
+        };
         if let Some(aid) = &account_id {
-            self.account_running.lock().unwrap().insert(aid.clone());
             let _ = bus
                 .publish(EventKind::AccountQuotaUpdated { id: aid.clone() })
                 .await;
@@ -156,6 +208,7 @@ impl SelfCheck {
             })
             .await;
         tokio::spawn(async move {
+            let _guard = guard;
             let record = check(
                 runs,
                 accounts,
@@ -166,10 +219,9 @@ impl SelfCheck {
                 model,
             )
             .await;
-            this.running.lock().await.remove(&plugin);
+            drop(_guard);
             if let Some(aid) = account_id {
-                this.account_running.lock().unwrap().remove(&aid);
-                this.account_results.lock().unwrap().insert(aid.clone(), record);
+                lock_unpoisoned(&this.account_results).insert(aid.clone(), record);
                 let _ = bus
                     .publish(EventKind::AccountQuotaUpdated { id: aid })
                     .await;
@@ -196,14 +248,14 @@ impl SelfCheck {
         let Some(version) = located.version else {
             return false;
         };
-        if !self
-            .account_running
-            .lock()
-            .unwrap()
-            .insert(account_id.clone())
-        {
+        if !self.try_reserve(None, Some(&account_id)) {
             return false;
         }
+        let guard = CheckGuard {
+            check: self.clone(),
+            plugin: None,
+            account_id: Some(account_id.clone()),
+        };
         let path = located.path.display().to_string();
         let this = self.clone();
         let _ = bus
@@ -212,6 +264,7 @@ impl SelfCheck {
             })
             .await;
         tokio::spawn(async move {
+            let _guard = guard;
             let record = check(
                 runs,
                 accounts,
@@ -222,11 +275,8 @@ impl SelfCheck {
                 model,
             )
             .await;
-            this.account_running.lock().unwrap().remove(&account_id);
-            this.account_results
-                .lock()
-                .unwrap()
-                .insert(account_id.clone(), record);
+            drop(_guard);
+            lock_unpoisoned(&this.account_results).insert(account_id.clone(), record);
             let _ = bus
                 .publish(EventKind::AccountQuotaUpdated { id: account_id })
                 .await;
@@ -746,5 +796,42 @@ mod tests {
         let mut login = relay("https://relay.example.com");
         login.api = None;
         assert!(relay_warning(&login).is_none());
+    }
+
+    #[tokio::test]
+    async fn atomic_reservation_blocks_concurrent_plugin_and_account_checks() {
+        let check = Arc::new(SelfCheck::new());
+        assert!(check.try_reserve(Some("codex"), Some("acct-1")));
+        assert!(!check.try_reserve(None, Some("acct-1")));
+        assert!(!check.try_reserve(Some("codex"), Some("acct-2")));
+        assert!(check.try_reserve(None, Some("acct-2")));
+        assert!(check.running("codex").await);
+        assert!(check.account_state("acct-1").is_some_and(|s| s.checking));
+
+        check.release(Some("codex"), Some("acct-1"));
+        assert!(!check.running("codex").await);
+        assert!(check.try_reserve(None, Some("acct-1")));
+        assert!(!check.try_reserve(Some("codex"), Some("acct-1")));
+        check.release(None, Some("acct-1"));
+        check.release(None, Some("acct-2"));
+    }
+
+    #[tokio::test]
+    async fn poisoned_mutexes_recover_without_panicking() {
+        let check = Arc::new(SelfCheck::new());
+        let cloned = check.clone();
+        let _ = std::thread::spawn(move || {
+            let _g1 = cloned.running.lock().unwrap();
+            let _g2 = cloned.account_results.lock().unwrap();
+            panic!("poison both mutexes");
+        })
+        .join();
+
+        assert!(!check.running("codex").await);
+        assert!(check.account_state("acct-1").is_none());
+        assert!(!check.clear_account_auth_required("acct-1"));
+        check.rename_account("a", "b");
+        assert!(check.try_reserve(Some("codex"), Some("acct-1")));
+        check.release(Some("codex"), Some("acct-1"));
     }
 }

@@ -51,19 +51,9 @@ async fn targets_in_use(store: &dyn Store) -> HashMap<String, HashSet<String>> {
     keep
 }
 
-#[cfg(not(test))]
-const CANCEL_CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
-
 impl Orchestrator {
     fn cancel_cleanup_timeout(&self) -> Duration {
-        #[cfg(test)]
-        {
-            *self.cancel_timeout.lock().unwrap()
-        }
-        #[cfg(not(test))]
-        {
-            CANCEL_CLEANUP_TIMEOUT
-        }
+        *crate::engine::lock_unpoisoned(&self.cancel_timeout)
     }
 
     /// Cancels a run atomically:
@@ -241,16 +231,8 @@ impl Orchestrator {
         Ok(run)
     }
 
-    /// The task's worker and reviewer are done with it: what the run holds for the task is
-    /// let go. Execution sessions are archived, agents working on it
-    /// themselves go back to their workspace; nothing is deleted. What could not be confirmed
-    /// stopped is returned, by words; whoever would delete its checkout must not.
-    #[cfg(test)]
-    pub(crate) async fn release_agents(&self, task: &mut Task) -> Vec<String> {
-        self.release_agents_for(task, None).await
-    }
-
-    /// [`Self::release_agents`] for a task about to be `ending`: the segments it ends say so.
+    /// What could not be confirmed stopped is returned, by words; whoever would delete its
+    /// checkout must not.
     pub(crate) async fn release_agents_for(
         &self,
         task: &mut Task,
@@ -544,4 +526,11 @@ async fn await_handles_bounded(
         }
     }
     finished
+}
+
+#[cfg(test)]
+impl Orchestrator {
+    pub(crate) async fn release_agents(&self, task: &mut Task) -> Vec<String> {
+        self.release_agents_for(task, None).await
+    }
 }

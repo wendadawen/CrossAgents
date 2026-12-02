@@ -11,7 +11,7 @@ use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, State,
-    http::{Method, Request, Response, StatusCode},
+    http::{HeaderValue, Method, Request, Response, StatusCode},
 };
 use uuid::Uuid;
 
@@ -69,7 +69,7 @@ impl Previews {
     }
 
     fn remember(&self, root: Root) -> Result<(), String> {
-        let mut entries = self.store.lock().expect("file previews");
+        let mut entries = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut roots = entries.roots.clone();
         let removed = if roots.len() >= ROOTS {
             roots.pop_front()
@@ -95,7 +95,7 @@ impl Previews {
 
     pub fn bind(&self, view: &str, url: &Url, workspace: &str) -> Result<(), String> {
         let (id, _) = parse(url.path()).ok_or("无效的文件预览地址")?;
-        let mut entries = self.store.lock().expect("file previews");
+        let mut entries = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let Some(root) = entries.roots.iter().find(|root| root.id == id) else {
             return Err("工作区文件预览已过期，请从文件面板重新打开".into());
         };
@@ -109,7 +109,7 @@ impl Previews {
     pub fn unbind(&self, view: &str) {
         self.store
             .lock()
-            .expect("file previews")
+            .unwrap_or_else(|e| e.into_inner())
             .attached
             .remove(view);
     }
@@ -207,18 +207,22 @@ pub async fn serve(app: AppHandle, view: String, request: Request<Vec<u8>>) -> R
             .body(body),
         Err(status) => Response::builder().status(status).body(Vec::new()),
     };
-    let mut response = response.expect("valid preview response");
+    let mut response = response.unwrap_or_else(|_| Response::new(Vec::new()));
     response
         .headers_mut()
-        .insert("x-content-type-options", "nosniff".parse().unwrap());
+        .insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     response
         .headers_mut()
-        .insert("referrer-policy", "no-referrer".parse().unwrap());
+        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     response
         .headers_mut()
-        .insert("cache-control", "no-store".parse().unwrap());
-    response.headers_mut().insert("content-security-policy",
-        "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        "content-security-policy",
+        HeaderValue::from_static(
+            "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+        ),
+    );
     response
 }
 
@@ -235,7 +239,7 @@ async fn read(
     let (id, name) = parse(request.uri().path()).ok_or(StatusCode::NOT_FOUND)?;
     let root = {
         let previews = app.state::<Previews>();
-        let entries = previews.store.lock().expect("file previews");
+        let entries = previews.store.lock().unwrap_or_else(|e| e.into_inner());
         if entries.attached.get(view) != Some(&id) {
             return Err(StatusCode::FORBIDDEN);
         }

@@ -74,7 +74,7 @@ pub struct Rerun {
     pub error: Option<String>,
 }
 
-async fn rerun(dir: &Path, files: &[String]) -> Option<Rerun> {
+async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<Rerun> {
     if files.is_empty() {
         return None;
     }
@@ -85,9 +85,7 @@ async fn rerun(dir: &Path, files: &[String]) -> Option<Rerun> {
         }),
         Ok(checks) => {
             let commands = checks.commands_for(files);
-            let results = ShellVerifier::default()
-                .check_within(dir, &commands, checks.timeout)
-                .await;
+            let results = verifier.check_within(dir, &commands, checks.timeout).await;
             Some(Rerun {
                 results,
                 error: None,
@@ -196,6 +194,17 @@ pub async fn apply(
     result: &str,
     state_path: &Path,
 ) -> Result<Outcome, CoreError> {
+    apply_with(dir, base, result, state_path, &ShellVerifier::default()).await
+}
+
+/// [`apply`] using a caller-supplied [`Verifier`] for post-apply check reruns.
+pub async fn apply_with(
+    dir: &Path,
+    base: &str,
+    result: &str,
+    state_path: &Path,
+    verifier: &dyn Verifier,
+) -> Result<Outcome, CoreError> {
     let mut state = State::read(state_path)?;
     if let Some(applied) = &state.applied
         && applied.result == result
@@ -207,7 +216,7 @@ pub async fn apply(
     // An earlier attempt was interrupted. Finish it first: the same result is resumed, and
     // an older one has to land before a later one can be described against it.
     if let Some(pending) = state.pending.clone() {
-        let resumed = resume(dir, state_path, &mut state).await?;
+        let resumed = resume(dir, state_path, &mut state, verifier).await?;
         if pending.result == result {
             return Ok(resumed);
         }
@@ -311,7 +320,7 @@ pub async fn apply(
         });
     }
     record_applied(&mut state, state_path, result, &merged, files.clone())?;
-    let rerun = rerun(dir, &own_changes).await;
+    let rerun = rerun(dir, &own_changes, verifier).await;
     Ok(Outcome::Applied {
         rerun,
         result: result.to_owned(),
@@ -322,7 +331,12 @@ pub async fn apply(
 }
 
 /// Finishes an interrupted apply recorded in `state`.
-async fn resume(dir: &Path, state_path: &Path, state: &mut State) -> Result<Outcome, CoreError> {
+async fn resume(
+    dir: &Path,
+    state_path: &Path,
+    state: &mut State,
+    verifier: &dyn Verifier,
+) -> Result<Outcome, CoreError> {
     let Some(pending) = state.pending.clone() else {
         return Ok(Outcome::AlreadyApplied {
             result: state
@@ -388,7 +402,7 @@ async fn resume(dir: &Path, state_path: &Path, state: &mut State) -> Result<Outc
         &pending.merged,
         files.clone(),
     )?;
-    let rerun = rerun(dir, &own_changes).await;
+    let rerun = rerun(dir, &own_changes, verifier).await;
     Ok(Outcome::Applied {
         rerun,
         result: pending.result,

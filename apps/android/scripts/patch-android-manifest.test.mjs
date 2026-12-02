@@ -43,7 +43,6 @@ test("patchManifestXml injects permissions, FileProvider, KeepAliveService idemp
     "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-    'android:usesCleartextTraffic="true"',
     'android:name=".ApkUpdateFileProvider"',
     'android:authorities="${applicationId}.apkupdate.fileprovider"',
     'android:resource="@xml/apk_update_paths"',
@@ -53,6 +52,7 @@ test("patchManifestXml injects permissions, FileProvider, KeepAliveService idemp
   ]) {
     assert.ok(once.includes(needle), `expected manifest to include ${needle}`);
   }
+  assert.ok(!once.includes("usesCleartextTraffic"), "expected manifest not to enable cleartext traffic");
   assert.equal(patchManifestXml(once), once);
 });
 

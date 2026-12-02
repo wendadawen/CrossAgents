@@ -30,6 +30,9 @@ impl Grant {
 /// `/v1/accounts/{id}`) requires: reading is read; changing is write, except what touches
 /// credentials or the hub's life, which is admin.
 pub fn required(method: &Method, pattern: &str) -> Level {
+    if let Some(level) = push_level(method, pattern) {
+        return level;
+    }
     let admin = matches!(
         (method.as_str(), pattern),
         ("POST", "/v1/devices")
@@ -65,6 +68,20 @@ pub fn required(method: &Method, pattern: &str) -> Level {
         Level::Read
     } else {
         Level::Write
+    }
+}
+
+/// Web Push routes (`crate::transport::web_push`): reading the VAPID public key is read;
+/// managing push subscriptions and sending a test notification require write; any unknown
+/// `/v1/push/*` route fails closed to admin.
+fn push_level(method: &Method, pattern: &str) -> Option<Level> {
+    match (method.as_str(), pattern) {
+        ("GET", "/v1/push/vapid-key") => Some(Level::Read),
+        ("POST" | "DELETE", "/v1/push/subscriptions") | ("POST", "/v1/push/test") => {
+            Some(Level::Write)
+        }
+        _ if pattern == "/v1/push" || pattern.starts_with("/v1/push/") => Some(Level::Admin),
+        _ => None,
     }
 }
 
@@ -261,6 +278,42 @@ mod tests {
                 None,
                 "{pattern}"
             );
+        }
+    }
+
+    #[test]
+    fn push_routes_require_expected_device_levels() {
+        let routes = [
+            (Method::GET, "/v1/push/vapid-key", Level::Read),
+            (Method::POST, "/v1/push/subscriptions", Level::Write),
+            (Method::DELETE, "/v1/push/subscriptions", Level::Write),
+            (Method::POST, "/v1/push/test", Level::Write),
+            (Method::POST, "/v1/push/unknown", Level::Admin),
+        ];
+        for (method, pattern, expected) in &routes {
+            assert_eq!(required(method, pattern), *expected, "{method} {pattern}");
+            assert!(
+                refusal(&Grant::Agent, method, pattern).is_some(),
+                "agent token must be refused on {method} {pattern}"
+            );
+        }
+        for (level, expected) in [
+            (Level::Read, Level::Read),
+            (Level::Write, Level::Write),
+            (Level::Admin, Level::Admin),
+        ] {
+            let device = Grant::Device {
+                id: "dev-1".into(),
+                name: "iphone".into(),
+                level,
+            };
+            for (method, pattern, needed) in &routes {
+                assert_eq!(
+                    refusal(&device, method, pattern).is_none(),
+                    expected >= *needed,
+                    "{level:?} on {method} {pattern}"
+                );
+            }
         }
     }
 }

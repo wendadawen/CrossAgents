@@ -484,4 +484,15 @@ mod tests {
             assert_eq!(schema["type"], "object", "{}", tool.name);
         }
     }
+
+    #[test]
+    fn task_schema_keeps_extra_fields_optional_while_task_id_schema_requires_them() {
+        let optional = schema::task_schema(json!({ "notes": { "type": "string" } }));
+        assert_eq!(optional["required"], json!(["task"]));
+        assert!(optional["properties"].get("notes").is_some());
+
+        let required = schema::task_id_schema(json!({ "reason": { "type": "string" } }));
+        assert_eq!(required["required"], json!(["task_id", "reason"]));
+        assert!(required["properties"].get("reason").is_some());
+    }
 }

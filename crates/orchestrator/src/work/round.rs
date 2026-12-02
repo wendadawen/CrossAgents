@@ -16,20 +16,11 @@ struct ScheduledRoundGuard {
 
 impl Drop for ScheduledRoundGuard {
     fn drop(&mut self) {
-        self.orchestrator
-            .scheduled_rounds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.key);
+        crate::engine::lock_unpoisoned(&self.orchestrator.scheduled_rounds).remove(&self.key);
     }
 }
 
 impl Orchestrator {
-    #[cfg(not(test))]
-    pub(crate) fn round_wait_limit(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(120)
-    }
-
     pub(crate) async fn run_next(
         self: &std::sync::Arc<Self>,
         caller: &Agent,
@@ -69,12 +60,7 @@ impl Orchestrator {
         {
             let key = (work, run.id);
             let scheduled = json!({ "work_id": work, "source_run_id": run.id, "status": "scheduled", "message": "The next round will start after this turn ends and the lead is idle. This schedule is not persistent: if the hub restarts, call run_next again after it restarts." });
-            if !self
-                .scheduled_rounds
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key)
-            {
+            if !crate::engine::lock_unpoisoned(&self.scheduled_rounds).insert(key) {
                 return Ok(scheduled);
             }
             let registration = ScheduledRoundGuard {

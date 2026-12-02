@@ -127,12 +127,12 @@ impl Devices {
         id: &str,
         level: DeviceLevel,
     ) -> Result<Device, CoreError> {
-        let mut cache = self.cache.lock().await;
         let device = store.set_device_level(id, level).await?;
+        let mut cache = self.cache.lock().await;
         cache.generation += 1;
         for entry in cache.entries.values_mut() {
             if entry.device.id == id {
-                entry.device.level = level;
+                entry.device.level = device.level;
             }
         }
         Ok(device)
@@ -143,8 +143,8 @@ impl Devices {
         id: &str,
         name: &str,
     ) -> Result<Device, CoreError> {
-        let mut cache = self.cache.lock().await;
         let device = store.rename_device(id, name).await?;
+        let mut cache = self.cache.lock().await;
         cache.generation += 1;
         for entry in cache.entries.values_mut() {
             if entry.device.id == id {
@@ -154,8 +154,8 @@ impl Devices {
         Ok(device)
     }
     pub async fn revoke(&self, store: &dyn Store, id: &str) -> Result<(Device, bool), CoreError> {
+        let result = store.revoke_device(id).await?;
         let mut cache = self.cache.lock().await;
-        let device = store.revoke_device(id).await?;
         cache.generation += 1;
         cache.entries.retain(|_, entry| {
             if entry.device.id == id {
@@ -165,7 +165,7 @@ impl Devices {
                 true
             }
         });
-        Ok(device)
+        Ok(result)
     }
     pub async fn cancellation(&self, id: &str) -> Option<CancellationToken> {
         self.cache
@@ -175,5 +175,56 @@ impl Devices {
             .values()
             .find(|e| e.device.id == id)
             .map(|e| e.cancel.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use crossagents_store_sqlite::SqliteStore;
+
+    #[tokio::test]
+    async fn mutations_update_cache_generation_and_revoke_cancels() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        let device = Device {
+            id: "dev-1".into(),
+            name: "phone".into(),
+            level: DeviceLevel::Read,
+            created_at: Utc::now(),
+            last_seen_at: None,
+            revoked_at: None,
+            os: None,
+        };
+        let token = "cad_test_token_123";
+        store.insert_device(&device, &hash(token)).await.unwrap();
+
+        let devices = Devices::default();
+        let (authed, cancel) = devices.authenticate(&store, token).await.unwrap().unwrap();
+        assert_eq!(authed.level, DeviceLevel::Read);
+        assert!(!cancel.is_cancelled());
+
+        let updated = devices
+            .set_level(&store, "dev-1", DeviceLevel::Write)
+            .await
+            .unwrap();
+        assert_eq!(updated.level, DeviceLevel::Write);
+        assert_eq!(
+            devices.authenticate(&store, token).await.unwrap().unwrap().0.level,
+            DeviceLevel::Write
+        );
+
+        let renamed = devices.rename(&store, "dev-1", "tablet").await.unwrap();
+        assert_eq!(renamed.name, "tablet");
+        assert_eq!(
+            devices.authenticate(&store, token).await.unwrap().unwrap().0.name,
+            "tablet"
+        );
+
+        let (_revoked, changed) = devices.revoke(&store, "dev-1").await.unwrap();
+        assert!(changed);
+        assert!(cancel.is_cancelled());
+        assert!(devices.cancellation("dev-1").await.is_none());
+        assert!(devices.authenticate(&store, token).await.unwrap().is_none());
     }
 }

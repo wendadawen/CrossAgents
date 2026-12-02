@@ -275,7 +275,7 @@ impl Accounts {
             .filter(|s| !s.is_empty())
             .unwrap_or(&current.label)
             .to_owned();
-        // Checked before anything changes; the key is stored first and the rest follows.
+        // Checked before anything changes; the key is stored only after all validations pass.
         let (api, new_key) = match &req.api {
             Some(change) => {
                 let (api, key) = updated_api(&current, change)?;
@@ -283,12 +283,49 @@ impl Accounts {
             }
             None => (current.api.clone(), None),
         };
+        let renaming = new_id != current.id;
+        let managed_old = self.root.join(id);
+        let rename_target = if renaming {
+            validate_slug(&new_id)?;
+            if self.logins.lock().await.contains_key(id) {
+                return Err(CoreError::Conflict(
+                    "该账号正在登录中，请先完成登录再修改账号 ID".into(),
+                ));
+            }
+            for agent in self.store().list_agents().await? {
+                if agent.status == AgentStatus::Running
+                    && self.account_for(&agent).await.as_deref() == Some(id)
+                {
+                    return Err(CoreError::Conflict(format!(
+                        "账号正被运行中的会话「{}」使用，请先停止该会话再修改账号 ID",
+                        agent.name
+                    )));
+                }
+            }
+            if self.store().get_account(&new_id).await.is_ok() {
+                return Err(CoreError::Conflict(format!("账号 ID {new_id:?} 已存在")));
+            }
+            if same_path(&current.home, &managed_old) {
+                let new_home = self.root.join(&new_id);
+                if new_home.exists() {
+                    return Err(CoreError::Conflict(format!(
+                        "目标账号目录已存在：{}",
+                        new_home.display()
+                    )));
+                }
+                Some(new_home)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if let Some(key) = &new_key {
             crossagents_core::write_api_key(&current.home, key)
                 .map_err(|e| CoreError::Storage(format!("cannot store the key: {e}")))?;
         }
 
-        if new_id == current.id {
+        if !renaming {
             let mut updated = current;
             updated.label = new_label;
             updated.api = api;
@@ -310,40 +347,12 @@ impl Accounts {
             return Ok(updated);
         }
 
-        validate_slug(&new_id)?;
-        if self.logins.lock().await.contains_key(id) {
-            return Err(CoreError::Conflict(
-                "该账号正在登录中，请先完成登录再修改账号 ID".into(),
-            ));
-        }
-        for agent in self.store().list_agents().await? {
-            if agent.status == AgentStatus::Running
-                && self.account_for(&agent).await.as_deref() == Some(id)
-            {
-                return Err(CoreError::Conflict(format!(
-                    "账号正被运行中的会话「{}」使用，请先停止该会话再修改账号 ID",
-                    agent.name
-                )));
-            }
-        }
-        if self.store().get_account(&new_id).await.is_ok() {
-            return Err(CoreError::Conflict(format!("账号 ID {new_id:?} 已存在")));
-        }
-
-        let managed_old = self.root.join(id);
         let mut updated = current.clone();
         updated.id = new_id.clone();
         updated.label = new_label;
         updated.api = api;
         let mut renamed_dir: Option<(PathBuf, PathBuf)> = None;
-        if same_path(&current.home, &managed_old) {
-            let new_home = self.root.join(&new_id);
-            if new_home.exists() {
-                return Err(CoreError::Conflict(format!(
-                    "目标账号目录已存在：{}",
-                    new_home.display()
-                )));
-            }
+        if let Some(new_home) = rename_target {
             if current.home.exists() {
                 std::fs::rename(&current.home, &new_home).map_err(|e| {
                     CoreError::Storage(format!("无法重命名账号目录：{}", e))

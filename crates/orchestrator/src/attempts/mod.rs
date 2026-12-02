@@ -229,9 +229,9 @@ pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>
         open.ended_at = Some(Utc::now());
         open.note = Some("a new run started".into());
     }
-    let index = task.runs.len() as u32 + 1;
+    let idx = task.runs.len();
     task.runs.push(TaskRun {
-        index,
+        index: idx as u32 + 1,
         started_at: Utc::now(),
         ended_at: None,
         outcome: TaskRunOutcome::Running,
@@ -240,7 +240,7 @@ pub fn begin(task: &mut Task, agent: Option<AgentId>, message: Option<MessageId>
         note: None,
         retried: false,
     });
-    task.runs.last_mut().expect("just pushed")
+    &mut task.runs[idx]
 }
 
 /// Closes the open run: how it ended, why, and whether a retry follows. `false` when there

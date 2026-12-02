@@ -22,10 +22,9 @@ use crate::engine::Orchestrator;
 
 /// Largest diff or file text a tool returns.
 pub(super) const READ_LIMIT: usize = 60 * 1024;
-/// `workspace_run`: default and longest time limit, and output kept.
+/// `workspace_run`: default and longest time limit.
 pub(super) const RUN_DEFAULT: Duration = Duration::from_secs(300);
 pub(super) const RUN_MAX: Duration = Duration::from_secs(1800);
-pub(super) const RUN_OUTPUT: usize = 64 * 1024;
 
 pub(super) fn clip(mut text: String, limit: usize) -> String {
     if text.len() > limit {

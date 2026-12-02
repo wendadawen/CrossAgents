@@ -191,14 +191,14 @@ impl Orchestrator {
             // Archived now: the caller removes the checkout (`finish_run`). Else it goes when
             // the archive lands; one that landed before it was marked is the caller's again.
             if !self.host.archive_agent_after_turn(agent).await? {
-                self.leaving.lock().unwrap().insert(agent);
+                crate::engine::lock_unpoisoned(&self.leaving).insert(agent);
                 let archived = self
                     .store
                     .get_agent(agent)
                     .await
                     .is_ok_and(|a| a.archived_at.is_some());
                 if archived {
-                    self.leaving.lock().unwrap().remove(&agent);
+                    crate::engine::lock_unpoisoned(&self.leaving).remove(&agent);
                 }
             }
             return Ok(());

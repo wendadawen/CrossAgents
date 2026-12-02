@@ -106,11 +106,17 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
         }
     }
     let bytes = rest.as_bytes();
-    if bytes.len() < 4 || !bytes[..4].eq_ignore_ascii_case(b"<svg") {
+    let Some(prefix) = bytes.get(..4) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case(b"<svg") {
         return false;
     }
     // `<svg>` or `<svg …`, not `<svgfoo`.
-    matches!(bytes[4], b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | 0x0c)
+    matches!(
+        bytes.get(4).copied(),
+        Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | 0x0c)
+    )
 }
 
 /// Where `input` points, if it is inside the agent's working directory `root` or the system
@@ -206,6 +212,16 @@ mod tests {
         ));
         assert!(!ImageType::Svg.matches(b"<svgfoo>"));
         assert!(!ImageType::Svg.matches(b"{\"not\": \"an svg\"}"));
+    }
+
+    #[test]
+    fn truncated_svg_prefix_does_not_panic() {
+        assert!(!ImageType::Svg.matches(b"<svg"));
+        assert!(!ImageType::Svg.matches(b"<SVG"));
+        assert!(!ImageType::Svg.matches(b"  <svg"));
+        assert!(!ImageType::Svg.matches(b"<?xml version=\"1.0\"?><svg"));
+        assert!(ImageType::Svg.matches(b"<svg "));
+        assert!(ImageType::Svg.matches(b"<svg>"));
     }
 
     #[test]

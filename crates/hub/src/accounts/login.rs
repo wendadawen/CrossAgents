@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use crossagents_api_types::LoginStarted;
 use crossagents_core::process::{NoWindow, Tree, spawn_tree};
 use crossagents_core::{Account, AccountProvider, CoreError, EgressPolicy, EventKind};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
 use super::status::record_status;
 use super::{Accounts, LOGIN_LIMIT, LOGIN_URL_WAIT, SERVE_LOGIN_POLL, SERVE_READY_WAIT};
@@ -25,6 +25,57 @@ impl LoginProcess {
     pub(super) fn kill(&mut self) {
         self.tree.end();
         let _ = self.child.start_kill();
+    }
+}
+
+/// Ensures a reserved `self.logins` slot is removed and its child killed if the login setup
+/// fails or is cancelled before the background watcher takes ownership.
+struct LoginSlotGuard {
+    logins: Arc<Mutex<HashMap<String, LoginProcess>>>,
+    id: String,
+    pid: Option<u32>,
+    disarmed: bool,
+}
+
+impl LoginSlotGuard {
+    fn new(logins: Arc<Mutex<HashMap<String, LoginProcess>>>, id: String, pid: Option<u32>) -> Self {
+        Self {
+            logins,
+            id,
+            pid,
+            disarmed: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for LoginSlotGuard {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let logins = Arc::clone(&self.logins);
+        let id = std::mem::take(&mut self.id);
+        let pid = self.pid;
+        if let Ok(mut map) = logins.try_lock() {
+            if map.get(&id).is_some_and(|l| l.child.id() == pid)
+                && let Some(mut login) = map.remove(&id)
+            {
+                login.kill();
+            }
+        } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut map = logins.lock().await;
+                if map.get(&id).is_some_and(|l| l.child.id() == pid)
+                    && let Some(mut login) = map.remove(&id)
+                {
+                    login.kill();
+                }
+            });
+        }
     }
 }
 
@@ -119,12 +170,21 @@ impl Accounts {
             .map_err(|e| CoreError::Agent(format!("cannot start `{display}`: {e}")))?;
         let mut lines_rx = output_lines(&mut child);
         let process = LoginProcess { child, tree };
+        let pid = process.child.id();
+        {
+            let mut logins = self.logins.lock().await;
+            if let Some(mut old) = logins.insert(id.to_owned(), process) {
+                old.kill();
+            }
+        }
+        let mut guard = LoginSlotGuard::new(self.logins.clone(), id.to_owned(), pid);
         if let Some(page) = login.serves.clone() {
             return self
                 .serve_login(
                     account,
                     provider.clone(),
-                    process,
+                    pid,
+                    guard,
                     lines_rx,
                     Some(page),
                     display,
@@ -135,11 +195,9 @@ impl Accounts {
         // account to watch.
         if login.opens_browser {
             return self
-                .serve_login(account, provider.clone(), process, lines_rx, None, display)
+                .serve_login(account, provider.clone(), pid, guard, lines_rx, None, display)
                 .await;
         }
-        let pid = process.child.id();
-        self.logins.lock().await.insert(id.to_owned(), process);
 
         let mut url = None;
         let mut tail = Vec::new();
@@ -166,6 +224,7 @@ impl Accounts {
         let provider = self.provider(&account.provider)?.clone();
         let logins = self.logins.clone();
         let statuses = self.statuses.clone();
+        guard.disarm();
         tokio::spawn(async move {
             let mut rest = Vec::new();
             let limit = tokio::time::sleep(LOGIN_LIMIT);
@@ -229,11 +288,13 @@ impl Accounts {
     /// `page` is `None` for a tool that opens the browser itself
     /// (`LoginCommand::opens_browser`): nothing to wait for and nothing to show, so the
     /// watching starts at once.
+    #[allow(clippy::too_many_arguments)]
     async fn serve_login(
         &self,
         account: Account,
         provider: Arc<dyn AccountProvider>,
-        mut login: LoginProcess,
+        pid: Option<u32>,
+        mut guard: LoginSlotGuard,
         lines: mpsc::UnboundedReceiver<String>,
         page: Option<String>,
         display: String,
@@ -248,7 +309,14 @@ impl Accounts {
                 None => break,
                 Some(_) => {}
             }
-            if let Ok(Some(exit)) = login.child.try_wait() {
+            let exit_status = {
+                let mut logins = self.logins.lock().await;
+                let Some(login) = logins.get_mut(&id).filter(|l| l.child.id() == pid) else {
+                    return Err(CoreError::Conflict("登录已被取消或被新的登录请求替换".into()));
+                };
+                login.child.try_wait().ok().flatten()
+            };
+            if let Some(exit) = exit_status {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 return Err(CoreError::Agent(format!(
                     "`{display}` stopped ({exit}) before serving its login page{}",
@@ -256,7 +324,6 @@ impl Accounts {
                 )));
             }
             if Instant::now() >= deadline {
-                login.kill();
                 return Err(CoreError::Agent(format!(
                     "`{display}` did not serve its login page within {} s{}",
                     SERVE_READY_WAIT.as_secs(),
@@ -265,14 +332,21 @@ impl Accounts {
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
+        if !self
+            .logins
+            .lock()
+            .await
+            .get(&id)
+            .is_some_and(|l| l.child.id() == pid)
+        {
+            return Err(CoreError::Conflict("登录已被取消或被新的登录请求替换".into()));
+        }
         let was_logged_in = self
             .statuses
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&id)
             .is_some_and(|(_, status)| status.logged_in);
-        let pid = login.child.id();
-        self.logins.lock().await.insert(id.clone(), login);
         self.bus
             .publish(EventKind::AccountLoginPending {
                 id: id.clone(),
@@ -284,6 +358,7 @@ impl Accounts {
         let logins = self.logins.clone();
         let statuses = self.statuses.clone();
         let shown = display.clone();
+        guard.disarm();
         tokio::spawn(async move {
             let started = Instant::now();
             let mut seen_logged_out = !was_logged_in;
@@ -375,7 +450,9 @@ fn keep_tail(mut lines: mpsc::UnboundedReceiver<String>) -> Tail {
     let kept = tail.clone();
     tokio::spawn(async move {
         while let Some(line) = lines.recv().await {
-            let mut kept = kept.lock().unwrap();
+            let mut kept = kept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if kept.len() == 5 {
                 kept.pop_front();
             }
@@ -387,7 +464,9 @@ fn keep_tail(mut lines: mpsc::UnboundedReceiver<String>) -> Tail {
 
 /// `:\n<last lines>`, or nothing when the tool said nothing.
 fn tail_text(tail: &Tail) -> String {
-    let tail = tail.lock().unwrap();
+    let tail = tail
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if tail.is_empty() {
         String::new()
     } else {
@@ -416,4 +495,36 @@ pub(super) fn find_url(line: &str) -> Option<String> {
 /// On Windows a bare program name does not find `npx.cmd`; search `PATH`.
 fn resolve_program(program: &str) -> PathBuf {
     crossagents_drivers::process::resolve_program(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn login_slot_guard_cleans_up_un_disarmed_process_on_drop() {
+        let logins = Arc::new(Mutex::new(HashMap::new()));
+        let mut cmd = if cfg!(windows) {
+            let mut c = tokio::process::Command::new("cmd.exe");
+            c.args(["/c", "ping -n 6 127.0.0.1 > nul"]);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sleep");
+            c.arg("5");
+            c
+        };
+        let (child, tree) = spawn_tree(&mut cmd).unwrap();
+        let pid = child.id();
+        logins
+            .lock()
+            .await
+            .insert("acct-1".into(), LoginProcess { child, tree });
+        {
+            let _guard = LoginSlotGuard::new(logins.clone(), "acct-1".into(), pid);
+        }
+        assert!(
+            !logins.lock().await.contains_key("acct-1"),
+            "dropping LoginSlotGuard must remove the reserved slot"
+        );
+    }
 }

@@ -394,7 +394,9 @@ async fn rerun_selects_only_matching_checks_and_reports_failure() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("crossagents.toml"),
         "[run]\nchecks = [{ command = 'exit 1', paths = ['src'] }, { command = 'exit 0', paths = ['other'] }]\n").unwrap();
-    let report = rerun(dir.path(), &["src/a.rs".into()]).await.unwrap();
+    let report = rerun(dir.path(), &["src/a.rs".into()], &crate::verify::ShellVerifier::default())
+        .await
+        .unwrap();
     assert_eq!(report.results.len(), 1);
     assert_eq!(report.results[0].command, "exit 1");
     assert!(!report.results[0].passed);
@@ -486,5 +488,64 @@ async fn a_workspace_below_the_repository_top_is_still_the_person_s() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
         "one\n"
+    );
+}
+
+struct RecordingVerifier {
+    seen: std::sync::Mutex<Vec<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl crate::verify::Verifier for RecordingVerifier {
+    async fn check(&self, _: &Path, commands: &[String]) -> Vec<crossagents_core::CheckResult> {
+        crate::engine::lock_unpoisoned(&self.seen).push(commands.to_vec());
+        commands
+            .iter()
+            .map(|c| crossagents_core::CheckResult {
+                command: c.clone(),
+                exit_code: Some(0),
+                passed: true,
+                output: "mocked".into(),
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn apply_with_uses_supplied_verifier_for_own_changes_rerun() {
+    let dir = repo();
+    std::fs::write(
+        dir.path().join("crossagents.toml"),
+        "[run]\nchecks = [{ command = 'false', paths = ['notes.txt'] }]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    git_out(dir.path(), &["add", "-A"]);
+    git_out(dir.path(), &["commit", "-q", "-m", "notes"]);
+    let base = snapshot_commit(dir.path(), "snapshot");
+    std::fs::write(dir.path().join("notes.txt"), "ONE\ntwo\nthree\n").unwrap();
+    let result = result_commit(dir.path(), &base, "worker");
+    std::fs::write(dir.path().join("notes.txt"), "one\ntwo\nTHREE\n").unwrap();
+
+    let verifier = RecordingVerifier {
+        seen: std::sync::Mutex::new(Vec::new()),
+    };
+    let outcome = apply_with(
+        dir.path(),
+        &base,
+        &result,
+        &dir.path().join("state.json"),
+        &verifier,
+    )
+    .await
+    .unwrap();
+    let Outcome::Applied { rerun, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    let report = rerun.expect("rerun expected for own_changes");
+    assert!(report.results.iter().all(|r| r.passed));
+    assert_eq!(
+        *crate::engine::lock_unpoisoned(&verifier.seen),
+        vec![vec!["false".to_owned()]]
     );
 }

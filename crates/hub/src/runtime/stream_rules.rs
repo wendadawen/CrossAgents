@@ -277,11 +277,6 @@ impl StreamRules {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.rules.is_empty()
-    }
-
     pub(super) fn turn_started(&mut self) {
         self.turn += 1;
         self.window.clear();
@@ -360,6 +355,13 @@ impl StreamRules {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+impl StreamRules {
+    pub(super) fn is_empty(&self) -> bool {
+        self.rules.is_empty()
     }
 }
 

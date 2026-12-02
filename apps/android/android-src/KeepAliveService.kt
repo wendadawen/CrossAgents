@@ -150,8 +150,12 @@ class KeepAliveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val title = latestTitle.ifBlank { intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "CrossAgents" } ?: "CrossAgents" }
-        val text = latestText.ifBlank { intent.getStringExtra(EXTRA_TEXT)?.ifBlank { "已保持后台连接" } ?: "已保持后台连接" }
+        val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+            ?: latestTitle.ifBlank { "CrossAgents" }
+        val text = intent.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+            ?: latestText.ifBlank { "已保持后台连接" }
+        latestTitle = title
+        latestText = text
         val notification = buildNotification(this, title, text)
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING

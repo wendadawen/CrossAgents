@@ -452,7 +452,16 @@ impl Runtime {
         self.announce_delivery(agent.id).await;
         Ok(())
     }
+}
 
+#[async_trait::async_trait]
+impl crate::accounts::AgentStopper for Runtime {
+    async fn stop_agent(&self, id: AgentId) -> Result<(), CoreError> {
+        self.stop(id).await
+    }
+}
+
+impl Runtime {
     /// Ends the agent's session so that its next message opens a new one: how a new round's
     /// lead starts. The conversation stays in the transcript and the event log, under the old
     /// session id. Busy only while a turn runs: messages waiting in the queue are not left

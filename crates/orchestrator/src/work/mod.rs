@@ -51,7 +51,8 @@ impl Orchestrator {
         members: Vec<AgentId>,
         worker: Option<AgentId>,
     ) -> Result<Work, CoreError> {
-        let work = self.store().get_work(id).await?;
+        let _work_guard = self.lock_card(&format!("work:{id}")).await;
+        let mut work = self.store().get_work(id).await?;
         let mut team: Vec<AgentId> = Vec::new();
         for member in members {
             if !team.contains(&member) {
@@ -76,7 +77,6 @@ impl Orchestrator {
                 )));
             }
         }
-        let mut work = self.store().get_work(id).await?;
         work.team = team.clone();
         work.updated_at = Utc::now();
         self.store().update_work(&work).await?;
@@ -227,6 +227,7 @@ impl Orchestrator {
         id: WorkId,
         agent: AgentId,
     ) -> Result<(), CoreError> {
+        let _work_guard = self.lock_card(&format!("work:{id}")).await;
         let mut work = self.store().get_work(id).await?;
         if !work.team.contains(&agent) {
             work.team.push(agent);

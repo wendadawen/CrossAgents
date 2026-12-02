@@ -582,3 +582,119 @@ async fn uncommitted_work_after_a_pass_is_checked_again_even_with_the_same_summa
     assert_eq!(*f.checks.rounds.lock().await, 2);
 }
 
+#[tokio::test]
+async fn concurrent_finish_is_idempotent_and_emits_one_notice() {
+    let f = Fixture::new(&[]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Merged;
+    f.store.update_task(&task).await.unwrap();
+
+    // Hold the run lock while both finish calls pass the pre-lock check and queue at self.lock(id).
+    let guard = f.orchestrator.lock_run(f.run.id).await;
+    let o1 = f.orchestrator.clone();
+    let o2 = f.orchestrator.clone();
+    let id = f.run.id;
+    let h1 = tokio::spawn(async move { o1.finish(id, Some("first".into()), false).await });
+    let h2 = tokio::spawn(async move { o2.finish(id, Some("second".into()), false).await });
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    drop(guard);
+
+    let r1 = h1.await.unwrap().unwrap();
+    let r2 = h2.await.unwrap().unwrap();
+    assert!(r1.status.is_terminal());
+    assert!(r2.status.is_terminal());
+    assert_eq!(r1.status, r2.status);
+    assert_eq!(r1.summary, r2.summary);
+
+    let notices: Vec<_> = f
+        .store
+        .list_human_items(false)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|i| {
+            i.run_id == Some(id) && i.kind == crossagents_core::HumanItemKind::Notice
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "expected exactly one closing notice: {notices:?}");
+}
+
+#[tokio::test]
+async fn reply_closes_question_begins_new_attempt_run() {
+    let f = Fixture::new(&[]).await;
+    let asked = f
+        .orchestrator
+        .ask(&f.worker, f.task.id, "which format?".into())
+        .await
+        .unwrap();
+    let question_id: crossagents_core::MessageId =
+        serde_json::from_value(asked["question_id"].clone()).unwrap();
+    assert_eq!(f.task().await.status, TaskStatus::WaitingAnswer);
+
+    f.orchestrator
+        .reply_closes_question(&f.lead, question_id)
+        .await;
+
+    let task = f.task().await;
+    assert_eq!(task.status, TaskStatus::Running);
+    assert!(task.report.question.is_none());
+    assert!(task.report.question_message.is_none());
+    assert_eq!(
+        task.runs.last().map(|r| r.outcome),
+        Some(crossagents_core::TaskRunOutcome::Running)
+    );
+    assert_eq!(task.runs.last().and_then(|r| r.agent), Some(f.worker.id));
+}
+
+#[tokio::test]
+async fn task_progress_rejects_terminal_task() {
+    let f = Fixture::new(&[]).await;
+    let mut task = f.task().await;
+    task.status = TaskStatus::Merged;
+    f.store.update_task(&task).await.unwrap();
+
+    let err = f
+        .orchestrator
+        .task_progress(&f.worker, json!({ "task": "a", "text": "still going" }))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, crossagents_core::CoreError::Conflict(_)),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn run_spawn_rejects_vendor_word_name() {
+    let f = Fixture::new(&[]).await;
+    let err = f
+        .orchestrator
+        .agent_spawn(&f.lead, json!({ "name": "claude" }))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, crossagents_core::CoreError::Conflict(ref msg) if msg.contains("vendor or model word")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn workspace_run_uses_orchestrator_verifier() {
+    let f = Fixture::new(&[]).await;
+    let out = f
+        .orchestrator
+        .workspace_run(
+            &f.lead,
+            json!({ "task": "a", "command": "echo check-via-verifier" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["passed"], true);
+    assert_eq!(
+        f.checks.seen.lock().await.as_slice(),
+        &[vec!["echo check-via-verifier".to_owned()]]
+    );
+}
+

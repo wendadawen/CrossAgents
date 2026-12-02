@@ -159,7 +159,7 @@ function drive(action) {
       return null;
     };
 
-    const walkInteractive = (root, out, state, depth = 0) => {
+    const walkInteractive = (root, out, state, depth = 0, limit = MAX_REFS) => {
       if (!root || depth > 10) return;
       const stack = [];
       const children = root.children || [];
@@ -174,20 +174,30 @@ function drive(action) {
 
         if (el.matches?.(INTERACTIVE) && isVisible(el)) {
           state.total++;
-          if (out.length < MAX_REFS) out.push(el);
+          if (out.length < limit) out.push(el);
         }
         if (el.shadowRoot) {
-          walkInteractive(el.shadowRoot, out, state, depth + 1);
+          walkInteractive(el.shadowRoot, out, state, depth + 1, limit);
         }
         if (el.tagName === "IFRAME" && isVisible(el)) {
           try {
             const doc = el.contentDocument;
-            if (doc?.body) walkInteractive(doc.body, out, state, depth + 1);
+            if (doc?.body) walkInteractive(doc.body, out, state, depth + 1, limit);
           } catch {}
         }
         const kids = el.children;
         for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
       }
+    };
+
+    const resolveRefNode = (ref) => {
+      const num = Number(ref);
+      if (!Number.isInteger(num) || num <= 0) {
+        throw new Error("无效的元素引用编号（ref 必须为正整数）");
+      }
+      const node = window[TAG]?.[num - 1];
+      if (!node?.isConnected) throw new Error("页面已变化，请重新获取页面快照");
+      return node;
     };
 
     const collectVisibleText = (root) => {
@@ -487,8 +497,7 @@ function drive(action) {
     if (action.action === "scroll") {
       const dy = Number(action.dy) || 0;
       if (action.reference != null) {
-        const node = window[TAG]?.[action.reference - 1];
-        if (!node?.isConnected) throw new Error("页面已变化，请重新获取页面快照");
+        const node = resolveRefNode(action.reference);
         let target = node;
         while (target && !isScrollable(target)) {
           target = target.parentElement || target.getRootNode?.()?.host || null;
@@ -537,7 +546,7 @@ function drive(action) {
           }
         } else if (spec.key === "Tab" && !spec.ctrlKey && !spec.altKey && !spec.metaKey) {
           const focusables = [];
-          walkInteractive(document.body || document.documentElement, focusables, { total: 0 });
+          walkInteractive(document.body || document.documentElement, focusables, { total: 0 }, 0, Infinity);
           const enabled = focusables.filter((el) => !isDisabled(el) && el.tabIndex >= 0);
           if (enabled.length) {
             const idx = enabled.indexOf(target);
@@ -564,8 +573,7 @@ function drive(action) {
       return { ok: true };
     }
 
-    let node = window[TAG]?.[action.reference - 1];
-    if (!node?.isConnected) throw new Error("页面已变化，请重新获取页面快照");
+    let node = resolveRefNode(action.reference);
 
     if (action.action === "click") {
       if (isDisabled(node)) throw new Error("该元素当前处于禁用状态（disabled）");
@@ -669,16 +677,25 @@ function drive(action) {
           sel.removeAllRanges();
           sel.addRange(range);
         }
-        const before = node.textContent || "";
-        node.dispatchEvent(new win.InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
+        const beforeHtml = node.innerHTML;
+        const beforeText = node.textContent || "";
+        const notCanceled = node.dispatchEvent(new win.InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
         let inserted = false;
-        try {
-          if (typeof doc.execCommand === "function") {
-            inserted = doc.execCommand("insertText", false, text);
-          }
-        } catch {}
-        const expected = clear ? text : `${before}${text}`;
-        if (!inserted || (node.textContent || "") !== expected) {
+        if (notCanceled) {
+          try {
+            if (typeof doc.execCommand === "function") {
+              inserted = clear && text === ""
+                ? doc.execCommand("delete", false)
+                : doc.execCommand("insertText", false, text);
+            }
+          } catch {}
+        }
+        const expected = clear ? text : `${beforeText}${text}`;
+        const afterHtml = node.innerHTML;
+        const afterText = node.textContent || "";
+        const domChanged = afterHtml !== beforeHtml || afterText !== beforeText;
+        const matchesExpected = afterText.replace(/\u00a0/g, " ") === expected;
+        if (notCanceled && !inserted && !domChanged && !matchesExpected) {
           node.textContent = expected;
           node.dispatchEvent(new win.InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text }));
         }

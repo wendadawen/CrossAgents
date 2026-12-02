@@ -81,7 +81,6 @@ pub struct WebPushService {
     key_pair: ES256KeyPair,
     public_key: String,
     subs: Mutex<Vec<PushSubscriptionRecord>>,
-    client: reqwest::Client,
 }
 
 impl WebPushService {
@@ -100,14 +99,12 @@ impl WebPushService {
                 generate_vapid_pair()
             });
         let subs = load_subscriptions(&home.join("web-push-subscriptions.json"));
-        let client = build_http_client();
         Self {
             home: home.to_path_buf(),
             network,
             key_pair,
             public_key,
             subs: Mutex::new(subs),
-            client,
         }
     }
 
@@ -217,7 +214,9 @@ impl WebPushService {
                         });
                         let svc = Arc::clone(&self);
                         tokio::spawn(async move {
-                            let _ = svc.broadcast(&payload.to_string(), None).await;
+                            if let Err(err) = svc.broadcast(&payload.to_string(), None).await {
+                                tracing::warn!(error = %err, "web_push: broadcast aborted due to proxy/client error");
+                            }
                         });
                     }
                     EventKind::DeviceRevoked { device } => {
@@ -235,7 +234,7 @@ impl WebPushService {
             "body": "推送通道已就绪：之后有待办审批会第一时间在锁屏提醒你。",
             "tag": "crossagents-test",
         });
-        let (sent, failed) = self.broadcast(&payload.to_string(), endpoint).await;
+        let (sent, failed) = self.broadcast(&payload.to_string(), endpoint).await?;
         if sent == 0 && failed == 0 {
             return Err("当前没有已注册的推送订阅，请先开启通知开关".into());
         }
@@ -254,7 +253,11 @@ impl WebPushService {
             .map_err(|e| format!("构造 Web Push 密文失败：{e}"))
     }
 
-    async fn broadcast(&self, payload: &str, only_endpoint: Option<&str>) -> (usize, usize) {
+    async fn broadcast(
+        &self,
+        payload: &str,
+        only_endpoint: Option<&str>,
+    ) -> Result<(usize, usize), String> {
         let targets: Vec<PushSubscriptionRecord> = {
             let subs = self.subs.lock().await;
             subs.iter()
@@ -263,29 +266,20 @@ impl WebPushService {
                 .collect()
         };
         if targets.is_empty() {
-            return (0, 0);
+            return Ok((0, 0));
         }
 
-        let client = {
-            let proxy = self
-                .network
-                .as_ref()
-                .and_then(|n| crate::transport::link::resolve_proxy(n.default_proxy().as_deref()))
-                .or_else(crate::transport::link::hub_proxy);
-            match crossagents_plugins::http_client_for_proxy_async(
-                proxy.as_deref(),
-                Duration::from_secs(15),
-                None,
-            )
-            .await
-            {
-                Ok(c) => c,
-                Err(err) => {
-                    tracing::warn!(error = %err, "web_push: falling back to startup HTTP client");
-                    self.client.clone()
-                }
-            }
-        };
+        let proxy = self
+            .network
+            .as_ref()
+            .and_then(|n| crate::transport::link::resolve_proxy(n.default_proxy().as_deref()))
+            .or_else(crate::transport::link::hub_proxy);
+        let client = crossagents_plugins::http_client_for_proxy_async(
+            proxy.as_deref(),
+            Duration::from_secs(15),
+            None,
+        )
+        .await?;
 
         let mut sent = 0usize;
         let mut failed = 0usize;
@@ -337,19 +331,8 @@ impl WebPushService {
             self.save_subs(&subs);
         }
 
-        (sent, failed)
+        Ok((sent, failed))
     }
-}
-
-fn build_http_client() -> reqwest::Client {
-    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
-    if let Some(proxy_url) = crate::transport::link::hub_proxy()
-        && !crossagents_drivers::process::is_socks_proxy_url(&proxy_url)
-        && let Ok(proxy) = reqwest::Proxy::all(&proxy_url)
-    {
-        builder = builder.proxy(proxy);
-    }
-    builder.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn generate_vapid_pair() -> (ES256KeyPair, String) {
@@ -534,5 +517,29 @@ mod tests {
 
         svc2.remove_device("dev-iphone").await;
         assert_eq!(svc2.unsubscribe(&endpoint).await, 0);
+    }
+
+    #[tokio::test]
+    async fn send_test_fails_closed_when_proxy_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let net_path = dir.path().join("network.json");
+        std::fs::write(&net_path, r#"{"default_proxy":"not-a-valid-proxy"}"#).unwrap();
+        let network = Arc::new(crate::network::NetworkService::load(net_path, false));
+        let svc = WebPushService::with_network(dir.path(), network);
+
+        let client_kp = ES256KeyPair::generate();
+        let client_pub = derive_uncompressed_public_key(&client_kp.to_bytes()).unwrap();
+        let client_auth = URL_SAFE_NO_PAD.encode([9u8; 16]);
+        svc.subscribe(
+            None,
+            "https://web.push.apple.com/QFailClosedTest".into(),
+            client_pub,
+            client_auth,
+        )
+        .await
+        .unwrap();
+
+        let err = svc.send_test(None).await.unwrap_err();
+        assert!(!err.is_empty(), "expected proxy error, got empty");
     }
 }

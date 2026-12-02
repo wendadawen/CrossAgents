@@ -12,7 +12,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State as HttpState},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -105,6 +105,7 @@ fn authorize_request_host(
 }
 
 pub struct Chrome {
+    app: AppHandle,
     directory: PathBuf,
     authorization: String,
     state: Mutex<Queue>,
@@ -162,6 +163,7 @@ impl Chrome {
             ),
         )?;
         let bridge = Arc::new(Self {
+            app: app.clone(),
             directory,
             authorization: format!("Bearer {key}"),
             state: Default::default(),
@@ -170,23 +172,35 @@ impl Chrome {
         });
         app.manage(bridge.clone());
         tauri::async_runtime::spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await else {
-                return;
+            let listener = match tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await {
+                Ok(listener) => listener,
+                Err(err) => {
+                    eprintln!(
+                        "[chrome] failed to bind Chrome extension bridge on 127.0.0.1:{PORT}: {err}"
+                    );
+                    return;
+                }
             };
             let router = Router::new()
                 .route("/poll", post(poll).options(preflight))
                 .route("/reply", post(reply).options(preflight))
                 .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
                 .with_state(bridge);
-            let _ = axum::serve(listener, router).await;
+            if let Err(err) = axum::serve(listener, router).await {
+                eprintln!("[chrome] Chrome extension bridge stopped unexpectedly: {err}");
+            }
         });
         Ok(())
+    }
+
+    fn internal_ports(&self) -> Vec<u16> {
+        crate::browser::internal_ports(&self.app)
     }
 
     pub(crate) fn reconcile_active_host(&self, active_host: Option<&str>) {
         self.state
             .lock()
-            .expect("Chrome bridge")
+            .unwrap_or_else(|e| e.into_inner())
             .reconcile_host(active_host);
     }
 
@@ -196,7 +210,7 @@ impl Chrome {
             .and_then(|tab| tab.strip_prefix("chrome:"))
             .and_then(|id| id.parse::<u32>().ok())
             .ok_or("请选择已连接的 Chrome 标签页")?;
-        let state = self.state.lock().expect("Chrome bridge");
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !state.connected() || !state.tabs.iter().any(|tab| tab.raw_id == id) {
             return Err("Chrome 标签页已断开或已关闭".into());
         }
@@ -211,7 +225,7 @@ impl Chrome {
         let id = self.seq.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         {
-            let mut state = self.state.lock().expect("Chrome bridge");
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.host_id.as_deref() != Some(expected_host) {
                 return Err("主机已切换，Chrome 操作已取消".into());
             }
@@ -228,7 +242,7 @@ impl Chrome {
         self.notify.notify_one();
         let result = tokio::time::timeout(Duration::from_secs(18), receive).await;
         {
-            let mut state = self.state.lock().expect("Chrome bridge");
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.pending.remove(&id);
             state.commands.retain(|command| command["id"] != id);
         }
@@ -246,23 +260,22 @@ fn origin(headers: &HeaderMap) -> Option<&str> {
 
 fn cors(origin: &str, mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        origin.parse().expect("valid extension origin"),
-    );
+    if let Ok(value) = origin.parse() {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
-        "POST, OPTIONS".parse().unwrap(),
+        HeaderValue::from_static("POST, OPTIONS"),
     );
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
-        "Authorization, Content-Type".parse().unwrap(),
+        HeaderValue::from_static("Authorization, Content-Type"),
     );
     headers.insert(
         "access-control-allow-private-network",
-        "true".parse().unwrap(),
+        HeaderValue::from_static("true"),
     );
-    headers.insert(header::VARY, "Origin".parse().unwrap());
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
     response
 }
 
@@ -280,12 +293,12 @@ fn authorized<'a>(bridge: &Chrome, headers: &'a HeaderMap) -> Option<&'a str> {
         .then_some(origin)
 }
 
-fn browser_url(url: &str) -> bool {
+fn browser_url(url: &str, hub_ports: &[u16]) -> bool {
     reqwest::Url::parse(url).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && url
                 .host_str()
-                .is_some_and(|host| !is_internal_host(host, url.port()))
+                .is_some_and(|host| !is_internal_host(host, url.port_or_known_default(), hub_ports))
             && url.username().is_empty()
             && url.password().is_none()
     })
@@ -299,8 +312,9 @@ async fn poll(
     let Some(origin) = authorized(&bridge, &headers) else {
         return StatusCode::FORBIDDEN.into_response();
     };
+    let hub_ports = bridge.internal_ports();
     let mut commands = {
-        let mut state = bridge.state.lock().expect("Chrome bridge");
+        let mut state = bridge.state.lock().unwrap_or_else(|e| e.into_inner());
         state.last = Some(Instant::now());
         state.tabs = body
             .tabs
@@ -308,7 +322,7 @@ async fn poll(
             .take(200)
             .filter_map(|tab| {
                 let id = tab.id.filter(|id| *id > 0)?;
-                let url = tab.url.filter(|url| browser_url(url))?;
+                let url = tab.url.filter(|url| browser_url(url, &hub_ports))?;
                 let title = tab
                     .title
                     .filter(|title| !title.trim().is_empty())
@@ -329,14 +343,15 @@ async fn poll(
         commands = bridge
             .state
             .lock()
-            .expect("Chrome bridge")
+            .unwrap_or_else(|e| e.into_inner())
             .commands
             .drain(..)
             .collect();
     }
+    let hub_ports = bridge.internal_ports();
     cors(
         origin,
-        Json(json!({ "commands": commands })).into_response(),
+        Json(json!({ "commands": commands, "internalPorts": hub_ports })).into_response(),
     )
 }
 
@@ -348,7 +363,7 @@ async fn reply(
     let Some(origin) = authorized(&bridge, &headers) else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let mut state = bridge.state.lock().expect("Chrome bridge");
+    let mut state = bridge.state.lock().unwrap_or_else(|e| e.into_inner());
     state.last = Some(Instant::now());
     if let Some(send) = state.pending.remove(&reply.id) {
         let result = if reply.ok {
@@ -365,7 +380,7 @@ async fn reply(
 pub fn chrome_status(bridge: State<'_, Arc<Chrome>>, remote: State<'_, Remote>) -> Value {
     let active = remote.active_host_id();
     bridge.reconcile_active_host(active.as_deref());
-    let state = bridge.state.lock().expect("Chrome bridge");
+    let state = bridge.state.lock().unwrap_or_else(|e| e.into_inner());
     let connected = active.is_some() && state.connected();
     json!({ "connected": connected, "extensionDir": bridge.directory, "port": PORT, "tabs": if connected { &state.tabs[..] } else { &[] } })
 }
@@ -426,9 +441,10 @@ pub async fn chrome_action(
     bridge.reconcile_active_host(Some(&expected_host));
     let tool = input["tool"].as_str().ok_or("缺少 Chrome 操作")?;
     if tool == "browser_open" {
+        let hub_ports = bridge.internal_ports();
         let url = input["url"]
             .as_str()
-            .filter(|url| browser_url(url))
+            .filter(|url| browser_url(url, &hub_ports))
             .ok_or("请填写 HTTP 或 HTTPS 地址")?;
         let id = match input["tab"].as_str() {
             None | Some("chrome" | "chrome:new") => None,
@@ -533,13 +549,16 @@ mod tests {
 
     #[test]
     fn browser_url_rejects_file_and_internal_hosts() {
-        assert!(browser_url("https://example.com/app"));
-        assert!(browser_url("http://localhost:3000"));
-        assert!(!browser_url("file:///etc/passwd"));
-        assert!(!browser_url("file:///C:/Windows/win.ini"));
-        assert!(!browser_url("http://tauri.localhost/index.html"));
-        assert!(!browser_url("http://127.0.0.1:7422/poll"));
-        assert!(!browser_url("http://user:pass@example.com"));
+        let hub_ports = [49152];
+        assert!(browser_url("https://example.com/app", &hub_ports));
+        assert!(browser_url("http://localhost:3000", &hub_ports));
+        assert!(!browser_url("file:///etc/passwd", &hub_ports));
+        assert!(!browser_url("file:///C:/Windows/win.ini", &hub_ports));
+        assert!(!browser_url("http://tauri.localhost/index.html", &hub_ports));
+        assert!(!browser_url("http://127.0.0.1:7422/poll", &hub_ports));
+        assert!(!browser_url("http://0.0.0.0:1420/", &hub_ports));
+        assert!(!browser_url("http://[::]:49152/v1/agents", &hub_ports));
+        assert!(!browser_url("http://user:pass@example.com", &hub_ports));
     }
 
     #[test]

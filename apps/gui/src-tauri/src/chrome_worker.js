@@ -1,7 +1,63 @@
 const attached = new Set();
 const openedByAgent = new Set();
 const logs = new Map();
+const internalPorts = new Set([7422, 1420]);
 let polling = false;
+
+try {
+  const bridgePort = Number(new URL(BRIDGE).port);
+  if (bridgePort > 0) internalPorts.add(bridgePort);
+} catch {}
+
+function updateInternalPorts(ports) {
+  if (!Array.isArray(ports)) return;
+  internalPorts.clear();
+  internalPorts.add(7422);
+  internalPorts.add(1420);
+  try {
+    const bridgePort = Number(new URL(BRIDGE).port);
+    if (bridgePort > 0) internalPorts.add(bridgePort);
+  } catch {}
+  for (const p of ports) {
+    const n = Number(p);
+    if (Number.isInteger(n) && n > 0 && n <= 65535) internalPorts.add(n);
+  }
+}
+
+function isLoopbackOrUnspecifiedHost(host) {
+  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  return (
+    bare === "localhost" ||
+    bare === "0.0.0.0" ||
+    bare === "::1" ||
+    bare === "::" ||
+    /^127\./.test(bare) ||
+    /^::ffff:(?:127\.|0\.0\.0\.0|7f[0-9a-f]{2}:|0:0)/i.test(bare)
+  );
+}
+
+function assertAllowedUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl || "");
+  } catch {
+    throw new Error("仅可操作 HTTP 或 HTTPS 页面");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("仅可操作 HTTP 或 HTTPS 页面");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("禁止访问包含凭据的页面地址");
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (host === "tauri.localhost" || host === "ipc.localhost" || host === "crossagents-preview.localhost") {
+    throw new Error("禁止访问内部或受保护的本地地址");
+  }
+  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  if (internalPorts.has(port) && isLoopbackOrUnspecifiedHost(host)) {
+    throw new Error("禁止访问内部或受保护的本地地址");
+  }
+}
 
 function pushLog(tabId, level, text, ts) {
   const entries = logs.get(tabId) ?? [];
@@ -40,12 +96,14 @@ async function execute(command) {
   const tabId = command.tabId;
   switch (command.kind) {
     case "open": {
+      assertAllowedUrl(command.url);
       const tab = tabId
         ? await chrome.tabs.update(tabId, { url: command.url, active: true })
         : await chrome.tabs.create({ url: command.url, active: true });
       if (!tabId && tab?.id) openedByAgent.add(tab.id);
       if (tab?.id) await waitTabComplete(tab.id, 12000);
       const latest = tab?.id ? await chrome.tabs.get(tab.id).catch(() => tab) : tab;
+      assertAllowedUrl(latest.url || command.url);
       return {
         tab: `chrome:${latest.id}`,
         url: latest.url || command.url,
@@ -76,7 +134,16 @@ async function execute(command) {
     case "console":
     case "screenshot": {
       const tab = await chrome.tabs.get(tabId);
-      if (!/^https?:\/\//i.test(tab.url || "")) throw new Error("仅可操作 HTTP 或 HTTPS 页面");
+      try {
+        assertAllowedUrl(tab.url);
+      } catch (err) {
+        if (attached.has(tabId)) {
+          attached.delete(tabId);
+          logs.delete(tabId);
+          await chrome.debugger.detach({ tabId }).catch(() => {});
+        }
+        throw err;
+      }
       if (!attached.has(tabId)) {
         await chrome.debugger.attach({ tabId }, "1.3");
         attached.add(tabId);
@@ -119,6 +186,7 @@ async function poll() {
     try {
       const tabs = await chrome.tabs.query({});
       const response = await api("/poll", { tabs: tabs.map(({ id, url, title, active }) => ({ id, url, title, active })) });
+      updateInternalPorts(response.internalPorts);
       for (const command of response.commands) {
         let reply;
         try { reply = { id: command.id, value: await execute(command), ok: true }; }

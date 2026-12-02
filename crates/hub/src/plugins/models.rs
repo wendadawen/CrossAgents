@@ -39,7 +39,7 @@ impl ModelChoice {
     pub fn selection(&self, plugin: &str) -> ModelSelection {
         self.selections
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(plugin)
             .cloned()
             .unwrap_or(ModelSelection::All)
@@ -66,17 +66,20 @@ impl ModelChoice {
             }
         };
 
-        let mut selections = self.selections.write().unwrap();
+        let mut selections = self
+            .selections
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut next = selections.clone();
         next.insert(plugin.to_owned(), normalized);
         let text =
             serde_json::to_string_pretty(&next).map_err(|e| CoreError::Storage(e.to_string()))?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, &self.path))
-            .map_err(|e| {
-                CoreError::Storage(format!("cannot write {}: {e}", self.path.display()))
-            })?;
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        crate::paths::write_atomic(&self.path, text.as_bytes()).map_err(|e| {
+            CoreError::Storage(format!("cannot write {}: {e}", self.path.display()))
+        })?;
         *selections = next;
         Ok(())
     }

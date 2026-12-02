@@ -359,6 +359,7 @@ fn main() {
             app.manage(file_preview::Previews::new(&app_handle)?);
             chrome::Chrome::setup(&app_handle)?;
             remote::Remote::start(&app_handle);
+            tauri::async_runtime::spawn_blocking(local_hub_switch::refresh_known_local_hub_port);
             let builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("CrossAgents")

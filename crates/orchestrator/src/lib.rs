@@ -49,13 +49,6 @@ pub mod watch;
 pub mod work;
 pub mod workspace;
 
-#[cfg(test)]
-mod tests_scheduling;
-#[cfg(test)]
-mod tests_segments;
-#[cfg(test)]
-mod tests_verification;
-
 pub use claims::Execution;
 pub use delete::{DeleteRun, DeletedRun, DeletedRunAgents};
 pub use engine::{
@@ -69,3 +62,10 @@ pub use landing::LandOutcome;
 pub use review::Changes;
 pub use verify::{ShellVerifier, Verifier};
 pub use workspace::{GitWorkspaces, InPlaceWorkspaces, WorkspaceProvider};
+
+#[cfg(test)]
+mod tests_scheduling;
+#[cfg(test)]
+mod tests_segments;
+#[cfg(test)]
+mod tests_verification;

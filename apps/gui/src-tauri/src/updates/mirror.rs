@@ -170,13 +170,9 @@ pub(super) fn build_download_urls(
         push_url(original.clone());
         return urls;
     }
-    if let Some(prefix) = winning_prefix {
-        push_url(apply_mirror_prefix(Some(prefix), original));
-    } else if cfg.mode == "auto" {
-        for m in BUILTIN_MIRRORS {
-            push_url(apply_mirror_prefix(Some(m), original));
-        }
-        push_url(original.clone());
+    match winning_prefix {
+        Some(prefix) => push_url(apply_mirror_prefix(Some(prefix), original)),
+        None => push_url(original.clone()),
     }
     if cfg.mode == "custom"
         && let Some(custom) = normalize_mirror_prefix(&cfg.custom_url)

@@ -139,7 +139,7 @@ impl Orchestrator {
     /// Follows agent events to notice assignees and reviewers that stop without reporting.
     /// Follows the commands agents run (`crate::running`, for display), handing the event on.
     fn note_running(&self, event: crossagents_core::Event) -> EventKind {
-        self.running.lock().unwrap().push(&event);
+        crate::engine::lock_unpoisoned(&self.running).push(&event);
         event.kind
     }
 
@@ -147,34 +147,45 @@ impl Orchestrator {
         let this = self.clone();
         let mut events = self.bus.subscribe();
         tokio::spawn(async move {
+            let mut agent_queues: std::collections::HashMap<
+                AgentId,
+                tokio::task::JoinHandle<()>,
+            > = std::collections::HashMap::new();
             loop {
                 match events.recv().await {
                     Ok(event) => match this.note_running(event) {
                         EventKind::AgentError { id, message } => {
-                            this.turn_errors.lock().unwrap().insert(id, message);
+                            crate::engine::lock_unpoisoned(&this.turn_errors).insert(id, message);
                         }
                         EventKind::AgentTurnCompleted {
                             id,
                             message_id,
                             stop_reason,
                         } => {
-                            let error = this.turn_errors.lock().unwrap().remove(&id);
+                            let error = crate::engine::lock_unpoisoned(&this.turn_errors).remove(&id);
                             let error = error.filter(|_| stop_reason == StopReason::Error);
                             let cancelled = stop_reason == StopReason::Cancelled;
-                            this.on_idle(id, Some(message_id), error, cancelled).await
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
+                                cloned.on_idle(id, Some(message_id), error, cancelled).await;
+                            });
                         }
                         // A session that starts a turn on a task stalled while it held it
                         // (hub restart, a turn that ended unreported) is working again.
                         EventKind::AgentTurnStarted { id, .. } => {
-                            let this = this.clone();
-                            tokio::spawn(async move { this.resume_stalled(id).await });
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
+                                cloned.resume_stalled(id).await;
+                            });
                         }
                         EventKind::AgentUpdated { agent } => {
-                            let this = this.clone();
-                            tokio::spawn(async move {
+                            let id = agent.id;
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
                                 let left = agent.archived_at.is_some()
-                                    && this.leaving.lock().unwrap().remove(&agent.id);
-                                if left && let Err(err) = this.lead_left(&agent).await {
+                                    && crate::engine::lock_unpoisoned(&cloned.leaving)
+                                        .remove(&agent.id);
+                                if left && let Err(err) = cloned.lead_left(&agent).await {
                                     tracing::warn!(
                                         agent = %agent.name,
                                         error = %err,
@@ -187,8 +198,10 @@ impl Orchestrator {
                         EventKind::AgentUsage { id, used, .. } => this.record_context(id, used),
                         // The CLI session a teammate works in on a task is the task's segment.
                         EventKind::AgentSessionStarted { id, session_id } => {
-                            let this = this.clone();
-                            tokio::spawn(async move { this.note_session(id, session_id).await });
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
+                                cloned.note_session(id, session_id).await;
+                            });
                         }
                         // Idle is set after the turn's end is published, and only when nothing
                         // is queued: the lead is really between turns here, so its run's
@@ -200,15 +213,16 @@ impl Orchestrator {
                             to: AgentStatus::Idle,
                             ..
                         } => {
-                            let this = this.clone();
-                            tokio::spawn(async move {
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
                                 // What waited for this teammate (a task, a review) starts now.
-                                this.retry_waiting(id).await;
-                                this.settle_continuation(id).await;
+                                cloned.retry_waiting(id).await;
+                                cloned.settle_continuation(id).await;
                                 // A landing waited for this turn to end to remove its checkout.
-                                let landed = this.land_cleanup.lock().unwrap().remove(&id);
+                                let landed =
+                                    crate::engine::lock_unpoisoned(&cloned.land_cleanup).remove(&id);
                                 if let Some(run) = landed {
-                                    this.cleanup_after_land(run).await;
+                                    cloned.cleanup_after_land(run).await;
                                 }
                             });
                         }
@@ -217,9 +231,12 @@ impl Orchestrator {
                             to: AgentStatus::Error,
                             ..
                         } => {
-                            let error = this.turn_errors.lock().unwrap().remove(&id);
+                            let error = crate::engine::lock_unpoisoned(&this.turn_errors).remove(&id);
                             // A process that died says nothing about its turn: no id to match.
-                            this.on_idle(id, None, error, false).await
+                            let cloned = this.clone();
+                            spawn_for_agent(&mut agent_queues, id, async move {
+                                cloned.on_idle(id, None, error, false).await;
+                            });
                         }
                         _ => {}
                     },
@@ -336,13 +353,7 @@ impl Orchestrator {
                     self.resume_waiting(&run, &mut task).await?;
                     continue;
                 }
-                if !matches!(
-                    task.status,
-                    TaskStatus::Running
-                        | TaskStatus::Verifying
-                        | TaskStatus::Retrying
-                        | TaskStatus::Escalated
-                ) {
+                if !matches!(task.status, TaskStatus::Running | TaskStatus::Verifying) {
                     continue;
                 }
                 // A verification belonged to the hub that started it, and the checks ran in the
@@ -371,19 +382,12 @@ impl Orchestrator {
                 {
                     continue;
                 }
-                if task.status == TaskStatus::Running {
-                    crate::attempts::close_open(
-                        &mut task,
-                        TaskRunOutcome::NoReport,
-                        Some("the hub restarted while this run was going".into()),
-                    );
-                    self.transition(&mut task, TaskStatus::Stalled).await?;
-                } else {
-                    // Left over from the fixed pipeline: hand it to the issuer as done.
-                    task.status = TaskStatus::Stalled;
-                    task.updated_at = chrono::Utc::now();
-                    self.store.update_task(&task).await?;
-                }
+                crate::attempts::close_open(
+                    &mut task,
+                    TaskRunOutcome::NoReport,
+                    Some("the hub restarted while this run was going".into()),
+                );
+                self.transition(&mut task, TaskStatus::Stalled).await?;
                 // Opt-in runs recover through the durable, bounded clock. Restarting
                 // must not bypass the cap or enqueue another recovery notice.
                 if run.config.policy.continuation.is_some() {
@@ -402,5 +406,317 @@ impl Orchestrator {
             }
         }
         Ok(())
+    }
+}
+
+/// Spawns `fut` for `agent`, waiting for any earlier in-flight task for the same `agent`
+/// so per-agent event order is preserved without ever blocking the broadcast receive loop.
+fn spawn_for_agent(
+    queues: &mut std::collections::HashMap<AgentId, tokio::task::JoinHandle<()>>,
+    agent: AgentId,
+    fut: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    queues.retain(|_, handle| !handle.is_finished());
+    let prev = queues.remove(&agent);
+    let handle = tokio::spawn(async move {
+        if let Some(prev) = prev {
+            let _ = prev.await;
+        }
+        fut.await;
+    });
+    queues.insert(agent, handle);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use crossagents_core::{
+        Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, EventKind, MessageId,
+        MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, StopReason, Store, Task,
+        TaskId, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, TaskStatus,
+    };
+    use crossagents_store_sqlite::SqliteStore;
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+
+    use crate::engine::{Orchestrator, OrchestratorConfig};
+    use crate::host::AgentHost;
+    use crate::verify::ShellVerifier;
+    use crate::workspace::InPlaceWorkspaces;
+
+    struct BlockingQueueCheckHost {
+        slow_agent: AgentId,
+        started: Notify,
+        release: Notify,
+    }
+
+    #[async_trait]
+    impl AgentHost for BlockingQueueCheckHost {
+        async fn send(&self, _: AgentId, _: MessageSource, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_envelope(
+            &self,
+            _: AgentId,
+            _: Envelope,
+            _: bool,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn interrupt(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn withdraw(&self, _: AgentId, _: MessageId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn notify(
+            &self,
+            _: AgentId,
+            _: &str,
+            _: &str,
+            _: crossagents_core::NoticeClass,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("spawn".into()))
+        }
+        async fn available_models(&self, _: &str) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn denied_name_words(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn set_model(&self, _: AgentId, _: Option<String>) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("model".into()))
+        }
+        async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
+            Ok(json!({}))
+        }
+        async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn has_queued(&self, agent: AgentId) -> bool {
+            if agent == self.slow_agent {
+                self.started.notify_one();
+                self.release.notified().await;
+            }
+            false
+        }
+    }
+
+    fn make_agent(name: &str, home: &Path) -> Agent {
+        Agent {
+            id: AgentId::new(),
+            name: name.into(),
+            name_source: Default::default(),
+            plugin: "mock".into(),
+            driver: None,
+            model: None,
+            home: home.to_path_buf(),
+            cwd: home.to_path_buf(),
+            config: json!({}),
+            status: AgentStatus::Idle,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            topic: None,
+            archived_at: None,
+        }
+    }
+
+    fn make_run_and_task(
+        lead: AgentId,
+        worker: AgentId,
+        repo: &Path,
+        key: &str,
+    ) -> (Run, Task) {
+        let now = Utc::now();
+        let run = Run {
+            origin_chat_id: None,
+            work_id: None,
+            continuation: None,
+            id: RunId::new(),
+            title: format!("run-{key}"),
+            request: "do it".into(),
+            planner: lead,
+            status: RunStatus::Running,
+            config: RunConfig {
+                worker,
+                reviewer: None,
+                auto_approve: true,
+                max_attempts: 3,
+                team: vec![worker],
+                policy: RunPolicy::default(),
+            },
+            repo: repo.to_path_buf(),
+            base_branch: "main".into(),
+            branch: format!("crossagents/{key}"),
+            in_place: true,
+            mode: crossagents_core::RunMode::worktree(),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        let task = Task {
+            id: TaskId::new(),
+            run_id: run.id,
+            key: key.into(),
+            title: format!("task {key}"),
+            spec: TaskSpec {
+                goal: "work".into(),
+                ..TaskSpec::default()
+            },
+            depends_on: Vec::new(),
+            issuer: Some(lead),
+            assignee: Some(worker),
+            reviewer: None,
+            worker_template: Some(worker),
+            reviewer_template: None,
+            worker_fresh: false,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Running,
+            attempts: 1,
+            runs: vec![TaskRun {
+                index: 1,
+                started_at: now,
+                ended_at: None,
+                outcome: TaskRunOutcome::Running,
+                agent: Some(worker),
+                message: None,
+                note: None,
+                retried: false,
+            }],
+            nudges: 0,
+            branch: None,
+            worktree: None,
+            report: TaskReport::default(),
+            parent: None,
+            progress: None,
+            handoffs: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        (run, task)
+    }
+
+    #[tokio::test]
+    async fn watch_offloads_on_idle_without_blocking_other_agents_and_preserves_order() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let bus = Arc::new(EventBus::new(store.clone()));
+
+        let lead = make_agent("Ada", &repo);
+        let worker_a = make_agent("Rex", &repo);
+        let worker_b = make_agent("Ivy", &repo);
+        for a in [&lead, &worker_a, &worker_b] {
+            store.insert_agent(a).await.unwrap();
+        }
+        let (run_a, task_a) = make_run_and_task(lead.id, worker_a.id, &repo, "a");
+        let (run_b, task_b) = make_run_and_task(lead.id, worker_b.id, &repo, "b");
+        store.insert_run(&run_a).await.unwrap();
+        store.insert_run(&run_b).await.unwrap();
+        store.insert_task(&task_a).await.unwrap();
+        store.insert_task(&task_b).await.unwrap();
+
+        let host = Arc::new(BlockingQueueCheckHost {
+            slow_agent: worker_a.id,
+            started: Notify::new(),
+            release: Notify::new(),
+        });
+        let orchestrator = Orchestrator::new(
+            store.clone(),
+            bus.clone(),
+            host.clone(),
+            Arc::new(InPlaceWorkspaces),
+            Arc::new(ShellVerifier::default()),
+            OrchestratorConfig {
+                worktrees: home.path().join("worktrees"),
+                locks: home.path().join("locks"),
+                shims: None,
+                tool_dirs: Vec::new(),
+                build_cache_limit: u64::MAX,
+            },
+        );
+        orchestrator.watch();
+
+        bus.publish(EventKind::AgentTurnCompleted {
+            id: worker_a.id,
+            message_id: MessageId::new(),
+            stop_reason: StopReason::Cancelled,
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), host.started.notified())
+            .await
+            .expect("slow agent's on_idle should start");
+
+        // While worker_a is blocked inside on_idle, worker_b's completion and worker_a's
+        // subsequent turn-started event are queued; worker_b finishes immediately, and
+        // worker_a's resume_stalled waits behind worker_a's on_idle in strict order.
+        bus.publish(EventKind::AgentTurnCompleted {
+            id: worker_b.id,
+            message_id: MessageId::new(),
+            stop_reason: StopReason::Cancelled,
+        })
+        .await
+        .unwrap();
+        bus.publish(EventKind::AgentTurnStarted {
+            id: worker_a.id,
+            message_id: MessageId::new(),
+        })
+        .await
+        .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.get_task(task_b.id).await.unwrap().status == TaskStatus::Stalled {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("other agent must settle without waiting for blocked on_idle");
+
+        // Release worker_a's on_idle (which stalls task_a), then the queued AgentTurnStarted
+        // resumes task_a back to Running.
+        host.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let current = store.get_task(task_a.id).await.unwrap();
+                if current.status == TaskStatus::Running
+                    && current.runs.last().is_some_and(|r| r.outcome == TaskRunOutcome::NoReport)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("per-agent ordering must stall first and resume second");
     }
 }

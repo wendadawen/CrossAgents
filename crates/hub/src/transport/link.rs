@@ -27,7 +27,7 @@ pub const INVITE_TTL_MINUTES: i64 = 30;
 /// Codes waiting at once; making another drops the oldest.
 const MAX_INVITES: usize = 16;
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Config {
     enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,6 +37,7 @@ struct Config {
 pub struct LinkService {
     home: PathBuf,
     network: Arc<crate::network::NetworkService>,
+    op_lock: Mutex<()>,
     inner: Mutex<Inner>,
     /// sha256(secret) → (when it expires, granted device level).
     invites: Mutex<HashMap<String, (DateTime<Utc>, DeviceLevel)>>,
@@ -44,6 +45,7 @@ pub struct LinkService {
 
 #[derive(Default)]
 struct Inner {
+    generation: u64,
     running: Option<Running>,
     error: Option<String>,
 }
@@ -64,6 +66,7 @@ impl LinkService {
         Self {
             home: home.to_path_buf(),
             network,
+            op_lock: Mutex::default(),
             inner: Mutex::default(),
             invites: Mutex::default(),
         }
@@ -86,17 +89,19 @@ impl LinkService {
 
     fn save(&self, config: &Config) -> anyhow::Result<()> {
         let file = self.config_file();
-        let partial = file.with_extension("json.partial");
-        std::fs::write(&partial, serde_json::to_vec_pretty(config)?)?;
-        std::fs::rename(&partial, &file)?;
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::paths::write_atomic(&file, &serde_json::to_vec_pretty(config)?)?;
         Ok(())
     }
 
     /// At hub start: brings the entrance up when the person left it on.
     pub async fn resume(&self, state: &Arc<AppState>, hub: SocketAddr) {
+        let _op = self.op_lock.lock().await;
         let config = self.config();
         if config.enabled {
-            self.start(state, hub, &config).await;
+            let _ = self.start(state, hub, &config).await;
         }
     }
 
@@ -108,25 +113,57 @@ impl LinkService {
         enabled: bool,
         relay: Option<String>,
     ) -> anyhow::Result<LinkStatus> {
+        let gate: Arc<dyn Gate> = Arc::new(HubGate {
+            state: Arc::downgrade(state),
+        });
+        self.set_with_gate(gate, hub, enabled, relay).await
+    }
+
+    async fn set_with_gate(
+        &self,
+        gate: Arc<dyn Gate>,
+        hub: SocketAddr,
+        enabled: bool,
+        relay: Option<String>,
+    ) -> anyhow::Result<LinkStatus> {
         let relay = relay.map(|r| r.trim().to_owned()).filter(|r| !r.is_empty());
         if let Some(url) = &relay {
             url.parse::<iroh::RelayUrl>()
                 .map_err(|e| anyhow::anyhow!("中继地址无效（{url}）：{e}"))?;
         }
+        let _op = self.op_lock.lock().await;
         let config = Config { enabled, relay };
-        self.save(&config)?;
         self.stop().await;
         if enabled {
-            self.start(state, hub, &config).await;
+            if self.start_with_gate(gate, hub, &config).await {
+                self.save(&config)?;
+            }
         } else {
             self.invites.lock().await.clear();
+            self.save(&config)?;
         }
         Ok(self.status().await)
     }
 
-    async fn start(&self, state: &Arc<AppState>, hub: SocketAddr, config: &Config) {
-        let mut inner = self.inner.lock().await;
-        inner.error = None;
+    async fn start(&self, state: &Arc<AppState>, hub: SocketAddr, config: &Config) -> bool {
+        let gate: Arc<dyn Gate> = Arc::new(HubGate {
+            state: Arc::downgrade(state),
+        });
+        self.start_with_gate(gate, hub, config).await
+    }
+
+    async fn start_with_gate(
+        &self,
+        gate: Arc<dyn Gate>,
+        hub: SocketAddr,
+        config: &Config,
+    ) -> bool {
+        let my_gen = {
+            let mut inner = self.inner.lock().await;
+            inner.generation += 1;
+            inner.error = None;
+            inner.generation
+        };
         let display_proxy = resolve_proxy(self.network.default_proxy().as_deref());
         let dial_proxy = match display_proxy.as_deref() {
             Some(raw) if raw.eq_ignore_ascii_case("direct") => Some("direct".to_owned()),
@@ -135,8 +172,11 @@ impl LinkService {
                 Err(err) => {
                     let msg = err.to_string();
                     tracing::warn!(error = %msg, "link: cannot prepare proxy gateway");
-                    inner.error = Some(msg);
-                    return;
+                    let mut inner = self.inner.lock().await;
+                    if inner.generation == my_gen {
+                        inner.error = Some(msg);
+                    }
+                    return false;
                 }
             },
             None => None,
@@ -153,15 +193,21 @@ impl LinkService {
             Ok(endpoint) => endpoint,
             Err(err) => {
                 tracing::warn!(error = %err, "link: cannot start");
-                inner.error = Some(format!("{err:#}"));
-                return;
+                let mut inner = self.inner.lock().await;
+                if inner.generation == my_gen {
+                    inner.error = Some(format!("{err:#}"));
+                }
+                return false;
             }
         };
+        let mut inner = self.inner.lock().await;
+        if inner.generation != my_gen {
+            drop(inner);
+            endpoint.close().await;
+            return false;
+        }
         tracing::info!(endpoint = %endpoint.id(), proxy = ?display_proxy.as_deref().map(redact), "link: entrance open");
         let cancel = CancellationToken::new();
-        let gate: Arc<dyn Gate> = Arc::new(HubGate {
-            state: Arc::downgrade(state),
-        });
         let task = tokio::spawn(crossagents_link::serve(
             endpoint.clone(),
             hub,
@@ -174,22 +220,29 @@ impl LinkService {
             task,
             proxy: display_proxy,
         });
+        true
     }
 
     /// Re-binds the P2P entrance when Hub's `default_proxy` changes so `iroh` picks up the
     /// updated HTTP/SOCKS5/`direct` route immediately.
     pub async fn reload_for_network(&self, state: &Arc<AppState>, hub: SocketAddr) {
+        let _op = self.op_lock.lock().await;
         let config = self.config();
         if !config.enabled {
             return;
         }
         self.stop().await;
-        self.start(state, hub, &config).await;
+        let _ = self.start(state, hub, &config).await;
     }
 
     /// Closes the entrance (hub stopping, or turned off).
     pub async fn stop(&self) {
-        let running = self.inner.lock().await.running.take();
+        let running = {
+            let mut inner = self.inner.lock().await;
+            inner.generation += 1;
+            inner.error = None;
+            inner.running.take()
+        };
         if let Some(running) = running {
             running.cancel.cancel();
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), running.task).await;
@@ -230,7 +283,7 @@ impl LinkService {
             } else {
                 LinkState::Starting
             };
-        } else if config.enabled {
+        } else if config.enabled || inner.error.is_some() {
             status.state = LinkState::Failed;
         }
         status
@@ -439,5 +492,64 @@ mod tests {
         assert_eq!(link.take("old").await, None, "an expired code does not work");
         assert_eq!(link.take("never").await, None);
         assert_eq!(link.status().await.state, LinkState::Off);
+    }
+
+    struct NoopGate;
+
+    #[async_trait::async_trait]
+    impl Gate for NoopGate {
+        async fn tunnel(&self, _token: &str) -> Result<(), Refusal> {
+            Ok(())
+        }
+
+        async fn redeem(
+            &self,
+            _secret: &str,
+            _name: &str,
+            _os: Option<&str>,
+        ) -> Result<serde_json::Value, Refusal> {
+            Err(Refusal::new("expired", "unused"))
+        }
+    }
+
+    #[test]
+    fn save_writes_atomically_without_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = LinkService::new(dir.path());
+        let cfg = Config {
+            enabled: true,
+            relay: Some("https://relay.example.com/".into()),
+        };
+        link.save(&cfg).unwrap();
+        assert_eq!(link.config(), cfg);
+        assert!(!dir.path().join("link.json.partial").exists());
+    }
+
+    #[tokio::test]
+    async fn failed_start_does_not_persist_enabled_link_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let net_path = dir.path().join("network.json");
+        std::fs::write(&net_path, r#"{"default_proxy":"not-a-valid-proxy"}"#).unwrap();
+        let network = Arc::new(crate::network::NetworkService::load(net_path, false));
+        let link = LinkService::with_network(dir.path(), network);
+
+        let initial = Config {
+            enabled: false,
+            relay: Some("https://relay.example.com/".into()),
+        };
+        link.save(&initial).unwrap();
+
+        let status = link
+            .set_with_gate(
+                Arc::new(NoopGate),
+                "127.0.0.1:0".parse().unwrap(),
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(status.state, LinkState::Failed);
+        assert!(status.error.is_some());
+        assert_eq!(link.config(), initial);
     }
 }

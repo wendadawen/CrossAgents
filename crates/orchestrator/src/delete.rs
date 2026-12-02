@@ -123,10 +123,12 @@ impl Orchestrator {
         let mut lost = false;
         if let Some(lead) = &lead {
             if self.host.is_busy(lead.id).await {
-                self.land_cleanup.lock().unwrap().insert(lead.id, id);
+                crate::engine::lock_unpoisoned(&self.land_cleanup).insert(lead.id, id);
                 // Its turn may have ended in between, with nobody left to notice.
                 if self.host.is_busy(lead.id).await
-                    || self.land_cleanup.lock().unwrap().remove(&lead.id).is_none()
+                    || crate::engine::lock_unpoisoned(&self.land_cleanup)
+                        .remove(&lead.id)
+                        .is_none()
                 {
                     tracing::info!(run = %id, lead = %lead.name, "the landed run's checkout goes once its lead's turn ends");
                     return Ok(());
@@ -144,10 +146,10 @@ impl Orchestrator {
             tracing::info!(run = %id, removed = %done.worktrees.join(", "), "removed the landed run's checkout");
         }
         if lost && let Some(lead) = lead {
-            let moved = self.store.get_agent(lead.id).await?;
+            let mut moved = self.store.get_agent(lead.id).await?;
             if moved.cwd != dir {
                 self.mark_context_lost(
-                    moved,
+                    &mut moved,
                     format!(
                         "run「{}」落地后清理了执行目录 {}，{} 的驱动只能在原目录延续会话",
                         run.title,
@@ -163,12 +165,13 @@ impl Orchestrator {
 
     /// Marks that `agent`'s next session cannot carry on its conversation
     /// ([`crossagents_core::CONTEXT_LOST`]), saying why.
-    async fn mark_context_lost(&self, mut agent: crossagents_core::Agent, why: String) {
-        if !agent.config.is_object() {
-            agent.config = serde_json::json!({});
-        }
-        let config = agent.config.as_object_mut().expect("an object");
+    async fn mark_context_lost(&self, agent: &mut crossagents_core::Agent, why: String) {
+        let mut config = match std::mem::take(&mut agent.config) {
+            serde_json::Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
         config.insert(crossagents_core::CONTEXT_LOST.into(), why.into());
+        agent.config = serde_json::Value::Object(config);
         if let Err(err) = self
             .store
             .update_agent_config(agent.id, &agent.config)
@@ -297,7 +300,7 @@ impl Orchestrator {
                         }
                     }
                     Ok(false) => {
-                        self.leaving.lock().unwrap().insert(lead.id);
+                        crate::engine::lock_unpoisoned(&self.leaving).insert(lead.id);
                         // Archival may have landed between the host call and registering
                         // the callback, exactly as in claims::put_away.
                         let archived = self
@@ -307,7 +310,7 @@ impl Orchestrator {
                             .archived_at
                             .is_some();
                         if archived {
-                            self.leaving.lock().unwrap().remove(&lead.id);
+                            crate::engine::lock_unpoisoned(&self.leaving).remove(&lead.id);
                             if !done.agents.archived.contains(&lead.name) {
                                 done.agents.archived.push(lead.name);
                             }
@@ -492,27 +495,16 @@ impl Orchestrator {
                 .flatten()
                 .is_some();
             if had_session && !self.host.can_move(&agent).await {
-                if !agent.config.is_object() {
-                    agent.config = serde_json::json!({});
-                }
-                let config = agent.config.as_object_mut().expect("an object");
-                config.insert(
-                    crossagents_core::CONTEXT_LOST.into(),
+                self.mark_context_lost(
+                    &mut agent,
                     format!(
                         "run「{}」删除了，原执行目录 {} 也不在了，{} 的驱动只能在原目录延续会话",
                         run.title,
                         dir.display(),
                         agent.name
-                    )
-                    .into(),
-                );
-                if let Err(err) = self
-                    .store
-                    .update_agent_config(agent.id, &agent.config)
-                    .await
-                {
-                    tracing::warn!(agent = %agent.name, error = %err, "cannot mark the lost context");
-                }
+                    ),
+                )
+                .await;
             }
             match self.store.update_agent_cwd(agent.id, agent.home()).await {
                 Ok(()) => {

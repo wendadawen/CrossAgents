@@ -335,16 +335,20 @@ pub fn build_cache_size(root: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(root) else {
         return total;
     };
-    for run in entries.flatten().map(|e| e.path()) {
-        if !run.is_dir() {
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if !ft.is_dir() {
             continue;
         }
+        let run = entry.path();
         total += std::fs::read_dir(&run)
             .map(|rd| {
                 rd.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n == SHARED_TARGETS))
-                    .map(|p| dir_size(&p))
+                    .filter(|e| {
+                        e.file_type().is_ok_and(|ft| ft.is_dir())
+                            && e.file_name() == SHARED_TARGETS
+                    })
+                    .map(|e| dir_size(&e.path()))
                     .sum::<u64>()
             })
             .unwrap_or(0);
@@ -361,10 +365,15 @@ fn dir_size(dir: &Path) -> u64 {
             continue;
         };
         for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_dir() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
                 stack.push(entry.path());
-            } else if meta.is_file() {
+            } else if ft.is_file()
+                && let Ok(meta) = std::fs::symlink_metadata(entry.path())
+            {
                 total += meta.len();
             }
         }
