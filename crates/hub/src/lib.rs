@@ -220,6 +220,8 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
             .with_setup(setup.clone())
             .with_notice_windows(config.notice_batch_quiet, config.notice_batch_max),
     );
+    let stopper: Arc<dyn crate::accounts::AgentStopper> = runtime.clone();
+    accounts.set_stopper(Arc::downgrade(&stopper));
     runtime.watch_moves();
     runtime.watch_replies();
     // Each CLI is asked its version in the background, in parallel: `GET /v1/plugins`

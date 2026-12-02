@@ -873,3 +873,38 @@ async fn a_login_clears_cached_logged_out_status_before_checking() {
         (Some(url.to_owned()), Some(true))
     );
 }
+
+#[tokio::test]
+async fn pause_and_stop_invokes_agent_stopper_for_active_agents_on_paused_account() {
+    struct RecordingStopper(std::sync::Mutex<Vec<crossagents_core::AgentId>>);
+    #[async_trait::async_trait]
+    impl crate::accounts::AgentStopper for RecordingStopper {
+        async fn stop_agent(&self, id: crossagents_core::AgentId) -> Result<(), CoreError> {
+            self.0.lock().unwrap().push(id);
+            Ok(())
+        }
+    }
+
+    let (accounts, bus, dir, account) = accounts_with(PrintLogin {
+        logged_in: true,
+        url: "",
+    })
+    .await;
+    let stopper = Arc::new(RecordingStopper(std::sync::Mutex::new(Vec::new())));
+    let trait_obj: Arc<dyn crate::accounts::AgentStopper> = stopper.clone();
+    accounts.set_stopper(Arc::downgrade(&trait_obj));
+
+    let running = worker_on(&bus, &dir, &account, AgentStatus::Running).await;
+    let stopped = worker_on(&bus, &dir, &account, AgentStatus::Stopped).await;
+
+    accounts
+        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Auth)
+        .await;
+    let tripped = accounts
+        .record_risk(&account.id, crossagents_orchestrator::risk::Signal::Logout)
+        .await;
+    assert!(tripped.is_some());
+    let calls = stopper.0.lock().unwrap().clone();
+    assert_eq!(calls, vec![running.id]);
+    assert!(!calls.contains(&stopped.id));
+}

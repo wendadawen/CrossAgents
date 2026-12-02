@@ -115,13 +115,17 @@ impl RpcHandler for McpProxy {
     async fn notification(&self, _method: &str, _params: Value) {}
 }
 
+fn build_http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .context("failed to build MCP HTTP client")
+}
+
 pub async fn run() -> Result<()> {
     let url = std::env::var(URL_ENV).with_context(|| format!("{URL_ENV} is not set"))?;
     let token = std::env::var(TOKEN_ENV).with_context(|| format!("{TOKEN_ENV} is not set"))?;
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let http = build_http_client()?;
     let proxy = Arc::new(McpProxy {
         http,
         url,
@@ -135,6 +139,11 @@ pub async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_client_builds_with_no_proxy() {
+        assert!(build_http_client().is_ok());
+    }
 
     #[test]
     fn images_in_a_result_become_image_blocks() {

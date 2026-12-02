@@ -13,13 +13,13 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, AccountProvider, AccountStatus, Agent, CoreError, EgressPolicy, Event, EventBus,
-    EventKind, RateLimits, Store,
+    Account, AccountProvider, AccountStatus, Agent, AgentId, CoreError, EgressPolicy, Event,
+    EventBus, EventKind, RateLimits, Store,
 };
 use tokio::sync::Mutex;
 
@@ -85,6 +85,14 @@ pub(super) struct DiscoveryEventState {
     ignored_plugin_changed_seqs: std::sync::Mutex<HashSet<u64>>,
 }
 
+/// Stops a live agent session when an account pauses on a risk signal.
+/// Implemented by [`crate::runtime::Runtime`] and registered via [`Accounts::set_stopper`]
+/// so `accounts` stays decoupled from `runtime`.
+#[async_trait::async_trait]
+pub(crate) trait AgentStopper: Send + Sync {
+    async fn stop_agent(&self, id: AgentId) -> Result<(), CoreError>;
+}
+
 pub struct Accounts {
     pub(in crate::accounts) bus: Arc<EventBus>,
     pub(in crate::accounts) providers: BTreeMap<String, Arc<dyn AccountProvider>>,
@@ -124,6 +132,7 @@ pub struct Accounts {
     /// or when a later exit passes without one.
     pub(in crate::accounts) egress_blocks: std::sync::Mutex<HashMap<String, String>>,
     pub(in crate::accounts) discovery_events: Arc<DiscoveryEventState>,
+    pub(in crate::accounts) stopper: Arc<OnceLock<Weak<dyn AgentStopper>>>,
 }
 
 impl Accounts {
@@ -176,7 +185,12 @@ impl Accounts {
             risk: Arc::default(),
             egress_blocks: std::sync::Mutex::default(),
             discovery_events: Arc::default(),
+            stopper: Arc::default(),
         }
+    }
+
+    pub(crate) fn set_stopper(&self, stopper: Weak<dyn AgentStopper>) {
+        let _ = self.stopper.set(stopper);
     }
 
     /// Attaches the hub's [`crate::network::NetworkService`] so account probes, sessions, and
@@ -191,8 +205,14 @@ impl Accounts {
     }
 
     pub async fn invalidate_for_network_change(&self) {
-        self.statuses.lock().unwrap().clear();
-        self.model_reads.lock().unwrap().invalidate_all();
+        self.statuses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.model_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .invalidate_all();
         if let Ok(accounts) = self.store().list_accounts().await {
             for raw in accounts {
                 if let Ok(provider) = self.provider(&raw.provider) {
@@ -234,7 +254,7 @@ impl Accounts {
     pub fn cached_status(&self, id: &str) -> Option<AccountStatus> {
         self.statuses
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .map(|(_, status)| status.clone())
     }
@@ -337,7 +357,7 @@ impl Accounts {
                         .discovery_events
                         .ignored_plugin_changed_seqs
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(&event.seq)
                     {
                         return;

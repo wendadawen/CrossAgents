@@ -106,7 +106,7 @@ fn read_or_init_machine_config(home: &std::path::Path) -> MachineConfig {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(bytes) = serde_json::to_vec_pretty(&cfg) {
-            let _ = std::fs::write(&path, bytes);
+            let _ = crate::paths::write_atomic(&path, &bytes);
         }
     }
     cfg
@@ -198,7 +198,7 @@ pub(super) async fn set_hub_name(
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&path, bytes).map_err(|e| {
+    crate::paths::write_atomic(&path, &bytes).map_err(|e| {
         AppError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             ErrorCode::Internal,

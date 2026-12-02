@@ -266,28 +266,34 @@ pub async fn compute(
         total += usage.closed_cost;
     }
     let mut rows: Vec<UsageRow> = rows.into_values().map(|(row, _)| row).collect();
-    // The task ledger: the run rows list their tasks, and `by task` is one row per task.
-    let ledger = TaskLedger::replay(store, price_table(home)).await?;
-    let now = Utc::now();
-    let mut task_rows = Vec::new();
-    let mut by_run: HashMap<String, Vec<UsageRow>> = HashMap::new();
-    for (id, spend) in ledger.tasks() {
-        let row = task_row(store, &ledger, id, spend, now).await;
-        if let Some(run) = spend.run {
-            by_run.entry(run.to_string()).or_default().push(row.clone());
-        }
-        task_rows.push(row);
-    }
-    match by {
-        UsageGroup::Run => {
-            for row in &mut rows {
-                if let Some(tasks) = by_run.remove(&row.key) {
-                    row.tasks = tasks;
+    if matches!(by, UsageGroup::Run | UsageGroup::Task) {
+        // The task ledger: the run rows list their tasks, and `by task` is one row per task.
+        let ledger = TaskLedger::replay(store, price_table(home)).await?;
+        let now = Utc::now();
+        match by {
+            UsageGroup::Run => {
+                let mut by_run: HashMap<String, Vec<UsageRow>> = HashMap::new();
+                for (id, spend) in ledger.tasks() {
+                    if let Some(run) = spend.run {
+                        let row = task_row(store, &ledger, id, spend, now).await;
+                        by_run.entry(run.to_string()).or_default().push(row);
+                    }
+                }
+                for row in &mut rows {
+                    if let Some(tasks) = by_run.remove(&row.key) {
+                        row.tasks = tasks;
+                    }
                 }
             }
+            UsageGroup::Task => {
+                let mut task_rows = Vec::new();
+                for (id, spend) in ledger.tasks() {
+                    task_rows.push(task_row(store, &ledger, id, spend, now).await);
+                }
+                rows = task_rows;
+            }
+            UsageGroup::Agent | UsageGroup::Model => unreachable!(),
         }
-        UsageGroup::Task => rows = task_rows,
-        _ => {}
     }
     Ok(UsageResponse {
         by,
@@ -599,5 +605,62 @@ mod tests {
         assert_eq!(row.cache_write_input, 100_000);
         assert_eq!(row.requests, Some(2));
         assert_eq!(row.cost_usd, 9.0);
+    }
+
+    #[tokio::test]
+    async fn agent_and_model_groups_skip_task_ledger_rows() {
+        let store = SqliteStore::open_in_memory().await.unwrap();
+        let a = agent("worker", "sonnet");
+        store
+            .append_event(EventKind::AgentCreated { agent: a.clone() })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentStatusChanged {
+                id: a.id,
+                from: AgentStatus::Stopped,
+                to: AgentStatus::Starting,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentUsage {
+                id: a.id,
+                used: 120,
+                size: 1000,
+                cost_usd: Some(0.42),
+                tokens: None,
+            })
+            .await
+            .unwrap();
+        // Even with a TaskStatusChanged event in the log, Agent/Model grouping returns agent
+        // usage rows with empty task lists and without touching task rows.
+        let run_id = RunId::new();
+        store
+            .append_event(EventKind::TaskStatusChanged {
+                run_id,
+                id: TaskId::new(),
+                key: "t1".into(),
+                from: crossagents_core::TaskStatus::Pending,
+                to: crossagents_core::TaskStatus::Running,
+                assignee: Some(a.id),
+            })
+            .await
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let by_agent = compute(&store, UsageGroup::Agent, dir.path())
+            .await
+            .unwrap();
+        assert_eq!(by_agent.rows.len(), 1);
+        assert_eq!(by_agent.rows[0].key, "worker");
+        assert!(by_agent.rows[0].tasks.is_empty());
+
+        let by_model = compute(&store, UsageGroup::Model, dir.path())
+            .await
+            .unwrap();
+        assert_eq!(by_model.rows.len(), 1);
+        assert_eq!(by_model.rows[0].key, "sonnet");
+        assert!(by_model.rows[0].tasks.is_empty());
     }
 }

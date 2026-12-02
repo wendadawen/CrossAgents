@@ -901,3 +901,43 @@ async fn create_and_update_eagerly_discover_api_models_and_invalidate_cache() {
         ["manual-fallback", "claude-opus-4-6"]
     );
 }
+
+#[tokio::test]
+async fn failed_rename_does_not_overwrite_api_key_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (accounts, _bus) = hub(
+        vec![Arc::new(crossagents_plugins::claude_account::ClaudeAccounts::default())],
+        dir.path().join("accounts"),
+    )
+    .await;
+    let relay = |id: &str, key: &str| CreateAccountRequest {
+        id: id.into(),
+        provider: "claude".into(),
+        label: None,
+        home: None,
+        api: Some(CreateAccountApi {
+            base_url: "https://example.com".into(),
+            key: key.into(),
+            models: vec!["m1".into()],
+        }),
+    };
+    let original_key = "sk-original-key-1111";
+    let first = accounts.create(relay("relay-a", original_key)).await.unwrap();
+    accounts.create(relay("relay-b", "sk-other-key-2222")).await.unwrap();
+    let err = accounts
+        .update(
+            "relay-a",
+            UpdateAccountRequest {
+                id: Some("relay-b".into()),
+                api: Some(UpdateAccountApi {
+                    key: Some("sk-overwritten-should-fail".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Conflict(_)), "{err}");
+    assert_eq!(crossagents_core::read_api_key(&first.home).as_deref(), Some(original_key));
+}
