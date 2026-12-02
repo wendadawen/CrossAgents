@@ -123,14 +123,8 @@ async fn agent_lifecycle() {
         .unwrap();
     assert_eq!(list.agents, vec![alice.clone()]);
 
-    let by_name: Agent = t
-        .get("/v1/agents/alice")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let by_name = t.get("/v1/agents/alice").send().await.unwrap();
+    assert_eq!(by_name.status(), StatusCode::NOT_FOUND);
     let by_id: Agent = t
         .get(&format!("/v1/agents/{}", alice.id))
         .send()
@@ -139,12 +133,11 @@ async fn agent_lifecycle() {
         .json()
         .await
         .unwrap();
-    assert_eq!(by_name, alice);
     assert_eq!(by_id, alice);
 
-    let deleted = t.delete("/v1/agents/alice").send().await.unwrap();
+    let deleted = t.delete(&format!("/v1/agents/{}", alice.id)).send().await.unwrap();
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
-    let missing = t.get("/v1/agents/alice").send().await.unwrap();
+    let missing = t.get(&format!("/v1/agents/{}", alice.id)).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 
@@ -206,10 +199,10 @@ async fn an_agent_without_cwd_gets_a_chat_directory() {
 #[tokio::test]
 async fn commands_are_unknown_until_a_session_reports_them() {
     let t = TestHub::start().await;
-    assert_eq!(t.create("quiet").await.status(), StatusCode::CREATED);
+    let quiet: Agent = t.create("quiet").await.json().await.unwrap();
 
     let body: Value = t
-        .get("/v1/agents/quiet/commands")
+        .get(&format!("/v1/agents/{}/commands", quiet.id))
         .send()
         .await
         .unwrap()
@@ -236,8 +229,8 @@ async fn commands_are_unknown_until_a_session_reports_them() {
 #[tokio::test]
 async fn model_and_effort_are_set_together_and_effort_can_be_cleared() {
     let t = TestHub::start().await;
-    assert_eq!(t.create("a").await.status(), StatusCode::CREATED);
-    let set = |body: Value| t.post("/v1/agents/a/model").json(&body).send();
+    let a: Agent = t.create("a").await.json().await.unwrap();
+    let set = |body: Value| t.post(&format!("/v1/agents/{}/model", a.id)).json(&body).send();
 
     let agent: Value = set(json!({ "model": "opus", "effort": "high" }))
         .await
@@ -263,7 +256,7 @@ async fn model_and_effort_are_set_together_and_effort_can_be_cleared() {
         .await
         .unwrap();
     let agent: Value = t
-        .get("/v1/agents/a")
+        .get(&format!("/v1/agents/{}", a.id))
         .send()
         .await
         .unwrap()
@@ -304,7 +297,7 @@ async fn read_events(resp: reqwest::Response, n: usize) -> Vec<Value> {
 #[tokio::test]
 async fn events_replay_history_then_follow_live() {
     let t = TestHub::start().await;
-    t.create("alice").await;
+    let alice: Agent = t.create("alice").await.json().await.unwrap();
 
     let resp = t.get("/v1/events?since=0").send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -314,7 +307,7 @@ async fn events_replay_history_then_follow_live() {
 
     // Give the stream time to replay history before producing a live event.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    t.delete("/v1/agents/alice").send().await.unwrap();
+    t.delete(&format!("/v1/agents/{}", alice.id)).send().await.unwrap();
 
     let events = reader.await.unwrap();
     let types: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();

@@ -63,7 +63,7 @@ impl Orchestrator {
                 )));
             }
         };
-        let seat = self.store.get_agent(&crossagents_core::AgentKey::Id(member)).await?;
+        let seat = self.store.get_agent(member).await?;
         // What the person picked for this task fits the teammate it was for, not another.
         let own = member == template && role == ClaimRole::Worker;
         let plan = SegmentPlan {

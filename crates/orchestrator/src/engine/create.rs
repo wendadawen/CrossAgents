@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use crossagents_core::{
-    AgentKey, CoreError, Envelope, EventKind, HumanItemKind, LeadPlace, MessageSource, NoteScope,
+    CoreError, Envelope, EventKind, HumanItemKind, LeadPlace, MessageSource, NoteScope, NoticeClass,
     Run, RunId, RunMode, RunStatus, WorkspaceVcs,
 };
 
@@ -84,7 +84,7 @@ impl Orchestrator {
                             .into(),
                     ));
                 }
-                let agent = self.store.get_agent(&AgentKey::Id(lead)).await?;
+                let agent = self.store.get_agent(lead).await?;
                 if agent.archived_at.is_some()
                     || !self
                         .tools_for(&agent)
@@ -116,12 +116,10 @@ impl Orchestrator {
             .await?
             .into_iter()
             .find(|r| work_id.is_some() && r.work_id == work_id);
-        let planner = self.store.get_agent(&AgentKey::Id(new.planner)).await?;
-        self.store
-            .get_agent(&AgentKey::Id(new.config.worker))
-            .await?;
+        let planner = self.store.get_agent(new.planner).await?;
+        self.store.get_agent(new.config.worker).await?;
         if let Some(reviewer) = new.config.reviewer {
-            self.store.get_agent(&AgentKey::Id(reviewer)).await?;
+            self.store.get_agent(reviewer).await?;
         }
         if new.request.trim().is_empty() {
             return Err(CoreError::Conflict("the request is empty".into()));

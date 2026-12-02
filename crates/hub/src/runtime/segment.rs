@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, EventKind, RESUME_SESSION, SEGMENT_HOME,
+    Agent, AgentId, AgentStatus, CoreError, EventKind, RESUME_SESSION, SEGMENT_HOME, SegmentHome,
     SegmentHome, SegmentPlan, SegmentSession,
 };
 
@@ -42,7 +42,7 @@ impl Runtime {
     /// With `carry` the session resumes right away and failing to is an error (it is not
     /// replaced by a new one); without, it resumes with its next message, as any start does.
     pub(crate) async fn place(&self, id: AgentId, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         self.stop_idle_for_move(&agent).await?;
@@ -54,7 +54,7 @@ impl Runtime {
         if dir == agent.home() {
             self.end_segment(&agent).await?;
         }
-        let agent = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        let agent = self.store().get_agent(agent.id).await?;
         publish(
             &self.inner.bus,
             EventKind::AgentUpdated {
@@ -81,12 +81,12 @@ impl Runtime {
         dir: &Path,
         plan: &SegmentPlan,
     ) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         self.stop_idle_for_move(&agent).await?;
         // Read again after the live session went: it may have written the record meanwhile.
-        let mut record = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        let mut record = self.store().get_agent(agent.id).await?;
         if !record.config.is_object() {
             record.config = serde_json::json!({});
         }
@@ -169,7 +169,7 @@ impl Runtime {
         if agent.cwd != dir {
             self.store().update_agent_cwd(agent.id, dir).await?;
         }
-        let agent = self.store().get_agent(&AgentKey::Id(agent.id)).await?;
+        let agent = self.store().get_agent(agent.id).await?;
         publish(
             &self.inner.bus,
             EventKind::AgentUpdated {

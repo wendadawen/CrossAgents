@@ -7,7 +7,6 @@ use crossagents_api_types::{
     GitGraph, GitGraphRef, GitRefKind, GitStatusEntry, GitStatusResponse, GraphCommit, GraphRef,
     GraphRefKind,
 };
-use crossagents_core::AgentKey;
 use crossagents_orchestrator::gitview;
 use serde::Deserialize;
 
@@ -84,7 +83,7 @@ pub(super) async fn agent_graph(
     Path(key): Path<String>,
     Query(q): Query<GraphQuery>,
 ) -> ApiResult<Json<CommitGraph>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     Ok(graph_response(
         state
             .orchestrator
@@ -120,7 +119,7 @@ pub(super) async fn agent_commit_diff(
     State(state): State<Arc<AppState>>,
     Path((key, sha)): Path<(String, String)>,
 ) -> ApiResult<Json<ChangesResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let sha = commit_sha(&sha)?;
     Ok(changes_response(
         state.orchestrator.agent_commit_diff(&agent, sha).await?,

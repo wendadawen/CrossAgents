@@ -101,7 +101,6 @@ mod tests {
     use crate::event::EVENT_SCHEMA_VERSION;
     use crate::ids::{AgentId, RunId, TaskId};
     use crate::model::{Agent, AgentStatus, Run, Task};
-    use crate::store::AgentKey;
 
     #[derive(Default)]
     struct MemStore {
@@ -113,7 +112,7 @@ mod tests {
         async fn insert_agent(&self, _: &Agent) -> Result<(), CoreError> {
             unreachable!("unused in bus test")
         }
-        async fn get_agent(&self, _: &AgentKey) -> Result<Agent, CoreError> {
+        async fn get_agent(&self, _: AgentId) -> Result<Agent, CoreError> {
             unreachable!("unused in bus test")
         }
         async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {

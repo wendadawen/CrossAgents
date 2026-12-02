@@ -1,6 +1,6 @@
 //! Device credentials against a real hub, SQLite and HTTP streams.
 use crossagents_api_types::{
-    CreateDeviceResponse, Device, DeviceKind, DeviceLevel, DeviceOs, ListDevicesResponse,
+    CreateDeviceResponse, Device, DeviceLevel, DeviceOs, ListDevicesResponse,
 };
 use crossagents_core::Store;
 use crossagents_hub::{HubConfig, Paths, RunningHub};
@@ -42,9 +42,9 @@ impl TestHub {
             .request(method, format!("{}{path}", self.base))
             .bearer_auth(token)
     }
-    async fn add(&self, name: &str, kind: &str, level: &str) -> CreateDeviceResponse {
+    async fn add(&self, name: &str, level: &str) -> CreateDeviceResponse {
         self.request(Method::POST, "/v1/devices", &self.hub.token)
-            .json(&json!({"name":name,"kind":kind,"level":level}))
+            .json(&json!({"name":name,"level":level}))
             .send()
             .await
             .unwrap()
@@ -85,7 +85,6 @@ async fn issue_hash_only_defaults_names_and_hard_delete_revoke() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let created: CreateDeviceResponse = response.json().await.unwrap();
-    assert_eq!(created.device.kind, DeviceKind::Client);
     assert_eq!(created.device.level, DeviceLevel::Write);
     assert_eq!(created.token.len(), 68);
     assert!(created.token.starts_with("cad_"));
@@ -138,7 +137,7 @@ async fn issue_hash_only_defaults_names_and_hard_delete_revoke() {
             StatusCode::BAD_REQUEST
         );
     }
-    t.add(&"设".repeat(64), "client", "read").await;
+    t.add(&"设".repeat(64), "read").await;
     let revoked = t.revoke(&created.device.id).await;
     assert!(revoked.revoked_at.is_some());
     // Hard-deleted: repeating DELETE returns 404 and GET /v1/devices omits it at once.
@@ -176,7 +175,7 @@ async fn issue_hash_only_defaults_names_and_hard_delete_revoke() {
             .count(),
         1
     );
-    t.add("laptop", "client", "read").await;
+    t.add("laptop", "read").await;
     assert_eq!(store.list_devices().await.unwrap().len(), 2);
     store.close().await;
     t.finish().await;
@@ -189,7 +188,7 @@ async fn client_levels_follow_routes_and_device_management() {
         ("write", true, false),
         ("admin", true, true),
     ] {
-        let d = t.add(level, "client", level).await;
+        let d = t.add(level, level).await;
         for path in ["/v1/info", "/v1/devices", "/v1/agents"] {
             assert_eq!(
                 t.request(Method::GET, path, &d.token)
@@ -268,19 +267,21 @@ async fn client_levels_follow_routes_and_device_management() {
 #[tokio::test]
 async fn legacy_node_device_kind_is_rejected() {
     let t = TestHub::start().await;
-    let res = t
-        .request(Method::POST, "/v1/devices", &t.hub.token)
-        .json(&json!({"name": "legacy-node", "kind": "node", "level": "write"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    for kind in ["node", "client"] {
+        let res = t
+            .request(Method::POST, "/v1/devices", &t.hub.token)
+            .json(&json!({"name": format!("legacy-{kind}"), "kind": kind, "level": "write"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
     t.finish().await;
 }
 #[tokio::test]
 async fn last_seen_is_written_at_most_once_per_minute_and_again_after_a_minute() {
     let t = TestHub::start().await;
-    let d = t.add("seen", "client", "read").await;
+    let d = t.add("seen", "read").await;
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     assert!(
         store.list_devices().await.unwrap()[0]
@@ -323,7 +324,7 @@ async fn last_seen_is_written_at_most_once_per_minute_and_again_after_a_minute()
 #[tokio::test]
 async fn client_os_header_is_recorded_only_when_it_changes() {
     let t = TestHub::start().await;
-    let d = t.add("laptop", "client", "read").await;
+    let d = t.add("laptop", "read").await;
     assert!(d.device.os.is_none());
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     let os_on_file = || async {
@@ -424,8 +425,8 @@ async fn issued_device_may_carry_its_os() {
 #[tokio::test]
 async fn revocation_closes_events_and_terminal_output_and_returns_401() {
     let t = TestHub::start().await;
-    let d = t.add("streaming", "client", "admin").await;
-    let other = t.add("other", "client", "read").await;
+    let d = t.add("streaming", "admin").await;
+    let other = t.add("other", "read").await;
     let events = t
         .request(Method::GET, "/v1/events?live=true", &d.token)
         .send()
@@ -534,7 +535,7 @@ async fn revocation_closes_events_and_terminal_output_and_returns_401() {
 #[tokio::test]
 async fn device_credentials_survive_hub_restart() {
     let t = TestHub::start().await;
-    let d = t.add("persistent", "client", "read").await;
+    let d = t.add("persistent", "read").await;
     let id = d.device.id.clone();
     let paths = t.paths.clone();
     t.hub.shutdown();
@@ -563,7 +564,7 @@ async fn device_credentials_survive_hub_restart() {
 #[tokio::test]
 async fn device_events_contain_only_public_data_and_names_are_trimmed() {
     let t = TestHub::start().await;
-    let d = t.add("  event-device  ", "client", "admin").await;
+    let d = t.add("  event-device  ", "admin").await;
     assert_eq!(d.device.name, "event-device");
     t.revoke(&d.device.id).await;
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
@@ -581,7 +582,7 @@ async fn device_events_contain_only_public_data_and_names_are_trimmed() {
 #[tokio::test]
 async fn cached_device_is_reloaded_after_expiry() {
     let t = TestHub::start().await;
-    let d = t.add("refresh", "client", "read").await;
+    let d = t.add("refresh", "read").await;
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     let cache = crossagents_hub::devices::Devices::with_ttl(Duration::from_millis(20));
     assert_eq!(
@@ -624,7 +625,7 @@ async fn cached_device_is_reloaded_after_expiry() {
 #[tokio::test]
 async fn sqlite_device_conflicts_and_timestamp_comparison() {
     let t = TestHub::start().await;
-    let d = t.add("conflict", "client", "read").await;
+    let d = t.add("conflict", "read").await;
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     let hash = crossagents_hub::devices::hash(&d.token);
     let mut other = d.device.clone();
@@ -668,7 +669,7 @@ async fn sqlite_device_conflicts_and_timestamp_comparison() {
 #[tokio::test]
 async fn concurrent_first_authentication_and_revoke_never_repopulate_the_cache() {
     let t = TestHub::start().await;
-    let d = t.add("race", "client", "read").await;
+    let d = t.add("race", "read").await;
     let store = SqliteStore::open(&t.paths.db()).await.unwrap();
     let cache = crossagents_hub::devices::Devices::default();
     let (auth, revoked) = tokio::join!(
@@ -724,7 +725,7 @@ async fn device_requests_log_only_admin_routes_at_info() {
     let logs = Arc::new(Mutex::new(Vec::new()));
     tracing::subscriber::set_global_default(Capture(logs.clone())).unwrap();
     let t = TestHub::start().await;
-    let d = t.add("log-test-unique", "client", "admin").await;
+    let d = t.add("log-test-unique", "admin").await;
     t.request(Method::GET, "/v1/info", &d.token)
         .send()
         .await
@@ -757,7 +758,7 @@ async fn device_requests_log_only_admin_routes_at_info() {
 #[tokio::test]
 async fn self_revocation_is_rejected() {
     let t = TestHub::start().await;
-    let admin = t.add("self-admin", "client", "admin").await;
+    let admin = t.add("self-admin", "admin").await;
 
     let res = t
         .request(
@@ -787,7 +788,7 @@ async fn self_revocation_is_rejected() {
 #[tokio::test]
 async fn self_rename_works_for_read_device_and_rejects_master_token() {
     let t = TestHub::start().await;
-    let reader = t.add("iphone-old", "client", "read").await;
+    let reader = t.add("iphone-old", "read").await;
 
     let res = t
         .request(Method::POST, "/v1/devices/self/name", &reader.token)
@@ -813,7 +814,7 @@ async fn self_rename_works_for_read_device_and_rejects_master_token() {
 #[tokio::test]
 async fn paired_admin_device_cannot_shutdown_hub() {
     let t = TestHub::start().await;
-    let admin = t.add("remote-admin", "client", "admin").await;
+    let admin = t.add("remote-admin", "admin").await;
 
     let res = t
         .request(Method::POST, "/v1/shutdown", &admin.token)

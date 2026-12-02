@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crossagents_core::{
-    Agent, Capabilities, DeliveryStatus, DiffSource, DriverKind, MessageId, MessageSource,
-    OutputStream, QueuedReason, StopReason, ToolStatus,
+    Agent, Capabilities, ClaimRole, DeliveryStatus, DiffSource, DriverKind, Handoff, MessageId,
+    MessageSource, OutputStream, QueuedReason, RunId, RunStatus, StopReason, TaskId, TaskStatus,
+    ToolStatus, WorkId,
 };
 
 /// A session's conversation, rebuilt from its events as a single chronological timeline.
@@ -112,20 +113,97 @@ pub enum TimelineEntry {
         from_model: Option<String>,
         from_effort: Option<String>,
     },
+    Handoff {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        run_id: RunId,
+        handoff: Handoff,
+    },
+    SegmentStarted {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        run_id: RunId,
+        task_id: TaskId,
+        key: String,
+        title: String,
+        role: ClaimRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        session_id: Option<String>,
+    },
+    SegmentEnded {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        run_id: RunId,
+        task_id: TaskId,
+        key: String,
+        title: String,
+        role: ClaimRole,
+        status: TaskStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        session_id: Option<String>,
+    },
+    RoundStarted {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        run_id: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        work_id: Option<WorkId>,
+        round: u32,
+        title: String,
+    },
+    RoundEnded {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        run_id: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        work_id: Option<WorkId>,
+        round: u32,
+        title: String,
+        status: RunStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        note: Option<String>,
+    },
 }
 
 impl TimelineEntry {
     pub fn seq(&self) -> u64 {
         match self {
             Self::Turn(turn) => turn.seq,
-            Self::Notice { seq, .. } | Self::ModelSwitch { seq, .. } => *seq,
+            Self::Notice { seq, .. }
+            | Self::ModelSwitch { seq, .. }
+            | Self::Handoff { seq, .. }
+            | Self::SegmentStarted { seq, .. }
+            | Self::SegmentEnded { seq, .. }
+            | Self::RoundStarted { seq, .. }
+            | Self::RoundEnded { seq, .. } => *seq,
         }
     }
 
     pub fn at(&self) -> DateTime<Utc> {
         match self {
             Self::Turn(turn) => turn.sent_at,
-            Self::Notice { at, .. } | Self::ModelSwitch { at, .. } => *at,
+            Self::Notice { at, .. }
+            | Self::ModelSwitch { at, .. }
+            | Self::Handoff { at, .. }
+            | Self::SegmentStarted { at, .. }
+            | Self::SegmentEnded { at, .. }
+            | Self::RoundStarted { at, .. }
+            | Self::RoundEnded { at, .. } => *at,
         }
     }
 

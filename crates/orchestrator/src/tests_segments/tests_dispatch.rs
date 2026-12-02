@@ -1,5 +1,5 @@
 use crossagents_core::{
-    AgentClaim, AgentKey, ClaimRole, EventKind, Run, RunId, RunStatus, SegmentSession, TaskId,
+    AgentClaim, ClaimRole, EventKind, Run, RunId, RunStatus, SegmentSession, TaskId, TaskStatus,
     TaskStatus,
 };
 use serde_json::json;
@@ -14,7 +14,7 @@ async fn a_task_goes_to_the_teammate_itself_in_a_new_session_in_its_worktree() {
     let f = Fixture::new().await;
     let before = f.agents().await;
 
-    let out = f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    let out = f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
 
     assert_eq!(out["not_started"], json!([]), "{out}");
@@ -35,7 +35,7 @@ async fn a_task_goes_to_the_teammate_itself_in_a_new_session_in_its_worktree() {
     assert_eq!(plan.model, None, "no pick of the person: its own model");
     assert_eq!(
         f.store
-            .get_agent(&AgentKey::Id(f.rex.id))
+            .get_agent(f.rex.id)
             .await
             .unwrap()
             .cwd,
@@ -84,7 +84,7 @@ async fn a_task_goes_to_the_teammate_itself_in_a_new_session_in_its_worktree() {
 #[tokio::test]
 async fn the_session_of_a_segment_is_written_on_the_task_and_rework_rejoins_it() {
     let f = Fixture::new().await;
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
     let task = f.task_by_key("a").await;
     let worktree = task.worktree.clone().unwrap();
@@ -149,7 +149,7 @@ async fn the_session_of_a_segment_is_written_on_the_task_and_rework_rejoins_it()
 #[tokio::test]
 async fn a_rework_that_finds_the_teammate_where_it_was_moves_nothing() {
     let f = Fixture::new().await;
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
     let task = f.task_by_key("a").await;
     f.orchestrator
@@ -193,8 +193,8 @@ async fn a_rework_that_finds_the_teammate_where_it_was_moves_nothing() {
 async fn a_second_task_for_a_busy_teammate_waits_until_it_is_free() {
     let f = Fixture::new().await;
     f.create(json!([
-        planned("a", "Rex", &["a/"]),
-        planned("b", "Rex", &["b/"])
+        planned("a", f.rex.id, &["a/"]),
+        planned("b", f.rex.id, &["b/"])
     ]))
     .await;
     f.orchestrator.drain_relays().await;
@@ -206,7 +206,7 @@ async fn a_second_task_for_a_busy_teammate_waits_until_it_is_free() {
     assert_eq!(f.host.segments().await.len(), 1);
 
     // Another teammate is free: its task starts at once.
-    f.create(json!([planned("c", "Max", &["c/"])])).await;
+    f.create(json!([planned("c", f.max.id, &["c/"])])).await;
     assert_eq!(f.task_by_key("c").await.status, TaskStatus::Running);
 
     // Rex's task ends (cancelled by the lead): it goes home, and b starts with it.
@@ -259,7 +259,7 @@ async fn a_task_whose_teammate_is_held_elsewhere_stays_pending_and_says_why() {
         .await
         .unwrap();
 
-    let out = f.create(json!([planned("a", "Max", &["a/"])])).await;
+    let out = f.create(json!([planned("a", f.max.id, &["a/"])])).await;
 
     let task = f.task_by_key("a").await;
     assert_eq!(task.status, TaskStatus::Pending, "{task:?}");
@@ -285,7 +285,7 @@ async fn a_task_whose_teammate_is_held_elsewhere_stays_pending_and_says_why() {
 async fn a_review_is_done_by_the_reviewer_itself_in_a_new_session() {
     let f = Fixture::new().await;
     f.create(json!([json!({
-        "key": "a", "title": "task a", "assignee": "Rex", "reviewer": "Ivy",
+        "key": "a", "title": "task a", "assignee": f.rex.id, "reviewer": f.ivy.id,
         "spec": spec("do a", &["a/"]),
     })]))
     .await;
@@ -357,7 +357,7 @@ async fn a_review_waits_for_a_reviewer_that_is_busy_and_opens_when_it_is_free() 
         .await
         .unwrap();
     f.create(json!([json!({
-        "key": "a", "title": "task a", "assignee": "Rex", "reviewer": "Ivy",
+        "key": "a", "title": "task a", "assignee": f.rex.id, "reviewer": f.ivy.id,
         "spec": spec("do a", &["a/"]),
     })]))
     .await;
@@ -391,7 +391,7 @@ async fn a_review_waits_for_a_reviewer_that_is_busy_and_opens_when_it_is_free() 
 #[tokio::test]
 async fn a_segment_ends_when_its_task_does_and_the_teammate_goes_home() {
     let f = Fixture::new().await;
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
     let task = f.task_by_key("a").await;
     f.orchestrator
@@ -405,7 +405,7 @@ async fn a_segment_ends_when_its_task_does_and_the_teammate_goes_home() {
 
     assert!(f.claim_of(f.rex.id).await.is_none(), "let go");
     assert!(f.host.moves.lock().await.contains(&Move::Home(f.rex.id)));
-    let rex = f.store.get_agent(&AgentKey::Id(f.rex.id)).await.unwrap();
+    let rex = f.store.get_agent(f.rex.id).await.unwrap();
     assert_eq!(rex.cwd, f.run.repo, "home");
     assert!(
         rex.archived_at.is_none(),
@@ -440,7 +440,7 @@ async fn a_segment_ends_when_its_task_does_and_the_teammate_goes_home() {
 async fn fresh_false_takes_the_teammates_current_conversation_into_the_task() {
     let f = Fixture::new().await;
     f.create(json!([json!({
-        "key": "a", "title": "task a", "assignee": "Rex", "fresh": false,
+        "key": "a", "title": "task a", "assignee": f.rex.id, "fresh": false,
         "spec": spec("do a", &["a/"]),
     })]))
     .await;
@@ -471,17 +471,17 @@ async fn a_task_cannot_be_given_to_someone_outside_the_team() {
 
     let err = f
         .orchestrator
-        .task_create(&f.lead, json!({ "tasks": [planned("a", "Zed", &["a/"])] }))
+        .task_create(&f.lead, json!({ "tasks": [planned("a", stranger.id, &["a/"])] }))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no teammate named"), "{err}");
     assert!(f.store.list_tasks(f.run.id).await.unwrap().is_empty());
 
     // task_assign too.
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     let err = f
         .orchestrator
-        .task_assign(&f.lead, json!({ "task": "a", "to": "Zed" }))
+        .task_assign(&f.lead, json!({ "task": "a", "to": stranger.id }))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("not on this run's team"), "{err}");
@@ -490,14 +490,14 @@ async fn a_task_cannot_be_given_to_someone_outside_the_team() {
 #[tokio::test]
 async fn task_assign_moves_a_started_task_to_another_teammate_without_cloning() {
     let f = Fixture::new().await;
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
     let before = f.agents().await;
 
     f.orchestrator
         .task_assign(
             &f.lead,
-            json!({ "task": "a", "to": "Max", "reason": "Rex is needed elsewhere" }),
+            json!({ "task": "a", "to": f.max.id, "reason": "Rex is needed elsewhere" }),
         )
         .await
         .unwrap();

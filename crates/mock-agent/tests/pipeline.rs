@@ -68,8 +68,14 @@ fn has(file: &str, word: &str) -> String {
     format!("git grep -q {word} -- {file}")
 }
 
-async fn start_run(t: &TestHub, req: String, extra: Value) -> String {
-    let mut body = json!({ "request": req, "planner": "boss", "worker": "coder" });
+async fn start_run(
+    t: &TestHub,
+    boss: crossagents_core::AgentId,
+    coder: crossagents_core::AgentId,
+    req: String,
+    extra: Value,
+) -> String {
+    let mut body = json!({ "request": req, "planner": boss, "worker": coder });
     body.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
@@ -79,11 +85,11 @@ async fn start_run(t: &TestHub, req: String, extra: Value) -> String {
     run["id"].as_str().unwrap().to_owned()
 }
 
-async fn setup(repo: &Path) -> TestHub {
+async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    t.add_agent_in("boss", Some("opus"), "planner", repo).await;
-    t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
-    t
+    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
+    let coder = t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    (t, boss.id, coder.id)
 }
 
 fn run_status_is(id: &str, want: RunStatus) -> impl Fn(&crossagents_api_types::Event) -> bool {
@@ -114,13 +120,13 @@ async fn detail(t: &TestHub, id: &str) -> Value {
 #[tokio::test]
 async fn the_planner_accepts_what_workers_report() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     let mut a = task("a", goal("[write a.txt=alpha]", "wrote a"), &[]);
     a["spec"]["acceptance"] = json!([has("a.txt", "alpha")]);
     let b = task("b", goal("[write b.txt=beta]", "wrote b"), &["a"]);
-    let id = start_run(&t, request(json!([a, b])), json!({})).await;
+    let id = start_run(&t, boss, coder, request(json!([a, b])), json!({})).await;
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -146,8 +152,8 @@ async fn the_planner_accepts_what_workers_report() {
     let resp = t.post(&format!("/v1/runs/{id}/approve"), json!({})).await;
     assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
     // The lead is not handed the reports: it accepts each once it waits for it.
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "a", &accept("a")).await;
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "b", &accept_last("b")).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "a", &accept("a")).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "b", &accept_last("b")).await;
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
 
@@ -219,7 +225,7 @@ async fn the_planner_accepts_what_workers_report() {
 #[tokio::test]
 async fn rework_sends_the_task_back_with_notes() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     let rework = call(
@@ -246,8 +252,8 @@ async fn rework_sends_the_task_back_with_notes() {
     )
     .await;
     // The lead is not handed the reports: it sends the rework once the first waits, then accepts.
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "b", &rework).await;
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "b", &accept_last("b")).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "b", &rework).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "b", &accept_last("b")).await;
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
     let detail = detail(&t, &id).await;
@@ -259,7 +265,7 @@ async fn rework_sends_the_task_back_with_notes() {
 #[tokio::test]
 async fn questions_go_to_the_issuer_and_answers_come_back() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     // The planner's answer carries the worker's next steps; the question carries the answer.
@@ -281,7 +287,7 @@ async fn questions_go_to_the_issuer_and_answers_come_back() {
         json!({ "auto_approve": true }),
     )
     .await;
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "h", &accept_last("h")).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "h", &accept_last("h")).await;
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
     assert!(w.seen.iter().any(task_is("h", TaskStatus::WaitingAnswer)));
@@ -296,8 +302,9 @@ async fn questions_go_to_the_issuer_and_answers_come_back() {
 #[tokio::test]
 async fn a_reviewer_judges_and_the_issuer_decides() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
-    t.add_agent_in("critic", Some("opus"), "reviewer", repo.path())
+    let (t, boss, coder) = setup(repo.path()).await;
+    let critic = t
+        .add_agent_in("critic", Some("opus"), "reviewer", repo.path())
         .await;
     let mut w = t.watch().await;
 
@@ -305,7 +312,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     // sees the goal inside its plan, where directives are not run).
     let request_review = call(
         "review_request",
-        json!({ "task": "g", "reviewer": "critic" }),
+        json!({ "task": "g", "reviewer": critic.id }),
     );
     let verdict = call(
         "review_submit",
@@ -328,8 +335,8 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     .await;
     // The lead is not handed the report: it asks for the review once the task waits, then
     // accepts the reviewed task.
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "g", &request_review).await;
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "g", &accept_last("g")).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "g", &request_review).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "g", &accept_last("g")).await;
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
     assert!(w.seen.iter().any(task_is("g", TaskStatus::Reviewing)));
@@ -353,11 +360,11 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
 #[tokio::test]
 async fn reject_then_cancel() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     let plan = json!([task("f", goal("[write f.txt=1]", "done"), &[])]);
-    let id = start_run(&t, request(plan), json!({})).await;
+    let id = start_run(&t, boss, coder, request(plan), json!({})).await;
     w.until(
         "awaiting approval",
         run_status_is(&id, RunStatus::AwaitingApproval),
@@ -391,7 +398,7 @@ async fn reject_then_cancel() {
 #[tokio::test]
 async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
     let repo = git_repo();
-    let t = setup(repo.path()).await;
+    let (t, boss, coder) = setup(repo.path()).await;
     let mut w = t.watch().await;
 
     let close = format!(
@@ -414,7 +421,7 @@ async fn a_hands_off_run_lands_on_main_and_reports_to_the_person() {
         json!({ "policy": { "plan_approval": "auto", "land": "auto", "human_ask": "timeout" } }),
     )
     .await;
-    common::lead_accepts_when_waiting(&t, &mut w, "boss", "z", &close).await;
+    common::lead_accepts_when_waiting(&t, &mut w, boss, "z", &close).await;
     w.until("run completed", run_status_is(&id, RunStatus::Completed))
         .await;
     assert!(

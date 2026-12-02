@@ -12,21 +12,6 @@ use crate::model::{Agent, AgentStatus, Run, Task};
 use crate::note::{Note, NoteScope};
 use crate::notify::{PendingNotice, Reminder, Watch};
 
-/// Look an agent up by id or by its unique name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentKey {
-    Id(AgentId),
-    Name(String),
-}
-
-impl AgentKey {
-    /// Parses a user-supplied reference: a UUID is an id, anything else a name.
-    pub fn parse(s: &str) -> Self {
-        s.parse()
-            .map_or_else(|_| Self::Name(s.to_owned()), Self::Id)
-    }
-}
-
 /// Filters for cross-session full-text search (`Store::search_sessions`).
 #[derive(Debug, Clone, Default)]
 pub struct SessionSearchQuery {
@@ -111,7 +96,7 @@ pub trait Store: Send + Sync {
 
     /// Fails with [`CoreError::Conflict`] if the name is taken.
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError>;
-    async fn get_agent(&self, key: &AgentKey) -> Result<Agent, CoreError>;
+    async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError>;
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError>;
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError>;
     async fn update_agent_status(&self, id: AgentId, status: AgentStatus) -> Result<(), CoreError>;
@@ -239,6 +224,33 @@ pub trait Store: Send + Sync {
             last = end;
             for event in page {
                 if event.kind.agent_id() == Some(agent) {
+                    found.push(event);
+                    if found.len() >= limit as usize {
+                        return Ok(found);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Events attributed to `agent` plus shared run/handoff lifecycle events, oldest `seq` first.
+    /// The default scans every event; stores should override it with indexed lookups.
+    async fn timeline_events(
+        &self,
+        agent: AgentId,
+        after: u64,
+        limit: u32,
+    ) -> Result<Vec<Event>, CoreError> {
+        let mut cursor = after;
+        let mut found = Vec::new();
+        loop {
+            let page = self.events_after(cursor, limit.max(256)).await?;
+            if page.is_empty() {
+                return Ok(found);
+            }
+            for event in page {
+                cursor = event.seq;
+                if event.kind.agent_id() == Some(agent) || event.kind.is_timeline_shared() {
                     found.push(event);
                     if found.len() >= limit as usize {
                         return Ok(found);

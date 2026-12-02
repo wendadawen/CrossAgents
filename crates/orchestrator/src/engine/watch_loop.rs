@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    AgentId, AgentKey, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus,
+    AgentId, AgentStatus, CoreError, EventKind, MessageId, NoticeClass, Run, RunStatus, Task,
     StopReason, Task, TaskRunOutcome, TaskStatus,
 };
 
@@ -288,7 +288,7 @@ impl Orchestrator {
         let issuer = task.issuer_or(run.planner);
         let name = self
             .store
-            .get_agent(&AgentKey::Id(agent))
+            .get_agent(agent)
             .await
             .map(|a| a.name)
             .unwrap_or_else(|_| agent.to_string());

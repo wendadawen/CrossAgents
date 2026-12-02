@@ -3,7 +3,7 @@
 
 
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentKey, ClaimRole, CoreError, EventKind, NEW_SESSION,
+    Agent, AgentClaim, AgentId, ClaimRole, CoreError, EventKind, NEW_SESSION, RESUME_SESSION,
     RESUME_SESSION, Run,
     RunId, SegmentPlan, SegmentSession, Task, TaskId, TaskStatus,
 };
@@ -195,7 +195,7 @@ impl Orchestrator {
                 self.leaving.lock().unwrap().insert(agent);
                 let archived = self
                     .store
-                    .get_agent(&AgentKey::Id(agent))
+                    .get_agent(agent)
                     .await
                     .is_ok_and(|a| a.archived_at.is_some());
                 if archived {
@@ -205,10 +205,10 @@ impl Orchestrator {
             return Ok(());
         }
         self.host.archive_agent(agent).await?;
-        let record = self.store.get_agent(&AgentKey::Id(agent)).await?;
+        let record = self.store.get_agent(agent).await?;
         if record.cwd != record.home() {
             self.store.update_agent_cwd(agent, record.home()).await?;
-            let record = self.store.get_agent(&AgentKey::Id(agent)).await?;
+            let record = self.store.get_agent(agent).await?;
             self.publish(EventKind::AgentUpdated { agent: record })
                 .await;
         }
@@ -436,7 +436,7 @@ pub(crate) async fn rejoin_segment(
     let (Some(session), Some(dir)) = (session, task.worktree.clone()) else {
         return;
     };
-    let Ok(record) = store.get_agent(&AgentKey::Id(agent)).await else {
+    let Ok(record) = store.get_agent(agent).await else {
         return;
     };
     let last = store.last_session_id(agent).await.ok().flatten();
@@ -498,7 +498,7 @@ impl Orchestrator {
             return Err(err);
         }
         Ok((
-            self.store.get_agent(&AgentKey::Id(planner.id)).await?,
+            self.store.get_agent(planner.id).await?,
             false,
         ))
     }
@@ -538,7 +538,7 @@ impl Orchestrator {
     /// archived when it is an execution session), and the task's issuer hears it and decides
     /// who goes on. Messages the person sent it stay in line.
     pub async fn interrupt_execution(&self, agent: AgentId) -> Result<Task, CoreError> {
-        let record = self.store.get_agent(&AgentKey::Id(agent)).await?;
+        let record = self.store.get_agent(agent).await?;
         let Some(claim) = self.store.claim_of(agent).await? else {
             return Err(CoreError::Conflict(format!(
                 "{} is not working on any task",

@@ -12,8 +12,6 @@ pub enum DeviceCommand {
         name: String,
         #[arg(long, default_value="write", value_parser=["read","write","admin"])]
         level: String,
-        #[arg(long, default_value="client", value_parser=["client"])]
-        kind: String,
     },
     List,
     /// Change an active device's permission level (`read`, `write`, `admin`).
@@ -29,10 +27,9 @@ pub enum DeviceCommand {
 pub async fn run(ctx: &Context, cmd: DeviceCommand) -> Result<()> {
     let client = ctx.client()?;
     match cmd {
-        DeviceCommand::Add { name, kind, level } => {
+        DeviceCommand::Add { name, level } => {
             let req = CreateDeviceRequest {
                 name,
-                kind: Some(serde_json::from_value(kind.into())?),
                 level: Some(serde_json::from_value(level.into())?),
                 os: None,
             };
@@ -58,13 +55,12 @@ pub async fn run(ctx: &Context, cmd: DeviceCommand) -> Result<()> {
                     vec![
                         d.id.clone(),
                         d.name.clone(),
-                        format!("{:?}", d.kind).to_lowercase(),
                         format!("{:?}", d.level).to_lowercase(),
                         d.revoked_at.map(|t| t.to_rfc3339()).unwrap_or_default(),
                     ]
                 })
                 .collect::<Vec<_>>();
-            print_table(&["ID", "NAME", "KIND", "LEVEL", "REVOKED"], &rows);
+            print_table(&["ID", "NAME", "LEVEL", "REVOKED"], &rows);
         }
         DeviceCommand::Level { id, level } => {
             let list: ListDevicesResponse = client.get("/v1/devices").await?;
@@ -124,7 +120,7 @@ mod tests {
             Cli::try_parse_from(["crossagents", "device", "add", "laptop", "--json"]).unwrap();
         assert!(cli.json);
         assert!(
-            matches!(cli.command, Command::Device(DeviceCommand::Add { level, kind, .. }) if level == "write" && kind == "client")
+            matches!(cli.command, Command::Device(DeviceCommand::Add { level, .. }) if level == "write")
         );
         for level in ["read", "write", "admin"] {
             assert!(
@@ -135,8 +131,6 @@ mod tests {
                     "x",
                     "--level",
                     level,
-                    "--kind",
-                    "client"
                 ])
                 .is_ok()
             );
@@ -151,7 +145,7 @@ mod tests {
             Cli::try_parse_from(["crossagents", "device", "add", "x", "--level", "root"]).is_err()
         );
         assert!(
-            Cli::try_parse_from(["crossagents", "device", "add", "x", "--kind", "server"]).is_err()
+            Cli::try_parse_from(["crossagents", "device", "add", "x", "--kind", "client"]).is_err()
         );
     }
 }

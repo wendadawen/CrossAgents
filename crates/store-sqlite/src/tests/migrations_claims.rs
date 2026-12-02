@@ -1,7 +1,7 @@
 use chrono::Utc;
 use crossagents_core::{
-    AgentClaim, AgentId, ClaimRole, CoreError, Device, DeviceKind, DeviceLevel, MessageId, RunId,
-    Store, TaskId,
+    AgentClaim, AgentId, ClaimRole, CoreError, Device, DeviceLevel, MessageId, RunId, Store,
+    TaskId,
 };
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -16,7 +16,6 @@ async fn revoke_device_hard_deletes_row_and_keeps_list_clean() {
     let device = Device {
         id: "dev-1".into(),
         name: "phone".into(),
-        kind: DeviceKind::Client,
         level: DeviceLevel::Write,
         created_at: now,
         last_seen_at: None,

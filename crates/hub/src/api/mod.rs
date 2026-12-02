@@ -293,3 +293,19 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .layer(CompressionLayer::new().gzip(true))
         .with_state(state)
 }
+
+pub(super) fn parse_agent_id(
+    key: &str,
+) -> Result<crossagents_core::AgentId, crossagents_core::CoreError> {
+    key.parse().map_err(|_| crossagents_core::CoreError::NotFound {
+        kind: "agent",
+        id: key.to_owned(),
+    })
+}
+
+pub(super) async fn agent_by_key(
+    state: &AppState,
+    key: &str,
+) -> Result<crossagents_core::Agent, crossagents_core::CoreError> {
+    state.store().get_agent(parse_agent_id(key)?).await
+}

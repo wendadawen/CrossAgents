@@ -1,5 +1,5 @@
 use crossagents_core::{
-    AgentId, AgentKey, ClaimRole, CoreError, Run, RunId, RunStatus, SegmentSession, TaskSpec,
+    AgentId, ClaimRole, CoreError, Run, RunId, RunStatus, SegmentSession, TaskSpec, WorkId,
     TaskStatus,
 };
 use serde_json::json;
@@ -90,7 +90,7 @@ async fn a_model_and_effort_picked_at_approval_apply_to_that_task_only() {
         "{told}"
     );
     // The teammate's own setting is untouched on the record: the pick is the segment's.
-    let rex = f.store.get_agent(&AgentKey::Id(f.rex.id)).await.unwrap();
+    let rex = f.store.get_agent(f.rex.id).await.unwrap();
     assert_eq!(rex.model.as_deref(), Some("own-model"));
 }
 
@@ -115,12 +115,12 @@ async fn the_pick_of_a_task_does_not_follow_it_to_another_teammate() {
         .await
         .unwrap();
     f.orchestrator
-        .task_assign(&f.lead, json!({ "task": "b", "to": "Rex" }))
+        .task_assign(&f.lead, json!({ "task": "b", "to": f.rex.id }))
         .await
         .ok();
     // a goes to Ivy (the reviewer is a teammate too): the pick was for Rex.
     f.orchestrator
-        .task_assign(&f.lead, json!({ "task": "a", "to": "Ivy" }))
+        .task_assign(&f.lead, json!({ "task": "a", "to": f.ivy.id }))
         .await
         .unwrap();
     f.orchestrator.drain_relays().await;
@@ -172,7 +172,7 @@ async fn a_spent_account_gives_the_segment_another_login_of_the_same_vendor() {
     });
     let before = f.agents().await;
 
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
 
     // Rex itself, on the other account for this segment: nobody is cloned.
@@ -199,7 +199,7 @@ async fn with_no_account_left_the_task_goes_to_another_teammate_with_a_card() {
     });
     let before = f.agents().await;
 
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
 
     assert_eq!(f.agents().await, before);
@@ -234,7 +234,7 @@ async fn with_nothing_left_anywhere_the_task_waits_and_says_why() {
     });
     let before = f.agents().await;
 
-    let out = f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    let out = f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
 
     assert_eq!(f.agents().await, before);
     let task = f.task_by_key("a").await;
@@ -260,7 +260,7 @@ async fn with_nothing_left_anywhere_the_task_waits_and_says_why() {
 #[tokio::test]
 async fn a_worker_that_hits_its_limit_goes_on_in_a_new_session_on_the_other_account() {
     let f = Fixture::new().await;
-    f.create(json!([planned("a", "Rex", &["a/"])])).await;
+    f.create(json!([planned("a", f.rex.id, &["a/"])])).await;
     f.orchestrator.drain_relays().await;
     let task = f.task_by_key("a").await;
     f.orchestrator
@@ -331,7 +331,7 @@ async fn a_lead_that_cannot_move_opens_a_new_session_in_the_run_checkout_and_goe
         f.host.moves.lock().await.last(),
         Some(&Move::Home(f.max.id))
     );
-    let record = f.store.get_agent(&AgentKey::Id(f.max.id)).await.unwrap();
+    let record = f.store.get_agent(f.max.id).await.unwrap();
     assert_eq!(record.cwd, record.home());
 }
 

@@ -23,13 +23,13 @@ async fn card(t: &TestHub) -> Value {
         .unwrap_or_else(|| panic!("no work card in {all}"))
 }
 
-async fn propose(t: &TestHub) -> Value {
+async fn propose(t: &TestHub, lyra: crossagents_core::AgentId) -> Value {
     let mut w = t.watch().await;
     let proposal = call(
         "work_start",
         json!({ "request": "Add notes.txt with the agreed wording.", "title": "Add notes" }),
     );
-    t.send("lyra", &format!("Let's do it on a branch. {proposal}"))
+    t.send(lyra, &format!("Let's do it on a branch. {proposal}"))
         .await;
     w.until(
         "card",
@@ -91,7 +91,7 @@ async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
         .add_agent_in("lyra", Some("opus"), "worker", repo.path())
         .await;
 
-    let item = propose(&t).await;
+    let item = propose(&t, lyra.id).await;
     assert_eq!(item["detail"], "Add notes.txt with the agreed wording.");
     assert!(item["run_id"].is_null());
 
@@ -110,7 +110,7 @@ async fn starting_a_proposed_work_runs_it_on_its_own_branch() {
         lead["cwd"].as_str().unwrap().contains("integration"),
         "{lead}"
     );
-    let me = agent(&t, "lyra").await;
+    let me = agent(&t, &lyra.id.to_string()).await;
     assert_eq!(me["cwd"], json!(lyra.cwd));
 
     let all: Value = t.get("/v1/questions?all=true").await.json().await.unwrap();
@@ -129,7 +129,7 @@ async fn declining_starts_nothing() {
     t.add_agent_in("lyra", Some("opus"), "worker", repo.path())
         .await;
 
-    let item = propose(&t).await;
+    let item = propose(&t, lyra.id).await;
     let resp = t
         .post(
             &format!("/v1/questions/{}/answer", item["id"].as_str().unwrap()),
@@ -150,7 +150,7 @@ async fn the_first_run_created_event_names_the_source_chat() {
         .add_agent_in("lyra", Some("opus"), "worker", repo.path())
         .await;
 
-    let item = propose(&t).await;
+    let item = propose(&t, lyra.id).await;
     let mut w = t.watch().await;
     let run = start(&t, &item).await;
     let created = w
@@ -172,7 +172,7 @@ async fn deleting_a_child_run_keeps_its_source_chat() {
     let lyra = t
         .add_agent_in("lyra", Some("opus"), "worker", repo.path())
         .await;
-    let run = start(&t, &propose(&t).await).await;
+    let run = start(&t, &propose(&t, lyra.id).await).await;
     let id = run["id"].as_str().unwrap();
 
     let resp = t.post(&format!("/v1/runs/{id}/cancel"), json!({})).await;
@@ -185,7 +185,7 @@ async fn deleting_a_child_run_keeps_its_source_chat() {
     assert_eq!(chat["cwd"], json!(lyra.cwd), "{chat}");
     // Its conversation is still there and still answers.
     let mut w = t.watch().await;
-    t.send("lyra", "Still here?").await;
+    t.send(lyra.id, "Still here?").await;
     w.until(
         "the source chat answered",
         |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if *id == lyra.id),

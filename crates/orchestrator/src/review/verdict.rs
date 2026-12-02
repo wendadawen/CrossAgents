@@ -1,6 +1,6 @@
 use crossagents_core::model::ReviewFinding;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, ClaimRole, CoreError, Handoff, HandoffOutcome, NoticeClass, Run,
+    Agent, AgentId, ClaimRole, CoreError, Handoff, HandoffOutcome, NoticeClass, Run, Task,
     Task, TaskId, TaskStatus,
 };
 
@@ -128,7 +128,7 @@ impl Orchestrator {
                 task.key
             )));
         };
-        let (alive, old_name) = match self.store.get_agent(&AgentKey::Id(old)).await {
+        let (alive, old_name) = match self.store.get_agent(old).await {
             Ok(agent) => (agent.archived_at.is_none(), agent.name),
             Err(_) => (false, String::new()),
         };
@@ -139,7 +139,7 @@ impl Orchestrator {
             // The session is gone: the teammate it was for takes it over, in a new session in
             // the same worktree.
             let template = task.worker_template.unwrap_or(old);
-            let me = self.store.get_agent(&AgentKey::Id(template)).await?;
+            let me = self.store.get_agent(template).await?;
             self.take_self(
                 run,
                 task,
@@ -165,7 +165,7 @@ impl Orchestrator {
             old_name
         } else {
             self.store
-                .get_agent(&AgentKey::Id(worker))
+                .get_agent(worker)
                 .await
                 .map(|a| a.name)
                 .unwrap_or_default()

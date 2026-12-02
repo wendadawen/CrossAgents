@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{
-    AgentId, AgentKey, AgentStatus, CoreError, Event, EventBus, EventKind, MessageSource,
+    AgentId, AgentStatus, CoreError, Event, EventBus, EventKind, MessageSource, NoticeClass,
     NoticeClass, StopReason, TaskStatus, WatchOn, WatchTarget,
 };
 use crossagents_orchestrator::breaker;
@@ -153,7 +153,7 @@ impl Notices {
             Some(id) => self
                 .bus
                 .store()
-                .get_agent(&AgentKey::Id(id))
+                .get_agent(id)
                 .await
                 .map(|a| a.name)
                 .unwrap_or_else(|_| id.to_string()),

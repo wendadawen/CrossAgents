@@ -8,7 +8,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use crossagents_api_types::ErrorCode;
-use crossagents_core::{AgentKey, Event, EventKind};
+use crossagents_core::{Event, EventKind};
 use futures::Stream;
 use serde::Deserialize;
 use tokio::sync::{broadcast, mpsc};
@@ -69,7 +69,7 @@ pub(super) async fn events(
         .and_then(|v| v.parse().ok());
     let since = last_event_id.or(query.since).unwrap_or(0);
     let agent = match &query.agent {
-        Some(key) => Some(state.store().get_agent(&AgentKey::parse(key)).await?.id),
+        Some(key) => Some(super::agent_by_key(&state, key).await?.id),
         None => None,
     };
 

@@ -35,10 +35,12 @@ async fn dangerous_commands_wait_for_the_person() {
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    let cx: Value = resp.json().await.unwrap();
+    let cx_id = cx["id"].as_str().unwrap();
     let mut w = t.watch().await;
 
     // Safe: allowed at once, nobody asked.
-    t.send("cx", "[tool cargo test --workspace]").await;
+    t.send(cx_id, "[tool cargo test --workspace]").await;
     w.until("turn completed", turn_completed).await;
     assert!(w.output().contains("permission=accept"), "{}", w.output());
     assert!(
@@ -48,7 +50,7 @@ async fn dangerous_commands_wait_for_the_person() {
     );
 
     // Dangerous: the person is asked, and their answer decides.
-    t.send("cx", "[tool git push origin main]").await;
+    t.send(cx_id, "[tool git push origin main]").await;
     let asked = w
         .until("approval asked", |e| {
             matches!(e.kind, EventKind::HumanAsked { .. })
@@ -76,7 +78,7 @@ async fn dangerous_commands_wait_for_the_person() {
     );
 
     // Allowing goes ahead.
-    t.send("cx", "[tool npm publish]").await;
+    t.send(cx_id, "[tool npm publish]").await;
     let asked = w
         .until("approval asked", |e| {
             matches!(&e.kind, EventKind::HumanAsked { item } if item.text.contains("npm publish"))

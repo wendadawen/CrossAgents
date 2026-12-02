@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, DiffSource, DriverSession, EventBus, EventKind,
+    Agent, AgentId, AgentStatus, DiffSource, DriverSession, EventBus, EventKind, MessageId,
     MessageId, MessageSource, Prompt, SessionEvent, SessionEventKind, StopReason, Store,
 };
 use tokio::sync::mpsc;
@@ -196,7 +196,7 @@ async fn remember_context_window(
     if size == 0 {
         return;
     }
-    let Ok(agent) = bus.store().get_agent(&AgentKey::Id(id)).await else {
+    let Ok(agent) = bus.store().get_agent(id).await else {
         return;
     };
     let account = account.unwrap_or("");
@@ -238,7 +238,7 @@ pub(super) async fn forward_events(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut events_open = true;
     let mut running = adopted;
-    let mut turn_agent = bus.store().get_agent(&AgentKey::Id(id)).await.ok();
+    let mut turn_agent = bus.store().get_agent(id).await.ok();
     let mut turn_error: Option<String> = None;
     loop {
         tokio::select! {
@@ -287,7 +287,7 @@ pub(super) async fn forward_events(
                 match ctl {
                     Some(Control::TurnStarted(message_id)) => {
                         running = Some(message_id);
-                        turn_agent = bus.store().get_agent(&AgentKey::Id(id)).await.ok();
+                        turn_agent = bus.store().get_agent(id).await.ok();
                         rules.turn_started();
                         set_status(&bus, id, AgentStatus::Running).await;
                         publish(&bus, EventKind::AgentTurnStarted { id, message_id }).await;

@@ -2,7 +2,7 @@
 //! retire them, change a teammate's model, interrupt a turn. Bounded by the run's policy.
 
 use chrono::Utc;
-use crossagents_core::{Agent, AgentId, AgentKey, AgentStatus, CoreError, Run, RunPolicy};
+use crossagents_core::{Agent, AgentId, AgentStatus, CoreError, Run, RunPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -60,7 +60,7 @@ impl Orchestrator {
     /// An agent the lead may manage: on the run's team, working on one of its tasks, or
     /// recruited by it.
     async fn run_member(&self, run: &Run, name: &str) -> Result<Agent, CoreError> {
-        let agent = self.store.get_agent(&AgentKey::parse(name)).await?;
+        let agent = self.agent_by_ref(name).await?;
         let tasks = self.store.list_tasks(run.id).await?;
         let member = run.config.team.contains(&agent.id)
             || run.config.worker == agent.id
@@ -140,21 +140,21 @@ impl Orchestrator {
             ));
         }
         // The same name asked again (a retried call) is the same teammate.
+        let all_agents = self.store.list_agents().await?;
         if let Some(name) = &a.name
-            && let Ok(existing) = self.store.get_agent(&AgentKey::Name(name.clone())).await
+            && let Some(existing) = all_agents
+                .iter()
+                .find(|ag| ag.name.eq_ignore_ascii_case(name))
         {
-            if spawned_by(&existing).as_deref() == Some(run.id.to_string().as_str()) {
-                self.join_team(run.id, &existing).await?;
+            if spawned_by(existing).as_deref() == Some(run.id.to_string().as_str()) {
+                self.join_team(run.id, existing).await?;
                 return Ok(json!({ "agent": existing.name, "repeated": true }));
             }
             return Err(CoreError::Conflict(format!(
                 "not recruited: the name {name} is taken; choose another, or leave name out to get one"
             )));
         }
-        let recruited = self
-            .store
-            .list_agents()
-            .await?
+        let recruited = all_agents
             .iter()
             .filter(|ag| spawned_by(ag).as_deref() == Some(run.id.to_string().as_str()))
             .count();
@@ -168,7 +168,7 @@ impl Orchestrator {
         // model it cannot run goes to the plugin that can.
         let default = self
             .store
-            .get_agent(&AgentKey::Id(run.config.worker))
+            .get_agent(run.config.worker)
             .await?;
         let (plugin, model) = self.recruit_target(&default, &a).await?;
         let mut config = serde_json::Map::new();
@@ -270,7 +270,7 @@ impl Orchestrator {
         let mut recruits: Vec<Agent> = Vec::new();
         if let Some(work) = &work {
             for id in &work.team {
-                if let Ok(member) = self.store.get_agent(&AgentKey::Id(*id)).await
+                if let Ok(member) = self.store.get_agent(*id).await
                     && member.archived_at.is_none()
                 {
                     recruits.push(member);
@@ -362,7 +362,7 @@ impl Orchestrator {
             "plugin": agent.plugin,
             "model": agent.model,
             "name_source": agent.name_source,
-            "next": format!("{} works in this conversation's folder; give it the work with agent_send(to = \"{}\")", agent.name, agent.name),
+            "next": format!("{} works in this conversation's folder; give it the work with agent_send(to = \"{}\")", agent.name, agent.id),
         }))
     }
 
@@ -376,7 +376,7 @@ impl Orchestrator {
             name: String,
         }
         let a: A = args(input)?;
-        let agent = match self.store.get_agent(&AgentKey::parse(&a.name)).await {
+        let agent = match self.agent_by_ref(&a.name).await {
             Ok(agent) => agent,
             Err(CoreError::NotFound { .. }) => {
                 return Ok(json!({ "retired": false, "repeated": true }));

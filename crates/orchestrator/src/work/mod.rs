@@ -7,7 +7,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EventKind, HumanAction, HumanItem, HumanItemKind,
+    Agent, AgentId, CoreError, EventKind, HumanAction, HumanItem, HumanItemKind, LeadPlace,
     HumanItemStatus, LandPolicy, PlanApproval, Run, RunConfig, RunPolicy, RunStatus, Work, WorkId,
 };
 use serde::Deserialize;
@@ -62,7 +62,7 @@ impl Orchestrator {
             return Err(CoreError::Conflict("a team needs at least one member".into()));
         }
         for member in &team {
-            let agent = self.store().get_agent(&AgentKey::Id(*member)).await?;
+            let agent = self.store().get_agent(*member).await?;
             if agent.id == work.lead {
                 return Err(CoreError::Conflict(format!(
                     "{} leads this work group and cannot be on its team",
@@ -166,7 +166,7 @@ impl Orchestrator {
         }
         let mut names = Vec::new();
         for member in &run.config.team {
-            if let Ok(agent) = self.store().get_agent(&AgentKey::Id(*member)).await {
+            if let Ok(agent) = self.store().get_agent(*member).await {
                 names.push(if *member == run.config.worker {
                     format!("{} (default)", agent.name)
                 } else {
@@ -424,7 +424,7 @@ impl Orchestrator {
         let proposer = item.from;
         let agent = self
             .store()
-            .get_agent(&crossagents_core::AgentKey::Id(proposer))
+            .get_agent(proposer)
             .await?;
         let deadline = tokio::time::Instant::now() + self.round_wait_limit();
         loop {
@@ -503,7 +503,7 @@ impl Orchestrator {
         let Some(parent) = run.origin_chat_id.filter(|id| *id != run.planner) else {
             return;
         };
-        let lead = match self.store().get_agent(&AgentKey::Id(run.planner)).await {
+        let lead = match self.store().get_agent(run.planner).await {
             Ok(lead) => lead.name,
             Err(_) => run.planner.to_string(),
         };

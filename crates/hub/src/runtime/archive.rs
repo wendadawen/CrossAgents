@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EventKind, NameSource, validate_agent_name,
+    Agent, AgentId, CoreError, EventKind, NameSource, validate_agent_name,
 };
 
 use super::{Runtime, publish};
@@ -10,7 +10,7 @@ impl Runtime {
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends
     /// and nothing waits for it. `true` when it moved now.
     pub(crate) async fn send_home(&self, id: AgentId) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         match self.place(id, agent.home(), false).await {
             Ok(_) => Ok(true),
             Err(CoreError::Busy(_)) => {
@@ -28,7 +28,7 @@ impl Runtime {
         if !self.inner.going_home.lock().await.contains(&id) {
             return;
         }
-        let agent = match self.store().get_agent(&AgentKey::Id(id)).await {
+        let agent = match self.store().get_agent(id).await {
             Ok(agent) => agent,
             Err(_) => {
                 self.inner.going_home.lock().await.remove(&id);
@@ -47,7 +47,7 @@ impl Runtime {
     /// Archives the agent once its turn ends and nothing waits for it: now when it is idle.
     /// `true` when it was archived now.
     pub(crate) async fn archive_after_turn(&self, id: AgentId) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         if !self.is_busy(agent.id).await {
             self.archive(agent.id, true).await?;
             return Ok(true);
@@ -117,7 +117,7 @@ impl Runtime {
     pub(crate) async fn rename(&self, id: AgentId, name: &str) -> Result<Agent, CoreError> {
         let name = name.trim();
         validate_agent_name(name)?;
-        let mut agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let mut agent = self.store().get_agent(id).await?;
         if agent.name == name && agent.name_source == NameSource::Chosen {
             return Ok(agent);
         }
@@ -153,7 +153,7 @@ impl Runtime {
         let topic = topic
             .map(|t| t.trim().chars().take(120).collect::<String>())
             .filter(|t| !t.is_empty());
-        let mut agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let mut agent = self.store().get_agent(id).await?;
         self.store()
             .update_agent_topic(agent.id, topic.as_deref())
             .await?;
@@ -172,7 +172,7 @@ impl Runtime {
     /// Archives a conversation (stopping it) or restores it, together with the teammates it
     /// recruited: archived, they are out of the lists and stopped; every transcript stays.
     pub(crate) async fn archive(&self, id: AgentId, archived: bool) -> Result<Agent, CoreError> {
-        let root = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let root = self.store().get_agent(id).await?;
         // Archived or restored now: nothing is left to do once its turn ends.
         self.inner.archiving.lock().await.remove(&root.id);
         let mut ids = vec![root.id];
@@ -185,7 +185,7 @@ impl Runtime {
                 if ids.contains(member) {
                     continue;
                 }
-                let Ok(agent) = self.store().get_agent(&AgentKey::Id(*member)).await else {
+                let Ok(agent) = self.store().get_agent(*member).await else {
                     continue;
                 };
                 let recruited = agent
@@ -201,7 +201,7 @@ impl Runtime {
                     .iter()
                     .filter(|o| o.id != work.id && o.team.contains(member))
                 {
-                    if let Ok(lead) = self.store().get_agent(&AgentKey::Id(other.lead)).await
+                    if let Ok(lead) = self.store().get_agent(other.lead).await
                         && lead.archived_at.is_none()
                     {
                         shared = true;
@@ -220,7 +220,7 @@ impl Runtime {
                 self.stop(id).await?;
             }
             self.store().set_agent_archived(id, at).await?;
-            let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+            let agent = self.store().get_agent(id).await?;
             publish(
                 &self.inner.bus,
                 EventKind::AgentUpdated {
@@ -269,7 +269,7 @@ impl Runtime {
         id: AgentId,
     ) -> Result<crossagents_api_types::ResumeCommandResponse, CoreError> {
         use crate::runtime::resume;
-        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        let agent = self.store().get_agent(id).await?;
         let resolved = self
             .inner
             .plugins
@@ -330,7 +330,7 @@ impl Runtime {
 
     /// Drops one of the agent's session marks (`key` in its config) once a session has opened.
     pub(super) async fn forget_mark(&self, agent: AgentId, key: &str) {
-        let Ok(mut record) = self.store().get_agent(&AgentKey::Id(agent)).await else {
+        let Ok(mut record) = self.store().get_agent(agent).await else {
             return;
         };
         if let Some(config) = record.config.as_object_mut() {

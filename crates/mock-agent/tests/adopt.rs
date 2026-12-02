@@ -96,11 +96,11 @@ fn pid_in(output: &str) -> String {
         .to_owned()
 }
 
-async fn add_codex(t: &TestHub) {
-    add(t, "cx", "codex", "mock-codex").await;
+async fn add_codex(t: &TestHub) -> crossagents_core::Agent {
+    add(t, "cx", "codex", "mock-codex").await
 }
 
-async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) {
+async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) -> crossagents_core::Agent {
     let resp = t
         .post(
             "/v1/agents",
@@ -109,6 +109,7 @@ async fn add(t: &TestHub, name: &str, plugin: &str, model: &str) {
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    resp.json().await.unwrap()
 }
 
 /// Runtime host settings are process-wide: these tests take turns.
@@ -134,11 +135,10 @@ async fn a_turn_whose_host_died_is_interrupted() {
 async fn takes_over(plugin: &str, model: &str, echo: &str) {
     let _serial = SERIAL.lock().await;
     let t = start(tempfile::tempdir().unwrap()).await;
-    let name = "worker";
-    add(&t, name, plugin, model).await;
+    let agent = add(&t, "worker", plugin, model).await;
 
     let mut w = t.watch().await;
-    t.send(name, "[pid]").await;
+    t.send(agent.id, "[pid]").await;
     w.until("first turn", |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { .. })
     })
@@ -146,7 +146,7 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
     let pid = pid_in(&w.output());
 
     // A long turn is running when the hub goes.
-    let sent = t.send(name, "[sleep 6000] long").await;
+    let sent = t.send(agent.id, "[sleep 6000] long").await;
     let long: crossagents_api_types::MessageId =
         serde_json::from_value(sent["message_id"].clone()).unwrap();
     w.until("long turn started", |e| {
@@ -163,13 +163,13 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
 
     // The next hub takes it over; the long turn ends there.
     let t = start(home).await;
-    let agent: Value = t
-        .get(&format!("/v1/agents/{name}"))
+    let adopted: Value = t
+        .get(&format!("/v1/agents/{}", agent.id))
         .await
         .json()
         .await
         .unwrap();
-    assert_eq!(agent["status"], "running", "{agent}");
+    assert_eq!(adopted["status"], "running", "{adopted}");
     let deadline = std::time::Instant::now() + wait_limit();
     let (events, completed) = loop {
         let events = history(&t).await;
@@ -207,7 +207,7 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
 
     // Same process for the next turn.
     let mut w = t.watch().await;
-    t.send(name, "[pid]").await;
+    t.send(agent.id, "[pid]").await;
     w.until("turn after takeover", |e| {
         matches!(e.kind, EventKind::AgentTurnCompleted { .. })
     })
@@ -229,9 +229,9 @@ async fn takes_over(plugin: &str, model: &str, echo: &str) {
 async fn host_died_is_interrupted() {
     let _serial = SERIAL.lock().await;
     let t = start(tempfile::tempdir().unwrap()).await;
-    add_codex(&t).await;
+    let cx = add_codex(&t).await;
     let mut w = t.watch().await;
-    let sent = t.send("cx", "[slow]").await;
+    let sent = t.send(cx.id, "[slow]").await;
     let slow: crossagents_api_types::MessageId =
         serde_json::from_value(sent["message_id"].clone()).unwrap();
     w.until("slow turn started", |e| {
@@ -261,13 +261,13 @@ async fn host_died_is_interrupted() {
         _ => None,
     });
     assert_eq!(completed, Some(StopReason::Interrupted));
-    let agent: Value = t.get("/v1/agents/cx").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{}", cx.id)).await.json().await.unwrap();
     assert_eq!(agent["status"], "stopped", "{agent}");
     assert!(crossagents_drivers::host::records(&runtimes).is_empty());
 
     // The agent works again: it resumes its thread in a new process.
     let mut w = t.watch().await;
-    t.send("cx", "again").await;
+    t.send(cx.id, "again").await;
     let done = w
         .until("turn after the loss", |e| {
             matches!(e.kind, EventKind::AgentTurnCompleted { .. })

@@ -249,7 +249,7 @@ impl AgentHost for FakeHost {
         self.store.update_agent_cwd(agent, dir).await
     }
     async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
-        let record = self.store.get_agent(&crossagents_core::AgentKey::Id(agent)).await?;
+        let record = self.store.get_agent(agent).await?;
         self.store.update_agent_cwd(agent, record.home()).await?;
         Ok(true)
     }

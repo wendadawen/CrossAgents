@@ -9,7 +9,7 @@ use crossagents_api_types::{
     FileStatusEntry, FileStatusResponse, FileTreeResponse, ImageContent, ListDirsResponse,
     MediaContent, ResolvePathsRequest, ResolvePathsResponse, ResolvedPath,
 };
-use crossagents_core::{AgentKey, CoreError};
+use crossagents_core::CoreError;
 use crossagents_orchestrator::{FilesScope, files as workspace_files};
 use serde::Deserialize;
 
@@ -164,7 +164,7 @@ pub(super) async fn agent_files_tree(
     Path(key): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<Json<FileTreeResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     files_tree(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -192,7 +192,7 @@ pub(super) async fn agent_files_content(
     Path(key): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<Json<FileContentResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     files_content(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -204,7 +204,7 @@ pub(super) async fn agent_files_image(
     Path(key): Path<String>,
     Query(q): Query<FilesQuery>,
 ) -> ApiResult<Json<ImageContent>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let input = q.path();
     if input.trim().is_empty() {
         return Err(AppError::bad_request(
@@ -245,7 +245,7 @@ pub(super) async fn agent_files_media(
     Path(key): Path<String>,
     Query(q): Query<MediaQuery>,
 ) -> ApiResult<Json<MediaContent>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let input = q.path.unwrap_or_default();
     if input.trim().is_empty() {
         return Err(AppError::bad_request(
@@ -293,7 +293,7 @@ pub(super) async fn agent_files_status(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<FileStatusResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     files_status(&state, FilesScope::Agent(&agent)).await
 }
 
@@ -319,7 +319,7 @@ pub(super) async fn agent_files_search(
     Path(key): Path<String>,
     Query(q): Query<FileSearchQuery>,
 ) -> ApiResult<Json<FileSearchResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     files_search(&state, FilesScope::Agent(&agent), q).await
 }
 
@@ -347,7 +347,7 @@ pub(super) async fn agent_files_resolve(
     Path(key): Path<String>,
     Json(req): Json<ResolvePathsRequest>,
 ) -> ApiResult<Json<ResolvePathsResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     files_resolve(&state, FilesScope::Agent(&agent), req).await
 }
 

@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    AgentId, AgentKey, ClaimRole, CoreError, EventKind, HandoffKind, NoticeClass, Run, RunStatus,
+    AgentId, ClaimRole, CoreError, EventKind, HandoffKind, NoticeClass, Run, RunStatus, SegmentPlan,
     SegmentSession, Task, TaskStatus,
 };
 
@@ -218,7 +218,7 @@ impl Orchestrator {
                 // card says why.
                 if session == SegmentSession::Keep
                     && let CoreError::Agent(why) = &err
-                    && let Ok(me) = self.store.get_agent(&AgentKey::Id(template)).await
+                    && let Ok(me) = self.store.get_agent(template).await
                 {
                     self.hand_off(
                         run,

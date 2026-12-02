@@ -3,8 +3,8 @@
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentKey, ApprovalPolicy, AskPolicy, HumanAction, HumanItem, HumanItemKind,
-    HumanItemStatus, PermissionPolicy, Run, RunPolicy, Task,
+    Agent, ApprovalPolicy, AskPolicy, HumanAction, HumanItem, HumanItemKind, HumanItemStatus,
+    PermissionPolicy, Run, RunPolicy, Task,
 };
 
 use crate::engine::Orchestrator;
@@ -231,7 +231,7 @@ impl Orchestrator {
             return agent.name.clone();
         };
         let template = task.worker_template.unwrap_or(run.config.worker);
-        match self.store.get_agent(&AgentKey::Id(template)).await {
+        match self.store.get_agent(template).await {
             Ok(teammate) if teammate.id != agent.id => {
                 format!("{}（任务 #{}）", teammate.name, task.key)
             }

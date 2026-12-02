@@ -13,10 +13,11 @@ fn turn_completed(e: &crossagents_api_types::Event) -> bool {
 #[tokio::test]
 async fn send_starts_agent_and_streams_answer() {
     let t = TestHub::start().await;
-    t.add_agent("alice", Some("haiku")).await;
+    let alice = t.add_agent("alice", Some("haiku")).await;
+    let alice_id = alice.id;
     let mut w = t.watch().await;
 
-    let sent = t.send("alice", "hello there").await;
+    let sent = t.send(alice_id, "hello there").await;
     assert_eq!(sent["queued"], false);
 
     let done = w.until("turn completed", turn_completed).await;
@@ -52,26 +53,27 @@ async fn send_starts_agent_and_streams_answer() {
         )
     })
     .await;
-    let agent: Value = t.get("/v1/agents/alice").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{alice_id}")).await.json().await.unwrap();
     assert_eq!(agent["status"], "idle");
 }
 
 #[tokio::test]
 async fn messages_queue_behind_a_running_turn() {
     let t = TestHub::start().await;
-    t.add_agent("bob", None).await;
+    let bob = t.add_agent("bob", None).await;
+    let bob_id = bob.id;
     let mut w = t.watch().await;
 
-    let first = t.send("bob", "[slow] first").await;
+    let first = t.send(bob_id, "[slow] first").await;
     w.until("first turn started", |e| {
         matches!(e.kind, EventKind::AgentTurnStarted { .. })
     })
     .await;
-    let second = t.send("bob", "second").await;
+    let second = t.send(bob_id, "second").await;
     assert_eq!(first["queued"], false);
     assert_eq!(second["queued"], true);
 
-    let resp = t.post("/v1/agents/bob/cancel", json!({})).await;
+    let resp = t.post(&format!("/v1/agents/{bob_id}/cancel"), json!({})).await;
     assert_eq!(resp.status(), 204);
     let done = w.until("first completed", turn_completed).await;
     assert!(matches!(
@@ -88,20 +90,21 @@ async fn messages_queue_behind_a_running_turn() {
 #[tokio::test]
 async fn queued_messages_can_be_withdrawn_or_sent_now() {
     let t = TestHub::start().await;
-    t.add_agent("erin", None).await;
+    let erin = t.add_agent("erin", None).await;
+    let erin_id = erin.id;
     let mut w = t.watch().await;
 
-    t.send("erin", "[slow] first").await;
+    t.send(erin_id, "[slow] first").await;
     w.until("first turn started", |e| {
         matches!(e.kind, EventKind::AgentTurnStarted { .. })
     })
     .await;
-    let second = t.send("erin", "second").await;
-    t.send("erin", "third").await;
+    let second = t.send(erin_id, "second").await;
+    t.send(erin_id, "third").await;
 
     // A waiting message can be taken back, once.
     let path = format!(
-        "/v1/agents/erin/messages/{}",
+        "/v1/agents/{erin_id}/messages/{}",
         second["message_id"].as_str().unwrap()
     );
     assert_eq!(t.delete(&path).await.status(), 204);
@@ -110,7 +113,7 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
     // `now` interrupts the running turn and goes ahead of "third".
     let resp = t
         .post(
-            "/v1/agents/erin/messages",
+            &format!("/v1/agents/{erin_id}/messages"),
             json!({ "text": "urgent", "now": true }),
         )
         .await;
@@ -131,7 +134,7 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
     assert!(!out.contains("second"), "{out}");
 
     let transcript: Value = t
-        .get("/v1/agents/erin/transcript")
+        .get(&format!("/v1/agents/{erin_id}/transcript"))
         .await
         .json()
         .await
@@ -157,9 +160,9 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
 #[tokio::test]
 async fn crash_marks_agent_error_and_restart_works() {
     let t = TestHub::start().await;
-    t.add_agent("carol", None).await;
+    let carol = t.add_agent("carol", None).await;
     let mut w = t.watch().await;
-    t.send("carol", "[crash]").await;
+    t.send(carol.id, "[crash]").await;
     w.until("error status", |e| {
         matches!(
             e.kind,
@@ -172,7 +175,7 @@ async fn crash_marks_agent_error_and_restart_works() {
     .await;
 
     // Sending again starts a fresh session.
-    t.send("carol", "back").await;
+    t.send(carol.id, "back").await;
     w.until("turn completed", |e| {
         matches!(
             e.kind,
@@ -189,28 +192,29 @@ async fn crash_marks_agent_error_and_restart_works() {
 #[tokio::test]
 async fn stop_and_delete() {
     let t = TestHub::start().await;
-    t.add_agent("dave", None).await;
-    let resp = t.post("/v1/agents/dave/start", json!({})).await;
+    let dave = t.add_agent("dave", None).await;
+    let dave_id = dave.id;
+    let resp = t.post(&format!("/v1/agents/{dave_id}/start"), json!({})).await;
     assert_eq!(resp.status(), 200);
     let agent: Value = resp.json().await.unwrap();
     assert_eq!(agent["status"], "idle");
 
     assert_eq!(
-        t.post("/v1/agents/dave/stop", json!({})).await.status(),
+        t.post(&format!("/v1/agents/{dave_id}/stop"), json!({})).await.status(),
         204
     );
-    let agent: Value = t.get("/v1/agents/dave").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{dave_id}")).await.json().await.unwrap();
     assert_eq!(agent["status"], "stopped");
     // Cancel needs a running session.
     assert_eq!(
-        t.post("/v1/agents/dave/cancel", json!({})).await.status(),
+        t.post(&format!("/v1/agents/{dave_id}/cancel"), json!({})).await.status(),
         409
     );
 
-    t.post("/v1/agents/dave/start", json!({})).await;
+    t.post(&format!("/v1/agents/{dave_id}/start"), json!({})).await;
     let resp = t
         .client
-        .delete(format!("{}/v1/agents/dave", t.base))
+        .delete(format!("{}/v1/agents/{dave_id}", t.base))
         .bearer_auth(&t.hub.token)
         .send()
         .await
@@ -221,19 +225,20 @@ async fn stop_and_delete() {
 #[tokio::test]
 async fn model_can_be_changed_while_running() {
     let t = TestHub::start().await;
-    t.add_agent("gail", Some("mock-opus")).await;
-    t.post("/v1/agents/gail/start", json!({})).await;
+    let gail = t.add_agent("gail", Some("mock-opus")).await;
+    let gail_id = gail.id;
+    t.post(&format!("/v1/agents/{gail_id}/start"), json!({})).await;
     let resp = t
-        .post("/v1/agents/gail/model", json!({ "model": "mock-haiku" }))
+        .post(&format!("/v1/agents/{gail_id}/model"), json!({ "model": "mock-haiku" }))
         .await;
     assert_eq!(resp.status(), 200);
-    let agent: Value = t.get("/v1/agents/gail").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{gail_id}")).await.json().await.unwrap();
     assert_eq!(agent["model"], "mock-haiku");
     assert_eq!(agent["status"], "idle");
     // A blank model goes back to the agent's own default.
-    t.post("/v1/agents/gail/model", json!({ "model": " " }))
+    t.post(&format!("/v1/agents/{gail_id}/model"), json!({ "model": " " }))
         .await;
-    let agent: Value = t.get("/v1/agents/gail").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{gail_id}")).await.json().await.unwrap();
     assert_eq!(agent["model"], Value::Null);
 }
 
@@ -242,23 +247,24 @@ async fn model_can_be_changed_while_running() {
 #[tokio::test]
 async fn a_model_switch_is_noted_and_told_to_the_agent() {
     let t = TestHub::start().await;
-    t.add_agent("hank", Some("mock-opus")).await;
+    let hank = t.add_agent("hank", Some("mock-opus")).await;
+    let hank_id = hank.id;
     let mut w = t.watch().await;
-    t.send("hank", "first").await;
+    t.send(hank_id, "first").await;
     w.until("first turn", turn_completed).await;
 
-    t.post("/v1/agents/hank/model", json!({ "model": "mock-haiku" }))
+    t.post(&format!("/v1/agents/{hank_id}/model"), json!({ "model": "mock-haiku" }))
         .await;
     // The same setting again is not a switch.
-    t.post("/v1/agents/hank/model", json!({ "model": "mock-haiku" }))
+    t.post(&format!("/v1/agents/{hank_id}/model"), json!({ "model": "mock-haiku" }))
         .await;
-    t.send("hank", "second").await;
+    t.send(hank_id, "second").await;
     w.until("second turn", turn_completed).await;
-    t.send("hank", "third").await;
+    t.send(hank_id, "third").await;
     w.until("third turn", turn_completed).await;
 
     let transcript: Value = t
-        .get("/v1/agents/hank/transcript")
+        .get(&format!("/v1/agents/{hank_id}/transcript"))
         .await
         .json()
         .await
@@ -340,17 +346,19 @@ async fn failing_launch_reports_error() {
         )
         .await;
     assert_eq!(resp.status(), 201);
-    let resp = t.post("/v1/agents/eve/start", json!({})).await;
+    let eve: Value = resp.json().await.unwrap();
+    let eve_id = eve["id"].as_str().unwrap();
+    let resp = t.post(&format!("/v1/agents/{eve_id}/start"), json!({})).await;
     assert_eq!(resp.status(), 502);
-    let agent: Value = t.get("/v1/agents/eve").await.json().await.unwrap();
+    let agent: Value = t.get(&format!("/v1/agents/{eve_id}")).await.json().await.unwrap();
     assert_eq!(agent["status"], "error");
 }
 
 #[tokio::test]
 async fn hub_shutdown_stops_sessions() {
     let t = TestHub::start().await;
-    t.add_agent("frank", None).await;
-    t.post("/v1/agents/frank/start", json!({})).await;
+    let frank = t.add_agent("frank", None).await;
+    t.post(&format!("/v1/agents/{}/start", frank.id), json!({})).await;
     t.hub.shutdown();
     tokio::time::timeout(common::wait_limit(), t.hub.wait())
         .await
@@ -361,16 +369,17 @@ async fn hub_shutdown_stops_sessions() {
 #[tokio::test]
 async fn transcript_groups_the_conversation_by_turn() {
     let t = TestHub::start().await;
-    t.add_agent("dave", Some("haiku")).await;
-    t.add_agent("erin", None).await;
+    let dave = t.add_agent("dave", Some("haiku")).await;
+    let dave_id = dave.id;
+    let erin = t.add_agent("erin", None).await;
     let mut w = t.watch().await;
-    let sent = t.send("dave", "first").await;
+    let sent = t.send(dave_id, "first").await;
     w.until("turn completed", turn_completed).await;
-    t.send("erin", "not dave's").await;
+    t.send(erin.id, "not dave's").await;
     w.until("erin's turn completed", turn_completed).await;
 
     let transcript: Value = t
-        .get("/v1/agents/dave/transcript")
+        .get(&format!("/v1/agents/{dave_id}/transcript"))
         .await
         .json()
         .await
@@ -409,12 +418,13 @@ async fn transcript_groups_the_conversation_by_turn() {
 async fn hub_works_out_each_turns_diff() {
     let t = TestHub::start().await;
     let repo = common::git_repo();
-    t.add_agent_in("fay", None, "worker", repo.path()).await;
+    let fay = t.add_agent_in("fay", None, "worker", repo.path()).await;
+    let fay_id = fay.id;
     let mut w = t.watch().await;
 
-    let first = t.send("fay", "[write notes.txt=one\\ntwo] done").await;
+    let first = t.send(fay_id, "[write notes.txt=one\\ntwo] done").await;
     w.until("first turn", turn_completed).await;
-    let second = t.send("fay", "just reading").await;
+    let second = t.send(fay_id, "just reading").await;
     w.until("second turn", turn_completed).await;
 
     let diff_event = w
@@ -434,7 +444,7 @@ async fn hub_works_out_each_turns_diff() {
     assert_eq!(diff_event.1, Some(crossagents_api_types::DiffSource::Hub));
 
     let transcript: Value = t
-        .get("/v1/agents/fay/transcript")
+        .get(&format!("/v1/agents/{fay_id}/transcript"))
         .await
         .json()
         .await
@@ -452,14 +462,14 @@ async fn hub_works_out_each_turns_diff() {
     assert!(turns[1].get("diff").is_none(), "{transcript}");
 
     let path = format!(
-        "/v1/agents/fay/turns/{}/diff",
+        "/v1/agents/{fay_id}/turns/{}/diff",
         first["message_id"].as_str().unwrap()
     );
     let body: Value = t.get(&path).await.json().await.unwrap();
     assert!(body["diff"].as_str().unwrap().contains("+two"), "{body}");
     assert_eq!(body["stat"]["files"][0]["path"], "notes.txt");
     let none = format!(
-        "/v1/agents/fay/turns/{}/diff",
+        "/v1/agents/{fay_id}/turns/{}/diff",
         second["message_id"].as_str().unwrap()
     );
     assert_eq!(t.get(&none).await.status(), 404);
@@ -469,15 +479,15 @@ async fn hub_works_out_each_turns_diff() {
 async fn events_can_be_filtered_by_agent() {
     let t = TestHub::start().await;
     let frank = t.add_agent("frank", None).await;
-    t.add_agent("gina", None).await;
+    let gina = t.add_agent("gina", None).await;
     let mut w = t.watch().await;
-    t.send("frank", "a").await;
+    t.send(frank.id, "a").await;
     w.until("turn completed", turn_completed).await;
-    t.send("gina", "b").await;
+    t.send(gina.id, "b").await;
     w.until("gina's turn completed", turn_completed).await;
 
     let body = t
-        .get("/v1/events?agent=frank&follow=false")
+        .get(&format!("/v1/events?agent={}&follow=false", frank.id))
         .await
         .text()
         .await
@@ -491,6 +501,8 @@ async fn events_can_be_filtered_by_agent() {
     assert!(events.iter().all(|e| e.kind.agent_id() == Some(frank.id)));
 
     let resp = t.get("/v1/events?agent=nobody&follow=false").await;
+    assert_eq!(resp.status(), 404);
+    let resp = t.get("/v1/events?agent=frank&follow=false").await;
     assert_eq!(resp.status(), 404);
 }
 
@@ -507,6 +519,11 @@ async fn profile_route_is_deleted_and_agent_has_no_legacy_fields() {
     assert!(ada.get("role").is_none(), "{ada}");
     assert!(ada.get("node").is_none(), "{ada}");
 
-    let resp = t.post("/v1/agents/ada/profile", json!({})).await;
+    let resp = t
+        .post(
+            &format!("/v1/agents/{}/profile", ada["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .await;
     assert_eq!(resp.status(), 404);
 }

@@ -32,10 +32,12 @@ async fn files_are_read_inside_a_workspace() {
         .await
         .unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
+    let reader: crossagents_api_types::Agent = created.json().await.unwrap();
+    let reader_id = reader.id;
 
     // The root: directories first, then by name.
     let tree: FileTreeResponse = t
-        .get("/v1/agents/reader/files/tree")
+        .get(&format!("/v1/agents/{reader_id}/files/tree"))
         .send()
         .await
         .unwrap()
@@ -51,7 +53,7 @@ async fn files_are_read_inside_a_workspace() {
 
     // One directory of it, with paths relative to the root.
     let src: FileTreeResponse = t
-        .get("/v1/agents/reader/files/tree?path=src")
+        .get(&format!("/v1/agents/{reader_id}/files/tree?path=src"))
         .send()
         .await
         .unwrap()
@@ -63,7 +65,7 @@ async fn files_are_read_inside_a_workspace() {
 
     // A text file comes with its text, a binary one without.
     let text: FileContentResponse = t
-        .get("/v1/agents/reader/files/content?path=src/main.rs")
+        .get(&format!("/v1/agents/{reader_id}/files/content?path=src/main.rs"))
         .send()
         .await
         .unwrap()
@@ -76,7 +78,7 @@ async fn files_are_read_inside_a_workspace() {
     assert!(text.abs_path.ends_with("main.rs"), "{}", text.abs_path);
 
     let binary: FileContentResponse = t
-        .get("/v1/agents/reader/files/content?path=bin.dat")
+        .get(&format!("/v1/agents/{reader_id}/files/content?path=bin.dat"))
         .send()
         .await
         .unwrap()
@@ -90,7 +92,7 @@ async fn files_are_read_inside_a_workspace() {
     // Which strings name something inside the workspace: one answer per input, in order.
     let abs = ws.path().join("bin.dat").display().to_string();
     let resolved: ResolvePathsResponse = t
-        .post("/v1/agents/reader/files/resolve")
+        .post(&format!("/v1/agents/{reader_id}/files/resolve"))
         .json(&json!({ "paths": ["src/main.rs", abs, "../escape", "nope.txt"] }))
         .send()
         .await
@@ -105,7 +107,7 @@ async fn files_are_read_inside_a_workspace() {
 
     // No git repository: no status to show, and no error either.
     let status: FileStatusResponse = t
-        .get("/v1/agents/reader/files/status")
+        .get(&format!("/v1/agents/{reader_id}/files/status"))
         .send()
         .await
         .unwrap()
@@ -117,7 +119,7 @@ async fn files_are_read_inside_a_workspace() {
 
     // Name search reaches every folder, not only what a client loaded.
     let found: FileSearchResponse = t
-        .get("/v1/agents/reader/files/search?q=MAIN")
+        .get(&format!("/v1/agents/{reader_id}/files/search?q=MAIN"))
         .send()
         .await
         .unwrap()
@@ -127,7 +129,7 @@ async fn files_are_read_inside_a_workspace() {
     assert_eq!(found.paths, ["src/main.rs"]);
     assert!(!found.truncated);
     assert_eq!(
-        t.get("/v1/agents/reader/files/search?q=")
+        t.get(&format!("/v1/agents/{reader_id}/files/search?q="))
             .send()
             .await
             .unwrap()
@@ -140,7 +142,7 @@ async fn files_are_read_inside_a_workspace() {
 
     // Out of the workspace is refused; missing is not found; a bad ref is the caller's.
     let escape = t
-        .get("/v1/agents/reader/files/tree?path=../")
+        .get(&format!("/v1/agents/{reader_id}/files/tree?path=../"))
         .send()
         .await
         .unwrap();
@@ -155,7 +157,7 @@ async fn files_are_read_inside_a_workspace() {
         "{body}"
     );
     assert_eq!(
-        t.get("/v1/agents/reader/files/content?path=nope.txt")
+        t.get(&format!("/v1/agents/{reader_id}/files/content?path=nope.txt"))
             .send()
             .await
             .unwrap()
@@ -163,7 +165,7 @@ async fn files_are_read_inside_a_workspace() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        t.get("/v1/agents/reader/files/tree?ref=--output=x")
+        t.get(&format!("/v1/agents/{reader_id}/files/tree?ref=--output=x"))
             .send()
             .await
             .unwrap()
@@ -195,6 +197,8 @@ async fn commit_graph_and_commit_diff() {
     let root = commit(repo.path(), "one");
     let cwd = repo.path().display().to_string();
 
+    let mut planner_id = None;
+    let mut watcher_id = None;
     for name in ["planner", "watcher"] {
         let created = t
             .post("/v1/agents")
@@ -204,18 +208,21 @@ async fn commit_graph_and_commit_diff() {
             .send()
             .await
             .unwrap();
-        assert_eq!(
-            created.status(),
-            StatusCode::CREATED,
-            "{}",
-            created.text().await.unwrap()
-        );
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let created: crossagents_api_types::Agent = created.json().await.unwrap();
+        if name == "planner" {
+            planner_id = Some(created.id);
+        } else {
+            watcher_id = Some(created.id);
+        }
     }
+    let planner_id = planner_id.unwrap();
+    let watcher_id = watcher_id.unwrap();
 
     // A run in a repository gets its own branch, in a checkout of its own.
     let created = t
         .post("/v1/runs")
-        .json(&json!({ "request": "look at the history", "planner": "planner" }))
+        .json(&json!({ "request": "look at the history", "planner": planner_id }))
         .send()
         .await
         .unwrap();
@@ -270,7 +277,7 @@ async fn commit_graph_and_commit_diff() {
 
     // An agent's own repository: its HEAD and its local branches.
     let agent: CommitGraph = t
-        .get("/v1/agents/watcher/graph")
+        .get(&format!("/v1/agents/{watcher_id}/graph"))
         .send()
         .await
         .unwrap()
@@ -310,7 +317,7 @@ async fn commit_graph_and_commit_diff() {
     assert!(changes.diff.contains("+one"), "{}", changes.diff);
     assert!(!changes.truncated);
     let changes: ChangesResponse = t
-        .get(&format!("/v1/agents/watcher/commits/{root}/diff"))
+        .get(&format!("/v1/agents/{watcher_id}/commits/{root}/diff"))
         .send()
         .await
         .unwrap()
@@ -407,7 +414,7 @@ const PNG: &[u8] = &[
 const SVG: &[u8] = b"<?xml version=\"1.0\"?>\n<!-- a screenshot's artwork -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>";
 
 /// A hub with one agent named `painter` whose working directory is `ws`.
-async fn painter(t: &TestHub, ws: &Path) {
+async fn painter(t: &TestHub, ws: &Path) -> crossagents_core::AgentId {
     let created = t
         .post("/v1/agents")
         .json(&json!({
@@ -418,6 +425,7 @@ async fn painter(t: &TestHub, ws: &Path) {
         .await
         .unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
+    created.json::<crossagents_api_types::Agent>().await.unwrap().id
 }
 
 /// The API's refusal of an image request, as the error body carries it.
@@ -439,11 +447,11 @@ async fn an_image_is_served_from_the_working_directory_or_the_temp_directory() {
     std::fs::create_dir_all(ws.join("renders")).unwrap();
     std::fs::write(ws.join("shot.png"), PNG).unwrap();
     std::fs::write(ws.join("renders/icon.svg"), SVG).unwrap();
-    painter(&t, &ws).await;
+    let painter_id = painter(&t, &ws).await;
 
     // A relative path, from the working directory.
     let response = t
-        .get("/v1/agents/painter/files/image?path=shot.png")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=shot.png"))
         .send()
         .await
         .unwrap();
@@ -453,7 +461,7 @@ async fn an_image_is_served_from_the_working_directory_or_the_temp_directory() {
     // An absolute path names the same file.
     let abs = ws.join("shot.png").display().to_string();
     let response = t
-        .get(&format!("/v1/agents/painter/files/image?path={abs}"))
+        .get(&format!("/v1/agents/{painter_id}/files/image?path={abs}"))
         .send()
         .await
         .unwrap();
@@ -461,7 +469,9 @@ async fn an_image_is_served_from_the_working_directory_or_the_temp_directory() {
 
     // An svg comes back too, as a `data:` URL a page shows without running its script.
     let response = t
-        .get("/v1/agents/painter/files/image?path=renders/icon.svg")
+        .get(&format!(
+            "/v1/agents/{painter_id}/files/image?path=renders/icon.svg"
+        ))
         .send()
         .await
         .unwrap();
@@ -473,7 +483,7 @@ async fn an_image_is_served_from_the_working_directory_or_the_temp_directory() {
     std::fs::write(&pasted, PNG).unwrap();
     let response = t
         .get(&format!(
-            "/v1/agents/painter/files/image?path={}",
+            "/v1/agents/{painter_id}/files/image?path={}",
             pasted.display()
         ))
         .send()
@@ -512,12 +522,12 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
     let big = std::fs::File::create(ws.join("big.png")).unwrap();
     big.set_len(10 * 1024 * 1024 + 1).unwrap();
     drop(big);
-    painter(&t, &ws).await;
+    let painter_id = painter(&t, &ws).await;
 
     // `..` climbs out of the working directory, and the temp directory is entered by
     // absolute path only, so the file next to it is out of reach by that name.
     let response = t
-        .get("/v1/agents/painter/files/image?path=../secret.png")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=../secret.png"))
         .send()
         .await
         .unwrap();
@@ -528,7 +538,7 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
     // A path that leaves both directories, named absolutely.
     let response = t
         .get(&format!(
-            "/v1/agents/painter/files/image?path={}",
+            "/v1/agents/{painter_id}/files/image?path={}",
             std::env::current_exe().unwrap().display()
         ))
         .send()
@@ -542,7 +552,7 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
     match symlink(&std::env::current_exe().unwrap(), &ws.join("link.png")) {
         Ok(()) => {
             let response = t
-                .get("/v1/agents/painter/files/image?path=link.png")
+                .get(&format!("/v1/agents/{painter_id}/files/image?path=link.png"))
                 .send()
                 .await
                 .unwrap();
@@ -556,7 +566,7 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
 
     // Not an image at all.
     let response = t
-        .get("/v1/agents/painter/files/image?path=notes.txt")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=notes.txt"))
         .send()
         .await
         .unwrap();
@@ -566,7 +576,7 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
 
     // An extension that does not match the bytes.
     let response = t
-        .get("/v1/agents/painter/files/image?path=fake.png")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=fake.png"))
         .send()
         .await
         .unwrap();
@@ -576,7 +586,7 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
 
     // Too big.
     let response = t
-        .get("/v1/agents/painter/files/image?path=big.png")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=big.png"))
         .send()
         .await
         .unwrap();
@@ -586,13 +596,13 @@ async fn what_is_not_an_allowed_image_is_refused_with_the_reason() {
 
     // Nothing there, and nothing named.
     let response = t
-        .get("/v1/agents/painter/files/image?path=nope.png")
+        .get(&format!("/v1/agents/{painter_id}/files/image?path=nope.png"))
         .send()
         .await
         .unwrap();
     assert_eq!(refusal(response).await.0, StatusCode::NOT_FOUND);
     let response = t
-        .get("/v1/agents/painter/files/image")
+        .get(&format!("/v1/agents/{painter_id}/files/image"))
         .send()
         .await
         .unwrap();

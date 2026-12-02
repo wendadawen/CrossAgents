@@ -14,15 +14,15 @@ pub enum AgentCommand {
     /// List agents.
     Ls,
     /// Show one agent.
-    Show { name: String },
+    Show { id: String },
     /// Remove an agent (stops it first).
-    Rm { name: String },
+    Rm { id: String },
     /// Start the agent's session.
-    Start { name: String },
+    Start { id: String },
     /// Stop the agent's session.
-    Stop { name: String },
+    Stop { id: String },
     /// Interrupt the agent's current turn.
-    Cancel { name: String },
+    Cancel { id: String },
 }
 
 #[derive(Debug, Args)]
@@ -102,8 +102,8 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 .collect();
             print_table(&["NAME", "PLUGIN", "MODEL", "STATUS", "CWD"], &rows);
         }
-        AgentCommand::Show { name } => {
-            let agent: Agent = client.get(&format!("/v1/agents/{name}")).await?;
+        AgentCommand::Show { id } => {
+            let agent: Agent = client.get(&format!("/v1/agents/{id}")).await?;
             if ctx.json {
                 return print_json(&agent);
             }
@@ -116,37 +116,37 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
             println!("cwd:     {}", agent.cwd.display());
             println!("created: {}", local_time(agent.created_at));
         }
-        AgentCommand::Start { name } => {
+        AgentCommand::Start { id } => {
             let agent: Agent = client
-                .post(&format!("/v1/agents/{name}/start"), &serde_json::json!({}))
+                .post(&format!("/v1/agents/{id}/start"), &serde_json::json!({}))
                 .await?;
             if ctx.json {
                 return print_json(&agent);
             }
             println!("{} is {}", agent.name, enum_name(&agent.status));
         }
-        AgentCommand::Stop { name } => {
+        AgentCommand::Stop { id } => {
             client
-                .post_empty(&format!("/v1/agents/{name}/stop"))
+                .post_empty(&format!("/v1/agents/{id}/stop"))
                 .await?;
             if !ctx.json {
-                println!("stopped {name}");
+                println!("stopped {id}");
             }
         }
-        AgentCommand::Cancel { name } => {
+        AgentCommand::Cancel { id } => {
             client
-                .post_empty(&format!("/v1/agents/{name}/cancel"))
+                .post_empty(&format!("/v1/agents/{id}/cancel"))
                 .await?;
             if !ctx.json {
-                println!("cancelled the current turn of {name}");
+                println!("cancelled the current turn of {id}");
             }
         }
-        AgentCommand::Rm { name } => {
-            client.delete(&format!("/v1/agents/{name}")).await?;
+        AgentCommand::Rm { id } => {
+            client.delete(&format!("/v1/agents/{id}")).await?;
             if ctx.json {
-                return print_json(&serde_json::json!({ "removed": name }));
+                return print_json(&serde_json::json!({ "removed": id }));
             }
-            println!("removed agent {name}");
+            println!("removed agent {id}");
         }
     }
     Ok(())

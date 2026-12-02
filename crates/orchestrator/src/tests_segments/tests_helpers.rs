@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentKey, AgentStatus, CoreError, Envelope, EventBus,
+    Agent, AgentClaim, AgentId, AgentStatus, CoreError, Envelope, EventBus, EventKind, HumanAction,
     EventKind, LandMode, MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy,
     RunStatus, SegmentPlan, Store, Task, TaskStatus,
 };
@@ -136,7 +136,7 @@ impl AgentHost for RecordingHost {
         Ok(())
     }
     async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
-        let record = self.store.get_agent(&AgentKey::Id(agent)).await?;
+        let record = self.store.get_agent(agent).await?;
         self.store.update_agent_cwd(agent, record.home()).await?;
         self.moves.lock().await.push(Move::Home(agent));
         Ok(true)
@@ -403,7 +403,7 @@ pub(super) fn spec(goal: &str, allow: &[&str]) -> Value {
 }
 
 /// The task `key` for `assignee`, writing `allow`.
-pub(super) fn planned(key: &str, assignee: &str, allow: &[&str]) -> Value {
+pub(super) fn planned(key: &str, assignee: AgentId, allow: &[&str]) -> Value {
     json!({
         "key": key, "title": format!("task {key}"), "assignee": assignee,
         "spec": spec(&format!("do {key}"), allow),

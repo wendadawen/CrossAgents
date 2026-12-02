@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentKey, AgentStatus, CoreError, NameSource, RunId,
+    Agent, AgentClaim, AgentId, AgentStatus, CoreError, NameSource, RunId,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -71,7 +71,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         Ok(())
     }
@@ -106,19 +106,15 @@ impl SqliteStore {
         }
     }
 
-    pub(super) async fn get_agent_impl(&self, key: &AgentKey) -> Result<Agent, CoreError> {
-        let query = match key {
-            AgentKey::Id(id) => {
-                sqlx::query("SELECT * FROM agents WHERE id = ?").bind(id.to_string())
-            }
-            AgentKey::Name(name) => {
-                sqlx::query("SELECT * FROM agents WHERE name = ? COLLATE NOCASE").bind(name.clone())
-            }
-        };
-        let row = query.fetch_optional(&self.pool).await.map_err(storage)?;
+    pub(super) async fn get_agent_impl(&self, id: AgentId) -> Result<Agent, CoreError> {
+        let row = sqlx::query("SELECT * FROM agents WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?;
         row.as_ref()
             .map(agent_from_row)
-            .unwrap_or_else(|| Err(not_found(key)))
+            .unwrap_or_else(|| Err(not_found(id)))
     }
 
     pub(super) async fn list_agents_impl(&self) -> Result<Vec<Agent>, CoreError> {
@@ -138,7 +134,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         sqlx::query("DELETE FROM agent_claims WHERE agent_id = ?")
             .bind(id.to_string())
@@ -275,7 +271,7 @@ impl SqliteStore {
         .execute(&self.pool)
         .await;
         match result {
-            Ok(r) if r.rows_affected() == 0 => Err(not_found(&AgentKey::Id(id))),
+            Ok(r) if r.rows_affected() == 0 => Err(not_found(id)),
             Ok(_) => Ok(()),
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(CoreError::Conflict(
                 format!("agent name {name:?} is already taken"),
@@ -323,7 +319,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         Ok(())
     }
@@ -341,7 +337,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         Ok(())
     }
@@ -359,7 +355,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         Ok(())
     }
@@ -377,7 +373,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
+            return Err(not_found(id));
         }
         Ok(())
     }

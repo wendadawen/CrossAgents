@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, CoreError, DeliveryState, DeliveryStatus, Driver,
+    Agent, AgentId, AgentStatus, CoreError, DeliveryState, DeliveryStatus, Driver, DriverSession,
     DriverSession, EventBus, EventKind, MessageId, MessageSource, SessionSpec, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
@@ -331,7 +331,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     let mut agent = external("slow-start");
     agent.plugin = "claude".into();
     store.insert_agent(&agent).await.unwrap();
-    let key = AgentKey::Id(agent.id);
+    let key = agent.id;
 
     // First send returns immediately even though `open()` blocks on `release_open`.
     let d1 = tokio::time::timeout(
@@ -349,7 +349,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
         .await
         .expect("background ensure_started entered open()");
 
-    let current = store.get_agent(&key).await.unwrap();
+    let current = store.get_agent(key).await.unwrap();
     assert_eq!(current.status, AgentStatus::Starting);
     assert_eq!(
         runtime.delivery_state(&current).await,
@@ -401,7 +401,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
         if prompts.lock().unwrap().len() == 3
-            && store.get_agent(&key).await.unwrap().status == AgentStatus::Idle
+            && store.get_agent(key).await.unwrap().status == AgentStatus::Idle
         {
             break;
         }
@@ -418,7 +418,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     );
     assert_eq!(
         runtime
-            .delivery_state(&store.get_agent(&key).await.unwrap())
+            .delivery_state(&store.get_agent(key).await.unwrap())
             .await,
         DeliveryStatus {
             state: DeliveryState::Idle,
@@ -457,7 +457,7 @@ async fn send_startup_failure_publishes_error_and_withdraws_pending_messages() {
     let mut agent = external("broken");
     agent.plugin = "claude".into();
     store.insert_agent(&agent).await.unwrap();
-    let key = AgentKey::Id(agent.id);
+    let key = agent.id;
 
     let d1 = runtime
         .send(agent.id, "one".into(), MessageSource::Human)
@@ -476,7 +476,7 @@ async fn send_startup_failure_publishes_error_and_withdraws_pending_messages() {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        let current = store.get_agent(&key).await.unwrap();
+        let current = store.get_agent(key).await.unwrap();
         let events = store.events_since(0, 50).await.unwrap();
         let withdrawn: Vec<MessageId> = events
             .iter()

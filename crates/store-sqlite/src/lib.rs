@@ -11,10 +11,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, Agent, AgentClaim, AgentId, AgentKey, AgentStatus, CoreError, Device,
-    DeviceLevel, DeviceOs, EgressRecord, Event, EventKind, HumanItem, MessageId, NameSource, Note,
-    NoteScope, PendingNotice, Reminder, Run, RunHistory, RunId, SessionSearchHit,
-    SessionSearchQuery, Store, Task, TaskId, Watch, Work, WorkId,
+    Account, Agent, AgentClaim, AgentId, AgentStatus, CoreError, Device, DeviceLevel, DeviceOs,
+    EgressRecord, Event, EventKind, HumanItem, MessageId, NameSource, Note, NoteScope,
+    PendingNotice, Reminder, Run, RunHistory, RunId, SessionSearchHit, SessionSearchQuery, Store,
+    Task, TaskId, Watch, Work, WorkId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -133,12 +133,11 @@ pub(crate) fn time_from(s: &str) -> Result<DateTime<Utc>, CoreError> {
         .map_err(storage)
 }
 
-pub(crate) fn not_found(key: &AgentKey) -> CoreError {
-    let id = match key {
-        AgentKey::Id(id) => id.to_string(),
-        AgentKey::Name(name) => name.clone(),
-    };
-    CoreError::NotFound { kind: "agent", id }
+pub(crate) fn not_found(id: AgentId) -> CoreError {
+    CoreError::NotFound {
+        kind: "agent",
+        id: id.to_string(),
+    }
 }
 
 #[async_trait]
@@ -161,8 +160,8 @@ impl Store for SqliteStore {
     async fn insert_agent(&self, agent: &Agent) -> Result<(), CoreError> {
         self.insert_agent_impl(agent).await
     }
-    async fn get_agent(&self, key: &AgentKey) -> Result<Agent, CoreError> {
-        self.get_agent_impl(key).await
+    async fn get_agent(&self, id: AgentId) -> Result<Agent, CoreError> {
+        self.get_agent_impl(id).await
     }
     async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
         self.list_agents_impl().await
@@ -280,6 +279,10 @@ impl Store for SqliteStore {
     }
     async fn agent_events(&self, agent: AgentId, after: u64, limit: u32) -> Result<Vec<Event>, CoreError> {
         self.agent_events_impl(agent, after, limit).await
+    }
+
+    async fn timeline_events(&self, agent: AgentId, after: u64, limit: u32) -> Result<Vec<Event>, CoreError> {
+        self.timeline_events_impl(agent, after, limit).await
     }
     async fn insert_work(&self, work: &Work) -> Result<(), CoreError> {
         self.insert_work_impl(work).await

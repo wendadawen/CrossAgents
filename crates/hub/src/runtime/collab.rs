@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind,
-    McpServerSpec, MessageId, MessageSource, RunId,
+    Agent, AgentId, CoreError, EGRESS_ENV, Envelope, EventBus, EventKind, McpServerSpec,
+    MessageId, MessageSource, RunId,
 };
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
@@ -271,7 +271,7 @@ pub(crate) struct HubHost {
 #[async_trait]
 impl AgentHost for HubHost {
     async fn tell_later(&self, agent: AgentId, topic: &str, line: &str) -> Result<(), CoreError> {
-        self.bus.store().get_agent(&AgentKey::Id(agent)).await?;
+        self.bus.store().get_agent(agent).await?;
         self.runtime.tell_later(agent, topic, line.to_owned()).await;
         Ok(())
     }

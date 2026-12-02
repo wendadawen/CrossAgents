@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus,
+    Agent, AgentId, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus, EventKind,
     EventKind, MessageId, SessionEvent, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
@@ -412,7 +412,7 @@ async fn announce_inbox(bus: &EventBus, id: AgentId, live: &LiveMap, generation:
 }
 
 async fn set_status(bus: &EventBus, id: AgentId, to: AgentStatus) {
-    let from = match bus.store().get_agent(&AgentKey::Id(id)).await {
+    let from = match bus.store().get_agent(id).await {
         Ok(agent) => agent.status,
         Err(_) => return, // deleted meanwhile
     };

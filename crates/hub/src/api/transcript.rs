@@ -8,8 +8,7 @@ use crossagents_api_types::{
     SendMessageResponse, ToolCallDetailResponse, Transcript, TurnDiffResponse,
 };
 use crossagents_core::{
-    AgentId, AgentKey, Attachment, AttachmentSupport, CoreError, Envelope, MessageId,
-    MessageSource,
+    AgentId, Attachment, AttachmentSupport, CoreError, Envelope, MessageId, MessageSource,
 };
 use serde::Deserialize;
 
@@ -31,11 +30,11 @@ async fn fold_agent(
     let fresh = slot.scanned == 0;
     loop {
         let after = slot.scanned.max(slot.fold.last_seq);
-        let page = match state.store().agent_events(agent, after, EVENT_PAGE).await {
+        let page = match state.store().timeline_events(agent, after, EVENT_PAGE).await {
             Ok(page) => page,
             Err(err) => {
                 // A fold read halfway is still whole up to its `last_seq`, but start clean.
-                *slot = Default::default();
+                *slot = crate::runtime::transcript::FoldSlot::for_agent(agent);
                 return Err(err.into());
             }
         };
@@ -69,7 +68,7 @@ pub(super) async fn transcript(
     Path(key): Path<String>,
     Query(query): Query<TranscriptQuery>,
 ) -> ApiResult<Json<Transcript>> {
-    let initial = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let initial = super::agent_by_key(&state, &key).await?;
     // Fold first so `slot.scanned` defines a single consistent snapshot ceiling; then read
     // agent state and delivery consistent with the folded timeline.
     let slot = fold_agent(&state, initial.id).await?;
@@ -87,7 +86,7 @@ pub(super) async fn transcript(
     drop(slot);
     let agent = state
         .store()
-        .get_agent(&AgentKey::Id(initial.id))
+        .get_agent(initial.id)
         .await
         .unwrap_or(initial);
     let driver_kind = state.runtime.driver_kind(&agent).await;
@@ -138,7 +137,7 @@ pub(super) async fn tool_call_detail(
     State(state): State<Arc<AppState>>,
     Path((key, tool_call_id)): Path<(String, String)>,
 ) -> ApiResult<Json<ToolCallDetailResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let slot = fold_agent(&state, agent.id).await?;
     let (output, detail) = slot.fold.tool_call(&tool_call_id).ok_or_else(|| {
         AppError::new(
@@ -159,7 +158,7 @@ pub(super) async fn turn_diff(
     State(state): State<Arc<AppState>>,
     Path((key, message_id)): Path<(String, String)>,
 ) -> ApiResult<Json<TurnDiffResponse>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request(format!("invalid message id: {message_id}")))?;
@@ -193,7 +192,7 @@ pub(super) async fn withdraw_message(
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request("invalid message id"))?;
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     state.runtime.withdraw(agent.id, message_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -210,7 +209,7 @@ pub(super) async fn send_message(
         );
     }
     // Archived and refused files are said with their reason, before the message is made.
-    let stored = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let stored = super::agent_by_key(&state, &key).await?;
     if stored.archived_at.is_some() {
         return Err(AppError::new(
             StatusCode::CONFLICT,
@@ -296,7 +295,7 @@ pub(super) async fn send_now_message(
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request("invalid message id"))?;
-    let stored = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let stored = super::agent_by_key(&state, &key).await?;
     if stored.archived_at.is_some() {
         return Err(AppError::new(
             StatusCode::CONFLICT,
@@ -364,7 +363,7 @@ pub(super) async fn get_attachment(
     Path((key, id)): Path<(String, String)>,
     Query(chunk): Query<ChunkQuery>,
 ) -> ApiResult<Json<AttachmentContent>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let agent = super::agent_by_key(&state, &key).await?;
     let home = state.home.clone();
     let id_for_task = id.clone();
     let content = tokio::task::spawn_blocking(move || {

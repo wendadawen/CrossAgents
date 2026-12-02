@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::Utc;
 use crossagents_api_types::ErrorCode;
-use crossagents_core::{CoreError, DeviceKind, EventKind};
+use crossagents_core::{CoreError, EventKind};
 
 use super::{ApiResult, AppError, AppState, effective_hub_name};
 
@@ -22,14 +22,7 @@ pub(super) async fn create_device(
     Json(req): Json<crossagents_api_types::CreateDeviceRequest>,
 ) -> ApiResult<Json<crossagents_api_types::CreateDeviceResponse>> {
     Ok(Json(
-        issue_device(
-            &state,
-            &req.name,
-            req.kind.unwrap_or_default(),
-            req.level.unwrap_or_default(),
-            req.os,
-        )
-        .await?,
+        issue_device(&state, &req.name, req.level.unwrap_or_default(), req.os).await?,
     ))
 }
 
@@ -38,7 +31,6 @@ pub(super) async fn create_device(
 pub(crate) async fn issue_device(
     state: &AppState,
     name: &str,
-    kind: DeviceKind,
     level: crossagents_core::DeviceLevel,
     os: Option<crossagents_core::DeviceOs>,
 ) -> ApiResult<crossagents_api_types::CreateDeviceResponse> {
@@ -53,7 +45,6 @@ pub(crate) async fn issue_device(
     let device = crossagents_core::Device {
         id: uuid::Uuid::new_v4().to_string(),
         name: name.to_owned(),
-        kind,
         level,
         created_at: Utc::now(),
         last_seen_at: None,
@@ -69,7 +60,7 @@ pub(crate) async fn issue_device(
         .store()
         .insert_device(&device, &crate::transport::devices::hash(&token))
         .await?;
-    tracing::info!(device = %device.name, level = ?device.level, kind = ?device.kind, "device created");
+    tracing::info!(device = %device.name, level = ?device.level, "device created");
     if let Err(error) = state
         .bus
         .publish(EventKind::DeviceCreated {
@@ -164,7 +155,6 @@ pub(super) async fn set_device_level(
     tracing::info!(
         device = %device.name,
         level = ?device.level,
-        kind = ?device.kind,
         "device level updated"
     );
     if let Err(error) = state
@@ -202,7 +192,6 @@ pub(super) async fn rename_self_device(
     tracing::info!(
         device = %device.name,
         id = %device.id,
-        kind = ?device.kind,
         "client self-renamed"
     );
     if let Err(error) = state
@@ -228,7 +217,7 @@ pub(super) async fn revoke_device(
         return Err(CoreError::Conflict("不能吊销当前正在使用的设备".into()).into());
     }
     let (device, newly_revoked) = state.devices.revoke(state.store().as_ref(), &id).await?;
-    tracing::info!(device = %device.name, level = ?device.level, kind = ?device.kind, "device revoked");
+    tracing::info!(device = %device.name, level = ?device.level, "device revoked");
     if newly_revoked
         && let Err(error) = state
             .bus

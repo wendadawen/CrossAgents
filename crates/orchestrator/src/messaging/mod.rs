@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, ClaimRole, CoreError, Envelope, MessageId, MessageSource, Run, Task,
-    TaskId, TaskStatus,
+    Agent, AgentId, ClaimRole, CoreError, Envelope, MessageId, MessageSource, Run, Task, TaskId,
+    TaskStatus,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -315,10 +315,9 @@ impl Orchestrator {
         Ok(json!({ "agents": agents }))
     }
 
-    /// The agent `name` (or id) addresses. An unknown name says who is there now: names
-    /// change, and an agent may still use one it learned earlier in its conversation.
+    /// The agent addressed by immutable id. An unknown id says which teammates exist now.
     async fn recipient(&self, caller: &Agent, name: &str) -> Result<Agent, CoreError> {
-        match self.store().get_agent(&AgentKey::parse(name)).await {
+        match self.agent_by_ref(name).await {
             Err(CoreError::NotFound { .. }) => {
                 let names: Vec<String> = self
                     .store()
@@ -326,12 +325,12 @@ impl Orchestrator {
                     .await?
                     .into_iter()
                     .filter(|a| a.archived_at.is_none() && a.id != caller.id)
-                    .map(|a| a.name)
+                    .map(|a| format!("{} ({})", a.name, a.id))
                     .collect();
                 Err(CoreError::NotFound {
                     kind: "agent",
                     id: format!(
-                        "{name} (names can change; teammates now: {}. Call agent_list for details, or agent_spawn to recruit one)",
+                        "{name} (teammates now: {}. Pass an agent id; call agent_list for details, or agent_spawn to recruit one)",
                         if names.is_empty() {
                             "none".to_owned()
                         } else {
@@ -345,7 +344,7 @@ impl Orchestrator {
     }
 
     pub(crate) async fn agent_get(&self, name: &str) -> Result<Value, CoreError> {
-        let agent = self.store().get_agent(&AgentKey::parse(name)).await?;
+        let agent = self.agent_by_ref(name).await?;
         let tasks = self.current_tasks().await?;
         Ok(json!({
             "name": agent.name,
@@ -380,7 +379,7 @@ impl Orchestrator {
 
         let reply_to = a.reply_to.as_deref().map(parse_message_id).transpose()?;
         let names = match a.to {
-            Some(To::One(name)) if name == "@team" => self.team_names(caller).await?,
+            Some(To::One(name)) if name == "@team" => self.team_ids(caller).await?,
             Some(To::One(name)) => vec![name],
             Some(To::Many(names)) => names,
             None => match reply_to {
@@ -424,7 +423,6 @@ impl Orchestrator {
             if target.id == caller.id {
                 return Err(CoreError::Conflict("you cannot message yourself".into()));
             }
-            self.not_a_namesake(caller, &name, &target).await?;
             let mut state = self.messaging.lock().await;
             let dedup = (caller.id, target.id, a.text.clone());
             if let Some((_, id)) = state.recent.get(&dedup) {
@@ -478,56 +476,11 @@ impl Orchestrator {
             }
         };
         drop(state);
-        self.store().get_agent(&AgentKey::Id(sender)).await
+        self.store().get_agent(sender).await
     }
 
-    /// Refuses a name that only looks like the teammate who is talking to the caller: `Pia`
-    /// when `Pia 4` sent the message and the caller never exchanged one with `Pia` itself.
-    /// The message would reach another agent, silently.
-    async fn not_a_namesake(
-        &self,
-        caller: &Agent,
-        name: &str,
-        target: &Agent,
-    ) -> Result<(), CoreError> {
-        if name.trim() == target.id.to_string() {
-            return Ok(());
-        }
-        let mut state = self.messaging.lock().await;
-        state.prune();
-        let mut talked_with = false;
-        let mut senders = Vec::new();
-        for (_, from, to) in state.sent.values() {
-            if (*from == caller.id && *to == target.id) || (*from == target.id && *to == caller.id)
-            {
-                talked_with = true;
-            } else if *to == caller.id && !senders.contains(from) {
-                senders.push(*from);
-            }
-        }
-        drop(state);
-        if talked_with {
-            return Ok(());
-        }
-        let prefix = format!("{} ", target.name);
-        for sender in senders {
-            let Ok(sender) = self.store().get_agent(&AgentKey::Id(sender)).await else {
-                continue;
-            };
-            if sender.name.starts_with(&prefix) {
-                return Err(CoreError::Conflict(format!(
-                    "\"{name}\" is not {sender}, who messaged you: {target} is another agent. To answer {sender}, send to \"{sender}\" (or give reply_to alone); to reach {target}, address it by id {id}.",
-                    sender = sender.name,
-                    target = target.name,
-                    id = target.id,
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Everyone in the caller's run but the caller, by name.
-    async fn team_names(&self, caller: &Agent) -> Result<Vec<String>, CoreError> {
+    /// Everyone in the caller's run but the caller, by immutable id string.
+    async fn team_ids(&self, caller: &Agent) -> Result<Vec<String>, CoreError> {
         let Some((run, tasks)) = self.run_of(caller.id).await? else {
             return Ok(Vec::new());
         };
@@ -535,18 +488,19 @@ impl Orchestrator {
         for task in &tasks {
             ids.extend([task.assignee, task.reviewer].into_iter().flatten());
         }
-        let mut names = Vec::new();
+        let mut out = Vec::new();
         for id in ids {
             if id == caller.id {
                 continue;
             }
-            if let Ok(agent) = self.store().get_agent(&AgentKey::Id(id)).await
-                && !names.contains(&agent.name)
-            {
-                names.push(agent.name);
+            if let Ok(agent) = self.store().get_agent(id).await {
+                let s = agent.id.to_string();
+                if !out.contains(&s) {
+                    out.push(s);
+                }
             }
         }
-        Ok(names)
+        Ok(out)
     }
 
     /// A task by id, or by key (`auth` or `#auth`) in the caller's run.

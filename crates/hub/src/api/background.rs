@@ -8,7 +8,7 @@ use crossagents_api_types::{
     BackgroundReminder, BackgroundResponse, BackgroundWatch, ListNotesResponse,
     SearchSessionsResponse, VerifyingTask,
 };
-use crossagents_core::{AgentId, AgentKey, Run, RunId, Task, TaskId};
+use crossagents_core::{AgentId, Run, RunId, Task, TaskId};
 use serde::Deserialize;
 
 use super::{ApiResult, AppState, resolve_run};
@@ -66,7 +66,7 @@ pub(super) async fn search_sessions(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(key) => Some(state.store().get_agent(&AgentKey::parse(key)).await?.id),
+        Some(key) => Some(super::agent_by_key(&state, key).await?.id),
         None => None,
     };
     let hits = state
