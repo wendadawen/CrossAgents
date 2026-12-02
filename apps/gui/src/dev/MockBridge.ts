@@ -12,16 +12,14 @@ import type { SendMessageRequest } from "@bindings/SendMessageRequest";
 import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
-import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/featureModel";
-import { turnsOf } from "../lib/transcriptFold";
 import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
 import { capabilitiesOf, driverOf, HUB_MACHINE, uid } from "./fixtures";
 import { contextParts, transcript } from "./transcriptFixtures";
 import { createMockConnection, type MockConnection } from "./mockConnection";
-import { activityCounts, relationsFor } from "./mockDerived";
+import { activityCounts, relationsFor, turnStat, turnsOf } from "./mockDerived";
 import type { MockState } from "./mockState";
 
 const MOCK_NAMES = ["Nova", "Iris", "Atlas", "Orion", "Vega", "Lyra", "Mira", "Sage"];

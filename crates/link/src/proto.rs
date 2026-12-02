@@ -99,32 +99,9 @@ impl std::error::Error for InviteCodecError {}
 
 impl Invite {
     pub fn encode(&self) -> String {
-        // Construct the JSON object directly so encoding is infallible while preserving `Invite`'s
-        // wire schema (`skip_serializing_if` on `r`, `c`, and `a`).
-        let mut map = serde_json::Map::new();
-        map.insert("e".into(), serde_json::Value::String(self.endpoint.clone()));
-        if let Some(relay) = &self.relay {
-            map.insert("r".into(), serde_json::Value::String(relay.clone()));
-        }
-        if self.custom_relay {
-            map.insert("c".into(), serde_json::Value::Bool(true));
-        }
-        if !self.addrs.is_empty() {
-            map.insert(
-                "a".into(),
-                serde_json::Value::Array(
-                    self.addrs
-                        .iter()
-                        .cloned()
-                        .map(serde_json::Value::String)
-                        .collect(),
-                ),
-            );
-        }
-        map.insert("s".into(), serde_json::Value::String(self.secret.clone()));
-        map.insert("h".into(), serde_json::Value::String(self.host.clone()));
-        map.insert("x".into(), serde_json::Value::from(self.expires));
-        let json = serde_json::Value::Object(map).to_string();
+        // `Invite` contains only strings, booleans, arrays, and integers, so serialization is
+        // infallible while preserving `skip_serializing_if` on `r`, `c`, and `a`.
+        let json = serde_json::to_string(self).unwrap_or_default();
         format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json.as_bytes()))
     }
 

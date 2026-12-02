@@ -176,7 +176,7 @@ pub(super) fn clear_if_logged_out(
     status: &crossagents_core::AccountStatus,
 ) {
     if !status.logged_in && !status.login_unknown {
-        crate::lock_unpoisoned(&model_reads).clear(id);
+        crate::lock_unpoisoned(model_reads).clear(id);
     }
 }
 

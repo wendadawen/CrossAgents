@@ -72,6 +72,32 @@ pub(crate) async fn issue_device(
     Ok(crossagents_api_types::CreateDeviceResponse { device, token })
 }
 
+#[async_trait::async_trait]
+impl crate::transport::link::LinkAccess for AppState {
+    async fn authenticate_device(&self, token: &str) -> Result<bool, String> {
+        self.devices
+            .authenticate(self.bus.store().as_ref(), token)
+            .await
+            .map(|found| found.is_some())
+            .map_err(|err| err.to_string())
+    }
+
+    async fn take_invite(&self, secret: &str) -> Option<crossagents_core::DeviceLevel> {
+        self.link.take(secret).await
+    }
+
+    async fn issue_device(
+        &self,
+        name: &str,
+        level: crossagents_core::DeviceLevel,
+        os: Option<crossagents_core::DeviceOs>,
+    ) -> Result<crossagents_api_types::CreateDeviceResponse, String> {
+        issue_device(self, name, level, os)
+            .await
+            .map_err(|err| err.to_string())
+    }
+}
+
 /// Where the hub listens: the entrance pipes streams there.
 pub(super) fn hub_addr(state: &AppState) -> ApiResult<std::net::SocketAddr> {
     state

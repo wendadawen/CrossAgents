@@ -40,8 +40,8 @@ test("Guard 1: claude_native has zero sibling-driver dependencies and uses Diale
   }
 
   const dialectRs = readRepo("crates/drivers/src/claude_native/dialect.rs");
-  assert.equal(dialectRs.includes("pub struct DialectCaps"), true);
-  assert.equal(dialectRs.includes("pub trait StreamJsonHooks"), true);
+  assert.equal(/pub(?:\(crate\))?\s+struct\s+DialectCaps/.test(dialectRs), true);
+  assert.equal(/pub(?:\(crate\))?\s+trait\s+StreamJsonHooks/.test(dialectRs), true);
 
   for (const sibling of [
     "crates/drivers/src/codebuddy_native/mod.rs",
@@ -76,7 +76,9 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   assert.equal(hubLink.includes("socks5_bridge::resolve_cli_proxy"), true);
   assert.equal(hubLink.includes("reload_for_network"), true);
 
-  const linkRuntime = readRepo("crates/link/src/runtime.rs");
+  const linkRuntime = walkRsFiles("crates/link/src/runtime")
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
   assert.equal(linkRuntime.includes('eq_ignore_ascii_case("direct")'), true);
   assert.equal(linkRuntime.includes("redact_proxy_in_err"), true);
 
@@ -93,9 +95,9 @@ test("Guard 2: unified egress control plane handles HTTP + SOCKS5, runtime-host 
   assert.equal(processModRs.includes("socks5_connect"), true);
 
   const processEnvRs = readRepo("crates/drivers/src/process/env.rs");
-  assert.equal(processEnvRs.includes("pub fn apply_cli_path("), true);
-  assert.equal(processEnvRs.includes("pub fn apply_cli_path_with_env("), true);
-  assert.equal(processEnvRs.includes("pub fn ensure_cli_path_in_env("), true);
+  assert.equal(/pub(?:\(crate\))?\s+fn\s+apply_cli_path\(/.test(processEnvRs), true);
+  assert.equal(/pub(?:\(crate\))?\s+fn\s+apply_cli_path_with_env\(/.test(processEnvRs), true);
+  assert.equal(/pub(?:\(crate\))?\s+fn\s+ensure_cli_path_in_env\(/.test(processEnvRs), true);
 
   const netProbeRs = readRepo("crates/drivers/src/process/net_probe.rs");
   assert.equal(netProbeRs.includes("socks5_connect"), true);

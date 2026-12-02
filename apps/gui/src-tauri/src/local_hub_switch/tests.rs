@@ -28,7 +28,6 @@ fn device(id: &str, name: &str, os: Option<&str>, last_seen_at: Option<&str>) ->
         name: name.to_owned(),
         os: os.map(str::to_owned),
         last_seen_at: last_seen_at.map(str::to_owned),
-        revoked_at: None,
     }
 }
 
@@ -170,11 +169,10 @@ fn should_replace_colliding_device_checks_os_offline_and_stale_id() {
         now,
     ));
 
-    let mut revoked = device("d7", "MacBook", Some("macos"), None);
-    revoked.revoked_at = Some("2026-12-02T11:50:00Z".to_owned());
-    assert!(!should_replace_colliding_device(&revoked, "macos", Some("d7"), now));
-
-    let list = vec![revoked, device("d-active", "  My-Mac ", Some("macos"), None)];
+    let list = vec![
+        device("d-other", "Other-Mac", Some("macos"), None),
+        device("d-active", "  My-Mac ", Some("macos"), None),
+    ];
     assert_eq!(
         find_colliding_device(&list, "my-mac").map(|d| d.id.as_str()),
         Some("d-active")

@@ -20,7 +20,19 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::AppState;
+/// Narrow upward-free seam through which [`LinkService`]'s QUIC gate authenticates devices and
+/// redeems pairing invites without `transport` importing `api`.
+#[async_trait::async_trait]
+pub(crate) trait LinkAccess: Send + Sync {
+    async fn authenticate_device(&self, token: &str) -> Result<bool, String>;
+    async fn take_invite(&self, secret: &str) -> Option<DeviceLevel>;
+    async fn issue_device(
+        &self,
+        name: &str,
+        level: DeviceLevel,
+        os: Option<DeviceOs>,
+    ) -> Result<crossagents_api_types::CreateDeviceResponse, String>;
+}
 
 /// How long a pairing code works.
 pub(crate) const INVITE_TTL_MINUTES: i64 = 30;
@@ -98,24 +110,24 @@ impl LinkService {
     }
 
     /// At hub start: brings the entrance up when the person left it on.
-    pub(crate) async fn resume(&self, state: &Arc<AppState>, hub: SocketAddr) {
+    pub(crate) async fn resume<A: LinkAccess + 'static>(&self, access: &Arc<A>, hub: SocketAddr) {
         let _op = self.op_lock.lock().await;
         let config = self.config();
         if config.enabled {
-            let _ = self.start(state, hub, &config).await;
+            let _ = self.start(access, hub, &config).await;
         }
     }
 
     /// Turns the entrance on or off and keeps the choice.
-    pub(crate) async fn set(
+    pub(crate) async fn set<A: LinkAccess + 'static>(
         &self,
-        state: &Arc<AppState>,
+        access: &Arc<A>,
         hub: SocketAddr,
         enabled: bool,
         relay: Option<String>,
     ) -> anyhow::Result<LinkStatus> {
         let gate: Arc<dyn Gate> = Arc::new(HubGate {
-            state: Arc::downgrade(state),
+            access: Arc::downgrade(access) as Weak<dyn LinkAccess>,
         });
         self.set_with_gate(gate, hub, enabled, relay).await
     }
@@ -146,9 +158,14 @@ impl LinkService {
         Ok(self.status().await)
     }
 
-    async fn start(&self, state: &Arc<AppState>, hub: SocketAddr, config: &Config) -> bool {
+    async fn start<A: LinkAccess + 'static>(
+        &self,
+        access: &Arc<A>,
+        hub: SocketAddr,
+        config: &Config,
+    ) -> bool {
         let gate: Arc<dyn Gate> = Arc::new(HubGate {
-            state: Arc::downgrade(state),
+            access: Arc::downgrade(access) as Weak<dyn LinkAccess>,
         });
         self.start_with_gate(gate, hub, config).await
     }
@@ -405,12 +422,12 @@ fn redact(proxy: &str) -> String {
 }
 
 struct HubGate {
-    state: Weak<AppState>,
+    access: Weak<dyn LinkAccess>,
 }
 
 impl HubGate {
-    fn state(&self) -> Result<Arc<AppState>, Refusal> {
-        self.state
+    fn access(&self) -> Result<Arc<dyn LinkAccess>, Refusal> {
+        self.access
             .upgrade()
             .ok_or_else(|| Refusal::new("unavailable", "the hub is stopping"))
     }
@@ -419,18 +436,14 @@ impl HubGate {
 #[async_trait::async_trait]
 impl Gate for HubGate {
     async fn tunnel(&self, token: &str) -> Result<(), Refusal> {
-        let state = self.state()?;
-        match state
-            .devices
-            .authenticate(state.bus.store().as_ref(), token)
-            .await
-        {
-            Ok(Some(_)) => Ok(()),
-            Ok(None) => Err(Refusal::new(
+        let access = self.access()?;
+        match access.authenticate_device(token).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Refusal::new(
                 "unauthorized",
                 "this device was revoked or its token is not valid",
             )),
-            Err(err) => Err(Refusal::new("unavailable", err.to_string())),
+            Err(err) => Err(Refusal::new("unavailable", err)),
         }
     }
 
@@ -440,17 +453,17 @@ impl Gate for HubGate {
         name: &str,
         os: Option<&str>,
     ) -> Result<PairedCredentials, Refusal> {
-        let state = self.state()?;
-        let Some(level) = state.link.take(secret).await else {
+        let access = self.access()?;
+        let Some(level) = access.take_invite(secret).await else {
             return Err(Refusal::new(
                 "expired",
                 "这个配对码已经用过、过期，或主机的 hub 重启过：在主机上重新生成一个",
             ));
         };
-        let created =
-            crate::api::issue_device(&state, name, level, os.and_then(DeviceOs::parse_reported))
-                .await
-                .map_err(|err| Refusal::new("bad_request", err.to_string()))?;
+        let created = access
+            .issue_device(name, level, os.and_then(DeviceOs::parse_reported))
+            .await
+            .map_err(|err| Refusal::new("bad_request", err))?;
         tracing::info!(device = %created.device.name, "link: device paired by code");
         let device = &created.device;
         Ok(PairedCredentials {

@@ -87,7 +87,7 @@ pub(super) async fn record_risk_signal(
     signal: crossagents_orchestrator::risk::Signal,
 ) -> Option<String> {
     let tripped = {
-        let mut risk = crate::lock_unpoisoned(&risk);
+        let mut risk = crate::lock_unpoisoned(risk);
         let health = risk.entry(id.to_owned()).or_default();
         crossagents_orchestrator::risk::record(health, Utc::now(), signal)
     };
@@ -107,7 +107,7 @@ async fn pause_and_stop(
     why: &str,
 ) {
     {
-        let mut risk = crate::lock_unpoisoned(&risk);
+        let mut risk = crate::lock_unpoisoned(risk);
         let health = risk.entry(id.to_owned()).or_default();
         health.pause(Utc::now(), why.to_owned());
     }

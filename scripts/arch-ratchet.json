@@ -14,20 +14,20 @@
       "remote/transport": 0
     },
     "forbidUiToShell": true,
-    "maxFeaturesToViews": 37,
+    "maxFeaturesToViews": 0,
     "hubPubLeaksIncludeModRs": true,
     "hubPubLeaks": {
       "api": 0,
-      "runtime": 3,
+      "runtime": 0,
       "accounts": 0,
-      "transport": 5,
+      "transport": 0,
       "workspace": 5,
       "plugins": 0,
       "network": 0
     },
-    "orchPubLeaks": 134,
-    "driversPubLeaks": 380,
-    "pluginsPubLeaks": 45,
+    "orchPubLeaks": 115,
+    "driversPubLeaks": 132,
+    "pluginsPubLeaks": 25,
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {},
     "tsMaxFeatureFanIn": 2,
@@ -91,7 +91,7 @@
       "apps/android/src-tauri/src": 0,
       "apps/android/wasm/src": 0
     },
-    "guiEventCallbackReset": 1,
+    "guiEventCallbackReset": 0,
     "guiEventCallbackResetAll": 0,
     "floatingWindowInnerHeight": 0
   },
@@ -99,7 +99,8 @@
     "migrationsSha256": {
       "0001_init.sql": "0d32c427c1afe81128e0c12361764d5b9a7cb71d5778657c39fa0b806af98934",
       "0002_perf_and_lifecycle.sql": "e28bd10fdc967f452c119646b5cf612ff9709d9ee8b5e831cc6df2b8fd64bca5",
-      "0003_event_and_human_indexes.sql": "3f495ed8c373b1434d2796b88d9d3a3fd9a84aab7a7596c750be549a7ad43acf"
+      "0003_event_and_human_indexes.sql": "3f495ed8c373b1434d2796b88d9d3a3fd9a84aab7a7596c750be549a7ad43acf",
+      "0004_drop_legacy_columns.sql": "da2134380c979f6ed0a81c4a67f0fa51e87e6074eb39e77eec92277459668bd8"
     },
     "storeSqliteWhereJsonExtract": 0
   },

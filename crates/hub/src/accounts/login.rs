@@ -477,7 +477,7 @@ fn keep_tail(mut lines: mpsc::UnboundedReceiver<String>) -> Tail {
 
 /// `:\n<last lines>`, or nothing when the tool said nothing.
 fn tail_text(tail: &Tail) -> String {
-    let tail = crate::lock_unpoisoned(&tail);
+    let tail = crate::lock_unpoisoned(tail);
     if tail.is_empty() {
         String::new()
     } else {

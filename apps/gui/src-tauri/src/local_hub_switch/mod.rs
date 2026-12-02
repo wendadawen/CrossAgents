@@ -77,7 +77,6 @@ struct HubDeviceRecord {
     name: String,
     os: Option<String>,
     last_seen_at: Option<String>,
-    revoked_at: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -422,7 +421,7 @@ fn is_device_offline(last_seen_at: Option<&str>, now: time::OffsetDateTime) -> b
 
 fn find_colliding_device<'a>(devices: &'a [HubDeviceRecord], client_name: &str) -> Option<&'a HubDeviceRecord> {
     let wanted = client_name.trim().to_lowercase();
-    devices.iter().find(|d| d.revoked_at.is_none() && d.name.trim().to_lowercase() == wanted)
+    devices.iter().find(|d| d.name.trim().to_lowercase() == wanted)
 }
 
 fn should_replace_colliding_device(
@@ -431,9 +430,6 @@ fn should_replace_colliding_device(
     stale_device_id: Option<&str>,
     now: time::OffsetDateTime,
 ) -> bool {
-    if device.revoked_at.is_some() {
-        return false;
-    }
     if stale_device_id.is_some_and(|stale| stale == device.id) {
         return true;
     }
