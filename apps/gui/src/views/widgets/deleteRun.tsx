@@ -12,6 +12,7 @@ import { agentName } from "../../lib/text";
 import { useEscapeKey } from "../../lib/useEscapeKey";
 import { useAgents } from "../../state/agents";
 import { worksInCheckout } from "../../lib/runMode.ts";
+import styles from "./RunWidgets.module.css";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
   const agents = useAgents();
@@ -69,7 +70,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
             )}
           </dd>
           <dt>工作区</dt>
-          <dd className="mono" style={{ overflowWrap: "anywhere" }}>
+          <dd className={`mono ${styles.deleteRepo}`}>
             {run.repo}
           </dd>
           <dt>分支</dt>
@@ -101,7 +102,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
           </dd>
         </dl>
         {worksInCheckout(run) && (
-          <label className="row small" style={{ gap: 8 }}>
+          <label className={`row small ${styles.deleteBranchRow}`}>
             <input type="checkbox" checked={branches} disabled={busy} onChange={(e) => setBranches(e.target.checked)} />
             <span>
               同时删除分支 <code>{run.branch}</code>
@@ -112,7 +113,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         {files.length > 0 && (
           <div className="item-warn">
             <div>工作区里还有没提交的改动，删掉就没了：</div>
-            <ul className="small" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            <ul className={`small ${styles.deleteFilesList}`}>
               {files.map((file) => (
                 <li key={file}>
                   <code>{file}</code>
@@ -123,7 +124,7 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
         )}
         {/* The files say it better than the hub's own sentence; anything else shows as it is. */}
         <ErrorBox error={files.length ? undefined : error} />
-        <div className="row" style={{ justifyContent: "flex-end" }}>
+        <div className={`row ${styles.deleteActions}`}>
           <button className="ghost" disabled={busy} onClick={onClose}>
             取消
           </button>

@@ -5,16 +5,41 @@
 //
 // `measure()` and `checkBreakpoints()` are what scripts/ui-metrics.test.mjs (the guard) calls.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { join, relative, sep, basename } from "node:path";
+import { join, relative, sep, basename, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 export const DEFAULT_SRC = join(here, "../src");
 export const NEW_DIRS = ["app", "features", "ui", "styles", "platform"];
-/** Modules the page code reaches the hub through. */
-const DATA_LAYER = ["api", "hub", "session", "workspace", "outbox"];
-/** Files that may mention platform primitives (outside platform/, main.tsx, remote/). */
-const PLATFORM_OK_FILES = new Set(["api.ts", "hub.ts", "session.ts", "workspace.ts", "outbox.ts", "tauriBridge.ts", "bridge.d.ts", "env.d.ts", "main.tsx"]);
+/** Resolved src-relative module paths (no extension) that are the data layer. */
+const DATA_LAYER_RE = /^(?:api|state\/(?:hub|session|workspace|outbox))$/;
+/** Root-level files that may mention platform primitives (everything under platform/, remote/, dev/ may too). */
+const PLATFORM_OK_FILES = new Set(["api.ts", "tauriBridge.ts", "bridge.d.ts", "env.d.ts", "main.tsx"]);
+const PLATFORM_OK_AREAS = new Set(["platform", "remote", "dev"]);
+/**
+ * Page entry components: the only components allowed to reach the data layer directly.
+ * An explicit list of rel paths (not a filename pattern) so a new `*Page.tsx` is counted until added here on purpose.
+ */
+export const PAGE_FILES = new Set([
+  "app/AppMainRoute.tsx",
+  "app/BannersPage.tsx",
+  "features/browser/BrowserHostPage.tsx",
+  "features/connection/ConnectionPage.tsx",
+  "features/connection/HostGuidePage.tsx",
+  "features/conversation-list/ConversationListPage.tsx",
+  "features/files/FileViewerPage.tsx",
+  "features/files/FilesPanePage.tsx",
+  "features/home/HomePage.tsx",
+  "features/session/RunSidePage.tsx",
+  "features/session/SessionPage.tsx",
+  "features/tools/BackgroundPanePage.tsx",
+  "features/tools/ChangesEventsPage.tsx",
+  "features/tools/TaskPanePage.tsx",
+  "views/services/VendorAccountsPage.tsx",
+  "views/settings/AboutPage.tsx",
+  "views/settings/PreferencesPage.tsx",
+  "views/settings/ServicesSettingsPage.tsx",
+]);
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -36,7 +61,8 @@ const count = (text, re) => (text.match(re) || []).length;
 const COLOR_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|color-mix)\(/g;
 const FONT_SIZE_RE = /font-size\s*:\s*[\d.]+px/g;
 const SPACING_DECL_RE = /(?<![\w-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)*\s*:\s*([^;}]*)/g;
-const PLATFORM_RE = /\bmatchMedia\(|\b__TARGET__\b|\bgetBridge\(\)|\bremoteClient\b|\buseIsNarrow\(|\buseIsTouch\(|\bisCoarsePointer\(/g;
+const PLATFORM_RE =
+  /\bmatchMedia\(|\b__TARGET__\b|\b__TAURI(?:_INTERNALS)?__\b|\bwindow\.crossagents\b|\bgetBridge\(\)|\bremoteClient\b|\bnavigator\.userAgent\b|\bnavigator\.maxTouchPoints\b|\buseIsNarrow\(|\buseIsTouch\(|\bisCoarsePointer\(/g;
 const API_CALL_RE = /\bapi\.[A-Za-z_$][\w$]*\(/g;
 const INLINE_STYLE_RE = /style=\{\{/g;
 // A px number that is not a hairline: anything but 0 and 1.
@@ -78,24 +104,40 @@ function selectorsOf(css) {
   return out;
 }
 
-function importsDataLayer(src) {
+/** True when a relative import in `src` (the file at src-relative path `rel`) resolves to the data layer. */
+export function importsDataLayer(src, rel) {
   const re = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
   for (const m of src.matchAll(re)) {
-    const spec = m[1].replace(/\.(ts|tsx)$/, "");
-    if (!spec.startsWith(".")) continue;
-    const last = spec.split("/").pop();
-    if (DATA_LAYER.includes(last)) {
-      // `./api` from src root or `../api` from a subdirectory: the data layer, not e.g. `lib/api`.
-      const segs = spec.split("/");
-      if (segs.length === 2 || segs.every((s, i) => s === ".." || i === segs.length - 1)) return true;
-    }
+    if (!m[1].startsWith(".")) continue;
+    const resolved = posix.normalize(posix.join(posix.dirname(rel), m[1].replace(/\.(ts|tsx)$/, "")));
+    if (DATA_LAYER_RE.test(resolved)) return true;
   }
   return false;
 }
 
-function isPageFile(name) {
-  return /(Page|Route)\.tsx$/.test(name);
+export const isPageFile = (rel) => PAGE_FILES.has(rel);
+
+/** Hook files are the sanctioned data-access seam: components go through `useX()`, never `api.*` / hub directly. */
+const isHookFile = (name) => /^use[A-Z].*\.tsx?$/.test(name);
+
+/** Files that may touch the data layer: pages, hooks, app bootstrap, and the layer itself (api.ts, state/, remote/, dev/). */
+export function isDataLayerExempt(rel) {
+  const area = rel.includes("/") ? rel.split("/")[0] : "";
+  return (
+    isPageFile(rel) ||
+    isHookFile(posix.basename(rel)) ||
+    rel === "api.ts" ||
+    rel === "main.tsx" ||
+    ["state", "remote", "dev"].includes(area)
+  );
 }
+
+export function isPlatformExempt(rel) {
+  const area = rel.includes("/") ? rel.split("/")[0] : "";
+  return PLATFORM_OK_AREAS.has(area) || (!rel.includes("/") && PLATFORM_OK_FILES.has(rel));
+}
+
+export const platformChecksIn = (text) => count(text, PLATFORM_RE);
 
 function classify(src, file) {
   const rel = relative(src, file).split(sep).join("/");
@@ -133,7 +175,7 @@ export function measure(src = DEFAULT_SRC) {
   };
 
   // Per-scope counts. `scope(f)` picks the files to include.
-  const countScope = (scope, { platformExempt }) => {
+  const countScope = (scope) => {
     const c = emptyCounts();
     for (const f of css.filter(scope)) {
       if (isTokens(f)) continue;
@@ -148,21 +190,18 @@ export function measure(src = DEFAULT_SRC) {
       if (f.name.endsWith(".tsx")) {
         c.hardColorsTsx += count(t, /#[0-9a-fA-F]{3,8}\b(?=["'`;\s)])|\b(?:rgba?|hsla?|oklch)\(/g);
         c.inlineStyles += count(t, INLINE_STYLE_RE);
-        if (!isPageFile(f.name)) c.apiCallsOutsidePages += count(t, API_CALL_RE);
-        if (!isPageFile(f.name) && importsDataLayer(t)) c.dataImportComponents++;
       }
-      if (!platformExempt(f)) c.platformChecks += count(t, PLATFORM_RE);
+      if (!isDataLayerExempt(f.rel)) {
+        c.apiCallsOutsidePages += count(t, API_CALL_RE);
+        if (importsDataLayer(t, f.rel)) c.dataImportComponents++;
+      }
+      if (!isPlatformExempt(f.rel)) c.platformChecks += platformChecksIn(t);
     }
     return c;
   };
 
   const oldScope = (f) => !NEW_DIRS.includes(f.area);
-  const platformExemptOld = (f) =>
-    f.area === "remote" || f.rel === "main.tsx" || (!f.rel.includes("/") && PLATFORM_OK_FILES.has(f.name));
-  const oldCounts = countScope(oldScope, { platformExempt: platformExemptOld });
-  // Old "data" count is across the old directories; dev/ and remote/ are not page components.
-  const oldComponents = code.filter((f) => oldScope(f) && f.name.endsWith(".tsx") && !isPageFile(f.name) && f.area !== "dev" && f.area !== "remote" && importsDataLayer(stripTsComments(f.text))).length;
-  oldCounts.dataImportComponents = oldComponents;
+  const oldCounts = countScope(oldScope);
 
   // Widths and duplicates are project-wide.
   const allWidthRules = css.flatMap((f) => widthRules(stripCssComments(f.text)).map((r) => ({ ...r, file: f })));
@@ -202,7 +241,7 @@ export function measure(src = DEFAULT_SRC) {
 
   const newDirs = {};
   for (const dir of NEW_DIRS) {
-    const c = countScope((f) => f.area === dir, { platformExempt: (f) => f.area === "platform" });
+    const c = countScope((f) => f.area === dir);
     newDirs[dir] = {
       hardColors: c.hardColorsCss + c.hardColorsTsx,
       fontSizePx: c.fontSizePx,

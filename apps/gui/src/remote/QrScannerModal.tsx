@@ -3,7 +3,7 @@ import jsQR from "jsqr";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
 import { useEscapeKey } from "../lib/useEscapeKey";
-import "./PairingGate.module.css";
+import styles from "./PairingGate.module.css";
 
 export function QrScannerModal({
   onScanned,
@@ -111,7 +111,7 @@ export function QrScannerModal({
         ) : (
           <>
             <video ref={videoRef} playsInline muted />
-            <canvas ref={canvasRef} style={{ display: "none" }} />
+            <canvas ref={canvasRef} className={styles.hiddenCanvas} />
             <div className="qr-frame" />
             <div className="qr-hint-wrap">
               <span className="qr-hint-pill">{hint}</span>

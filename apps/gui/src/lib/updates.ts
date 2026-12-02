@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { UpdateState } from "../bridge";
+import { getUpdatesBridge } from "../platform/bridge.ts";
 import { afterReport, countingDown, shouldReport, type Reported } from "./autoUpdate";
 import { hasUnkept } from "./draft";
 
@@ -8,7 +9,7 @@ import { hasUnkept } from "./draft";
  * updates (a development build, the page in a browser); `undefined` until the first answer.
  */
 export function useUpdateState(): [UpdateState | null | undefined, (state: UpdateState | null) => void] {
-  const bridge = window.crossagents?.updates;
+  const bridge = getUpdatesBridge();
   const [state, setState] = useState<UpdateState | null>();
   useEffect(() => {
     if (!bridge) return setState(null);
@@ -23,7 +24,7 @@ export function useUpdateState(): [UpdateState | null | undefined, (state: Updat
  * lost, so a downloaded update installs only once they are away (lib/autoUpdate.ts).
  */
 export function useActivityReport(state: UpdateState | null | undefined) {
-  const bridge = window.crossagents?.updates;
+  const bridge = getUpdatesBridge();
   const counting = useRef(false);
   counting.current = countingDown(state);
   useEffect(() => {

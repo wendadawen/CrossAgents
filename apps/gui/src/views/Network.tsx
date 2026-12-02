@@ -6,7 +6,7 @@ import { ErrorBox, InfoTip, VendorMark } from "../ui";
 import { seedNetworkOverview, useSharedNetwork } from "../state/hub";
 import { isImeEvent } from "../lib/ime";
 import "./Settings.module.css";
-import "./Network.module.css";
+import styles from "./Network.module.css";
 import {
   CN_GUARD_CANDIDATE_PROVIDERS,
   formatExitBadge,
@@ -211,7 +211,7 @@ export function NetworkPage() {
             disabled={loading || probingAll}
             onClick={() => void probeAll()}
           >
-            <span className="row" style={{ gap: 5 }}>
+            <span className={`row ${styles.probeRow}`}>
               <RefreshCw size={12} className={loading || probingAll ? "spin" : undefined} />
               <span>{probingAll ? "实测中…" : "全部测 IP"}</span>
             </span>

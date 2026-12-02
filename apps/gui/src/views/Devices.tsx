@@ -14,7 +14,7 @@ import "./Settings.module.css";
 import { useSharedHubResource } from "../state/hubCacheStore";
 import { isOnline, isThisWindow, LEVEL_LABELS, OS_UNKNOWN_HINT } from "../lib/devices";
 import { OsIcon, osName } from "../ui/OsIcon";
-import { useConnectionState } from "../lib/useConnection";
+import { refreshConnectionState, useConnectionState } from "../lib/useConnection";
 import { clearRefusals, useOperation } from "../lib/features";
 import { isImeEvent } from "../lib/ime";
 import { full, when } from "../lib/time";
@@ -55,7 +55,7 @@ export function DevicesPage() {
     try {
       await api.setHubName(next);
       hubInfo.reload();
-      void window.crossagents?.connection?.get().catch(() => {});
+      refreshConnectionState();
       setEditingHub(false);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));

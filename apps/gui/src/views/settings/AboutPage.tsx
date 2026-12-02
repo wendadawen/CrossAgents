@@ -5,6 +5,7 @@ import { useHubInfo } from "../../state/hub";
 import { buildTag } from "../../lib/build";
 import { isImeEvent } from "../../lib/ime";
 import { useUpdateState } from "../../lib/updates";
+import { getRemoteClient, getUpdatesBridge } from "../../platform/bridge";
 import { formatApkSize } from "../../remote/androidUpdater";
 import { SettingLabel } from "../../ui";
 import styles from "../Settings.module.css";
@@ -44,8 +45,8 @@ export function AboutPage() {
 
 /** Checks for, downloads and installs a newer GUI; the next launch then upgrades the local hub. */
 function UpdateCard() {
-  const bridge = window.crossagents?.updates;
-  const isAndroid = window.crossagents?.remoteClient?.platform === "android";
+  const bridge = getUpdatesBridge();
+  const isAndroid = getRemoteClient()?.platform === "android";
   const [state, setState] = useUpdateState();
   const [installError, setInstallError] = useState<string>();
   const [mirrorCfg, setMirrorCfg] = useState<UpdateMirrorConfig>();

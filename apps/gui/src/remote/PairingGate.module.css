@@ -29,3 +29,9 @@
 :global(.qr-error-box) { max-width: 340px; padding: var(--space-5); text-align: center; color: #e5e7eb; display: flex; flex-direction: column; gap: var(--space-3); align-items: center; }
 :global(.qr-error-box h3) { margin: 0; color: #fff; }
 :global(.qr-error-box p) { margin: 0; font-size: var(--text-sm); line-height: var(--leading-normal); }
+
+.iosTipIcon { color: var(--accent-text); flex: none; margin-top: calc(var(--space-1) / 2); }
+.previewIcon { flex: none; }
+.diagOk { color: var(--ok-text); }
+.diagFail { color: var(--danger-text); }
+.hiddenCanvas { display: none; }

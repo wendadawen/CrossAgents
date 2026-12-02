@@ -5,6 +5,8 @@
 // cleanly to `"md"`.
 
 import { useSyncExternalStore } from "react";
+import { setWindowTheme } from "../platform/desktop.ts";
+import { prefersDark, subscribeDarkScheme } from "../platform/input.ts";
 
 export type Mode = "system" | "light" | "dark";
 export type FontSize = "sm" | "md" | "lg" | "xl";
@@ -49,8 +51,7 @@ function load(): ThemeChoice {
   }
 }
 
-const mediaDark = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
-let systemDark = mediaDark();
+let systemDark = prefersDark();
 let syncSeq = 0;
 
 /** What the choice shows right now. */
@@ -72,12 +73,11 @@ function paint(): Applied {
 }
 
 function apply() {
-  const setWindowTheme = typeof window !== "undefined" ? window.crossagents?.setTheme : undefined;
-  if (!setWindowTheme && choice.mode === "system") {
-    systemDark = mediaDark();
+  if (choice.mode === "system") {
+    systemDark = prefersDark();
   }
   const applied = paint();
-  if (!setWindowTheme || typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
+  if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
   // The window frame follows (desktop shell); pass `dark: null` in "跟随系统" mode so the
   // native window resets its appearance override instead of trapping `prefers-color-scheme`.
   const css = getComputedStyle(document.documentElement);
@@ -106,14 +106,12 @@ export function startTheme() {
   if (started) return;
   started = true;
   apply();
-  if (typeof matchMedia !== "undefined") {
-    matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", (event) => {
-      if (choice.mode !== "system") return;
-      systemDark = event.matches;
-      paint();
-      listeners.forEach((l) => l());
-    });
-  }
+  subscribeDarkScheme((dark) => {
+    if (choice.mode !== "system") return;
+    systemDark = dark;
+    paint();
+    listeners.forEach((l) => l());
+  });
   // Another window of the app (or the mock preview's frame) changed it.
   if (typeof window !== "undefined") {
     window.addEventListener("storage", (e) => {

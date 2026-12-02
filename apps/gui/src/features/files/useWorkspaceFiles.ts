@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText, scopePath } from "../../api";
+import { openExternalPath } from "../../platform/desktop";
 import { resolvePath } from "../../state/fileResolve";
 import { createKeyedSeqGuard } from "./helpers";
 import { parentDirs, scopeKey, type DirState, type FileScope, type FileState } from "./model";
@@ -96,9 +97,8 @@ export function useWorkspaceFiles(
   };
 
   const openExternal = (path: string, appId: string | undefined, onCopyNotice: (copied: boolean) => void) => {
-    window.crossagents
-      ?.openPath?.(scopePath(scope), path, appId, line)
-      .then(({ copy }) => onCopyNotice(copy))
+    openExternalPath(scopePath(scope), path, appId, line)
+      ?.then(({ copy }) => onCopyNotice(copy))
       .catch((e) => setFile({ error: errorText(e) }));
   };
 

@@ -1,7 +1,7 @@
 // Navigation, load/attach waiters, workspace HTML opening, and Chrome bridge toolbar state.
 
 import { useEffect, useState } from "react";
-import { errorText, scopePath, type FileScope } from "../../api";
+import { errorText, scopePath, type FileScope } from "../../lib/apiClient";
 import type { BookmarkEntry, ChromeBridgeStatus } from "../../browserBridge";
 import { getBrowserBridge, isHashOnlyChange } from "../../lib/browserControl";
 import type { DockId } from "../../lib/docks";

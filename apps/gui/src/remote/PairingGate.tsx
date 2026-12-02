@@ -8,7 +8,7 @@ import { isIOS, isStandalonePwa } from "./push";
 import { QrScannerModal } from "./QrScannerModal";
 import { decodeInviteLocal, redeemInviteWasm, runRelayDiagnostics } from "./transport/index";
 import type { InvitePreview, PairingRecord, RelayDiagItem } from "./types";
-import "./PairingGate.module.css";
+import styles from "./PairingGate.module.css";
 
 function relayHostLabel(url?: string | null): string {
   if (!url) return "";
@@ -160,7 +160,7 @@ export function PairingGate({
 
         {needsHomeScreen && (
           <div className="pairing-ios-tip">
-            <Share size={17} style={{ color: "var(--accent-text)", flex: "none", marginTop: 2 }} />
+            <Share size={17} className={styles.iosTipIcon} />
             <div>
               <strong>建议先「添加到主屏幕」再配对</strong>
               <div>点 Safari 底部「分享」→「添加到主屏幕」，即可全屏使用并开启锁屏推送。</div>
@@ -230,7 +230,7 @@ export function PairingGate({
 
               {preview && (
                 <div className={`chip ${preview.ok && !expired ? "ok" : "danger"} pairing-preview-chip`}>
-                  <ShieldCheck size={14} style={{ flex: "none" }} />
+                  <ShieldCheck size={14} className={styles.previewIcon} />
                   <span>
                     {preview.ok
                       ? expired
@@ -275,7 +275,7 @@ export function PairingGate({
                   {diagItems.map((item) => (
                     <div key={item.url} className="pairing-diag-item">
                       <div className="pairing-diag-host">{item.host}</div>
-                      <div style={{ color: item.wsOk ? "var(--ok-text)" : "var(--danger-text)" }}>
+                      <div className={item.wsOk ? styles.diagOk : styles.diagFail}>
                         HTTPS {item.httpOk ? `${item.httpMs}ms` : item.httpDetail} · WSS{" "}
                         {item.wsOk ? `${item.wsMs}ms (${item.wsDetail})` : item.wsDetail}
                       </div>
