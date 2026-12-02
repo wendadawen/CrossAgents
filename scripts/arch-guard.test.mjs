@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   checkApiRouteParity,
+  checkApiVersionParity,
   checkLegacyCompat,
   checkLegacyTerminology,
+  checkRustPhysicalTotalLoc,
   checkTauriIpcContracts,
   checkUseSyncExternalStoreStability,
   runArchGuard,
@@ -248,6 +250,48 @@ test("checkApiRouteParity passes on real repo and catches unregistered api.ts ro
     const res = checkApiRouteParity(root);
     assert.equal(res.ok, false);
     assert.ok(res.failures.some((f) => f.includes("POST /v1/agents/{}/profile")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkRustPhysicalTotalLoc catches >1000 line Rust files even when padded with #[cfg(test)]", () => {
+  const bigTestFile = [
+    "pub fn ok() -> usize { 1 }",
+    "#[cfg(test)]",
+    "mod tests {",
+    ...Array.from({ length: 1005 }, (_, i) => `  #[test] fn t_${i}() { assert_eq!(1, 1); }`),
+    "}",
+  ].join("\n");
+  const root = makeTempRepo({
+    "crates/demo/src/big.rs": bigTestFile,
+  });
+  try {
+    const res = checkRustPhysicalTotalLoc(root, {
+      axis2: { rustTotalMaxLoc: 1000, rustTotalOversizedFiles: {} },
+    });
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.failures.some((f) => f.includes("crates/demo/src/big.rs") && f.includes("Rust total LOC > 1000")),
+      `expected physical total LOC failure, got:\n${res.failures.join("\n")}`,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkApiVersionParity passes on real repo and catches Rust/GUI drift", () => {
+  const real = checkApiVersionParity();
+  assert.equal(real.ok, true, `unexpected API_VERSION drift:\n${real.failures.join("\n")}`);
+
+  const root = makeTempRepo({
+    "crates/api-types/src/devices.rs": 'pub const API_VERSION: &str = "v4";\n',
+    "apps/gui/src/hubEvents.ts": 'export const API_VERSION = "v3";\n',
+  });
+  try {
+    const res = checkApiVersionParity(root);
+    assert.equal(res.ok, false);
+    assert.ok(res.failures.some((f) => f.includes("(v4) !== ") && f.includes("(v3)")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

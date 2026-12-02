@@ -23,6 +23,11 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchCdpBrowser } from "./cdp-browser.mjs";
+import {
+  SAMPLE_PYTHON_SOURCE,
+  verifyApiVersionMismatchRecovery,
+  verifySessionUxAndFloatingViewer,
+} from "./e2e-real-hub-checks.mjs";
 
 const guiRoot = fileURLToPath(new URL("../", import.meta.url));
 const repoRoot = resolve(guiRoot, "../..");
@@ -315,7 +320,7 @@ async function startRealHub(binPath) {
  * (including live SSE `/v1/events`) straight to the REAL `crossagents` Hub with its Bearer token.
  * Mirrors `hubProxy()` in `apps/gui/vite.config.ts` — zero mocked endpoints.
  */
-async function startGuiProxyServer(hubPort, hubToken) {
+async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersion } = {}) {
   const activeProxies = new Set();
 
   const server = createHttpServer((req, res) => {
@@ -341,6 +346,24 @@ async function startGuiProxyServer(hubPort, hubToken) {
             "content-type": upstreamRes.headers["content-type"] || "application/octet-stream",
             "cache-control": "no-cache",
           };
+          if (overrideApiVersion && req.method === "GET" && rawUrl.split("?")[0] === "/v1/info") {
+            const chunks = [];
+            upstreamRes.on("data", (c) => chunks.push(c));
+            upstreamRes.on("end", () => {
+              let body = Buffer.concat(chunks).toString("utf8");
+              try {
+                const parsed = JSON.parse(body);
+                parsed.api = overrideApiVersion;
+                body = JSON.stringify(parsed);
+              } catch {
+                // Keep original payload if non-JSON.
+              }
+              res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
+              res.end(body);
+            });
+            upstreamRes.on("error", () => res.destroy());
+            return;
+          }
           res.writeHead(upstreamRes.statusCode ?? 502, outHeaders);
           res.flushHeaders();
           upstreamRes.pipe(res);
@@ -514,6 +537,7 @@ async function runTest1RealSqliteAndRoutes(hub) {
   // Create real agent, verify purged legacy fields, rename, and fetch unified transcript by immutable ID (0 404s).
   const agentDir = join(hub.home, "agent-ws");
   mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "sample.py"), SAMPLE_PYTHON_SOURCE, "utf8");
   const createAgentRes = await hubRequest(hub.port, "POST", "/v1/agents", {
     token: hub.token,
     body: { name: "Alpha", plugin: "claude", cwd: agentDir, topic: "Real-Hub 回归对话" },
@@ -923,6 +947,8 @@ async function runTest3RealChromeDom(hub, initialInfo, agent) {
         const redundantAuthor = await page.evaluate(`document.querySelectorAll('.ca-chat-by').length`);
         assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
 
+        await verifySessionUxAndFloatingViewer(page, waitUntil, consoleErrors);
+
         // Verify Cursor-style folder '+' quick new-chat button opens #/new scoped to agent-ws.
         const folderNewBtn = await page.evaluate(`(() => {
           const btn = document.querySelector('button[aria-label="在 agent-ws 中新建会话"]');
@@ -1070,8 +1096,14 @@ try {
   const { info: initialInfo, agent } = await runTest1RealSqliteAndRoutes(activeHub);
   await runTest2LiveSseRevocation(activeHub);
   await runTest3RealChromeDom(activeHub, initialInfo, agent);
+  const mismatchSrv = await startGuiProxyServer(activeHub.port, activeHub.token, { overrideApiVersion: "v999" });
+  try {
+    await verifyApiVersionMismatchRecovery(mismatchSrv.url, launchCdpBrowser, waitUntil, noSandbox);
+  } finally {
+    await mismatchSrv.close();
+  }
 
-  console.log("All 4 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome).");
+  console.log("All 5 Real-Hub E2E tests PASS (real crossagents binary + SQLite + HTTP + SSE + Wide & Mobile Chrome + Mismatch Recovery).");
 } catch (err) {
   console.error("REAL-HUB E2E FAILED:", err);
   if (activeHub) {

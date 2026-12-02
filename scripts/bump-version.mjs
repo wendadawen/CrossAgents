@@ -16,6 +16,13 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CARGO_TOML_PATH = new URL("../Cargo.toml", import.meta.url);
 const CARGO_LOCK_PATH = new URL("../Cargo.lock", import.meta.url);
+const NESTED_CARGO_LOCKS = [
+  {
+    rel: "apps/android/wasm/Cargo.lock",
+    url: new URL("../apps/android/wasm/Cargo.lock", import.meta.url),
+    crates: ["crossagents-link"],
+  },
+];
 
 const NODE_PACKAGES = [
   {
@@ -29,6 +36,7 @@ const NODE_PACKAGES = [
 const VERSION_FILES = [
   "Cargo.toml",
   "Cargo.lock",
+  ...NESTED_CARGO_LOCKS.map((entry) => entry.rel),
   ...NODE_PACKAGES.flatMap((entry) => [entry.pkgRel, entry.lockRel]),
 ];
 
@@ -75,6 +83,20 @@ function inspectAll() {
     }
   }
 
+  const nestedLocks = NESTED_CARGO_LOCKS.map((entry) => {
+    const text = readFileSync(entry.url, "utf8");
+    const found = readWorkspaceLockVersions(text).filter((c) => entry.crates.includes(c.name));
+    if (found.length !== entry.crates.length) {
+      fail(`${entry.rel} 缺少预期的本地 crate (${entry.crates.join(", ")})`);
+    }
+    for (const crate of found) {
+      if (crate.version !== cargoVersion) {
+        mismatches.push(`${entry.rel}(${crate.name})=${crate.version}`);
+      }
+    }
+    return { ...entry, text };
+  });
+
   const nodeStates = NODE_PACKAGES.map((entry) => {
     const pkgText = readFileSync(entry.pkgUrl, "utf8");
     const lockText = readFileSync(entry.lockUrl, "utf8");
@@ -98,6 +120,7 @@ function inspectAll() {
     mismatches,
     cargoToml,
     cargoLock,
+    nestedLocks,
     nodeStates,
   };
 }
@@ -123,12 +146,16 @@ function updateCargoToml(text, from, to) {
   return next;
 }
 
-function updateCargoLock(text, to) {
+function updateCargoLock(text, to, onlyCrates = null) {
   let count = 0;
   const blocks = text.split(/(?=^\[\[package\]\])/m);
   const next = blocks
     .map((block) => {
-      if (!/^name\s*=\s*"crossagents-[^"]+"/m.test(block) || /^source\s*=/m.test(block)) {
+      const name = /^name\s*=\s*"(crossagents-[^"]+)"/m.exec(block)?.[1];
+      if (!name || /^source\s*=/m.test(block)) {
+        return block;
+      }
+      if (onlyCrates && !onlyCrates.includes(name)) {
         return block;
       }
       count += 1;
@@ -192,6 +219,10 @@ if (nextVersion === state.cargoVersion) {
 
 const nextCargoToml = updateCargoToml(state.cargoToml, state.cargoVersion, nextVersion);
 const nextCargoLock = updateCargoLock(state.cargoLock, nextVersion);
+const nextNestedLocks = state.nestedLocks.map((entry) => ({
+  ...entry,
+  nextText: updateCargoLock(entry.text, nextVersion, entry.crates),
+}));
 const nextNodes = state.nodeStates.map((node) => ({
   ...node,
   nextPkg: updatePackageJson(node.pkgText, node.pkgRel, state.cargoVersion, nextVersion),
@@ -200,6 +231,9 @@ const nextNodes = state.nodeStates.map((node) => ({
 
 writeFileSync(CARGO_TOML_PATH, nextCargoToml);
 writeFileSync(CARGO_LOCK_PATH, nextCargoLock);
+for (const entry of nextNestedLocks) {
+  writeFileSync(entry.url, entry.nextText);
+}
 for (const node of nextNodes) {
   writeFileSync(node.pkgUrl, node.nextPkg);
   writeFileSync(node.lockUrl, node.nextLock);

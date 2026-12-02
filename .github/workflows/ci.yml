@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: Version parity check
+        run: node scripts/bump-version.mjs --check
+
       - name: 8-Axis Architecture & Anti-Rot Guard
         run: node scripts/arch-guard.mjs --require-cargo
 
@@ -42,8 +45,8 @@ jobs:
       - name: Workspace compile check
         run: cargo check --workspace --tests --locked
 
-      - name: Clippy check (warnings as errors)
-        run: cargo clippy --workspace --locked -- -D warnings
+      - name: Clippy check (all targets, warnings as errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Verify ts-rs bindings are up to date
         run: |
@@ -63,8 +66,10 @@ jobs:
           cargo test -p crossagents-hub --locked
           cargo test -p crossagents-mock-agent --locked
 
-      - name: WASM protocol & HTTP/1.1 tests
-        run: cargo test --manifest-path apps/android/wasm/Cargo.toml
+      - name: WASM Clippy & protocol tests
+        run: |
+          cargo clippy --manifest-path apps/android/wasm/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path apps/android/wasm/Cargo.toml
 
   tauri-desktop:
     name: Desktop & Android Tauri Check & Pool Tests
@@ -101,21 +106,25 @@ jobs:
           mkdir -p apps/gui/dist-tauri apps/gui/dist-android
           touch apps/gui/dist-tauri/index.html apps/gui/dist-android/index.html
 
-      - name: Desktop Tauri check
-        run: cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+      - name: Desktop Tauri clippy & check
+        run: |
+          cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
+          cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 
       - name: Desktop Tauri multi-host pool tests
         run: cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 
-      - name: Android native multi-session pool tests
-        run: cargo test --manifest-path apps/android/src-tauri/Cargo.toml
+      - name: Android native clippy & multi-session pool tests
+        run: |
+          cargo clippy --manifest-path apps/android/src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path apps/android/src-tauri/Cargo.toml
 
   tauri-desktop-native:
     name: Desktop Tauri Native (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -137,10 +146,10 @@ jobs:
           mkdir -p apps/gui/dist-tauri
           touch apps/gui/dist-tauri/index.html
 
-      - name: Desktop Tauri native check & tests
+      - name: Desktop Tauri native clippy, check & tests
         shell: bash
         run: |
-          cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+          cargo clippy --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --all-targets --locked -- -D warnings
           cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 
   gui:
@@ -155,6 +164,9 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/gui/package-lock.json
+
+      - name: Version parity check
+        run: node scripts/bump-version.mjs --check
 
       - name: 8-Axis Architecture & Anti-Rot Guard (fast fail)
         run: node scripts/arch-guard.mjs

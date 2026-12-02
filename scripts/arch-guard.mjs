@@ -538,9 +538,38 @@ function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   };
 }
 
+export function checkRustPhysicalTotalLoc(root, ratchet) {
+  const failures = [];
+  const notes = [];
+  const maxTotal = ratchet.axis2.rustTotalMaxLoc;
+  if (typeof maxTotal !== "number" || maxTotal > 1000) {
+    failures.push(`Threshold ceiling violated: axis2.rustTotalMaxLoc=${maxTotal} must be <= 1000`);
+  }
+  const over = {};
+  const allRs = [
+    ...walkFiles(root, "crates", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/gui/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/android/src-tauri/src", (p) => p.endsWith(".rs")),
+    ...walkFiles(root, "apps/android/wasm/src", (p) => p.endsWith(".rs")),
+  ];
+  for (const f of allRs) {
+    const loc = readFileSync(resolve(root, f), "utf8").split("\n").length;
+    if (loc > maxTotal) over[f] = loc;
+  }
+  checkMapRatchet(failures, notes, `Rust total LOC > ${maxTotal}`, over, ratchet.axis2.rustTotalOversizedFiles || {}, maxTotal);
+  return { ok: failures.length === 0, failures, notes, over, maxTotal };
+}
+
 function checkAxis2(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
+
+  // Hard anti-inflation ceilings: thresholds in scripts/arch-ratchet.json may only stay <= ceiling.
+  if (ratchet.axis1.tsMaxFanOut > 12) failures.push(`Threshold ceiling violated: axis1.tsMaxFanOut=${ratchet.axis1.tsMaxFanOut} > 12`);
+  if (ratchet.axis2.rustMaxLoc > 650) failures.push(`Threshold ceiling violated: axis2.rustMaxLoc=${ratchet.axis2.rustMaxLoc} > 650`);
+  if (ratchet.axis2.tsMaxLoc > 500) failures.push(`Threshold ceiling violated: axis2.tsMaxLoc=${ratchet.axis2.tsMaxLoc} > 500`);
+  if (ratchet.axis2.tsMaxExports > 12) failures.push(`Threshold ceiling violated: axis2.tsMaxExports=${ratchet.axis2.tsMaxExports} > 12`);
+  if (ratchet.axis2.webTotalMaxLoc > 1000) failures.push(`Threshold ceiling violated: axis2.webTotalMaxLoc=${ratchet.axis2.webTotalMaxLoc} > 1000`);
 
   // 2a. Rust non-test file size budget (> 650 LOC) across ALL Rust crates (zero blind spots)
   const rustMax = ratchet.axis2.rustMaxLoc;
@@ -558,6 +587,11 @@ function checkAxis2(root, ratchet, guiGraph) {
   }
   checkMapRatchet(failures, notes, `Rust LOC > ${rustMax}`, rustOver, ratchet.axis2.rustOversizedFiles, rustMax);
 
+  // 2a-total. Physical total LOC budget (> 1000 lines, including inline #[cfg(test)] and test files)
+  const rustTotal = checkRustPhysicalTotalLoc(root, ratchet);
+  failures.push(...rustTotal.failures);
+  notes.push(...rustTotal.notes);
+
   // 2b. TS/TSX non-test file size budget (> 500 LOC)
   const tsMax = ratchet.axis2.tsMaxLoc;
   const tsOver = {};
@@ -567,6 +601,24 @@ function checkAxis2(root, ratchet, guiGraph) {
     if (loc > tsMax) tsOver[f] = loc;
   }
   checkMapRatchet(failures, notes, `TS LOC > ${tsMax}`, tsOver, ratchet.axis2.tsOversizedFiles, tsMax);
+
+  // 2b-total. Physical total LOC budget (> 1000 lines) across ALL JS/TS/CSS source & scripts
+  const webTotalMax = ratchet.axis2.webTotalMaxLoc;
+  const webTotalOver = {};
+  const webFiles = ["apps", "packages", "scripts"].flatMap((dir) =>
+    walkFiles(
+      root,
+      dir,
+      (p) =>
+        /\.(ts|tsx|js|mjs|css)$/.test(p) &&
+        !/(?:^|\/)(?:dist|pkg|gen|bindings|target|node_modules)\//.test(p),
+    ),
+  );
+  for (const f of webFiles) {
+    const loc = readFileSync(resolve(root, f), "utf8").split("\n").length;
+    if (loc > webTotalMax) webTotalOver[f] = loc;
+  }
+  checkMapRatchet(failures, notes, `Web/Script total LOC > ${webTotalMax}`, webTotalOver, ratchet.axis2.webTotalOversizedFiles || {}, webTotalMax);
 
   // 2c. Export surface budget (> 12 exports)
   const maxExports = ratchet.axis2.tsMaxExports;
@@ -587,7 +639,7 @@ function checkAxis2(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `rust>${rustMax}=${Object.keys(rustOver).length}, ts>${tsMax}=${Object.keys(tsOver).length}, exports>${maxExports}=${Object.keys(exportsOver).length}`,
+    summary: `rust>${rustMax}=${Object.keys(rustOver).length}, rustTotal>${rustTotal.maxTotal}=${Object.keys(rustTotal.over).length}, ts>${tsMax}=${Object.keys(tsOver).length}, webTotal>${webTotalMax}=${Object.keys(webTotalOver).length}, exports>${maxExports}=${Object.keys(exportsOver).length}`,
   };
 }
 
@@ -1180,9 +1232,36 @@ export function checkApiRouteParity(root = DEFAULT_ROOT) {
   return { ok: failures.length === 0, failures, hubRouteCount: hubRoutes.size, checkedCalls };
 }
 
+export function checkApiVersionParity(root = DEFAULT_ROOT) {
+  const failures = [];
+  const rustRel = "crates/api-types/src/devices.rs";
+  const guiRel = "apps/gui/src/hubEvents.ts";
+  const rustPath = resolve(root, rustRel);
+  const guiPath = resolve(root, guiRel);
+  if (!existsSync(rustPath)) {
+    failures.push(`API version parity: missing ${rustRel}`);
+    return { ok: false, failures };
+  }
+  if (!existsSync(guiPath)) {
+    failures.push(`API version parity: missing ${guiRel}`);
+    return { ok: false, failures };
+  }
+  const rustVer = readFileSync(rustPath, "utf8").match(/pub\s+const\s+API_VERSION:\s*&str\s*=\s*"([^"]+)"/)?.[1];
+  const guiVer = readFileSync(guiPath, "utf8").match(/export\s+const\s+API_VERSION\s*=\s*"([^"]+)"/)?.[1];
+  if (!rustVer) failures.push(`API version parity: cannot parse API_VERSION in ${rustRel}`);
+  if (!guiVer) failures.push(`API version parity: cannot parse API_VERSION in ${guiRel}`);
+  if (rustVer && guiVer && rustVer !== guiVer) {
+    failures.push(`API version parity: ${rustRel} (${rustVer}) !== ${guiRel} (${guiVer})`);
+  }
+  return { ok: failures.length === 0, failures, rustVer, guiVer };
+}
+
 function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
+
+  const apiVer = checkApiVersionParity(root);
+  failures.push(...apiVer.failures);
 
   // 3a. API Route Parity & Deleted Artifact / Endpoint Resurrection Guards
   const deletedArtifacts = [
@@ -1685,7 +1764,11 @@ function checkAxis8(root) {
   } else {
     const ci = readFileSync(ciPath, "utf8");
     const requiredChecks = [
-      { label: "Clippy warnings-as-errors", re: /cargo\s+clippy\s+--workspace[^\n]*-D\s+warnings/ },
+      { label: "Workspace Clippy --all-targets warnings-as-errors", re: /cargo\s+clippy\s+--workspace\s+--all-targets[^\n]*-D\s+warnings/ },
+      { label: "Desktop Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android Tauri Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "Android WASM Clippy warnings-as-errors", re: /cargo\s+clippy\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml[^\n]*-D\s+warnings/ },
+      { label: "All-repo version parity check", re: /node\s+scripts\/bump-version\.mjs\s+--check\b/ },
       { label: "Core tests", re: /crossagents-core\b/ },
       { label: "API types tests", re: /crossagents-api-types\b/ },
       { label: "SQLite store tests", re: /crossagents-store-sqlite\b/ },
@@ -1699,7 +1782,7 @@ function checkAxis8(root) {
       { label: "WASM tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/wasm\/Cargo\.toml\b/ },
       { label: "Android tests", re: /cargo\s+test\s+--manifest-path\s+apps\/android\/src-tauri\/Cargo\.toml\b/ },
       { label: "Desktop Tauri tests", re: /cargo\s+test\s+--manifest-path\s+apps\/gui\/src-tauri\/Cargo\.toml\b/ },
-      { label: "Desktop native macOS/Windows CI", re: /macos-latest[\s\S]*windows-latest/ },
+      { label: "Desktop native macOS (fast runner)/Windows CI", re: /macos-15-intel[\s\S]*windows-latest/ },
       { label: "GUI tests", re: /npm\s+--prefix\s+apps\/gui\s+test\b/ },
       { label: "Multi-host E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e\b/ },
       { label: "Real-Hub E2E tests", re: /npm\s+--prefix\s+apps\/gui\s+run\s+test:e2e:real-hub\b/ },
@@ -1708,6 +1791,9 @@ function checkAxis8(root) {
       if (!check.re.test(ci)) {
         failures.push(`Baseline CI wiring: .github/workflows/ci.yml must run ${check.label}`);
       }
+    }
+    if (/\bmacos-latest\b/.test(ci)) {
+      failures.push("Baseline CI wiring: .github/workflows/ci.yml must not use macos-latest (queue starvation); use macos-15-intel");
     }
   }
 
