@@ -35,6 +35,16 @@ export function useInputMode(): InputMode {
   return useSyncExternalStore(subscribeInputMode, getInputMode, () => "pointer");
 }
 
+/** Auto-focusing inputs on touch devices pops up the virtual keyboard unexpectedly. */
+export function autoFocusAllowed(requested = true, input: InputMode = getInputMode()): boolean {
+  return requested && input !== "touch";
+}
+
+/** Reactive autoFocus gate for components: false on coarse-pointer (touch) devices. */
+export function useAutoFocus(requested = true): boolean {
+  return autoFocusAllowed(requested, useInputMode());
+}
+
 /** Whether the OS requests reduced motion (`prefers-reduced-motion: reduce`). */
 export function prefersReducedMotion(matchMedia?: Matcher): boolean {
   const query = matchMedia ?? (typeof window !== "undefined" ? window.matchMedia?.bind(window) : undefined);

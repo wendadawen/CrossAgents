@@ -5,6 +5,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Avatar } from "../../ui/Avatar";
 import { Button, type ButtonVariant } from "../../ui/Button";
+import { useAutoFocus } from "../../platform/input";
 import type { WaitItem } from "./model";
 import styles from "./WaitCard.module.css";
 
@@ -60,6 +61,7 @@ export function WaitCard({ item, from = "conversation", result, busy, error, onA
   const mergeLabel = item.doneWord.replace(/^已/, "");
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
+  const canAutoFocus = useAutoFocus();
   const done = result != null;
   const fromLine = (
     <>
@@ -135,7 +137,7 @@ export function WaitCard({ item, from = "conversation", result, busy, error, onA
             <WhatText item={item} />
           </p>
           <form className={styles.reply} onSubmit={send}>
-            <input className={styles.input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus />
+            <input className={styles.input} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="回答" aria-label="回答内容" autoFocus={canAutoFocus} />
             <Button type="submit" size="sm" variant="primary" disabled={busy || !draft.trim()}>
               发送
             </Button>

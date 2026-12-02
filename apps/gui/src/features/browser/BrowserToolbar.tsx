@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChromeBridgeStatus } from "../../browserBridge";
 import { Icon } from "../../ui/Marks";
 import { writeClipboard } from "../../lib/clipboard";
+import { useAutoFocus } from "../../platform/input";
 import { Button } from "../../ui/Button";
 import { Dot } from "../../ui/Dot";
 import styles from "./Browser.module.css";
@@ -46,6 +47,7 @@ export function BrowserToolbar({
   const [chromeOpen, setChromeOpen] = useState(false);
   const [copiedExtUrl, setCopiedExtUrl] = useState(false);
   const chromeWrapRef = useRef<HTMLDivElement>(null);
+  const canAutoFocus = useAutoFocus(focusBar);
 
   useEffect(() => {
     if (!typingRef.current) setDraft(addressBarValue(url));
@@ -126,7 +128,7 @@ export function BrowserToolbar({
         autoComplete="off"
         placeholder="输入网址，回车打开"
         aria-label="地址栏"
-        autoFocus={focusBar}
+        autoFocus={canAutoFocus}
         onFocus={() => {
           onFocusHandled();
           typingRef.current = true;
