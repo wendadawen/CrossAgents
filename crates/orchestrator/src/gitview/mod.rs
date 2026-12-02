@@ -199,7 +199,7 @@ impl Orchestrator {
     /// A path with a `..` segment, a relative path, a symlink that leaves the project, or
     /// any absolute path outside those directories is [`GitError::Outside`]; one that is
     /// not there is [`GitError::NotFound`].
-    pub async fn git_root(&self, input: &str) -> Result<PathBuf, GitError> {
+    pub(crate) async fn git_root(&self, input: &str) -> Result<PathBuf, GitError> {
         let path = input.replace('\\', "/");
         if path.trim().is_empty() {
             return Err(GitError::BadRequest("give the path of a project".into()));

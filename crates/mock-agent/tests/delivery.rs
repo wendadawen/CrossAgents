@@ -53,7 +53,7 @@ async fn a_queued_send_says_what_it_waits_for() {
 #[tokio::test]
 async fn a_message_steers_into_the_running_turn() {
     let t = TestHub::start_with(native_plugin_with(&["--steer-merge"])).await;
-    let agent = t.add_native("Nova", "worker", t.home.path()).await;
+    let agent = t.add_native("Nova", t.home.path()).await;
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first [sleep 3000]").await;
@@ -171,7 +171,7 @@ async fn a_driver_without_steer_queues_with_its_reason() {
 #[tokio::test]
 async fn a_steer_after_the_turn_ended_says_no_active_turn() {
     let t = TestHub::start_with(native_plugin_with(&[])).await;
-    let agent = t.add_native("Nell", "worker", t.home.path()).await;
+    let agent = t.add_native("Nell", t.home.path()).await;
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first").await;
@@ -216,7 +216,7 @@ async fn a_steer_after_the_turn_ended_says_no_active_turn() {
 #[tokio::test]
 async fn a_failed_steer_write_is_shown_and_never_queued() {
     let t = TestHub::start_with(native_plugin_with(&["--stdin-stuck"])).await;
-    let agent = t.add_native("Wade", "worker", t.home.path()).await;
+    let agent = t.add_native("Wade", t.home.path()).await;
     let mut w = t.watch().await;
 
     t.send(&agent.id.to_string(), "first [slow]").await;
@@ -319,7 +319,7 @@ async fn the_same_client_message_id_twice_is_one_message() {
 #[tokio::test]
 async fn a_repeat_after_it_started_is_the_first_message() {
     let t = TestHub::start_with(native_plugin_with(&[])).await;
-    let agent = t.add_native("Rune", "worker", t.home.path()).await;
+    let agent = t.add_native("Rune", t.home.path()).await;
     let mut w = t.watch().await;
 
     let client = MessageId::new();

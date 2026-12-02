@@ -32,7 +32,7 @@ const WHOLE_FILE: u64 = 16 << 20;
 /// that commit (staged or not, new or deleted, unreadable ones by name), and for each of
 /// them its content. Ignored files are left out, as git leaves them out: a build directory
 /// changing is not the person's work changing.
-pub async fn snapshot(dir: &Path) -> Result<String, CoreError> {
+pub(crate) async fn snapshot(dir: &Path) -> Result<String, CoreError> {
     let head = git(dir, &["rev-parse", "HEAD"]).await.unwrap_or_default();
     let status = git(
         dir,
@@ -66,14 +66,14 @@ pub async fn snapshot(dir: &Path) -> Result<String, CoreError> {
 }
 
 /// Whether `dir` still holds what `recorded` (a [`snapshot`]) says it did.
-pub async fn unchanged(dir: &Path, recorded: &str) -> bool {
+pub(crate) async fn unchanged(dir: &Path, recorded: &str) -> bool {
     matches!(snapshot(dir).await, Ok(now) if now == recorded)
 }
 
 /// What `dir` changed since `base`, read-only: nothing is staged, not even an intent to add. Tracked files are diffed from where `base` and the commit
 /// checked out part, so committed and uncommitted work both show; every untracked file is
 /// handed in as a new file, ignored ones left out as git leaves them out.
-pub async fn diff(dir: &Path, base: &str) -> Result<String, CoreError> {
+pub(crate) async fn diff(dir: &Path, base: &str) -> Result<String, CoreError> {
     let from = from_commit(dir, base).await;
     let mut args = vec![
         "-c",
@@ -92,7 +92,7 @@ pub async fn diff(dir: &Path, base: &str) -> Result<String, CoreError> {
 
 /// [`diff`] summarized the way `git diff --stat` does it, read-only the same way: the person's
 /// staging area is theirs, and a summary is no reason to write in it.
-pub async fn diff_stat(dir: &Path, base: &str) -> Result<String, CoreError> {
+pub(crate) async fn diff_stat(dir: &Path, base: &str) -> Result<String, CoreError> {
     let from = from_commit(dir, base).await;
     let mut args = vec![
         "-c",

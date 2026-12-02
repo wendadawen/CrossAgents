@@ -8,6 +8,14 @@ use crate::verify::all_passed;
 
 use super::{Changes, checks_note, cut, finding_line};
 
+pub(crate) struct ReturnWork<'a> {
+    pub(crate) notes: &'a str,
+    pub(crate) findings: &'a [ReviewFinding],
+    pub(crate) from: AgentId,
+    pub(crate) head: &'a str,
+    pub(crate) decide: &'a str,
+}
+
 impl Orchestrator {
     /// person's own directory, what differs there now, since the run has no branch of its own. Read-only: the person's staging area is not the hub's, so the
     /// diff never stages an intent to add (`crate::inplace::diff`).
@@ -56,17 +64,19 @@ impl Orchestrator {
     /// route, or the return limit (`TaskSpec::max_returns`), has been used up. The task is
     /// `Passed` when this is called. The lead hears one quiet line `head` when it went back,
     /// and a decision (`decide`) when it did not.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn return_work(
         &self,
         run: &Run,
         task: &mut Task,
-        notes: &str,
-        findings: &[ReviewFinding],
-        from: AgentId,
-        head: &str,
-        decide: &str,
+        work: ReturnWork<'_>,
     ) -> Result<(), CoreError> {
+        let ReturnWork {
+            notes,
+            findings,
+            from,
+            head,
+            decide,
+        } = work;
         let issuer = task.issuer_or(run.planner);
         match self.review_return(run, task).await? {
             ReviewReturn::Elsewhere => {
@@ -275,7 +285,17 @@ impl Orchestrator {
             );
             let notes = checks_note(&task.report.checks);
             if let Err(err) = self
-                .return_work(run, task, &notes, &[], issuer, &head, &decide)
+                .return_work(
+                    run,
+                    task,
+                    ReturnWork {
+                        notes: &notes,
+                        findings: &[],
+                        from: issuer,
+                        head: &head,
+                        decide: &decide,
+                    },
+                )
                 .await
             {
                 self.decide(
@@ -315,7 +335,17 @@ impl Orchestrator {
         if let Some(template) = task.reviewer_template.or(run.config.reviewer) {
             let fresh = task.reviewer_fresh;
             match self
-                .open_review_locked(run, task, template, fresh, false, None, issuer)
+                .open_review_locked(
+                    run,
+                    task,
+                    crate::tasks::OpenReview {
+                        template,
+                        fresh,
+                        restore: false,
+                        focus: None,
+                        from: issuer,
+                    },
+                )
                 .await
             {
                 Ok(reviewer) => {

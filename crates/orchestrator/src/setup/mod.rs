@@ -32,7 +32,7 @@ const NOTE_OUTPUT: usize = 400;
 /// One `[run] setup` entry as the project wrote it.
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct SetupDecl {
+pub(crate) struct SetupDecl {
     command: String,
     #[serde(default)]
     dir: Option<String>,
@@ -42,18 +42,18 @@ pub struct SetupDecl {
 
 /// One setup command, its place (`dir`) and when it is needed (`paths`), checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetupCommand {
-    pub command: String,
+pub(crate) struct SetupCommand {
+    pub(crate) command: String,
     /// Relative to the checkout; `.` when the project does not say.
-    pub dir: PathBuf,
+    pub(crate) dir: PathBuf,
     /// What the worktree has to have for the command to be worth running: at least one of
     /// them. Empty: every worktree.
-    pub paths: Vec<String>,
+    pub(crate) paths: Vec<String>,
 }
 
 /// One checkout's `[run] setup`. No file is none; a file that
 /// does not parse is an error, as it is for the checks.
-pub fn commands(checkout: &Path) -> Result<Vec<SetupCommand>, String> {
+pub(crate) fn commands(checkout: &Path) -> Result<Vec<SetupCommand>, String> {
     crate::project::run_setup(checkout)?
         .into_iter()
         .map(SetupCommand::check)
@@ -102,7 +102,7 @@ impl SetupCommand {
 
     /// Whether this worktree needs the command: it has at least one of [`Self::paths`] (a
     /// file, or a directory). No paths: every worktree does.
-    pub fn applies(&self, checkout: &Path) -> bool {
+    pub(crate) fn applies(&self, checkout: &Path) -> bool {
         self.paths.is_empty() || self.paths.iter().any(|p| checkout.join(p).exists())
     }
 }
@@ -116,26 +116,26 @@ fn normalize(path: &str) -> String {
 
 /// What one setup command did in a worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetupOutcome {
+pub(crate) struct SetupOutcome {
     /// The command as written, where in the worktree it ran, and how it went.
-    pub command: String,
-    pub dir: PathBuf,
-    pub result: CheckResult,
+    pub(crate) command: String,
+    pub(crate) dir: PathBuf,
+    pub(crate) result: CheckResult,
 }
 
 /// What preparing one worktree did: the commands that applied, and why none could be read
 /// when the project's file is not valid.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Prepared {
-    pub error: Option<String>,
-    pub results: Vec<SetupOutcome>,
+pub(crate) struct Prepared {
+    pub(crate) error: Option<String>,
+    pub(crate) results: Vec<SetupOutcome>,
 }
 
 impl Prepared {
     /// What the agent that gets this worktree has to know: the commands that failed, and
     /// why none could run. `None` when everything the project asked for happened: a worktree
     /// that is ready says nothing.
-    pub fn note(&self) -> Option<String> {
+    pub(crate) fn note(&self) -> Option<String> {
         let failed: Vec<&SetupOutcome> = self.results.iter().filter(|o| !o.result.passed).collect();
         if self.error.is_none() && failed.is_empty() {
             return None;
@@ -168,7 +168,7 @@ impl Prepared {
     }
 
     /// Whether any command failed or none could be read.
-    pub fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.error.is_some() || self.results.iter().any(|o| !o.result.passed)
     }
 }
@@ -202,7 +202,7 @@ fn excerpt(output: &str) -> String {
 /// (`verify::run_command`), so it takes turns with anything else working in that checkout.
 /// A failure does not stop the rest: each command prepares its own part of the tree. Never
 /// fails itself: what went wrong is in the result, for the agent and the task to see.
-pub async fn prepare(
+pub(crate) async fn prepare(
     checkout: &Path,
     worktrees: &Path,
     locks: &Path,

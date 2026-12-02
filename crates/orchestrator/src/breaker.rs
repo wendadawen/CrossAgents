@@ -10,14 +10,14 @@ use chrono::{Duration, Utc};
 use crossagents_core::Health;
 
 /// The window the breaker looks at.
-pub const WINDOW_DAYS: i64 = 7;
+pub(crate) const WINDOW_DAYS: i64 = 7;
 /// Under this many runs in the window, a failure rate says nothing yet.
-pub const MIN_RUNS: usize = 50;
+pub(crate) const MIN_RUNS: usize = 50;
 /// At or above this failure rate the automation is broken.
-pub const FAILURE_PERCENT: u64 = 90;
+pub(crate) const FAILURE_PERCENT: u64 = 90;
 
 /// Runs still inside the window, and how many of them failed.
-pub fn counts(health: &Health, now: chrono::DateTime<Utc>) -> (usize, usize) {
+pub(crate) fn counts(health: &Health, now: chrono::DateTime<Utc>) -> (usize, usize) {
     let since = now - Duration::days(WINDOW_DAYS);
     let mut total = 0;
     let mut failed = 0;
@@ -31,7 +31,7 @@ pub fn counts(health: &Health, now: chrono::DateTime<Utc>) -> (usize, usize) {
 }
 
 /// Runs inside the last hour.
-pub fn last_hour(health: &Health, now: chrono::DateTime<Utc>) -> usize {
+pub(crate) fn last_hour(health: &Health, now: chrono::DateTime<Utc>) -> usize {
     let since = now - Duration::hours(1);
     health.runs.iter().filter(|run| run.at >= since).count()
 }

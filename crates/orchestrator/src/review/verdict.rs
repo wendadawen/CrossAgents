@@ -92,7 +92,15 @@ impl Orchestrator {
         // reach the lead, as a decision, rather than leave the task waiting unseen.
         if let Err(err) = self
             .return_work(
-                &run, &mut task, &notes, &findings, caller.id, &head, &decide,
+                &run,
+                &mut task,
+                crate::review::ReturnWork {
+                    notes: &notes,
+                    findings: &findings,
+                    from: caller.id,
+                    head: &head,
+                    decide: &decide,
+                },
             )
             .await
         {

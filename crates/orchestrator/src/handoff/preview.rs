@@ -10,7 +10,7 @@ use crate::engine::Orchestrator;
 use super::{Target, free_key, next_of, on_reject_of};
 
 impl Orchestrator {
-    pub async fn handoff_preview(&self, run: &Run, task: &Task) -> Result<Value, CoreError> {
+    pub(crate) async fn handoff_preview(&self, run: &Run, task: &Task) -> Result<Value, CoreError> {
         let tasks = self.store.list_tasks(run.id).await?;
         let mut out = json!({
             "task": format!("#{}", task.key),

@@ -282,7 +282,7 @@ async fn account_status_usage_models_and_binding() {
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": "cx", "plugin": "codex", "role": "worker",
+            json!({ "name": "cx", "plugin": "codex",
                     "cwd": t.home.path().display().to_string(), "config": { "account": "codex-main" } }),
         )
         .await;
@@ -326,7 +326,7 @@ async fn account_status_usage_models_and_binding() {
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": "bad", "plugin": "mock", "role": "worker",
+            json!({ "name": "bad", "plugin": "mock",
                     "cwd": t.home.path().display().to_string(), "config": { "account": "codex-main" } }),
         )
         .await;

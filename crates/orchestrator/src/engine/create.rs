@@ -13,7 +13,7 @@ use crate::brief;
 use super::{COPIED_LEAD_NOTE, NewRun, NotReady, Orchestrator, SessionCandidate, first_line, renew_for_round, short};
 
 impl Orchestrator {
-    pub async fn create_run(&self, new: NewRun) -> Result<Run, CoreError> {
+    pub(crate) async fn create_run(&self, new: NewRun) -> Result<Run, CoreError> {
         self.create_run_with_choice(new, None, false).await
     }
 
@@ -31,7 +31,7 @@ impl Orchestrator {
         self.create_run_for_work(new, fresh, restore, None).await
     }
 
-    pub async fn create_run_for_work(
+    pub(crate) async fn create_run_for_work(
         &self,
         new: NewRun,
         fresh: Option<bool>,
@@ -290,7 +290,7 @@ impl Orchestrator {
         let (lead, copied) = match lead {
             Ok(lead) => lead,
             Err(err) => {
-                if !in_place && !reused {
+                if run.works_in_checkout() && !reused {
                     self.remove_integration(&run).await;
                 }
                 return Err(err);

@@ -16,6 +16,8 @@ mod preview;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use flow::HandoffSpec;
+
 use std::collections::HashMap;
 
 use crossagents_core::{Agent, AgentId, PlannedTask, Task};
@@ -60,7 +62,7 @@ impl Left {
 /// A place a handoff goes, as `spec.next` / `spec.on_reject` write it: a step of the run's
 /// plan (a task key) or a teammate (a name).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     /// A step of the run's plan, by task key.
     Step(String),
     /// A teammate of the run, by name.
@@ -71,7 +73,7 @@ impl Target {
     /// Reads `raw` against `tasks`: `#b` always names step b; a bare name is a step when the
     /// run has one with that key, and a teammate otherwise (the plan's own keys are what a
     /// workflow is written in, so they win).
-    pub fn of(raw: &str, tasks: &[Task]) -> Option<Self> {
+    pub(crate) fn of(raw: &str, tasks: &[Task]) -> Option<Self> {
         let raw = raw.trim();
         let (key, forced) = match raw.strip_prefix('#') {
             Some(key) => (key.trim(), true),
@@ -86,7 +88,7 @@ impl Target {
         Some(Self::Teammate(key.to_owned()))
     }
 
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Self::Step(name) | Self::Teammate(name) => name,
         }
@@ -94,7 +96,7 @@ impl Target {
 }
 
 /// The step `spec.next` names, as written; `None` when it sets none.
-pub fn next_of(task: &Task) -> Option<&str> {
+pub(crate) fn next_of(task: &Task) -> Option<&str> {
     task.spec
         .next
         .as_deref()
@@ -103,7 +105,7 @@ pub fn next_of(task: &Task) -> Option<&str> {
 }
 
 /// Where `spec.on_reject` sends a task back, as written; `None` when it sets none.
-pub fn on_reject_of(task: &Task) -> Option<&str> {
+pub(crate) fn on_reject_of(task: &Task) -> Option<&str> {
     task.spec
         .on_reject
         .as_deref()
@@ -113,19 +115,19 @@ pub fn on_reject_of(task: &Task) -> Option<&str> {
 
 /// What `spec.next` came to once a task was accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NextStep {
+pub(crate) struct NextStep {
     /// The step that is next, by task key.
-    pub step: String,
+    pub(crate) step: String,
     /// Who works it, as a person reads it.
-    pub to: String,
+    pub(crate) to: String,
     /// `true` when the hub opened the step: it was not in the plan.
-    pub opened: bool,
+    pub(crate) opened: bool,
     /// What the hub did about it, one line.
-    pub about: String,
+    pub(crate) about: String,
 }
 
 impl NextStep {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "step": self.step,
             "to": self.to,
@@ -158,7 +160,7 @@ pub(super) fn free_key(tasks: &[Task], base: &str) -> String {
 
 /// How many times the same work may go back to the same step or teammate before the hub
 /// stops: a bounce that would go on for ever is left with the lead
-pub const MAX_BOUNCES: u32 = 3;
+pub(crate) const MAX_BOUNCES: u32 = 3;
 
 /// Where a review's change request goes (`Orchestrator::review_return`).
 pub(crate) enum ReviewReturn {

@@ -37,7 +37,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Everyone => "everyone",
             Self::Lead => "lead",

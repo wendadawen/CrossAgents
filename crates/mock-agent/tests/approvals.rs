@@ -30,7 +30,7 @@ async fn dangerous_commands_wait_for_the_person() {
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": "cx", "plugin": "codex", "model": "mock-codex", "role": "worker",
+            json!({ "name": "cx", "plugin": "codex", "model": "mock-codex",
                     "cwd": t.home.path().display().to_string(), "config": { "permission": "guard" } }),
         )
         .await;

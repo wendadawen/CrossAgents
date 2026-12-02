@@ -9,6 +9,8 @@ mod verdict;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use flow::ReturnWork;
+
 use crossagents_core::model::{
     FindingStatus, ReviewFinding, ReviewSeverity, ReviewVerdict, TaskReport,
 };
@@ -63,30 +65,30 @@ pub(crate) fn effective_verdict(
 /// One finding as a reviewer hands it in (`review_submit.findings`). The hub numbers it, and
 /// makes it blocking when the reviewer leaves that out: P0 and P1 block.
 #[derive(Debug, Clone, Deserialize)]
-pub struct FindingInput {
+pub(crate) struct FindingInput {
     /// The id of a finding of the previous round that this one still is.
     #[serde(default)]
-    pub id: Option<String>,
-    pub severity: ReviewSeverity,
-    pub confidence: f64,
+    pub(crate) id: Option<String>,
+    pub(crate) severity: ReviewSeverity,
+    pub(crate) confidence: f64,
     #[serde(default)]
-    pub file: Option<String>,
+    pub(crate) file: Option<String>,
     #[serde(default)]
-    pub line: Option<u32>,
-    pub title: String,
+    pub(crate) line: Option<u32>,
+    pub(crate) title: String,
     #[serde(default)]
-    pub detail: Option<String>,
+    pub(crate) detail: Option<String>,
     #[serde(default)]
-    pub blocking: Option<bool>,
+    pub(crate) blocking: Option<bool>,
     #[serde(default)]
-    pub basis: Option<String>,
+    pub(crate) basis: Option<String>,
     #[serde(default)]
-    pub verify: Option<String>,
+    pub(crate) verify: Option<String>,
 }
 
 impl FindingInput {
     /// The finding before the hub numbers it; its `id` is only the one it claims to carry on.
-    pub fn into_finding(self) -> ReviewFinding {
+    pub(crate) fn into_finding(self) -> ReviewFinding {
         let blocking = self.blocking.unwrap_or(matches!(
             self.severity,
             ReviewSeverity::P0 | ReviewSeverity::P1
@@ -306,7 +308,7 @@ pub(crate) fn previous_round(report: &TaskReport) -> String {
 }
 
 /// Bytes of diff handed out at once; more is cut and flagged.
-pub const DIFF_LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const DIFF_LIMIT: usize = 2 * 1024 * 1024;
 
 /// A diff and what it compares.
 #[derive(Debug, Clone, PartialEq, Eq)]

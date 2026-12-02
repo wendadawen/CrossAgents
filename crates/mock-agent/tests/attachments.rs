@@ -126,7 +126,7 @@ async fn what_the_agent_does_not_take_is_refused_not_dropped() {
             "/v1/agents",
             json!({
                 "name": "bob", "plugin": "mock-text", "model": "mock-opus",
-                "role": "worker", "cwd": t.home.path().display().to_string(),
+                "cwd": t.home.path().display().to_string(),
             }),
         )
         .await;
@@ -228,7 +228,7 @@ async fn paths_an_agent_names_stay_in_its_working_directory() {
     std::fs::write(ws.join("notes.txt"), "notes").unwrap();
     std::fs::write(outer.path().join("secret.png"), PNG).unwrap();
     std::fs::write(outer.path().join("secret.txt"), "secret").unwrap();
-    let vera = t.add_agent_in("vera", Some("haiku"), "worker", &ws).await;
+    let vera = t.add_agent_in("vera", Some("haiku"), &ws).await;
     let vera_id = vera.id;
 
     let secret_txt = outer.path().join("secret.txt").display().to_string();
@@ -384,7 +384,7 @@ async fn a_standalone_chat_is_offered_and_carried_on_with_files() {
     let resp = t
         .post(
             "/v1/agents",
-            json!({ "name": "Cleo", "plugin": "mock", "model": "haiku", "role": "worker", "cwd": "" }),
+            json!({ "name": "Cleo", "plugin": "mock", "model": "haiku", "cwd": "" }),
         )
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());

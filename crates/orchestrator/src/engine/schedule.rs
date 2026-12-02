@@ -204,11 +204,13 @@ impl Orchestrator {
             .routed_worker(
                 run,
                 task,
-                template,
-                ClaimRole::Worker,
-                session.clone(),
-                task.worker_restore,
-                None,
+                crate::quota::RouteSeat {
+                    template,
+                    role: ClaimRole::Worker,
+                    session: session.clone(),
+                    restore: task.worker_restore,
+                    limited: None,
+                },
             )
             .await;
         let (worker, cloned, rerouted) = match seated {
@@ -223,11 +225,13 @@ impl Orchestrator {
                     self.hand_off(
                         run,
                         task,
-                        HandoffKind::Assign,
-                        left,
-                        &me,
-                        None,
-                        Some(why.clone()),
+                        crate::handoff::HandoffSpec {
+                            kind: HandoffKind::Assign,
+                            left,
+                            worker: &me,
+                            template: None,
+                            reason: Some(why.clone()),
+                        },
                     )
                     .await?;
                     if let Some(card) = task.handoffs.last_mut() {
@@ -266,7 +270,17 @@ impl Orchestrator {
             self.name_of(cloned).await
         };
         let card = self
-            .hand_off(run, task, kind, left, &worker, template_name, reason)
+            .hand_off(
+                run,
+                task,
+                crate::handoff::HandoffSpec {
+                    kind,
+                    left,
+                    worker: &worker,
+                    template: template_name,
+                    reason,
+                },
+            )
             .await?;
         // The task as its issuer wrote it, from the issuer.
         let issuer = task.issuer_or(run.planner);

@@ -65,8 +65,8 @@ fn unusable_on_platform(
     }
 }
 
-pub const ALLOW: &str = "允许";
-pub const DENY: &str = "拒绝";
+pub(crate) const ALLOW: &str = "允许";
+pub(crate) const DENY: &str = "拒绝";
 
 /// Why the action needs the person's yes, or `None` when it is safe. `kind` is the
 /// request's (`command`, `file_change`, …), `title` its one line (the command, the path).

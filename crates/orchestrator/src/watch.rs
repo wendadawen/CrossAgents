@@ -27,12 +27,12 @@ use crate::engine::Orchestrator;
 /// waited for did not happen").
 pub const WAIT_MAX_DAYS: i64 = 7;
 /// A chain that passes the same rule this many times with nobody in between pauses it.
-pub const CHAIN_LIMIT: u32 = 3;
+pub(crate) const CHAIN_LIMIT: u32 = 3;
 /// More triggers than this within an hour pause the rule as well.
-pub const TRIGGERS_PER_HOUR: usize = 12;
+pub(crate) const TRIGGERS_PER_HOUR: usize = 12;
 
 /// [`WAIT_MAX_DAYS`] as a duration.
-pub fn wait_max() -> chrono::Duration {
+pub(crate) fn wait_max() -> chrono::Duration {
     chrono::Duration::days(WAIT_MAX_DAYS)
 }
 
@@ -46,7 +46,7 @@ pub enum Trigger {
 }
 
 /// When a rule's wait is over: its own `expires_at`, else a week after it was set.
-pub fn expires_at(watch: &Watch) -> DateTime<Utc> {
+pub(crate) fn expires_at(watch: &Watch) -> DateTime<Utc> {
     watch
         .expires_at
         .unwrap_or_else(|| watch.created_at + wait_max())
@@ -97,12 +97,12 @@ pub async fn save_rule(
 }
 
 /// A person took part: the chain starts over.
-pub fn human_involved(watch: &mut Watch) {
+pub(crate) fn human_involved(watch: &mut Watch) {
     watch.chain = 0;
 }
 
 /// Whether a task has ended: its rules close with it.
-pub fn task_ended(status: TaskStatus) -> bool {
+pub(crate) fn task_ended(status: TaskStatus) -> bool {
     matches!(
         status,
         TaskStatus::Merged | TaskStatus::Failed | TaskStatus::Cancelled
@@ -125,7 +125,7 @@ fn one_line(text: &str, max: usize) -> String {
 
 /// Whether `text` addresses a member of the run other than its lead. That is a handoff
 /// already made on purpose, so the lead is not woken as well.
-pub fn mentions_another_member(text: &str, lead: AgentId, members: &[(AgentId, String)]) -> bool {
+pub(crate) fn mentions_another_member(text: &str, lead: AgentId, members: &[(AgentId, String)]) -> bool {
     // Longest name first: "Ada 2" must not be found as "Ada".
     let mut names: Vec<&String> = members
         .iter()
@@ -143,7 +143,7 @@ pub fn mentions_another_member(text: &str, lead: AgentId, members: &[(AgentId, S
 /// that addresses another teammate is a handoff already made. Anything else rides the next
 /// wake and does not start a turn. A decision the teammate needs goes through an open
 /// question or a message, not through this note.
-pub fn lead_should_be_woken(
+pub(crate) fn lead_should_be_woken(
     lead: AgentId,
     caller: AgentId,
     run_ended: bool,
@@ -158,12 +158,12 @@ pub fn lead_should_be_woken(
 }
 
 /// Whether a watch has outlived its wait: the owner is woken once and the watch closes.
-pub fn watch_expired(watch: &Watch, now: DateTime<Utc>) -> bool {
+pub(crate) fn watch_expired(watch: &Watch, now: DateTime<Utc>) -> bool {
     now >= expires_at(watch)
 }
 
 /// "task #a (title)" or "agent Ada (id)", for a notice about what a rule followed.
-pub fn describe_target(
+pub(crate) fn describe_target(
     target: &WatchTarget,
     task: Option<(&str, &str)>,
     agent: Option<&str>,
@@ -233,7 +233,7 @@ impl Orchestrator {
     }
 
     /// "task #a (title)" / "agent Ada" for a rule's target.
-    pub async fn describe_watch_target(&self, target: &WatchTarget) -> String {
+    pub(crate) async fn describe_watch_target(&self, target: &WatchTarget) -> String {
         match target {
             WatchTarget::Task { task_id } => {
                 let task = self.store().get_task(*task_id).await.ok();
@@ -375,7 +375,7 @@ impl Orchestrator {
     /// the lead to decide goes through an open question or a message, not through this note.
     /// A note that addresses another teammate is a handoff already made, and the lead's own
     /// note is not recorded. One topic per run, so a later note replaces the line.
-    pub async fn wake_lead_on_progress(&self, run: &Run, task: &Task, caller: &Agent, text: &str) {
+    pub(crate) async fn wake_lead_on_progress(&self, run: &Run, task: &Task, caller: &Agent, text: &str) {
         if run.planner == caller.id {
             // The lead's own word never wakes it.
             return;

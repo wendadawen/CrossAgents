@@ -26,7 +26,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "name": self.agent.name,
             "model": self.agent.model,

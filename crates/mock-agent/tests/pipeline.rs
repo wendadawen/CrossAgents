@@ -87,8 +87,8 @@ async fn start_run(
 
 async fn setup(repo: &Path) -> (TestHub, crossagents_core::AgentId, crossagents_core::AgentId) {
     let t = TestHub::start().await;
-    let boss = t.add_agent_in("boss", Some("opus"), "planner", repo).await;
-    let coder = t.add_agent_in("coder", Some("haiku"), "worker", repo).await;
+    let boss = t.add_agent_in("boss", Some("opus"), repo).await;
+    let coder = t.add_agent_in("coder", Some("haiku"), repo).await;
     (t, boss.id, coder.id)
 }
 
@@ -308,7 +308,7 @@ async fn a_reviewer_judges_and_the_issuer_decides() {
     let repo = git_repo();
     let (t, boss, coder) = setup(repo.path()).await;
     let critic = t
-        .add_agent_in("critic", Some("opus"), "reviewer", repo.path())
+        .add_agent_in("critic", Some("opus"), repo.path())
         .await;
     let mut w = t.watch().await;
 

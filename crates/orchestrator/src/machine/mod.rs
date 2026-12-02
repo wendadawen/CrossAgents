@@ -36,22 +36,22 @@ const PROBE_TTL: Duration = Duration::from_secs(300);
 
 /// What the hub found on this machine. Its [`Default`] (nothing probed) says nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Machine {
+pub(crate) struct Machine {
     /// What each program answered, in [`TOOLS`] order.
-    pub tools: Vec<Tool>,
+    pub(crate) tools: Vec<Tool>,
 }
 
 /// One program and what came of asking it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tool {
+pub(crate) struct Tool {
     /// `python`, `node` or `cargo`.
-    pub name: &'static str,
-    pub state: State,
+    pub(crate) name: &'static str,
+    pub(crate) state: State,
 }
 
 /// What asking a program did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum State {
+pub(crate) enum State {
     /// It answered: the version, as it printed it (`3.12.10`, `v24.21.0`).
     Ready(String),
     /// Windows' App Execution Alias stands behind the name: nothing is installed.
@@ -64,7 +64,7 @@ pub enum State {
 
 impl Machine {
     /// Asks each program in [`TOOLS`], in the hub's own environment.
-    pub fn probe() -> Machine {
+    pub(crate) fn probe() -> Machine {
         Machine {
             tools: TOOLS
                 .iter()
@@ -74,7 +74,7 @@ impl Machine {
     }
 
     /// The line a kickoff or an assignment ends with; `None` when nothing is known.
-    pub fn line(&self) -> Option<String> {
+    pub(crate) fn line(&self) -> Option<String> {
         if self.tools.is_empty() {
             return None;
         }
@@ -84,7 +84,7 @@ impl Machine {
 }
 
 /// What this machine offers, as asked not long ago ([`PROBE_TTL`]).
-pub fn current() -> Machine {
+pub(crate) fn current() -> Machine {
     static CACHE: OnceLock<Mutex<Option<(Instant, Machine)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
     let mut cache = cache
@@ -389,14 +389,18 @@ mod tests {
         let run = a_run();
         let task = a_task(&run);
 
+        let err = Err("test".into());
+        let busy = Default::default();
         let kickoff = crate::brief::kickoff_with(
             &run,
-            &[],
-            run.config.worker,
-            &Err("test".into()),
-            None,
-            "",
-            &Default::default(),
+            crate::brief::KickoffContext {
+                team: &[],
+                default_worker: run.config.worker,
+                checks: &err,
+                env: None,
+                sessions: "",
+                busy: &busy,
+            },
             &machine,
         );
         assert!(kickoff.contains(&line), "{kickoff}");

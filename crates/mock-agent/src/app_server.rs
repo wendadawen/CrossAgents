@@ -43,12 +43,21 @@ struct Active {
 
 struct MockAppServer {
     peer: Mutex<Option<RpcPeer>>,
+    peer_ready: Notify,
     home: PathBuf,
     threads: Mutex<HashMap<String, Value>>,
     active: Mutex<HashMap<String, Active>>,
     counter: AtomicU64,
     /// `--slow-steer`: how long `turn/steer` takes to answer.
     slow_steer: u64,
+}
+
+fn split_mid_utf8(s: &str) -> (&str, &str) {
+    let mut mid = s.len() / 2;
+    while !s.is_char_boundary(mid) {
+        mid -= 1;
+    }
+    s.split_at(mid)
 }
 
 fn rpc_error(message: impl Into<String>) -> RpcError {
@@ -70,15 +79,15 @@ impl MockAppServer {
     }
 
     fn path(&self, thread_id: &str) -> PathBuf {
-        self.home
-            .join("mock-threads")
-            .join(format!("{thread_id}.json"))
+        self.home.join("mock-threads").join(format!("{thread_id}.json"))
     }
 
     async fn save(&self, thread: &Value) {
         let id = thread["id"].as_str().unwrap_or_default();
         let path = self.path(id);
-        let _ = std::fs::create_dir_all(path.parent().expect("has parent"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let _ = std::fs::write(path, thread.to_string());
         self.threads.lock().await.insert(id.into(), thread.clone());
     }
@@ -100,10 +109,13 @@ impl MockAppServer {
 
     async fn peer(&self) -> RpcPeer {
         loop {
+            let notified = self.peer_ready.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(peer) = self.peer.lock().await.clone() {
                 return peer;
             }
-            tokio::task::yield_now().await;
+            notified.await;
         }
     }
 
@@ -211,9 +223,6 @@ impl MockAppServer {
 
     async fn turn_start(self: &Arc<Self>, params: Value) -> Result<Value, RpcError> {
         let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
-        if !self.threads.lock().await.contains_key(&thread_id) {
-            return Err(rpc_error(format!("thread {thread_id} is not loaded")));
-        }
         let text = params
             .pointer("/input/0/text")
             .and_then(Value::as_str)
@@ -226,20 +235,21 @@ impl MockAppServer {
                 json!({ "turn": { "id": running.turn_id, "status": "inProgress", "items": [] } }),
             );
         }
-        {
-            let mut threads = self.threads.lock().await;
-            let thread = threads.get_mut(&thread_id).expect("checked above");
-            for key in ["model", "effort"] {
-                if let Some(value) = params.get(key).filter(|v| !v.is_null()) {
-                    thread[key] = value.clone();
-                }
+        let mut threads = self.threads.lock().await;
+        let thread = threads
+            .get_mut(&thread_id)
+            .ok_or_else(|| rpc_error(format!("thread {thread_id} is not loaded")))?;
+        for key in ["model", "effort"] {
+            if let Some(value) = params.get(key).filter(|v| !v.is_null()) {
+                thread[key] = value.clone();
             }
-            // A `serviceTier` stays on the thread; `null` takes it back to the standard speed.
-            if let Some(tier) = params.get("serviceTier") {
-                thread["tier"] = tier.clone();
-            }
-            thread["tierSent"] = params.get("serviceTier").is_some().into();
         }
+        // A `serviceTier` stays on the thread; `null` takes it back to the standard speed.
+        if let Some(tier) = params.get("serviceTier") {
+            thread["tier"] = tier.clone();
+        }
+        thread["tierSent"] = params.get("serviceTier").is_some().into();
+        drop(threads);
         let turn_id = self.new_id("turn");
         let interrupt = Arc::new(Notify::new());
         let steers = Arc::new(Mutex::new(Vec::new()));
@@ -378,11 +388,7 @@ impl MockAppServer {
         {
             let item = json!({ "type": "commandExecution", "id": format!("exec-{uid}"), "command": command,
                 "cwd": thread["cwd"], "status": "inProgress" });
-            self.notify(
-                "item/started",
-                json!({ "threadId": tid, "turnId": uid, "item": item }),
-            )
-            .await;
+            self.notify("item/started", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
             let answer: Result<Value, RpcError> = self
                 .peer()
                 .await
@@ -398,17 +404,8 @@ impl MockAppServer {
                 .and_then(|a| a["decision"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| "error".into());
             let mut item = item;
-            item["status"] = if decision.starts_with("accept") {
-                "completed"
-            } else {
-                "declined"
-            }
-            .into();
-            self.notify(
-                "item/completed",
-                json!({ "threadId": tid, "turnId": uid, "item": item }),
-            )
-            .await;
+            item["status"] = if decision.starts_with("accept") { "completed" } else { "declined" }.into();
+            self.notify("item/completed", json!({ "threadId": tid, "turnId": uid, "item": item })).await;
             self.say(tid, uid, &format!("permission={decision} ")).await;
         }
         if status == "completed" {
@@ -429,7 +426,7 @@ impl MockAppServer {
                 thread["model"].as_str().unwrap_or_default(),
                 thread["effort"].as_str().unwrap_or_default()
             );
-            let (a, b) = reply.split_at(reply.len() / 2);
+            let (a, b) = split_mid_utf8(&reply);
             self.say(tid, uid, a).await;
             self.say(tid, uid, b).await;
             self.notify(
@@ -623,6 +620,7 @@ pub async fn run() {
         .unwrap_or(0);
     let server = Arc::new(MockAppServer {
         peer: Mutex::new(None),
+        peer_ready: Notify::new(),
         home,
         threads: Mutex::default(),
         active: Mutex::default(),
@@ -635,5 +633,83 @@ pub async fn run() {
         Arc::new(Handler(server.clone())),
     );
     *server.peer.lock().await = Some(peer);
+    server.peer_ready.notify_waiters();
     let _ = reader.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Collect(Arc<Mutex<Vec<(String, Value)>>>, Arc<Notify>);
+
+    #[async_trait]
+    impl RpcHandler for Collect {
+        async fn request(&self, method: &str, _: Value) -> Result<Value, RpcError> {
+            Err(RpcError::method_not_found(method))
+        }
+        async fn notification(&self, method: &str, params: Value) {
+            self.0.lock().await.push((method.to_owned(), params));
+            if method == "turn/completed" {
+                self.1.notify_one();
+            }
+        }
+    }
+
+    #[test]
+    fn split_mid_utf8_never_splits_inside_multibyte_chars() {
+        let cjk = "echo(model=mock,effort=medium): 你好世界测试";
+        let (a, b) = split_mid_utf8(cjk);
+        assert_eq!(format!("{a}{b}"), cjk);
+        let odd_cjk = "中文";
+        let (a2, b2) = split_mid_utf8(odd_cjk);
+        assert_eq!(format!("{a2}{b2}"), odd_cjk);
+    }
+
+    #[tokio::test]
+    async fn cjk_multibyte_reply_streams_without_utf8_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Arc::new(MockAppServer {
+            peer: Mutex::new(None),
+            peer_ready: Notify::new(),
+            home: dir.path().to_path_buf(),
+            threads: Mutex::default(),
+            active: Mutex::default(),
+            counter: AtomicU64::new(0),
+            slow_steer: 0,
+        });
+        let (c_read, s_write) = tokio::io::duplex(64 * 1024);
+        let (s_read, c_write) = tokio::io::duplex(64 * 1024);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let done = Arc::new(Notify::new());
+        let (client, _client_reader) =
+            RpcPeer::spawn(c_read, c_write, Arc::new(Collect(events.clone(), done.clone())));
+        let (server_peer, _server_reader) =
+            RpcPeer::spawn(s_read, s_write, Arc::new(Handler(server.clone())));
+        *server.peer.lock().await = Some(server_peer);
+        server.peer_ready.notify_waiters();
+
+        let started: Value = client.request("thread/start", json!({})).await.unwrap();
+        let tid = started["thread"]["id"].as_str().unwrap().to_owned();
+        // Long enough that `reply.len() / 2` lands inside a 3-byte CJK character.
+        let prompt = "你好世界中文流式测试你好世界中文流式测试你好世界中文流式测试";
+        let _: Value = client
+            .request(
+                "turn/start",
+                json!({ "threadId": tid, "input": [{ "type": "text", "text": prompt }] }),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), done.notified())
+            .await
+            .unwrap();
+
+        let recorded = events.lock().await;
+        let deltas: String = recorded
+            .iter()
+            .filter(|(m, _)| m == "item/agentMessage/delta")
+            .filter_map(|(_, p)| p["delta"].as_str())
+            .collect();
+        assert_eq!(deltas, format!("echo(model=mock-default,effort=medium): {prompt}"));
+    }
 }

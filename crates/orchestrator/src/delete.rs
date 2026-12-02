@@ -51,7 +51,7 @@ pub struct DeletedRunAgents {
 impl Orchestrator {
     /// Explicitly releases a finished run's sessions and managed checkouts, keeping its
     /// history and branches. This is the lifecycle boundary for future cleanup policies.
-    pub async fn cleanup_run(&self, id: RunId, force: bool) -> Result<DeletedRun, CoreError> {
+    pub(crate) async fn cleanup_run(&self, id: RunId, force: bool) -> Result<DeletedRun, CoreError> {
         self.clean_run(
             id,
             DeleteRun {
@@ -82,7 +82,7 @@ impl Orchestrator {
 
     async fn try_cleanup_after_land(&self, id: RunId) -> Result<(), CoreError> {
         let run = self.store.get_run(id).await?;
-        if run.in_place || run.landed.is_none() || !run.status.is_terminal() {
+        if !run.works_in_checkout() || run.landed.is_none() || !run.status.is_terminal() {
             return Ok(());
         }
         if run.work_id.is_some()
@@ -455,7 +455,7 @@ impl Orchestrator {
     /// Ownership is an exact managed tree of this run, never the user's repository or an
     /// agent's home. Future shared workspaces/run_next must resolve their owner here.
     pub(crate) fn owns_checkout(&self, run: &Run, dir: &Path) -> bool {
-        !run.in_place
+        run.versioned()
             && dir != run.repo
             && (dir.parent() == Some(self.config.worktrees.join(short(run.id)).as_path())
                 || dir == self.integration_path(run))
@@ -518,7 +518,7 @@ impl Orchestrator {
 
     /// The branches a run left behind: its own, and each task's.
     fn run_branches(&self, run: &Run, tasks: &[crossagents_core::Task]) -> Vec<String> {
-        if run.in_place {
+        if !run.versioned() {
             return Vec::new();
         }
         let mut branches = Vec::new();
@@ -540,7 +540,7 @@ impl Orchestrator {
     /// The files the run's checkout changed and did not commit. Empty
     /// for a run working in the repository itself: that directory is not deleted.
     async fn checkout_changes(&self, run: &Run) -> Result<Vec<String>, CoreError> {
-        if run.in_place || run.leads_in_place() {
+        if !run.works_in_checkout() {
             // The person's own directory is not a checkout this delete may touch.
             return Ok(Vec::new());
         }
@@ -603,5 +603,236 @@ impl Orchestrator {
         // Fails while a task's checkout is still there; those are removed above.
         let _ = std::fs::remove_dir(self.config.worktrees.join(&key));
         self.prune_build_cache();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use crossagents_core::{
+        Agent, AgentId, CoreError, Envelope, EventBus, LandMode, MessageId, MessageSource, Run,
+        RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store, Task, TaskId, TaskReport,
+        TaskSpec, TaskStatus, WorkspaceVcs,
+    };
+    use crossagents_store_sqlite::SqliteStore;
+    use serde_json::{Value, json};
+
+    use crate::engine::{Orchestrator, OrchestratorConfig, short};
+    use crate::host::AgentHost;
+    use crate::verify::Verifier;
+    use crate::workspace::{Synced, WorkspaceProvider};
+
+    struct StubHost;
+    #[async_trait]
+    impl AgentHost for StubHost {
+        async fn send(&self, _: AgentId, _: MessageSource, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn send_envelope(&self, _: AgentId, _: Envelope, _: bool) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn interrupt(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn withdraw(&self, _: AgentId, _: MessageId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn notify(
+            &self,
+            _: AgentId,
+            _: &str,
+            _: &str,
+            _: crossagents_core::NoticeClass,
+        ) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn spawn_agent(&self, _: Agent) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("spawn".into()))
+        }
+        async fn available_models(&self, _: &str) -> Result<Vec<String>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn denied_name_words(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn set_model(&self, _: AgentId, _: Option<String>) -> Result<Agent, CoreError> {
+            Err(CoreError::Unsupported("model".into()))
+        }
+        async fn usage_report(&self, _: Option<RunId>) -> Result<Value, CoreError> {
+            Ok(json!({}))
+        }
+        async fn archive_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn stop_agent(&self, _: AgentId) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    struct StubWs;
+    #[async_trait]
+    impl WorkspaceProvider for StubWs {
+        async fn versioned(&self, _: &Path) -> bool {
+            true
+        }
+        async fn current_branch(&self, _: &Path) -> Result<String, CoreError> {
+            Ok("main".into())
+        }
+        async fn create(&self, _: &Path, _: &str, _: &str, _: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn commit_all(&self, _: &Path, _: &str) -> Result<bool, CoreError> {
+            Ok(false)
+        }
+        async fn diff_stat(&self, _: &Path, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn diff(&self, _: &Path, _: &str, _: &[String]) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn branch_diff(&self, _: &Path, _: &str, _: &str) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn merge(&self, _: &Path, _: &str, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn land(
+            &self,
+            _: &Path,
+            _: &str,
+            _: &str,
+            _: LandMode,
+            _: &str,
+        ) -> Result<String, CoreError> {
+            Ok(String::new())
+        }
+        async fn checkout(&self, _: &Path, _: &str, _: &Path) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn sync_base(&self, _: &Path, _: &str) -> Result<Synced, CoreError> {
+            Ok(Synced::UpToDate)
+        }
+        async fn remove(&self, _: &Path, _: &Path, _: Option<&str>) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn delete_branch(&self, _: &Path, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        async fn uncommitted(&self, _: &Path) -> Result<Vec<String>, CoreError> {
+            Ok(vec!["dirty.txt".into()])
+        }
+    }
+
+    struct StubChecks;
+    #[async_trait]
+    impl Verifier for StubChecks {
+        async fn check(&self, _: &Path, _: &[String]) -> Vec<crossagents_core::CheckResult> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_predicates_distinguish_in_place_git_run_from_worktree_and_unversioned() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let worktrees = dir.path().join("worktrees");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let orchestrator = Orchestrator::new(
+            store.clone(),
+            Arc::new(EventBus::new(store)),
+            Arc::new(StubHost),
+            Arc::new(StubWs),
+            Arc::new(StubChecks),
+            OrchestratorConfig {
+                worktrees: worktrees.clone(),
+                locks: dir.path().join("locks"),
+                shims: None,
+                tool_dirs: Vec::new(),
+                build_cache_limit: u64::MAX,
+            },
+        );
+        let now = Utc::now();
+        let lead = AgentId::new();
+        let run = Run {
+            origin_chat_id: None,
+            work_id: None,
+            continuation: None,
+            id: RunId::new(),
+            title: "in-place git".into(),
+            request: "check".into(),
+            planner: lead,
+            status: RunStatus::Completed,
+            config: RunConfig {
+                worker: lead,
+                reviewer: None,
+                auto_approve: true,
+                max_attempts: 1,
+                team: Vec::new(),
+                policy: RunPolicy::default(),
+            },
+            repo: repo.clone(),
+            base_branch: "main".into(),
+            branch: String::new(),
+            in_place: false,
+            mode: RunMode::in_place(WorkspaceVcs::Git),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        let task_wt = worktrees.join(short(run.id)).join("task-a");
+        let task = Task {
+            id: TaskId::new(),
+            run_id: run.id,
+            key: "a".into(),
+            title: "a".into(),
+            spec: TaskSpec::default(),
+            depends_on: Vec::new(),
+            issuer: Some(lead),
+            assignee: None,
+            reviewer: None,
+            worker_template: None,
+            reviewer_template: None,
+            worker_fresh: true,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Merged,
+            attempts: 1,
+            runs: Vec::new(),
+            nudges: 0,
+            branch: Some("crossagents/task-a".into()),
+            worktree: Some(task_wt.clone()),
+            report: TaskReport::default(),
+            parent: None,
+            progress: None,
+            handoffs: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+
+        assert!(!orchestrator.owns_checkout(&run, &repo));
+        assert!(orchestrator.owns_checkout(&run, &task_wt));
+        assert_eq!(
+            orchestrator.run_branches(&run, &[task]),
+            vec!["crossagents/task-a".to_owned()]
+        );
+        assert!(orchestrator.checkout_changes(&run).await.unwrap().is_empty());
     }
 }

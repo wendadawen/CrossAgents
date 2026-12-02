@@ -54,7 +54,7 @@ impl Orchestrator {
         // the group that carries it on, so the next round reuses its checkout and branch.
         let work = self.work_of_run(&mut run).await?.id;
         let checkout = self.integration_path(&run);
-        if !run.in_place
+        if run.works_in_checkout()
             && (caller.cwd != checkout || !checkout.exists())
             && self.host.can_move(caller).await
         {
@@ -179,7 +179,7 @@ impl Orchestrator {
 
     /// Records a work group. Every run is in one: a group of its own when it starts, the
     /// same group as the rounds that follow it.
-    pub async fn create_work_group(
+    pub(crate) async fn create_work_group(
         &self,
         title: &str,
         repo: std::path::PathBuf,
@@ -234,7 +234,7 @@ impl Orchestrator {
     }
 
     /// Shared by the conversation tool and the work group's next-round API.
-    pub async fn create_work_round(
+    pub(crate) async fn create_work_round(
         &self,
         id: crossagents_core::WorkId,
         request: String,

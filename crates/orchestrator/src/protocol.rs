@@ -209,7 +209,7 @@ pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
 }
 
 /// The guide for an agent held in `role`.
-pub fn guide(role: ClaimRole) -> String {
+pub(crate) fn guide(role: ClaimRole) -> String {
     let specific = match role {
         ClaimRole::Lead => LEAD,
         ClaimRole::Worker => WORKER,

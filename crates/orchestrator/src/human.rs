@@ -258,7 +258,7 @@ impl Orchestrator {
     }
 
     /// Every answer in the run that was a default rather than the person's choice.
-    pub async fn defaulted_decisions(&self, run: RunId) -> Result<Vec<HumanItem>, CoreError> {
+    pub(crate) async fn defaulted_decisions(&self, run: RunId) -> Result<Vec<HumanItem>, CoreError> {
         Ok(self
             .store()
             .list_human_items(false)

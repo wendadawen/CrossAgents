@@ -124,7 +124,19 @@ impl Orchestrator {
         by: &str,
         message: Option<&str>,
     ) -> Result<LandOutcome, CoreError> {
-        let outcome = self.land_locked(id, mode, by, message).await?;
+        let (outcome, landed_ids) = self.land_locked(id, mode, by, message).await?;
+        // The closing note asked the person to land; dismiss outside the run/work locks to
+        // preserve `card lock -> run lock` order.
+        if !landed_ids.is_empty() {
+            for item in self.store.list_human_items(true).await? {
+                if item.run_id.is_some_and(|id| landed_ids.contains(&id))
+                    && item.kind == HumanItemKind::Notice
+                    && item.text.contains(AWAITING_LAND)
+                {
+                    self.dismiss_human(&item.id).await?;
+                }
+            }
+        }
         // What landed is on the base now: a finished run's checkout goes (cleanup_after_land),
         // out of the run's locks, which the cleanup takes itself.
         if matches!(outcome, LandOutcome::Landed(_)) {
@@ -139,7 +151,7 @@ impl Orchestrator {
         mode: LandMode,
         by: &str,
         message: Option<&str>,
-    ) -> Result<LandOutcome, CoreError> {
+    ) -> Result<(LandOutcome, Vec<RunId>), CoreError> {
         let work_id = self.store.get_run(id).await?.work_id;
         let _work_guard = if let Some(id) = work_id {
             Some(self.lock_card(&format!("work:{id}")).await)
@@ -149,7 +161,7 @@ impl Orchestrator {
         let _guard = self.lock(id).await;
         let mut run = self.store.get_run(id).await?;
         if let Some(outcome) = self.ready_to_land(&mut run).await? {
-            return Ok(outcome);
+            return Ok((outcome, Vec::new()));
         }
         self.merge_run(run, mode, by, message).await
     }
@@ -211,7 +223,7 @@ impl Orchestrator {
                 "the run branch changes nothing, so there is nothing to land".into(),
             ));
         }
-        if !run.in_place {
+        if run.works_in_checkout() {
             // A finished run has no integration worktree any more; check the branch out again.
             let shared = self.integration_path(run);
             // An earlier round can still be landed independently while the retained lead
@@ -266,7 +278,7 @@ impl Orchestrator {
         mode: LandMode,
         by: &str,
         message: Option<&str>,
-    ) -> Result<LandOutcome, CoreError> {
+    ) -> Result<(LandOutcome, Vec<RunId>), CoreError> {
         let id = run.id;
         let stored = self.store.get_run(id).await?;
         let (baseline, parents) = self.round_base(&stored).await?;
@@ -370,15 +382,6 @@ impl Orchestrator {
             .await;
             self.tell_origin_later(&parent).await;
         }
-        // The closing note asked the person to land; that is done now.
-        for item in self.store.list_human_items(true).await? {
-            if item.run_id.is_some_and(|id| landed_ids.contains(&id))
-                && item.kind == HumanItemKind::Notice
-                && item.text.contains(AWAITING_LAND)
-            {
-                self.dismiss_human(&item.id).await?;
-            }
-        }
-        Ok(LandOutcome::Landed(landing))
+        Ok((LandOutcome::Landed(landing), landed_ids))
     }
 }

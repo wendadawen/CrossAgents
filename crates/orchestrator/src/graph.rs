@@ -13,9 +13,9 @@ use crate::engine::Orchestrator;
 use crate::review::Changes;
 
 /// Commits the graph hands out when the client names no limit.
-pub const GRAPH_LIMIT: usize = 200;
+pub(crate) const GRAPH_LIMIT: usize = 200;
 /// Most commits the graph hands out at once.
-pub const GRAPH_MAX: usize = 500;
+pub(crate) const GRAPH_MAX: usize = 500;
 
 /// What a ref of the graph is: the run's base branch, its integration branch, a task's
 /// branch, the repository's HEAD, or one of its other local branches.

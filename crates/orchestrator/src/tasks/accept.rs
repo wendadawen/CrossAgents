@@ -12,6 +12,14 @@ use crate::verify::all_passed;
 
 use super::task_json;
 
+pub(crate) struct OpenReview<'a> {
+    pub(crate) template: AgentId,
+    pub(crate) fresh: bool,
+    pub(crate) restore: bool,
+    pub(crate) focus: Option<&'a str>,
+    pub(crate) from: AgentId,
+}
+
 impl Orchestrator {
     pub(crate) async fn review_request(
         &self,
@@ -63,11 +71,13 @@ impl Orchestrator {
             .open_review_locked(
                 &run,
                 &mut task,
-                template,
-                fresh,
-                a.restore,
-                a.focus.as_deref(),
-                caller.id,
+                OpenReview {
+                    template,
+                    fresh,
+                    restore: a.restore,
+                    focus: a.focus.as_deref(),
+                    from: caller.id,
+                },
             )
             .await?;
         Ok(json!({ "task": task_json(&task), "reviewer": reviewer.name }))
@@ -78,17 +88,19 @@ impl Orchestrator {
     /// (`reviewed_sha`, `review_attempt`), so the verdict can be bound to them; the brief carries
     /// them, and the last round's findings with the worker's answers. The caller holds the run's
     /// lock.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn open_review_locked(
         &self,
         run: &Run,
         task: &mut Task,
-        template: AgentId,
-        fresh: bool,
-        restore: bool,
-        focus: Option<&str>,
-        from: AgentId,
+        req: OpenReview<'_>,
     ) -> Result<Agent, CoreError> {
+        let OpenReview {
+            template,
+            fresh,
+            restore,
+            focus,
+            from,
+        } = req;
         let cwd = Self::worktree(task)?;
         self.ws_for(run)
             .commit_all(&cwd, &format!("{}: {}", task.key, task.title))

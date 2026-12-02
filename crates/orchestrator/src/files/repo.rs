@@ -12,7 +12,7 @@ use super::{
 
 /// The workspace's uncommitted changes, relative to its root; `None` outside a git
 /// repository (or when git is not there), where there is nothing to show.
-pub async fn changes(root: &Path) -> Result<Option<Vec<ChangeEntry>>, FileError> {
+pub(crate) async fn changes(root: &Path) -> Result<Option<Vec<ChangeEntry>>, FileError> {
     let prefix = match git_text(root, &["rev-parse", "--show-prefix"]).await {
         Ok(Some(prefix)) => prefix,
         Ok(None) => return Ok(None),
@@ -85,7 +85,7 @@ fn change_of(code: &[u8]) -> Change {
 
 /// The workspace's files whose path contains `query`, case-insensitively, across every
 /// directory (not only what a client loaded). At most [`SEARCH_LIMIT`].
-pub async fn search(root: &Path, query: &str, all: bool) -> Result<Search, FileError> {
+pub(crate) async fn search(root: &Path, query: &str, all: bool) -> Result<Search, FileError> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Ok(Search {
@@ -193,7 +193,7 @@ fn walk_names(root: &Path) -> Result<Vec<String>, FileError> {
 }
 
 /// One directory of `git_ref`'s tree; everything in a tree is tracked, so nothing is hidden.
-pub async fn list_dir_at(root: &Path, git_ref: &str, rel: &str) -> Result<Vec<Entry>, FileError> {
+pub(crate) async fn list_dir_at(root: &Path, git_ref: &str, rel: &str) -> Result<Vec<Entry>, FileError> {
     let commit = commit_of(root, git_ref).await?;
     let spec = tree_spec(&commit, rel);
     let kind = git_text(root, &["cat-file", "-t", &spec])
@@ -240,7 +240,7 @@ pub async fn list_dir_at(root: &Path, git_ref: &str, rel: &str) -> Result<Vec<En
 
 /// A file at `git_ref`, its size from the tree; the content itself is cut at
 /// [`CONTENT_LIMIT`].
-pub async fn read_file_at(root: &Path, git_ref: &str, rel: &str) -> Result<Contents, FileError> {
+pub(crate) async fn read_file_at(root: &Path, git_ref: &str, rel: &str) -> Result<Contents, FileError> {
     let commit = commit_of(root, git_ref).await?;
     if rel.is_empty() {
         return Err(FileError::BadRequest(

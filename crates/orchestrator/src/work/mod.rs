@@ -114,7 +114,7 @@ impl Orchestrator {
         run.config.worker = match worker {
             Some(w) if team.contains(&w) => w,
             _ if team.contains(&run.config.worker) => run.config.worker,
-            _ => team[0],
+            _ => team.first().copied().unwrap_or(run.config.worker),
         };
         run.config.team = team.to_vec();
         run.updated_at = Utc::now();
@@ -203,7 +203,7 @@ impl Orchestrator {
     }
 
     /// The group an agent leads, if any (the latest, when it has led several).
-    pub async fn work_led_by(&self, lead: AgentId) -> Result<Option<Work>, CoreError> {
+    pub(crate) async fn work_led_by(&self, lead: AgentId) -> Result<Option<Work>, CoreError> {
         Ok(self
             .store()
             .list_works()
@@ -214,7 +214,7 @@ impl Orchestrator {
 
     /// Whether the agent is on some group's team (and so a teammate, not a conversation of
     /// its own).
-    pub async fn is_teammate(&self, agent: AgentId) -> bool {
+    pub(crate) async fn is_teammate(&self, agent: AgentId) -> bool {
         self.store()
             .list_works()
             .await

@@ -13,10 +13,10 @@ use chrono::{Duration, Utc};
 use crossagents_core::{Health, RunRecord};
 
 /// The window the risk breaker looks at.
-pub const WINDOW_DAYS: i64 = 7;
+pub(crate) const WINDOW_DAYS: i64 = 7;
 /// This many risk signals in the window pause the account. Deliberately a raw count, not a
 /// share: one identity check is already one too many, and a busy account must not dilute it.
-pub const MIN_SIGNALS: usize = 2;
+pub(crate) const MIN_SIGNALS: usize = 2;
 
 /// The three things an account is not retried after.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub enum Signal {
 
 impl Signal {
     /// For the reason a person reads.
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::IdentityCheck => "an identity check (KYC / captcha / human verification)",
             Self::Auth => "an abnormal 401/403",
@@ -75,7 +75,7 @@ pub fn classify_refusal(text: &str) -> Option<Signal> {
 }
 
 /// An abnormal 401/403, if `status` is one.
-pub fn classify_status(status: u16) -> Option<Signal> {
+pub(crate) fn classify_status(status: u16) -> Option<Signal> {
     Signal::from_status(status)
 }
 
@@ -85,7 +85,7 @@ pub fn classify_login(was_logged_in: bool, logged_in: bool) -> Option<Signal> {
 }
 
 /// Risk signals still inside the window.
-pub fn signals(health: &Health, now: chrono::DateTime<Utc>) -> usize {
+pub(crate) fn signals(health: &Health, now: chrono::DateTime<Utc>) -> usize {
     let since = now - Duration::days(WINDOW_DAYS);
     health
         .runs
