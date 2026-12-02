@@ -312,7 +312,14 @@ test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collaps
     assert.equal(settingsTsx.includes(banned), false, `Settings.tsx must not contain "${banned}"`);
   }
   assert.equal(settingsCss.includes("justify-content: center"), false, "Settings.module.css must keep nav flush-left without centered dead void");
-  assert.equal(appShellCss.includes("button.ca-only-narrow"), true, "AppShell.module.css must beat button.icon specificity on desktop wide screens");
+  assert.equal(appShellCss.includes("button.ca-only-narrow.icon"), true, "AppShell.module.css must beat button.icon specificity on desktop wide screens");
+  const mainTsx = readGui("main.tsx");
+  const appImportIdx = mainTsx.indexOf('import { App } from "./App"');
+  assert.ok(appImportIdx > 0, "main.tsx must import App");
+  for (const sheet of ["./styles/tokens.css", "./styles/base.css", "./styles/frame.css", "./styles/pages.css"]) {
+    const idx = mainTsx.indexOf(`import "${sheet}"`);
+    assert.ok(idx >= 0 && idx < appImportIdx, `Global stylesheet ${sheet} must load before App CSS modules in main.tsx`);
+  }
   assert.equal(prefsTsx.includes("字体大小"), true);
   assert.equal(prefsTsx.includes("FONT_SIZES"), true);
 });

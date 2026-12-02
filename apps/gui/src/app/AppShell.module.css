@@ -39,13 +39,13 @@
   text-overflow: ellipsis;
 }
 
-:global(button.ca-only-narrow),
+:global(button.ca-only-narrow.icon),
 :global(.ca-only-narrow) {
   display: none;
 }
 
 @container app (max-width: 719px) {
-  :global(button.ca-only-narrow),
+  :global(button.ca-only-narrow.icon),
   :global(.ca-only-narrow) {
     display: inline-flex;
   }

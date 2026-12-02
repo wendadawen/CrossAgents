@@ -1,3 +1,11 @@
+import "./fonts.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/frame.css";
+import "./styles/menus.css";
+import "./styles/pages.css";
+import "./styles/prose.css";
+import "./styles/v3.css";
 import { StrictMode, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -8,14 +16,6 @@ import { startEvents } from "./state/hub";
 import { startTheme } from "./lib/theme";
 import { startPhoneViewport } from "./platform/viewport";
 import { installTauriBridge } from "./tauriBridge";
-import "./fonts.css";
-import "./styles/tokens.css";
-import "./styles/base.css";
-import "./styles/frame.css";
-import "./styles/menus.css";
-import "./styles/pages.css";
-import "./styles/prose.css";
-import "./styles/v3.css";
 
 startPhoneViewport();
 
