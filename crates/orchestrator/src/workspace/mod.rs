@@ -120,11 +120,6 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
         let _ = path;
         Ok(String::new())
     }
-    /// The URL of `repo`'s `origin`, else of its first remote; `None` without one.
-    async fn remote(&self, repo: &Path) -> Option<String> {
-        let _ = repo;
-        None
-    }
     /// Forgets working copies of `repo` whose directory is gone (deleted by hand when
     /// removing them failed), so their branches can be checked out again.
     async fn prune(&self, repo: &Path) -> Result<(), CoreError> {

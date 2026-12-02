@@ -550,15 +550,6 @@ impl WorkspaceProvider for GitWorkspaces {
     async fn head(&self, path: &Path) -> Result<String, CoreError> {
         git(path, &["rev-parse", "HEAD"]).await
     }
-
-    async fn remote(&self, repo: &Path) -> Option<String> {
-        if let Ok(url) = git(repo, &["remote", "get-url", "origin"]).await {
-            return Some(url);
-        }
-        let names = git(repo, &["remote"]).await.ok()?;
-        let first = names.lines().next()?.trim().to_owned();
-        git(repo, &["remote", "get-url", &first]).await.ok()
-    }
 }
 
 /// A fresh directory next to the repository's git dir for a temporary worktree.

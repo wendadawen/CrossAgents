@@ -17,9 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 mod capture;
 mod types;
 
-pub use types::{
-    Action, Bounds, BrowserActionResult, BrowserConsoleEntry, OkReply, ScreenshotReply,
-};
+pub use types::{Action, Bounds, BrowserActionResult, OkReply, ScreenshotReply};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TabOwner {

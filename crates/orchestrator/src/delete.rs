@@ -950,8 +950,8 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        store.create_run(&run).await.unwrap();
-        store.create_task(&task).await.unwrap();
+        store.insert_run(&run).await.unwrap();
+        store.insert_task(&task).await.unwrap();
 
         // Populate every per-run/task/agent map.
         drop(orchestrator.lock_run(run.id).await);
@@ -967,7 +967,7 @@ mod tests {
         assert!(orchestrator.has_lock(run.id).await);
 
         orchestrator
-            .delete_run(run.id, DeleteRun::default())
+            .delete_run(run.id, super::DeleteRun::default())
             .await
             .unwrap();
 

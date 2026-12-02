@@ -251,8 +251,7 @@ impl Cli {
         self.status_in(&Machine::default()).await
     }
 
-    /// [`Self::status`], on `machine` rather than this process's environment (tests).
-    #[cfg(test)]
+    /// [`Self::status`], on `machine` rather than this process's environment.
     pub(super) async fn status_in(&self, machine: &Machine) -> CliStatus {
         let mut located = self.found_in(machine);
         if let Some(found) = &mut located {
@@ -295,8 +294,7 @@ impl Cli {
         self.version_in(&Machine::default()).await
     }
 
-    /// [`Self::version`], on `machine` rather than this process's environment (tests).
-    #[cfg(test)]
+    /// [`Self::version`], on `machine` rather than this process's environment.
     pub(super) async fn version_in(&self, machine: &Machine) -> Option<String> {
         let found = self.found_in(machine)?;
         let mut rx = self.inner.probe_done.subscribe();

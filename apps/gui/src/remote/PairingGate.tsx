@@ -119,7 +119,7 @@ export function PairingGate({
   }
 
   return (
-    <div className={styles.pairingGate}>
+    <div className={styles.pairingGate} data-testid="pairing-gate">
       <div className={styles.pairingGateInner}>
         {adding ? (
           <div className={styles.pairingCardHead}>

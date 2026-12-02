@@ -369,9 +369,9 @@ export async function runMobileTest(androidUrl) {
 
     // Trigger full revocation of all hosts -> verify clean return to PairingGate with notice & wiped store
     await page.evaluate(`window.__E2E_MOBILE__.revokeAll()`);
-    await waitUntil(page, '!!document.querySelector(".pairing-gate")', "Mobile returned to PairingGate after full revocation");
+    await waitUntil(page, '!!document.querySelector(\'[data-testid="pairing-gate"]\')', "Mobile returned to PairingGate after full revocation");
     const gateCheck = await page.evaluate(`(() => {
-      const gate = document.querySelector(".pairing-gate");
+      const gate = document.querySelector('[data-testid="pairing-gate"]');
       const alert = gate?.querySelector('[role="alert"]')?.innerText || "";
       const storeRaw = localStorage.getItem("crossagents.mobile.hubs.v2");
       const store = storeRaw ? JSON.parse(storeRaw) : null;

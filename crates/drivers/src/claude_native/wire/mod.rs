@@ -18,10 +18,11 @@ pub(crate) use flavor::{DEFAULT_SETTING_SOURCES, Flavor, Launch, Start};
 pub use limits::usage_limits;
 pub(crate) use limits::{
     commands, context_parts_for_window, permission_request, permission_response,
-    qoder_usage_limits, rate_limit_event,
+    qoder_usage_limits,
 };
 #[cfg(test)]
-pub(crate) use limits::context_parts;
+pub(crate) use limits::{context_parts, rate_limit_event};
+#[cfg(test)]
 pub(crate) use tools::{tool_call, tool_detail};
 pub(crate) use translator::Translator;
 

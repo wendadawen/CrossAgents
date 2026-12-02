@@ -18,8 +18,8 @@ pub use env::{
     without_internal_env,
 };
 pub(crate) use env::{
-    ProxyUrl, apply_env_with_proxy_overrides, augmented_path_for, ensure_cli_path_in_env,
-    normalize_direct_proxy_env, resolve_egress, system_proxy_env_for,
+    ProxyUrl, apply_env_with_proxy_overrides, ensure_cli_path_in_env, normalize_direct_proxy_env,
+    resolve_egress, system_proxy_env_for,
 };
 pub use net_probe::{candidate_echo, proxy_echo};
 pub(crate) use net_probe::{check_proxy, proxy_auth_header, socks5_connect};
