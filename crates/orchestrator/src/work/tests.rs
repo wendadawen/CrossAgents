@@ -199,7 +199,7 @@ async fn setup_team_fixture(
     let ws = Arc::new(BlockingWorkspaces::default());
     ws.block_create
         .store(block_create, std::sync::atomic::Ordering::SeqCst);
-    let orchestrator = Orchestrator::new(
+    let orchestrator = Orchestrator::new_with_providers(
         store.clone(),
         Arc::new(EventBus::new(store.clone())),
         Arc::new(TeamTestHost),
@@ -251,7 +251,6 @@ async fn setup_team_fixture(
         repo,
         base_branch: "main".into(),
         branch: "crossagents/team".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: Vec::new(),
@@ -481,14 +480,13 @@ async fn in_place_git_lead_is_never_misclassified_across_lifecycle() {
     task.status = TaskStatus::Cancelled;
     store.update_task(&task).await.unwrap();
     run.mode = crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::Git);
-    run.in_place = false;
     run.branch = String::new();
     store.update_run(&run).await.unwrap();
 
     // 1. lead_self: even with can_move=false and cwd != repo, in-place git lead is never moved.
     let mut moved_lead = store.get_agent(work.lead).await.unwrap();
     moved_lead.cwd = home.path().join("other");
-    let static_orch = Orchestrator::new(
+    let static_orch = Orchestrator::new_with_providers(
         store.clone(),
         Arc::new(EventBus::new(store.clone())),
         Arc::new(StaticHost),

@@ -83,21 +83,43 @@ impl Machine {
     }
 }
 
-/// What this machine offers, as asked not long ago ([`PROBE_TTL`]).
-pub(crate) fn current() -> Machine {
-    static CACHE: OnceLock<Mutex<Option<(Instant, Machine)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    let mut cache = cache
+static MACHINE_CACHE: OnceLock<Mutex<Option<(Instant, Machine)>>> = OnceLock::new();
+
+fn cached_machine() -> Option<Machine> {
+    let cache = MACHINE_CACHE.get_or_init(|| Mutex::new(None));
+    let guard = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, machine)) = cache.as_ref()
-        && at.elapsed() < PROBE_TTL
-    {
-        return machine.clone();
-    }
-    let machine = Machine::probe();
-    *cache = Some((Instant::now(), machine.clone()));
+    guard
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < PROBE_TTL)
+        .map(|(_, machine)| machine.clone())
+}
+
+fn store_machine(machine: Machine) -> Machine {
+    let cache = MACHINE_CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some((Instant::now(), machine.clone()));
     machine
+}
+
+/// What this machine offers, as asked not long ago ([`PROBE_TTL`]).
+#[cfg(test)]
+pub(crate) fn current() -> Machine {
+    cached_machine().unwrap_or_else(|| store_machine(Machine::probe()))
+}
+
+/// Async version of [`Machine::probe`] using [`PROBE_TTL`] cache and `spawn_blocking` on miss.
+pub(crate) async fn current_async() -> Machine {
+    if let Some(machine) = cached_machine() {
+        return machine;
+    }
+    let machine = tokio::task::spawn_blocking(Machine::probe)
+        .await
+        .unwrap_or_else(|_| Machine::default());
+    store_machine(machine)
 }
 
 impl Tool {
@@ -270,7 +292,6 @@ mod tests {
             repo: "repo".into(),
             base_branch: "main".into(),
             branch: "run".into(),
-            in_place: false,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: vec![],

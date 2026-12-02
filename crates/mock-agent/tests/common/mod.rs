@@ -1,5 +1,8 @@
 //! A hub with the mock agent registered as plugin `mock`, plus an event watcher.
 
+// Every test binary compiles this module on its own and uses a different subset of it
+// (14 binaries, ~40 helpers and `TestHub` methods, none shared by all), so any unused
+// helper would warn in some binary. Helpers used by one binary live in that binary.
 #![allow(dead_code)]
 
 use std::cell::RefCell;
@@ -144,26 +147,6 @@ pub fn mock_plugins() -> BTreeMap<String, PluginConfig> {
         },
     );
     plugins
-}
-
-/// Plugin `native`: the mock speaking Claude Code's stream-json through `claude-native`, a
-/// driver that resumes a session in another directory (`move_cwd`), with extra arguments for
-/// the mock (e.g. `--steer-merge`).
-pub fn native_plugin_with(args: &[&str]) -> impl FnOnce(&mut HubConfig) + use<> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    move |config: &mut HubConfig| {
-        let mut command = vec![MOCK_AGENT.to_owned(), "stream-json".to_owned()];
-        command.extend(args.clone());
-        config.plugins.insert(
-            "native".to_owned(),
-            PluginConfig {
-                driver: Some(crossagents_core::DriverKind::ClaudeNative),
-                native_command: command,
-                models: vec!["mock-native".into()],
-                ..PluginConfig::default()
-            },
-        );
-    }
 }
 
 /// The `crossagents` binary (it serves `crossagents mcp`).
@@ -355,21 +338,6 @@ impl TestHub {
         resp.json().await.unwrap()
     }
 
-    /// A `native` agent (see [`native_plugin_with`]) living in `cwd`.
-    pub async fn add_native(&self, name: &str, cwd: &std::path::Path) -> Agent {
-        let resp = self
-            .post(
-                "/v1/agents",
-                json!({
-                    "name": name, "plugin": "native", "model": "mock-native",
-                    "cwd": cwd.display().to_string(),
-                }),
-            )
-            .await;
-        assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
-        resp.json().await.unwrap()
-    }
-
     pub async fn agent(&self, key: impl std::fmt::Display) -> Agent {
         let resp = self.get(&format!("/v1/agents/{key}")).await;
         assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
@@ -429,7 +397,7 @@ impl TestHub {
     }
 }
 
-pub fn parse_sse_events(body: &str) -> Vec<Event> {
+fn parse_sse_events(body: &str) -> Vec<Event> {
     body.lines()
         .filter_map(|l| l.strip_prefix("data:"))
         .filter_map(|d| serde_json::from_str(d.trim_start()).ok())
@@ -537,15 +505,6 @@ impl Watcher {
 
     pub async fn turn_completed(&mut self) -> Event {
         self.until("turn completed", turn_completed).await
-    }
-
-    /// Waits for an `agent.output` whose text contains `needle`.
-    pub async fn output_with(&mut self, needle: &str) -> Event {
-        self.until(
-            needle,
-            |e| matches!(&e.kind, EventKind::AgentOutput { text, .. } if text.contains(needle)),
-        )
-        .await
     }
 
     /// Concatenated `agent.output` text seen so far.

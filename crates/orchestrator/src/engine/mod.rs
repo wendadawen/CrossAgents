@@ -25,8 +25,8 @@ use crossagents_core::{
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::host::AgentHost;
-use crate::verify::Verifier;
-use crate::workspace::{InPlaceWorkspaces, WorkspaceProvider, worktree_path};
+use crate::verify::{ShellVerifier, Verifier};
+use crate::workspace::{GitWorkspaces, InPlaceWorkspaces, WorkspaceProvider, worktree_path};
 
 pub(crate) use schedule::{first_line, renew_for_round, worker_session};
 
@@ -234,7 +234,32 @@ pub(crate) fn short(id: impl ToString) -> String {
 }
 
 impl Orchestrator {
+    /// An orchestrator over git workspaces, with checks run by the shell in the layout
+    /// `config` names.
     pub fn new(
+        store: Arc<dyn Store>,
+        bus: Arc<EventBus>,
+        host: Arc<dyn AgentHost>,
+        config: OrchestratorConfig,
+    ) -> Arc<Self> {
+        let verifier = ShellVerifier {
+            worktrees: Some(config.worktrees.clone()),
+            locks: Some(config.locks.clone()),
+            shims: config.shims.clone(),
+            tool_dirs: config.tool_dirs.clone(),
+            ..ShellVerifier::default()
+        };
+        Self::new_with_providers(
+            store,
+            bus,
+            host,
+            Arc::new(GitWorkspaces),
+            Arc::new(verifier),
+            config,
+        )
+    }
+
+    pub(crate) fn new_with_providers(
         store: Arc<dyn Store>,
         bus: Arc<EventBus>,
         host: Arc<dyn AgentHost>,
@@ -325,6 +350,11 @@ impl Orchestrator {
     /// pass that had read the run just before and wrote that copy back.
     pub async fn lock_run(&self, run: RunId) -> OwnedMutexGuard<()> {
         self.lock(run).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn has_lock(&self, run: RunId) -> bool {
+        self.locks.lock().await.contains_key(&run)
     }
 
     /// One answer or dismissal of card `id` at a time: deciding a Work card starts a run,

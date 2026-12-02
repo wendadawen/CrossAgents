@@ -52,19 +52,25 @@ impl Orchestrator {
     /// Explicitly releases a finished run's sessions and managed checkouts, keeping its
     /// history and branches. This is the lifecycle boundary for future cleanup policies.
     pub(crate) async fn cleanup_run(&self, id: RunId, force: bool) -> Result<DeletedRun, CoreError> {
-        self.clean_run(
-            id,
-            DeleteRun {
-                branches: false,
-                force,
-            },
-            false,
-        )
-        .await
+        let (done, _) = self
+            .clean_run(
+                id,
+                DeleteRun {
+                    branches: false,
+                    force,
+                },
+                false,
+            )
+            .await?;
+        Ok(done)
     }
 
     pub async fn delete_run(&self, id: RunId, opts: DeleteRun) -> Result<DeletedRun, CoreError> {
-        self.clean_run(id, opts, true).await
+        let (done, deleted) = self.clean_run(id, opts, true).await?;
+        if let Some((run, tasks)) = deleted {
+            self.evict_run_maps(&run, &tasks, true).await;
+        }
+        Ok(done)
     }
 
     /// A run that ended and landed in its base has nothing left in its checkout that is not
@@ -97,7 +103,7 @@ impl Orchestrator {
             return Ok(());
         }
         let dir = self.integration_path(&run);
-        if !dir.exists() || !self.owns_checkout(&run, &dir) {
+        if !path_exists(&dir).await || !self.owns_checkout(&run, &dir) {
             return Ok(());
         }
         let dirty = self.checkout_changes(&run).await?;
@@ -186,7 +192,7 @@ impl Orchestrator {
         id: RunId,
         opts: DeleteRun,
         delete: bool,
-    ) -> Result<DeletedRun, CoreError> {
+    ) -> Result<(DeletedRun, Option<(Run, Vec<crossagents_core::Task>)>), CoreError> {
         let work_id = self.store.get_run(id).await?.work_id;
         let _work_guard = if let Some(id) = work_id {
             Some(self.lock_card(&format!("work:{id}")).await)
@@ -236,7 +242,7 @@ impl Orchestrator {
         for task in self.store.list_tasks(id).await? {
             if let Some(path) = task.worktree.as_deref()
                 && self.owns_checkout(&run, path)
-                && path.exists()
+                && path_exists(path).await
                 && self.workspaces.versioned(path).await
             {
                 dirty.extend(
@@ -350,7 +356,7 @@ impl Orchestrator {
         let tasks = self.store.list_tasks(id).await?;
         for task in &tasks {
             let Some(path) = &task.worktree else { continue };
-            if !path.exists() {
+            if !path_exists(path).await {
                 continue;
             }
             if !released || !self.checkout_unused(&run, path).await? {
@@ -378,14 +384,14 @@ impl Orchestrator {
             match self.cleanup_inplace_base(&run).await {
                 Ok(crate::inplace::InplaceCleanup::Removed(path)) => {
                     if delete {
-                        self.forget_inplace_state(&run);
+                        self.forget_inplace_state(&run).await;
                     }
                     done.worktrees.push(path.display().to_string())
                 }
                 Ok(crate::inplace::InplaceCleanup::Kept(why)) => done.warnings.push(why),
                 Ok(crate::inplace::InplaceCleanup::Nothing) => {
                     if delete {
-                        self.forget_inplace_state(&run);
+                        self.forget_inplace_state(&run).await;
                     }
                 }
                 Err(err) => done.warnings.push(format!(
@@ -407,7 +413,7 @@ impl Orchestrator {
             if delete {
                 self.move_out_of(&run, &dir).await;
             }
-            if dir.exists() {
+            if path_exists(&dir).await {
                 match self.remove_worktree(&run, &dir).await {
                     Ok(()) => done.worktrees.push(dir.display().to_string()),
                     Err(err) => done
@@ -416,7 +422,7 @@ impl Orchestrator {
                 }
             }
         }
-        if dir.exists()
+        if path_exists(&dir).await
             && self.owns_checkout(&run, &dir)
             && !self.checkout_unused(&run, &dir).await?
         {
@@ -424,7 +430,7 @@ impl Orchestrator {
                 .push(format!("keeping occupied checkout {}", dir.display()));
         }
         if done.warnings.is_empty() {
-            self.remove_run_build_into(&run, &mut done);
+            self.remove_run_build_into(&run, &mut done).await;
         } else {
             self.prune_run_build(&run).await;
         }
@@ -444,12 +450,15 @@ impl Orchestrator {
 
         // f. The run itself, then the word that it is gone. What it did stays in the
         // workspace's history (history.rs).
-        if delete {
+        let deleted = if delete {
             self.record_history(&run).await;
             self.store.delete_run(id).await?;
             self.publish(EventKind::RunDeleted { run_id: id }).await;
-        }
-        Ok(done)
+            Some((run, tasks))
+        } else {
+            None
+        };
+        Ok((done, deleted))
     }
 
     /// Ownership is an exact managed tree of this run, never the user's repository or an
@@ -547,7 +556,7 @@ impl Orchestrator {
         let dir = self.integration_path(run);
         // Gone, or no longer a checkout (a cancelled run's directory that Windows would not
         // let go of): whatever is left in it is not versioned work.
-        if !dir.exists() || !self.workspaces.versioned(&dir).await {
+        if !path_exists(&dir).await || !self.workspaces.versioned(&dir).await {
             return Ok(Vec::new());
         }
         self.workspaces.uncommitted(&dir).await
@@ -568,11 +577,15 @@ impl Orchestrator {
                 Ok(()) => return Ok(()),
                 Err(err) => last = Some(err),
             }
-            if !path.exists() {
+            if !path_exists(path).await {
                 return Ok(());
             }
         }
-        if std::fs::remove_dir_all(path).is_ok() {
+        let rm_path = path.to_path_buf();
+        if matches!(
+            tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&rm_path)).await,
+            Ok(Ok(()))
+        ) {
             // Git still lists the working copy (`.git/worktrees/<name>`), which would keep its
             // branch from being deleted or checked out again.
             if let Err(err) = self.ws_for(run).prune(&run.repo).await {
@@ -585,25 +598,38 @@ impl Orchestrator {
 
     /// Removes `<worktrees>/<short>/targets` (every tree's build directory) and the old
     /// `<short>/target`, then the run's directory once nothing else is in it; records what went.
-    fn remove_run_build_into(&self, run: &Run, done: &mut DeletedRun) {
+    async fn remove_run_build_into(&self, run: &Run, done: &mut DeletedRun) {
         let key = short(run.id);
         let integration_key = self.integration_key(run);
-        if integration_key != key && !self.integration_path(run).exists() {
-            for (path, _) in crate::workspace::remove_target(
-                &self.config.worktrees,
-                &integration_key,
-                "integration",
-            ) {
-                done.worktrees.push(path.display().to_string());
+        let integration_path = self.integration_path(run);
+        let worktrees = self.config.worktrees.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            let mut paths = Vec::new();
+            if integration_key != key && !integration_path.exists() {
+                for (path, _) in
+                    crate::workspace::remove_target(&worktrees, &integration_key, "integration")
+                {
+                    paths.push(path);
+                }
             }
-        }
-        for (path, _size) in crate::workspace::remove_run_build_dirs(&self.config.worktrees, &key) {
+            for (path, _size) in crate::workspace::remove_run_build_dirs(&worktrees, &key) {
+                paths.push(path);
+            }
+            // Fails while a task's checkout is still there; those are removed above.
+            let _ = std::fs::remove_dir(worktrees.join(&key));
+            paths
+        })
+        .await
+        .unwrap_or_default();
+        for path in removed {
             done.worktrees.push(path.display().to_string());
         }
-        // Fails while a task's checkout is still there; those are removed above.
-        let _ = std::fs::remove_dir(self.config.worktrees.join(&key));
         self.prune_build_cache();
     }
+}
+
+async fn path_exists(path: &Path) -> bool {
+    tokio::fs::try_exists(path).await.unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -742,7 +768,7 @@ mod tests {
         let worktrees = dir.path().join("worktrees");
         std::fs::create_dir_all(&repo).unwrap();
         let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             Arc::new(EventBus::new(store)),
             Arc::new(StubHost),
@@ -778,7 +804,6 @@ mod tests {
             repo: repo.clone(),
             base_branch: "main".into(),
             branch: String::new(),
-            in_place: false,
             mode: RunMode::in_place(WorkspaceVcs::Git),
             note: None,
             plan: Vec::new(),
@@ -834,5 +859,132 @@ mod tests {
             vec!["crossagents/task-a".to_owned()]
         );
         assert!(orchestrator.checkout_changes(&run).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_run_evicts_in_memory_maps_after_lock_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store: Arc<dyn Store> = Arc::new(SqliteStore::open_in_memory().await.unwrap());
+        let orchestrator = Orchestrator::new_with_providers(
+            store.clone(),
+            Arc::new(EventBus::new(store.clone())),
+            Arc::new(StubHost),
+            Arc::new(StubWs),
+            Arc::new(StubChecks),
+            OrchestratorConfig {
+                worktrees: dir.path().join("worktrees"),
+                locks: dir.path().join("locks"),
+                shims: None,
+                tool_dirs: Vec::new(),
+                build_cache_limit: u64::MAX,
+            },
+        );
+        let now = Utc::now();
+        let lead = AgentId::new();
+        let worker = AgentId::new();
+        let run = Run {
+            origin_chat_id: None,
+            work_id: None,
+            continuation: None,
+            id: RunId::new(),
+            title: "evict".into(),
+            request: "check".into(),
+            planner: lead,
+            status: RunStatus::Completed,
+            config: RunConfig {
+                worker,
+                reviewer: None,
+                auto_approve: true,
+                max_attempts: 1,
+                team: vec![worker],
+                policy: RunPolicy::default(),
+            },
+            repo,
+            base_branch: "main".into(),
+            branch: "crossagents/evict".into(),
+            mode: RunMode::worktree(),
+            note: None,
+            plan: Vec::new(),
+            lead_note: None,
+            landed: None,
+            summary: None,
+            checks: Vec::new(),
+            checks_state: None,
+            checks_snapshot: None,
+            checks_commit: None,
+            nothing_to_land: false,
+            created_at: now,
+            updated_at: now,
+        };
+        let task = Task {
+            id: TaskId::new(),
+            run_id: run.id,
+            key: "a".into(),
+            title: "a".into(),
+            spec: TaskSpec::default(),
+            depends_on: Vec::new(),
+            issuer: Some(lead),
+            assignee: Some(worker),
+            reviewer: None,
+            worker_template: None,
+            reviewer_template: None,
+            worker_fresh: true,
+            worker_restore: false,
+            worker_session: None,
+            reviewer_session: None,
+            model: None,
+            effort: None,
+            reviewer_fresh: true,
+            status: TaskStatus::Merged,
+            attempts: 1,
+            runs: Vec::new(),
+            nudges: 0,
+            branch: None,
+            worktree: None,
+            report: TaskReport::default(),
+            parent: None,
+            progress: None,
+            handoffs: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        store.create_run(&run).await.unwrap();
+        store.create_task(&task).await.unwrap();
+
+        // Populate every per-run/task/agent map.
+        drop(orchestrator.lock_run(run.id).await);
+        orchestrator.record_context(worker, 42_000);
+        crate::engine::lock_unpoisoned(&orchestrator.stage_wakeups)
+            .entry(run.id)
+            .or_default()
+            .insert(1);
+        crate::engine::lock_unpoisoned(&orchestrator.bounces)
+            .insert((task.id, "reviewer".into()), 2);
+        crate::engine::lock_unpoisoned(&orchestrator.review_reminders)
+            .insert((task.id, worker, 1));
+        assert!(orchestrator.has_lock(run.id).await);
+
+        orchestrator
+            .delete_run(run.id, DeleteRun::default())
+            .await
+            .unwrap();
+
+        assert!(!orchestrator.has_lock(run.id).await);
+        assert!(orchestrator.context_of(worker).is_none());
+        assert!(
+            !crate::engine::lock_unpoisoned(&orchestrator.stage_wakeups).contains_key(&run.id)
+        );
+        assert!(
+            !crate::engine::lock_unpoisoned(&orchestrator.bounces)
+                .keys()
+                .any(|(tid, _)| *tid == task.id)
+        );
+        assert!(
+            !crate::engine::lock_unpoisoned(&orchestrator.review_reminders)
+                .iter()
+                .any(|(tid, _, _)| *tid == task.id)
+        );
     }
 }

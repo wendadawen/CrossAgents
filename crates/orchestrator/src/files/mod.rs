@@ -326,7 +326,40 @@ pub(crate) fn check_ref(git_ref: &str) -> Result<(), FileError> {
 
 /// One directory of a working copy: `.git` never, what `.gitignore` hides only with `all`
 /// (marked `ignored`). A directory outside a git repository filters nothing.
+pub(super) async fn canonical_dir_async(dir: PathBuf) -> Result<PathBuf, FileError> {
+    tokio::task::spawn_blocking(move || canonical_dir(&dir))
+        .await
+        .map_err(|e| FileError::Failed(format!("cannot resolve workspace: {e}")))?
+}
+
+pub(super) async fn resolve_in_root_async(
+    root: PathBuf,
+    input: String,
+) -> Result<(PathBuf, String), FileError> {
+    tokio::task::spawn_blocking(move || resolve_in_root(&root, &input))
+        .await
+        .map_err(|e| FileError::Failed(format!("cannot resolve path: {e}")))?
+}
+
 pub(crate) async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Entry>, FileError> {
+    let dir_owned = dir.to_path_buf();
+    let rel_owned = rel.to_owned();
+    let mut entries = tokio::task::spawn_blocking(move || list_dir_sync(&dir_owned, &rel_owned))
+        .await
+        .map_err(|e| FileError::Failed(format!("cannot read {}: {e}", dir.display())))??;
+    if let Some(ignored) = ignored_in(dir, &entries).await {
+        for entry in &mut entries {
+            entry.ignored = ignored.contains(&entry.name);
+        }
+    }
+    if !all {
+        entries.retain(|entry| !entry.ignored);
+    }
+    sort_entries(&mut entries);
+    Ok(entries)
+}
+
+fn list_dir_sync(dir: &Path, rel: &str) -> Result<Vec<Entry>, FileError> {
     if !dir.is_dir() {
         return Err(FileError::BadRequest(format!("{rel} is not a directory")));
     }
@@ -359,15 +392,6 @@ pub(crate) async fn list_dir(dir: &Path, rel: &str, all: bool) -> Result<Vec<Ent
             ignored: false,
         });
     }
-    if let Some(ignored) = ignored_in(dir, &entries).await {
-        for entry in &mut entries {
-            entry.ignored = ignored.contains(&entry.name);
-        }
-    }
-    if !all {
-        entries.retain(|entry| !entry.ignored);
-    }
-    sort_entries(&mut entries);
     Ok(entries)
 }
 
@@ -426,6 +450,14 @@ async fn ignored_in(dir: &Path, entries: &[Entry]) -> Option<std::collections::H
             .map(|line| line.trim_end_matches('/').to_owned())
             .collect(),
     )
+}
+
+/// Async wrapper for [`read_file`] off the Tokio worker threads.
+pub(crate) async fn read_file_async(abs: PathBuf, rel: String) -> Result<Contents, FileError> {
+    let rel_err = rel.clone();
+    tokio::task::spawn_blocking(move || read_file(&abs, &rel))
+        .await
+        .map_err(|e| FileError::Failed(format!("cannot read {rel_err}: {e}")))?
 }
 
 /// A file of a working copy, its size from the file system.

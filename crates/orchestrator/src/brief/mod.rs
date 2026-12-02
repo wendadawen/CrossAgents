@@ -142,6 +142,7 @@ pub(crate) struct KickoffContext<'a> {
 }
 
 /// The run's request as the person wrote it, then the facts the lead needs.
+#[cfg(test)]
 pub(crate) fn kickoff(
     run: &Run,
     team: &[Agent],
@@ -449,6 +450,7 @@ pub(crate) fn task(task: &Task) -> String {
 /// A task as its worker gets it: the spec, and how the work ends. Said here too because a
 /// worker that learned it only from its session instructions may forget it after a long
 /// turn.
+#[cfg(test)]
 pub(crate) fn assignment(task: &Task) -> String {
     assignment_with(task, &crate::machine::current())
 }
@@ -471,6 +473,7 @@ pub(crate) fn assignment_with(task: &Task, machine: &crate::machine::Machine) ->
 /// A task as the worker it was handed to gets it: the assignment, then the handoff card —
 /// who had it, why it moved, what they changed and left open. A first assignment is the
 /// assignment alone.
+#[cfg(test)]
 pub(crate) fn handover(task: &Task, card: &Handoff) -> String {
     handover_with(task, card, &crate::machine::current())
 }
@@ -568,11 +571,6 @@ pub(crate) struct ReworkFacts {
 /// assignment, the work so far as the hub's records have it (not a summary a model wrote),
 /// then `returned` — what the worker would have been sent in its old session: the failed
 /// checks or the review's findings, and the rework footer.
-pub(crate) fn rework_opening(task: &Task, facts: &ReworkFacts, context: u64, returned: &str) -> String {
-    rework_opening_with(task, facts, context, returned, &crate::machine::current())
-}
-
-/// [`rework_opening`] with the machine its toolchain line describes.
 pub(crate) fn rework_opening_with(
     task: &Task,
     facts: &ReworkFacts,

@@ -347,7 +347,7 @@ async fn live() -> Live {
         notices: tokio::sync::Mutex::new(Vec::new()),
         queued: std::sync::atomic::AtomicBool::new(false),
     });
-    let orchestrator = Orchestrator::new(
+    let orchestrator = Orchestrator::new_with_providers(
         store.clone(),
         Arc::new(EventBus::new(store.clone())),
         host.clone(),
@@ -386,7 +386,6 @@ async fn live() -> Live {
         repo,
         base_branch: "main".into(),
         branch: "crossagents/run".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: Vec::new(),

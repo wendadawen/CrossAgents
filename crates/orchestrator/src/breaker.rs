@@ -39,7 +39,7 @@ pub(crate) fn last_hour(health: &Health, now: chrono::DateTime<Utc>) -> usize {
 /// Counts one run of the automation; returns why the breaker tripped when this run tripped it,
 /// and pauses the automation. A paused automation never trips again: its reason is already with
 /// the person, and only their re-arming it clears the record.
-pub fn record(health: &mut Health, now: chrono::DateTime<Utc>, ok: bool) -> Option<String> {
+pub(crate) fn record(health: &mut Health, now: chrono::DateTime<Utc>, ok: bool) -> Option<String> {
     if health.is_paused() {
         return None;
     }

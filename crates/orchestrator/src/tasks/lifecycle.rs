@@ -235,10 +235,15 @@ impl Orchestrator {
         }
         self.store_task(&mut task).await?;
         if let Some(worker) = task.assignee {
+            let machine = crate::machine::current_async().await;
             self.relay(
                 worker,
                 caller.id,
-                format!("#{} was changed:\n\n{}", task.key, brief::assignment(&task)),
+                format!(
+                    "#{} was changed:\n\n{}",
+                    task.key,
+                    brief::assignment_with(&task, &machine)
+                ),
                 None,
             );
         }
@@ -431,7 +436,8 @@ impl Orchestrator {
             )
             .await?;
         self.notify_dispatched(caller.id, &task, &card).await;
-        let opening = brief::handover(&task, &card);
+        let machine = crate::machine::current_async().await;
+        let opening = brief::handover_with(&task, &card, &machine);
         // Handing the task over starts the new worker's run.
         let envelope = self.relay_envelope(caller.id, opening);
         crate::attempts::begin(&mut task, Some(worker.id), Some(envelope.id));

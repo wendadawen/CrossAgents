@@ -54,7 +54,7 @@ pub(crate) enum Outcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         own_changes: Vec<String>,
         checked_in_dir: bool,
-        rerun: Option<Rerun>,
+        rerun: Option<ApplyRerun>,
     },
     /// This very result was applied before; nothing was written.
     AlreadyApplied { result: String },
@@ -68,25 +68,26 @@ pub(crate) enum Outcome {
     Conflict { files: Vec<String>, detail: String },
 }
 
+/// Checks re-run in the person's directory after applying worker changes on top of local edits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct Rerun {
-    pub(crate) results: Vec<crossagents_core::CheckResult>,
-    pub(crate) error: Option<String>,
+pub struct ApplyRerun {
+    pub results: Vec<crossagents_core::CheckResult>,
+    pub error: Option<String>,
 }
 
-async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<Rerun> {
+async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<ApplyRerun> {
     if files.is_empty() {
         return None;
     }
     match crate::project::run_checks(dir) {
-        Err(error) => Some(Rerun {
+        Err(error) => Some(ApplyRerun {
             results: Vec::new(),
             error: Some(error),
         }),
         Ok(checks) => {
             let commands = checks.commands_for(files);
             let results = verifier.check_within(dir, &commands, checks.timeout).await;
-            Some(Rerun {
+            Some(ApplyRerun {
                 results,
                 error: None,
             })
@@ -133,6 +134,12 @@ pub(crate) struct Pending {
 }
 
 impl State {
+    pub(crate) async fn read_async(path: std::path::PathBuf) -> Result<Self, CoreError> {
+        tokio::task::spawn_blocking(move || Self::read(&path))
+            .await
+            .map_err(|err| CoreError::Storage(format!("cannot join apply state read: {err}")))?
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Self, CoreError> {
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text).map_err(|err| {

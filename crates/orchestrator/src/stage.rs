@@ -242,7 +242,6 @@ mod tests {
             repo: std::path::PathBuf::from("."),
             base_branch: "main".into(),
             branch: "run".into(),
-            in_place: false,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),

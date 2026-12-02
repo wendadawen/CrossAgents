@@ -93,11 +93,18 @@ pub(crate) async fn search(root: &Path, query: &str, all: bool) -> Result<Search
             truncated: false,
         });
     }
-    let mut paths = match git_names(root, all).await? {
-        Some(paths) => paths,
-        None => walk_names(root)?,
-    };
-    paths.retain(|path| is_regular_file(root, path));
+    let paths = git_names(root, all).await?;
+    let root_owned = root.to_path_buf();
+    let mut paths = tokio::task::spawn_blocking(move || -> Result<Vec<String>, FileError> {
+        let mut paths = match paths {
+            Some(paths) => paths,
+            None => walk_names(&root_owned)?,
+        };
+        paths.retain(|path| is_regular_file(&root_owned, path));
+        Ok(paths)
+    })
+    .await
+    .map_err(|e| FileError::Failed(format!("cannot search {}: {e}", root.display())))??;
     paths.sort();
     paths.dedup();
     paths.retain(|path| path.to_lowercase().contains(&needle));

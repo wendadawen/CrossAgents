@@ -230,7 +230,7 @@ impl Orchestrator {
     }
 
     /// Questions past their timeout take their default answer.
-    pub async fn expire_questions(&self) -> Result<(), CoreError> {
+    pub(crate) async fn expire_questions(&self) -> Result<(), CoreError> {
         let now = Utc::now();
         for mut item in self.store().list_human_items(true).await? {
             let Some(at) = item.timeout_at else { continue };

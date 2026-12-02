@@ -141,7 +141,6 @@ fn kickoff_keeps_request_and_context_boundary() {
         repo: "repo".into(),
         base_branch: "main".into(),
         branch: "run".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: vec![],
@@ -157,7 +156,6 @@ fn kickoff_keeps_request_and_context_boundary() {
         updated_at: now,
     };
     for in_place in [false, true] {
-        run.in_place = in_place;
         run.mode = if in_place {
             crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::None)
         } else {
@@ -257,7 +255,6 @@ fn a_new_round_hands_over_four_parts_from_the_records() {
         repo: "repo".into(),
         base_branch: "main".into(),
         branch: "run-first".into(),
-        in_place: false,
         mode: crossagents_core::RunMode::worktree(),
         note: None,
         plan: vec![],

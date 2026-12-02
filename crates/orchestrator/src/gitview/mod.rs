@@ -183,14 +183,20 @@ impl Orchestrator {
     /// The project directories the Git view may read: where every agent works, and every
     /// run's repository, as the file system names them. A directory that is gone is skipped.
     pub async fn git_roots(&self) -> Result<Vec<PathBuf>, CoreError> {
-        let mut roots: Vec<PathBuf> = Vec::new();
-        for agent in self.store.list_agents().await? {
-            push_dir(&mut roots, &agent.cwd);
-        }
-        for run in self.store.list_runs().await? {
-            push_dir(&mut roots, &run.repo);
-        }
-        Ok(roots)
+        let agents = self.store.list_agents().await?;
+        let runs = self.store.list_runs().await?;
+        tokio::task::spawn_blocking(move || {
+            let mut roots: Vec<PathBuf> = Vec::new();
+            for agent in agents {
+                push_dir(&mut roots, &agent.cwd);
+            }
+            for run in runs {
+                push_dir(&mut roots, &run.repo);
+            }
+            roots
+        })
+        .await
+        .map_err(|e| CoreError::Storage(format!("cannot list git roots: {e}")))
     }
 
     /// The project directory `input` names, when the hub knows it.
@@ -215,11 +221,18 @@ impl Orchestrator {
                 "{input:?} is not an absolute path"
             )));
         }
-        let abs = dunce::canonicalize(&path)
-            .map_err(|_| GitError::NotFound(format!("no project at {input}")))?;
-        if !abs.is_dir() {
-            return Err(GitError::NotFound(format!("no project at {input}")));
-        }
+        let path_owned = path.clone();
+        let input_err = input.to_owned();
+        let abs = tokio::task::spawn_blocking(move || {
+            let abs = dunce::canonicalize(&path_owned)
+                .map_err(|_| GitError::NotFound(format!("no project at {input_err}")))?;
+            if !abs.is_dir() {
+                return Err(GitError::NotFound(format!("no project at {input_err}")));
+            }
+            Ok(abs)
+        })
+        .await
+        .map_err(|e| GitError::Failed(format!("cannot resolve project path: {e}")))??;
         let roots = self.git_roots().await?;
         if roots
             .iter()

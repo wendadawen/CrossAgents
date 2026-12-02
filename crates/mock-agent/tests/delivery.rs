@@ -3,9 +3,60 @@
 
 mod common;
 
-use common::{TestHub, native_plugin_with};
-use crossagents_api_types::{EventKind, MessageId, QueuedReason};
+use common::{MOCK_AGENT, TestHub, Watcher};
+use crossagents_api_types::{Agent, Event, EventKind, MessageId, QueuedReason};
+use crossagents_core::DriverKind;
+use crossagents_hub::HubConfig;
+use crossagents_plugins::PluginConfig;
 use serde_json::{Value, json};
+
+/// Plugin `native`: the mock speaking Claude Code's stream-json through `claude-native`, a
+/// driver that resumes a session in another directory (`move_cwd`), with extra arguments for
+/// the mock (e.g. `--steer-merge`).
+fn native_plugin_with(args: &[&str]) -> impl FnOnce(&mut HubConfig) + use<> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    move |config: &mut HubConfig| {
+        let mut command = vec![MOCK_AGENT.to_owned(), "stream-json".to_owned()];
+        command.extend(args.clone());
+        config.plugins.insert(
+            "native".to_owned(),
+            PluginConfig {
+                driver: Some(DriverKind::ClaudeNative),
+                native_command: command,
+                models: vec!["mock-native".into()],
+                ..PluginConfig::default()
+            },
+        );
+    }
+}
+
+impl TestHub {
+    /// A `native` agent (see [`native_plugin_with`]) living in `cwd`.
+    async fn add_native(&self, name: &str, cwd: &std::path::Path) -> Agent {
+        let resp = self
+            .post(
+                "/v1/agents",
+                json!({
+                    "name": name, "plugin": "native", "model": "mock-native",
+                    "cwd": cwd.display().to_string(),
+                }),
+            )
+            .await;
+        assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+        resp.json().await.unwrap()
+    }
+}
+
+impl Watcher {
+    /// Waits for an `agent.output` whose text contains `needle`.
+    async fn output_with(&mut self, needle: &str) -> Event {
+        self.until(
+            needle,
+            |e| matches!(&e.kind, EventKind::AgentOutput { text, .. } if text.contains(needle)),
+        )
+        .await
+    }
+}
 
 fn message_id(body: &Value) -> MessageId {
     body["message_id"].as_str().unwrap().parse().unwrap()

@@ -178,10 +178,23 @@ const CODEX_TOOLS: &str = "In Codex the `crossagents` tools are named \
 `exec`, call them from it: `text(await tools.mcp__crossagents__task_complete({task_id, \
 summary}))`.";
 
+/// The session guide for `agent` given an optional live orchestrator (before startup finishes,
+/// falls back to the agent's standalone group without live claims).
+pub async fn agent_guide(
+    orchestrator: Option<&crate::engine::Orchestrator>,
+    agent: &Agent,
+) -> String {
+    let groups = match orchestrator {
+        Some(orchestrator) => orchestrator.groups(agent).await,
+        None => crate::messaging::groups_of(agent, None),
+    };
+    guide_for(agent, &groups)
+}
+
 /// The guide for `agent` in `groups` ([`crate::Orchestrator::groups`]): the role's it holds,
 /// and what a conversation outside any run may do. A plain chat holds no role and gets no
 /// run workflow.
-pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
+pub(crate) fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     let role = groups.iter().find_map(|g| match g {
         Group::Lead => Some(ClaimRole::Lead),
         Group::Assignee => Some(ClaimRole::Worker),

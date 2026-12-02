@@ -302,7 +302,7 @@ impl Fixture {
             rounds: Mutex::new(0),
             seen: Mutex::new(Vec::new()),
         });
-        let orchestrator = Orchestrator::new(
+        let orchestrator = Orchestrator::new_with_providers(
             store.clone(),
             Arc::new(EventBus::new(store.clone())),
             host.clone(),
@@ -341,7 +341,6 @@ impl Fixture {
             repo: repo.clone(),
             base_branch: "main".into(),
             branch: "crossagents/run".into(),
-            in_place: false,
             mode: crossagents_core::RunMode::worktree(),
             note: None,
             plan: Vec::new(),
