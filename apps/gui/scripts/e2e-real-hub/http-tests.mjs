@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { join } from "node:path";
+import { hubRequest, SAMPLE_PYTHON_SOURCE, sleep } from "./harness.mjs";
+
+/** Test 1 — Real SQLite + HTTP SSOT & Purified Routes */
+export async function runTest1RealSqliteAndRoutes(hub) {
+  // Unauthenticated request MUST be rejected with 401.
+  const unauth = await hubRequest(hub.port, "GET", "/v1/info");
+  assert.equal(unauth.status, 401, `Expected 401 without bearer token, got ${unauth.status}`);
+
+  // Authoritative GET /v1/info from real SQLite store.
+  const infoRes = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
+  assert.equal(infoRes.status, 200, `GET /v1/info failed: ${infoRes.status} ${infoRes.text}`);
+  const info = infoRes.json();
+  assert.equal(info.api, "v3", `Expected api='v3', got ${JSON.stringify(info)}`);
+  assert.equal(info.pid, hub.pid, `Expected info.pid=${hub.pid}, got ${info.pid}`);
+  assert.ok(
+    typeof info.hub_id === "string" && info.hub_id.trim().length > 0,
+    `Expected persistent non-empty hub_id, got ${JSON.stringify(info)}`,
+  );
+  assert.deepEqual(
+    info.summary,
+    { waiting_count: 0, running_count: 0 },
+    `Expected clean SQLite summary {waiting_count:0, running_count:0}, got ${JSON.stringify(info.summary)}`,
+  );
+  assert.ok(
+    info.machine && typeof info.machine.hostname === "string" && info.machine.hostname.length > 0,
+    `Expected non-empty machine.hostname, got ${JSON.stringify(info.machine)}`,
+  );
+  assert.ok(
+    typeof info.machine.os === "string" && info.machine.os.length > 0,
+    `Expected non-empty machine.os, got ${JSON.stringify(info.machine)}`,
+  );
+
+  // Deleted routes MUST return 404.
+  for (const [method, path] of [
+    ["GET", "/v1/nodes"],
+    ["POST", "/v1/link/webrtc/offer"],
+    ["POST", "/v1/devices/x/name"],
+  ]) {
+    const res = await hubRequest(hub.port, method, path, { token: hub.token, body: method === "POST" ? {} : undefined });
+    assert.equal(res.status, 404, `Deleted ${method} ${path} must return 404, got ${res.status}`);
+  }
+
+  // DeviceKind::Node is deleted -> 422.
+  const nodeDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token,
+    body: { name: "bad-node", kind: "node", level: "read" },
+  });
+  assert.equal(nodeDevRes.status, 422, `Deleted DeviceKind::Node must return 422, got ${nodeDevRes.status}`);
+
+  // Paired Admin device cannot call POST /v1/shutdown (403); master token rejected on /v1/devices/self/name (403).
+  const adminDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token,
+    body: { name: "e2e-admin-client", kind: "client", level: "admin", os: "macos" },
+  });
+  assert.equal(adminDevRes.status, 200);
+  const adminDev = adminDevRes.json();
+  const shutRes = await hubRequest(hub.port, "POST", "/v1/shutdown", { token: adminDev.token });
+  assert.equal(shutRes.status, 403, `Paired admin device must get 403 on POST /v1/shutdown, got ${shutRes.status}`);
+
+  const masterSelfRename = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+    token: hub.token,
+    body: { name: "master" },
+  });
+  assert.equal(masterSelfRename.status, 403, `Master token must get 403 on /v1/devices/self/name, got ${masterSelfRename.status}`);
+
+  const selfRenameOk = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+    token: adminDev.token,
+    body: { name: "桌面主力机" },
+  });
+  assert.equal(selfRenameOk.status, 200, `Self-rename failed: ${selfRenameOk.status} ${selfRenameOk.text}`);
+  assert.equal(selfRenameOk.json().name, "桌面主力机");
+  await hubRequest(hub.port, "DELETE", `/v1/devices/${encodeURIComponent(adminDev.device.id)}`, { token: hub.token });
+
+  // Create real agent, verify purged legacy fields, rename, and fetch unified transcript by immutable ID (0 404s).
+  const agentDir = join(hub.home, "agent-ws");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "sample.py"), SAMPLE_PYTHON_SOURCE, "utf8");
+  const createAgentRes = await hubRequest(hub.port, "POST", "/v1/agents", {
+    token: hub.token,
+    body: { name: "Alpha", plugin: "claude", cwd: agentDir, topic: "Real-Hub 回归对话" },
+  });
+  assert.equal(createAgentRes.status, 201, `POST /v1/agents failed: ${createAgentRes.status} ${createAgentRes.text}`);
+  const createdAgent = createAgentRes.json();
+  assert.equal("profile" in createdAgent, false, "Agent JSON must omit deleted profile");
+  assert.equal("role" in createdAgent, false, "Agent JSON must omit deleted role");
+  assert.equal("node" in createdAgent, false, "Agent JSON must omit deleted node");
+
+  const profileDelRes = await hubRequest(hub.port, "POST", `/v1/agents/${encodeURIComponent(createdAgent.id)}/profile`, {
+    token: hub.token,
+    body: { avatar: null, color: null },
+  });
+  assert.equal(profileDelRes.status, 404, `Deleted /profile route must return 404, got ${profileDelRes.status}`);
+
+  const renameAgentRes = await hubRequest(hub.port, "POST", `/v1/agents/${encodeURIComponent(createdAgent.id)}/name`, {
+    token: hub.token,
+    body: { name: "AlphaRenamed" },
+  });
+  assert.equal(renameAgentRes.status, 200, `POST /v1/agents/{id}/name failed: ${renameAgentRes.status} ${renameAgentRes.text}`);
+  const transcriptRes = await hubRequest(hub.port, "GET", `/v1/agents/${encodeURIComponent(createdAgent.id)}/transcript`, {
+    token: hub.token,
+  });
+  assert.equal(transcriptRes.status, 200, `GET /v1/agents/{id}/transcript after rename failed: ${transcriptRes.status}`);
+  const transcript = transcriptRes.json();
+  assert.ok(Array.isArray(transcript.entries), `Unified transcript must have entries[], got ${transcriptRes.text}`);
+
+  // Real directory listing endpoint GET /v1/dirs (both default and explicit temp probe dir).
+  const defaultDirsRes = await hubRequest(hub.port, "GET", "/v1/dirs", { token: hub.token });
+  assert.equal(defaultDirsRes.status, 200, `GET /v1/dirs failed: ${defaultDirsRes.status} ${defaultDirsRes.text}`);
+  const defaultDirs = defaultDirsRes.json();
+  assert.equal(typeof defaultDirs.path, "string", "GET /v1/dirs must return string path");
+  assert.ok(Array.isArray(defaultDirs.dirs), "GET /v1/dirs must return dirs array");
+
+  const probeDir = join(hub.home, "dirs-probe");
+  mkdirSync(join(probeDir, "alpha-dir"), { recursive: true });
+  mkdirSync(join(probeDir, "beta-dir"), { recursive: true });
+  const probeDirsRes = await hubRequest(
+    hub.port,
+    "GET",
+    `/v1/dirs?path=${encodeURIComponent(probeDir)}`,
+    { token: hub.token },
+  );
+  assert.equal(probeDirsRes.status, 200, `GET /v1/dirs?path=... failed: ${probeDirsRes.status} ${probeDirsRes.text}`);
+  const probeDirs = probeDirsRes.json();
+  const dirNames = probeDirs.dirs.map((d) => d.name);
+  assert.ok(
+    dirNames.includes("alpha-dir") && dirNames.includes("beta-dir"),
+    `Expected real subdirectories [alpha-dir, beta-dir], got ${JSON.stringify(dirNames)}`,
+  );
+
+  console.log(
+    `[PASS] Real-Hub Test 1 — SQLite /v1/info SSOT (hub_id=${info.hub_id}, hostname=${info.machine.hostname}), 404 deleted routes, self-rename, 403 device shutdown, agent ID-keyed transcript`,
+  );
+  return { info, agent: createdAgent };
+}
+
+/** Test 2 — Real Device Issue -> Live SSE -> Real Revoke -> Instant `device.revoked` + Immediate EOF + `401` */
+export async function runTest2LiveSseRevocation(hub) {
+  const createdRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+    token: hub.token,
+    body: {
+      name: "e2e-real-sse-device",
+      kind: "client",
+      level: "read",
+      os: process.platform === "darwin" ? "macos" : "linux",
+    },
+  });
+  assert.equal(createdRes.status, 200, `POST /v1/devices failed: ${createdRes.status} ${createdRes.text}`);
+  const created = createdRes.json();
+  assert.ok(created.device?.id, "Created device must have an id");
+  assert.ok(
+    typeof created.token === "string" && created.token.startsWith("cad_"),
+    `Expected cad_* device token, got ${created.token}`,
+  );
+
+  // Confirm the newly issued device token works before revocation.
+  const preInfo = await hubRequest(hub.port, "GET", "/v1/info", { token: created.token });
+  assert.equal(preInfo.status, 200, `Issued device token should access /v1/info before revoke, got ${preInfo.status}`);
+
+  // Open a real persistent HTTP SSE connection using the issued device token.
+  let sseRaw = "";
+  let sseReq = null;
+  const sseConnected = new Promise((resolveConn, rejectConn) => {
+    sseReq = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port: hub.port,
+        method: "GET",
+        path: "/v1/events?live=true",
+        headers: {
+          authorization: `Bearer ${created.token}`,
+          accept: "text/event-stream",
+        },
+        agent: false,
+      },
+      (res) => {
+        const ct = String(res.headers["content-type"] || "");
+        if (res.statusCode !== 200 || !ct.includes("text/event-stream")) {
+          rejectConn(new Error(`Expected 200 text/event-stream, got ${res.statusCode} (${ct})`));
+          res.resume();
+          return;
+        }
+        const eof = new Promise((resolveEof, rejectEof) => {
+          res.on("data", (chunk) => {
+            sseRaw += chunk.toString("utf8");
+          });
+          res.on("end", () => resolveEof(Date.now()));
+          res.on("error", rejectEof);
+        });
+        resolveConn({ res, eof });
+      },
+    );
+    sseReq.on("error", rejectConn);
+    sseReq.end();
+  });
+
+  const { eof } = await Promise.race([
+    sseConnected,
+    sleep(5_000).then(() => {
+      throw new Error("Timed out waiting for real Hub SSE headers");
+    }),
+  ]);
+
+  try {
+    // Revoke the device via admin auth while its SSE stream is open.
+    const revokeStart = Date.now();
+    const revokeRes = await hubRequest(
+      hub.port,
+      "DELETE",
+      `/v1/devices/${encodeURIComponent(created.device.id)}`,
+      { token: hub.token },
+    );
+    assert.equal(
+      revokeRes.status,
+      200,
+      `DELETE /v1/devices/${created.device.id} failed: ${revokeRes.status} ${revokeRes.text}`,
+    );
+    const revokedDevice = revokeRes.json();
+    assert.equal(revokedDevice.id, created.device.id);
+    assert.ok(revokedDevice.revoked_at, "Revoked device response must include revoked_at");
+
+    // Assert real SSE stream delivers `device.revoked` AND reaches EOF within 3 seconds.
+    const eofAt = await Promise.race([
+      eof,
+      sleep(3_000).then(() => {
+        throw new Error(
+          `Real SSE stream did not reach EOF within 3s after revoke. Received so far:\n${sseRaw}`,
+        );
+      }),
+    ]);
+    const elapsedMs = eofAt - revokeStart;
+
+    assert.ok(
+      sseRaw.includes("event: device.revoked"),
+      `SSE payload must include 'event: device.revoked', got:\n${sseRaw}`,
+    );
+    const parsedEvents = sseRaw
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => {
+        try {
+          return JSON.parse(line.slice("data:".length).trim());
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+    assert.ok(
+      parsedEvents.some(
+        (ev) => ev.type === "device.revoked" && ev.data?.device?.id === created.device.id,
+      ),
+      `Parsed SSE events must include device.revoked for ${created.device.id}, got ${JSON.stringify(parsedEvents)}`,
+    );
+
+    // Follow-up requests with the revoked token MUST immediately return HTTP 401.
+    const afterInfo = await hubRequest(hub.port, "GET", "/v1/info", { token: created.token });
+    assert.equal(
+      afterInfo.status,
+      401,
+      `Revoked device token must get 401 on /v1/info, got ${afterInfo.status}`,
+    );
+    const afterEvents = await hubRequest(hub.port, "GET", "/v1/events?live=true", {
+      token: created.token,
+    });
+    assert.equal(
+      afterEvents.status,
+      401,
+      `Revoked device token must get 401 on /v1/events, got ${afterEvents.status}`,
+    );
+
+    // Hard-deleted from active device list.
+    const listRes = await hubRequest(hub.port, "GET", "/v1/devices", { token: hub.token });
+    assert.equal(listRes.status, 200);
+    assert.equal(
+      listRes.json().devices.some((d) => d.id === created.device.id),
+      false,
+      "Revoked device must not remain in GET /v1/devices",
+    );
+
+    console.log(
+      `[PASS] Real-Hub Test 2 — Device issue -> live SSE -> DELETE revoke -> device.revoked + EOF (${elapsedMs}ms) + 401`,
+    );
+  } finally {
+    sseReq?.destroy();
+  }
+}

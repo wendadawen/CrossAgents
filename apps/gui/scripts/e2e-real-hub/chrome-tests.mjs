@@ -1,0 +1,481 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchCdpBrowser } from "../cdp-browser.mjs";
+import {
+  assertNoLegacyCopy,
+  hubRequest,
+  noSandbox,
+  sleep,
+  startGuiProxyServer,
+  waitUntil,
+} from "./harness.mjs";
+
+/**
+ * Verifies real-DOM v0.6.1 UX contracts on an active wide desktop session page:
+ * - No layout-jumping `.composer-hint` row
+ * - Distinct user bubble vs code block color tokens
+ * - Real file tree -> sample.py -> floating non-blocking FileViewer -> VS Code code folding toggle
+ */
+async function verifySessionUxAndFloatingViewer(page, consoleErrors) {
+  const hintCount = await page.evaluate("document.querySelectorAll('.composer-hint').length");
+  assert.equal(hintCount, 0, "Layout-jumping .composer-hint row must not exist under session composer");
+
+  const tokens = await page.evaluate(`(() => {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      bubble: cs.getPropertyValue('--color-user-bubble').trim(),
+      code: cs.getPropertyValue('--color-code-bg').trim(),
+    };
+  })()`);
+  assert.ok(tokens.bubble.length > 0 && tokens.code.length > 0, `Expected non-empty color tokens, got ${JSON.stringify(tokens)}`);
+  assert.notEqual(
+    tokens.bubble.toLowerCase(),
+    tokens.code.toLowerCase(),
+    `--color-user-bubble (${tokens.bubble}) and --color-code-bg (${tokens.code}) must be visually distinct`,
+  );
+
+  // Open the right tool column if closed, then switch to 文件 tab and open sample.py.
+  await page.evaluate(`(() => {
+    const btn = document.querySelector('button[aria-label="工具与浏览器"]');
+    if (btn && btn.getAttribute('aria-pressed') !== 'true') btn.click();
+  })()`);
+  await waitUntil(
+    page,
+    '!!document.querySelector(".tool-column")',
+    "Right tool column opened on session page",
+    10_000,
+    consoleErrors,
+  );
+  await page.evaluate(`(() => {
+    const tab = [...document.querySelectorAll('.tool-head [role="tab"], .tool-head button')]
+      .find((el) => (el.textContent || '').trim() === '文件');
+    if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+  })()`);
+  await waitUntil(
+    page,
+    `[...document.querySelectorAll('.fv-node .name')].some((el) => el.textContent?.trim() === 'sample.py')`,
+    "sample.py appeared in real FilesPane tree",
+    10_000,
+    consoleErrors,
+  );
+  await page.evaluate(`(() => {
+    const node = [...document.querySelectorAll('.fv-node')].find(
+      (el) => el.querySelector('.name')?.textContent?.trim() === 'sample.py',
+    );
+    if (!node) throw new Error('Missing sample.py node');
+    node.click();
+  })()`);
+  await waitUntil(
+    page,
+    '!!document.querySelector(\'button[aria-label="放大"]\') && document.body.innerText.includes("def demo_fold")',
+    "sample.py loaded in FilesPane preview",
+    10_000,
+    consoleErrors,
+  );
+
+  // Open floating FileViewer and verify backdrop is non-blocking (pointer-events: none) + code folding works.
+  await page.evaluate(`document.querySelector('button[aria-label="放大"]').click()`);
+  await waitUntil(
+    page,
+    '!!document.querySelector(\'[role="dialog"][aria-label="文件查看器"] button[aria-label="折叠第 1 行"]\')',
+    "Floating FileViewer opened and loaded sample.py with line-1 fold chevron",
+    10_000,
+    consoleErrors,
+  );
+  const viewerState = await page.evaluate(`(() => {
+    const dlg = document.querySelector('[role="dialog"][aria-label="文件查看器"]');
+    const backdrop = dlg?.parentElement;
+    return {
+      backdropPointerEvents: backdrop ? getComputedStyle(backdrop).pointerEvents : null,
+      dialogPointerEvents: dlg ? getComputedStyle(dlg).pointerEvents : null,
+      hasFoldBtn: !!dlg?.querySelector('button[aria-label="折叠第 1 行"]'),
+    };
+  })()`);
+  assert.equal(
+    viewerState.backdropPointerEvents,
+    "none",
+    `Floating FileViewer backdrop must not block scrolling chat behind, got ${JSON.stringify(viewerState)}`,
+  );
+  assert.equal(viewerState.dialogPointerEvents, "auto");
+  assert.equal(viewerState.hasFoldBtn, true, "Python function in sample.py must expose fold chevron on line 1");
+
+  // Toggle fold on line 1 and confirm folded placeholder pill appears, then unfold and close.
+  await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="折叠第 1 行"]').click()`);
+  await waitUntil(
+    page,
+    '!!document.querySelector(\'[role="dialog"][aria-label="文件查看器"] button[aria-label="展开第 1 行"]\')',
+    "Python function folded and shows expand toggle",
+    10_000,
+    consoleErrors,
+  );
+  const foldedText = await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"]').innerText`);
+  assert.ok(/…\s*\d+\s*行/.test(foldedText), `Expected folded placeholder pill in viewer, got:\n${foldedText}`);
+  await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="展开第 1 行"]').click()`);
+  await waitUntil(
+    page,
+    '!!document.querySelector(\'[role="dialog"][aria-label="文件查看器"] button[aria-label="折叠第 1 行"]\')',
+    "Python function unfolded back to expanded state",
+    10_000,
+    consoleErrors,
+  );
+  await page.evaluate(`document.querySelector('[role="dialog"][aria-label="文件查看器"] button[aria-label="关闭"]').click()`);
+  await waitUntil(
+    page,
+    '!document.querySelector(\'[role="dialog"][aria-label="文件查看器"]\')',
+    "Floating FileViewer closed cleanly",
+    10_000,
+    consoleErrors,
+  );
+}
+
+/** Test 3 & 4 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
+export async function runTest3RealChromeDom(hub, initialInfo, agent) {
+  const uiSrv = await startGuiProxyServer(hub.port, hub.token);
+  try {
+    const consoleErrors = [];
+    const page = await launchCdpBrowser({
+      width: 1280,
+      height: 800,
+      noSandbox,
+      onConsoleError: (msg) => {
+        consoleErrors.push(msg);
+        console.error("[real-hub chrome console.error]", msg);
+      },
+    });
+
+    try {
+      // Capture uncaught page errors and unhandled promise rejections (NO mocks or bridge stubs).
+      await page.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          window.__REAL_HUB_PAGE_ERRORS__ = [];
+          window.addEventListener("error", (ev) => {
+            const msg = "PAGE_ERROR: " + ev.message + (ev.error?.stack ? " " + ev.error.stack : "");
+            window.__REAL_HUB_PAGE_ERRORS__.push(msg);
+            console.error(msg);
+          });
+          window.addEventListener("unhandledrejection", (ev) => {
+            const msg = "UNHANDLED_REJECTION: " + String(ev.reason);
+            window.__REAL_HUB_PAGE_ERRORS__.push(msg);
+            console.error(msg);
+          });
+        })();`,
+      });
+
+      // Load #/settings/device directly from real built GUI + real Hub backend.
+      await page.navigate(`${uiSrv.url}/#/settings/device`);
+      await waitUntil(
+        page,
+        `(() => {
+          const row = document.querySelector('[data-role="hub"]');
+          const txt = row?.innerText || "";
+          return txt.includes(${JSON.stringify(initialInfo.machine.hostname)}) && txt.includes("当前主机");
+        })()`,
+        "Real Hub row loaded on #/settings/device",
+        15_000,
+        consoleErrors,
+      );
+
+      // Assert Settings nav renders exact 4 canonical pages under 连接与Hub, sits flush-left beside the sidebar,
+      // and removes deleted Git / Notes / Hub pages & 收起分类 button.
+      const settingsLayout = await page.evaluate(`(() => {
+        const nav = document.querySelector('nav[aria-label="设置分类"]');
+        const list = document.querySelector('.frame-list');
+        const items = [...document.querySelectorAll('nav button, [class*="nav"] button')]
+          .map((b) => b.textContent?.trim() || "")
+          .filter((t) => ["我的连接", "我的Hub", "主机与连接", "当前主机与设备", "AI 服务与用量", "偏好与关于", "Git", "团队笔记", "Hub"].includes(t));
+        const navRect = nav?.getBoundingClientRect();
+        const listRect = list?.getBoundingClientRect();
+        return {
+          items,
+          navText: nav?.innerText || "",
+          gapPx: navRect && listRect ? Math.round(navRect.left - listRect.right) : null,
+        };
+      })()`);
+      assert.deepEqual(
+        settingsLayout.items,
+        ["我的连接", "我的Hub", "AI 服务与用量", "偏好与关于"],
+        `Expected exact 4 Settings pages, got ${JSON.stringify(settingsLayout.items)}`,
+      );
+      assert.ok(
+        settingsLayout.navText.includes("连接与Hub"),
+        `Expected Settings group label '连接与Hub', got: ${settingsLayout.navText}`,
+      );
+      assert.ok(
+        settingsLayout.gapPx !== null && settingsLayout.gapPx >= -2 && settingsLayout.gapPx <= 24,
+        `Settings nav must sit flush-left next to sidebar without dead gap, got gapPx=${settingsLayout.gapPx}`,
+      );
+      assertNoLegacyCopy(await page.evaluate("document.body.innerText"), "#/settings/device (initial)");
+
+      // Click `改名` and submit "Real-Hub-Alpha" against the real Hub (`POST /v1/hub/name`).
+      await page.evaluate(`(() => {
+        const row = document.querySelector('[data-role="hub"]');
+        const btn = [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === '改名');
+        if (!btn) throw new Error('Missing 改名 button on [data-role="hub"]');
+        btn.click();
+      })()`);
+      await waitUntil(
+        page,
+        '!!document.querySelector(\'[data-role="hub"] input\')',
+        "Hub rename input opened",
+        10_000,
+        consoleErrors,
+      );
+      await page.evaluate(`(() => {
+        const input = document.querySelector('[data-role="hub"] input');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'Real-Hub-Alpha');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await sleep(50);
+      await page.evaluate(`document.querySelector('[data-role="hub"] button[type="submit"]').click()`);
+      await waitUntil(
+        page,
+        `(() => {
+          const row = document.querySelector('[data-role="hub"]');
+          return !row?.querySelector('input') && (row?.innerText || '').includes('Real-Hub-Alpha');
+        })()`,
+        "Rendered DOM on #/settings/device updated to Real-Hub-Alpha",
+        15_000,
+        consoleErrors,
+      );
+
+      // Assert real Hub HTTP API & persisted machine.json keep identical hub_id and reflect "Real-Hub-Alpha".
+      const renamedInfoRes = await hubRequest(hub.port, "GET", "/v1/info", { token: hub.token });
+      assert.equal(renamedInfoRes.status, 200);
+      const renamedInfo = renamedInfoRes.json();
+      assert.equal(renamedInfo.hub_id, initialInfo.hub_id, "hub_id must remain immutable across Hub rename");
+      assert.equal(
+        renamedInfo.machine?.hostname,
+        "Real-Hub-Alpha",
+        `Expected real GET /v1/info machine.hostname === 'Real-Hub-Alpha', got ${renamedInfoRes.text}`,
+      );
+      const persistedMachine = JSON.parse(readFileSync(join(hub.home, "machine.json"), "utf8"));
+      assert.equal(persistedMachine.name, "Real-Hub-Alpha", "machine.json must persist Real-Hub-Alpha");
+      assert.equal(persistedMachine.id, initialInfo.hub_id, "machine.json must persist immutable hub_id");
+
+      // Verify live real-Hub SSE device.created -> self-rename device.updated -> device.revoked without reload,
+      // AND assert authorized client rows do NOT render an admin "改名" button.
+      const liveDevRes = await hubRequest(hub.port, "POST", "/v1/devices", {
+        token: hub.token,
+        body: { name: "Real-SSE-Phone", kind: "client", level: "read", os: "ios" },
+      });
+      assert.equal(liveDevRes.status, 200);
+      const liveDev = liveDevRes.json();
+      await waitUntil(
+        page,
+        'document.body.innerText.includes("Real-SSE-Phone")',
+        "Real SSE device.created propagated to Chrome DOM",
+        10_000,
+        consoleErrors,
+      );
+      const devRowHasRename = await page.evaluate(`(() => {
+        const rows = [...document.querySelectorAll('.device-row:not([data-role="hub"])')];
+        return rows.some((r) => [...r.querySelectorAll('button')].some((b) => b.textContent.trim() === '改名'));
+      })()`);
+      assert.equal(devRowHasRename, false, "Authorized client rows must NOT render admin 改名 button");
+
+      const selfRenameRes = await hubRequest(hub.port, "POST", "/v1/devices/self/name", {
+        token: liveDev.token,
+        body: { name: "我的 iPhone Pro" },
+      });
+      assert.equal(selfRenameRes.status, 200);
+      await waitUntil(
+        page,
+        'document.body.innerText.includes("我的 iPhone Pro")',
+        "Real SSE device.updated from self-rename propagated to Chrome DOM",
+        10_000,
+        consoleErrors,
+      );
+
+      const liveRevokeRes = await hubRequest(
+        hub.port,
+        "DELETE",
+        `/v1/devices/${encodeURIComponent(liveDev.device.id)}`,
+        { token: hub.token },
+      );
+      assert.equal(liveRevokeRes.status, 200);
+      await waitUntil(
+        page,
+        '!document.body.innerText.includes("我的 iPhone Pro")',
+        "Real SSE device.revoked removed row from Chrome DOM",
+        10_000,
+        consoleErrors,
+      );
+
+      // Navigate across #/, #/s/<agent.id>, and all 4 canonical settings pages; verify zero legacy/deleted surfaces.
+      for (const [hash, readyExpr] of [
+        ["#/", '!!document.querySelector(".home-composer")'],
+        [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+        ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
+        [
+          "#/settings/device",
+          'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))',
+        ],
+        ["#/settings/services", '!!document.querySelector(".services-page")'],
+        ["#/settings/preferences", 'document.body.innerText.includes("关于")'],
+      ]) {
+        await page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
+        await waitUntil(page, readyExpr, `wide page ${hash} ready`, 15_000, consoleErrors);
+        const bodyText = await page.evaluate("document.body.innerText");
+        assertNoLegacyCopy(bodyText, `wide ${hash}`);
+        if (hash.startsWith("#/s/")) {
+          for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
+            assert.equal(bodyText.includes(bannedUi), false, `[wide ${hash}] Deleted UI '${bannedUi}' must not appear`);
+          }
+          const leakedNarrowBack = await page.evaluate(`(() => {
+            return [...document.querySelectorAll('.ca-only-narrow')].some((el) => getComputedStyle(el).display !== 'none');
+          })()`);
+          assert.equal(leakedNarrowBack, false, `[wide ${hash}] Mobile-only back arrow (.ca-only-narrow) must stay hidden on wide desktop`);
+          const redundantAuthor = await page.evaluate(`document.querySelectorAll('.ca-chat-by').length`);
+          assert.equal(redundantAuthor, 0, `[wide ${hash}] Redundant per-reply avatar/name header (.ca-chat-by) must not appear`);
+
+          await verifySessionUxAndFloatingViewer(page, consoleErrors);
+
+          // Verify Cursor-style folder '+' quick new-chat button opens #/new scoped to agent-ws.
+          const folderNewBtn = await page.evaluate(`(() => {
+            const btn = document.querySelector('button[aria-label="在 agent-ws 中新建会话"]');
+            if (!btn) return false;
+            btn.click();
+            return true;
+          })()`);
+          assert.equal(folderNewBtn, true, "Expected Cursor-style '+' button on agent-ws project folder");
+          await waitUntil(
+            page,
+            'location.hash === "#/new" && !!document.querySelector(".home-composer") && document.body.innerText.includes("agent-ws")',
+            "Clicking folder '+' opened #/new pre-selected to agent-ws",
+            10_000,
+            consoleErrors,
+          );
+        }
+        if (hash === "#/settings/preferences") {
+          const fontCheck = await page.evaluate(`(() => {
+            const basePx = parseFloat(getComputedStyle(document.body).fontSize);
+            const group = document.querySelector('[aria-label="字体大小"]');
+            if (!group) return { ok: false, reason: "missing 字体大小 radiogroup" };
+            const lgBtn = [...group.querySelectorAll('button')].find((b) => b.textContent?.trim() === '大');
+            const mdBtn = [...group.querySelectorAll('button')].find((b) => b.textContent?.trim() === '标准');
+            if (!lgBtn || !mdBtn) return { ok: false, reason: "missing 大/标准 buttons" };
+            lgBtn.click();
+            const lgDataset = document.documentElement.dataset.fontSize;
+            const lgPx = parseFloat(getComputedStyle(document.body).fontSize);
+            mdBtn.click();
+            const mdDataset = document.documentElement.dataset.fontSize;
+            return { ok: true, basePx, lgDataset, lgPx, mdDataset };
+          })()`);
+          assert.equal(fontCheck.ok, true, `Font size control check failed: ${JSON.stringify(fontCheck)}`);
+          assert.equal(fontCheck.lgDataset, "lg");
+          assert.ok(fontCheck.lgPx > fontCheck.basePx + 1, `Expected lg font size (${fontCheck.lgPx}) > base (${fontCheck.basePx})`);
+          assert.equal(fontCheck.mdDataset, "md");
+        }
+      }
+
+      const pageErrors = await page.evaluate("window.__REAL_HUB_PAGE_ERRORS__ || []");
+      assert.deepEqual(pageErrors, [], `Unexpected uncaught page errors: ${pageErrors.join(" | ")}`);
+      assert.equal(
+        consoleErrors.some((msg) => msg.includes("Maximum update depth exceeded")),
+        false,
+        `React infinite-loop error detected: ${consoleErrors.join(" | ")}`,
+      );
+      assert.deepEqual(
+        consoleErrors,
+        [],
+        `Unexpected Chrome console errors: ${consoleErrors.join(" | ")}`,
+      );
+
+      console.log(
+        '[PASS] Real-Hub Test 3 — Wide 1280x800 Chrome DOM: 4 Settings pages, immutable hub_id rename, live self-rename SSE, clean session, zero console errors',
+      );
+    } finally {
+      await page.close();
+    }
+
+    // Test 4 — Real Mobile Narrow (390x844) Chrome DOM against REAL Hub
+    const mobileErrors = [];
+    const phone = await launchCdpBrowser({
+      width: 390,
+      height: 844,
+      mobile: true,
+      noSandbox,
+      onConsoleError: (msg) => {
+        mobileErrors.push(msg);
+        console.error("[real-hub mobile console.error]", msg);
+      },
+    });
+    try {
+      await phone.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          window.__REAL_HUB_MOBILE_ERRORS__ = [];
+          window.addEventListener("error", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(ev.message));
+          window.addEventListener("unhandledrejection", (ev) => window.__REAL_HUB_MOBILE_ERRORS__.push(String(ev.reason)));
+        })();`,
+      });
+      await phone.navigate(`${uiSrv.url}/#/s/${encodeURIComponent(agent.id)}`);
+      for (const [hash, readyExpr] of [
+        [`#/s/${encodeURIComponent(agent.id)}`, 'document.body.innerText.includes("Real-Hub 回归对话") || document.body.innerText.includes("AlphaRenamed")'],
+        ["#/settings/hosts", '!!document.querySelector(".settings-section")'],
+        ["#/settings/device", 'Boolean(document.querySelector(\'[data-role="hub"]\')?.innerText?.includes("Real-Hub-Alpha"))'],
+        ["#/settings/services", '!!document.querySelector(".services-page")'],
+        ["#/settings/preferences", 'document.body.innerText.includes("关于")'],
+      ]) {
+        await phone.evaluate(`location.hash = ${JSON.stringify(hash)}`);
+        await waitUntil(phone, readyExpr, `mobile 390px page ${hash} ready`, 15_000, mobileErrors);
+        const check = await phone.evaluate(`({
+          inner: window.innerWidth,
+          doc: document.documentElement.scrollWidth,
+          body: document.body.scrollWidth,
+          text: document.body.innerText,
+        })`);
+        assert.ok(
+          check.doc <= check.inner && check.body <= check.inner,
+          `[mobile 390px ${hash}] horizontal overflow: doc=${check.doc}, body=${check.body}, inner=${check.inner}`,
+        );
+        assertNoLegacyCopy(check.text, `mobile 390px ${hash}`);
+        if (hash.startsWith("#/s/")) {
+          for (const bannedUi of ["自定义规则", "改动与文件", "名片"]) {
+            assert.equal(check.text.includes(bannedUi), false, `[mobile 390px ${hash}] Deleted UI '${bannedUi}' must not appear`);
+          }
+        }
+      }
+      const uncaught = await phone.evaluate("window.__REAL_HUB_MOBILE_ERRORS__ || []");
+      assert.deepEqual(uncaught, [], `Unexpected mobile uncaught errors: ${uncaught.join(" | ")}`);
+      assert.deepEqual(mobileErrors, [], `Unexpected mobile console errors: ${mobileErrors.join(" | ")}`);
+      console.log(
+        "[PASS] Real-Hub Test 4 — Narrow 390x844 mobile Chrome DOM: session & all 4 Settings pages have zero overflow, zero deleted UI, zero errors",
+      );
+    } finally {
+      await phone.close();
+    }
+  } finally {
+    await uiSrv.close();
+  }
+}
+
+/**
+ * Test 5 — Verifies API version mismatch renders an explicit recovery UI instead of hanging on "加载中…".
+ */
+export async function verifyApiVersionMismatchRecovery(url) {
+  const consoleErrors = [];
+  const page = await launchCdpBrowser({
+    width: 1024,
+    height: 700,
+    noSandbox,
+    onConsoleError: (msg) => consoleErrors.push(msg),
+  });
+  try {
+    await page.navigate(`${url}/#/`);
+    await waitUntil(
+      page,
+      'document.body.innerText.includes("Hub 与客户端版本不匹配")',
+      "API version mismatch screen displayed instead of hanging on 加载中…",
+      15_000,
+      consoleErrors,
+    );
+    const body = await page.evaluate("document.body.innerText");
+    assert.ok(body.includes("v999"), `Expected mismatch UI to display server API version v999, got:\n${body}`);
+    assert.equal(body.includes("加载中"), false, `Mismatch UI must not stay stuck on 加载中, got:\n${body}`);
+    console.log("[PASS] Real-Hub Test 5 — API version mismatch renders recovery UI (never stuck on 加载中…)");
+  } finally {
+    await page.close();
+  }
+}
