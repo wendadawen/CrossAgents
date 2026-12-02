@@ -160,10 +160,10 @@ pub async fn connection_rename_host(
 pub async fn connection_reconnect_host(
     app: AppHandle,
     remote: State<'_, Remote>,
-    host_id: Option<String>,
+    host_id: String,
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
-    if let Some(host) = remote.resolve_reconnect_target(host_id.as_deref())? {
+    if let Some(host) = remote.resolve_reconnect_target(&host_id)? {
         remote.spawn_host_supervisor(&app, &host.id, host.pairing);
         let is_active = {
             let state = remote.state.lock().expect("remote state");
@@ -181,13 +181,10 @@ pub async fn connection_reconnect_host(
 pub async fn connection_forget_host(
     app: AppHandle,
     remote: State<'_, Remote>,
-    host_id: Option<String>,
+    host_id: String,
 ) -> Result<Connection, String> {
     let _lock = remote.actions.lock().await;
-    let Some(target_id) = remote.resolve_forget_target(host_id.as_deref())? else {
-        return Ok(remote.status());
-    };
-    let (removed, _) = remote.forget_host_state(&target_id)?;
+    let (removed, _) = remote.forget_host_state(&host_id)?;
     let _ = tauri::async_runtime::spawn_blocking(move || {
         credential(&removed.pairing.device_id)
             .and_then(|entry| entry.delete_credential().map_err(|err| err.to_string()))
@@ -195,51 +192,4 @@ pub async fn connection_forget_host(
     .await;
     crate::desktop::refresh_tray(&app);
     Ok(remote.status())
-}
-
-#[tauri::command]
-pub async fn connection_use(
-    app: AppHandle,
-    remote: State<'_, Remote>,
-    mode: String,
-) -> Result<Connection, String> {
-    let _lock = remote.actions.lock().await;
-    let target_id = match mode.as_str() {
-        "local" => LOCAL_HOST_ID.to_owned(),
-        "remote" => {
-            let state = remote.state.lock().expect("remote state");
-            let current = resolved_active_host_id(&state.saved);
-            if current != LOCAL_HOST_ID {
-                current.to_owned()
-            } else {
-                state
-                    .saved
-                    .hosts
-                    .first()
-                    .map(|h| h.id.clone())
-                    .ok_or_else(|| "还没有与远程主机配对".to_owned())?
-            }
-        }
-        _ => return Err("连接模式无效".into()),
-    };
-    if remote.switch_host_state(&target_id)? {
-        crate::desktop::refresh_tray(&app);
-    }
-    Ok(remote.status())
-}
-
-#[tauri::command]
-pub async fn connection_reconnect(
-    app: AppHandle,
-    remote: State<'_, Remote>,
-) -> Result<Connection, String> {
-    connection_reconnect_host(app, remote, None).await
-}
-
-#[tauri::command]
-pub async fn connection_forget(
-    app: AppHandle,
-    remote: State<'_, Remote>,
-) -> Result<Connection, String> {
-    connection_forget_host(app, remote, None).await
 }

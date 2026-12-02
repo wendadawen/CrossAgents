@@ -1,7 +1,4 @@
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
 use serde::de::DeserializeOwned;
@@ -15,10 +12,7 @@ use super::{
         clean_host_name, client_headers, delete_credential_bg, normalize_os, persist_saved,
         resolved_active_host_id,
     },
-    types::{
-        AgentsPayload, HubInfoPayload, LOCAL_HOST_ID, LandedState, QuestionsPayload, RunsPayload,
-        SetHubNameBody, default_local_id,
-    },
+    types::{HubInfoPayload, LOCAL_HOST_ID, SetHubNameBody, default_local_id},
 };
 
 const POLL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -83,94 +77,6 @@ pub(super) fn extract_info_machine(
     (os, hostname)
 }
 
-pub(super) fn compute_fallback_waiting(
-    questions: &QuestionsPayload,
-    runs: &RunsPayload,
-) -> u32 {
-    let mut seen_items = HashSet::new();
-    let mut approval_run_ids = HashSet::new();
-    let mut open_non_notice: u32 = 0;
-
-    for item in &questions.items {
-        let is_open = item
-            .status
-            .as_deref()
-            .is_some_and(|status| status.eq_ignore_ascii_case("open"));
-        if !is_open {
-            continue;
-        }
-        if item
-            .action
-            .as_deref()
-            .is_some_and(|action| action.eq_ignore_ascii_case("approval"))
-            && item.task_id.as_deref().is_none_or(str::is_empty)
-            && let Some(run_id) = item.run_id.as_deref().filter(|id| !id.is_empty())
-        {
-            approval_run_ids.insert(run_id);
-        }
-        if item
-            .kind
-            .as_deref()
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("notice"))
-        {
-            continue;
-        }
-        if item.id.is_empty() || seen_items.insert(item.id.as_str()) {
-            open_non_notice = open_non_notice.saturating_add(1);
-        }
-    }
-
-    let mut waiting_runs: u32 = 0;
-    for run in &runs.runs {
-        let plan_approval = run
-            .config
-            .policy
-            .plan_approval
-            .as_deref()
-            .unwrap_or("required");
-        let awaits_plan = run.status.eq_ignore_ascii_case("awaiting_approval")
-            && plan_approval.eq_ignore_ascii_case("required")
-            && !run.config.auto_approve
-            && !approval_run_ids.contains(run.id.as_str());
-        let is_landed = run.landed.as_ref().is_some_and(LandedState::is_landed);
-        let awaits_merge = run.status.eq_ignore_ascii_case("completed")
-            && !is_landed
-            && !run.in_place
-            && !run.nothing_to_land;
-        if awaits_plan || awaits_merge {
-            waiting_runs = waiting_runs.saturating_add(1);
-        }
-    }
-
-    open_non_notice.saturating_add(waiting_runs)
-}
-
-pub(super) fn compute_fallback_running(runs: &RunsPayload, agents: &AgentsPayload) -> u32 {
-    let running_runs = u32::try_from(
-        runs.runs
-            .iter()
-            .filter(|run| {
-                run.status.eq_ignore_ascii_case("planning")
-                    || run.status.eq_ignore_ascii_case("running")
-            })
-            .count(),
-    )
-    .unwrap_or(u32::MAX);
-    let busy_agents = u32::try_from(
-        agents
-            .agents
-            .iter()
-            .filter(|agent| {
-                agent.archived_at.is_none()
-                    && (agent.status.eq_ignore_ascii_case("running")
-                        || agent.status.eq_ignore_ascii_case("starting"))
-            })
-            .count(),
-    )
-    .unwrap_or(u32::MAX);
-    running_runs.max(busy_agents)
-}
-
 pub(super) async fn poll_hub_stats(
     client: &Client,
     hub: &Hub,
@@ -178,41 +84,9 @@ pub(super) async fn poll_hub_stats(
 ) -> Result<HostStats, PollError> {
     let (info, rtt_ms) = fetch_typed::<HubInfoPayload>(client, hub, "/v1/info").await?;
     let (os, raw_host) = extract_info_machine(&info);
-
-    if let Some(summary) = info.summary {
-        return Ok(HostStats {
-            os: os.or(prev.os),
-            raw_host: raw_host.or_else(|| prev.raw_host.clone()),
-            rtt_ms: Some(rtt_ms),
-            waiting_count: summary.waiting_count,
-            running_count: summary.running_count,
-        });
-    }
-
-    let (questions_res, runs_res, agents_res) = tokio::join!(
-        fetch_typed::<QuestionsPayload>(client, hub, "/v1/questions"),
-        fetch_typed::<RunsPayload>(client, hub, "/v1/runs"),
-        fetch_typed::<AgentsPayload>(client, hub, "/v1/agents"),
-    );
-    if matches!(questions_res, Err(PollError::Unauthorized))
-        || matches!(runs_res, Err(PollError::Unauthorized))
-        || matches!(agents_res, Err(PollError::Unauthorized))
-    {
-        return Err(PollError::Unauthorized);
-    }
-
-    let questions = questions_res.ok().map(|(v, _)| v);
-    let runs = runs_res.ok().map(|(v, _)| v);
-    let agents = agents_res.ok().map(|(v, _)| v);
-
-    let waiting_count = match (&questions, &runs) {
-        (Some(q), Some(r)) => compute_fallback_waiting(q, r),
-        _ => prev.waiting_count,
-    };
-    let running_count = match (&runs, &agents) {
-        (Some(r), Some(a)) => compute_fallback_running(r, a),
-        _ => prev.running_count,
-    };
+    let (waiting_count, running_count) = info
+        .summary
+        .map_or((0, 0), |summary| (summary.waiting_count, summary.running_count));
 
     Ok(HostStats {
         os: os.or(prev.os),

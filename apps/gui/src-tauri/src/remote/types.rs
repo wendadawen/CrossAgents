@@ -10,7 +10,7 @@ pub(super) fn default_local_id() -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Target {
+pub(super) struct Target {
     pub(super) host: String,
 }
 
@@ -32,19 +32,13 @@ pub(super) struct Link {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Pairing {
+pub(super) struct Pairing {
     pub(super) target: Target,
     #[serde(flatten)]
     pub(super) route: Route,
     pub(super) device_name: String,
     pub(super) device_id: String,
     pub(super) paired_at: String,
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct SavedV1 {
-    pub remote: bool,
-    pub pairing: Option<Pairing>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -75,14 +69,12 @@ impl Default for Saved {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tunnel {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Tunnel {
     pub(super) status: &'static str,
     pub(super) local_port: Option<u16>,
     pub(super) reason: Option<String>,
     pub(super) stopped: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) path: Option<&'static str>,
 }
 
@@ -142,13 +134,10 @@ pub struct HostSummary {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Connection {
-    pub(super) mode: &'static str,
     pub(super) bundled_hub: bool,
     pub(super) active_host_id: String,
     pub(super) hosts: Vec<HostSummary>,
     pub(super) default_device_name: String,
-    pub(super) remote: Option<Pairing>,
-    pub(super) tunnel: Option<Tunnel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) revoked_notice: Option<String>,
 }
@@ -206,83 +195,4 @@ pub(super) struct HubActivitySummaryPayload {
 pub(super) struct HubInfoPayload {
     pub machine: Option<HubMachinePayload>,
     pub summary: Option<HubActivitySummaryPayload>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct QuestionsPayload {
-    pub items: Vec<HumanItemPayload>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct HumanItemPayload {
-    pub id: String,
-    pub kind: Option<String>,
-    pub status: Option<String>,
-    pub action: Option<String>,
-    pub run_id: Option<String>,
-    pub task_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct RunsPayload {
-    pub runs: Vec<RunPayload>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct RunPolicyPayload {
-    pub plan_approval: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct RunConfigPayload {
-    pub auto_approve: bool,
-    pub policy: RunPolicyPayload,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
-pub(super) enum LandedState {
-    Bool(bool),
-    Details(LandedDetails),
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct LandedDetails {}
-
-impl LandedState {
-    pub(super) fn is_landed(&self) -> bool {
-        match self {
-            Self::Bool(landed) => *landed,
-            Self::Details(_) => true,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct RunPayload {
-    pub id: String,
-    pub status: String,
-    pub config: RunConfigPayload,
-    pub landed: Option<LandedState>,
-    pub in_place: bool,
-    pub nothing_to_land: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct AgentsPayload {
-    pub agents: Vec<AgentPayload>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct AgentPayload {
-    pub status: String,
-    pub archived_at: Option<String>,
 }

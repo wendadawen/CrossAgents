@@ -5,7 +5,7 @@ use reqwest::{RequestBuilder, Url};
 
 use crate::Hub;
 
-use super::types::{LOCAL_HOST_ID, Route, Saved, SavedHost, SavedV1, default_local_id};
+use super::types::{LOCAL_HOST_ID, Route, Saved, default_local_id};
 
 static DEVICE_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z").expect("device name regex"));
@@ -43,7 +43,7 @@ pub(super) fn strip_mdns_suffix(raw: &str) -> String {
     s.to_owned()
 }
 
-pub(crate) fn clean_host_name(alias: Option<&str>, raw_host: &str) -> String {
+pub(super) fn clean_host_name(alias: Option<&str>, raw_host: &str) -> String {
     if let Some(alias) = normalize_alias(alias) {
         return alias;
     }
@@ -85,41 +85,11 @@ pub(super) fn normalize_saved(mut saved: Saved) -> Saved {
     saved
 }
 
-pub(super) fn migrate_v1(v1: SavedV1) -> Saved {
-    match v1.pairing {
-        Some(pairing) => {
-            let id = pairing.device_id.clone();
-            let active_host_id = if v1.remote {
-                id.clone()
-            } else {
-                default_local_id()
-            };
-            Saved {
-                active_host_id,
-                local_alias: None,
-                hosts: vec![SavedHost {
-                    id,
-                    alias: None,
-                    pairing,
-                }],
-            }
-        }
-        None => Saved::default(),
-    }
-}
-
-pub(super) fn load_or_migrate_saved(v2_file: &Path, v1_file: &Path) -> Saved {
-    if let Ok(bytes) = fs::read(v2_file)
+pub(super) fn load_saved(file: &Path) -> Saved {
+    if let Ok(bytes) = fs::read(file)
         && let Ok(saved) = serde_json::from_slice::<Saved>(&bytes)
     {
         return normalize_saved(saved);
-    }
-    if let Ok(bytes) = fs::read(v1_file)
-        && let Ok(v1) = serde_json::from_slice::<SavedV1>(&bytes)
-    {
-        let migrated = normalize_saved(migrate_v1(v1));
-        let _ = persist_saved(v2_file, &migrated);
-        return migrated;
     }
     Saved::default()
 }
@@ -238,7 +208,7 @@ pub(super) fn loopback(port: u16) -> Url {
     Url::parse(&format!("http://127.0.0.1:{port}")).expect("valid loopback port")
 }
 
-pub(crate) fn client_os() -> &'static str {
+pub(super) fn client_os() -> &'static str {
     if cfg!(windows) {
         "windows"
     } else {

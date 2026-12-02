@@ -3,8 +3,6 @@ mod pool;
 mod state;
 mod store;
 mod supervisor;
-#[cfg(test)]
-mod tests;
 mod tunnel;
 mod types;
 
@@ -18,18 +16,11 @@ use tauri::{AppHandle, Manager};
 use crate::Hub;
 
 pub use commands::*;
-#[cfg(test)]
-pub(crate) use store::clean_host_name;
 pub(crate) use store::client_headers;
-#[allow(unused_imports)]
-pub(crate) use store::client_os;
-#[allow(unused_imports)]
-pub use types::{Connection, HostSummary, Target};
+pub use types::Connection;
 
 use state::{Runtime, build_connection};
-use store::{
-    clean_host_name as format_host_name, load_or_migrate_saved, loopback, resolved_active_host_id,
-};
+use store::{clean_host_name as format_host_name, load_saved, loopback, resolved_active_host_id};
 use types::{HubInfoPayload, LOCAL_HOST_ID, Tunnel};
 
 pub struct Remote {
@@ -42,8 +33,7 @@ pub struct Remote {
 impl Remote {
     pub fn from_dir(dir: &Path) -> Self {
         let file = dir.join("remote-v2.json");
-        let v1_file = dir.join("remote-v1.json");
-        let saved = load_or_migrate_saved(&file, &v1_file);
+        let saved = load_saved(&file);
         let (active_switch_tx, _) = tokio::sync::watch::channel(0u64);
         Self {
             file,
@@ -191,3 +181,6 @@ impl Remote {
         resolved_active_host_id(&state.saved) != LOCAL_HOST_ID
     }
 }
+
+#[cfg(test)]
+mod tests;

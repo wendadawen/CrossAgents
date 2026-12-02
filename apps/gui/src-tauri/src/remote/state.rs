@@ -82,7 +82,6 @@ pub(super) struct Runtime {
 
 pub(super) fn build_connection(state: &Runtime) -> Connection {
     let active_id = resolved_active_host_id(&state.saved).to_owned();
-    let is_remote = active_id != LOCAL_HOST_ID;
     let local_raw = state
         .local
         .stats
@@ -157,21 +156,11 @@ pub(super) fn build_connection(state: &Runtime) -> Connection {
         });
     }
 
-    let active_remote = is_remote
-        .then(|| state.saved.hosts.iter().find(|h| h.id == active_id))
-        .flatten();
     Connection {
-        mode: if is_remote { "remote" } else { "local" },
         bundled_hub: true,
         active_host_id: active_id,
         hosts,
         default_device_name: default_device_name(),
-        remote: active_remote
-            .map(|h| h.pairing.clone())
-            .or_else(|| state.saved.hosts.first().map(|h| h.pairing.clone())),
-        tunnel: active_remote
-            .and_then(|h| state.hosts.get(&h.id))
-            .map(|r| r.tunnel.clone()),
         revoked_notice: state.revoked_notice.clone(),
     }
 }
@@ -330,44 +319,18 @@ impl Remote {
         Ok((removed, active_changed))
     }
 
-    pub(super) fn resolve_reconnect_target(
-        &self,
-        host_id: Option<&str>,
-    ) -> Result<Option<SavedHost>, String> {
-        let state = self.state.lock().expect("remote state");
-        match host_id {
-            Some(LOCAL_HOST_ID) => Ok(None),
-            Some(id) => state
-                .saved
-                .hosts
-                .iter()
-                .find(|h| h.id == id)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| "找不到指定主机".into()),
-            None => {
-                let active_id = resolved_active_host_id(&state.saved);
-                if active_id != LOCAL_HOST_ID {
-                    Ok(state.saved.hosts.iter().find(|h| h.id == active_id).cloned())
-                } else {
-                    Ok(state.saved.hosts.first().cloned())
-                }
-            }
+    pub(super) fn resolve_reconnect_target(&self, host_id: &str) -> Result<Option<SavedHost>, String> {
+        if host_id == LOCAL_HOST_ID {
+            return Ok(None);
         }
-    }
-
-    pub(super) fn resolve_forget_target(&self, host_id: Option<&str>) -> Result<Option<String>, String> {
         let state = self.state.lock().expect("remote state");
-        match host_id {
-            Some(id) => Ok(Some(id.to_owned())),
-            None => {
-                let active_id = resolved_active_host_id(&state.saved);
-                if active_id != LOCAL_HOST_ID {
-                    Ok(Some(active_id.to_owned()))
-                } else {
-                    Ok(state.saved.hosts.first().map(|h| h.id.clone()))
-                }
-            }
-        }
+        state
+            .saved
+            .hosts
+            .iter()
+            .find(|h| h.id == host_id)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| "找不到指定主机".into())
     }
 }
