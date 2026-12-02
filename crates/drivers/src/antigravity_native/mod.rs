@@ -1181,7 +1181,7 @@ mod tests {
                 permissions: None,
                 command: None,
                 instructions: None,
-                env: vec![],
+                env: vec![(crossagents_core::EGRESS_ENV.into(), "allow_direct".into())],
                 events,
                 context_windows: Default::default(),
             },
@@ -1271,7 +1271,7 @@ mod tests {
         let log = dir.path().join("log.txt");
         let (mut spec, _) = spec(dir.path());
         spec.agent.model = None;
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true},"sessionCapabilities":{"resume":{},"close":{}}}}}"#;
         let resume = r#"{"jsonrpc":"2.0","id":2,"result":{}}"#;
         let prompt_result = r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#;
@@ -1360,7 +1360,7 @@ fi
         let log = dir.path().join("log.txt");
         let (mut spec, mut events) = spec(dir.path());
         spec.instructions = Some("be brief".into());
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
         let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
         let session = driver.open(spec).await.unwrap();
@@ -1418,7 +1418,7 @@ fi
         let log = dir.path().join("log.txt");
         let (mut spec, _events) = spec(dir.path());
         spec.permission = PermissionPolicy::Deny;
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
         let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
         let session = driver.open(spec).await.unwrap();
@@ -1435,7 +1435,7 @@ fi
         let log = dir.path().join("log.txt");
         let (mut spec, _events) = spec(dir.path());
         spec.permission = PermissionPolicy::Guard;
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
         let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
         let session = driver.open(spec).await.unwrap();
@@ -1452,7 +1452,7 @@ fi
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("log.txt");
         let (mut spec, mut events) = spec(dir.path());
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
         let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
         let session = driver.resume("conv-9", spec).await.unwrap();
@@ -1632,7 +1632,7 @@ cat >/dev/null
         let (mut spec, _events) = spec(dir.path());
         spec.agent.model = Some("gemini-4-neon-xhigh".into());
         spec.agent.config = json!({ "effort": "medium" });
-        spec.env = vec![("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string())];
+        spec.env.push(("CROSSAGENTS_AGY_TEST_LOG".into(), log.display().to_string()));
         let command = mock_cli(dir.path(), &stream_for(true), &stream_for(false));
         let driver = AntigravityDriver::new("antigravity", Cli::at(command), vec![]);
         let session = driver.open(spec).await.unwrap();
