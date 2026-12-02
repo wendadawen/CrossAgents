@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatTitle, effortLabel, effortLevels, effortOf, groupModels, modelFamily, prettyModel, resolvedEnabledSet, selectAll, selectNone, selectOnly, shortModelLabel, speedKept, speedLabel, speedOf, speedsOf, toggleModels, vendorLabel, workerModelFor } from "./models.ts";
+import { chatTitle, effortOf, groupModels, modelFamily, prettyModel, shortModelLabel, speedOf, vendorLabel, workerModelFor } from "./models.ts";
+import { effortLabel, effortLevels, resolvedEnabledSet, selectAll, selectNone, selectOnly, speedKept, speedLabel, speedsOf, toggleModels } from "./modelSelection.ts";
 
 test("models fall into their family, whatever gateway prefix they carry", () => {
   const family = (m: string) => modelFamily(m).key;

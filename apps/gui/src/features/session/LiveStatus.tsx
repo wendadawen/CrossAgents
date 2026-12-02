@@ -6,7 +6,7 @@ import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { useDelivery, usePulse } from "../../state/activity";
 import { useSpeakerName } from "../../state/agents";
 import { reasonText } from "../../lib/delivery";
-import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workGroups";
+import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workLive";
 import { LiveExtras, quietBaseline } from "../../views/widgets/liveTurn";
 import { openTool } from "../../state/panes";
 import { PersonMessage } from "../../views/SessionMessage";

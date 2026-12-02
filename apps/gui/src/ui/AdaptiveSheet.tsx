@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackHandler } from "../lib/useBackHandler";
 import { usePlatform } from "../platform";
-import "../ui/AdaptiveSheet.module.css";
+import "./AdaptiveSheet.module.css";
 
 const SHEET_EXIT_MS = 190;
 

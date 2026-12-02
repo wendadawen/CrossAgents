@@ -3,7 +3,8 @@ import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { Work } from "@bindings/Work";
 import { replacePinned } from "../lib/pins";
-import { agent, ago, clone, emptyHub, planned, run, uid } from "./fixtures";
+import { agent, ago, clone, emptyHub, uid } from "./fixtures";
+import { planned, run } from "./transcriptFixtures";
 import type { Step } from "./MockBridge";
 import type { MockState } from "./mockState";
 

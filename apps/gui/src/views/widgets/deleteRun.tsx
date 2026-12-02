@@ -9,6 +9,7 @@ import { ACTIVE_RUN } from "../../state/runTree";
 import { ApiError, api, errorText } from "../../api";
 import { ErrorBox } from "../../ui";
 import { agentName } from "../../lib/text";
+import { useEscapeKey } from "../../lib/useEscapeKey";
 import { useAgents } from "../../state/agents";
 export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClose: () => void }) {
   const { run } = detail;
@@ -27,6 +28,8 @@ export function DeleteRunDialog({ detail, onClose }: { detail: RunDetail; onClos
   const [files, setFiles] = useState<string[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  useEscapeKey(!busy, onClose);
 
   async function remove(force: boolean) {
     setBusy(true);

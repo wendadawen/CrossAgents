@@ -30,6 +30,18 @@ export function normalizeMirrorPrefix(raw: string): string | null {
     return null;
   }
   if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+  const authority = trimmed.split("://")[1]?.split(/[/?#]/)[0] ?? "";
+  if (
+    authority.includes("@") ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    trimmed.includes("?") ||
+    trimmed.includes("#")
+  ) {
+    return null;
+  }
   return parsed.toString().replace(/\/+$/, "") + "/";
 }
 

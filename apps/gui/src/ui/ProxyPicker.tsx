@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { AdaptiveSheet } from "../shell/AdaptiveSheet";
+import { AdaptiveSheet } from "./AdaptiveSheet";
 
 export type ProxyChoice = {
   /** `""` for the follow-the-default choice. */

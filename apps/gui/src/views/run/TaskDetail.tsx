@@ -6,7 +6,7 @@ import { taskTone } from "../../lib/status";
 import { agentName, sessionHref } from "../../lib/text";
 import { full as time, when as ago } from "../../lib/time";
 import { TaskChanges } from "../widgets/TaskChanges";
-import { FileScopeProvider, Prose } from "../widgets/Prose";
+import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { ErrorBox, StatusChip } from "../../ui";
 import { SpecView } from "./PlanTasks";
 import { useRun } from "./useRun";

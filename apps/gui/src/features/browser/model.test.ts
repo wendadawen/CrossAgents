@@ -3,25 +3,29 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { observeWebviewOcclusion } from "./nativeWebview.ts";
 import {
-  addressBarValue,
-  browserUrl,
   canGoBack,
   canGoForward,
   createHistory,
+  pushHistory,
+  stepHistory,
+} from "./historyModel.ts";
+import {
+  addressBarValue,
+  browserUrl,
   formatFailLoadError,
   hostLabel,
   isChromeTab,
   isExternalHttpUrl,
   isHtmlPath,
   pageName,
+  tabIdFromValue,
+} from "./model.ts";
+import {
   parseBrowserRequest,
-  pushHistory,
   refOf,
   resolveRequestedUrl,
-  stepHistory,
-  tabIdFromValue,
   tabInfoOf,
-} from "./model.ts";
+} from "./requestModel.ts";
 
 test("browserUrl normalizes typed URLs and preserves allowed schemes", () => {
   assert.equal(browserUrl("   "), null);

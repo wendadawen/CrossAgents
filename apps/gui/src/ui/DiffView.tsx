@@ -1,7 +1,8 @@
 // Diffs as the GUI shows them: the "+12 −4" stat and unified diffs, one block per file.
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { diffStat, type DiffFile, type DiffLine } from "../../lib/diff";
+import { diffStat, type DiffFile, type DiffLine } from "../lib/diff";
+import styles from "./DiffView.module.css";
 
 export function ChangeStat({ files }: { files: { added: number; removed: number }[] }) {
   const { added, removed } = diffStat(files);
@@ -44,7 +45,7 @@ export function DiffView({ files, focus, review, onOpenFile }: { files: DiffFile
             ) : (
               <span className="mono">{file.path || "（未命名）"}</span>
             )}
-            <span className="row" style={{ gap: 8 }}>
+            <span className={`row ${styles.actions}`}>
               <ChangeStat files={[file]} />
               {review && file.path && (
                 <button className="link tiny" onClick={() => review.onFile(file.path)} title="对整个文件提意见">

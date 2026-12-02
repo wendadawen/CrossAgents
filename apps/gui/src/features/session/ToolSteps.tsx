@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Image as ImageIcon } from "lucide-react";
-import { ChangeStat } from "../../views/widgets/diffview";
+import { ChangeStat } from "../../ui/DiffView";
 import { parseDiff, tailLines } from "../../lib/diff";
 import { firstLine } from "../../lib/text";
 import { toolChanges, toolError, toolFailed, toolShowsStat } from "../../lib/toolcall";
 import { extractToolImagePaths, extractToolImages } from "../../lib/toolimages";
-import { duration, failed, stepLine, type Step } from "../../lib/workGroups";
+import { failed, stepLine, type Step } from "../../lib/workGroups";
 import { StepProducts } from "../../views/widgets/stepproducts";
 import { Icon, OneLine } from "../../ui";
 import { needsToolDetail, summarizeProcessSteps } from "./model";
-import { ToolDetailView } from "./ToolDetailView";
+import { ToolDetailView, formatStepDuration as took } from "./ToolDetailView";
 import type { ToolCall } from "./types";
 import styles from "./Session.module.css";
 
@@ -17,7 +17,6 @@ export { ActionCard } from "./ActionCard";
 export { ToolDetailView } from "./ToolDetailView";
 
 const LIVE_LINES = 4;
-const took = (ms: number) => (ms < 1000 ? `${ms}ms` : duration(ms));
 
 /** A run of tool calls, commands, file reads and reasoning: folded to one 「过程」 entry. */
 export function Steps({

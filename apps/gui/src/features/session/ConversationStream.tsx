@@ -8,7 +8,7 @@ import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { entryAt, entryKey } from "../../lib/transcriptFold";
 import type { WorkDecision } from "../../lib/workNotes";
-import { AgentImageContext, FileScopeProvider, useFileScope } from "../../views/widgets/Prose";
+import { AgentImageContext, FileScopeProvider, useFileScope } from "../../ui/Prose";
 import { ScrollThumb } from "../../shell/scrollthumb";
 import { TurnMap, type MapEntry } from "../../views/widgets/turnmap";
 import {

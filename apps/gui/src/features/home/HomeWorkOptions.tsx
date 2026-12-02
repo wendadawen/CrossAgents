@@ -1,15 +1,11 @@
-// What a new work group is set up with, behind the options button on the home page: what its
-// teammates may do, and who the teammates are. The Leader, the request and 托管 are in the
-// composer itself; the form keeps everything here in the page's state so one
-// submit reads it (Home.tsx). Explanations are tooltips; the form itself keeps short words.
-
 import type { PluginInfo } from "@bindings/PluginInfo";
-import type { PermissionChoice } from "../lib/permission";
-import type { Member } from "../lib/team";
-import { PermissionPicks } from "./widgets/permissionPicks";
-import { TeamDraftEditor } from "./widgets/team";
+import type { PermissionChoice } from "../../lib/permission";
+import type { Member } from "../../lib/team";
+import { PermissionPicks } from "../../views/widgets/permissionPicks";
+import { TeamDraftEditor } from "../../views/widgets/team";
 import styles from "./HomeWorkOptions.module.css";
 
+/** Work-group permission and team draft options tucked behind the Home composer's options toggle. */
 export function HomeWorkOptions({
   plugins,
   permission,

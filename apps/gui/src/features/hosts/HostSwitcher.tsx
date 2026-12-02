@@ -19,7 +19,7 @@ import type { HostSummary } from "../../state/hostTypes";
 import { isMac } from "../../lib/shortcuts";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { useHosts } from "../../lib/useHosts";
-import { OsIcon } from "../../views/widgets/osIcon";
+import { OsIcon } from "../../ui/OsIcon";
 import { usePlatform } from "../../platform";
 import { navigate } from "../../state/router";
 import { getVisualViewportBox, placeFloating, type Placement } from "../../ui/floating";

@@ -8,6 +8,7 @@ import "./styles/prose.css";
 import "./styles/v3.css";
 import { StrictMode, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
+import { installProseRuntime } from "./app/proseRuntime";
 import { App } from "./App";
 import { startActivity } from "./state/activity";
 import type { RemoteClientBridge, RemoteClientSnapshot, RemotePairingRecord } from "./bridge";
@@ -17,6 +18,7 @@ import { startTheme } from "./lib/theme";
 import { startPhoneViewport } from "./platform/viewport";
 import { installTauriBridge } from "./tauriBridge";
 
+installProseRuntime();
 startPhoneViewport();
 
 function RemoteAppShell({

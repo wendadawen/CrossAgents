@@ -3,6 +3,7 @@
 // phone, a robot head, and a generic computer for anything else. Colour follows `currentColor`.
 
 import type { DeviceOs } from "@bindings/DeviceOs";
+import styles from "./OsIcon.module.css";
 
 export type OsKind = DeviceOs;
 
@@ -22,7 +23,7 @@ export function OsIcon({ os, size = 14 }: { os?: string; size?: number }) {
   const kind: OsKind = os && os in OS_NAMES ? (os as OsKind) : "other";
   const name = OS_NAMES[kind];
   return (
-    <svg className={`os-icon os-${kind}`} width={size} height={size} viewBox="0 0 16 16" fill="currentColor" role="img" aria-label={name} style={{ flexShrink: 0 }}>
+    <svg className={`os-icon os-${kind} ${styles.icon}`} width={size} height={size} viewBox="0 0 16 16" fill="currentColor" role="img" aria-label={name}>
       <title>{name}</title>
       {kind === "windows" && (
         <>

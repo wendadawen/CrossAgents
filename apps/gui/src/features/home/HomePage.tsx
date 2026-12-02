@@ -1,53 +1,15 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-import type { Agent } from "@bindings/Agent";
-import { api, errorText } from "../../api";
-import { useAgents } from "../../state/agents";
-import { upsertAgentInCache, useHubInfo, usePlugins } from "../../state/hub";
 import { t } from "../../lib/i18n";
-import { isImeEvent } from "../../lib/ime";
-import { accountOf, effortOf, speedOf } from "../../lib/models";
-import { PERMISSION_OPTIONS, type PermissionChoice } from "../../lib/permission";
-import { PRESETS } from "../../lib/policy";
-import { useQuota } from "../../lib/quotaStore";
-import { reasoningChoices, reasoningText } from "../../lib/reasoning";
-import type { Choice } from "../../lib/team";
-import { mentionsFor, useMention } from "../../views/widgets/mention";
-import { sameChoice, useModelChoices } from "../../views/widgets/modelChoices";
-import { sendMessage } from "../../state/outbox";
-import { permissionMenuItems } from "../../views/widgets/permissionPicks";
 import { usePlatform } from "../../platform";
-import { reasoningFooter } from "../../views/widgets/reasoningRows";
-import { RemoteDirPicker } from "../../views/widgets/RemoteDirPicker";
 import { replaceNavigate } from "../../state/router";
-import { createAgentOn } from "../../state/teamAgents";
 import { ErrorBox } from "../../ui";
-import { useAutoHeight } from "../../views/composer/autoHeight";
-import { HomeWorkOptions } from "../../views/HomeWorkOptions";
-import { selectWorkspace, useSelectedWorkspace, useWorkspaces } from "../../state/workspace";
-import styles from "./Home.module.css";
+import { useAutoHeight } from "../../lib/autoHeight";
+import { RemoteDirPicker } from "../../ui/RemoteDirPicker";
 import "../../views/Session.module.css";
+import styles from "./Home.module.css";
 import { HomeComposer } from "./HomeComposer";
 import { HomeHero } from "./HomeHero";
-import { buildPresetMenuItems, buildWorkspaceMenuItems, wsDotClass } from "./homeMenus";
-import {
-  buildCreateRunPayload,
-  buildStartChatPayload,
-  buildWorkspaceList,
-  firstUsableChoice,
-  homeMissingNote,
-  isUsableChoice,
-  leadingModel,
-  matchSlashModel,
-  resolveHomeReady,
-  resolveManualPathLabels,
-  resolveReasoning,
-  resolveTeamSelection,
-  resolveWorkspaceContext,
-  type Lead,
-} from "./model";
-import { useHomeDraft } from "./useHomeDraft";
-import { sameWorkspacePath, useHomePath } from "./useHomePath";
-import { useHomePrefs } from "./useHomePrefs";
+import { HomeWorkOptions } from "./HomeWorkOptions";
+import { useHomeController } from "./useHomeController";
 
 /**
  * Start page, quiet like Claude Code's: a greeting and one composer. Where (a workspace) and
@@ -60,243 +22,27 @@ export function HomePage() {
   const narrow = layout === "narrow";
   const touch = input === "touch";
 
-  const agents = useAgents();
-  const hubInfo = useHubInfo();
-  const plugins = usePlugins();
-  const scope = useSelectedWorkspace();
-  const { list: all } = useWorkspaces();
-
-  const everyone = (agents.data ?? []).filter((a) => !a.archived_at);
-  const list = buildWorkspaceList({ all, agents: everyone });
-  const pathState = useHomePath({ scope, list });
-  const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, useManualPath, pickRemoteDir } = pathState;
-  const { current, fallbackScopePath, cwd, wsLabel } = resolveWorkspaceContext({ list, scope, folder });
-
-  const prefs = useHomePrefs();
-  const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
-
-  const here = everyone.filter((a) => !cwd || sameWorkspacePath(a.cwd, cwd));
-  const [chatPerm, setChatPerm] = useState<PermissionChoice>();
-  const [workPerm, setWorkPerm] = useState<PermissionChoice>();
-  const [options, setOptions] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const { request, setRequest, draftNote, files, clearDraft, uploads, deliverInitialChat } = useHomeDraft(setError);
-  const ref = useRef<HTMLTextAreaElement>(null);
-
-  const { offered, modelMenu, choiceLabel, chipLabel } = useModelChoices(plugins.data, narrow);
-  const quota = useQuota();
-  const [chatWorktree, setChatWorktree] = useState(false);
-
-  const quotaAccounts = quota.data?.accounts;
-  const fallbackChoice = firstUsableChoice(offered, quotaAccounts);
-  const lead: Lead | undefined = picked && isUsableChoice(picked, offered, quotaAccounts) ? picked : fallbackChoice;
-  const chatModel: Choice | undefined = chatPick && isUsableChoice(chatPick, offered, quotaAccounts) ? chatPick : fallbackChoice;
-  const ready = resolveHomeReady({ busy, request, mode, chatModel, lead, where: cwd });
-
-  const { effortOn, effort, speedOn, speed, activeChoice, activePlugin } = resolveReasoning({
-    plugins: plugins.data,
-    mode,
-    chatModel,
-    lead,
-    effortPick,
-    speedPick,
-  });
-  const chatPermission: PermissionChoice = chatPerm ?? null;
-  const { defaults, team } = resolveTeamSelection({
-    teamPick,
-    activeChoice,
-    plugins: plugins.data,
-    offered,
-    quotaAccounts,
-  });
-
-  async function withReasoning(agent: Agent, nextEffort: string | undefined, nextSpeed: string | undefined): Promise<Agent> {
-    const newEffort = nextEffort && effortOf(agent.config) !== nextEffort ? nextEffort : undefined;
-    const newSpeed = nextSpeed && speedOf(agent.config) !== nextSpeed ? nextSpeed : undefined;
-    if (!newEffort && !newSpeed) return agent;
-    const updated = await api.setModel(agent.id, agent.model, newEffort, newSpeed);
-    upsertAgentInCache(updated);
-    return updated;
-  }
-
-  useAutoHeight(ref, 320, [request]);
-
-  async function agentFor(
-    choice: Choice,
-    dir: string,
-    agentEffort?: string,
-    reuse = true,
-    permission?: PermissionChoice,
-    agentSpeed?: string,
-  ): Promise<Agent> {
-    const { plugin, model, account } = choice;
-    const found = reuse && everyone.find((a) => a.plugin === plugin && a.model === model && accountOf(a) === account && sameWorkspacePath(a.cwd, dir));
-    if (found) return withReasoning(found, agentEffort, agentSpeed);
-    const created = await createAgentOn(choice, dir, agentEffort, permission, agentSpeed);
-    upsertAgentInCache(created);
-    return created;
-  }
-
-  async function startChat() {
-    if (!ready) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const typed = request.trim();
-      const slash = matchSlashModel(typed, offered, chatModel);
-      if (slash) {
-        if (slash.kind === "open") {
-          setRequest("");
-          openModelMenu();
-        } else if (slash.kind === "pick") {
-          setChatPick(slash.choice);
-          setRequest("");
-        } else {
-          setError(`找不到匹配「${slash.query}」的模型`);
-        }
-        return;
-      }
-      if (!chatModel) return;
-      const directed = leadingModel(typed, offered, chatModel);
-      const choice = directed?.choice ?? chatModel;
-      const text = directed?.rest || typed;
-      const sameModel = !directed || (directed.choice.plugin === chatModel.plugin && directed.choice.model === chatModel.model);
-      const payload = buildStartChatPayload({
-        choice,
-        text,
-        cwd,
-        effort: directed && directed.choice.plugin !== chatModel.plugin ? undefined : effort,
-        speed: sameModel ? speed : undefined,
-        chatPermission,
-        chatWorktree,
-      });
-      const agent = await api.createAgent(payload);
-      await deliverInitialChat({
-        send: () => sendMessage(agent.id, text, { attachments: uploads(), takeBack: true }),
-        onSuccess: () => {
-          upsertAgentInCache(agent);
-          clearDraft();
-          replaceNavigate("s", agent.id);
-        },
-        onFailure: () => api.deleteAgent(agent.id),
-      });
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submit() {
-    if (mode === "chat") return startChat();
-    if (!ready || !lead || !cwd || !team.length) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const planner = await agentFor(lead, cwd, effort, false, undefined, speed);
-      const mates: Agent[] = [];
-      for (const m of team) mates.push(await agentFor(m, cwd, m.effort || undefined, false, workPerm ?? null, m.speed || undefined));
-      const run = await api.createRun(
-        buildCreateRunPayload({
-          request,
-          plannerId: planner.id,
-          teamIds: mates.map((a) => a.id),
-          attachments: uploads(),
-          preset,
-        }),
-      );
-      clearDraft();
-      if (run.work_id) replaceNavigate("work", run.work_id, run.id);
-      else replaceNavigate("s", run.planner);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (isImeEvent(e)) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void submit();
-    }
-  }
-
-  const browseTargetLabel = hubInfo.data?.machine?.hostname || "主机";
-  const browseTargetOs = hubInfo.data?.machine?.os;
-  const browseInitialPath = folder ?? current?.path ?? "";
-
-  const wsItems = buildWorkspaceMenuItems({
-    mode,
-    list,
-    folder,
-    currentKey: current?.key,
-    browseTargetLabel,
-    onClearWorkspace: () => {
-      setFolder(undefined);
-      selectWorkspace("");
-    },
-    onSelectWorkspaceKey: (key) => {
-      setFolder(undefined);
-      selectWorkspace(key);
-    },
-    onOpenDirPicker: () => setDirPickerOpen(true),
-    onOpenPathEntry: () => setPathEntry(true),
-  });
-
-  const presetNow = PRESETS.find((p) => p.key === preset) ?? PRESETS[0];
-  const presetItems = buildPresetMenuItems(preset, setPreset);
-  const chatPermNow = PERMISSION_OPTIONS.find((o) => o.value === chatPermission) ?? PERMISSION_OPTIONS[0];
-  const chatPermItems = permissionMenuItems({
-    value: chatPermission,
-    onChange: setChatPerm,
-    plugin: chatModel?.plugin,
-    header: t("home.permission"),
-  });
-
-  const leadItems = modelMenu((c) => sameChoice(lead, c), chooseLead);
-  const chatItems = modelMenu((c) => sameChoice(chatModel, c), setChatPick);
-  const choices = reasoningChoices(activePlugin, activeChoice?.model);
-  const pickVariant = (model: string) => {
-    if (!activeChoice) return;
-    const next = { ...activeChoice, model };
-    if (mode === "chat") setChatPick(next);
-    else chooseLead(next);
-  };
-  const reasoning = reasoningText(choices, { model: activeChoice?.model, effort: effortOn, speed: speedOn });
-  const effortFooter = reasoningFooter(choices, {
-    model: activeChoice?.model,
-    effort: effortOn,
-    speed: speedOn,
-    onEffort: setEffort,
-    onSpeed: setSpeed,
-    onVariant: pickVariant,
-  });
-
-  const mention = useMention(
-    ref,
-    setRequest,
-    mentionsFor(cwd ? here.filter((a) => !a.config || !(a.config as Record<string, unknown>).spawned_by_agent) : [], offered),
-  );
-  const missing = homeMissingNote({
-    agentsLoaded: !!agents.data,
-    pluginsLoaded: !!plugins.data,
-    offeredLength: offered.length,
+  const ctrl = useHomeController({
+    narrow,
     noModelsText: t("home.noModels"),
+    onChatCreated: (agentId) => replaceNavigate("s", agentId),
+    onRunCreated: (workId, runId, plannerId) => {
+      if (workId) replaceNavigate("work", workId, runId);
+      else replaceNavigate("s", plannerId);
+    },
   });
 
-  const dirPicker = dirPickerOpen ? (
+  useAutoHeight(ctrl.textareaRef, 320, [ctrl.request]);
+
+  const dirPicker = ctrl.dirPickerOpen ? (
     <RemoteDirPicker
-      label={browseTargetLabel}
-      os={browseTargetOs}
-      initialPath={browseInitialPath}
-      onSelect={pickRemoteDir}
-      onClose={() => setDirPickerOpen(false)}
+      label={ctrl.browseTargetLabel}
+      os={ctrl.browseTargetOs}
+      initialPath={ctrl.browseInitialPath}
+      onSelect={ctrl.pickRemoteDir}
+      onClose={() => ctrl.setDirPickerOpen(false)}
     />
   ) : null;
-  const manualLabels = resolveManualPathLabels(browseTargetLabel);
 
   return (
     <div className={`page ca-home-page ${styles.page}`}>
@@ -305,72 +51,72 @@ export function HomePage() {
         <HomeComposer
           narrow={narrow}
           touch={touch}
-          mode={mode}
-          onModeChange={setMode}
-          request={request}
-          onRequestChange={setRequest}
-          textareaRef={ref}
-          onKeyDown={(e) => mention.onKeyDown(e) || onKey(e)}
-          onSyncMention={mention.sync}
-          mentionMenu={mention.menu}
-          heldFiles={files.held}
-          onRemoveFile={files.remove}
-          onPaste={files.onPaste}
-          onDrop={files.onDrop}
-          onDragOver={files.onDragOver}
-          filesPicker={files.picker}
-          draftNote={draftNote}
-          pathEntry={pathEntry}
-          manualPath={manualPath}
-          onManualPathChange={setManualPath}
-          onUseManualPath={useManualPath}
-          onOpenDirPicker={() => setDirPickerOpen(true)}
-          onClosePathEntry={() => setPathEntry(false)}
-          manualPathPlaceholder={manualLabels.placeholder}
-          manualPathAriaLabel={manualLabels.ariaLabel}
+          mode={ctrl.mode}
+          onModeChange={ctrl.setMode}
+          request={ctrl.request}
+          onRequestChange={ctrl.setRequest}
+          textareaRef={ctrl.textareaRef}
+          onKeyDown={(e) => ctrl.mention.onKeyDown(e) || ctrl.onKey(e)}
+          onSyncMention={ctrl.mention.sync}
+          mentionMenu={ctrl.mention.menu}
+          heldFiles={ctrl.files.held}
+          onRemoveFile={ctrl.files.remove}
+          onPaste={ctrl.files.onPaste}
+          onDrop={ctrl.files.onDrop}
+          onDragOver={ctrl.files.onDragOver}
+          filesPicker={ctrl.files.picker}
+          draftNote={ctrl.draftNote}
+          pathEntry={ctrl.pathEntry}
+          manualPath={ctrl.manualPath}
+          onManualPathChange={ctrl.setManualPath}
+          onUseManualPath={ctrl.useManualPath}
+          onOpenDirPicker={() => ctrl.setDirPickerOpen(true)}
+          onClosePathEntry={() => ctrl.setPathEntry(false)}
+          manualPathPlaceholder={ctrl.manualLabels.placeholder}
+          manualPathAriaLabel={ctrl.manualLabels.ariaLabel}
           dirPicker={dirPicker}
-          chatModel={chatModel}
-          lead={lead}
-          chatItems={chatItems}
-          leadItems={leadItems}
-          chipLabel={chipLabel}
-          choiceLabel={choiceLabel}
-          reasoning={reasoning}
-          reasoningTitle={reasoning ? ` · ${reasoning}` : ""}
-          effortFooter={effortFooter}
-          modelOpenSignal={modelOpenSignal}
-          wsItems={wsItems}
-          wsLabel={wsLabel}
-          wsDotClass={wsLabel ? wsDotClass(folder ?? current?.path ?? fallbackScopePath ?? "") : undefined}
-          wsTitle={folder ?? current?.path ?? (mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
-          chatPermLabel={chatPermNow.short}
-          chatPermTitle={`${t("home.permission")} · ${chatPermNow.label}：${chatPermNow.hint}`}
-          chatPermItems={chatPermItems}
-          showWorktreeToggle={mode === "chat" && !!cwd}
-          chatWorktree={chatWorktree}
-          onChatWorktreeChange={setChatWorktree}
-          presetLabel={presetNow.label}
-          presetTitle={`托管 · ${presetNow.hint}`}
-          presetItems={presetItems}
-          options={options}
-          onToggleOptions={() => setOptions(!options)}
-          ready={ready}
-          onSubmit={() => void submit()}
+          chatModel={ctrl.chatModel}
+          lead={ctrl.lead}
+          chatItems={ctrl.chatItems}
+          leadItems={ctrl.leadItems}
+          chipLabel={ctrl.chipLabel}
+          choiceLabel={ctrl.choiceLabel}
+          reasoning={ctrl.reasoning}
+          reasoningTitle={ctrl.reasoning ? ` · ${ctrl.reasoning}` : ""}
+          effortFooter={ctrl.effortFooter}
+          modelOpenSignal={ctrl.modelOpenSignal}
+          wsItems={ctrl.wsItems}
+          wsLabel={ctrl.wsLabel}
+          wsDotClass={ctrl.wsLabel ? ctrl.wsDot : undefined}
+          wsTitle={ctrl.folder ?? ctrl.current?.path ?? ctrl.fallbackScopePath ?? (ctrl.mode === "chat" ? t("home.noProjectHint") : "团队在这个项目里做")}
+          chatPermLabel={ctrl.chatPermNow.short}
+          chatPermTitle={`${t("home.permission")} · ${ctrl.chatPermNow.label}：${ctrl.chatPermNow.hint}`}
+          chatPermItems={ctrl.chatPermItems}
+          showWorktreeToggle={ctrl.showWorktreeToggle}
+          chatWorktree={ctrl.chatWorktree}
+          onChatWorktreeChange={ctrl.setChatWorktree}
+          presetLabel={ctrl.presetNow.label}
+          presetTitle={`托管 · ${ctrl.presetNow.hint}`}
+          presetItems={ctrl.presetItems}
+          options={ctrl.options}
+          onToggleOptions={() => ctrl.setOptions(!ctrl.options)}
+          ready={ctrl.ready}
+          onSubmit={() => void ctrl.submit()}
         />
-        <div className="home-note">{missing ? <span>{missing}</span> : null}</div>
-        {options && mode === "run" && (
+        <div className="home-note">{ctrl.missing ? <span>{ctrl.missing}</span> : null}</div>
+        {ctrl.options && ctrl.mode === "run" && (
           <HomeWorkOptions
-            plugins={plugins.data}
-            permission={workPerm ?? null}
-            onPermission={setWorkPerm}
-            team={team}
-            fallback={defaults[0]}
-            onTeam={setTeam}
+            plugins={ctrl.pluginsData}
+            permission={ctrl.workPerm ?? null}
+            onPermission={ctrl.setWorkPerm}
+            team={ctrl.team}
+            fallback={ctrl.defaults[0]}
+            onTeam={ctrl.setTeam}
           />
         )}
-        {error && (
+        {ctrl.error && (
           <div className={styles.errorWrap}>
-            <ErrorBox error={error} />
+            <ErrorBox error={ctrl.error} />
           </div>
         )}
       </div>

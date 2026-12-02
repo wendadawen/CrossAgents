@@ -123,7 +123,7 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(pagesCss.includes("@container app (max-width: 719px)"), true);
   assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(pagesCss), true);
   assert.equal(/\.home-composer\s+\.bar\)\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
-  assert.equal(/background:\s*var\(--surface\)/.test(railCss.slice(railCss.indexOf(".phase-models-row > select"), railCss.indexOf(".phase-models-actions"))), false);
+  assert.equal(railCss.includes(".phase-models"), false);
 });
 
 test("network UI uses zero proxy jargon and lives inside unified ServicesSettingsPage", () => {
@@ -451,13 +451,13 @@ test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and
     assert.equal(/\?{4,}/.test(text), false, `${f} must not contain ???? placeholder copy`);
   }
 
-  const composerTsx = readGui("views/SessionComposer.tsx");
-  assert.equal(composerTsx.includes("e.target !== e.currentTarget"), false);
-  assert.equal(composerTsx.includes("input, textarea, select"), true);
+  const planDockTsx = readGui("views/composer/PlanDock.tsx");
+  assert.equal(planDockTsx.includes("e.target !== e.currentTarget"), false);
+  assert.equal(planDockTsx.includes("input, textarea, select"), true);
 
-  const homeTsx = readGui("features/home/HomePage.tsx");
-  assert.equal(homeTsx.includes("onFailure"), true);
-  assert.equal(homeTsx.includes("api.deleteAgent"), true);
+  const homeSubmitTs = readGui("features/home/useHomeSubmit.ts");
+  assert.equal(homeSubmitTs.includes("onFailure"), true);
+  assert.equal(homeSubmitTs.includes("api.deleteAgent"), true);
 
   assert.equal(existsSync(join(srcDir, "views/useRailResize.ts")), false);
 });

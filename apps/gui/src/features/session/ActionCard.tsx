@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { firstSentence } from "../../lib/text";
 import { toolError, toolFailed } from "../../lib/toolcall";
 import type { ActionTool } from "../../lib/workGroups";
-import { AgentImageContext } from "../../views/widgets/Prose";
+import { AgentImageContext } from "../../ui/Prose";
 import { Icon, OneLine } from "../../ui";
 import { actionCardModel } from "./model";
 import { useLazyToolDetail } from "./sessionContext";

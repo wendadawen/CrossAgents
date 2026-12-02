@@ -3,6 +3,7 @@
 // itself goes in round 4, and this file with it.
 
 import { useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { startWindowPointerDrag } from "./pointerDrag";
 
 const KEY = "crossagents.widths";
 export const BOTTOM = { min: 120, initial: 280 };
@@ -56,26 +57,37 @@ export type Collapse = { below: number; close: () => void; hint: string };
 /** Collapse threshold: well under the minimum, so a drag to the minimum never closes. */
 export const COLLAPSE = { bottom: 60 };
 
+let stopBottomDrag: (() => void) | null = null;
+
+/** Cancels any active bottom-dock pointer drag (e.g. on unmount). */
+export function cancelBottomDrag() {
+  stopBottomDrag?.();
+}
+
 /** Starts dragging the bottom dock's top edge: moving up makes it taller. */
 export function dragBottom(e: ReactPointerEvent, height: number, collapse?: Collapse) {
   if (e.button !== 0) return;
   e.preventDefault();
+  stopBottomDrag?.();
   const y0 = e.clientY;
   let doomed = false;
-  document.body.classList.add("row-resizing");
-  const move = (ev: PointerEvent) => {
-    const raw = height + y0 - ev.clientY;
-    doomed = mark(collapse, raw);
-    setBottomHeight(raw);
-  };
-  const up = () => {
-    document.body.classList.remove("row-resizing");
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    finish(collapse, doomed, () => setBottomHeight(height));
-  };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  stopBottomDrag = startWindowPointerDrag(
+    (ev) => {
+      const raw = height + y0 - ev.clientY;
+      doomed = mark(collapse, raw);
+      setBottomHeight(raw);
+    },
+    (cancelled) => {
+      stopBottomDrag = null;
+      if (cancelled) {
+        if (collapse) document.body.classList.remove(collapse.hint);
+        setBottomHeight(height);
+        return;
+      }
+      finish(collapse, doomed, () => setBottomHeight(height));
+    },
+    "row-resizing",
+  );
 }
 
 /** Whether a release at `raw` would close the dock; shows the hint while it would. */

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api } from "../../api";
 import { ErrorBox } from "../../ui";
-import { ChangeStat, DiffView } from "./diffview";
+import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { useHubData } from "../../state/hub";
 import { parseDiff, type DiffFile } from "../../lib/diff";
 

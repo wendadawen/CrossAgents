@@ -271,7 +271,7 @@
 }
 :global(.page-inner.home.ca-home) {
   max-width: calc(640px + 2 * var(--space-5));
-  padding: var(--space-6) var(--space-5) 14vh;
+  padding: var(--space-6) var(--space-5) 14dvh;
 }
 :global(.ca-home-title) {
   margin: 0 0 var(--space-5);

@@ -169,25 +169,27 @@ export function dismiss(key: number) {
   set((xs) => xs.filter((x) => x.key !== key));
 }
 
+function isTurnArrived(turns: TranscriptTurn[] | undefined, x: Outgoing): boolean {
+  // Match on `clientId` directly (the hub uses `client_message_id` as `message_id`) as well as
+  // `x.id`, so SSE arrival reconciles immediately without double bubbles or `outcome_unknown` ghosts.
+  return !!turns?.some(
+    (t) =>
+      t.message_id === x.clientId ||
+      (!!x.id && t.message_id === x.id) ||
+      t.items.some(
+        (i) => i.type === "steer" && (i.message_id === x.clientId || (!!x.id && i.message_id === x.id)),
+      ),
+  );
+}
+
 /** What `agent`'s conversation shows from here: messages its transcript does not have yet. */
 export function useOutbox(agent: string | undefined, turns: TranscriptTurn[] | undefined): Outgoing[] {
   const all = useSyncExternalStore(subscribe, getItemsSnapshot);
   const hostId = getActiveHostScopeId();
-  // Match on `clientId` directly (the hub uses `client_message_id` as `message_id`) as well as
-  // `x.id`, so SSE arrival reconciles immediately without double bubbles or `outcome_unknown` ghosts.
-  const arrived = (x: Outgoing) =>
-    !!turns?.some(
-      (t) =>
-        t.message_id === x.clientId ||
-        (!!x.id && t.message_id === x.id) ||
-        t.items.some(
-          (i) => i.type === "steer" && (i.message_id === x.clientId || (!!x.id && i.message_id === x.id)),
-        ),
-    );
   useEffect(() => {
-    if (all.some((x) => x.hostId === hostId && x.agent === agent && arrived(x))) {
-      set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && arrived(x))));
+    if (all.some((x) => x.hostId === hostId && x.agent === agent && isTurnArrived(turns, x))) {
+      set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && isTurnArrived(turns, x))));
     }
-  });
-  return all.filter((x) => x.hostId === hostId && x.agent === agent && !arrived(x));
+  }, [all, hostId, agent, turns]);
+  return all.filter((x) => x.hostId === hostId && x.agent === agent && !isTurnArrived(turns, x));
 }

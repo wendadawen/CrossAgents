@@ -1,6 +1,6 @@
 import type { AccountQuota } from "@bindings/AccountQuota";
 import type { PluginInfo } from "@bindings/PluginInfo";
-import { resolvedEnabledSet } from "../../lib/models.ts";
+import { resolvedEnabledSet } from "../../lib/modelSelection.ts";
 import type { Status } from "../../ui/Status.ts";
 
 export type ServiceTab = "cli" | "accounts" | "models";

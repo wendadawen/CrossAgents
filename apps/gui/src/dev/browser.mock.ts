@@ -1,5 +1,5 @@
 // Compact `window.crossagents.browser` mock for `preview:mock`.
-import type { BrowserBridge, BrowserConsoleEntry } from "../bridge";
+import type { BrowserBridge, BrowserConsoleEntry } from "../browserBridge";
 import type { WebTab } from "../state/paneTypes";
 type MockPage = { url: string; title: string; lines: string[] };
 export type MockBrowser = BrowserBridge & {
@@ -69,7 +69,7 @@ export function createMockBrowser(opts: { delay?: number } = {}): MockBrowser {
     async scopedFileUrl(_scope, path) { return `crossagents-file://mock/${encodeURIComponent(path.split(/[\\/]/).filter(Boolean).pop() || "index.html")}`; },
     async bookmarks() { return { source: null, entries: [{ kind: "url", id: "1", name: "Example Docs", url: "https://docs.example.com/" }] }; },
     async openExternal() { return { ok: true }; },
-    async chromeStatus() { return { connected: false, port: 7421, extensionDir: "/tmp/chrome-extension", tabs: [] }; },
+    async chromeStatus() { return { connected: false, port: 7422, extensionDir: "/tmp/chrome-extension", tabs: [] }; },
     async chromeAction() { return { ok: true }; },
     async chromeActivate() { return { ok: true }; },
     async openExtensionFolder() { return { dir: "/tmp/chrome-extension" }; },

@@ -1,16 +1,5 @@
 /* File tree, code preview, markdown outline & workspace Files pane (tokenized, zero raw px/hex). */
 
-:global(.fv-backdrop) {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  display: grid;
-  place-items: center;
-  padding: calc(var(--space-5) + var(--space-1));
-  background: var(--color-backdrop);
-  backdrop-filter: blur(2px);
-}
-
 :global(.fv) {
   width: min(1180px, 100%);
   height: min(780px, 100%);
@@ -253,7 +242,6 @@
 :global(.hl-link) { color: var(--color-accent); text-decoration: underline; text-underline-offset: calc(var(--space-1) * 0.5); }
 
 @container app (max-width: 719px) {
-  :global(.fv-backdrop) { padding: 0; }
   :global(.fv) { border-radius: 0; height: 100%; }
   :global(.fv-body) { grid-template-columns: minmax(0, 1fr); }
   :global(.fv-tree) { display: none; }

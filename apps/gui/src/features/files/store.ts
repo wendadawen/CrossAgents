@@ -1,23 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { browserAvailable, isHtmlPath, openBrowserFile } from "../browser";
-import { closeFile, openFile, registerFileOpener, useCurrentFile, type CurrentOpenFile } from "../../lib/fileViewer";
+import { closeFile, openFile, useCurrentFile, type CurrentOpenFile } from "../../lib/fileViewer";
 import type { FileScope } from "./model";
 
 export type { CurrentOpenFile };
 export { closeFile, openFile, useCurrentFile };
 
-/** Open `.html` files in a browser tab when available, otherwise run `fallback`. */
+/** Open `.html` files via any registered browser opener, otherwise run `fallback`. */
 export function openHtmlOrFallback(scope: FileScope, path: string, fallback: () => void) {
-  if (isHtmlPath(path) && browserAvailable()) {
-    void openBrowserFile(scope, path).catch(fallback);
-    return;
-  }
-  fallback();
+  openFile({ scope, path }, fallback);
 }
-
-registerFileOpener((target, show) => {
-  openHtmlOrFallback(target.scope, target.path, show);
-});
 
 /** Show the copy notice briefly without interrupting the viewer. */
 export function useCopyNotice() {

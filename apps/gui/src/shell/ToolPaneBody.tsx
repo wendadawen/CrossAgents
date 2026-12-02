@@ -1,5 +1,5 @@
 import { CommitGraphView } from "../views/widgets/commitgraph";
-import { BrowserBody } from "../features/browser";
+import { BrowserBody } from "./browserDock";
 import { FilesPane } from "../features/files";
 import { BackgroundPane } from "../features/tools/BackgroundPanePage";
 import { ChangesPane, EventsPane } from "../features/tools/ChangesEventsPage";

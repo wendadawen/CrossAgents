@@ -3,7 +3,7 @@
 // stays for a while after the last request on that tab; a person's taking over lasts until they
 // hand it back. Pure timing helpers are tested in browserControl.test.ts.
 
-import type { BrowserBridge, NativeBrowser } from "../bridge";
+import type { BrowserBridge, NativeBrowser } from "../browserBridge";
 
 const bridgeNow = () => (typeof window !== "undefined" ? window.crossagents : undefined);
 

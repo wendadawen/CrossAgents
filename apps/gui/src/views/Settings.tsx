@@ -13,6 +13,7 @@ import {
 import { ConnectionPage, HostGuide } from "../features/connection";
 import { usePlugins } from "../state/hub";
 import { useFeatureSupport } from "../lib/features";
+import { startWindowPointerDrag } from "../lib/pointerDrag";
 import { useHosts } from "../lib/useHosts";
 import { usePlatform } from "../platform";
 import { navigate, stepBack, useRoute } from "../state/router";
@@ -108,37 +109,45 @@ export function SettingsView({ page }: { page?: string }) {
     else el.style.setProperty("--settings-nav-width", `${navWidth}px`);
   }, [isNarrow, navWidth]);
 
+  const stopNavDragRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopNavDragRef.current?.(), []);
+
   const onNavResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const layoutEl = layoutRef.current;
     if (!layoutEl || e.button !== 0) return;
     e.preventDefault();
+    stopNavDragRef.current?.();
     const left = layoutEl.getBoundingClientRect().left;
     let collapsed = navCollapsed;
-    document.body.classList.add("col-resizing");
-    const move = (ev: PointerEvent) => {
-      const raw = ev.clientX - left;
-      if (raw < NAV_COLLAPSE) {
-        if (!collapsed) {
-          collapsed = true;
-          setCollapsed(true);
+    let pendingWidth: number | null = navWidth;
+    stopNavDragRef.current = startWindowPointerDrag(
+      (ev) => {
+        const raw = ev.clientX - left;
+        if (raw < NAV_COLLAPSE) {
+          if (!collapsed) {
+            collapsed = true;
+            setCollapsed(true);
+          }
+        } else {
+          if (collapsed) {
+            collapsed = false;
+            setCollapsed(false);
+          }
+          const clamped = Math.min(NAV_MAX, Math.max(NAV_MIN, raw));
+          pendingWidth = clamped;
+          layoutEl.style.setProperty("--settings-nav-width", `${clamped}px`);
         }
-      } else {
-        if (collapsed) {
-          collapsed = false;
-          setCollapsed(false);
+      },
+      (cancelled) => {
+        stopNavDragRef.current = null;
+        if (cancelled) {
+          if (isNarrow || navWidth === null) layoutEl.style.removeProperty("--settings-nav-width");
+          else layoutEl.style.setProperty("--settings-nav-width", `${navWidth}px`);
+          return;
         }
-        saveNavWidth(Math.min(NAV_MAX, Math.max(NAV_MIN, raw)));
-      }
-    };
-    const up = () => {
-      document.body.classList.remove("col-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+        if (pendingWidth !== navWidth) saveNavWidth(pendingWidth);
+      },
+    );
   };
 
   const onNavResizeDoubleClick = () => {

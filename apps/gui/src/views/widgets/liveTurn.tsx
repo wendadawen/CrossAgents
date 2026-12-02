@@ -18,7 +18,7 @@ import { turnsOf } from "../../lib/transcriptFold";
 import { StateWord } from "./parts";
 import { checksPassed, progress, taskState } from "../../lib/taskState";
 import { formatRate, tokenRate } from "../../lib/tokenRate";
-import { liveProgress } from "../../lib/workGroups";
+import { liveProgress } from "../../lib/workLive";
 
 /** Seconds-resolution time, so a duration counts up while the turn runs. */
 function useNow(): number {

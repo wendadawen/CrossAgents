@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
-import { QUIET_AFTER, actionOf, duration, liveActivity, liveKey, liveNow, liveProgress, quietLabel, quietSeconds, relativeTo, stepLine, summarize, workGroups, type Step } from "./workGroups.ts";
+import { actionOf, relativeTo, stepLine, summarize, workGroups, type Step } from "./workGroups.ts";
+import { QUIET_AFTER, duration, liveActivity, liveKey, liveNow, liveProgress, quietLabel, quietSeconds } from "./workLive.ts";
 
 const tool = (kind: string, status: "in_progress" | "completed" | "failed" = "completed", title = kind): TranscriptItem => ({
   type: "tool_call",

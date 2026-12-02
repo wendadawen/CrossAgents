@@ -9,6 +9,8 @@ import { useBackHandler } from "../lib/useBackHandler";
 import type { RouteDirection } from "../lib/routes";
 import { useSwipeBack } from "./useSwipeBack";
 import { useColumnResize } from "./useColumnResize";
+import { ConnectionBanner, UpdateBanner } from "./BannersPage";
+import { ResizeBar } from "../ui/ResizeBar";
 import styles from "./AppShell.module.css";
 
 export type AppShellProps = {
@@ -68,7 +70,12 @@ export function AppShell(p: AppShellProps) {
 
   return (
     <div className={`ca-shell frame-host ${p.detail ? "ca-is-detail" : ""}`} ref={registerShellRoot}>
-      {p.banners}
+      {p.banners ?? (
+        <>
+          <ConnectionBanner />
+          <UpdateBanner />
+        </>
+      )}
       <div className="frame-body">
         {desktop && p.hostRail ? <div className="frame-rail">{p.hostRail}</div> : null}
         <div
@@ -85,7 +92,7 @@ export function AppShell(p: AppShellProps) {
             {p.list}
           </div>
           {desktop && !p.listHidden && (
-            <div className="frame-resize frame-resize-list" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
+            <ResizeBar className="frame-resize frame-resize-list" onPointerDown={resize.onPointerDown("sidebar")} onDoubleClick={resize.onDoubleClick("sidebar")} />
           )}
           <div key={p.pageKey} ref={swipe.ref} className={`frame-main ${motion}`.trim()} {...swipe.handlers}>
             {p.main}
@@ -97,7 +104,7 @@ export function AppShell(p: AppShellProps) {
             </aside>
           ) : null}
           {desktop && p.panel && p.panelOpen && (
-            <div className="frame-resize frame-resize-panel" role="separator" aria-orientation="vertical" title="拖动调整宽度，双击还原" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
+            <ResizeBar className="frame-resize frame-resize-panel" onPointerDown={resize.onPointerDown("panel")} onDoubleClick={resize.onDoubleClick("panel")} />
           )}
         </div>
       </div>

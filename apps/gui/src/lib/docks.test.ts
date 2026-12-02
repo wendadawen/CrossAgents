@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closeTab, dropTarget, moveTab, restoreDocks, shownTab, showTab, type Docks } from "./docks.ts";
+import { closeTab, moveTab, restoreDocks, shownTab, showTab, type Docks } from "./docks.ts";
+import { dropTarget } from "./dockDrop.ts";
 
 const docks = (right: string[], bottom: string[] = [], active: { right?: string; bottom?: string } = {}): Docks => ({
   right: { tabs: right, active: active.right ?? right[0] ?? null, open: right.length > 0 },

@@ -4,7 +4,7 @@ import type { Event as HubEvent } from "@bindings/Event";
 import type { TurnDiffResponse } from "@bindings/TurnDiffResponse";
 import { api, errorText } from "../../api";
 import { useAgents } from "../../state/agents";
-import { ChangeStat, DiffView } from "../../views/widgets/diffview";
+import { ChangeStat, DiffView } from "../../ui/DiffView";
 import { useEventLog } from "../../state/eventlog";
 import { activeTurnDiffState, parseDiff, turnDiffKey } from "../../lib/diff";
 import { displayName } from "../../lib/text";

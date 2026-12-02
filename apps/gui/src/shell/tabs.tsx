@@ -6,8 +6,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "../ui";
 import { Menu, type MenuItem } from "../ui/Menu";
-import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "../features/browser";
-import { dropTarget, type DockId, type Drop, type Rect, type Strip } from "../lib/docks";
+import { browserAvailable, closeBrowserTab, newBrowserTab, useBrowserLabel } from "./browserDock";
+import type { DockId } from "../lib/docks";
+import { dropTarget, type Drop, type Rect, type Strip } from "../lib/dockDrop";
 import { closedKinds, paneLabel } from "../state/paneKinds";
 import { dropTab, pickTab, shutTab } from "../state/paneTabs";
 import { isTermTab, isWebTab, type TabId } from "../state/paneTypes";
@@ -169,7 +170,8 @@ function AddTab({ dock }: { dock: DockId }) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const closed = closedKinds(state.docks);
-  const canTerminal = terminalsAvailable() && !!useTerminalScope();
+  const scope = useTerminalScope();
+  const canTerminal = terminalsAvailable() && !!scope;
   const canBrowser = browserAvailable();
   const items: MenuItem[] = [
     {

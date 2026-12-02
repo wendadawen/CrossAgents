@@ -13,13 +13,14 @@ import type { Transcript } from "@bindings/Transcript";
 import type { UpdateAccountRequest } from "@bindings/UpdateAccountRequest";
 import type { CrossAgentsBridge, HubResponse, LocalHubStatus, RemoteClientBridge, RemoteClientSnapshot, UpdateState } from "../bridge";
 import { turnStat } from "../lib/diff";
-import { FEATURES, operationOf } from "../lib/features";
+import { FEATURES, operationOf } from "../lib/featureModel";
 import type { AgentRelations } from "../lib/relations";
 import { turnsOf } from "../lib/transcriptFold";
 import { applyEvent } from "../state/session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
-import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, transcript, uid } from "./fixtures";
+import { capabilitiesOf, driverOf, HUB_MACHINE, uid } from "./fixtures";
+import { contextParts, transcript } from "./transcriptFixtures";
 import { createMockConnection, type MockConnection } from "./mockConnection";
 import type { MockState } from "./mockState";
 

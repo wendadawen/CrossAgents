@@ -5,6 +5,7 @@ import { dismissInstallJob, recordInstallJobError, useInstallJobs, type InstallJ
 import { usePlugins } from "../../state/hub";
 import { installBusy, installingLabel, installingOf, installRefusedText } from "../../lib/installState";
 import { vendorLabel } from "../../lib/models";
+import { useEscapeKey } from "../../lib/useEscapeKey";
 import { ErrorBox, Icon, VendorMark } from "../../ui";
 import { CopyCommand } from "../../ui/CopyControls";
 import { IconButton } from "../../ui/IconButton";
@@ -303,6 +304,7 @@ function SelfCheckStatus({ cli, health }: { cli: CliInfo; health: { tone: Tone; 
 
 /** The confirmation: the exact command, where its description came from, and a reminder. */
 function InstallConfirm({ job, onCancel, onRun }: { job: Job; onCancel: () => void; onRun: () => void }) {
+  useEscapeKey(true, onCancel);
   const label = vendorLabel(job.plugin);
   return (
     <div className="dialog-backdrop" onMouseDown={onCancel}>

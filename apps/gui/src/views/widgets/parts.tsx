@@ -12,8 +12,8 @@ import { Avatar } from "../../ui/Avatar";
 import { taskState, type State } from "../../lib/taskState";
 import { displayName, sessionHref } from "../../lib/text";
 import { when as ago } from "../../lib/time";
-import { duration } from "../../lib/workGroups";
-import { FileScopeProvider, Prose } from "./Prose";
+import { duration } from "../../lib/workLive";
+import { FileScopeProvider, Prose } from "../../ui/Prose";
 import { TaskChanges } from "./TaskChanges";
 import "./RunWidgets.module.css";
 

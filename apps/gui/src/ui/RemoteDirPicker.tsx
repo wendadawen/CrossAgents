@@ -4,11 +4,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowUp, Edit3, Folder, Home, RefreshCw } from "lucide-react";
 import type { ListDirsResponse } from "@bindings/ListDirsResponse";
-import { api, errorText } from "../../api";
-import { ErrorBox } from "../../ui";
-import { OsIcon } from "./osIcon";
-import { AdaptiveSheet } from "../../shell/AdaptiveSheet";
-import { getPlatform } from "../../platform";
+import { errorText } from "../lib/apiClient";
+import { listDirs } from "../lib/remoteDirs";
+import { usePlatform } from "../platform";
+import { AdaptiveSheet } from "./AdaptiveSheet";
+import { ErrorBox } from "./Badges";
+import { OsIcon } from "./OsIcon";
 import "./RemoteDirPicker.module.css";
 
 function normalizeOs(os?: string | null): "macos" | "linux" | "windows" | undefined {
@@ -56,6 +57,7 @@ export function RemoteDirPicker({
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
+  const { input } = usePlatform();
   const [data, setData] = useState<ListDirsResponse>();
   const [pathInput, setPathInput] = useState(initialPath);
   const [editingPath, setEditingPath] = useState(false);
@@ -66,7 +68,7 @@ export function RemoteDirPicker({
   const load = (targetPath: string) => {
     setLoading(true);
     setError(undefined);
-    api.listDirs(targetPath || undefined).then(
+    listDirs(targetPath || undefined).then(
       (res) => {
         setData(res);
         setPathInput(res.path);
@@ -134,7 +136,6 @@ export function RemoteDirPicker({
         </>
       }
     >
-      {/* Clickable Breadcrumb Trail + Quick Navigation */}
       <div className="ca-dir-crumbs" aria-label="当前路径导航">
         <button
           type="button"
@@ -171,7 +172,6 @@ export function RemoteDirPicker({
         ))}
       </div>
 
-      {/* Filter or Direct Path Entry */}
       {editingPath ? (
         <form className="ca-dir-toolbar" onSubmit={jump}>
           <input
@@ -180,7 +180,7 @@ export function RemoteDirPicker({
             onChange={(e) => setPathInput(e.target.value)}
             placeholder={resolvedOs === "windows" ? "例如 C:\\Users\\..." : "例如 /Users/..."}
             aria-label="输入完整目录路径"
-            autoFocus={getPlatform().input !== "touch"}
+            autoFocus={input !== "touch"}
           />
           <button type="submit" className="primary small" disabled={loading}>
             前往

@@ -2,7 +2,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import { useWorkGroupMembers } from "../../state/agents";
 import { agentModel, vendorName } from "../../lib/brands";
-import { agentStateWord } from "../../lib/conversation";
+import { agentStateWord } from "../../lib/conversationMeta";
 import { goesByName } from "../../lib/workGroup";
 import { navigate } from "../../state/router";
 import { AgentName } from "./SessionResume";

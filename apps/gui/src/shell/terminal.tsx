@@ -115,7 +115,12 @@ function listen() {
   if (!unsubscribe) {
     unsubscribe = getBridge()?.onTerminal?.((id, data) => {
       const term = terms.get(id);
-      if (term) onFrame(term, JSON.parse(data) as RelayFrame);
+      if (!term) return;
+      try {
+        onFrame(term, JSON.parse(data) as RelayFrame);
+      } catch {
+        // Ignore malformed relay frames so one bad chunk never breaks the terminal listener.
+      }
     });
   }
   if (!themeWatch) {
@@ -358,7 +363,7 @@ export function TerminalHydrate() {
       const tab = termTab(info.id);
       if (!state.docks.right.tabs.includes(tab) && !state.docks.bottom.tabs.includes(tab)) placeTab(tab, "bottom", false);
     }
-  }, [listed.data]);
+  }, [listed.data, state.docks]);
   return null;
 }
 

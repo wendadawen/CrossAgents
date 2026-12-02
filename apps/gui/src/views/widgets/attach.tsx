@@ -7,11 +7,12 @@ import type { AttachmentSupport } from "@bindings/AttachmentSupport";
 import type { AttachmentUpload } from "@bindings/AttachmentUpload";
 import { api } from "../../api";
 import { Icon } from "../../ui";
-import { ImageThumb } from "./Prose";
+import { ImageThumb } from "../../ui/Prose";
 import { MediaCard } from "./MediaCard";
 
 export { ImageThumb };
-import { IMAGE_SEND_BYTES, acceptFor, bytes, isImage, kindOf, mimeOf, refusal, shrinkPlan, shrunkName, supportNote } from "../../lib/attachments";
+import { acceptFor, bytes, isImage, kindOf, mimeOf, refusal, supportNote } from "../../lib/attachments";
+import { IMAGE_SEND_BYTES, shrinkPlan, shrunkName } from "../../lib/imageShrink";
 
 /** A file in the composer: what goes to the hub, and a preview for images. */
 export type Held = AttachmentUpload & { key: number; size: number; preview?: string };
