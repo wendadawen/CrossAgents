@@ -1,0 +1,575 @@
+use std::time::Duration;
+
+use crossagents_api_types::{Agent, ListPluginsResponse, Run};
+use reqwest::StatusCode;
+use serde_json::json;
+
+use super::TestHub;
+
+/// What `GET /v1/plugins` says is running now for `claude`, if anything.
+async fn installing(t: &TestHub) -> Option<String> {
+    let list: ListPluginsResponse = t
+        .get("/v1/plugins")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    list.plugins
+        .iter()
+        .find(|p| p.name == "claude")
+        .and_then(|p| p.cli.as_ref())
+        .and_then(|cli| cli.installing.clone())
+}
+
+#[tokio::test]
+async fn model_visibility_changes_are_persisted_and_announced_to_other_pickers() {
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "catalog-test".into(),
+            crossagents_plugins::PluginConfig {
+                command: vec!["node".into(), "--version".into()],
+                models: vec!["alpha".into(), "beta".into()],
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+    let mut events = t.hub.bus.subscribe();
+    for (selection, expected) in [
+        (
+            crossagents_api_types::ModelSelection::Selected(vec!["beta".into()]),
+            vec!["beta"],
+        ),
+        (crossagents_api_types::ModelSelection::None, Vec::new()),
+        (
+            crossagents_api_types::ModelSelection::All,
+            vec!["alpha", "beta"],
+        ),
+    ] {
+        let response = t
+            .post("/v1/plugins/catalog-test/models")
+            .json(&json!({"selection": selection}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let plugin: crossagents_api_types::PluginInfo = response.json().await.unwrap();
+        assert_eq!(plugin.models, expected);
+        assert_eq!(plugin.selection, selection);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if matches!(events.recv().await.unwrap().kind, crossagents_core::EventKind::PluginChanged { name } if name == "catalog-test") { break; }
+            }
+        }).await.expect("a mounted picker must learn about the visibility change");
+        let list: ListPluginsResponse = t
+            .get("/v1/plugins")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            list.plugins
+                .iter()
+                .find(|p| p.name == "catalog-test")
+                .unwrap()
+                .models,
+            expected
+        );
+    }
+}
+
+/// / crates/hub/src/install.rs: the list says which CLI has an install or
+/// upgrade in progress, so the GUI disables its button instead of meeting the 409; once the
+/// job ends the field is empty again (it is kept in memory only).
+#[tokio::test]
+async fn plugins_report_an_install_in_progress_and_forget_it_afterwards() {
+    // A description whose install command only waits: nothing is installed, and the state
+    // can be read while it runs. It waits until the test lets it go (with a cap so it can
+    // never hang): a fixed `sleep 2` ended before the second request on a loaded machine,
+    // which then got 202 instead of the 409 this checks.
+    let gate = tempfile::tempdir().unwrap();
+    let release = gate.path().join("release");
+    let slow: Vec<String> = if cfg!(windows) {
+        vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            format!(
+                "$i=0; while (!(Test-Path -LiteralPath '{}') -and $i -lt 600) {{ Start-Sleep -Milliseconds 100; $i++ }}",
+                release.display()
+            ),
+        ]
+    } else {
+        vec![
+            "sh".into(),
+            "-c".into(),
+            "i=0; while [ ! -e \"$0\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done".into(),
+            release.display().to_string(),
+        ]
+    };
+    let t = TestHub::start_with(|config| {
+        config.plugins.insert(
+            "claude".into(),
+            crossagents_plugins::PluginConfig {
+                install: crossagents_drivers::locate::Install {
+                    methods: vec![crossagents_drivers::locate::InstallMethod {
+                        id: "native".into(),
+                        run: slow,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    })
+    .await;
+
+    assert_eq!(installing(&t).await, None, "nothing runs at start");
+
+    let accepted = t.post("/v1/plugins/claude/install").send().await.unwrap();
+    assert_eq!(
+        accepted.status(),
+        StatusCode::ACCEPTED,
+        "{}",
+        accepted.text().await.unwrap()
+    );
+
+    // While it runs, the list says so -- and a second request is refused, as the button was
+    // meant to prevent.
+    assert_eq!(installing(&t).await.as_deref(), Some("install"));
+    let again = t.post("/v1/plugins/claude/install").send().await.unwrap();
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+
+    // When it ends the field is empty again: nothing is running any more.
+    std::fs::write(&release, b"").unwrap();
+    for _ in 0..100 {
+        if installing(&t).await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(installing(&t).await, None);
+}
+
+/// What a run did stays in its workspace after the run is gone:
+/// `GET /v1/history?repo=` and the work group's `history` both keep a deleted round.
+#[tokio::test]
+async fn run_history_outlives_the_run() {
+    use std::path::PathBuf;
+
+    use crossagents_api_types::{ListHistoryResponse, WorkDetail};
+    use crossagents_core::{
+        AgentId, HistoryTask, RunConfig, RunHistory, RunStatus, TaskStatus, Work, WorkId,
+    };
+
+    let t = TestHub::start().await;
+    let store = t.hub.bus.store().clone();
+    let now = chrono::Utc::now();
+    let work = Work {
+        id: WorkId::new(),
+        title: "登录页".into(),
+        repo: PathBuf::from("/repo"),
+        lead: AgentId::new(),
+        team: Vec::new(),
+        created_at: now,
+        updated_at: now,
+        archived_at: None,
+    };
+    store.insert_work(&work).await.unwrap();
+    let run = Run {
+        origin_chat_id: None,
+        work_id: Some(work.id),
+        continuation: None,
+        landed: None,
+        lead_note: None,
+        summary: None,
+        checks: Vec::new(),
+        checks_state: None,
+        id: crossagents_core::RunId::new(),
+        title: "登录页改版".into(),
+        request: "登录页改版：布局和错误提示文案。".into(),
+        planner: AgentId::new(),
+        status: RunStatus::Completed,
+        config: RunConfig {
+            worker: AgentId::new(),
+            reviewer: None,
+            auto_approve: false,
+            max_attempts: 3,
+            team: Vec::new(),
+            policy: Default::default(),
+        },
+        repo: PathBuf::from("/repo"),
+        base_branch: "main".into(),
+        branch: "crossagents/login".into(),
+        in_place: false,
+        mode: crossagents_core::RunMode::worktree(),
+        note: None,
+        plan: Vec::new(),
+        checks_snapshot: None,
+        checks_commit: None,
+        nothing_to_land: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.insert_run(&run).await.unwrap();
+    let history = RunHistory {
+        run_id: run.id,
+        work_id: run.work_id,
+        repo: run.repo.clone(),
+        title: run.title.clone(),
+        request: run.request.clone(),
+        status: run.status,
+        summary: Some("两个按钮加好了。".into()),
+        note: None,
+        base_branch: run.base_branch.clone(),
+        branch: run.branch.clone(),
+        landed: None,
+        tasks: vec![HistoryTask {
+            key: "a".into(),
+            title: "布局与按钮".into(),
+            assignee: Some("Rex".into()),
+            model: Some("claude-haiku-4-5".into()),
+            status: TaskStatus::Merged,
+        }],
+        merged_commits: vec!["c0ffee1".into()],
+        created_at: run.created_at,
+        ended_at: Some(now),
+        deleted: false,
+    };
+    store.upsert_run_history(&history).await.unwrap();
+    // One in another workspace, which must not show up in this one's history.
+    store
+        .upsert_run_history(&RunHistory {
+            run_id: crossagents_core::RunId::new(),
+            work_id: None,
+            repo: PathBuf::from("/other"),
+            title: "别的".into(),
+            ..history.clone()
+        })
+        .await
+        .unwrap();
+
+    let listed: ListHistoryResponse = t
+        .get("/v1/history?repo=%2Frepo")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed.history.len(), 1);
+    assert_eq!(listed.history[0].run_id, run.id);
+    assert_eq!(
+        listed.history[0].summary.as_deref(),
+        Some("两个按钮加好了。")
+    );
+    assert_eq!(listed.history[0].tasks[0].assignee.as_deref(), Some("Rex"));
+    assert!(!listed.history[0].deleted);
+
+    // No repo: every workspace's history.
+    let all: ListHistoryResponse = t
+        .get("/v1/history")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(all.history.len(), 2);
+
+    // The work group carries its rounds' history, deleted ones too.
+    let detail: WorkDetail = t
+        .get(&format!("/v1/works/{}", work.id))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail.runs.len(), 1);
+    assert_eq!(detail.history.len(), 1);
+    assert_eq!(detail.history[0].run_id, run.id);
+
+    // The run goes; the record stays, marked as deleted.
+    store.delete_run(run.id).await.unwrap();
+    let listed: ListHistoryResponse = t
+        .get("/v1/history?repo=%2Frepo")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed.history.len(), 1);
+    assert!(listed.history[0].deleted);
+    assert_eq!(listed.history[0].tasks.len(), 1);
+}
+
+/// `GET /v1/background` lists every agent's reminders and watches by name, and
+/// `DELETE /v1/background/reminders/{id}` cancels one as `remind_cancel` would.
+#[tokio::test]
+async fn the_background_board_lists_reminders_and_watches_and_cancels_a_reminder() {
+    use crossagents_api_types::BackgroundResponse;
+    use crossagents_core::{AgentId, Reminder, Watch, WatchOn, WatchTarget};
+
+    let t = TestHub::start().await;
+    let luna: Agent = t.create("Luna").await.json().await.unwrap();
+    let vega: Agent = t.create("Vega").await.json().await.unwrap();
+    let store = t.hub.bus.store().clone();
+    let now = chrono::Utc::now();
+    let later = |id: &str, minutes: i64| Reminder {
+        id: id.into(),
+        owner: luna.id,
+        due_at: now + chrono::Duration::minutes(minutes),
+        note: format!("check {id}"),
+        task: None,
+        only_if_open: false,
+        wait_expired: false,
+        created_at: now,
+    };
+    store.insert_reminder(&later("r-late", 90)).await.unwrap();
+    store.insert_reminder(&later("r-soon", 30)).await.unwrap();
+    store
+        .insert_watch(&Watch {
+            id: "w-1".into(),
+            owner: luna.id,
+            target: WatchTarget::Agent { agent_id: vega.id },
+            on: vec![WatchOn::Done, WatchOn::Failed],
+            created_at: now,
+            expires_at: None,
+            chain: 0,
+            health: Default::default(),
+        })
+        .await
+        .unwrap();
+    store
+        .insert_watch(&Watch {
+            id: "w-gone".into(),
+            owner: luna.id,
+            target: WatchTarget::Agent {
+                agent_id: AgentId::new(),
+            },
+            on: vec![WatchOn::Any],
+            created_at: now,
+            expires_at: None,
+            chain: 0,
+            health: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    let board: BackgroundResponse = t
+        .get("/v1/background")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ids: Vec<_> = board
+        .reminders
+        .iter()
+        .map(|r| r.reminder.id.as_str())
+        .collect();
+    assert_eq!(ids, ["r-soon", "r-late"], "soonest first");
+    assert!(board.reminders.iter().all(|r| r.owner_name == "Luna"));
+    assert_eq!(board.watches.len(), 2);
+    let w = board.watches.iter().find(|w| w.watch.id == "w-1").unwrap();
+    assert_eq!(w.owner_name, "Luna");
+    assert_eq!(w.target_name, "Vega");
+    assert!(board.verifying.is_empty());
+
+    // The read token may look, not cancel.
+    let refused = t
+        .client
+        .delete(t.url("/v1/background/reminders/r-soon"))
+        .bearer_auth(&t.hub.read_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let cancelled = t
+        .delete("/v1/background/reminders/r-soon")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status(), StatusCode::NO_CONTENT);
+    let left = store.list_reminders(Some(luna.id)).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "r-late");
+
+    let again = t
+        .delete("/v1/background/reminders/r-soon")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
+    use crossagents_api_types::{ToolCallDetailResponse, Transcript, TranscriptItem};
+    use crossagents_core::{EventKind, MessageId, StopReason, ToolDetail, ToolStatus};
+
+    let t = TestHub::start().await;
+    let agent: Agent = t.create("Luna").await.json().await.unwrap();
+    let store = t.hub.bus.store();
+
+    let mut msgs = Vec::new();
+    for i in 0..4 {
+        let m = MessageId::new();
+        msgs.push(m);
+        store
+            .append_event(EventKind::AgentInput {
+                id: agent.id,
+                message_id: m,
+                text: format!("prompt {i}"),
+                from: None,
+                reply_to: None,
+                thread: None,
+                reply_excerpt: None,
+                attachments: Vec::new(),
+                notices: Vec::new(),
+                queued: false,
+                queued_reason: None,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentTurnStarted {
+                id: agent.id,
+                message_id: m,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolCall {
+                id: agent.id,
+                tool_call_id: format!("tool-{i}"),
+                title: format!("exec {i}"),
+                kind: Some("bash".into()),
+                status: ToolStatus::Completed,
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentToolDetail {
+                id: agent.id,
+                tool_call_id: format!("tool-{i}"),
+                detail: ToolDetail {
+                    command: Some(format!("echo {i}")),
+                    output: Some("x".repeat(400)),
+                    ..ToolDetail::default()
+                },
+            })
+            .await
+            .unwrap();
+        store
+            .append_event(EventKind::AgentTurnCompleted {
+                id: agent.id,
+                message_id: m,
+                stop_reason: StopReason::EndTurn,
+            })
+            .await
+            .unwrap();
+    }
+
+    // 1. Progressive slim page: latest 2 turns, tool details stripped with `has_detail: Some(true)`.
+    let page1: Transcript = t
+        .get(&format!("/v1/agents/{}/transcript?limit=2&slim=true", agent.id))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page1.total_entries, Some(4));
+    assert_eq!(page1.has_more, Some(true));
+    let p1_turns: Vec<_> = page1.turns().collect();
+    assert_eq!(p1_turns.len(), 2);
+    assert_eq!(p1_turns[0].message_id, msgs[2]);
+    assert_eq!(p1_turns[1].message_id, msgs[3]);
+    match &p1_turns[1].items[0] {
+        TranscriptItem::ToolCall {
+            tool_call_id,
+            output,
+            detail,
+            has_detail,
+            ..
+        } => {
+            assert_eq!(tool_call_id, "tool-3");
+            assert!(output.is_none());
+            assert!(detail.is_none());
+            assert_eq!(*has_detail, Some(true));
+        }
+        other => panic!("expected slim ToolCall, got {other:?}"),
+    }
+
+    // 2. Older page via `before` seq cursor.
+    let page2: Transcript = t
+        .get(&format!(
+            "/v1/agents/{}/transcript?limit=2&before={}&slim=true",
+            agent.id, p1_turns[0].seq
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page2.total_entries, Some(4));
+    assert_eq!(page2.has_more, Some(false));
+    let p2_turns: Vec<_> = page2.turns().collect();
+    assert_eq!(p2_turns.len(), 2);
+    assert_eq!(p2_turns[0].message_id, msgs[0]);
+    assert_eq!(p2_turns[1].message_id, msgs[1]);
+
+    // 3. Lazy single-tool detail endpoint.
+    let tool_res: ToolCallDetailResponse = t
+        .get(&format!("/v1/agents/{}/tools/tool-3", agent.id))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tool_res.tool_call_id, "tool-3");
+    assert_eq!(
+        tool_res.detail.as_ref().and_then(|d| d.command.as_deref()),
+        Some("echo 3")
+    );
+
+    // 4. HTTP gzip compression works on JSON responses and skips SSE streams.
+    let gz_res = t
+        .get(&format!("/v1/agents/{}/transcript", agent.id))
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gz_res.status(), StatusCode::OK);
+    assert_eq!(
+        gz_res
+            .headers()
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let sse_res = t
+        .get("/v1/events?live=true")
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    assert!(
+        sse_res.headers().get("content-encoding").is_none(),
+        "SSE streams must never be gzip-buffered"
+    );
+}
+

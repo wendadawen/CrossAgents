@@ -1,0 +1,432 @@
+use std::path::PathBuf;
+
+use chrono::Utc;
+use crossagents_core::{
+    Agent, AgentId, AgentKey, AgentStatus, CoreError, EventKind, MessageId, MessageSource,
+    NameSource, NoticeClass, OutputStream, RunId, SessionSearchQuery, StopReason, Store, TaskId,
+    TaskStatus,
+};
+
+use super::agent;
+use crate::{SqliteStore, time_from};
+
+#[tokio::test]
+async fn agent_legacy_columns_are_ignored_on_read() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let local = agent("local");
+    store.insert_agent(&local).await.unwrap();
+    sqlx::query("UPDATE agents SET role = 'planner', profile = '{\"avatar\":\"A\"}', node = 'old-node' WHERE id = ?")
+        .bind(local.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let back = store
+        .get_agent(&AgentKey::Id(local.id))
+        .await
+        .unwrap();
+    assert_eq!(back, local);
+}
+
+#[tokio::test]
+async fn agent_crud() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let alice = agent("alice");
+    store.insert_agent(&alice).await.unwrap();
+    store.insert_agent(&agent("bob")).await.unwrap();
+
+    assert_eq!(
+        store.get_agent(&AgentKey::Id(alice.id)).await.unwrap(),
+        alice
+    );
+    assert_eq!(
+        store
+            .get_agent(&AgentKey::Name("alice".into()))
+            .await
+            .unwrap(),
+        alice
+    );
+    let names: Vec<_> = store
+        .list_agents()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(names, ["alice", "bob"]);
+
+    store
+        .update_agent_status(alice.id, AgentStatus::Idle)
+        .await
+        .unwrap();
+    let updated = store.get_agent(&AgentKey::Id(alice.id)).await.unwrap();
+    assert_eq!(updated.status, AgentStatus::Idle);
+
+    store.delete_agent(alice.id).await.unwrap();
+    assert!(matches!(
+        store.get_agent(&AgentKey::Id(alice.id)).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        store.delete_agent(alice.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+}
+
+#[tokio::test]
+async fn duplicate_name_conflicts() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    store.insert_agent(&agent("alice")).await.unwrap();
+    assert!(matches!(
+        store.insert_agent(&agent("alice")).await,
+        Err(CoreError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
+async fn events_are_sequenced_and_paged() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let mut seqs = Vec::new();
+    for i in 0..5 {
+        let kind = if i % 2 == 0 {
+            EventKind::HubStopping
+        } else {
+            EventKind::HubStarted {
+                version: i.to_string(),
+            }
+        };
+        seqs.push(store.append_event(kind).await.unwrap().seq);
+    }
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(store.latest_event_seq().await.unwrap(), seqs[4]);
+
+    let page = store.events_since(seqs[1], 2).await.unwrap();
+    assert_eq!(page.iter().map(|e| e.seq).collect::<Vec<_>>(), &seqs[2..4]);
+    assert_eq!(page[0].kind, EventKind::HubStopping);
+    assert_eq!(
+        page[1].kind,
+        EventKind::HubStarted {
+            version: "3".into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn agent_events_uses_indexed_agent_id_across_event_kinds() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let alice = agent("alice");
+    let bob = agent("bob");
+
+    store
+        .append_event(EventKind::HubStarted {
+            version: "0.1".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentCreated {
+            agent: alice.clone(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentCreated { agent: bob.clone() })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentSessionStarted {
+            id: alice.id,
+            session_id: "sess-a1".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::NoticeRecorded {
+            id: alice.id,
+            topic: "t".into(),
+            line: "hello".into(),
+            class: NoticeClass::Silent,
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::TaskStatusChanged {
+            run_id: RunId::new(),
+            id: TaskId::new(),
+            key: "k1".into(),
+            from: TaskStatus::Pending,
+            to: TaskStatus::Running,
+            assignee: Some(alice.id),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::ReminderFired {
+            owner: bob.id,
+            reminder_id: "r1".into(),
+            note: "ping".into(),
+        })
+        .await
+        .unwrap();
+
+    let alice_events = store.agent_events(alice.id, 0, 50).await.unwrap();
+    assert_eq!(alice_events.len(), 4);
+    assert!(
+        alice_events
+            .iter()
+            .all(|e| e.kind.agent_id() == Some(alice.id))
+    );
+    assert_eq!(
+        store.last_session_id(alice.id).await.unwrap().as_deref(),
+        Some("sess-a1")
+    );
+
+    let after_first = store
+        .agent_events(alice.id, alice_events[0].seq, 2)
+        .await
+        .unwrap();
+    assert_eq!(after_first.len(), 2);
+    assert_eq!(after_first[0].seq, alice_events[1].seq);
+
+    let bob_events = store.agent_events(bob.id, 0, 50).await.unwrap();
+    assert_eq!(bob_events.len(), 2);
+}
+
+#[tokio::test]
+async fn data_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.db");
+    let alice = agent("alice");
+    {
+        let store = SqliteStore::open(&path).await.unwrap();
+        store.insert_agent(&alice).await.unwrap();
+        store
+            .append_event(EventKind::AgentCreated {
+                agent: alice.clone(),
+            })
+            .await
+            .unwrap();
+        store.close().await;
+    }
+    let store = SqliteStore::open(&path).await.unwrap();
+    assert_eq!(store.list_agents().await.unwrap(), vec![alice.clone()]);
+    let events = store.events_since(0, 10).await.unwrap();
+    assert_eq!(events[0].kind, EventKind::AgentCreated { agent: alice });
+    store.close().await;
+}
+
+#[tokio::test]
+async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let now = Utc::now();
+    let make_agent = |name: &str, cwd: &str, archived: bool| Agent {
+        id: AgentId::new(),
+        name: name.into(),
+        name_source: NameSource::Chosen,
+        plugin: "codex-native".into(),
+        driver: None,
+        model: Some("gpt-5.4".into()),
+        cwd: PathBuf::from(cwd),
+        home: PathBuf::from(cwd),
+        status: AgentStatus::Idle,
+        config: serde_json::Value::Null,
+        topic: None,
+        archived_at: archived.then_some(now),
+        created_at: now,
+        updated_at: now,
+    };
+    let a1 = make_agent("alpha", "C:\\work\\proj-a", false);
+    let a2 = make_agent("beta", "C:\\work\\proj-b", true);
+    store.insert_agent(&a1).await.unwrap();
+    store.insert_agent(&a2).await.unwrap();
+
+    let m1 = MessageId::new();
+    let m2 = MessageId::new();
+    store
+        .append_event(EventKind::AgentInput {
+            id: a1.id,
+            message_id: m1,
+            text: "请帮我检查 WebRTC 分块传输音频的逻辑".into(),
+            queued: false,
+            queued_reason: None,
+            from: Some(MessageSource::Human),
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentTurnStarted {
+            id: a1.id,
+            message_id: m1,
+        })
+        .await
+        .unwrap();
+    // Streamed output chunks should merge into one searchable document.
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "已生成语音回复，路径是 ".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "out/tts_demo.mp3，可以直接播放。".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentInput {
+            id: a2.id,
+            message_id: m2,
+            text: "archived WebRTC note".into(),
+            queued: false,
+            queued_reason: None,
+            from: Some(MessageSource::Human),
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+        })
+        .await
+        .unwrap();
+
+    // English FTS5 trigram match
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "WebRTC".into(),
+            include_archived: false,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].agent_id, a1.id);
+    assert_eq!(hits[0].message_id, Some(m1));
+    assert_eq!(hits[0].role, "user");
+
+    // Short 2-char Chinese substring match across merged streaming chunks
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "语音".into(),
+            include_archived: false,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].role, "assistant");
+    assert!(hits[0].snippet.contains("tts_demo.mp3"));
+
+    // Include archived returns both sessions
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "WebRTC".into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+
+    // CWD filter matches normalized slash paths
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "WebRTC".into(),
+            cwd: Some("C:/work/proj-b".into()),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].agent_id, a2.id);
+
+    // Special characters never break FTS5 syntax
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "\"tts_demo.mp3\" (OR)".into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(hits.len() <= 1);
+
+    // Deleting an agent cleans up its search index rows
+    store.delete_agent(a1.id).await.unwrap();
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "tts_demo".into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(hits.is_empty());
+}
+
+#[tokio::test]
+async fn agent_updated_at_defaults_and_advances_on_activity() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let mut a = agent("nova");
+    let past = time_from("2026-01-01T00:00:00Z").unwrap();
+    a.created_at = past;
+    a.updated_at = past;
+    store.insert_agent(&a).await.unwrap();
+
+    // NULL updated_at falls back to created_at on read.
+    sqlx::query("UPDATE agents SET updated_at = NULL WHERE id = ?")
+        .bind(a.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let fallback = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(fallback.updated_at, past);
+
+    // Appending an AgentInput event bumps updated_at.
+    let ev1 = store
+        .append_event(EventKind::AgentInput {
+            id: a.id,
+            message_id: MessageId::new(),
+            text: "hello".into(),
+            queued: false,
+            from: Some(MessageSource::Human),
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+            queued_reason: None,
+        })
+        .await
+        .unwrap();
+    let after_input = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(after_input.updated_at, ev1.ts);
+    assert!(after_input.updated_at > past);
+
+    // Appending AgentTurnCompleted bumps updated_at again.
+    let ev2 = store
+        .append_event(EventKind::AgentTurnCompleted {
+            id: a.id,
+            message_id: MessageId::new(),
+            stop_reason: StopReason::EndTurn,
+        })
+        .await
+        .unwrap();
+    let after_turn = store.get_agent(&AgentKey::Id(a.id)).await.unwrap();
+    assert_eq!(after_turn.updated_at, ev2.ts);
+}

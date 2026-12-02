@@ -24,6 +24,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Notify, oneshot};
 
+use crate::{browser::is_internal_host, remote::Remote};
+
 const PORT: u16 = 7422;
 const ALIVE: Duration = Duration::from_secs(20);
 
@@ -61,6 +63,7 @@ struct Reply {
 
 #[derive(Default)]
 struct Queue {
+    host_id: Option<String>,
     tabs: Vec<Tab>,
     last: Option<Instant>,
     commands: VecDeque<Value>,
@@ -71,6 +74,34 @@ impl Queue {
     fn connected(&self) -> bool {
         self.last.is_some_and(|last| last.elapsed() < ALIVE)
     }
+
+    fn reconcile_host(&mut self, active_host: Option<&str>) -> bool {
+        let normalized = active_host.filter(|host| !host.is_empty());
+        if self.host_id.as_deref() == normalized {
+            return false;
+        }
+        self.host_id = normalized.map(str::to_owned);
+        self.commands.clear();
+        for send in self.pending.drain().map(|(_, send)| send) {
+            let _ = send.send(Err("主机已切换，Chrome 操作已取消".into()));
+        }
+        true
+    }
+}
+
+fn authorize_request_host(
+    requested: Option<&str>,
+    active: Option<&str>,
+) -> Result<String, String> {
+    let host_id = active
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| "尚未连接任何主机".to_owned())?;
+    if let Some(requested) = requested.filter(|host| !host.is_empty())
+        && requested != host_id
+    {
+        return Err("跨主机 Chrome 操作已拒绝：请求不属于当前主机".into());
+    }
+    Ok(host_id.to_owned())
 }
 
 pub struct Chrome {
@@ -152,6 +183,13 @@ impl Chrome {
         Ok(())
     }
 
+    pub(crate) fn reconcile_active_host(&self, active_host: Option<&str>) {
+        self.state
+            .lock()
+            .expect("Chrome bridge")
+            .reconcile_host(active_host);
+    }
+
     fn tab_id(&self, value: &Value) -> Result<u32, String> {
         let id = value
             .as_str()
@@ -165,11 +203,18 @@ impl Chrome {
         Ok(id)
     }
 
-    async fn command(&self, mut command: Value) -> Result<Value, String> {
+    async fn command_for_host(
+        &self,
+        expected_host: &str,
+        mut command: Value,
+    ) -> Result<Value, String> {
         let id = self.seq.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = oneshot::channel();
         {
             let mut state = self.state.lock().expect("Chrome bridge");
+            if state.host_id.as_deref() != Some(expected_host) {
+                return Err("主机已切换，Chrome 操作已取消".into());
+            }
             if !state.connected() {
                 return Err("请先在 Chrome 加载 CrossAgents 扩展".into());
             }
@@ -238,7 +283,9 @@ fn authorized<'a>(bridge: &Chrome, headers: &'a HeaderMap) -> Option<&'a str> {
 fn browser_url(url: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
-            && url.host_str().is_some()
+            && url
+                .host_str()
+                .is_some_and(|host| !is_internal_host(host, url.port()))
             && url.username().is_empty()
             && url.password().is_none()
     })
@@ -315,9 +362,11 @@ async fn reply(
 }
 
 #[tauri::command]
-pub fn chrome_status(bridge: State<'_, Arc<Chrome>>) -> Value {
+pub fn chrome_status(bridge: State<'_, Arc<Chrome>>, remote: State<'_, Remote>) -> Value {
+    let active = remote.active_host_id();
+    bridge.reconcile_active_host(active.as_deref());
     let state = bridge.state.lock().expect("Chrome bridge");
-    let connected = state.connected();
+    let connected = active.is_some() && state.connected();
     json!({ "connected": connected, "extensionDir": bridge.directory, "port": PORT, "tabs": if connected { &state.tabs[..] } else { &[] } })
 }
 
@@ -333,16 +382,48 @@ pub fn chrome_open_extension(
     Ok(json!({ "dir": path }))
 }
 
-#[tauri::command]
-pub async fn chrome_activate(bridge: State<'_, Arc<Chrome>>, tab: String) -> Result<Value, String> {
-    let id = bridge.tab_id(&json!(tab))?;
-    bridge
-        .command(json!({ "kind": "activate", "tabId": id }))
-        .await
+async fn run_chrome_command(
+    bridge: &Chrome,
+    remote: &Remote,
+    expected_host: &str,
+    command: Value,
+) -> Result<Value, String> {
+    let result = bridge.command_for_host(expected_host, command).await?;
+    authorize_request_host(Some(expected_host), remote.active_host_id().as_deref())?;
+    Ok(result)
 }
 
 #[tauri::command]
-pub async fn chrome_action(bridge: State<'_, Arc<Chrome>>, input: Value) -> Result<Value, String> {
+pub async fn chrome_activate(
+    bridge: State<'_, Arc<Chrome>>,
+    remote: State<'_, Remote>,
+    tab: String,
+) -> Result<Value, String> {
+    let expected_host = authorize_request_host(None, remote.active_host_id().as_deref())?;
+    bridge.reconcile_active_host(Some(&expected_host));
+    let id = bridge.tab_id(&json!(tab))?;
+    run_chrome_command(
+        &bridge,
+        &remote,
+        &expected_host,
+        json!({ "kind": "activate", "tabId": id }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn chrome_action(
+    bridge: State<'_, Arc<Chrome>>,
+    remote: State<'_, Remote>,
+    input: Value,
+) -> Result<Value, String> {
+    let requested_host = input
+        .get("hostId")
+        .or_else(|| input.get("host_id"))
+        .and_then(Value::as_str);
+    let expected_host =
+        authorize_request_host(requested_host, remote.active_host_id().as_deref())?;
+    bridge.reconcile_active_host(Some(&expected_host));
     let tool = input["tool"].as_str().ok_or("缺少 Chrome 操作")?;
     if tool == "browser_open" {
         let url = input["url"]
@@ -353,9 +434,13 @@ pub async fn chrome_action(bridge: State<'_, Arc<Chrome>>, input: Value) -> Resu
             None | Some("chrome" | "chrome:new") => None,
             _ => Some(bridge.tab_id(&input["tab"])?),
         };
-        return bridge
-            .command(json!({ "kind": "open", "url": url, "tabId": id }))
-            .await;
+        return run_chrome_command(
+            &bridge,
+            &remote,
+            &expected_host,
+            json!({ "kind": "open", "url": url, "tabId": id }),
+        )
+        .await;
     }
     let id = bridge.tab_id(&input["tab"])?;
     if tool == "browser_navigate" {
@@ -363,24 +448,40 @@ pub async fn chrome_action(bridge: State<'_, Arc<Chrome>>, input: Value) -> Resu
             .as_str()
             .filter(|action| matches!(*action, "back" | "forward" | "reload"))
             .ok_or("无效的导航操作")?;
-        return bridge
-            .command(json!({ "kind": "navigate", "tabId": id, "action": action }))
-            .await;
+        return run_chrome_command(
+            &bridge,
+            &remote,
+            &expected_host,
+            json!({ "kind": "navigate", "tabId": id, "action": action }),
+        )
+        .await;
     }
     if tool == "browser_screenshot" {
-        return bridge
-            .command(json!({ "kind": "screenshot", "tabId": id }))
-            .await;
+        return run_chrome_command(
+            &bridge,
+            &remote,
+            &expected_host,
+            json!({ "kind": "screenshot", "tabId": id }),
+        )
+        .await;
     }
     if tool == "browser_console" {
-        return bridge
-            .command(json!({ "kind": "console", "tabId": id }))
-            .await;
+        return run_chrome_command(
+            &bridge,
+            &remote,
+            &expected_host,
+            json!({ "kind": "console", "tabId": id }),
+        )
+        .await;
     }
     if tool == "browser_close" {
-        return bridge
-            .command(json!({ "kind": "close", "tabId": id }))
-            .await;
+        return run_chrome_command(
+            &bridge,
+            &remote,
+            &expected_host,
+            json!({ "kind": "close", "tabId": id }),
+        )
+        .await;
     }
     let script = match tool {
         "browser_snapshot" => json!({
@@ -417,7 +518,61 @@ pub async fn chrome_action(bridge: State<'_, Arc<Chrome>>, input: Value) -> Resu
         _ => return Err("这个 Chrome 操作还未接入".into()),
     };
     let expression = format!("({})({script})", include_str!("browser_page.js"));
-    bridge
-        .command(json!({ "kind": "evaluate", "tabId": id, "expression": expression }))
-        .await
+    run_chrome_command(
+        &bridge,
+        &remote,
+        &expected_host,
+        json!({ "kind": "evaluate", "tabId": id, "expression": expression }),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_url_rejects_file_and_internal_hosts() {
+        assert!(browser_url("https://example.com/app"));
+        assert!(browser_url("http://localhost:3000"));
+        assert!(!browser_url("file:///etc/passwd"));
+        assert!(!browser_url("file:///C:/Windows/win.ini"));
+        assert!(!browser_url("http://tauri.localhost/index.html"));
+        assert!(!browser_url("http://127.0.0.1:7422/poll"));
+        assert!(!browser_url("http://user:pass@example.com"));
+    }
+
+    #[test]
+    fn queue_reconcile_host_cancels_pending_and_clears_commands_on_switch() {
+        let mut queue = Queue::default();
+        assert!(queue.reconcile_host(Some("host-a")));
+        assert!(!queue.reconcile_host(Some("host-a")));
+
+        let (tx, mut rx) = oneshot::channel();
+        queue.commands.push_back(json!({ "id": 1 }));
+        queue.pending.insert(1, tx);
+
+        assert!(queue.reconcile_host(Some("host-b")));
+        assert!(queue.commands.is_empty());
+        assert!(queue.pending.is_empty());
+        assert!(rx.try_recv().unwrap().is_err());
+
+        assert!(queue.reconcile_host(None));
+        assert_eq!(queue.host_id, None);
+    }
+
+    #[test]
+    fn authorize_request_host_blocks_mismatched_and_disconnected_hosts() {
+        assert!(authorize_request_host(None, None).is_err());
+        assert!(authorize_request_host(Some("host-a"), None).is_err());
+        assert!(authorize_request_host(Some("host-b"), Some("host-a")).is_err());
+        assert_eq!(
+            authorize_request_host(Some("host-a"), Some("host-a")).unwrap(),
+            "host-a"
+        );
+        assert_eq!(
+            authorize_request_host(None, Some("host-a")).unwrap(),
+            "host-a"
+        );
+    }
 }

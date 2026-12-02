@@ -1,0 +1,343 @@
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use chrono::Utc;
+use crossagents_api_types::{
+    AgentCommandsResponse, AgentExecution, AgentExecutionResponse, AgentSettingsRequest,
+    ArchiveAgentRequest, RenameAgentRequest, SetModelRequest, SetTopicRequest,
+};
+use crossagents_core::{Agent, AgentKey, AgentStatus, EventKind, Task};
+
+use super::super::{ApiResult, AppError, AppState};
+use super::{CURSOR_WINDOWS_GUARD_ERROR, resolve_agent_id};
+
+/// `POST /v1/agents/{key}/settings`: which of Claude Code's settings the agent loads, and
+/// whether their hooks may run. Persists immediately and stops an idle session asynchronously
+/// when a restart is required so the HTTP response never blocks on runtime shutdown.
+pub(super) async fn agent_settings(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<AgentSettingsRequest>,
+) -> ApiResult<Json<Agent>> {
+    let mut agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    if !agent.config.is_object() {
+        agent.config = serde_json::json!({});
+    }
+    let before = agent.config.get("setting_sources").cloned();
+    let hooks_before = agent.config.get("allow_hooks").cloned();
+    let permission_before = agent.config.get("permission").cloned();
+    let proxy_before = agent.config.get("proxy").cloned();
+    if let Some(proxy) = req.proxy {
+        match proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let normalized = crossagents_drivers::process::normalize_proxy_url(raw)
+                    .ok_or_else(|| {
+                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
+                        AppError::bad_request(format!(
+                            "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
+                        ))
+                    })?;
+                agent.config["proxy"] = normalized.into();
+            }
+            None => {
+                agent.config.as_object_mut().unwrap().remove("proxy");
+            }
+        }
+    }
+    if let Some(permission) = req.permission {
+        if cfg!(windows)
+            && agent.plugin == "cursor"
+            && permission == Some(crossagents_core::PermissionPolicy::Guard)
+        {
+            return Err(AppError::bad_request(CURSOR_WINDOWS_GUARD_ERROR));
+        }
+        match permission {
+            Some(p) => {
+                agent.config["permission"] = serde_json::to_value(p).expect("permission serializes")
+            }
+            None => {
+                agent.config.as_object_mut().unwrap().remove("permission");
+            }
+        }
+    }
+    // Off is the default, so it is stored as absence: one shape for "never chose".
+    if let Some(allow) = req.allow_hooks {
+        if allow {
+            agent.config["allow_hooks"] = true.into();
+        } else {
+            agent.config.as_object_mut().unwrap().remove("allow_hooks");
+        }
+    }
+    match req.setting_sources {
+        None => {
+            agent
+                .config
+                .as_object_mut()
+                .unwrap()
+                .remove("setting_sources");
+        }
+        Some(sources) => {
+            let sources: Vec<&str> = sources
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if let Some(bad) = sources
+                .iter()
+                .find(|s| !["user", "project", "local"].contains(s))
+            {
+                return Err(AppError::bad_request(format!(
+                    "unknown setting source {bad:?} (user, project, local)"
+                )));
+            }
+            agent.config["setting_sources"] = sources.join(",").into();
+        }
+    }
+    state
+        .store()
+        .update_agent_config(agent.id, &agent.config)
+        .await?;
+    agent.updated_at = Utc::now();
+    let needs_restart = (agent.config.get("setting_sources").cloned() != before
+        || agent.config.get("allow_hooks").cloned() != hooks_before
+        || agent.config.get("permission").cloned() != permission_before
+        || agent.config.get("proxy").cloned() != proxy_before)
+        && agent.status == AgentStatus::Idle;
+    state
+        .bus
+        .publish(EventKind::AgentUpdated {
+            agent: agent.clone(),
+        })
+        .await?;
+    if needs_restart {
+        let runtime = state.runtime.clone();
+        let agent_id = agent.id;
+        tokio::spawn(async move {
+            if let Err(err) = runtime.stop(agent_id).await {
+                tracing::warn!(%agent_id, error = %err, "failed to stop idle agent after settings change");
+            }
+        });
+    }
+    Ok(Json(agent))
+}
+
+pub(super) async fn start_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<Agent>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    let agent = state.runtime.start(id).await?;
+    Ok(Json(
+        state.store().get_agent(&AgentKey::Id(agent.id)).await?,
+    ))
+}
+
+pub(super) async fn rename_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<RenameAgentRequest>,
+) -> ApiResult<Json<Agent>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.rename(id, &req.name).await?))
+}
+
+pub(super) async fn set_topic(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<SetTopicRequest>,
+) -> ApiResult<Json<Agent>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.set_topic(id, req.topic).await?))
+}
+
+/// Moves a session to another working directory (rehoming a chat into a project).
+pub(super) async fn set_agent_cwd(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<crossagents_api_types::SetCwdRequest>,
+) -> ApiResult<Json<Agent>> {
+    let raw = req.cwd.trim();
+    if raw.is_empty() {
+        return Err(AppError::bad_request("cwd must not be empty"));
+    }
+    let existing = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    // Moving a session out of its project: its own chat directory under the hub home,
+    // which a session started in a project never had (made as `create_agent` makes it).
+    let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
+    if std::path::Path::new(raw) == own_chat_dir {
+        std::fs::create_dir_all(&own_chat_dir).map_err(|e| {
+            AppError::bad_request(format!("creating {}: {e}", own_chat_dir.display()))
+        })?;
+    }
+    let cwd = dunce::canonicalize(raw)
+        .map_err(|e| AppError::bad_request(format!("cwd {raw:?}: {e}")))?;
+    if !cwd.is_dir() {
+        return Err(AppError::bad_request(format!(
+            "cwd {raw:?} is not a directory"
+        )));
+    }
+    Ok(Json(state.runtime.place(existing.id, &cwd, false).await?))
+}
+
+/// What the session works on for a run now.
+pub(super) async fn agent_execution(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<AgentExecutionResponse>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let execution = state
+        .orchestrator
+        .execution_of(agent.id)
+        .await?
+        .map(|e| AgentExecution {
+            run_id: e.claim.run_id,
+            run_title: e.run_title,
+            task_id: e.claim.task_id,
+            task_key: e.task_key,
+            role: e.claim.role,
+            fresh: e.claim.fresh,
+            since: e.claim.since,
+        });
+    Ok(Json(AgentExecutionResponse { execution }))
+}
+
+/// The command that carries the session on in its own CLI. Always 200
+/// for a known agent: why it cannot be done is part of the answer.
+pub(super) async fn resume_command(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<crossagents_api_types::ResumeCommandResponse>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.resume_command(id).await?))
+}
+
+/// The person stops what the session does on a task: the execution ends as interrupted, the
+/// session goes back to its workspace (or is archived, an execution session), and the task's
+/// issuer is told. Returns the task.
+pub(super) async fn interrupt_execution(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<Task>> {
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    Ok(Json(
+        state.orchestrator.interrupt_execution(agent.id).await?,
+    ))
+}
+
+pub(super) async fn archive_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<ArchiveAgentRequest>,
+) -> ApiResult<Json<Agent>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    let agent = state.runtime.archive(id, req.archived).await?;
+    // A lead keeping an ended run's checkout gives it up while archived.
+    let checkout = if req.archived {
+        state.orchestrator.lead_left(&agent).await
+    } else {
+        state.orchestrator.lead_returned(&agent).await
+    };
+    if let Err(err) = checkout {
+        tracing::warn!(agent = %agent.name, error = %err, "cannot update the run checkout");
+    }
+    Ok(Json(agent))
+}
+
+pub(super) async fn set_model(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Json(req): Json<SetModelRequest>,
+) -> ApiResult<Json<Agent>> {
+    let model = req
+        .model
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty());
+    let effort = req.effort.map(|e| e.trim().to_owned());
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let speed = compatible_speed(&state, &agent, model.as_deref(), req.speed).await;
+    Ok(Json(
+        state
+            .runtime
+            .set_model(agent.id, model, effort, speed)
+            .await?,
+    ))
+}
+
+/// The speed tier to store for a model switch: what was asked for (or the agent's current
+/// one), unless the logins report that the model does not offer it, then the standard speed
+/// (`Some("")`). `None` leaves the agent's speed alone. A model the logins have not reported
+/// yet keeps the speed: the cache may simply not be loaded.
+async fn compatible_speed(
+    state: &AppState,
+    agent: &Agent,
+    model: Option<&str>,
+    asked: Option<String>,
+) -> Option<String> {
+    let asked = asked.map(|s| s.trim().to_owned());
+    let current = agent
+        .config
+        .get("speed")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let target = asked.as_deref().or(current).unwrap_or("");
+    let model = model.or(agent.model.as_deref());
+    if target.is_empty() {
+        return asked;
+    }
+    let Some(model) = model else {
+        return asked;
+    };
+    if !state
+        .accounts
+        .offered_models(&agent.plugin)
+        .await
+        .iter()
+        .any(|m| m == model)
+    {
+        return asked;
+    }
+    let offered = state.accounts.offered_model_speeds(&agent.plugin).await;
+    let takes = offered
+        .get(model)
+        .is_some_and(|speeds| speeds.iter().any(|s| s.id == target));
+    if takes { asked } else { Some(String::new()) }
+}
+
+pub(super) async fn stop_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.stop(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn cancel_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.cancel(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Has the agent summarise its history to free context.
+pub(super) async fn compact_agent(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.compact(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The slash commands and skills the agent's own CLI brings, when it reports them.
+pub(super) async fn agent_commands(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<AgentCommandsResponse>> {
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.commands(id).await?))
+}

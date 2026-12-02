@@ -10,12 +10,16 @@ mod inbox;
 mod lifecycle;
 pub(crate) mod notice_loop;
 mod notices;
+mod recovery;
 mod replies;
 mod resume;
 pub(crate) mod rounds;
 mod routing;
 mod rules;
+mod segment;
 mod stream;
+mod stream_coalesce;
+mod stream_inject;
 mod stream_rules;
 pub(crate) mod transcript;
 

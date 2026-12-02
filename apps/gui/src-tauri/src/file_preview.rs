@@ -93,11 +93,14 @@ impl Previews {
         Ok(())
     }
 
-    pub fn bind(&self, view: &str, url: &Url) -> Result<(), String> {
+    pub fn bind(&self, view: &str, url: &Url, workspace: &str) -> Result<(), String> {
         let (id, _) = parse(url.path()).ok_or("无效的文件预览地址")?;
         let mut entries = self.store.lock().expect("file previews");
-        if !entries.roots.iter().any(|root| root.id == id) {
+        let Some(root) = entries.roots.iter().find(|root| root.id == id) else {
             return Err("工作区文件预览已过期，请从文件面板重新打开".into());
+        };
+        if root.workspace != workspace {
+            return Err("文件预览不属于当前主机工作区".into());
         }
         entries.attached.insert(view.to_owned(), id);
         Ok(())
@@ -346,5 +349,26 @@ mod tests {
         });
         let parsed: Root = serde_json::from_value(workspace_json).unwrap();
         assert!(parsed.valid());
+    }
+
+    #[test]
+    fn bind_rejects_cross_workspace_preview_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let previews = Previews {
+            file: dir.path().join("html-previews.json"),
+            store: Mutex::new(Store {
+                roots: VecDeque::from([Root {
+                    id,
+                    scope: "/v1/agents/Rex".into(),
+                    directory: "docs".into(),
+                    workspace: "device:host-a".into(),
+                }]),
+                attached: HashMap::new(),
+            }),
+        };
+        let url = Url::parse(&format!("http://crossagents-preview.localhost/{id}/index.html")).unwrap();
+        assert!(previews.bind("browser-1", &url, "device:host-b").is_err());
+        assert!(previews.bind("browser-1", &url, "device:host-a").is_ok());
     }
 }

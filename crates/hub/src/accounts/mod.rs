@@ -5,7 +5,9 @@ mod egress;
 mod judge;
 mod login;
 mod models;
+mod risk;
 mod status;
+mod usage;
 #[cfg(test)]
 mod tests;
 
