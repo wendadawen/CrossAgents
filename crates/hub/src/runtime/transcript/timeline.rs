@@ -28,7 +28,7 @@ impl LifecycleState {
         }
     }
 
-    fn matches_agent(&self, id: AgentId) -> bool {
+    pub(super) fn matches_agent(&self, id: AgentId) -> bool {
         self.agent.is_none_or(|me| me == id)
     }
 

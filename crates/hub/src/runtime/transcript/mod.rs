@@ -166,6 +166,11 @@ impl Fold {
         if self.lifecycle.push(event, &mut self.entries) {
             return;
         }
+        if let Some(id) = event.kind.agent_id()
+            && !self.lifecycle.matches_agent(id)
+        {
+            return;
+        }
         match &event.kind {
             EventKind::AgentInput {
                 message_id,
