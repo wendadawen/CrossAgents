@@ -169,19 +169,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub(super) async fn update_agent_home_impl(
-        &self,
-        id: AgentId,
-        home: &Path,
-    ) -> Result<(), CoreError> {
-        self.update_column(
-            id,
-            "UPDATE agents SET home = ?1, updated_at = ?2 WHERE id = ?3",
-            Some(home.to_string_lossy().into_owned()),
-        )
-        .await
-    }
-
     pub(super) async fn claim_agent_impl(
         &self,
         claim: &AgentClaim,

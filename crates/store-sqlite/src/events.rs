@@ -27,6 +27,10 @@ impl SqliteStore {
         let id = Uuid::now_v7();
         let ts = Utc::now();
         let agent_id = kind.agent_id().map(|a| a.to_string());
+        let message_id = match &kind {
+            EventKind::AgentInput { message_id, .. } => Some(message_id.to_string()),
+            _ => None,
+        };
         let mut tagged = serde_json::to_value(&kind).map_err(storage)?;
         let data = tagged
             .get_mut("data")
@@ -38,7 +42,7 @@ impl SqliteStore {
             .await
             .map_err(storage)?;
         let seq: i64 = sqlx::query_scalar(
-            "INSERT INTO events (id, ts, schema, type, data, agent_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
+            "INSERT INTO events (id, ts, schema, type, data, agent_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         )
         .bind(id.to_string())
         .bind(ts.to_rfc3339())
@@ -46,6 +50,7 @@ impl SqliteStore {
         .bind(kind.type_name())
         .bind(data.to_string())
         .bind(&agent_id)
+        .bind(&message_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(storage)?;
@@ -104,7 +109,7 @@ impl SqliteStore {
     ) -> Result<Option<(Option<MessageId>, String)>, CoreError> {
         let row: Option<(Option<String>, String)> = sqlx::query_as(
             "SELECT json_extract(data, '$.thread'), json_extract(data, '$.text') FROM events
-             WHERE type = 'agent.input' AND json_extract(data, '$.message_id') = ?1
+             WHERE type = 'agent.input' AND message_id = ?1
              ORDER BY seq DESC LIMIT 1",
         )
         .bind(id.to_string())

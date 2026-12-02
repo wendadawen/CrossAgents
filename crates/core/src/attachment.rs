@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bytes of one text attachment a driver puts in the prompt itself; longer ones are named
 /// by path instead.
-pub const INLINE_TEXT_LIMIT: u64 = 256 * 1024;
+pub(crate) const INLINE_TEXT_LIMIT: u64 = 256 * 1024;
 
 /// A kind of file, as drivers and clients treat them: images go as image blocks to drivers that
 /// take them, PDFs as document blocks or path references, small text inline in the prompt, and
@@ -304,7 +304,7 @@ impl Prompt {
 
     /// The message with every attachment written in: small text files inline, the others
     /// as references to their paths. For drivers that take text only.
-    pub fn with_references(&self) -> String {
+    pub(crate) fn with_references(&self) -> String {
         let mut out = self.text.clone();
         for a in &self.attachments {
             out.push_str("\n\n");

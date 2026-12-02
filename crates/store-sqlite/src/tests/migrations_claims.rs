@@ -256,3 +256,243 @@ async fn a_database_from_a_newer_build_says_so() {
     assert!(err.contains("comes from a newer CrossAgents"), "{err}");
     assert!(err.contains("upgrade"), "{err}");
 }
+
+#[tokio::test]
+async fn rename_device_conflict_returns_conflict() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let now = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let dev1 = Device {
+        id: "dev-1".into(),
+        name: "phone".into(),
+        level: DeviceLevel::Write,
+        created_at: now,
+        last_seen_at: None,
+        revoked_at: None,
+        os: None,
+    };
+    let dev2 = Device {
+        id: "dev-2".into(),
+        name: "laptop".into(),
+        level: DeviceLevel::Read,
+        created_at: now,
+        last_seen_at: None,
+        revoked_at: None,
+        os: None,
+    };
+    store.insert_device(&dev1, "hash-1").await.unwrap();
+    store.insert_device(&dev2, "hash-2").await.unwrap();
+
+    let err = store.rename_device("dev-2", "phone").await.unwrap_err();
+    assert!(matches!(err, CoreError::Conflict(_)), "{err:?}");
+
+    let devices = store.list_devices().await.unwrap();
+    let back = devices.iter().find(|d| d.id == "dev-2").unwrap();
+    assert_eq!(back.name, "laptop");
+
+    let renamed = store.rename_device("dev-2", "tablet").await.unwrap();
+    assert_eq!(renamed.name, "tablet");
+}
+
+#[tokio::test]
+async fn migration_0003_backfills_event_message_id_and_human_run_id_with_indexes() {
+    use crossagents_core::{EventKind, HumanItem, HumanItemKind, HumanItemStatus, MessageSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy_v2.db");
+    let alice = agent("alice");
+    let run = super::finished_run();
+    let msg_id = MessageId::new();
+    let thread_id = MessageId::new();
+    let now = time_from(&Utc::now().to_rfc3339()).unwrap();
+    let now_str = now.to_rfc3339();
+
+    {
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0001_init.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0002_perf_and_lifecycle.sql"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+                version BIGINT PRIMARY KEY,
+                description TEXT NOT NULL,
+                installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                success BOOLEAN NOT NULL,
+                checksum BLOB NOT NULL,
+                execution_time BIGINT NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for version in [1_i64, 2_i64] {
+            let m = MIGRATOR
+                .migrations
+                .iter()
+                .find(|m| m.version == version)
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                 VALUES (?1, ?2, TRUE, ?3, 0)",
+            )
+            .bind(m.version)
+            .bind(&*m.description)
+            .bind(&*m.checksum)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let input_data = serde_json::json!({
+            "id": alice.id,
+            "message_id": msg_id,
+            "thread": thread_id,
+            "text": "hello from 0002",
+            "queued": false
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO events (id, ts, schema, type, data, agent_id)
+             VALUES (?, ?, 1, 'agent.input', ?, ?)",
+        )
+        .bind(uuid::Uuid::now_v7().to_string())
+        .bind(&now_str)
+        .bind(input_data)
+        .bind(alice.id.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO runs (id, status, created_at, updated_at, data)
+             VALUES (?, 'completed', ?, ?, ?)",
+        )
+        .bind(run.id.to_string())
+        .bind(&now_str)
+        .bind(&now_str)
+        .bind(serde_json::to_string(&run).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mk_item = |id: &str, run_id: Option<RunId>| HumanItem {
+            id: id.into(),
+            kind: HumanItemKind::Notice,
+            from: alice.id,
+            run_id,
+            task_id: None,
+            text: id.into(),
+            detail: None,
+            options: Vec::new(),
+            default: None,
+            timeout_at: None,
+            status: HumanItemStatus::Open,
+            answer: None,
+            answered_at: None,
+            action: None,
+            created_at: now,
+        };
+        for item in [mk_item("hi-run", Some(run.id)), mk_item("hi-none", None)] {
+            sqlx::query(
+                "INSERT INTO human_items (id, status, created_at, data) VALUES (?, 'open', ?, ?)",
+            )
+            .bind(&item.id)
+            .bind(&now_str)
+            .bind(serde_json::to_string(&item).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool.close().await;
+    }
+
+    let store = SqliteStore::open(&path).await.unwrap();
+
+    // Backfilled event message_id + indexed find_message.
+    let stored_mid: Option<String> =
+        sqlx::query_scalar("SELECT message_id FROM events WHERE type = 'agent.input'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored_mid.as_deref(), Some(msg_id.to_string().as_str()));
+    assert_eq!(
+        store.find_message(msg_id).await.unwrap(),
+        Some((Some(thread_id), "hello from 0002".into()))
+    );
+
+    // Backfilled human_items.run_id + indexed delete_run.
+    let hi_run_col: Option<String> =
+        sqlx::query_scalar("SELECT run_id FROM human_items WHERE id = 'hi-run'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    let hi_none_col: Option<String> =
+        sqlx::query_scalar("SELECT run_id FROM human_items WHERE id = 'hi-none'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(hi_run_col.as_deref(), Some(run.id.to_string().as_str()));
+    assert_eq!(hi_none_col, None);
+
+    store.delete_run(run.id).await.unwrap();
+    let remaining: Vec<_> = store
+        .list_human_items(false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(remaining, vec!["hi-none"]);
+
+    // Live writes populate the indexed columns too.
+    let live_msg = MessageId::new();
+    store
+        .append_event(EventKind::AgentInput {
+            id: alice.id,
+            message_id: live_msg,
+            text: "live message".into(),
+            queued: false,
+            queued_reason: None,
+            from: Some(MessageSource::Human),
+            reply_to: None,
+            thread: None,
+            reply_excerpt: None,
+            attachments: Vec::new(),
+            notices: Vec::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store.find_message(live_msg).await.unwrap(),
+        Some((None, "live message".into()))
+    );
+
+    // Verify all 4 new indexes exist.
+    let indexes: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+    for expected in [
+        "idx_events_input_message_id",
+        "idx_human_items_run_id",
+        "idx_events_type_seq",
+        "idx_events_agent_type_seq",
+    ] {
+        assert!(
+            indexes.iter().any(|name| name == expected),
+            "missing index {expected}"
+        );
+    }
+    store.close().await;
+}

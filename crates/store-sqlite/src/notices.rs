@@ -69,7 +69,7 @@ impl SqliteStore {
         &self,
         notice: &PendingNotice,
     ) -> Result<PendingNotice, CoreError> {
-        sqlx::query(
+        let row: (String, String, String, String, Option<String>, i64) = sqlx::query_as(
             "INSERT INTO pending_notices (agent, topic, line, class, first_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(agent, topic) DO UPDATE SET
@@ -77,7 +77,8 @@ impl SqliteStore {
                 class = excluded.class,
                 updated_at = excluded.updated_at,
                 carried_by = NULL,
-                wake_tries = 0",
+                wake_tries = 0
+             RETURNING line, class, first_at, updated_at, carried_by, wake_tries",
         )
         .bind(notice.agent.to_string())
         .bind(&notice.topic)
@@ -85,15 +86,6 @@ impl SqliteStore {
         .bind(notice.class.as_str())
         .bind(notice.first_at.to_rfc3339())
         .bind(notice.updated_at.to_rfc3339())
-        .execute(&self.pool)
-        .await
-        .map_err(storage)?;
-        let row: (String, String, String, String, Option<String>, i64) = sqlx::query_as(
-            "SELECT line, class, first_at, updated_at, carried_by, wake_tries FROM pending_notices
-             WHERE agent = ?1 AND topic = ?2",
-        )
-        .bind(notice.agent.to_string())
-        .bind(&notice.topic)
         .fetch_one(&self.pool)
         .await
         .map_err(storage)?;
@@ -149,35 +141,6 @@ impl SqliteStore {
                 },
             )
             .collect()
-    }
-
-    pub(super) async fn delete_pending_versions_impl(
-        &self,
-        agent: AgentId,
-        versions: &[(String, DateTime<Utc>)],
-    ) -> Result<(), CoreError> {
-        if versions.is_empty() {
-            return Ok(());
-        }
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
-        let agent = agent.to_string();
-        for (topic, updated_at) in versions {
-            sqlx::query(
-                "DELETE FROM pending_notices WHERE agent = ?1 AND topic = ?2 AND updated_at = ?3",
-            )
-            .bind(&agent)
-            .bind(topic)
-            .bind(updated_at.to_rfc3339())
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        }
-        tx.commit().await.map_err(storage)?;
-        Ok(())
     }
 
     pub(super) async fn mark_notices_carried_impl(
@@ -389,12 +352,13 @@ impl SqliteStore {
 
     pub(super) async fn put_human_item_impl(&self, item: &HumanItem) -> Result<(), CoreError> {
         sqlx::query(
-            "INSERT INTO human_items (id, status, created_at, data) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET status = ?2, data = ?4",
+            "INSERT INTO human_items (id, status, created_at, run_id, data) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET status = ?2, run_id = ?4, data = ?5",
         )
         .bind(&item.id)
         .bind(enum_str(&item.status)?)
         .bind(item.created_at.to_rfc3339())
+        .bind(item.run_id.map(|id| id.to_string()))
         .bind(serde_json::to_string(item).map_err(storage)?)
         .execute(&self.pool)
         .await

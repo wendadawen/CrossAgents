@@ -349,8 +349,11 @@ mod proc {
 
     /// Whether `pid` exists and is not a zombie. A process we may not signal still exists (`EPERM`).
     pub(super) fn alive(pid: u32) -> bool {
-        // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
-        let exists = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
+        let Some(pid_t) = libc::pid_t::try_from(pid).ok().filter(|&p| p > 0) else {
+            return false;
+        };
+        // SAFETY: signal 0 sends nothing; it only asks whether the strictly positive pid exists.
+        let exists = unsafe { libc::kill(pid_t, 0) } == 0
             || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
         if !exists {
             return false;
@@ -381,13 +384,14 @@ mod proc {
     /// the epoch. `None` for a process that is gone (a zombie included).
     #[cfg(target_vendor = "apple")]
     pub(super) fn created(pid: u32) -> Option<u64> {
+        let pid = libc::c_int::try_from(pid).ok().filter(|&p| p > 0)?;
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: `info` is a zeroed struct of exactly `size` bytes that the call fills in;
         // an unknown pid only fails the call.
         unsafe {
             let mut info: libc::proc_bsdinfo = std::mem::zeroed();
             let written = libc::proc_pidinfo(
-                pid as libc::c_int,
+                pid,
                 libc::PROC_PIDTBSDINFO,
                 0,
                 (&raw mut info).cast(),
@@ -407,8 +411,9 @@ mod proc {
 
     /// The process group `pid` is in, if it still exists.
     pub(super) fn group_of(pid: u32) -> Option<u32> {
+        let pid = libc::pid_t::try_from(pid).ok().filter(|&p| p > 0)?;
         // SAFETY: `getpgid` only reads; an unknown pid fails with `ESRCH`.
-        let group = unsafe { libc::getpgid(pid as libc::pid_t) };
+        let group = unsafe { libc::getpgid(pid) };
         u32::try_from(group).ok()
     }
 }
@@ -456,5 +461,16 @@ mod tests {
         assert!(is_dead_linux_state(state));
         assert!(is_dead_linux_state("X"));
         assert!(is_dead_linux_state("x"));
+    }
+
+    #[test]
+    fn non_positive_or_overflowing_pids_are_rejected() {
+        use super::proc::{alive, created, group_of};
+
+        for bad in [0, u32::MAX] {
+            assert!(!alive(bad), "alive({bad}) must be false");
+            assert_eq!(group_of(bad), None, "group_of({bad}) must be None");
+            assert_eq!(created(bad), None, "created({bad}) must be None");
+        }
     }
 }

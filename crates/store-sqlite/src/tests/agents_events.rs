@@ -577,3 +577,147 @@ async fn concurrent_search_sessions_serializes_sync_without_duplicate_text() {
     .unwrap();
     assert_eq!(doc_text, "unique_part_one unique_part_two");
 }
+
+#[tokio::test]
+async fn incremental_search_sync_preserves_active_turn_across_queued_input_and_completion() {
+    let store = SqliteStore::open_in_memory().await.unwrap();
+    let a1 = agent("delta");
+    let a2 = agent("epsilon");
+    store.insert_agent(&a1).await.unwrap();
+    store.insert_agent(&a2).await.unwrap();
+
+    let m1 = MessageId::new();
+    let m2 = MessageId::new();
+    let m3 = MessageId::new();
+
+    let input_ev = |id: AgentId, message_id: MessageId, text: &str, queued: bool| EventKind::AgentInput {
+        id,
+        message_id,
+        text: text.into(),
+        queued,
+        queued_reason: None,
+        from: Some(MessageSource::Human),
+        reply_to: None,
+        thread: None,
+        reply_excerpt: None,
+        attachments: Vec::new(),
+        notices: Vec::new(),
+    };
+
+    // Sync 1: m1 starts, then m2 is queued while m1 is still running.
+    store
+        .append_event(input_ev(a1.id, m1, "sync1_prompt_one", false))
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentTurnStarted {
+            id: a1.id,
+            message_id: m1,
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(input_ev(a1.id, m2, "sync1_queued_two", true))
+        .await
+        .unwrap();
+    // Agent a2 only has AgentInput (no AgentTurnStarted) to verify fallback behavior.
+    store
+        .append_event(input_ev(a2.id, m3, "sync1_fallback_prompt", false))
+        .await
+        .unwrap();
+
+    let warm = store
+        .search_sessions(&SessionSearchQuery {
+            query: "sync1_prompt_one".into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(warm.len(), 1);
+
+    // Sync 2: output arrives in a subsequent sync; m1 must still own active_turn (not queued m2).
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "sync2_answer_for_m1".into(),
+        })
+        .await
+        .unwrap();
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a2.id,
+            stream: OutputStream::Text,
+            text: "sync2_fallback_reply".into(),
+        })
+        .await
+        .unwrap();
+
+    let hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "sync2_answer_for_m1".into(),
+            agent: Some(a1.id),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message_id, Some(m1));
+
+    let fallback_hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "sync2_fallback_reply".into(),
+            agent: Some(a2.id),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(fallback_hits.len(), 1);
+    assert_eq!(fallback_hits[0].message_id, Some(m3));
+
+    // Sync 3: completing m1 clears active_turn on the next incremental sync.
+    store
+        .append_event(EventKind::AgentTurnCompleted {
+            id: a1.id,
+            message_id: m1,
+            stop_reason: StopReason::EndTurn,
+        })
+        .await
+        .unwrap();
+    let _ = store
+        .search_sessions(&SessionSearchQuery {
+            query: "sync2_answer_for_m1".into(),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    store
+        .append_event(EventKind::AgentOutput {
+            id: a1.id,
+            stream: OutputStream::Text,
+            text: "sync3_post_completion_output".into(),
+        })
+        .await
+        .unwrap();
+    let post_hits = store
+        .search_sessions(&SessionSearchQuery {
+            query: "sync3_post_completion_output".into(),
+            agent: Some(a1.id),
+            include_archived: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(post_hits.len(), 1);
+    assert_eq!(post_hits[0].message_id, None);
+}

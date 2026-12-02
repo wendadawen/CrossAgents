@@ -138,16 +138,6 @@ pub trait Store: Send + Sync {
         Err(CoreError::Unsupported("moving agents".into()))
     }
 
-    /// Sets the workspace the agent belongs to.
-    async fn update_agent_home(
-        &self,
-        id: AgentId,
-        home: &std::path::Path,
-    ) -> Result<(), CoreError> {
-        let _ = (id, home);
-        Err(CoreError::Unsupported("agent homes".into()))
-    }
-
     /// Holds `claim.agent_id` for a run, in one atomic insert:
     /// `None` when it is now held, else the claim already holding it, which stays.
     async fn claim_agent(&self, claim: &AgentClaim) -> Result<Option<AgentClaim>, CoreError> {
@@ -427,16 +417,6 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<PendingNotice>, CoreError> {
         let _ = agent;
         Ok(Vec::new())
-    }
-    /// Drops pending notices whose topic and `updated_at` still match. A newer replacement
-    /// of the same topic is left in place.
-    async fn delete_pending_versions(
-        &self,
-        agent: AgentId,
-        versions: &[(String, chrono::DateTime<chrono::Utc>)],
-    ) -> Result<(), CoreError> {
-        let _ = (agent, versions);
-        Ok(())
     }
     /// The message `message` is now carrying these versions. A newer replacement is left alone.
     async fn mark_notices_carried(

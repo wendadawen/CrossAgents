@@ -188,28 +188,69 @@ impl SqliteStore {
         let mut active_turn: HashMap<AgentId, MessageId> = HashMap::new();
         if last_seq > 0 {
             let prev_turns = sqlx::query(
-                "SELECT data FROM events
-                 WHERE seq IN (
-                     SELECT MAX(seq) FROM events
-                     WHERE seq <= ?1 AND type IN ('agent.turn_started', 'agent.input')
-                     GROUP BY agent_id
-                 )",
+                "SELECT e.agent_id, e.type, e.seq, e.data
+                 FROM events e
+                 JOIN (
+                     SELECT agent_id, type, MAX(seq) AS max_seq
+                     FROM events
+                     WHERE seq <= ?1
+                       AND agent_id IS NOT NULL
+                       AND type IN ('agent.turn_started', 'agent.turn_completed', 'agent.input')
+                     GROUP BY agent_id, type
+                 ) latest ON e.seq = latest.max_seq",
             )
             .bind(last_seq)
             .fetch_all(&self.pool)
             .await
             .map_err(storage)?;
+
+            #[derive(Default)]
+            struct AgentTurnState {
+                turn_started: Option<(i64, MessageId)>,
+                turn_completed_seq: Option<i64>,
+                input: Option<(i64, MessageId)>,
+            }
+
+            let mut per_agent: HashMap<AgentId, AgentTurnState> = HashMap::new();
             for row in prev_turns {
+                let agent_raw: String = row.try_get("agent_id").map_err(storage)?;
+                let Ok(aid) = agent_raw.parse::<AgentId>() else {
+                    continue;
+                };
+                let event_type: String = row.try_get("type").map_err(storage)?;
+                let seq: i64 = row.try_get("seq").map_err(storage)?;
+                let entry = per_agent.entry(aid).or_default();
+                if event_type == "agent.turn_completed" {
+                    entry.turn_completed_seq = Some(seq);
+                    continue;
+                }
                 let raw: String = row.try_get("data").map_err(storage)?;
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
-                    && let (Some(aid), Some(mid)) = (
-                        v.get("id").and_then(|x| x.as_str()).and_then(|s| s.parse().ok()),
-                        v.get("message_id")
-                            .and_then(|x| x.as_str())
-                            .and_then(|s| s.parse().ok()),
-                    )
-                {
-                    active_turn.insert(aid, mid);
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                    continue;
+                };
+                let Some(mid) = v
+                    .get("message_id")
+                    .and_then(|x| x.as_str())
+                    .and_then(|s| s.parse::<MessageId>().ok())
+                else {
+                    continue;
+                };
+                match event_type.as_str() {
+                    "agent.turn_started" => entry.turn_started = Some((seq, mid)),
+                    "agent.input" => entry.input = Some((seq, mid)),
+                    _ => {}
+                }
+            }
+            for (aid, state) in per_agent {
+                if let Some((start_seq, start_mid)) = state.turn_started {
+                    if !state
+                        .turn_completed_seq
+                        .is_some_and(|done_seq| done_seq > start_seq)
+                    {
+                        active_turn.insert(aid, start_mid);
+                    }
+                } else if let Some((_, input_mid)) = state.input {
+                    active_turn.insert(aid, input_mid);
                 }
             }
         }

@@ -39,13 +39,28 @@ fn device_row(row: SqliteRow) -> Result<Device, CoreError> {
     })
 }
 
+fn map_device_db_err(err: sqlx::Error, id: &str, name: &str) -> CoreError {
+    match err {
+        sqlx::Error::Database(e) if e.is_unique_violation() => CoreError::Conflict(
+            if e.message().contains("devices.token_hash") {
+                "device token hash already exists".into()
+            } else if e.message().contains("devices.name") {
+                format!("device name {name:?} already exists")
+            } else {
+                format!("device id {id:?} already exists")
+            },
+        ),
+        other => storage(other),
+    }
+}
+
 impl SqliteStore {
     pub(super) async fn insert_device_impl(
         &self,
         d: &Device,
         hash: &str,
     ) -> Result<(), CoreError> {
-        let result = sqlx::query(
+        sqlx::query(
             "INSERT INTO devices (id,name,kind,level,token_hash,created_at,os) VALUES (?,?,'client',?,?,?,?)",
         )
         .bind(&d.id)
@@ -55,20 +70,9 @@ impl SqliteStore {
         .bind(d.created_at.to_rfc3339())
         .bind(d.os.map(|os| os.word()))
         .execute(&self.pool)
-        .await;
-        match result {
-            Ok(_) => Ok(()),
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(CoreError::Conflict(
-                if e.message().contains("devices.token_hash") {
-                    "device token hash already exists".into()
-                } else if e.message().contains("devices.name") {
-                    format!("device name {:?} already exists", d.name)
-                } else {
-                    format!("device id {:?} already exists", d.id)
-                },
-            )),
-            Err(e) => Err(storage(e)),
-        }
+        .await
+        .map_err(|e| map_device_db_err(e, &d.id, &d.name))?;
+        Ok(())
     }
 
     pub(super) async fn list_devices_impl(&self) -> Result<Vec<Device>, CoreError> {
@@ -191,7 +195,7 @@ impl SqliteStore {
         .bind(id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(storage)?;
+        .map_err(|e| map_device_db_err(e, id, name))?;
         if let Some(row) = row {
             return device_row(row);
         }

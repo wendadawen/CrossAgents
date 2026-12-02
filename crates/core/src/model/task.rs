@@ -61,7 +61,7 @@ pub struct TaskSpec {
 
 impl TaskSpec {
     /// The most times a review sends the task back before the lead decides.
-    pub const DEFAULT_MAX_RETURNS: u32 = 3;
+    pub(crate) const DEFAULT_MAX_RETURNS: u32 = 3;
 
     pub fn max_returns(&self) -> u32 {
         self.max_returns.unwrap_or(Self::DEFAULT_MAX_RETURNS)

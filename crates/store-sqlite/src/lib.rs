@@ -173,9 +173,6 @@ impl Store for SqliteStore {
     async fn delete_agent(&self, id: AgentId) -> Result<(), CoreError> {
         self.delete_agent_impl(id).await
     }
-    async fn update_agent_home(&self, id: AgentId, home: &Path) -> Result<(), CoreError> {
-        self.update_agent_home_impl(id, home).await
-    }
     async fn claim_agent(&self, claim: &AgentClaim) -> Result<Option<AgentClaim>, CoreError> {
         self.claim_agent_impl(claim).await
     }
@@ -232,9 +229,6 @@ impl Store for SqliteStore {
     }
     async fn list_pending_notices(&self, agent: Option<AgentId>) -> Result<Vec<PendingNotice>, CoreError> {
         self.list_pending_notices_impl(agent).await
-    }
-    async fn delete_pending_versions(&self, agent: AgentId, versions: &[(String, DateTime<Utc>)]) -> Result<(), CoreError> {
-        self.delete_pending_versions_impl(agent, versions).await
     }
     async fn mark_notices_carried(&self, agent: AgentId, versions: &[(String, DateTime<Utc>)], message: MessageId) -> Result<(), CoreError> {
         self.mark_notices_carried_impl(agent, versions, message).await

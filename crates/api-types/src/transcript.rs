@@ -334,14 +334,21 @@ impl TurnDiffStat {
                 header = true;
                 continue;
             }
-            if header && (line.starts_with("+++ ") || line.starts_with("--- ")) {
-                let path = line[4..].trim_start_matches("a/").trim_start_matches("b/");
-                if files.is_empty() {
-                    new_file(&mut files, String::new());
-                }
-                let file = files.last_mut().expect("just pushed");
-                if file.path.is_empty() && path != "/dev/null" {
-                    file.path = path.to_owned();
+            if header
+                && let Some(raw_path) = line
+                    .strip_prefix("+++ ")
+                    .or_else(|| line.strip_prefix("--- "))
+            {
+                let path = raw_path.trim_start_matches("a/").trim_start_matches("b/");
+                let name = (path != "/dev/null").then(|| path.to_owned());
+                if let Some(file) = files.last_mut() {
+                    if file.path.is_empty()
+                        && let Some(name) = name
+                    {
+                        file.path = name;
+                    }
+                } else {
+                    new_file(&mut files, name.unwrap_or_default());
                 }
                 continue;
             }
@@ -467,4 +474,37 @@ pub struct TranscriptUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parts: Option<Vec<crossagents_core::ContextPart>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_diff_handles_malformed_and_dev_null_headers_without_panicking() {
+        let empty_header = TurnDiffStat::from_diff(
+            "---\n+++\n--- \n+++ \n@@ -0,0 +1 @@\n+hello\n",
+            DiffSource::Driver,
+        );
+        assert_eq!(empty_header.added, 1);
+        assert_eq!(empty_header.removed, 0);
+        assert_eq!(empty_header.files.len(), 1);
+        assert_eq!(empty_header.files[0].path, "");
+
+        let dev_null_only = TurnDiffStat::from_diff(
+            "--- /dev/null\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
+            DiffSource::Hub,
+        );
+        assert_eq!(dev_null_only.removed, 1);
+        assert_eq!(dev_null_only.files.len(), 1);
+        assert_eq!(dev_null_only.files[0].path, "");
+
+        let bare_plus_only = TurnDiffStat::from_diff(
+            "+++ b/src/lib.rs\n@@ -0,0 +1,2 @@\n+a\n+b\n",
+            DiffSource::Driver,
+        );
+        assert_eq!(bare_plus_only.files.len(), 1);
+        assert_eq!(bare_plus_only.files[0].path, "src/lib.rs");
+        assert_eq!(bare_plus_only.added, 2);
+    }
 }

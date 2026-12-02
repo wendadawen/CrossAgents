@@ -44,7 +44,7 @@ impl TaskStatus {
         matches!(self, Self::Merged | Self::Failed | Self::Cancelled)
     }
 
-    pub fn can_transition_to(self, next: TaskStatus) -> bool {
+    pub(crate) fn can_transition_to(self, next: TaskStatus) -> bool {
         use TaskStatus::*;
         if self.is_terminal() {
             return false;

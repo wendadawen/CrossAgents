@@ -108,13 +108,14 @@ impl Claim {
             _ => return None,
         };
         let raw: i64 = fields.next()?.parse().ok()?;
+        let raw = RawLock::try_from(raw).ok()?;
         if name.is_empty() {
             return None;
         }
         Some(Self {
             name: name.to_owned(),
             access,
-            raw: raw as RawLock,
+            raw,
         })
     }
 }
@@ -318,4 +319,22 @@ pub async fn run(
         );
     }
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inherited_parse_rejects_unrepresentable_raw_lock() {
+        assert!(Inherited::parse("exec-1;a.lock:shared:99999999999999999999").is_none());
+        #[cfg(unix)]
+        {
+            let above_i32 = i64::from(i32::MAX) + 1;
+            let below_i32 = i64::from(i32::MIN) - 1;
+            assert!(Inherited::parse(&format!("exec-1;a.lock:shared:{above_i32}")).is_none());
+            assert!(Inherited::parse(&format!("exec-1;a.lock:shared:{below_i32}")).is_none());
+            assert!(Inherited::parse("exec-1;a.lock:shared:3").is_some());
+        }
+    }
 }

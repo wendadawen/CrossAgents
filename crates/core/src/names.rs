@@ -12,7 +12,7 @@ const POOL: &[&str] = &[
 
 /// Words that name a vendor, product or model family. The hub adds the words of the models
 /// its plugins report (see [`model_words`]), so new models are covered too.
-pub const VENDOR_TERMS: &[&str] = &[
+pub(crate) const VENDOR_TERMS: &[&str] = &[
     "anthropic",
     "claude",
     "opus",
@@ -108,6 +108,9 @@ pub fn generate(names: &[String], extra_deny: &[String], seed: usize) -> String 
         .copied()
         .filter(|n| !is_vendor_word(n, extra_deny))
         .collect();
+    if pool.is_empty() {
+        return with_ordinal("Agent", names);
+    }
     let start = seed % pool.len();
     let rotated = pool[start..].iter().chain(&pool[..start]);
     if let Some(free) = rotated.clone().find(|n| !taken(n, names)) {
@@ -154,5 +157,16 @@ mod tests {
         assert!(!taken(&first, &names));
         let all: Vec<String> = POOL.iter().map(|s| s.to_string()).collect();
         assert_eq!(generate(&all, &[], 1), format!("{} 2", POOL[1]));
+    }
+
+    #[test]
+    fn falls_back_to_agent_ordinal_when_pool_is_exhausted_by_deny_list() {
+        let deny: Vec<String> = POOL.iter().map(|n| n.to_lowercase()).collect();
+        assert_eq!(generate(&[], &deny, 0), "Agent");
+        assert_eq!(generate(&["Agent".into()], &deny, 7), "Agent 2");
+        assert_eq!(
+            generate(&["Agent".into(), "agent 2".into()], &deny, 42),
+            "Agent 3"
+        );
     }
 }

@@ -188,8 +188,7 @@ impl SqliteStore {
                 id: id.to_string(),
             });
         }
-        // human_items has no run column; the record is JSON.
-        sqlx::query("DELETE FROM human_items WHERE json_extract(data, '$.run_id') = ?")
+        sqlx::query("DELETE FROM human_items WHERE run_id = ?1")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await

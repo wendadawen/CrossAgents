@@ -169,7 +169,7 @@ pub fn is_inherited_account_env_key(key: &str) -> bool {
 
 /// The fixed names among [`is_inherited_account_env_key`]'s: what a command written for a
 /// person's own terminal unsets first (it cannot enumerate the terminal's `ANTHROPIC_*`).
-pub const ACCOUNT_ENV_NAMES: [&str; 14] = [
+pub(crate) const ACCOUNT_ENV_NAMES: [&str; 14] = [
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
