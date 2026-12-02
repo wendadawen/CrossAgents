@@ -1,6 +1,5 @@
 use crossagents_core::{
-    FileChange, OutputStream, RateLimits, SessionEventKind, StopReason, TokenUsage, ToolDetail,
-    ToolStatus,
+    FileChange, OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail, ToolStatus,
 };
 use serde_json::Value;
 

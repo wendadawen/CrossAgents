@@ -595,6 +595,3 @@ impl Drop for ClaudeSession {
         self.shared.closing.store(true, Ordering::SeqCst);
     }
 }
-
-/// `claude auth status` for a config directory (`env` carries its `CLAUDE_CONFIG_DIR`):
-/// logged in or not, how, the email and the plan. `None` when `claude` cannot run.

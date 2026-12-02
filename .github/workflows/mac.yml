@@ -108,7 +108,16 @@ jobs:
           else
             unset CROSSAGENTS_TAURI_UPDATE_ENDPOINT CROSSAGENTS_TAURI_UPDATE_PUBKEY TAURI_SIGNING_PRIVATE_KEY
           fi
-          npm run tauri:bundle
+          # Disable Spotlight indexing on macOS runners so `mds` does not lock interstitial DMG volumes during `hdiutil detach`.
+          sudo mdutil -a -i off || true
+          npm run tauri:bundle || {
+            echo "First macOS bundle attempt failed (likely transient hdiutil Resource busy); detaching stray volumes and retrying once..."
+            hdiutil info | awk '/^\/dev\/disk[0-9]+/ {dev=$1} /CrossAgents|rw\..*\.dmg/ && dev {print dev}' | while read -r dev; do
+              [ -n "$dev" ] && hdiutil detach -force "$dev" || true
+            done
+            sleep 3
+            npm run tauri:bundle
+          }
           ls -la src-tauri/target/aarch64-apple-darwin/release/bundle/dmg src-tauri/target/aarch64-apple-darwin/release/bundle/macos
 
       - name: 检查内置可执行文件（hub 与 crossagents-link）及签名

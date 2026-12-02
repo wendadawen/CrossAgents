@@ -1,7 +1,5 @@
 use std::path::Path;
 
-use serde_json::Value;
-
 /// The models Codex offers in its picker, from the `models_cache.json` it keeps in `home`,
 /// in its priority order.
 pub fn cached_models(home: &Path) -> Vec<String> {

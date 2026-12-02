@@ -271,6 +271,10 @@ export function checkAxis3(root, ratchet, guiGraph) {
     "apps/gui/src/features/session/ProfileDialog.tsx",
     "apps/gui/src/views/ProfileEditor.tsx",
     "apps/gui/src/strips.tsx",
+    "apps/gui/src/menubar.tsx",
+    "apps/gui/src/menu.tsx",
+    "apps/gui/src/ui/MoreMenu.tsx",
+    "apps/gui/src/app/freshStart.ts",
     "packages/protocol/bindings/AgentProfile.ts",
     "packages/protocol/bindings/Role.ts",
     "packages/protocol/bindings/ModelSwitch.ts",
@@ -279,6 +283,15 @@ export function checkAxis3(root, ratchet, guiGraph) {
   for (const df of deletedArtifacts) {
     if (existsSync(resolve(root, df))) {
       failures.push(`Deleted artifact guard: removed file '${df}' must not return`);
+    }
+  }
+
+  // Single-implementation UI primitive guard: Avatar must only be defined in ui/Avatar.tsx.
+  for (const f of guiGraph.allTsFiles) {
+    if (f === "apps/gui/src/ui/Avatar.tsx" || /\.test\.tsx?$/.test(f)) continue;
+    const clean = stripComments(readFileSync(resolve(root, f), "utf8"), { backticks: true });
+    if (/\bexport\s+function\s+Avatar\b/.test(clean)) {
+      failures.push(`Single-implementation guard: duplicate Avatar component exported in '${f}' (must use ui/Avatar.tsx)`);
     }
   }
 

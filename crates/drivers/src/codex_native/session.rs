@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 use super::router::{ThreadSink, TurnState, steer_write};
 use super::server::AppServer;
 use super::wire::{self, ThreadSettings, TurnEnd, method};
-use super::{CLEANUP_TIMEOUT, REQUEST_TIMEOUT, settings_for};
+use super::{CLEANUP_TIMEOUT, REQUEST_TIMEOUT, settings_for, speed_of};
 
 /// A Codex thread.
 pub struct CodexSession {

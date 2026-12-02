@@ -340,7 +340,7 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
   const proseTsx = readGui("ui/Prose.tsx");
   const streamTsx = readGui("features/session/ConversationStream.tsx");
   const liveStatusTsx = readGui("features/session/LiveStatus.tsx");
-  const hubStreamRs = readFileSync(join(repoRoot, "crates/hub/src/runtime/stream.rs"), "utf8");
+  const hubStreamRs = readFileSync(join(repoRoot, "crates/hub/src/runtime/stream_coalesce.rs"), "utf8");
 
   assert.equal(proseTsx.includes("MathFormula"), true);
   assert.equal(proseTsx.includes("splitStableMarkdown"), true);
@@ -348,7 +348,7 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
   assert.equal(liveStatusTsx.includes("useLayoutEffect"), false);
 
   const flushMatch = /const FLUSH_INTERVAL:\s*Duration\s*=\s*Duration::from_millis\((\d+)\)/.exec(hubStreamRs);
-  assert.ok(flushMatch, "expected FLUSH_INTERVAL in crates/hub/src/runtime/stream.rs");
+  assert.ok(flushMatch, "expected FLUSH_INTERVAL in crates/hub/src/runtime/stream_coalesce.rs");
   assert.ok(Number(flushMatch[1]) <= 50, `FLUSH_INTERVAL should be <= 50ms for smooth streaming, got ${flushMatch[1]}ms`);
 });
 

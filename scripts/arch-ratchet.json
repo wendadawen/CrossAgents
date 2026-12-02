@@ -25,10 +25,8 @@
     "tsMaxFanOut": 12,
     "tsFanOutOver12": {
       "apps/gui/src/App.tsx": 29,
-      "apps/gui/src/ToolColumn.tsx": 17,
       "apps/gui/src/features/conversation-list/ConversationListPage.tsx": 19,
       "apps/gui/src/features/home/HomePage.tsx": 31,
-      "apps/gui/src/parts.tsx": 13,
       "apps/gui/src/views/SessionComposer.tsx": 26,
       "apps/gui/src/views/Work.tsx": 15
     },
@@ -43,16 +41,11 @@
     "rustTotalMaxLoc": 1000,
     "rustTotalOversizedFiles": {},
     "tsMaxLoc": 500,
-    "tsOversizedFiles": {
-      "apps/gui/src/api.ts": 541
-    },
+    "tsOversizedFiles": {},
     "webTotalMaxLoc": 1000,
-    "webTotalOversizedFiles": {
-      "apps/gui/src/styles.css": 2806
-    },
+    "webTotalOversizedFiles": {},
     "tsMaxExports": 12,
     "tsExportsOver12": {
-      "apps/gui/src/activity.ts": 19,
       "apps/gui/src/bridge.d.ts": 26,
       "apps/gui/src/dev/fixtures.ts": 24,
       "apps/gui/src/features/browser/model.ts": 23,
@@ -64,8 +57,7 @@
       "apps/gui/src/lib/docks.ts": 15,
       "apps/gui/src/lib/features.ts": 24,
       "apps/gui/src/lib/models.ts": 21,
-      "apps/gui/src/lib/workGroups.ts": 21,
-      "apps/gui/src/workspace.ts": 13
+      "apps/gui/src/lib/workGroups.ts": 21
     }
   },
   "axis3": {

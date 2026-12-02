@@ -190,7 +190,7 @@ pub(super) fn settings_for(spec: &SessionSpec) -> ThreadSettings {
 
 /// The speed tier the agent's `config.speed` asks for (`priority`, `ultrafast`); `None` is the
 /// standard speed.
-fn speed_of(config: &Value) -> Option<String> {
+pub(super) fn speed_of(config: &Value) -> Option<String> {
     config
         .get("speed")
         .and_then(Value::as_str)

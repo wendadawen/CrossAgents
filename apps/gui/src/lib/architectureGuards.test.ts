@@ -134,7 +134,7 @@ test("Guard 3: all 6 plugin providers use ProxyAwareTtlCache and implement forge
 });
 
 test("Guard 4: Rust EventKind and packages/protocol/bindings/Event.ts share exact bidirectional wire event types", () => {
-  const eventRs = readRepo("crates/core/src/event.rs");
+  const eventRs = readRepo("crates/core/src/event/kind.rs");
   const start = eventRs.indexOf("pub enum EventKind");
   const end = eventRs.indexOf("\n}\n", start);
   assert.ok(start !== -1 && end > start, "cannot locate pub enum EventKind");

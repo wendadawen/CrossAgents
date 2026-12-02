@@ -16,7 +16,6 @@ use crossagents_core::{
 use tokio::sync::mpsc;
 
 use crate::process::{check_proxy, system_proxy_env_for};
-pub(crate) use events::unified_diff;
 pub use session::AcpSession;
 
 /// A Profile whose agent speaks ACP.

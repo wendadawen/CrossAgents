@@ -1,5 +1,5 @@
 use crossagents_core::{
-    OutputStream, RateLimits, SessionEventKind, StopReason, TokenUsage, ToolDetail, ToolStatus,
+    OutputStream, SessionEventKind, StopReason, TokenUsage, ToolDetail, ToolStatus,
 };
 use serde_json::{Value, json};
 
