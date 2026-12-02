@@ -34,6 +34,13 @@ pub(super) struct Router {
 }
 
 impl Router {
+    pub(super) fn new(adopted: bool) -> Self {
+        Self {
+            adopted,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn get(&self, thread_id: &str) -> Option<Arc<ThreadSink>> {
         self.lock().get(thread_id).cloned()
     }

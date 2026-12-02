@@ -199,10 +199,7 @@ impl AppServer {
             stderr: tail,
             process,
         } = launched;
-        let router = Arc::new(Router {
-            adopted,
-            ..Router::default()
-        });
+        let router = Arc::new(Router::new(adopted));
         let handler = Arc::new(ServerHandler {
             router: router.clone(),
         });
