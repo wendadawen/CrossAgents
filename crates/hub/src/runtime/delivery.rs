@@ -79,7 +79,7 @@ impl Runtime {
         };
         self.inner.replies.lock().unwrap().mark_forwarded(id);
         if let Err(err) = self
-            .deliver(&AgentKey::Id(forward.to), envelope, false, None, None)
+            .deliver(forward.to, envelope, false, None, None)
             .await
         {
             tracing::warn!(from = %forward.from, to = %forward.to, error = %err, "cannot forward an answer");
@@ -87,16 +87,9 @@ impl Runtime {
     }
 
     /// A teammate's message, as the reply tracker needs to know it was sent.
-    async fn note_send(&self, key: &AgentKey, envelope: &Envelope) {
+    fn note_send(&self, to: AgentId, envelope: &Envelope) {
         let MessageSource::Agent { agent_id } = envelope.from else {
             return;
-        };
-        let to = match key {
-            AgentKey::Id(id) => *id,
-            other => match self.store().get_agent(other).await {
-                Ok(agent) => agent.id,
-                Err(_) => return,
-            },
         };
         self.inner
             .replies
@@ -286,34 +279,34 @@ impl Runtime {
     /// Delivers a message, starting the agent if needed.
     pub(crate) async fn send(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         text: String,
         from: MessageSource,
     ) -> Result<Delivery, CoreError> {
-        self.deliver(key, Envelope::new(from, text), false, None, None)
+        self.deliver(id, Envelope::new(from, text), false, None, None)
             .await
     }
 
     /// Delivers a prepared message (its id fixed by the sender, possibly a reply).
     pub(crate) async fn send_envelope(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
     ) -> Result<Delivery, CoreError> {
-        self.note_send(key, &envelope).await;
-        self.deliver(key, envelope, false, None, None).await
+        self.note_send(id, &envelope);
+        self.deliver(id, envelope, false, None, None).await
     }
 
     /// Like [`Self::send_envelope`], with the sender's own id for the message: a repeat of
     /// that id gets the first delivery instead of another turn.
     pub(crate) async fn send_envelope_from(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
         client_message_id: Option<MessageId>,
     ) -> Result<Delivery, CoreError> {
-        self.note_send(key, &envelope).await;
-        self.deliver(key, envelope, false, client_message_id, None)
+        self.note_send(id, &envelope);
+        self.deliver(id, envelope, false, client_message_id, None)
             .await
     }
 
@@ -321,23 +314,23 @@ impl Runtime {
     /// turn.
     pub(crate) async fn send_now_envelope(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
     ) -> Result<Delivery, CoreError> {
-        self.note_send(key, &envelope).await;
-        self.deliver(key, envelope, true, None, None).await
+        self.note_send(id, &envelope);
+        self.deliver(id, envelope, true, None, None).await
     }
 
     /// [`Self::send_now_envelope`], with the sender's own id: a repeat gets the first
     /// delivery instead of being put ahead a second time.
     pub(crate) async fn send_now_envelope_from(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
         client_message_id: Option<MessageId>,
     ) -> Result<Delivery, CoreError> {
-        self.note_send(key, &envelope).await;
-        self.deliver(key, envelope, true, client_message_id, None)
+        self.note_send(id, &envelope);
+        self.deliver(id, envelope, true, client_message_id, None)
             .await
     }
 
@@ -348,12 +341,12 @@ impl Runtime {
     /// first delivery instead of steering again.
     pub(crate) async fn steer_envelope_from(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
         client_message_id: Option<MessageId>,
     ) -> Result<Delivery, SteerFailure> {
-        self.note_send(key, &envelope).await;
-        let stored = self.store().get_agent(key).await?;
+        self.note_send(id, &envelope);
+        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
         let claim = self.claim_client(stored.id, client_message_id).await;
         let claimed = match claim {
             ClientClaim::Repeat(delivery) => return Ok(delivery),
@@ -365,7 +358,7 @@ impl Runtime {
             }
             ClientClaim::First(claimed) => claimed,
         };
-        let outcome = self.steer_once(key, envelope).await;
+        let outcome = self.steer_once(id, envelope).await;
         // A steer that went in or was queued is this client id's answer from now on; one
         // whose write timed out is answered "unknown" again, never written twice; a refused
         // one frees the id, so the same id can try again.
@@ -380,11 +373,11 @@ impl Runtime {
 
     async fn steer_once(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
     ) -> Result<Delivery, SteerFailure> {
         let message_id = envelope.id;
-        let stored = self.store().get_agent(key).await?;
+        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
         let live = if stored.archived_at.is_none() {
             self.inner.live.lock().await.get(&stored.id).cloned()
         } else {
@@ -394,7 +387,7 @@ impl Runtime {
         let Some(live) = live else {
             // Not live or archived: `deliver` handles starting or rejecting it.
             return self
-                .deliver(key, envelope, false, None, None)
+                .deliver(id, envelope, false, None, None)
                 .await
                 .map_err(Into::into);
         };
@@ -408,7 +401,7 @@ impl Runtime {
                 QueuedReason::NoActiveTurn
             };
             return self
-                .deliver(key, envelope, false, None, Some(reason))
+                .deliver(id, envelope, false, None, Some(reason))
                 .await
                 .map_err(Into::into);
         }
@@ -481,7 +474,7 @@ impl Runtime {
                             QueuedReason::NoActiveTurn
                         };
                         tracing::debug!(%message_id, %err, ?reason, "cannot steer; queueing the message");
-                        self.deliver(key, envelope, false, None, Some(reason))
+                        self.deliver(id, envelope, false, None, Some(reason))
                             .await
                             .map_err(Into::into)
                     }
@@ -586,12 +579,12 @@ impl Runtime {
     /// and is not delivered to.
     pub(crate) async fn notify(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         topic: &str,
         line: &str,
         class: NoticeClass,
     ) -> Result<(), CoreError> {
-        let stored = self.store().get_agent(key).await?;
+        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
         let _gate = self.inner.notice_state.gate.lock().await;
         let now = Utc::now();
         self.store()
@@ -631,11 +624,11 @@ impl Runtime {
     #[cfg(test)]
     pub(crate) async fn send_now(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         text: String,
         from: MessageSource,
     ) -> Result<Delivery, CoreError> {
-        self.deliver(key, Envelope::new(from, text), true, None, None)
+        self.deliver(id, Envelope::new(from, text), true, None, None)
             .await
     }
 
@@ -643,13 +636,13 @@ impl Runtime {
     /// first delivery instead of another turn.
     pub(super) async fn deliver(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
         first: bool,
         client_message_id: Option<MessageId>,
         queued_reason: Option<QueuedReason>,
     ) -> Result<Delivery, CoreError> {
-        let stored = self.store().get_agent(key).await?;
+        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
         let claimed = match self.claim_client(stored.id, client_message_id).await {
             ClientClaim::Repeat(delivery) => return Ok(delivery),
             ClientClaim::RepeatUnknown(_) => {
@@ -657,7 +650,7 @@ impl Runtime {
             }
             ClientClaim::First(claimed) => claimed,
         };
-        let outcome = self.deliver_once(key, envelope, first, queued_reason).await;
+        let outcome = self.deliver_once(id, envelope, first, queued_reason).await;
         let settled = match &outcome {
             Ok(delivery) => Settled::Delivery(delivery),
             Err(_) => Settled::Nothing,
@@ -668,7 +661,7 @@ impl Runtime {
 
     async fn deliver_once(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         envelope: Envelope,
         first: bool,
         queued_reason: Option<QueuedReason>,
@@ -688,7 +681,7 @@ impl Runtime {
             },
             None => (None, None),
         };
-        let stored = self.store().get_agent(key).await?;
+        let stored = self.store().get_agent(&AgentKey::Id(id)).await?;
         if stored.archived_at.is_some() {
             return Err(CoreError::Conflict(format!(
                 "{} is archived; its conversation has to be restored before it gets messages",
@@ -847,10 +840,10 @@ impl Runtime {
     /// started, or one nobody knows, is a conflict and leaves the queue as it was.
     pub(crate) async fn promote(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         message_id: MessageId,
     ) -> Result<Delivery, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let (inbox, live) = {
             let live_map = self.inner.live.lock().await;
             if let Some(live) = live_map

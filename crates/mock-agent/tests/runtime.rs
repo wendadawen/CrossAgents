@@ -495,52 +495,18 @@ async fn events_can_be_filtered_by_agent() {
 }
 
 #[tokio::test]
-async fn profile_is_stored_and_updated() {
+async fn profile_route_is_deleted_and_agent_has_no_legacy_fields() {
     let t = TestHub::start().await;
     let cwd = t.home.path().display().to_string();
-    // Fields the card does not have are ignored, not stored and not given to the agent.
     let resp = t
-        .post(
-            "/v1/agents",
-            json!({
-                "name": "ada", "plugin": "mock", "role": "worker", "cwd": cwd,
-                "profile": { "title": "设计师", "avatar": "🎨", "color": "rose",
-                             "persona": "You care about whitespace." },
-            }),
-        )
+        .post("/v1/agents", json!({ "name": "ada", "plugin": "mock", "cwd": cwd }))
         .await;
     assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
     let ada: Value = resp.json().await.unwrap();
-    assert_eq!(ada["profile"]["avatar"], "🎨");
-    assert!(ada["profile"].get("title").is_none(), "{ada}");
-    assert!(ada["profile"].get("persona").is_none(), "{ada}");
+    assert!(ada.get("profile").is_none(), "{ada}");
+    assert!(ada.get("role").is_none(), "{ada}");
+    assert!(ada.get("node").is_none(), "{ada}");
 
-    // Updating replaces the card and announces it.
-    let mut w = t.watch().await;
-    let resp = t
-        .post(
-            "/v1/agents/ada/profile",
-            json!({ "avatar": "S", "color": "teal" }),
-        )
-        .await;
-    assert_eq!(resp.status(), 200, "{}", resp.text().await.unwrap());
-    let updated = w
-        .until("agent.updated", |e| {
-            matches!(e.kind, EventKind::AgentUpdated { .. })
-        })
-        .await;
-    let EventKind::AgentUpdated { agent } = updated.kind else {
-        unreachable!()
-    };
-    assert_eq!(agent.profile.avatar.as_deref(), Some("S"));
-    assert_eq!(agent.profile.color.as_deref(), Some("teal"));
-    let stored: Value = t.get("/v1/agents/ada").await.json().await.unwrap();
-    assert_eq!(stored["profile"]["color"], "teal");
-
-    let resp = t
-        .post("/v1/agents/ada/profile", json!({ "color": "neon" }))
-        .await;
-    assert_eq!(resp.status(), 400);
-    let resp = t.post("/v1/agents/nobody/profile", json!({})).await;
+    let resp = t.post("/v1/agents/ada/profile", json!({})).await;
     assert_eq!(resp.status(), 404);
 }

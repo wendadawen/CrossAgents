@@ -266,36 +266,15 @@ async fn client_levels_follow_routes_and_device_management() {
     t.finish().await;
 }
 #[tokio::test]
-async fn node_tokens_are_for_the_node_channel_only() {
+async fn legacy_node_device_kind_is_rejected() {
     let t = TestHub::start().await;
-    for level in ["read", "write", "admin"] {
-        let d = t.add(level, "node", level).await;
-        for (method, path) in [
-            (Method::GET, "/v1/info"),
-            (Method::GET, "/v1/devices"),
-            (Method::POST, "/v1/devices"),
-            (Method::DELETE, "/v1/devices/x"),
-            (Method::GET, "/v1/events"),
-            (Method::GET, "/v1/terminals"),
-        ] {
-            let res = t
-                .request(method, path, &d.token)
-                .json(&json!({"name":"bad"}))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(res.status(), StatusCode::FORBIDDEN);
-            assert!(res.text().await.unwrap().contains("node channel (B1)"));
-        }
-        assert_eq!(
-            t.request(Method::GET, "/v1/me", &d.token)
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::FORBIDDEN
-        );
-    }
+    let res = t
+        .request(Method::POST, "/v1/devices", &t.hub.token)
+        .json(&json!({"name": "legacy-node", "kind": "node", "level": "write"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     t.finish().await;
 }
 #[tokio::test]

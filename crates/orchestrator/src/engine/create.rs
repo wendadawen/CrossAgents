@@ -132,7 +132,7 @@ impl Orchestrator {
             .clone()
             .unwrap_or_else(|| planner.home().to_path_buf());
         let mut new = new;
-        let team = self.gather_team(&new.config).await?;
+        let team = self.gather_team(new.planner, &new.config).await?;
         new.config.team = team.iter().map(|a| a.id).collect();
         // A directory outside version control has its lead and its work in it; a repository
         // follows the person's choice. `in_place` marks a directory with no branch of the

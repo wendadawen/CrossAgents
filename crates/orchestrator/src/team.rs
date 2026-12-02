@@ -2,9 +2,7 @@
 //! retire them, change a teammate's model, interrupt a turn. Bounded by the run's policy.
 
 use chrono::Utc;
-use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Role, Run, RunPolicy,
-};
+use crossagents_core::{Agent, AgentId, AgentKey, AgentStatus, CoreError, Run, RunPolicy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -35,8 +33,6 @@ struct SpawnArgs {
     plugin: Option<String>,
     #[serde(default)]
     model: Option<String>,
-    #[serde(default)]
-    role: Option<Role>,
 }
 
 /// A conversation's recruiting policy: its `config.policy`, else up to 3 recruits, any model
@@ -115,11 +111,8 @@ impl Orchestrator {
             let _guard = self.lock(run_id).await;
             let mut run = self.store.get_run(run_id).await?;
             if !run.config.team.contains(&agent.id) {
-                if run.config.team.is_empty()
-                    && let Ok(worker) = self.store.get_agent(&AgentKey::Id(run.config.worker)).await
-                    && worker.role != Role::Planner
-                {
-                    run.config.team.push(worker.id);
+                if run.config.team.is_empty() && run.config.worker != run.planner {
+                    run.config.team.push(run.config.worker);
                 }
                 run.config.team.push(agent.id);
                 run.updated_at = Utc::now();
@@ -171,9 +164,6 @@ impl Orchestrator {
                 policy.max_agents
             )));
         }
-        // The role is what the recruit is made as, not what it may do: a run's lead is the
-        // claim it holds, so any session can be recruited as a teammate.
-        let role = a.role.unwrap_or(Role::Worker);
         // Defaults: the run's default worker's plugin (and model, unless one is named); a
         // model it cannot run goes to the plugin that can.
         let default = self
@@ -188,7 +178,6 @@ impl Orchestrator {
         }
         let now = Utc::now();
         let agent = Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -198,24 +187,17 @@ impl Orchestrator {
             plugin,
             driver: None,
             model,
-            role,
             cwd: run.repo.clone(),
             config: Value::Object(config),
             status: AgentStatus::Stopped,
             created_at: now,
             updated_at: now,
-            profile: AgentProfile {
-                avatar: None,
-                color: None,
-            },
         };
         let agent = self.host.spawn_agent(agent).await?;
         // A teammate of the run: tasks can be assigned to it by name, and it counts as one
         // more task at a time.
         self.join_team(run.id, &agent).await?;
-        Ok(
-            json!({ "agent": agent.name, "role": agent.role, "plugin": agent.plugin, "model": agent.model }),
-        )
+        Ok(json!({ "agent": agent.name, "plugin": agent.plugin, "model": agent.model }))
     }
 
     /// Recruiting by a conversation outside any run: bounded by the conversation's policy
@@ -314,8 +296,6 @@ impl Orchestrator {
                 names.join(", ")
             )));
         }
-        // Like a run's recruit: the role is a default for the record, not a limit.
-        let role = a.role.unwrap_or(Role::Worker);
         let (plugin, model) = self.recruit_target(caller, &a).await?;
         if let Some(model) = &model
             && let Some(allowed) = &policy.spawn_models
@@ -341,7 +321,6 @@ impl Orchestrator {
         }
         let now = Utc::now();
         let agent = Agent {
-            node: None,
             id: AgentId::new(),
             name: a.name.unwrap_or_default(),
             name_source: crossagents_core::NameSource::Chosen,
@@ -351,16 +330,11 @@ impl Orchestrator {
             plugin,
             driver: None,
             model,
-            role,
             cwd: caller.cwd.clone(),
             config: Value::Object(config),
             status: AgentStatus::Stopped,
             created_at: now,
             updated_at: now,
-            profile: AgentProfile {
-                avatar: None,
-                color: None,
-            },
         };
         let agent = self.host.spawn_agent(agent).await?;
         // The first one gives the conversation a work group (it leads it, no round yet);
@@ -385,7 +359,6 @@ impl Orchestrator {
             "agent": agent.name,
             "id": agent.id,
             "work_id": work.id,
-            "role": agent.role,
             "plugin": agent.plugin,
             "model": agent.model,
             "name_source": agent.name_source,

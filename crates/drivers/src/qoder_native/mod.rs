@@ -644,7 +644,6 @@ rl.on('line', (line) => {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let spec = SessionSpec {
             agent: crossagents_core::Agent {
-                node: None,
                 id: crossagents_core::AgentId::new(),
                 name_source: crossagents_core::NameSource::Chosen,
                 topic: None,
@@ -654,13 +653,11 @@ rl.on('line', (line) => {
                 plugin: "qoder".into(),
                 driver: Some("qoder-native".into()),
                 model: Some("auto".into()),
-                role: crossagents_core::Role::Worker,
                 cwd: dir.path().to_path_buf(),
                 config: json!({ "effort": "high", "permission_mode": "acceptEdits" }),
                 status: crossagents_core::AgentStatus::Stopped,
                 created_at: chrono::Utc::now(),
                 updated_at: chrono::Utc::now(),
-                profile: Default::default(),
             },
             mcp_servers: vec![],
             permission: crossagents_core::PermissionPolicy::Bypass,

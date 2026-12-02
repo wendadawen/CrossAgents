@@ -2,11 +2,10 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use crossagents_core::{
-    Account, Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, ClaimRole,
-    CoreError, Device, DeviceKind, DeviceLevel, EventKind, HumanItem, MessageId, NameSource, Note,
-    NoteScope, NoticeClass, OutputStream, Role, Run, RunConfig, RunHistory, RunId, RunStatus,
-    SessionSearchQuery, Store, Task, TaskId, TaskReport, TaskRun, TaskRunOutcome, TaskSpec,
-    TaskStatus,
+    Account, Agent, AgentClaim, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, Device,
+    DeviceKind, DeviceLevel, EventKind, HumanItem, MessageId, NameSource, Note, NoteScope,
+    NoticeClass, OutputStream, Run, RunConfig, RunHistory, RunId, RunStatus, SessionSearchQuery,
+    Store, Task, TaskId, TaskReport, TaskRun, TaskRunOutcome, TaskSpec, TaskStatus,
 };
 use sqlx::Row;
 
@@ -140,21 +139,18 @@ async fn rename_account_atomically_updates_account_egress_models_and_agents() {
     let agent_id = AgentId::new();
     let now = Utc::now();
     let agent = Agent {
-        node: None,
         id: agent_id,
         name: "w1".into(),
         name_source: NameSource::Chosen,
         plugin: "claude".into(),
         driver: None,
         model: None,
-        role: Role::Worker,
         home: PathBuf::from("/tmp/w1"),
         cwd: PathBuf::from("/tmp/cwd"),
         config: serde_json::json!({ "account": "old-id", "extra": true }),
         status: AgentStatus::Stopped,
         created_at: now,
         updated_at: now,
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };
@@ -546,7 +542,6 @@ async fn deleting_a_run_takes_its_tasks_items_and_notes() {
 fn agent(name: &str) -> Agent {
     let created_at = time_from(&Utc::now().to_rfc3339()).unwrap();
     Agent {
-        node: None,
         id: AgentId::new(),
         name_source: NameSource::Chosen,
         topic: None,
@@ -556,35 +551,29 @@ fn agent(name: &str) -> Agent {
         plugin: "claude".into(),
         driver: None,
         model: Some("haiku".into()),
-        role: Role::Worker,
         cwd: PathBuf::from("/tmp/work"),
         config: serde_json::json!({ "k": 1 }),
         status: AgentStatus::Stopped,
         created_at,
         updated_at: created_at,
-        profile: AgentProfile::default(),
     }
 }
 
 #[tokio::test]
-async fn agent_node_round_trips() {
+async fn agent_legacy_columns_are_ignored_on_read() {
     let store = SqliteStore::open_in_memory().await.unwrap();
-    let mut remote = agent("remote");
-    remote.node = Some("device-7".into());
-    store.insert_agent(&remote).await.unwrap();
-    store.insert_agent(&agent("local")).await.unwrap();
-
+    let local = agent("local");
+    store.insert_agent(&local).await.unwrap();
+    sqlx::query("UPDATE agents SET role = 'planner', profile = '{\"avatar\":\"A\"}', node = 'old-node' WHERE id = ?")
+        .bind(local.id.to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
     let back = store
-        .get_agent(&AgentKey::Name("remote".into()))
+        .get_agent(&AgentKey::Id(local.id))
         .await
         .unwrap();
-    assert_eq!(back.node.as_deref(), Some("device-7"));
-    assert_eq!(back, remote);
-    let local = store
-        .get_agent(&AgentKey::Name("local".into()))
-        .await
-        .unwrap();
-    assert_eq!(local.node, None);
+    assert_eq!(back, local);
 }
 
 #[tokio::test]
@@ -613,19 +602,6 @@ async fn agent_crud() {
         .map(|a| a.name)
         .collect();
     assert_eq!(names, ["alice", "bob"]);
-
-    let card = AgentProfile {
-        avatar: Some("🎨".into()),
-        color: Some("rose".into()),
-        ..alice.profile.clone()
-    };
-    store.update_agent_profile(alice.id, &card).await.unwrap();
-    let carded = store.get_agent(&AgentKey::Id(alice.id)).await.unwrap();
-    assert_eq!(carded.profile, card);
-    assert!(matches!(
-        store.update_agent_profile(AgentId::new(), &card).await,
-        Err(CoreError::NotFound { .. })
-    ));
 
     store
         .update_agent_status(alice.id, AgentStatus::Idle)
@@ -1175,13 +1151,10 @@ async fn session_search_indexes_english_cjk_streaming_chunks_and_filters() {
         plugin: "codex-native".into(),
         driver: None,
         model: Some("gpt-5.4".into()),
-        role: Role::Worker,
         cwd: PathBuf::from(cwd),
         home: PathBuf::from(cwd),
-        node: None,
         status: AgentStatus::Idle,
         config: serde_json::Value::Null,
-        profile: AgentProfile::default(),
         topic: None,
         archived_at: archived.then_some(now),
         created_at: now,

@@ -65,7 +65,6 @@ mod tests {
 
     fn agent(name: &str) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name_source: Default::default(),
             topic: None,
@@ -75,13 +74,11 @@ mod tests {
             plugin: "claude".into(),
             driver: None,
             model: None,
-            role: Default::default(),
             cwd: ".".into(),
             config: serde_json::json!({}),
             status: crossagents_core::AgentStatus::Idle,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         }
     }
 

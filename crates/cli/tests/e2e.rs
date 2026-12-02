@@ -60,14 +60,11 @@ fn hub_and_agent_round_trip() {
 
     let cwd = home.0.path().display().to_string();
     let agent = home.json(&[
-        "agent", "add", "alice", "--plugin", "claude", "--model", "haiku", "--role", "worker",
-        "--cwd", &cwd,
+        "agent", "add", "alice", "--plugin", "claude", "--model", "haiku", "--cwd", &cwd,
     ]);
     assert_eq!(agent["name"], "alice");
 
-    let dup = home.failure(&[
-        "agent", "add", "alice", "--plugin", "claude", "--role", "worker",
-    ]);
+    let dup = home.failure(&["agent", "add", "alice", "--plugin", "claude"]);
     assert!(dup.contains("already taken"), "{dup}");
 
     let list = home.json(&["agent", "ls"]);

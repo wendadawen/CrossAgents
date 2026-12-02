@@ -14,7 +14,7 @@ use crate::output::{local_time, print_json, print_table};
 #[derive(Debug, Args)]
 pub struct UsageArgs {
     /// How to group agents. `round` lists the agent's turns instead (`agent.round` events).
-    #[arg(long, value_enum, default_value_t = GroupArg::Role)]
+    #[arg(long, value_enum, default_value_t = GroupArg::Agent)]
     pub by: GroupArg,
     /// With `--by round`: only this agent's turns (its name, or the start of its id).
     #[arg(long, value_name = "NAME|ID")]
@@ -26,7 +26,6 @@ pub struct UsageArgs {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum GroupArg {
-    Role,
     Model,
     Run,
     Agent,
@@ -38,7 +37,6 @@ pub enum GroupArg {
 impl GroupArg {
     fn as_query(self) -> &'static str {
         match self {
-            Self::Role => "role",
             Self::Model => "model",
             Self::Run => "run",
             Self::Agent => "agent",

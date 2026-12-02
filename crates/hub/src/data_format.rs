@@ -18,11 +18,12 @@ pub const DATA_FORMAT: u32 = 2;
 pub const MARK_FILE: &str = "data-format";
 
 /// Entries of the data directory that stay where they are on a fresh start: the installed hub
-/// programs, the running hub's lock, the hand-written config, logs, shadow executables, and the
-/// network and proxy settings (read as they are; a file of the wrong shape is an error for the
-/// person to fix).
-pub const KEEP: [&str; 7] = [
+/// programs, external plugin manifests, the running hub's lock, the hand-written config, logs,
+/// shadow executables, and the network and proxy settings (read as they are; a file of the wrong
+/// shape is an error for the person to fix).
+pub const KEEP: [&str; 8] = [
     "bin",
+    "plugins",
     "hub.lock",
     "config.toml",
     "network.json",
@@ -143,8 +144,10 @@ mod tests {
         let home = dir.path().join(".crossagents");
         std::fs::create_dir_all(home.join("logs")).unwrap();
         std::fs::create_dir_all(home.join("shadow")).unwrap();
+        std::fs::create_dir_all(home.join("plugins/custom")).unwrap();
         std::fs::write(home.join("logs/hub.log.2026-12-01"), "startup").unwrap();
         std::fs::write(home.join("shadow/crossagents"), "bin").unwrap();
+        std::fs::write(home.join("plugins/custom/plugin.toml"), "name = \"custom\"\n").unwrap();
         std::fs::write(home.join(".DS_Store"), [0u8, 1, 2]).unwrap();
 
         let res = ensure_at(&home, "20261201-120000".into(), || async {
@@ -159,6 +162,7 @@ mod tests {
         );
         assert!(home.join("logs/hub.log.2026-12-01").is_file());
         assert!(home.join("shadow/crossagents").is_file());
+        assert!(home.join("plugins/custom/plugin.toml").is_file());
         assert!(home.join(".DS_Store").is_file());
         assert!(!dir.path().join(".crossagents-backup-20261201-120000").exists());
     }

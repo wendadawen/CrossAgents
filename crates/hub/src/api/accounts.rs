@@ -9,7 +9,7 @@ use crossagents_api_types::{
     SetAccountEgressRequest, UpdateAccountRequest,
 };
 use crossagents_core::{
-    Account, AccountStatus, AgentKey, AgentStatus, CoreError, EventKind, HumanItem,
+    Account, AccountStatus, AgentId, AgentStatus, CoreError, EventKind, HumanItem,
 };
 use serde::Deserialize;
 
@@ -80,16 +80,16 @@ pub(super) async fn quota(
         })
         .collect();
     let agents = state.store().list_agents().await?;
-    let mut owners: Vec<(String, Option<String>)> = Vec::new();
+    let mut owners: Vec<(AgentId, Option<String>)> = Vec::new();
     for agent in &agents {
-        owners.push((agent.name.clone(), state.accounts.account_for(agent).await));
+        owners.push((agent.id, state.accounts.account_for(agent).await));
     }
     let views = futures::future::join_all(active_accounts.into_iter().map(|account| {
         let state = state.clone();
-        let users: Vec<String> = owners
+        let users: Vec<AgentId> = owners
             .iter()
             .filter(|(_, id)| id.as_deref() == Some(account.id.as_str()))
-            .map(|(name, _)| name.clone())
+            .map(|(agent_id, _)| *agent_id)
             .collect();
         async move {
             let (status_res, models_res) = tokio::join!(
@@ -183,7 +183,7 @@ pub(super) async fn stop_idle_agents_without_own_proxy<F, Fut>(
         }
         let acc_id = state.accounts.account_for(&agent).await;
         if should_stop_account(acc_id).await {
-            let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+            let _ = state.runtime.stop(agent.id).await;
             agent.status = AgentStatus::Stopped;
             let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
         }
@@ -205,7 +205,7 @@ pub(super) async fn update_account_route(
                 if agent.status == AgentStatus::Idle
                     && state.accounts.account_for(&agent).await.as_deref() == Some(id.as_str())
                 {
-                    let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                    let _ = state.runtime.stop(agent.id).await;
                     agent.status = AgentStatus::Stopped;
                     let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;
                 }
@@ -220,7 +220,7 @@ pub(super) async fn update_account_route(
                     == Some(updated.id.as_str())
                 {
                     if agent.status == AgentStatus::Idle {
-                        let _ = state.runtime.stop(&AgentKey::Id(agent.id)).await;
+                        let _ = state.runtime.stop(agent.id).await;
                         agent.status = AgentStatus::Stopped;
                     }
                     let _ = state.bus.publish(EventKind::AgentUpdated { agent }).await;

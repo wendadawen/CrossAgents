@@ -757,21 +757,18 @@ mod tests {
 
     fn agent(name: &str, status: AgentStatus, archived: bool) -> Agent {
         Agent {
-            node: None,
             id: crossagents_api_types::AgentId::new(),
             name: name.to_owned(),
             name_source: Default::default(),
             plugin: "claude".into(),
             driver: None,
             model: None,
-            role: crossagents_api_types::Role::Worker,
             home: std::path::PathBuf::new(),
             cwd: std::path::PathBuf::from("."),
             config: serde_json::Value::Null,
             status,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: archived.then(Utc::now),
         }

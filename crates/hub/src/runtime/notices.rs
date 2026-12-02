@@ -350,10 +350,7 @@ impl Runtime {
             reply_to: None,
             attachments: Vec::new(),
         };
-        if let Err(err) = self
-            .deliver(&AgentKey::Id(agent.id), envelope, false, None, None)
-            .await
-        {
+        if let Err(err) = self.deliver(agent.id, envelope, false, None, None).await {
             if let Err(release) = self.store().settle_carried_notices(message, false).await {
                 tracing::warn!(agent = %agent.name, error = %release, "cannot release notices after a failed wake");
             }

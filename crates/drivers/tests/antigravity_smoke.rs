@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionPolicy, Role,
+    Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionPolicy,
     SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_drivers::antigravity_native::AntigravityDriver;
@@ -42,7 +42,6 @@ fn spec(cwd: &Path) -> (SessionSpec, mpsc::UnboundedReceiver<SessionEvent>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let spec = SessionSpec {
         agent: Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -55,13 +54,11 @@ fn spec(cwd: &Path) -> (SessionSpec, mpsc::UnboundedReceiver<SessionEvent>) {
                 std::env::var("CROSSAGENTS_SMOKE_MODEL")
                     .unwrap_or_else(|_| "gemini-3.8-flash".into()),
             ),
-            role: Role::Worker,
             cwd: cwd.to_path_buf(),
             config: json!({}),
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         },
         mcp_servers: vec![],
         permission: PermissionPolicy::Bypass,

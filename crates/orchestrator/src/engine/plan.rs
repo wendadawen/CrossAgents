@@ -6,7 +6,7 @@ use crossagents_core::{
     RunId, RunPolicy, RunStatus, Task, TaskId, TaskReport, TaskStatus,
 };
 
-use crate::plan;
+use crate::plan::{self, PlannedTaskInput};
 
 use super::{Approval, Orchestrator, TaskOverride};
 
@@ -38,7 +38,7 @@ impl Orchestrator {
     pub(crate) async fn submit_plan(
         &self,
         caller: &Agent,
-        tasks: Vec<PlannedTask>,
+        inputs: Vec<PlannedTaskInput>,
     ) -> Result<Run, CoreError> {
         let run = self.planning_run_of(caller.id).await?;
         let _guard = self.lock(run.id).await;
@@ -48,14 +48,19 @@ impl Orchestrator {
                 "the run is no longer waiting for a plan".into(),
             ));
         }
-        plan::validate(&tasks)
+        let draft: Vec<PlannedTask> = inputs
+            .iter()
+            .cloned()
+            .map(|t| t.into_planned(None, None))
+            .collect();
+        plan::validate(&draft)
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
         // A handoff that names nothing, or a step the stage gate could never release, is
         // refused here, before anything of it takes effect.
-        self.check_routes(&tasks)
+        self.check_routes(&draft)
             .await
             .map_err(|problems| CoreError::Conflict(format!("the plan is invalid:\n{problems}")))?;
-        self.resolve_assignments(&run, &tasks).await?;
+        let tasks = self.resolve_plan_inputs(&run, inputs).await?;
         let keys = tasks.iter().map(|t| t.key.clone()).collect();
         run.plan = tasks;
         run.note = None;
@@ -104,7 +109,7 @@ impl Orchestrator {
             let Some(index) = run.plan.iter().position(|t| t.key == key) else {
                 return Err(CoreError::Conflict(format!("the plan has no task {key:?}")));
             };
-            let name = match worker {
+            let next_name = match worker {
                 None => None,
                 Some(id) => {
                     let agent = self.store.get_agent(&AgentKey::Id(id)).await?;
@@ -112,16 +117,22 @@ impl Orchestrator {
                     Some(agent.name)
                 }
             };
-            if run.plan[index].assignee != name {
-                let who =
-                    |n: &Option<String>| n.clone().unwrap_or_else(|| "the default worker".into());
+            if run.plan[index].assignee != worker {
+                let prev_name = match run.plan[index].assignee {
+                    Some(id) => self
+                        .store
+                        .get_agent(&AgentKey::Id(id))
+                        .await
+                        .map(|a| a.name)
+                        .unwrap_or_else(|_| id.to_string()),
+                    None => "the default worker".into(),
+                };
                 changes.push(format!(
-                    "#{key} goes to {} (your plan said {})",
-                    who(&name),
-                    who(&run.plan[index].assignee)
+                    "#{key} goes to {} (your plan said {prev_name})",
+                    next_name.as_deref().unwrap_or("the default worker"),
                 ));
             }
-            run.plan[index].assignee = name;
+            run.plan[index].assignee = worker;
         }
         let mut overrides = Vec::new();
         for (key, pick) in approval.overrides {

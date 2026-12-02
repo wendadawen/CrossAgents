@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
-use clap::{Args, Subcommand, ValueEnum};
-use crossagents_api_types::{Agent, AgentProfile, CreateAgentRequest, ListAgentsResponse, Role};
+use clap::{Args, Subcommand};
+use crossagents_api_types::{Agent, CreateAgentRequest, ListAgentsResponse};
 
 use super::Context;
 use crate::output::{local_time, or_dash, print_json, print_table};
@@ -39,38 +39,12 @@ pub struct AddArgs {
     /// Model, e.g. `opus` or `haiku`.
     #[arg(long)]
     pub model: Option<String>,
-    /// Deprecated: a label on the record (absent: worker); it decides nothing.
-    #[arg(long, value_enum)]
-    pub role: Option<RoleArg>,
     /// Working directory; defaults to the current directory.
     #[arg(long)]
     pub cwd: Option<PathBuf>,
     /// Account the agent runs under (see `crossagents account ls`).
     #[arg(long)]
     pub account: Option<String>,
-    /// An emoji or up to two letters.
-    #[arg(long)]
-    pub avatar: Option<String>,
-    /// Avatar colour: indigo, violet, rose, amber, emerald, teal, sky or slate.
-    #[arg(long)]
-    pub color: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum RoleArg {
-    Planner,
-    Worker,
-    Reviewer,
-}
-
-impl From<RoleArg> for Role {
-    fn from(role: RoleArg) -> Self {
-        match role {
-            RoleArg::Planner => Role::Planner,
-            RoleArg::Worker => Role::Worker,
-            RoleArg::Reviewer => Role::Reviewer,
-        }
-    }
 }
 
 pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
@@ -91,15 +65,10 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                 plugin: args.plugin,
                 driver: args.driver,
                 model: args.model,
-                role: args.role.map(Into::into),
                 cwd,
                 config: match &args.account {
                     Some(account) => serde_json::json!({ "account": account }),
                     None => serde_json::Value::Null,
-                },
-                profile: AgentProfile {
-                    avatar: args.avatar,
-                    color: args.color,
                 },
                 worktree: None,
             };
@@ -126,13 +95,12 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
                         a.name.clone(),
                         a.plugin.clone(),
                         or_dash(a.model.as_deref()),
-                        enum_name(&a.role),
                         enum_name(&a.status),
                         a.cwd.display().to_string(),
                     ]
                 })
                 .collect();
-            print_table(&["NAME", "PLUGIN", "MODEL", "ROLE", "STATUS", "CWD"], &rows);
+            print_table(&["NAME", "PLUGIN", "MODEL", "STATUS", "CWD"], &rows);
         }
         AgentCommand::Show { name } => {
             let agent: Agent = client.get(&format!("/v1/agents/{name}")).await?;
@@ -144,7 +112,6 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
             println!("plugin:  {}", agent.plugin);
             println!("driver:  {}", or_dash(agent.driver.as_deref()));
             println!("model:   {}", or_dash(agent.model.as_deref()));
-            println!("role:    {}", enum_name(&agent.role));
             println!("status:  {}", enum_name(&agent.status));
             println!("cwd:     {}", agent.cwd.display());
             println!("created: {}", local_time(agent.created_at));
@@ -185,7 +152,7 @@ pub async fn run(ctx: &Context, cmd: AgentCommand) -> Result<()> {
     Ok(())
 }
 
-/// The serde name of a unit enum, e.g. `Role::Worker` -> `worker`.
+/// The serde name of a unit enum, e.g. `AgentStatus::Idle` -> `idle`.
 pub fn enum_name<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()

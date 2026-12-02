@@ -2,6 +2,7 @@
 import type { Account } from "./Account";
 import type { AccountSelfCheck } from "./AccountSelfCheck";
 import type { AccountStatus } from "./AccountStatus";
+import type { AgentId } from "./AgentId";
 import type { EgressFingerprint } from "./EgressFingerprint";
 import type { ModelInfo } from "./ModelInfo";
 
@@ -10,10 +11,10 @@ import type { ModelInfo } from "./ModelInfo";
  */
 export type AccountQuota = { account: Account, status: AccountStatus, models: Array<ModelInfo>, 
 /**
- * Agents that run on this account (named in their config, or using the provider's
+ * Agents (by id) that run on this account (named in their config, or using the provider's
  * own login).
  */
-agents: Array<string>, egress?: EgressFingerprint, 
+agents: Array<AgentId>, egress?: EgressFingerprint, 
 /**
  * Why the risk breaker paused this account, when it did; the person reads it in the
  * GUI and only a person re-arms the account.

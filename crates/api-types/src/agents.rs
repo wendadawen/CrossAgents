@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::stated;
-use crossagents_core::{Agent, AgentCommand, AgentId, ClaimRole, QueuedReason, Role, RunId, TaskId};
+use crossagents_core::{Agent, AgentCommand, AgentId, ClaimRole, QueuedReason, RunId, TaskId};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -22,19 +22,12 @@ pub struct CreateAgentRequest {
     pub driver: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// Deprecated: absent means worker. It decides nothing.
-    #[serde(default)]
-    #[ts(optional)]
-    pub role: Option<Role>,
     /// The agent's working directory. Empty: a new one under the hub home (`chats/<name>`),
     /// for a chat outside any project.
     #[serde(default)]
     pub cwd: String,
     #[serde(default)]
     pub config: serde_json::Value,
-    /// Display name, avatar and colour; all optional.
-    #[serde(default)]
-    pub profile: crossagents_core::AgentProfile,
     /// When true and `cwd` is a git repository, create an isolated git worktree for this session.
     #[serde(default)]
     #[ts(optional)]

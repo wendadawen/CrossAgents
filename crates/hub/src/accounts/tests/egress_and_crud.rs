@@ -400,17 +400,14 @@ fn agent(plugin: &str, config: serde_json::Value) -> Agent {
         plugin: plugin.into(),
         driver: None,
         model: None,
-        role: Default::default(),
         home: PathBuf::from("/w"),
         cwd: PathBuf::from("/w"),
         config,
         status: AgentStatus::Stopped,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
-        node: None,
     }
 }
 

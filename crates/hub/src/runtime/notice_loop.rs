@@ -213,7 +213,7 @@ impl Notices {
     async fn tell(&self, owner: AgentId, topic: &str, line: &str) -> bool {
         match self
             .runtime
-            .notify(&AgentKey::Id(owner), topic, line, NoticeClass::Decide)
+            .notify(owner, topic, line, NoticeClass::Decide)
             .await
         {
             Ok(()) => true,

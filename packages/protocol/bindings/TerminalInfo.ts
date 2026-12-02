@@ -24,8 +24,4 @@ exited: boolean, exit_code: number | null,
 /**
  * Connections reading its output now.
  */
-connections: number, 
-/**
- * Which node it runs on; `None` is the hub's own machine, the only one yet.
- */
-node: string | null, };
+connections: number, };

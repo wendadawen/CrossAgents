@@ -340,7 +340,7 @@ mod tests {
 
     use chrono::Utc;
     use crossagents_core::{
-        Agent, AgentId, AgentStatus, Event, EventBus, EventKind, Role, Store, ViewerGuard,
+        Agent, AgentId, AgentStatus, Event, EventBus, EventKind, Store, ViewerGuard,
     };
     use crossagents_store_sqlite::SqliteStore;
     use serde_json::json;
@@ -355,21 +355,18 @@ mod tests {
 
     fn caller() -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name: "Ada".into(),
             name_source: Default::default(),
             plugin: "mock".into(),
             driver: None,
             model: None,
-            role: Role::Worker,
             home: std::path::PathBuf::new(),
             cwd: std::path::PathBuf::new(),
             config: json!({}),
             status: AgentStatus::Idle,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: None,
         }

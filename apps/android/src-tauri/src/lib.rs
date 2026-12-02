@@ -7,16 +7,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crossagents_link_wasm::http1::{
     SseError, build_http1_request, read_http1_response, stream_http1_sse,
 };
-use crossagents_link_wasm::protocol::{Hello, Invite, parse_target};
+use crossagents_link_wasm::protocol::{
+    Hello, decode_invite, parse_target, parsed_invite_target, read_reply_line,
+    sanitized_relay_string, write_hello_line,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{State, ipc::Channel};
 use tokio::io::BufReader;
 
-use crate::dial::{
-    NativeSession, REQUEST_TIMEOUT, dial_hub, is_direct, json_err, parse_addrs, read_reply_line,
-    write_json_line,
-};
+use crate::dial::{NativeSession, REQUEST_TIMEOUT, dial_hub, is_direct, json_err, parse_addrs};
 use crate::pool::LinkPool;
 
 #[derive(Deserialize)]
@@ -72,13 +72,13 @@ enum NativeSseFrame {
 
 #[tauri::command]
 fn link_decode_invite(code: String) -> Value {
-    match Invite::decode(&code) {
+    match decode_invite(&code) {
         Ok(inv) => json!({
             "ok": true,
             "host": inv.host,
             "expires": inv.expires,
             "has_relay": inv.relay.is_some(),
-            "relay": inv.sanitized_relay_string(),
+            "relay": sanitized_relay_string(&inv),
             "custom_relay": inv.custom_relay,
             "lan_addrs": inv.addrs.len(),
         }),
@@ -92,7 +92,7 @@ async fn link_redeem_invite(
     device_name: String,
     os: String,
 ) -> Result<Value, String> {
-    let invite = match Invite::decode(&code) {
+    let invite = match decode_invite(&code) {
         Ok(inv) => inv,
         Err(error) => return Ok(json!({ "ok": false, "error": error, "code": "bad_config" })),
     };
@@ -107,7 +107,7 @@ async fn link_redeem_invite(
             "code": "bad_config"
         }));
     }
-    let (endpoint_id, preferred_relay, custom_relay) = match invite.parsed_target() {
+    let (endpoint_id, preferred_relay, custom_relay) = match parsed_invite_target(&invite) {
         Ok(target) => target,
         Err(error) => return Ok(json!({ "ok": false, "error": error, "code": "bad_config" })),
     };
@@ -128,7 +128,7 @@ async fn link_redeem_invite(
             .open_bi()
             .await
             .map_err(|e| format!("无法打开加密流：{e}"))?;
-        write_json_line(
+        write_hello_line(
             &mut send,
             &Hello::Redeem {
                 secret: invite.secret.clone(),

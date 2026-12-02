@@ -4,9 +4,11 @@ use std::path::Path;
 
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, PlannedTask, Role, Run,
-    RunConfig, RunId, SegmentPlan, SegmentSession,
+    Agent, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, PlannedTask, Run, RunConfig,
+    RunId, SegmentPlan, SegmentSession,
 };
+
+use crate::plan::PlannedTaskInput;
 
 use super::{COPIED_LEAD_NOTE, Orchestrator};
 
@@ -130,7 +132,6 @@ impl Orchestrator {
                 // A made-up person's name.
                 name: String::new(),
                 name_source: crossagents_core::NameSource::Generated,
-                role: Role::Planner,
                 cwd: dir.to_path_buf(),
                 config,
                 status: AgentStatus::Stopped,
@@ -151,7 +152,11 @@ impl Orchestrator {
     /// none given, just the default worker (nobody when that is the lead: its copies are no
     /// teammates, the team is then empty and counts as one implicit member). The team follows
     /// the work group: later rounds copy it, and `PUT /v1/works/{id}/team` changes it.
-    pub(crate) async fn gather_team(&self, config: &RunConfig) -> Result<Vec<Agent>, CoreError> {
+    pub(crate) async fn gather_team(
+        &self,
+        planner: AgentId,
+        config: &RunConfig,
+    ) -> Result<Vec<Agent>, CoreError> {
         let mut team: Vec<Agent> = Vec::new();
         let mut add = |agent: Agent| {
             if !team.iter().any(|a| a.id == agent.id) {
@@ -159,7 +164,7 @@ impl Orchestrator {
             }
         };
         let worker = self.store.get_agent(&AgentKey::Id(config.worker)).await?;
-        if worker.role != Role::Planner {
+        if worker.id != planner {
             add(worker);
         }
         if !config.team.is_empty() {
@@ -190,15 +195,7 @@ impl Orchestrator {
         Ok(team)
     }
 
-    /// Resolves each planned task's `assignee` and `reviewer` to sessions: for a new execution
-    /// session (`fresh`, the default) a teammate or any other session to copy, or, with
-    /// `fresh: false`, any session of the run's workspace that may work on it itself. A session's role is how it was made, not what it may do: a
-    /// chat session (a `planner`) can review or take a task like anyone.
-    pub(crate) async fn resolve_assignments(
-        &self,
-        run: &Run,
-        tasks: &[PlannedTask],
-    ) -> Result<Vec<(Option<AgentId>, Option<AgentId>)>, CoreError> {
+    async fn assignable_team(&self, run: &Run) -> Result<Vec<Agent>, CoreError> {
         let mut team = self.team_of(run).await?;
         // The run's own reviewer reviews though it does no tasks of its own.
         if let Some(reviewer) = run.config.reviewer
@@ -207,46 +204,95 @@ impl Orchestrator {
         {
             team.push(agent);
         }
+        Ok(team)
+    }
+
+    /// Resolves LLM-supplied `PlannedTaskInput` rows (whose `assignee` / `reviewer` may be
+    /// teammate names or ids) into stored `PlannedTask` values carrying strict `AgentId`s.
+    pub(crate) async fn resolve_plan_inputs(
+        &self,
+        run: &Run,
+        inputs: Vec<PlannedTaskInput>,
+    ) -> Result<Vec<PlannedTask>, CoreError> {
+        let team = self.assignable_team(run).await?;
+        let mut problems = Vec::new();
+        let mut resolved = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let worker = self
+                .pick_by_ref(
+                    run,
+                    &team,
+                    &input.key,
+                    input.assignee.as_deref(),
+                    "assignee",
+                    input.fresh,
+                    input.restore,
+                    &mut problems,
+                )
+                .await;
+            let reviewer = self
+                .pick_by_ref(
+                    run,
+                    &team,
+                    &input.key,
+                    input.reviewer.as_deref(),
+                    "reviewer",
+                    input.reviewer_fresh,
+                    false,
+                    &mut problems,
+                )
+                .await;
+            self.check_worker_usable(run, &input.key, worker, &mut problems)
+                .await?;
+            resolved.push(input.into_planned(worker, reviewer));
+        }
+        if problems.is_empty() {
+            Ok(resolved)
+        } else {
+            Err(CoreError::Conflict(format!(
+                "the plan is invalid:\n{}",
+                problems.join("\n")
+            )))
+        }
+    }
+
+    /// Validates each stored planned task's `assignee` and `reviewer` `AgentId`s against the
+    /// run's team and session-movement constraints before creating tasks.
+    pub(crate) async fn resolve_assignments(
+        &self,
+        run: &Run,
+        tasks: &[PlannedTask],
+    ) -> Result<Vec<(Option<AgentId>, Option<AgentId>)>, CoreError> {
+        let team = self.assignable_team(run).await?;
         let mut problems = Vec::new();
         let mut resolved = Vec::new();
         for t in tasks {
             let worker = self
-                .pick(
+                .pick_by_id(
                     run,
                     &team,
                     &t.key,
-                    t.assignee.as_deref(),
-                    Role::Worker,
+                    t.assignee,
+                    "assignee",
                     t.fresh,
                     t.restore,
                     &mut problems,
                 )
                 .await;
             let reviewer = self
-                .pick(
+                .pick_by_id(
                     run,
                     &team,
                     &t.key,
-                    t.reviewer.as_deref(),
-                    Role::Reviewer,
+                    t.reviewer,
+                    "reviewer",
                     t.reviewer_fresh,
                     false,
                     &mut problems,
                 )
                 .await;
-            if let Ok(agent) = self
-                .store
-                .get_agent(&AgentKey::Id(worker.unwrap_or(run.config.worker)))
-                .await
-                && let Some(reason) = crate::approval::unusable_for(
-                    self.store.as_ref(),
-                    &agent,
-                    Some(&run.config.policy),
-                )
-                .await?
-            {
-                problems.push(format!("task {:?}: {}: {reason}", t.key, agent.name));
-            }
+            self.check_worker_usable(run, &t.key, worker, &mut problems)
+                .await?;
             resolved.push((worker, reviewer));
         }
         if problems.is_empty() {
@@ -259,25 +305,43 @@ impl Orchestrator {
         }
     }
 
-    /// One assignment of [`Self::resolve_assignments`]; what is wrong goes in `problems`.
+    async fn check_worker_usable(
+        &self,
+        run: &Run,
+        task: &str,
+        worker: Option<AgentId>,
+        problems: &mut Vec<String>,
+    ) -> Result<(), CoreError> {
+        if let Ok(agent) = self
+            .store
+            .get_agent(&AgentKey::Id(worker.unwrap_or(run.config.worker)))
+            .await
+            && let Some(reason) = crate::approval::unusable_for(
+                self.store.as_ref(),
+                &agent,
+                Some(&run.config.policy),
+            )
+            .await?
+        {
+            problems.push(format!("task {task:?}: {}: {reason}", agent.name));
+        }
+        Ok(())
+    }
+
+    /// Boundary lookup for an LLM-provided teammate name or agent id.
     #[allow(clippy::too_many_arguments)]
-    async fn pick(
+    async fn pick_by_ref(
         &self,
         run: &Run,
         team: &[Agent],
         task: &str,
-        name: Option<&str>,
-        role: Role,
+        raw: Option<&str>,
+        field: &str,
         fresh: bool,
         restore: bool,
         problems: &mut Vec<String>,
     ) -> Option<AgentId> {
-        let field = if role == Role::Worker {
-            "assignee"
-        } else {
-            "reviewer"
-        };
-        let Some(name) = name else {
+        let Some(raw) = raw else {
             if !fresh {
                 problems.push(format!(
                     "task {task:?}: fresh: false needs {field}: the session that works on it itself"
@@ -285,19 +349,25 @@ impl Orchestrator {
             }
             return None;
         };
-        // Only teammates of this work group do its tasks (and the lead itself): nobody is
-        // copied for a task, so a name that is not on the team has no one behind it.
-        let mate = match team.iter().find(|a| a.name == name) {
-            Some(agent) => Some(agent.clone()),
-            None => match self.store.get_agent(&AgentKey::Name(name.to_owned())).await {
-                Ok(agent) if agent.id == run.planner => Some(agent),
-                _ => None,
+        let key = AgentKey::parse(raw);
+        let mate = match &key {
+            AgentKey::Id(id) => match team.iter().find(|a| a.id == *id) {
+                Some(agent) => Some(agent.clone()),
+                None if *id == run.planner => self.store.get_agent(&AgentKey::Id(*id)).await.ok(),
+                None => None,
+            },
+            AgentKey::Name(name) => match team.iter().find(|a| a.name == *name) {
+                Some(agent) => Some(agent.clone()),
+                None => match self.store.get_agent(&AgentKey::Name(name.clone())).await {
+                    Ok(agent) if agent.id == run.planner => Some(agent),
+                    _ => None,
+                },
             },
         };
         let Some(agent) = mate else {
             let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
             problems.push(format!(
-                "task {task:?}: no teammate named {name:?} for {field} (team: {}; only the work group's teammates take tasks)",
+                "task {task:?}: no teammate named {raw:?} for {field} (team: {}; only the work group's teammates take tasks)",
                 if known.is_empty() {
                     "none".to_owned()
                 } else {
@@ -306,12 +376,67 @@ impl Orchestrator {
             ));
             return None;
         };
+        self.validate_picked_agent(run, &agent, task, fresh, restore, problems)
+            .await
+    }
+
+    /// Strict validation for an already-resolved `AgentId`.
+    #[allow(clippy::too_many_arguments)]
+    async fn pick_by_id(
+        &self,
+        run: &Run,
+        team: &[Agent],
+        task: &str,
+        id: Option<AgentId>,
+        field: &str,
+        fresh: bool,
+        restore: bool,
+        problems: &mut Vec<String>,
+    ) -> Option<AgentId> {
+        let Some(id) = id else {
+            if !fresh {
+                problems.push(format!(
+                    "task {task:?}: fresh: false needs {field}: the session that works on it itself"
+                ));
+            }
+            return None;
+        };
+        let mate = match team.iter().find(|a| a.id == id) {
+            Some(agent) => Some(agent.clone()),
+            None if id == run.planner => self.store.get_agent(&AgentKey::Id(id)).await.ok(),
+            None => None,
+        };
+        let Some(agent) = mate else {
+            let known: Vec<&str> = team.iter().map(|a| a.name.as_str()).collect();
+            problems.push(format!(
+                "task {task:?}: teammate {id} is not on the team for {field} (team: {}; only the work group's teammates take tasks)",
+                if known.is_empty() {
+                    "none".to_owned()
+                } else {
+                    known.join(", ")
+                }
+            ));
+            return None;
+        };
+        self.validate_picked_agent(run, &agent, task, fresh, restore, problems)
+            .await
+    }
+
+    async fn validate_picked_agent(
+        &self,
+        run: &Run,
+        agent: &Agent,
+        task: &str,
+        fresh: bool,
+        restore: bool,
+        problems: &mut Vec<String>,
+    ) -> Option<AgentId> {
         if fresh {
             // A new session of the teammate itself: nothing more to check until it starts.
             return Some(agent.id);
         }
         // The conversation it has now goes into the task: that needs its driver to move it.
-        match self.may_take_self(run, &agent, restore).await {
+        match self.may_take_self(run, agent, restore).await {
             Ok(()) => Some(agent.id),
             Err(err) => {
                 problems.push(format!("task {task:?}: {err}"));

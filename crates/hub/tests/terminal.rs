@@ -495,7 +495,6 @@ async fn requests_outside_the_limits_are_refused() {
         json!({ "cwd": home, "cols": 0, "rows": 24 }),
         json!({ "cwd": home, "cols": 80, "rows": 9999 }),
         json!({ "cwd": hub.home.path().join("no-such-dir"), "cols": 80, "rows": 24 }),
-        json!({ "cwd": home, "cols": 80, "rows": 24, "node": "other" }),
     ] {
         let resp = hub.post("/v1/terminals").json(&body).send().await.unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");

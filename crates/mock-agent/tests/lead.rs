@@ -104,16 +104,16 @@ async fn until_gone(dir: &Path) {
     }
 }
 
-/// Gives boss a conversation first. Its driver (ACP) cannot resume a session elsewhere, so a
-/// run gets a copy of it, which keeps living in the run's checkout after the run ends.
-async fn chat_first(t: &TestHub, w: &mut common::Watcher) {
-    let boss = agent(t, "boss").await["id"].as_str().unwrap().to_owned();
-    t.send("boss", "hello").await;
-    w.until(
-        "boss answered",
-        |e| matches!(&e.kind, EventKind::AgentTurnCompleted { id, .. } if id.to_string() == boss),
-    )
-    .await;
+/// Starts a run led by a fresh copy of `boss` (archived when the run lands).
+async fn start_fresh(t: &TestHub, request: String) -> Value {
+    let resp = t
+        .post(
+            "/v1/runs",
+            json!({ "request": request, "planner": "boss", "fresh": true }),
+        )
+        .await;
+    assert_eq!(resp.status(), 201, "{}", resp.text().await.unwrap());
+    resp.json().await.unwrap()
 }
 
 async fn setup(repo: &Path) -> TestHub {
@@ -356,10 +356,9 @@ async fn archiving_the_lead_clears_its_checkout_and_restoring_brings_it_back() {
     let repo = git_repo();
     let t = setup(repo.path()).await;
     let mut w = t.watch().await;
-    chat_first(&t, &mut w).await;
 
-    // Run 1 lands; run 2 changes something but is never landed.
-    let landed = start(
+    // A fresh copied lead works in the run's checkout and is archived automatically on land.
+    let landed = start_fresh(
         &t,
         format!(
             "One. [write one.txt=1] {}",

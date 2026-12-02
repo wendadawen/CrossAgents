@@ -257,14 +257,8 @@ impl Orchestrator {
             let _guard = self.lock(latest.id).await;
             let mut run = self.store().get_run(latest.id).await?;
             if !run.config.team.contains(&agent) {
-                if run.config.team.is_empty()
-                    && let Ok(worker) = self
-                        .store()
-                        .get_agent(&AgentKey::Id(run.config.worker))
-                        .await
-                    && worker.role != crossagents_core::Role::Planner
-                {
-                    run.config.team.push(worker.id);
+                if run.config.team.is_empty() && run.config.worker != run.planner {
+                    run.config.team.push(run.config.worker);
                 }
                 run.config.team.push(agent);
                 run.updated_at = Utc::now();
@@ -854,7 +848,7 @@ mod tests {
     use chrono::Utc;
     use crossagents_core::{
         Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, LandMode, MessageId,
-        MessageSource, Role, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task, TaskId,
+        MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task, TaskId,
         TaskReport, TaskSpec, TaskStatus, Work, WorkId,
     };
     use crossagents_store_sqlite::SqliteStore;
@@ -1008,23 +1002,20 @@ mod tests {
         }
     }
 
-    fn make_agent(name: &str, role: Role, home: &Path) -> Agent {
+    fn make_agent(name: &str, home: &Path) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name: name.into(),
             name_source: Default::default(),
             plugin: "mock".into(),
             driver: None,
             model: None,
-            role,
             home: home.to_path_buf(),
             cwd: home.to_path_buf(),
             config: json!({}),
             status: AgentStatus::Idle,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: None,
         }
@@ -1064,9 +1055,9 @@ mod tests {
                 build_cache_limit: u64::MAX,
             },
         );
-        let lead = make_agent("Ada", Role::Planner, &repo);
-        let ann = make_agent("Ann", Role::Worker, &repo);
-        let bob = make_agent("Bob", Role::Worker, &repo);
+        let lead = make_agent("Ada", &repo);
+        let ann = make_agent("Ann", &repo);
+        let bob = make_agent("Bob", &repo);
         for a in [&lead, &ann, &bob] {
             store.insert_agent(a).await.unwrap();
         }

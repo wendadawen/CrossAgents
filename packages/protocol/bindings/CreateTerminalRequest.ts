@@ -4,8 +4,4 @@ import type { TerminalTier } from "./TerminalTier";
 /**
  * `POST /v1/terminals`.
  */
-export type CreateTerminalRequest = { cwd: string, project: string | null, tier?: TerminalTier, owner_agent?: string, cols: number, rows: number, 
-/**
- * Reserved for cross-node terminals: anything but none is refused for now.
- */
-node: string | null, };
+export type CreateTerminalRequest = { cwd: string, project: string | null, tier?: TerminalTier, owner_agent?: string, cols: number, rows: number, };

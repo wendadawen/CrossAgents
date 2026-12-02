@@ -1,24 +1,20 @@
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
-use crossagents_link_wasm::protocol::{ALPN, Hello, Reply, candidate_relays};
+use crossagents_link_wasm::protocol::{
+    ALPN, FALLBACK_WAVE_SIZE, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE, QUIC_MAX_IDLE_TIMEOUT,
+    candidate_relays, open_pipelined_tunnel as open_shared_pipelined_tunnel,
+};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, Watcher as _};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 use tokio::sync::watch;
 
-const MAX_HELLO_LINE: usize = 16 * 1024;
 const ONLINE_WAIT_PRIMARY: Duration = Duration::from_millis(4_500);
 const ONLINE_WAIT_FALLBACK: Duration = Duration::from_millis(3_500);
 const PRIMARY_HEAD_START: Duration = Duration::from_millis(3_500);
-const FALLBACK_WAVE_SIZE: usize = 2;
-const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
-const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
-/// Tolerate mobile background pauses without keeping dead QUIC sockets around for 10 minutes.
-const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
-const TUNNEL_READ_BUF: usize = 64 * 1024;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub(crate) struct NativeSession {
@@ -73,32 +69,9 @@ impl NativeSession {
         &self,
         http_req: &[u8],
     ) -> Result<(SendStream, BufReader<RecvStream>), String> {
-        let (mut send, recv) = self
-            .conn
-            .open_bi()
+        open_shared_pipelined_tunnel(&self.conn, &self.token, http_req)
             .await
-            .map_err(|e| json_err("disconnected", &format!("隧道连接已断开：{e}")))?;
-        let mut hello = serde_json::to_vec(&Hello::Tunnel {
-            token: self.token.clone(),
-        })
-        .map_err(|e| json_err("disconnected", &format!("序列化握手消息失败：{e}")))?;
-        hello.push(b'\n');
-        hello.extend_from_slice(http_req);
-        send.write_all(&hello)
-            .await
-            .map_err(|e| json_err("disconnected", &format!("发送隧道请求失败：{e}")))?;
-        let _ = send.flush().await;
-
-        let mut recv = BufReader::with_capacity(TUNNEL_READ_BUF, recv);
-        let reply = read_reply_line(&mut recv)
-            .await
-            .map_err(|e| json_err("disconnected", &e))?;
-        if !reply.ok {
-            let code = reply.code.as_deref().unwrap_or("error");
-            let msg = reply.error.unwrap_or_else(|| "主机拒绝了隧道请求".into());
-            return Err(json_err(code, &msg));
-        }
-        Ok((send, recv))
+            .map_err(|err| json_err(&err.code, &err.message))
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -414,27 +387,4 @@ pub(crate) async fn dial_hub(
             ),
         })
     }
-}
-
-pub(crate) async fn write_json_line(send: &mut SendStream, value: &Hello) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec(value).map_err(|e| format!("序列化握手消息失败：{e}"))?;
-    bytes.push(b'\n');
-    send.write_all(&bytes)
-        .await
-        .map_err(|e| format!("发送握手消息失败：{e}"))?;
-    let _ = send.flush().await;
-    Ok(())
-}
-
-pub(crate) async fn read_reply_line(recv: &mut BufReader<RecvStream>) -> Result<Reply, String> {
-    let mut line = Vec::new();
-    (&mut *recv)
-        .take(MAX_HELLO_LINE as u64)
-        .read_until(b'\n', &mut line)
-        .await
-        .map_err(|e| format!("读取主机握手应答失败：{e}"))?;
-    if line.last() != Some(&b'\n') {
-        return Err("主机在完成握手前关闭了连接".into());
-    }
-    serde_json::from_slice(&line).map_err(|e| format!("主机返回了无效的 JSON 应答：{e}"))
 }

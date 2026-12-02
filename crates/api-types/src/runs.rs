@@ -460,10 +460,9 @@ pub struct RejectRunRequest {
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageGroup {
-    #[default]
-    Role,
     Model,
     Run,
+    #[default]
     Agent,
     /// One row per task (its key; `run_id` says which run it is in).
     Task,
@@ -472,7 +471,7 @@ pub enum UsageGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UsageRow {
-    /// The role, model, run id or agent name.
+    /// The model, run id, task key or agent name.
     pub key: String,
     pub agents: u32,
     pub sessions: u32,

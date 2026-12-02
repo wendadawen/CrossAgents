@@ -245,21 +245,6 @@ pub(super) async fn require_agent_token(
         },
         None => None,
     };
-    // A node credential is valid, but no existing HTTP channel is its node channel.
-    if agent.is_none()
-        && let Some(token) = presented
-        && let Some(crate::transport::access::Grant::Device {
-            kind: crossagents_core::DeviceKind::Node,
-            ..
-        }) = grant_of(&state, token, &headers).await
-    {
-        return AppError::new(
-            StatusCode::FORBIDDEN,
-            ErrorCode::Forbidden,
-            "node tokens only use the node channel (B1)",
-        )
-        .into_response();
-    }
     match agent {
         Some(agent) => {
             request.extensions_mut().insert(agent);

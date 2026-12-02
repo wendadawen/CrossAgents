@@ -96,11 +96,10 @@ pub fn summary(kind: &EventKind) -> String {
         EventKind::HubStarted { version } => format!("version {version}"),
         EventKind::HubStopping => String::new(),
         EventKind::AgentCreated { agent } => format!(
-            "{} ({}, {}, {})",
+            "{} ({}, {})",
             agent.name,
             agent.plugin,
-            or_dash(agent.model.as_deref()),
-            enum_name(&agent.role)
+            or_dash(agent.model.as_deref())
         ),
         EventKind::AgentUpdated { agent } => format!(
             "{} ({}, {})",

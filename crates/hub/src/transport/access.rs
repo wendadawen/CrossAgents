@@ -99,10 +99,6 @@ pub fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> 
         return Some("device credentials cannot shut down the hub; use the local CLI".into());
     }
     match grant {
-        Grant::Device {
-            kind: crossagents_core::DeviceKind::Node,
-            ..
-        } => Some("node tokens only use the node channel (B1)".into()),
         Grant::Agent => Some(format!(
             "an agent's session token reaches /v1/me only; {method} {pattern} needs the {} level",
             needed.word()
@@ -121,7 +117,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn devices_follow_levels_and_node_channel() {
+    fn devices_follow_levels() {
         use crossagents_core::{DeviceKind, DeviceLevel};
         assert!(Grant::Level(Level::Admin).is_person());
         assert!(Grant::Level(Level::Read).is_person());
@@ -141,29 +137,24 @@ mod tests {
             (DeviceLevel::Write, Level::Write),
             (DeviceLevel::Admin, Level::Admin),
         ] {
-            for kind in [DeviceKind::Client, DeviceKind::Node] {
-                let device = Grant::Device {
-                    id: "id".into(),
-                    name: "laptop".into(),
-                    kind,
-                    level,
-                };
-                assert_eq!(device.is_person(), kind == DeviceKind::Client);
-                for (method, path, needed) in &routes {
-                    assert_eq!(required(method, path), *needed);
-                    let denied = refusal(&device, method, path);
-                    assert_eq!(
-                        denied.is_none(),
-                        kind == DeviceKind::Client && expected >= *needed,
-                        "{level:?} {kind:?} {method} {path}"
-                    );
-                    if kind == DeviceKind::Node {
-                        assert!(denied.unwrap().contains("node channel (B1)"));
-                    }
-                }
-                // Even an Admin paired client cannot stop the Hub process over HTTP.
-                assert!(refusal(&device, &Method::POST, "/v1/shutdown").is_some());
+            let device = Grant::Device {
+                id: "id".into(),
+                name: "laptop".into(),
+                kind: DeviceKind::Client,
+                level,
+            };
+            assert!(device.is_person());
+            for (method, path, needed) in &routes {
+                assert_eq!(required(method, path), *needed);
+                let denied = refusal(&device, method, path);
+                assert_eq!(
+                    denied.is_none(),
+                    expected >= *needed,
+                    "{level:?} {method} {path}"
+                );
             }
+            // Even an Admin paired client cannot stop the Hub process over HTTP.
+            assert!(refusal(&device, &Method::POST, "/v1/shutdown").is_some());
         }
     }
     #[test]

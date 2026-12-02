@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentStatus, ClaimRole, CoreError, Envelope, EventBus, LandMode,
-    MessageId, MessageSource, Role, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task,
+    MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task,
     TaskId, TaskReport, TaskSpec, TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
@@ -324,8 +324,8 @@ impl Fixture {
                 build_cache_limit: u64::MAX,
             },
         );
-        let lead = agent("Ada", Role::Planner, &repo);
-        let worker = agent("Rex", Role::Worker, &repo);
+        let lead = agent("Ada", &repo);
+        let worker = agent("Rex", &repo);
         for a in [&lead, &worker] {
             store.insert_agent(a).await.unwrap();
         }
@@ -462,23 +462,20 @@ impl Fixture {
     }
 }
 
-fn agent(name: &str, role: Role, home: &Path) -> Agent {
+fn agent(name: &str, home: &Path) -> Agent {
     Agent {
-        node: None,
         id: AgentId::new(),
         name: name.into(),
         name_source: Default::default(),
         plugin: "mock".into(),
         driver: None,
         model: None,
-        role,
         home: home.to_path_buf(),
         cwd: home.to_path_buf(),
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     }
@@ -793,7 +790,7 @@ async fn an_agent_that_cannot_be_archived_keeps_its_checkout() {
     let f = Fixture::new(&["cargo test"]).await;
     let dir = f.task().await.worktree.unwrap();
     // An execution session (fresh), which is archived rather than sent home.
-    let session = agent("Rex-a", Role::Worker, &f.run.repo);
+    let session = agent("Rex-a", &f.run.repo);
     f.store.insert_agent(&session).await.unwrap();
     let mut task = f.task().await;
     task.assignee = Some(session.id);
@@ -1139,7 +1136,7 @@ async fn the_startup_sweep_retries_what_a_cleanup_left_behind() {
     // An agent still lives in another orphaned directory: never pulled out from under it.
     let lived_in = f.worktrees.join("cafef00d").join("integration");
     std::fs::create_dir_all(&lived_in).unwrap();
-    let mut resident = agent("Mo", Role::Worker, &f.run.repo);
+    let mut resident = agent("Mo", &f.run.repo);
     resident.cwd = lived_in.clone();
     f.store.insert_agent(&resident).await.unwrap();
     // The fixture's run is open: its build directory stays.
@@ -1280,7 +1277,7 @@ async fn a_finished_run_leaves_its_history_behind() {
 async fn a_repeated_review_is_refused_and_changes_nothing() {
     use crate::review::Submission;
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     // A task in review round 1, reading the verified commit `abc`.
     let mut task = f.task().await;
     task.status = TaskStatus::Reviewing;
@@ -1363,7 +1360,7 @@ async fn in_review(f: &Fixture, reviewer: &Agent, round: u32, commit: &str) {
 async fn a_verdict_that_names_no_commit_is_refused_and_changes_nothing() {
     use crate::review::Submission;
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     in_review(&f, &reviewer, 1, "abc").await;
 
     let err = f
@@ -1395,7 +1392,7 @@ async fn a_verdict_that_names_no_commit_is_refused_and_changes_nothing() {
 async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
     use crate::review::Submission;
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     // Round 2 reads `new`; a verdict that was written for round 1's `old` must not land on it.
     in_review(&f, &reviewer, 2, "new").await;
 
@@ -1424,7 +1421,7 @@ async fn a_late_verdict_for_an_earlier_commit_is_refused_in_the_next_round() {
 async fn a_verdict_on_the_short_form_of_the_round_commit_lands_and_other_commits_do_not() {
     use crate::review::Submission;
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     let commit = "3f9a1c2b7d4e8f05a6b7c8d9e0f1a2b3c4d5e6f7";
     in_review(&f, &reviewer, 1, commit).await;
     let submit = |sha: &str| Submission {
@@ -1544,7 +1541,7 @@ async fn a_task_that_waited_to_be_accepted_gets_its_notice_again_after_a_restart
 async fn a_review_whose_reviewer_is_gone_after_a_restart_is_the_lead_s_decision() {
     let f = Fixture::new(&[]).await;
     // The reviewer's session is not in the store any more.
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     in_review(&f, &reviewer, 1, "abc").await;
 
     f.orchestrator.resume().await.unwrap();
@@ -1657,7 +1654,7 @@ fn rework_sessions(
 #[tokio::test]
 async fn a_change_request_over_the_threshold_opens_a_new_session_with_the_work_so_far() {
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     delivered_with_history(&f).await;
     in_review(&f, &reviewer, 1, "c0ffee1").await;
     f.orchestrator.record_context(f.worker.id, 280_000);
@@ -1714,7 +1711,7 @@ async fn a_change_request_over_the_threshold_opens_a_new_session_with_the_work_s
 #[tokio::test]
 async fn a_change_request_under_the_threshold_stays_in_the_session() {
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     delivered_with_history(&f).await;
     in_review(&f, &reviewer, 1, "c0ffee1").await;
     f.orchestrator.record_context(f.worker.id, 120_000);
@@ -1734,7 +1731,7 @@ async fn a_change_request_under_the_threshold_stays_in_the_session() {
 #[tokio::test]
 async fn a_change_request_without_a_known_context_stays_in_the_session() {
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     delivered_with_history(&f).await;
     in_review(&f, &reviewer, 1, "c0ffee1").await;
     // No usage reported for the worker since the hub started.
@@ -1753,7 +1750,7 @@ async fn a_change_request_without_a_known_context_stays_in_the_session() {
 #[tokio::test]
 async fn a_threshold_of_zero_never_opens_a_new_session() {
     let f = Fixture::new(&[]).await;
-    let reviewer = agent("critic", Role::Reviewer, f._home.path());
+    let reviewer = agent("critic", f._home.path());
     let mut run = f.run().await;
     run.config.policy.rework_new_session_tokens = Some(0);
     f.store.update_run(&run).await.unwrap();

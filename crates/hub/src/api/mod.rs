@@ -144,7 +144,6 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
             "/v1/agents/{key}/turns/{message_id}/diff",
             get(transcript::turn_diff),
         )
-        .route("/v1/agents/{key}/profile", post(agents::update_profile))
         .route("/v1/agents/{key}/settings", post(agents::agent_settings))
         .route("/v1/agents/{key}/model", post(agents::set_model))
         .route("/v1/agents/{key}/name", post(agents::rename_agent))

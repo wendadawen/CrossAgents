@@ -9,9 +9,9 @@ use super::{Runtime, publish};
 impl Runtime {
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends
     /// and nothing waits for it. `true` when it moved now.
-    pub(crate) async fn send_home(&self, key: &AgentKey) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(key).await?;
-        match self.place(key, agent.home(), false).await {
+    pub(crate) async fn send_home(&self, id: AgentId) -> Result<bool, CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
+        match self.place(id, agent.home(), false).await {
             Ok(_) => Ok(true),
             Err(CoreError::Busy(_)) => {
                 self.inner.going_home.lock().await.insert(agent.id);
@@ -35,7 +35,7 @@ impl Runtime {
                 return;
             }
         };
-        match self.place(&AgentKey::Id(id), agent.home(), false).await {
+        match self.place(id, agent.home(), false).await {
             Ok(_) | Err(CoreError::Busy(_)) => {}
             Err(err) => {
                 self.inner.going_home.lock().await.remove(&id);
@@ -46,10 +46,10 @@ impl Runtime {
 
     /// Archives the agent once its turn ends and nothing waits for it: now when it is idle.
     /// `true` when it was archived now.
-    pub(crate) async fn archive_after_turn(&self, key: &AgentKey) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn archive_after_turn(&self, id: AgentId) -> Result<bool, CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         if !self.is_busy(agent.id).await {
-            self.archive(&AgentKey::Id(agent.id), true).await?;
+            self.archive(agent.id, true).await?;
             return Ok(true);
         }
         self.inner.archiving.lock().await.insert(agent.id);
@@ -67,7 +67,7 @@ impl Runtime {
         if !self.inner.archiving.lock().await.remove(&id) {
             return;
         }
-        if let Err(err) = self.archive(&AgentKey::Id(id), true).await {
+        if let Err(err) = self.archive(id, true).await {
             tracing::warn!(%id, error = %err, "cannot archive the agent after its turn");
         }
     }
@@ -114,10 +114,10 @@ impl Runtime {
 
     /// Renames the agent (people chose the name). It hears its new name with its next message;
     /// its instructions carry it from its next session.
-    pub(crate) async fn rename(&self, key: &AgentKey, name: &str) -> Result<Agent, CoreError> {
+    pub(crate) async fn rename(&self, id: AgentId, name: &str) -> Result<Agent, CoreError> {
         let name = name.trim();
         validate_agent_name(name)?;
-        let mut agent = self.store().get_agent(key).await?;
+        let mut agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         if agent.name == name && agent.name_source == NameSource::Chosen {
             return Ok(agent);
         }
@@ -147,13 +147,13 @@ impl Runtime {
     /// Sets or clears a conversation's title.
     pub(crate) async fn set_topic(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         topic: Option<String>,
     ) -> Result<Agent, CoreError> {
         let topic = topic
             .map(|t| t.trim().chars().take(120).collect::<String>())
             .filter(|t| !t.is_empty());
-        let mut agent = self.store().get_agent(key).await?;
+        let mut agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         self.store()
             .update_agent_topic(agent.id, topic.as_deref())
             .await?;
@@ -171,8 +171,8 @@ impl Runtime {
 
     /// Archives a conversation (stopping it) or restores it, together with the teammates it
     /// recruited: archived, they are out of the lists and stopped; every transcript stays.
-    pub(crate) async fn archive(&self, key: &AgentKey, archived: bool) -> Result<Agent, CoreError> {
-        let root = self.store().get_agent(key).await?;
+    pub(crate) async fn archive(&self, id: AgentId, archived: bool) -> Result<Agent, CoreError> {
+        let root = self.store().get_agent(&AgentKey::Id(id)).await?;
         // Archived or restored now: nothing is left to do once its turn ends.
         self.inner.archiving.lock().await.remove(&root.id);
         let mut ids = vec![root.id];
@@ -217,7 +217,7 @@ impl Runtime {
         let mut result = root;
         for id in ids {
             if archived {
-                self.stop(&AgentKey::Id(id)).await?;
+                self.stop(id).await?;
             }
             self.store().set_agent_archived(id, at).await?;
             let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
@@ -266,10 +266,10 @@ impl Runtime {
     /// (`GET /v1/agents/{key}/resume-command`, [`crate::runtime::resume`]). Runs nothing.
     pub(crate) async fn resume_command(
         &self,
-        key: &AgentKey,
+        id: AgentId,
     ) -> Result<crossagents_api_types::ResumeCommandResponse, CoreError> {
         use crate::runtime::resume;
-        let agent = self.store().get_agent(key).await?;
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let resolved = self
             .inner
             .plugins

@@ -2,7 +2,7 @@
 
 export type UsageRow = { 
 /**
- * The role, model, run id or agent name.
+ * The model, run id, task key or agent name.
  */
 key: string, agents: number, sessions: number, 
 /**

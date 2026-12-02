@@ -51,7 +51,7 @@ pub enum Command {
     /// Work groups: the rounds (runs) each one has, one after another.
     #[command(subcommand)]
     Work(cmd::work::WorkCommand),
-    /// Reported cost and context use, grouped by role, model, run or agent.
+    /// Reported cost and context use, grouped by agent, model, run or task.
     Usage(cmd::usage::UsageArgs),
     /// Vendor accounts: login, plan, quota, token use.
     #[command(subcommand)]
@@ -167,8 +167,6 @@ mod tests {
             "claude",
             "--model",
             "haiku",
-            "--role",
-            "worker",
             "--json",
         ])
         .unwrap();
@@ -181,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_role() {
+    fn rejects_deleted_role_flag() {
         assert!(
             Cli::try_parse_from([
                 "crossagents",
@@ -191,7 +189,7 @@ mod tests {
                 "--plugin",
                 "p",
                 "--role",
-                "boss"
+                "worker"
             ])
             .is_err()
         );

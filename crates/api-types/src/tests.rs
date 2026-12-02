@@ -7,21 +7,18 @@ use super::*;
 fn agent_roster_preserves_optional_unusable_reason() {
     let now = chrono::Utc::now();
     let agent = Agent {
-        node: None,
         id: crossagents_core::AgentId::new(),
         name: "Cursor".into(),
         name_source: Default::default(),
         plugin: "cursor".into(),
         driver: None,
         model: None,
-        role: Role::Worker,
         home: Default::default(),
         cwd: Default::default(),
         config: serde_json::json!({}),
         status: crossagents_core::AgentStatus::Idle,
         created_at: now,
         updated_at: now,
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };
@@ -47,18 +44,6 @@ fn agent_roster_preserves_optional_unusable_reason() {
     assert!(value["agents"][1]["now"].is_null());
     let restored: ListAgentsResponse = serde_json::from_value(value).unwrap();
     assert_eq!(restored, response);
-}
-
-/// Role is deprecated: a request without it reads as a worker.
-#[test]
-fn role_may_be_left_out() {
-    let request: CreateAgentRequest =
-        serde_json::from_value(serde_json::json!({ "plugin": "claude" })).unwrap();
-    assert_eq!(request.role, None);
-    let request: CreateAgentRequest =
-        serde_json::from_value(serde_json::json!({ "plugin": "claude", "role": "reviewer" }))
-            .unwrap();
-    assert_eq!(request.role, Some(Role::Reviewer));
 }
 
 /// Core types are not `#[ts(export)]` themselves; export them (and everything they

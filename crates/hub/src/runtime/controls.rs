@@ -1,11 +1,11 @@
-use crossagents_core::{Agent, AgentKey, CoreError, EventKind, MessageId, PermissionPolicy};
+use crossagents_core::{Agent, AgentId, AgentKey, CoreError, EventKind, MessageId, PermissionPolicy};
 
 use super::{Control, Runtime, publish};
 
 impl Runtime {
     /// Takes back a message that is still waiting for its turn.
-    pub(crate) async fn withdraw(&self, key: &AgentKey, message_id: MessageId) -> Result<(), CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn withdraw(&self, id: AgentId, message_id: MessageId) -> Result<(), CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let inbox = {
             let live_map = self.inner.live.lock().await;
             if let Some(live) = live_map.get(&agent.id) {
@@ -41,8 +41,8 @@ impl Runtime {
         Ok(())
     }
 
-    pub(crate) async fn cancel(&self, key: &AgentKey) -> Result<(), CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn cancel(&self, id: AgentId) -> Result<(), CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         match live {
             Some(live) => live.session.interrupt().await,
@@ -58,9 +58,9 @@ impl Runtime {
     /// driver does not report them, and `note` says which.
     pub(crate) async fn commands(
         &self,
-        key: &AgentKey,
+        id: AgentId,
     ) -> Result<crossagents_api_types::AgentCommandsResponse, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         let (commands, note) = match live {
             Some(live) => match live.session.commands() {
@@ -77,8 +77,8 @@ impl Runtime {
     }
 
     /// Summarises the running session's history to free context.
-    pub(crate) async fn compact(&self, key: &AgentKey) -> Result<(), CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn compact(&self, id: AgentId) -> Result<(), CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         let Some(live) = live else {
             return Err(CoreError::Conflict(format!(
@@ -109,12 +109,12 @@ impl Runtime {
     /// when the session next starts.
     pub(crate) async fn set_model(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         model: Option<String>,
         effort: Option<String>,
         speed: Option<String>,
     ) -> Result<Agent, CoreError> {
-        let mut agent = self.store().get_agent(key).await?;
+        let mut agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let (from_model, from_effort) = (agent.model.clone(), effort_of(&agent));
         self.store()
             .update_agent_model(agent.id, model.as_deref())

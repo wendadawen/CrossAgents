@@ -80,25 +80,22 @@ fn reads_itself(agent: &Agent, file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossagents_core::{AgentId, AgentProfile, AgentStatus, NameSource, Role};
+    use crossagents_core::{AgentId, AgentStatus, NameSource};
     use serde_json::json;
 
     fn agent(plugin: &str, cwd: &Path, config: serde_json::Value) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name: "Luna".into(),
             name_source: NameSource::Chosen,
             plugin: plugin.into(),
             driver: None,
             model: None,
-            role: Role::Worker,
             cwd: cwd.to_path_buf(),
             config,
             status: AgentStatus::Stopped,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
-            profile: AgentProfile::default(),
             topic: None,
             archived_at: None,
             home: PathBuf::new(),

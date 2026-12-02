@@ -11,18 +11,6 @@ use crate::error::CoreError;
 use crate::ids::{AgentId, RunId, TaskId};
 use crate::state::TaskStatus;
 
-/// Deprecated as an identity: how a session was made.
-/// What an agent is now is shown by its current relation (a claim).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    Planner,
-    #[default]
-    Worker,
-    Reviewer,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -50,11 +38,6 @@ pub struct Agent {
     /// `None` means the plugin's default driver.
     pub driver: Option<String>,
     pub model: Option<String>,
-    /// Deprecated: how the agent was made (a chat, a worker or a reviewer session). Nothing
-    /// new should show it, and nothing decides who may do what by it — the run's claims do. Who an agent is
-    /// shows by its current relation (`GET /v1/agents`).
-    #[serde(default)]
-    pub role: Role,
     /// The workspace the agent belongs to: where it lives between
     /// executions, and what the sidebar groups it under.
     pub home: PathBuf,
@@ -66,9 +49,6 @@ pub struct Agent {
     pub created_at: DateTime<Utc>,
     #[serde(default)]
     pub updated_at: DateTime<Utc>,
-    /// Who the agent is to people and to itself.
-    #[serde(default)]
-    pub profile: AgentProfile,
     /// A conversation's title (chat mode), what lists show it by; not the agent's name.
     #[serde(default)]
     pub topic: Option<String>,
@@ -76,10 +56,6 @@ pub struct Agent {
     /// transcript kept; restoring clears it.
     #[serde(default)]
     pub archived_at: Option<DateTime<Utc>>,
-    /// The node (device id) the agent runs on; `None` (and an empty id) is the hub's own
-    /// built-in node.
-    #[serde(default)]
-    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -118,53 +94,6 @@ impl Agent {
             name = self.name,
             plugin = self.plugin,
         )
-    }
-}
-
-/// The agent's card: how it is shown (avatar, colour). `role` is how it was made and the
-/// run's claims decide its tools; what a session does comes from its task and the team notes,
-/// not from the card.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct AgentProfile {
-    /// An emoji or up to two letters; clients fall back to initials.
-    #[serde(default)]
-    pub avatar: Option<String>,
-    /// Avatar colour, one of [`AgentProfile::COLORS`].
-    #[serde(default)]
-    pub color: Option<String>,
-}
-
-impl AgentProfile {
-    pub const COLORS: [&'static str; 8] = [
-        "indigo", "violet", "rose", "amber", "emerald", "teal", "sky", "slate",
-    ];
-    const MAX_AVATAR: usize = 8;
-
-    /// Trims fields, turns empty ones into `None` and checks lengths and the colour.
-    pub fn normalized(self) -> Result<Self, CoreError> {
-        let clean = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-        let profile = Self {
-            avatar: clean(self.avatar),
-            color: clean(self.color),
-        };
-        let too_long =
-            |v: &Option<String>, max: usize| v.as_ref().is_some_and(|s| s.chars().count() > max);
-        if too_long(&profile.avatar, Self::MAX_AVATAR) {
-            return Err(CoreError::Unsupported(format!(
-                "avatar is at most {} characters (an emoji or initials)",
-                Self::MAX_AVATAR
-            )));
-        }
-        if let Some(color) = &profile.color
-            && !Self::COLORS.contains(&color.as_str())
-        {
-            return Err(CoreError::Unsupported(format!(
-                "color {color:?} (known: {})",
-                Self::COLORS.join(", ")
-            )));
-        }
-        Ok(profile)
     }
 }
 
@@ -627,12 +556,12 @@ pub struct PlannedTask {
     pub spec: TaskSpec,
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Teammate (worker, by name), picked by model and who is idle; `None` means the run's worker.
+    /// Teammate (worker, by id), picked by model and who is idle; `None` means the run's worker.
     #[serde(default)]
-    pub assignee: Option<String>,
-    /// Teammate (reviewer, by name) to review this task instead of the run's reviewer.
+    pub assignee: Option<AgentId>,
+    /// Teammate (reviewer, by id) to review this task instead of the run's reviewer.
     #[serde(default)]
-    pub reviewer: Option<String>,
+    pub reviewer: Option<AgentId>,
     /// `assignee` itself does the task, in a segment of its own on it. `true` (the default):
     /// in a new CLI session, starting from a clean context. `false`: in the conversation it
     /// has now.
@@ -1152,21 +1081,18 @@ mod tests {
     fn identity_names_the_agent_and_its_model() {
         let now = Utc::now();
         let agent = Agent {
-            node: None,
             id: AgentId::new(),
             name: "Luna".into(),
             name_source: NameSource::Generated,
             plugin: "codex".into(),
             driver: None,
             model: Some("gpt-6-luna".into()),
-            role: Role::Worker,
             home: PathBuf::from("."),
             cwd: PathBuf::from("."),
             config: serde_json::Value::Null,
             status: AgentStatus::Stopped,
             created_at: now,
             updated_at: now,
-            profile: AgentProfile::default(),
             topic: Some("写个冒泡排序".into()),
             archived_at: None,
         };

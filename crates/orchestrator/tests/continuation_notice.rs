@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use crossagents_core::{
     Agent, AgentId, AgentStatus, ContinuationPolicy, CoreError, Envelope, EventBus, HumanItemKind,
-    MessageId, MessageSource, Role, Run, RunConfig, RunId, RunPolicy, RunStatus, Store,
+    MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy, RunStatus, Store,
 };
 use crossagents_orchestrator::{
     AgentHost, GitWorkspaces, Orchestrator, OrchestratorConfig, ShellVerifier,
@@ -148,21 +148,18 @@ async fn continuation_delivery_failure_notice_rearms_after_success() {
         },
     );
     let lead = Agent {
-        node: None,
         id: AgentId::new(),
         name: "lead".into(),
         name_source: Default::default(),
         plugin: "mock".into(),
         driver: None,
         model: None,
-        role: Role::Planner,
         home: home.path().into(),
         cwd: home.path().into(),
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };

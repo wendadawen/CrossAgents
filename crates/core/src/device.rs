@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 pub enum DeviceKind {
     #[default]
     Client,
-    Node,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

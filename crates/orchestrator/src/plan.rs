@@ -2,9 +2,82 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crossagents_core::{AgentId, PlannedTask, Scope, Task, TaskStatus};
+use crossagents_core::{AgentId, PlannedTask, Scope, Task, TaskSpec, TaskStatus};
 
 const KEY_MAX: usize = 24;
+
+/// Wire shape accepted from LLM tool calls (`plan_submit`, `task_create`) where
+/// `assignee` and `reviewer` may be teammate names or agent ids before boundary resolution.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct PlannedTaskInput {
+    pub key: String,
+    pub title: String,
+    pub spec: TaskSpec,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub assignee: Option<String>,
+    #[serde(default)]
+    pub reviewer: Option<String>,
+    #[serde(default = "yes")]
+    pub fresh: bool,
+    #[serde(default)]
+    pub restore: bool,
+    #[serde(default = "yes")]
+    pub reviewer_fresh: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl PlannedTaskInput {
+    pub(crate) fn into_planned(
+        self,
+        assignee: Option<AgentId>,
+        reviewer: Option<AgentId>,
+    ) -> PlannedTask {
+        PlannedTask {
+            key: self.key,
+            title: self.title,
+            spec: self.spec,
+            depends_on: self.depends_on,
+            assignee,
+            reviewer,
+            fresh: self.fresh,
+            restore: self.restore,
+            reviewer_fresh: self.reviewer_fresh,
+        }
+    }
+}
+
+/// Builds the combined `PlannedTask` set for validating `new` tasks against already-existing ones.
+pub(crate) fn validation_set(new: &[PlannedTaskInput], existing: &[Task]) -> Vec<PlannedTask> {
+    let mut check: Vec<PlannedTask> = new
+        .iter()
+        .cloned()
+        .map(|t| t.into_planned(None, None))
+        .collect();
+    for task in existing {
+        if !check.iter().any(|t| t.key == task.key) {
+            check.push(PlannedTask {
+                key: task.key.clone(),
+                title: task.title.clone(),
+                spec: TaskSpec {
+                    goal: "existing".into(),
+                    ..task.spec.clone()
+                },
+                depends_on: Vec::new(),
+                assignee: None,
+                reviewer: None,
+                fresh: true,
+                restore: false,
+                reviewer_fresh: true,
+            });
+        }
+    }
+    check
+}
 
 /// Checks a submitted plan; the error lists every problem so the planner can fix them in
 /// one go.

@@ -281,10 +281,7 @@ impl AgentHost for HubHost {
         from: MessageSource,
         text: String,
     ) -> Result<(), CoreError> {
-        self.runtime
-            .send(&AgentKey::Id(agent), text, from)
-            .await
-            .map(|_| ())
+        self.runtime.send(agent, text, from).await.map(|_| ())
     }
 
     async fn send_envelope(
@@ -293,24 +290,23 @@ impl AgentHost for HubHost {
         envelope: Envelope,
         now: bool,
     ) -> Result<(), CoreError> {
-        let key = AgentKey::Id(agent);
         if now {
-            self.runtime.send_now_envelope(&key, envelope).await
+            self.runtime.send_now_envelope(agent, envelope).await
         } else {
-            self.runtime.send_envelope(&key, envelope).await
+            self.runtime.send_envelope(agent, envelope).await
         }
         .map(|_| ())
     }
 
     async fn interrupt(&self, agent: AgentId) -> Result<(), CoreError> {
-        match self.runtime.cancel(&AgentKey::Id(agent)).await {
+        match self.runtime.cancel(agent).await {
             Err(CoreError::Conflict(_)) => Ok(()), // not running: nothing to stop
             other => other,
         }
     }
 
     async fn withdraw(&self, agent: AgentId, message: MessageId) -> Result<(), CoreError> {
-        self.runtime.withdraw(&AgentKey::Id(agent), message).await
+        self.runtime.withdraw(agent, message).await
     }
 
     async fn notify(
@@ -320,9 +316,7 @@ impl AgentHost for HubHost {
         line: &str,
         class: crossagents_core::NoticeClass,
     ) -> Result<(), CoreError> {
-        self.runtime
-            .notify(&AgentKey::Id(agent), topic, line, class)
-            .await
+        self.runtime.notify(agent, topic, line, class).await
     }
 
     async fn route(
@@ -352,9 +346,7 @@ impl AgentHost for HubHost {
             &self.denied_name_words(),
         )
         .await?;
-        let profile = agent.profile.normalized()?;
         let agent = Agent {
-            profile,
             name,
             name_source,
             ..agent
@@ -423,14 +415,11 @@ impl AgentHost for HubHost {
     }
 
     async fn archive_agent(&self, agent: AgentId) -> Result<(), CoreError> {
-        self.runtime
-            .archive(&AgentKey::Id(agent), true)
-            .await
-            .map(|_| ())
+        self.runtime.archive(agent, true).await.map(|_| ())
     }
 
     async fn archive_agent_after_turn(&self, agent: AgentId) -> Result<bool, CoreError> {
-        self.runtime.archive_after_turn(&AgentKey::Id(agent)).await
+        self.runtime.archive_after_turn(agent).await
     }
 
     fn plugin_names(&self) -> Vec<String> {
@@ -447,9 +436,7 @@ impl AgentHost for HubHost {
     }
 
     async fn set_model(&self, agent: AgentId, model: Option<String>) -> Result<Agent, CoreError> {
-        self.runtime
-            .set_model(&AgentKey::Id(agent), model, None, None)
-            .await
+        self.runtime.set_model(agent, model, None, None).await
     }
 
     async fn usage_report(&self, run: Option<RunId>) -> Result<serde_json::Value, CoreError> {
@@ -489,14 +476,11 @@ impl AgentHost for HubHost {
     }
 
     async fn stop_agent(&self, agent: AgentId) -> Result<(), CoreError> {
-        self.runtime.stop(&AgentKey::Id(agent)).await
+        self.runtime.stop(agent).await
     }
 
     async fn place(&self, agent: AgentId, dir: &Path, carry: bool) -> Result<(), CoreError> {
-        self.runtime
-            .place(&AgentKey::Id(agent), dir, carry)
-            .await
-            .map(|_| ())
+        self.runtime.place(agent, dir, carry).await.map(|_| ())
     }
 
     async fn begin_segment(
@@ -506,13 +490,13 @@ impl AgentHost for HubHost {
         plan: &crossagents_core::SegmentPlan,
     ) -> Result<(), CoreError> {
         self.runtime
-            .begin_segment(&AgentKey::Id(agent), dir, plan)
+            .begin_segment(agent, dir, plan)
             .await
             .map(|_| ())
     }
 
     async fn send_home(&self, agent: AgentId) -> Result<bool, CoreError> {
-        self.runtime.send_home(&AgentKey::Id(agent)).await
+        self.runtime.send_home(agent).await
     }
 
     async fn is_busy(&self, agent: AgentId) -> bool {
@@ -528,10 +512,7 @@ impl AgentHost for HubHost {
     }
 
     async fn restore_agent(&self, agent: AgentId) -> Result<(), CoreError> {
-        self.runtime
-            .archive(&AgentKey::Id(agent), false)
-            .await
-            .map(|_| ())
+        self.runtime.archive(agent, false).await.map(|_| ())
     }
 
     async fn can_move(&self, agent: &Agent) -> bool {
@@ -542,7 +523,7 @@ impl AgentHost for HubHost {
     }
 
     async fn renew_session(&self, agent: AgentId) -> Result<bool, CoreError> {
-        self.runtime.renew(&AgentKey::Id(agent)).await
+        self.runtime.renew(agent).await
     }
 }
 
@@ -702,7 +683,7 @@ mod tests {
     async fn solo_antigravity_skips_collab_mcp_while_team_or_extra_mcp_keeps_it() {
         use chrono::Utc;
         use crossagents_core::{
-            Account, AccountProvider, AccountStatus, AgentStatus, LoginCommand, ModelInfo, Role,
+            Account, AccountProvider, AccountStatus, AgentStatus, LoginCommand, ModelInfo,
             SessionUsage, Store,
         };
         use crossagents_store_sqlite::SqliteStore;
@@ -794,17 +775,14 @@ mod tests {
             plugin: plugin.into(),
             driver: None,
             model: None,
-            role: Role::Worker,
             home: dir.path().to_path_buf(),
             cwd: dir.path().to_path_buf(),
             config,
             status: AgentStatus::Idle,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: None,
-            node: None,
         };
 
         // 1. Solo Antigravity chat -> no ephemeral `crossagents` MCP server attached.

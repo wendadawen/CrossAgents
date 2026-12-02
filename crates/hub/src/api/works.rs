@@ -90,11 +90,7 @@ pub(super) async fn archive_work(
         .map_err(|_| CoreError::Conflict("invalid work id".into()))?;
     let at = req.archived.then(Utc::now);
     let work = state.store().archive_work(id, at).await?;
-    match state
-        .runtime
-        .archive(&AgentKey::Id(work.lead), req.archived)
-        .await
-    {
+    match state.runtime.archive(work.lead, req.archived).await {
         Ok(lead) => {
             let checkout = if req.archived {
                 state.orchestrator.lead_left(&lead).await

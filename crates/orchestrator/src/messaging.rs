@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use crossagents_core::{
     Agent, AgentId, AgentKey, ClaimRole, CoreError, Envelope, MessageId, MessageSource, Reminder,
-    Role, Run, Task, TaskId, TaskStatus, Watch, WatchOn, WatchTarget,
+    Run, Task, TaskId, TaskStatus, Watch, WatchOn, WatchTarget,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,30 +47,16 @@ impl Group {
     }
 }
 
-/// The agent's groups; `held` is the role a run holds it in now, if any. A conversation
-/// gets a role's group only while a run holds it in that role, except a planner or reviewer
-/// chat, which keeps its own (a run may take it in place, without a new session that would
-/// list the tools again). A plain chat, a worker, carries no run tools. This function derives execution-session groups from the claim, not the creation role.
+/// The agent's groups; `held` is the role a run holds it in now, if any. Run tools come
+/// strictly from the active claim; conversations outside a run carry `Group::Conversation`.
 /// `Orchestrator::groups` also grants a finished lead the separate continuation permission.
 pub fn groups_of(agent: &Agent, held: Option<ClaimRole>) -> Vec<Group> {
     let mut groups = vec![Group::Everyone];
-    // Whether it is in a run right now is checked when it recruits. A planner the person
-    // talks to in a chat leads no run there: it is a conversation too.
     let conversation = agent.config.get("spawned_by_run").is_none();
-    // A run's claim is what gives run tools, whatever the agent was made as.
     let role = match held {
         Some(ClaimRole::Lead) => Some(Group::Lead),
         Some(ClaimRole::Worker) => Some(Group::Assignee),
         Some(ClaimRole::Reviewer) => Some(Group::Reviewer),
-        // A conversation starts in the group its creation role names — a planner chat is
-        // where a run usually begins — but a run's claim is what gives it run duties.
-        None if conversation => match agent.role {
-            Role::Planner => Some(Group::Lead),
-            Role::Worker => None,
-            Role::Reviewer => Some(Group::Reviewer),
-        },
-        // An execution session's role is how it was made, not what it may do: outside a claim
-        // it holds no run tools, so a planner-role recruit cannot lead by accident.
         None => None,
     };
     groups.extend(role);
@@ -230,7 +216,6 @@ impl Orchestrator {
         let mine = relations.json(caller.id);
         Ok(json!({
             "name": caller.name,
-            "role": caller.role,
             "groups": self.groups(caller).await.iter().map(|g| g.name()).collect::<Vec<_>>(),
             "plugin": caller.plugin,
             "model": caller.model,
@@ -288,7 +273,6 @@ impl Orchestrator {
                 json!({
                     "name": a.name,
                     "id": a.id,
-                    "role": a.role,
                     "status": a.status,
                     "activity": self.running.lock().unwrap().activity.of(a.id, Utc::now()),
                     "plugin": a.plugin,
@@ -311,7 +295,6 @@ impl Orchestrator {
         {
             let mut entry = s.json();
             entry["id"] = json!(s.agent.id);
-            entry["role"] = json!(s.agent.role);
             entry["unusable"] = json!(
                 crate::approval::unusable_for(
                     self.store().as_ref(),
@@ -364,8 +347,6 @@ impl Orchestrator {
         let tasks = self.current_tasks().await?;
         Ok(json!({
             "name": agent.name,
-            "profile": agent.profile,
-            "role": agent.role,
             "status": agent.status,
             "activity": self.running.lock().unwrap().activity.of(agent.id, Utc::now()),
             "plugin": agent.plugin,

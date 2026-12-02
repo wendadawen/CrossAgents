@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail};
 use clap::{Args, ValueEnum};
 use crossagents_api_types::{
     Account, AccountStatus, Agent, CreateAccountRequest, CreateAgentRequest, ListAccountsResponse,
-    ListAgentsResponse, ModelInfo, Role, SendMessageRequest,
+    ListAgentsResponse, ModelInfo, SendMessageRequest,
 };
 
 use super::Context;
@@ -177,13 +177,9 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
     )?;
     let existing: ListAgentsResponse = client.get("/v1/agents").await?;
     let mut created = Vec::new();
-    for (name, role, model) in [
-        (
-            format!("{}-planner", account.id),
-            Role::Planner,
-            planner_model,
-        ),
-        (format!("{}-worker", account.id), Role::Worker, worker_model),
+    for (name, model) in [
+        (format!("{}-planner", account.id), planner_model),
+        (format!("{}-worker", account.id), worker_model),
     ] {
         if existing.agents.iter().any(|a| a.name == name) {
             println!("{name} already exists; keeping it");
@@ -198,18 +194,15 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
                     plugin: "codex".into(),
                     driver: None,
                     model: (!model.is_empty()).then_some(model.clone()),
-                    role: Some(role),
                     cwd: repo.clone(),
                     config: serde_json::json!({ "account": account.id }),
-                    profile: Default::default(),
                     worktree: None,
                 },
             )
             .await?;
         println!(
-            "created {} ({}, {})",
+            "created {} ({})",
             agent.name,
-            super::agent::enum_name(&agent.role),
             agent.model.as_deref().unwrap_or("default model")
         );
         created.push(agent.name);

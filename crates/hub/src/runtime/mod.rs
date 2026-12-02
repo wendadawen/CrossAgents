@@ -356,7 +356,7 @@ impl Runtime {
             return Ok(Some(support));
         }
         // An ACP agent declares its kinds at `initialize`, once its session starts.
-        self.start(&AgentKey::Id(agent.id)).await?;
+        self.start(agent.id).await?;
         Ok(self
             .inner
             .live

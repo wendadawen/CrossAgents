@@ -2,7 +2,7 @@
 //! never repeated in its conversations. Tool descriptions carry the
 //! details of each call.
 
-use crossagents_core::{Agent, Role};
+use crossagents_core::{Agent, ClaimRole};
 
 use crate::messaging::Group;
 
@@ -183,9 +183,9 @@ summary}))`.";
 /// run workflow.
 pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     let role = groups.iter().find_map(|g| match g {
-        Group::Lead => Some(Role::Planner),
-        Group::Assignee => Some(Role::Worker),
-        Group::Reviewer => Some(Role::Reviewer),
+        Group::Lead => Some(ClaimRole::Lead),
+        Group::Assignee => Some(ClaimRole::Worker),
+        Group::Reviewer => Some(ClaimRole::Reviewer),
         Group::Everyone | Group::Conversation | Group::ContinueRun => None,
     });
     let mut text = match role {
@@ -208,18 +208,18 @@ pub fn guide_for(agent: &Agent, groups: &[Group]) -> String {
     text
 }
 
-/// The guide for an agent of `role`.
-pub fn guide(role: Role) -> String {
+/// The guide for an agent held in `role`.
+pub fn guide(role: ClaimRole) -> String {
     let specific = match role {
-        Role::Planner => LEAD,
-        Role::Worker => WORKER,
-        Role::Reviewer => REVIEWER,
+        ClaimRole::Lead => LEAD,
+        ClaimRole::Worker => WORKER,
+        ClaimRole::Reviewer => REVIEWER,
     };
     // A reviewer reads; the two who build in a worktree are told how their commands take
     // turns with the hub's checks.
     let locks = match role {
-        Role::Planner | Role::Worker => format!("\n\n{LOCKS}"),
-        Role::Reviewer => String::new(),
+        ClaimRole::Lead | ClaimRole::Worker => format!("\n\n{LOCKS}"),
+        ClaimRole::Reviewer => String::new(),
     };
     format!("{COMMON}\n\n{specific}{locks}")
 }
@@ -227,14 +227,13 @@ pub fn guide(role: Role) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use crossagents_core::{AgentId, AgentProfile, AgentStatus, NameSource, Role};
+    use crossagents_core::{AgentId, AgentStatus, ClaimRole, NameSource};
 
     use super::*;
     use crate::messaging::groups_of;
 
     fn worker(plugin: &str) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name_source: NameSource::Chosen,
             topic: None,
@@ -244,26 +243,24 @@ mod tests {
             plugin: plugin.into(),
             driver: None,
             model: None,
-            role: Role::Worker,
             cwd: ".".into(),
             config: serde_json::Value::Null,
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: AgentProfile::default(),
         }
     }
 
     #[test]
     fn every_role_learns_how_to_show_an_image() {
-        for role in [Role::Planner, Role::Worker, Role::Reviewer] {
+        for role in [ClaimRole::Lead, ClaimRole::Worker, ClaimRole::Reviewer] {
             assert!(guide(role).contains("`![what it shows](path)`"));
         }
     }
 
     #[test]
     fn every_role_learns_about_the_built_in_browser_tools() {
-        for role in [Role::Planner, Role::Worker, Role::Reviewer] {
+        for role in [ClaimRole::Lead, ClaimRole::Worker, ClaimRole::Reviewer] {
             let text = guide(role);
             assert!(
                 text.contains("browser_open")
@@ -284,7 +281,7 @@ mod tests {
 
     #[test]
     fn every_role_learns_how_to_cite_files() {
-        for role in [Role::Planner, Role::Worker, Role::Reviewer] {
+        for role in [ClaimRole::Lead, ClaimRole::Worker, ClaimRole::Reviewer] {
             let text = guide(role);
             assert!(
                 text.contains("relative to your working directory's root")
@@ -296,7 +293,7 @@ mod tests {
 
     #[test]
     fn agents_that_build_in_a_checkout_are_told_to_go_through_the_executor() {
-        for role in [Role::Planner, Role::Worker] {
+        for role in [ClaimRole::Lead, ClaimRole::Worker] {
             let text = guide(role);
             assert!(
                 text.contains("crossagents exec --resource build --")
@@ -306,12 +303,12 @@ mod tests {
             );
         }
         // A reviewer reads; nothing it runs needs the build directory.
-        assert!(!guide(Role::Reviewer).contains("crossagents exec"));
+        assert!(!guide(ClaimRole::Reviewer).contains("crossagents exec"));
     }
 
     #[test]
     fn workers_are_told_not_to_end_a_turn_to_wait_for_a_notification() {
-        let text = guide(Role::Worker);
+        let text = guide(ClaimRole::Worker);
         assert!(
             text.contains("Do not end your turn to wait for a background command")
                 && text.contains("cannot wake a turn that has ended")
@@ -332,12 +329,9 @@ mod tests {
     }
 
     #[test]
-    fn a_planner_in_a_chat_learns_runs_start_from_a_work() {
-        let planner = Agent {
-            role: Role::Planner,
-            ..worker("claude")
-        };
-        let guide = guide_for(&planner, &groups_of(&planner, None));
+    fn a_lead_claim_learns_runs_start_from_a_work() {
+        let lead = worker("claude");
+        let guide = guide_for(&lead, &groups_of(&lead, Some(ClaimRole::Lead)));
         assert!(guide.contains("As the LEAD"), "{guide}");
         // The wording itself, not just the tool's name: a guide that said the opposite
         // (what it said before G1-3) would pass a bare `contains("run_next")`.
@@ -373,17 +367,14 @@ mod tests {
             "{guide}"
         );
         // Taken into a run as a worker, it is told how to report.
-        let held = groups_of(&chat, Some(crossagents_core::ClaimRole::Worker));
+        let held = groups_of(&chat, Some(ClaimRole::Worker));
         assert!(held.contains(&Group::Assignee));
         assert!(guide_for(&chat, &held).contains("As a WORKER"));
     }
 
     #[test]
-    fn a_planner_role_execution_session_gets_no_lead_tools_without_a_claim() {
-        // Recruited as a teammate, a session whose role says planner works by its claim: the
-        // role is how it was made, not what it may do.
+    fn a_run_execution_session_gets_no_lead_tools_without_a_claim() {
         let recruit = Agent {
-            role: Role::Planner,
             config: serde_json::json!({ "spawned_by_run": "r1" }),
             ..worker("claude")
         };
@@ -392,7 +383,7 @@ mod tests {
             !guide_for(&recruit, &groups_of(&recruit, None)).contains("As the LEAD"),
             "no lead workflow before a run holds it"
         );
-        let held = groups_of(&recruit, Some(crossagents_core::ClaimRole::Worker));
+        let held = groups_of(&recruit, Some(ClaimRole::Worker));
         assert!(held.contains(&Group::Assignee));
         assert!(guide_for(&recruit, &held).contains("As a WORKER"));
     }

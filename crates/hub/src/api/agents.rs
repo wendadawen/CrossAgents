@@ -11,7 +11,7 @@ use crossagents_api_types::{
     SetModelRequest, SetTopicRequest,
 };
 use crossagents_core::{
-    Agent, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, DriverKind, EventKind, Task,
+    Agent, AgentId, AgentKey, AgentStatus, CoreError, DriverKind, EventKind, Task,
 };
 use serde::Deserialize;
 
@@ -254,7 +254,6 @@ pub(super) async fn create_agent(
     if let Some(driver) = &req.driver {
         driver.parse::<DriverKind>()?;
     }
-    let profile = req.profile.normalized()?;
     if let Some(account) = req.config.get("account").and_then(|v| v.as_str()) {
         state.accounts.check_binding(&req.plugin, account).await?;
     }
@@ -375,7 +374,6 @@ pub(super) async fn create_agent(
         .filter(|t| !t.is_empty());
     let now = Utc::now();
     let agent = Agent {
-        node: None,
         id,
         name_source,
         topic,
@@ -385,13 +383,11 @@ pub(super) async fn create_agent(
         plugin: req.plugin,
         driver: req.driver,
         model: req.model,
-        role: req.role.unwrap_or_default(),
         cwd,
         config,
         status: AgentStatus::Stopped,
         created_at: now,
         updated_at: now,
-        profile,
     };
     state.store().insert_agent(&agent).await?;
     state
@@ -403,34 +399,15 @@ pub(super) async fn create_agent(
     Ok((StatusCode::CREATED, Json(agent)))
 }
 
+async fn resolve_agent_id(state: &AppState, key: &str) -> Result<AgentId, CoreError> {
+    Ok(state.store().get_agent(&AgentKey::parse(key)).await?.id)
+}
+
 pub(super) async fn get_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Agent>> {
     Ok(Json(state.store().get_agent(&AgentKey::parse(&key)).await?))
-}
-
-/// Replaces the agent's card (display name, avatar, colour).
-pub(super) async fn update_profile(
-    State(state): State<Arc<AppState>>,
-    Path(key): Path<String>,
-    Json(profile): Json<AgentProfile>,
-) -> ApiResult<Json<Agent>> {
-    let profile = profile.normalized()?;
-    let mut agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    state
-        .store()
-        .update_agent_profile(agent.id, &profile)
-        .await?;
-    agent.profile = profile;
-    agent.updated_at = Utc::now();
-    state
-        .bus
-        .publish(EventKind::AgentUpdated {
-            agent: agent.clone(),
-        })
-        .await?;
-    Ok(Json(agent))
 }
 
 /// `POST /v1/agents/{key}/settings`: which of Claude Code's settings the agent loads, and
@@ -535,7 +512,7 @@ pub(super) async fn agent_settings(
         let runtime = state.runtime.clone();
         let agent_id = agent.id;
         tokio::spawn(async move {
-            if let Err(err) = runtime.stop(&AgentKey::Id(agent_id)).await {
+            if let Err(err) = runtime.stop(agent_id).await {
                 tracing::warn!(%agent_id, error = %err, "failed to stop idle agent after settings change");
             }
         });
@@ -548,7 +525,7 @@ pub(super) async fn delete_agent(
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
     let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    state.runtime.stop(&AgentKey::Id(agent.id)).await?;
+    state.runtime.stop(agent.id).await?;
     // A lead keeping an ended run's checkout: the checkout goes with it.
     if let Err(err) = state.orchestrator.lead_left(&agent).await {
         tracing::warn!(agent = %agent.name, error = %err, "cannot remove the run checkout");
@@ -572,7 +549,8 @@ pub(super) async fn start_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Agent>> {
-    let agent = state.runtime.start(&AgentKey::parse(&key)).await?;
+    let id = resolve_agent_id(&state, &key).await?;
+    let agent = state.runtime.start(id).await?;
     Ok(Json(
         state.store().get_agent(&AgentKey::Id(agent.id)).await?,
     ))
@@ -583,12 +561,8 @@ pub(super) async fn rename_agent(
     Path(key): Path<String>,
     Json(req): Json<RenameAgentRequest>,
 ) -> ApiResult<Json<Agent>> {
-    Ok(Json(
-        state
-            .runtime
-            .rename(&AgentKey::parse(&key), &req.name)
-            .await?,
-    ))
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.rename(id, &req.name).await?))
 }
 
 pub(super) async fn set_topic(
@@ -596,12 +570,8 @@ pub(super) async fn set_topic(
     Path(key): Path<String>,
     Json(req): Json<SetTopicRequest>,
 ) -> ApiResult<Json<Agent>> {
-    Ok(Json(
-        state
-            .runtime
-            .set_topic(&AgentKey::parse(&key), req.topic)
-            .await?,
-    ))
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.set_topic(id, req.topic).await?))
 }
 
 /// Moves a session to another working directory (rehoming a chat into a project).
@@ -614,8 +584,7 @@ pub(super) async fn set_agent_cwd(
     if raw.is_empty() {
         return Err(AppError::bad_request("cwd must not be empty"));
     }
-    let parsed_key = AgentKey::parse(&key);
-    let existing = state.store().get_agent(&parsed_key).await?;
+    let existing = state.store().get_agent(&AgentKey::parse(&key)).await?;
     // Moving a session out of its project: its own chat directory under the hub home,
     // which a session started in a project never had (made as `create_agent` makes it).
     let own_chat_dir = state.home.join("chats").join(existing.id.to_string());
@@ -631,7 +600,7 @@ pub(super) async fn set_agent_cwd(
             "cwd {raw:?} is not a directory"
         )));
     }
-    Ok(Json(state.runtime.place(&parsed_key, &cwd, false).await?))
+    Ok(Json(state.runtime.place(existing.id, &cwd, false).await?))
 }
 
 /// What the session works on for a run now.
@@ -662,9 +631,8 @@ pub(super) async fn resume_command(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<crossagents_api_types::ResumeCommandResponse>> {
-    Ok(Json(
-        state.runtime.resume_command(&AgentKey::parse(&key)).await?,
-    ))
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.resume_command(id).await?))
 }
 
 /// The person stops what the session does on a task: the execution ends as interrupted, the
@@ -685,10 +653,8 @@ pub(super) async fn archive_agent(
     Path(key): Path<String>,
     Json(req): Json<ArchiveAgentRequest>,
 ) -> ApiResult<Json<Agent>> {
-    let agent = state
-        .runtime
-        .archive(&AgentKey::parse(&key), req.archived)
-        .await?;
+    let id = resolve_agent_id(&state, &key).await?;
+    let agent = state.runtime.archive(id, req.archived).await?;
     // A lead keeping an ended run's checkout gives it up while archived.
     let checkout = if req.archived {
         state.orchestrator.lead_left(&agent).await
@@ -711,10 +677,13 @@ pub(super) async fn set_model(
         .map(|m| m.trim().to_owned())
         .filter(|m| !m.is_empty());
     let effort = req.effort.map(|e| e.trim().to_owned());
-    let key = AgentKey::parse(&key);
-    let speed = compatible_speed(&state, &key, model.as_deref(), req.speed).await;
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    let speed = compatible_speed(&state, &agent, model.as_deref(), req.speed).await;
     Ok(Json(
-        state.runtime.set_model(&key, model, effort, speed).await?,
+        state
+            .runtime
+            .set_model(agent.id, model, effort, speed)
+            .await?,
     ))
 }
 
@@ -724,14 +693,11 @@ pub(super) async fn set_model(
 /// yet keeps the speed: the cache may simply not be loaded.
 async fn compatible_speed(
     state: &AppState,
-    key: &AgentKey,
+    agent: &Agent,
     model: Option<&str>,
     asked: Option<String>,
 ) -> Option<String> {
     let asked = asked.map(|s| s.trim().to_owned());
-    let Ok(agent) = state.store().get_agent(key).await else {
-        return asked;
-    };
     let current = agent
         .config
         .get("speed")
@@ -765,7 +731,8 @@ pub(super) async fn stop_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state.runtime.stop(&AgentKey::parse(&key)).await?;
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.stop(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -773,7 +740,8 @@ pub(super) async fn cancel_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state.runtime.cancel(&AgentKey::parse(&key)).await?;
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.cancel(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -782,7 +750,8 @@ pub(super) async fn compact_agent(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state.runtime.compact(&AgentKey::parse(&key)).await?;
+    let id = resolve_agent_id(&state, &key).await?;
+    state.runtime.compact(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -791,5 +760,6 @@ pub(super) async fn agent_commands(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<AgentCommandsResponse>> {
-    Ok(Json(state.runtime.commands(&AgentKey::parse(&key)).await?))
+    let id = resolve_agent_id(&state, &key).await?;
+    Ok(Json(state.runtime.commands(id).await?))
 }

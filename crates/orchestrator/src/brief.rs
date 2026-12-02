@@ -682,7 +682,6 @@ mod tests {
 
     fn agent(name: &str) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -692,13 +691,11 @@ mod tests {
             plugin: "claude".into(),
             driver: None,
             model: None,
-            role: crossagents_core::Role::Worker,
             cwd: ".".into(),
             config: serde_json::Value::Null,
             status: crossagents_core::AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: crossagents_core::AgentProfile::default(),
         }
     }
 

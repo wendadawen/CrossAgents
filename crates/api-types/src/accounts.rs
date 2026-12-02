@@ -123,9 +123,9 @@ pub struct AccountQuota {
     pub status: crossagents_core::AccountStatus,
     #[serde(default)]
     pub models: Vec<crossagents_core::ModelInfo>,
-    /// Agents that run on this account (named in their config, or using the provider's
+    /// Agents (by id) that run on this account (named in their config, or using the provider's
     /// own login).
-    pub agents: Vec<String>,
+    pub agents: Vec<crossagents_core::AgentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub egress: Option<EgressFingerprint>,
@@ -344,7 +344,6 @@ pub enum AccountUsageGroup {
     /// CrossAgents sessions vs. the vendor's own tools.
     Origin,
     Agent,
-    Role,
     Run,
 }
 

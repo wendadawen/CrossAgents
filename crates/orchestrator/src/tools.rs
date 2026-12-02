@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crossagents_core::{Agent, CoreError, PlannedTask, RunStatus, ToolInfo};
+use crossagents_core::{Agent, CoreError, RunStatus, ToolInfo};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -545,13 +545,12 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "agent_spawn",
-        description: "Recruit a teammate: a new agent you can then give work. As a run's lead, for the run (default plugin and model: the run's default worker's); in a conversation outside any run, add a teammate to this conversation's team (one team per conversation; default: your own plugin and model; it works in your folder and is archived with the conversation). Give a model (as agent_list or the person names it: haiku, sonnet, gpt-6-luna) to choose what it runs on; the plugin follows from the model, whichever vendor it is; name is what it is called (a person's name, not a model's; leave it out to get one). Optional: role (a label for the record: planner, worker or reviewer; it does not decide what the recruit may do). The policy caps how many you may recruit and which models; when it refuses, the error says why: tell the person, do not substitute another agent and report it as done.",
+        description: "Recruit a teammate: a new agent you can then give work. As a run's lead, for the run (default plugin and model: the run's default worker's); in a conversation outside any run, add a teammate to this conversation's team (one team per conversation; default: your own plugin and model; it works in your folder and is archived with the conversation). Give a model (as agent_list or the person names it: haiku, sonnet, gpt-6-luna) to choose what it runs on; the plugin follows from the model, whichever vendor it is; name is what it is called (a person's name, not a model's; leave it out to get one). The policy caps how many you may recruit and which models; when it refuses, the error says why: tell the person, do not substitute another agent and report it as done.",
         groups: RECRUITERS,
         schema: || {
             object(
                 json!({
                     "name": { "type": "string" },
-                    "role": { "type": "string", "enum": ["planner", "worker", "reviewer"] },
                     "plugin": { "type": "string" },
                     "model": { "type": "string" }
                 }),
@@ -946,7 +945,7 @@ impl Orchestrator {
             "plan_submit" => {
                 #[derive(Deserialize)]
                 struct A {
-                    tasks: Vec<PlannedTask>,
+                    tasks: Vec<crate::plan::PlannedTaskInput>,
                 }
                 let a: A = args(input)?;
                 let run = self.submit_plan(caller, a.tasks).await?;
@@ -1022,7 +1021,7 @@ impl Orchestrator {
                     #[serde(default)]
                     answers: Vec<crossagents_core::FindingAnswer>,
                 }
-                let task = self.task_ref(caller, &input).await?;
+                let task = self.task_id_ref(caller, &input).await?;
                 let result = input.get("result").cloned();
                 let a: A = args(input)?;
                 self.complete_with_result(caller, task, a.summary, result, a.answers)
@@ -1037,7 +1036,7 @@ impl Orchestrator {
                 struct A {
                     reason: String,
                 }
-                let task = self.task_ref(caller, &input).await?;
+                let task = self.task_id_ref(caller, &input).await?;
                 let a: A = args(input)?;
                 self.give_up(caller, task, a.reason).await?;
                 Ok(json!({ "status": "stalled", "next": "End your turn." }))
@@ -1047,7 +1046,7 @@ impl Orchestrator {
                 struct A {
                     question: String,
                 }
-                let task = self.task_ref(caller, &input).await?;
+                let task = self.task_id_ref(caller, &input).await?;
                 let a: A = args(input)?;
                 self.ask(caller, task, a.question).await
             }
@@ -1064,7 +1063,7 @@ impl Orchestrator {
                     #[serde(default)]
                     reviewed_sha: Option<String>,
                 }
-                let id = self.task_ref(caller, &input).await?;
+                let id = self.task_id_ref(caller, &input).await?;
                 let a: A = args(input)?;
                 // The hub checks the verdict, binds it to the round it is for, numbers the
                 // findings and records everything under the run's lock; a refused call changes

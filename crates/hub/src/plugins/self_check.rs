@@ -15,7 +15,7 @@ use chrono::Utc;
 use crossagents_api_types::AccountSelfCheck;
 use crossagents_core::{
     Account, Agent, AgentId, AgentStatus, Driver, EventBus, EventKind, ExitCause, NameSource,
-    PermissionPolicy, Role, SessionEventKind, SessionSpec,
+    PermissionPolicy, SessionEventKind, SessionSpec,
 };
 use tokio::sync::{Mutex, mpsc};
 
@@ -292,21 +292,18 @@ async fn check(
     };
     let now = Utc::now();
     let agent = Agent {
-        node: None,
         id: AgentId::new(),
         name: "self-check".into(),
         name_source: NameSource::Chosen,
         plugin: plugin.clone(),
         driver: None,
         model,
-        role: Role::Worker,
         home: PathBuf::from(&cwd),
         cwd: cwd.clone(),
         config,
         status: AgentStatus::Stopped,
         created_at: now,
         updated_at: now,
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };

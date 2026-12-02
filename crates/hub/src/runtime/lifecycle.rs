@@ -347,7 +347,7 @@ impl Runtime {
         id: AgentId,
         waiting: Vec<(MessageId, Prompt)>,
     ) -> Result<(), CoreError> {
-        let agent = self.start(&AgentKey::Id(id)).await?;
+        let agent = self.start(id).await?;
         let live = self
             .inner
             .live
@@ -439,8 +439,8 @@ impl Runtime {
     }
 
     /// Starts the agent's session if it is not running. Idempotent.
-    pub(crate) async fn start(&self, key: &AgentKey) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn start(&self, id: AgentId) -> Result<Agent, CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         if self.is_live(agent.id).await {
@@ -750,8 +750,8 @@ impl Runtime {
     /// or a message waits: what was asked of it is not cut off, nor put behind the move.
     /// With `carry` the session resumes right away and failing to is an error (it is not
     /// replaced by a new one); without, it resumes with its next message, as any start does.
-    pub(crate) async fn place(&self, key: &AgentKey, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn place(&self, id: AgentId, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         self.stop_idle_for_move(&agent).await?;
@@ -786,11 +786,11 @@ impl Runtime {
     /// the first one recorded to go back to.
     pub(crate) async fn begin_segment(
         &self,
-        key: &AgentKey,
+        id: AgentId,
         dir: &Path,
         plan: &SegmentPlan,
     ) -> Result<Agent, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         self.stop_idle_for_move(&agent).await?;
@@ -949,8 +949,8 @@ impl Runtime {
     }
 
     /// Stops the agent's session. Stopping a stopped agent is fine.
-    pub(crate) async fn stop(&self, key: &AgentKey) -> Result<(), CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn stop(&self, id: AgentId) -> Result<(), CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
         // Nothing can repeat a send to a session that is gone.
@@ -977,8 +977,8 @@ impl Runtime {
     /// session id. Busy only while a turn runs: messages waiting in the queue are not left
     /// behind, the queue moves to the new session ([`RuntimeInner::carried`]), ahead of what is sent
     /// after this call. `false` for an agent that runs outside the hub.
-    pub(crate) async fn renew(&self, key: &AgentKey) -> Result<bool, CoreError> {
-        let agent = self.store().get_agent(key).await?;
+    pub(crate) async fn renew(&self, id: AgentId) -> Result<bool, CoreError> {
+        let agent = self.store().get_agent(&AgentKey::Id(id)).await?;
         // An archived one gets no mark: its next open would start fresh without a handoff,
         // dropping its context on restore.
         if agent.archived_at.is_some() {
@@ -1037,7 +1037,7 @@ impl Runtime {
     pub(crate) async fn stop_all(&self) {
         let ids: Vec<AgentId> = self.inner.live.lock().await.keys().copied().collect();
         for id in ids {
-            if let Err(err) = self.stop(&AgentKey::Id(id)).await {
+            if let Err(err) = self.stop(id).await {
                 tracing::warn!(%id, error = %err, "cannot stop agent");
             }
         }

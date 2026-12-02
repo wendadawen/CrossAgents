@@ -40,8 +40,6 @@ pub struct TerminalInfo {
     pub exit_code: Option<i32>,
     /// Connections reading its output now.
     pub connections: u32,
-    /// Which node it runs on; `None` is the hub's own machine, the only one yet.
-    pub node: Option<String>,
 }
 
 /// `GET /v1/terminals`.
@@ -66,9 +64,6 @@ pub struct CreateTerminalRequest {
     pub owner_agent: Option<String>,
     pub cols: u16,
     pub rows: u16,
-    /// Reserved for cross-node terminals: anything but none is refused for now.
-    #[serde(default)]
-    pub node: Option<String>,
 }
 
 /// `POST /v1/terminals/{id}/input`: one batch of keystrokes. `seq` rises per connection; a batch

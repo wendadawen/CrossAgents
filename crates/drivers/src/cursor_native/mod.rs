@@ -711,7 +711,7 @@ fn window_in_name(name: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::locate::{Install, Locator};
-    use crossagents_core::{Agent, AgentId, AgentStatus, Role};
+    use crossagents_core::{Agent, AgentId, AgentStatus};
     use serde_json::Value;
     use std::collections::BTreeMap;
 
@@ -749,21 +749,18 @@ mod tests {
         (
             SessionSpec {
                 agent: Agent {
-                    node: None,
                     id: AgentId::new(),
                     name: "Cursor".into(),
                     name_source: Default::default(),
                     plugin: "cursor".into(),
                     driver: None,
                     model: Some("gpt-5".into()),
-                    role: Role::Worker,
                     home: cwd.into(),
                     cwd: cwd.into(),
                     config: json!({}),
                     status: AgentStatus::Stopped,
                     created_at: chrono::Utc::now(),
                     updated_at: chrono::Utc::now(),
-                    profile: Default::default(),
                     topic: None,
                     archived_at: None,
                 },

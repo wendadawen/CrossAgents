@@ -66,7 +66,6 @@ pub enum UsageBy {
     Model,
     Origin,
     Agent,
-    Role,
     Run,
 }
 
@@ -77,7 +76,6 @@ impl UsageBy {
             Self::Model => "model",
             Self::Origin => "origin",
             Self::Agent => "agent",
-            Self::Role => "role",
             Self::Run => "run",
         }
     }

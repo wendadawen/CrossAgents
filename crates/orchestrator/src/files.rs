@@ -1278,21 +1278,18 @@ mod tests {
         let worktrees = temp();
         let cwd = worktrees.path().join("task-1");
         let agent = crossagents_core::Agent {
-            node: None,
             id: crossagents_core::AgentId::new(),
             name: "ada".into(),
             name_source: Default::default(),
             plugin: "mock".into(),
             driver: None,
             model: None,
-            role: crossagents_core::Role::Worker,
             home: home.path().to_path_buf(),
             cwd: cwd.clone(),
             config: serde_json::json!({}),
             status: crossagents_core::AgentStatus::Idle,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: None,
         };

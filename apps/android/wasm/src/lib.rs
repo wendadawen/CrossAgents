@@ -16,31 +16,25 @@ mod wasm_api {
     use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, Watcher as _};
     use n0_future::time::{self, Duration};
     use serde_json::json;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::BufReader;
     use tokio::sync::{oneshot, watch};
     use wasm_bindgen::prelude::*;
 
     use crate::http1::{build_http1_request, read_http1_response, stream_http1_sse};
     use crate::protocol::{
-        ALPN, Hello, Invite, Reply, TunnelConfig, candidate_relays, endpoint_addr_for,
+        ALPN, FALLBACK_WAVE_SIZE, Hello, QUIC_HANDSHAKE_TIMEOUT, QUIC_KEEP_ALIVE, TunnelConfig,
+        candidate_relays, decode_invite as decode_invite_code, endpoint_addr_for,
+        open_pipelined_tunnel as open_shared_pipelined_tunnel, parsed_invite_target,
+        read_reply_line, sanitized_relay_string, write_hello_line,
     };
 
-    const MAX_HELLO_LINE: usize = 16 * 1024;
     /// Wait for `endpoint.online()` (HTTPS `/ping` + WS upgrade) before QUIC handshake.
     const ONLINE_WAIT_PRIMARY: Duration = Duration::from_millis(5_500);
     const ONLINE_WAIT_FALLBACK: Duration = Duration::from_millis(4_500);
     /// Happy-Eyeballs head start for the last-known relay before fanning out to backups.
     const PRIMARY_HEAD_START: Duration = Duration::from_millis(4_500);
-    /// Backup relays launched in wave 1 (caps peak concurrent Endpoints at 3 in mobile Safari).
-    const FALLBACK_WAVE_SIZE: usize = 2;
-    /// Per-relay QUIC handshake timeout after `online()`.
-    const QUIC_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
     /// Browser-over-relay QUIC initial RTT (prevents premature PTO bursts across WAN relays).
     const BROWSER_INITIAL_RTT: Duration = Duration::from_millis(450);
-    /// Periodic QUIC ping keeps the relay WebSocket + QUIC path warm.
-    const QUIC_KEEP_ALIVE: Duration = Duration::from_secs(15);
-    /// Receive buffer size for pipelined tunnel HTTP/SSE reads.
-    const TUNNEL_READ_BUF: usize = 64 * 1024;
     /// Per-request timeout over iroh QUIC streams.
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -52,13 +46,13 @@ mod wasm_api {
     /// Locally decodes and previews a `ca1-...` pairing code without network access.
     #[wasm_bindgen]
     pub fn decode_invite(code: &str) -> String {
-        match Invite::decode(code) {
+        match decode_invite_code(code) {
             Ok(inv) => json!({
                 "ok": true,
                 "host": inv.host,
                 "expires": inv.expires,
                 "has_relay": inv.relay.is_some(),
-                "relay": inv.sanitized_relay_string(),
+                "relay": sanitized_relay_string(&inv),
                 "custom_relay": inv.custom_relay,
                 "lan_addrs": inv.addrs.len(),
             })
@@ -334,35 +328,12 @@ mod wasm_api {
         }
     }
 
-    async fn write_json_line(send: &mut SendStream, value: &Hello) -> Result<(), String> {
-        let mut bytes =
-            serde_json::to_vec(value).map_err(|e| format!("序列化握手消息失败：{e}"))?;
-        bytes.push(b'\n');
-        send.write_all(&bytes)
-            .await
-            .map_err(|e| format!("发送握手消息失败：{e}"))?;
-        Ok(())
-    }
-
-    async fn read_reply_line(recv: &mut BufReader<RecvStream>) -> Result<Reply, String> {
-        let mut line = Vec::new();
-        (&mut *recv)
-            .take(MAX_HELLO_LINE as u64)
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|e| format!("读取主机握手应答失败：{e}"))?;
-        if line.last() != Some(&b'\n') {
-            return Err("主机在完成握手前关闭了连接".into());
-        }
-        serde_json::from_slice(&line).map_err(|e| format!("主机返回了无效的 JSON 应答：{e}"))
-    }
-
     async fn redeem_inner(
         code: &str,
         device_name: &str,
         os: &str,
     ) -> Result<serde_json::Value, DialFailure> {
-        let invite = Invite::decode(code).map_err(|message| DialFailure {
+        let invite = decode_invite_code(code).map_err(|message| DialFailure {
             code: "bad_config",
             message,
         })?;
@@ -374,7 +345,7 @@ mod wasm_api {
             });
         }
         let (endpoint_id, preferred_relay, custom_relay) =
-            invite.parsed_target().map_err(|message| DialFailure {
+            parsed_invite_target(&invite).map_err(|message| DialFailure {
                 code: "bad_config",
                 message,
             })?;
@@ -391,7 +362,7 @@ mod wasm_api {
                 .open_bi()
                 .await
                 .map_err(|e| format!("无法打开加密流：{e}"))?;
-            write_json_line(
+            write_hello_line(
                 &mut send,
                 &Hello::Redeem {
                     secret: invite.secret.clone(),
@@ -493,34 +464,9 @@ mod wasm_api {
             &self,
             http_req: &[u8],
         ) -> Result<(SendStream, BufReader<RecvStream>), JsValue> {
-            let (mut send, recv) = self
-                .conn
-                .open_bi()
+            open_shared_pipelined_tunnel(&self.conn, &self.token, http_req)
                 .await
-                .map_err(|e| js_err("disconnected", &format!("隧道连接已断开：{e}")))?;
-            let mut hello = serde_json::to_vec(&Hello::Tunnel {
-                token: self.token.clone(),
-            })
-            .map_err(|e| js_err("disconnected", &format!("序列化握手消息失败：{e}")))?;
-            hello.push(b'\n');
-            hello.extend_from_slice(http_req);
-            send.write_all(&hello)
-                .await
-                .map_err(|e| js_err("disconnected", &format!("发送隧道请求失败：{e}")))?;
-            let _ = send.flush().await;
-
-            let mut recv = BufReader::with_capacity(TUNNEL_READ_BUF, recv);
-            let reply = read_reply_line(&mut recv)
-                .await
-                .map_err(|e| js_err("disconnected", &e))?;
-            if !reply.ok {
-                let code = reply.code.as_deref().unwrap_or("error");
-                let msg = reply
-                    .error
-                    .unwrap_or_else(|| "主机拒绝了隧道请求".into());
-                return Err(js_err(code, &msg));
-            }
-            Ok((send, recv))
+                .map_err(|err| js_err(&err.code, &err.message))
         }
 
         /// Executes one HTTP/1.1 REST API request through the encrypted iroh tunnel in 1 RTT.

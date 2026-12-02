@@ -329,8 +329,7 @@ mod tests {
 
     use chrono::Utc;
     use crossagents_core::{
-        AgentId, AgentProfile, LandMode, Landing, NameSource, Role, RunConfig, RunId, RunMode,
-        RunPolicy, TaskId,
+        AgentId, LandMode, Landing, NameSource, RunConfig, RunId, RunMode, RunPolicy, TaskId,
     };
 
     use super::*;
@@ -344,17 +343,14 @@ mod tests {
             plugin: "claude".into(),
             driver: None,
             model: None,
-            role: Role::Worker,
             home: PathBuf::from("."),
             cwd: PathBuf::from("."),
             config: serde_json::json!({}),
             status,
             created_at: now,
             updated_at: now,
-            profile: AgentProfile::default(),
             topic: None,
             archived_at: archived.then_some(now),
-            node: None,
         }
     }
 

@@ -18,7 +18,7 @@ use std::time::Duration;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, MessageId, OutputStream,
-    PermissionDecision, PermissionPolicy, Prompt, Role, SessionEvent, SessionEventKind,
+    PermissionDecision, PermissionPolicy, Prompt, SessionEvent, SessionEventKind,
     SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_drivers::claude_native::ClaudeNativeDriver;
@@ -66,7 +66,6 @@ fn spec(
     let (tx, rx) = mpsc::unbounded_channel();
     let spec = SessionSpec {
         agent: Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -78,13 +77,11 @@ fn spec(
             model: Some(
                 std::env::var("CROSSAGENTS_SMOKE_MODEL").unwrap_or_else(|_| "haiku".into()),
             ),
-            role: Role::Worker,
             cwd: cwd.to_path_buf(),
             config: json!({}),
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         },
         mcp_servers: vec![],
         permission,

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, NameSource, RunId,
+    Agent, AgentClaim, AgentId, AgentKey, AgentStatus, CoreError, NameSource, RunId,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -25,21 +25,17 @@ fn agent_from_row(row: &SqliteRow) -> Result<Agent, CoreError> {
         plugin: get("plugin")?,
         driver: get_opt("driver")?,
         model: get_opt("model")?,
-        role: enum_from(&get("role")?)?,
         home: PathBuf::from(get("home")?),
         cwd: PathBuf::from(get("cwd")?),
         config: serde_json::from_str(&get("config")?).map_err(storage)?,
         status: enum_from(&get("status")?)?,
         created_at,
         updated_at,
-        profile: serde_json::from_str(&get("profile")?).map_err(storage)?,
         topic: get_opt("topic")?,
         archived_at: get_opt("archived_at")?
             .as_deref()
             .map(time_from)
             .transpose()?,
-        // NULL: the hub's built-in node.
-        node: get_opt("node")?,
     })
 }
 
@@ -83,25 +79,22 @@ impl SqliteStore {
     pub(super) async fn insert_agent_impl(&self, agent: &Agent) -> Result<(), CoreError> {
         let result = sqlx::query(
             "INSERT INTO agents (id, name, plugin, driver, model, role, cwd, config, status, created_at, updated_at, profile, name_source, topic, archived_at, home, node)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, NULL)",
         )
         .bind(agent.id.to_string())
         .bind(&agent.name)
         .bind(&agent.plugin)
         .bind(&agent.driver)
         .bind(&agent.model)
-        .bind(enum_str(&agent.role)?)
         .bind(agent.cwd.to_string_lossy().into_owned())
         .bind(serde_json::to_string(&agent.config).map_err(storage)?)
         .bind(enum_str(&agent.status)?)
         .bind(agent.created_at.to_rfc3339())
         .bind(agent.updated_at.to_rfc3339())
-        .bind(serde_json::to_string(&agent.profile).map_err(storage)?)
         .bind(enum_str(&agent.name_source)?)
         .bind(&agent.topic)
         .bind(agent.archived_at.map(|t| t.to_rfc3339()))
         .bind(agent.home().to_string_lossy().into_owned())
-        .bind(&agent.node)
         .execute(&self.pool)
         .await;
         match result {
@@ -315,24 +308,6 @@ impl SqliteStore {
             at.map(|t| t.to_rfc3339()),
         )
         .await
-    }
-
-    pub(super) async fn update_agent_profile_impl(
-        &self,
-        id: AgentId,
-        profile: &AgentProfile,
-    ) -> Result<(), CoreError> {
-        let result = sqlx::query("UPDATE agents SET profile = ?, updated_at = ? WHERE id = ?")
-            .bind(serde_json::to_string(profile).map_err(storage)?)
-            .bind(Utc::now().to_rfc3339())
-            .bind(id.to_string())
-            .execute(&self.pool)
-            .await
-            .map_err(storage)?;
-        if result.rows_affected() == 0 {
-            return Err(not_found(&AgentKey::Id(id)));
-        }
-        Ok(())
     }
 
     pub(super) async fn update_agent_model_impl(

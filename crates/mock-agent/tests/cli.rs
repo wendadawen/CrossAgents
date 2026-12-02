@@ -48,8 +48,7 @@ fn send_wait_prints_the_answer() {
     home.stdout(&["hub", "start"]);
     let cwd = home.0.path().display().to_string();
     home.stdout(&[
-        "agent", "add", "alice", "--plugin", "mock", "--model", "haiku", "--role", "worker",
-        "--cwd", &cwd,
+        "agent", "add", "alice", "--plugin", "mock", "--model", "haiku", "--cwd", &cwd,
     ]);
 
     let answer = home.stdout(&["send", "alice", "hello", "world", "--wait"]);
@@ -132,12 +131,10 @@ fn full_run_with_a_directory_plugin() {
         "{plugins}"
     );
     home.stdout(&[
-        "agent", "add", "boss", "--plugin", "mock", "--model", "opus", "--role", "planner",
-        "--cwd", &repo_path,
+        "agent", "add", "boss", "--plugin", "mock", "--model", "opus", "--cwd", &repo_path,
     ]);
     home.stdout(&[
-        "agent", "add", "coder", "--plugin", "mock", "--model", "haiku", "--role", "worker",
-        "--cwd", &repo_path,
+        "agent", "add", "coder", "--plugin", "mock", "--model", "haiku", "--cwd", &repo_path,
     ]);
 
     let plan = serde_json::json!({ "tasks": [{
@@ -183,17 +180,17 @@ fn full_run_with_a_directory_plugin() {
     assert!(ls.contains("completed"), "{ls}");
 
     let usage: serde_json::Value =
-        serde_json::from_str(&home.stdout(&["usage", "--by", "role", "--json"])).unwrap();
-    let cost = |role: &str| {
+        serde_json::from_str(&home.stdout(&["usage", "--by", "agent", "--json"])).unwrap();
+    let cost = |agent: &str| {
         usage["rows"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["key"] == role)
-            .unwrap_or_else(|| panic!("no {role} row: {usage:#}"))["cost_usd"]
+            .find(|r| r["key"] == agent)
+            .unwrap_or_else(|| panic!("no {agent} row: {usage:#}"))["cost_usd"]
             .as_f64()
             .unwrap()
     };
-    assert!(cost("planner") > cost("worker"), "{usage:#}");
-    assert!(cost("worker") > 0.0);
+    assert!(cost("boss") > cost("coder"), "{usage:#}");
+    assert!(cost("coder") > 0.0);
 }

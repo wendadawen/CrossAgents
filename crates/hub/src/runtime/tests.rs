@@ -207,7 +207,7 @@ async fn a_session_starts_with_the_known_windows_and_the_reported_one_is_filed_b
     agent.model = Some("opus".into());
     // No `config.account`: the account comes from the setup.
     store.insert_agent(&agent).await.unwrap();
-    runtime.start(&AgentKey::Id(agent.id)).await.unwrap();
+    runtime.start(agent.id).await.unwrap();
 
     assert_eq!(
         driver.seen.lock().unwrap().as_slice(),
@@ -335,21 +335,18 @@ fn a_wake_lists_actions_before_silent_changes() {
 
 fn external(name: &str) -> Agent {
     Agent {
-        node: None,
         id: AgentId::new(),
         name: name.into(),
         name_source: NameSource::Chosen,
         plugin: "external".into(),
         driver: None,
         model: None,
-        role: crossagents_core::Role::Worker,
         home: PathBuf::from("."),
         cwd: PathBuf::from("."),
         config: serde_json::json!({}),
         status: AgentStatus::Stopped,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     }
@@ -387,14 +384,13 @@ fn notice_texts(events: &[crossagents_core::Event]) -> Vec<String> {
 #[tokio::test]
 async fn the_same_topic_replaces_the_line_and_keeps_first_at() {
     let (store, runtime, agent) = harness("gia").await;
-    let key = AgentKey::Id(agent.id);
     runtime
-        .notify(&key, "task", "older", NoticeClass::Batch)
+        .notify(agent.id, "task", "older", NoticeClass::Batch)
         .await
         .unwrap();
     let first = store.list_pending_notices(Some(agent.id)).await.unwrap()[0].first_at;
     runtime
-        .notify(&key, "task", "newer", NoticeClass::Silent)
+        .notify(agent.id, "task", "newer", NoticeClass::Silent)
         .await
         .unwrap();
     let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
@@ -419,7 +415,7 @@ async fn an_archived_agent_is_not_delivered_and_keeps_the_row() {
         .await
         .unwrap();
     runtime
-        .notify(&AgentKey::Id(agent.id), "need", "kept", NoticeClass::Decide)
+        .notify(agent.id, "need", "kept", NoticeClass::Decide)
         .await
         .unwrap();
     runtime.poll_notice_wakes().await.unwrap();
@@ -439,7 +435,7 @@ async fn deleting_an_agent_drops_its_pending_notices() {
     let (store, runtime, agent) = harness("moe").await;
     runtime
         .notify(
-            &AgentKey::Id(agent.id),
+            agent.id,
             "progress",
             "kept until delete",
             NoticeClass::Silent,
@@ -558,11 +554,7 @@ async fn person_carries_a_notice(
         .await
         .unwrap();
     let delivery = runtime
-        .send(
-            &AgentKey::Id(agent.id),
-            "please look".into(),
-            MessageSource::Human,
-        )
+        .send(agent.id, "please look".into(), MessageSource::Human)
         .await
         .unwrap();
     assert!(delivery.queued, "the person's message started at once");
@@ -584,10 +576,7 @@ async fn withdrawing_a_persons_message_releases_the_notices_it_carried() {
     let (store, runtime, agent) = harness("niel").await;
     let (_events, _session) = busy_agent(&store, &runtime, &agent).await;
     let message = person_carries_a_notice(&store, &runtime, &agent).await;
-    runtime
-        .withdraw(&AgentKey::Id(agent.id), message)
-        .await
-        .unwrap();
+    runtime.withdraw(agent.id, message).await.unwrap();
     let rows = store.list_pending_notices(Some(agent.id)).await.unwrap();
     carried_is_free(&rows);
     runtime.poll_notice_wakes().await.unwrap();
@@ -742,21 +731,18 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
         PluginRegistry::with_config(&Default::default()),
     );
     let agent = Agent {
-        node: None,
         id: AgentId::new(),
         name: "Quinn".into(),
         name_source: Default::default(),
         plugin: "antigravity".into(),
         driver: None,
         model: Some("gemini-3.8-flash".into()),
-        role: crossagents_core::Role::Worker,
         home: PathBuf::from("."),
         cwd: PathBuf::from("."),
         config: serde_json::json!({ "effort": "medium" }),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };
@@ -780,7 +766,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
     // 1. Clearing effort (`Some("")`) removes `config.effort` AND forwards `Some("")` to the live session.
     let cleared = runtime
         .set_model(
-            &AgentKey::Id(agent.id),
+            agent.id,
             Some("gemini-3.8-flash".into()),
             Some(String::new()),
             None,
@@ -792,7 +778,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
     // 2. Setting effort on a bare model stores and forwards it.
     let set_bare = runtime
         .set_model(
-            &AgentKey::Id(agent.id),
+            agent.id,
             Some("gemini-3.8-flash".into()),
             Some("medium".into()),
             None,
@@ -804,12 +790,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
     // 3. Switching to an effort-suffixed Antigravity model (`gemini-4-neon-xhigh`) drops the
     //    incompatible `config.effort = "medium"` and forwards `Some("")` to clear it live.
     let switched = runtime
-        .set_model(
-            &AgentKey::Id(agent.id),
-            Some("gemini-4-neon-xhigh".into()),
-            None,
-            None,
-        )
+        .set_model(agent.id, Some("gemini-4-neon-xhigh".into()), None, None)
         .await
         .unwrap();
     assert_eq!(switched.model.as_deref(), Some("gemini-4-neon-xhigh"));
@@ -818,7 +799,7 @@ async fn set_model_forwards_effort_clear_and_drops_incompatible_effort() {
     // 4. Explicitly passing an incompatible effort on `gemini-4-neon-xhigh` also clears it.
     let conflicted = runtime
         .set_model(
-            &AgentKey::Id(agent.id),
+            agent.id,
             Some("gemini-4-neon-xhigh".into()),
             Some("medium".into()),
             None,
@@ -876,21 +857,18 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
         PluginRegistry::with_config(&Default::default()),
     );
     let agent = Agent {
-        node: None,
         id: AgentId::new(),
         name: "Rae".into(),
         name_source: Default::default(),
         plugin: "codex".into(),
         driver: None,
         model: Some("gpt-6.2-sol".into()),
-        role: crossagents_core::Role::Worker,
         home: PathBuf::from("."),
         cwd: PathBuf::from("."),
         config: serde_json::json!({ "effort": "high" }),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };
@@ -910,7 +888,6 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
             steer: false,
         }),
     );
-    let key = AgentKey::Id(agent.id);
     let speed_of = |agent: &Agent| {
         agent
             .config
@@ -921,20 +898,20 @@ async fn set_model_stores_the_speed_and_forwards_it_to_the_live_session() {
 
     // Fast is kept in `config.speed` (next to the effort) and goes to the live session.
     let fast = runtime
-        .set_model(&key, None, None, Some("priority".into()))
+        .set_model(agent.id, None, None, Some("priority".into()))
         .await
         .unwrap();
     assert_eq!(speed_of(&fast).as_deref(), Some("priority"));
     assert_eq!(effort_of(&fast).as_deref(), Some("high"));
     // Not naming a speed leaves it alone, and tells the session nothing.
     let same = runtime
-        .set_model(&key, None, Some("low".into()), None)
+        .set_model(agent.id, None, Some("low".into()), None)
         .await
         .unwrap();
     assert_eq!(speed_of(&same).as_deref(), Some("priority"));
     // The empty speed is the standard one: stored as no key, told as `None`.
     let standard = runtime
-        .set_model(&key, None, None, Some(String::new()))
+        .set_model(agent.id, None, None, Some(String::new()))
         .await
         .unwrap();
     assert_eq!(speed_of(&standard), None);
@@ -1027,7 +1004,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     // First send returns immediately even though `open()` blocks on `release_open`.
     let d1 = tokio::time::timeout(
         Duration::from_millis(250),
-        runtime.send(&key, "first".into(), MessageSource::Human),
+        runtime.send(agent.id, "first".into(), MessageSource::Human),
     )
     .await
     .expect("send must not block on slow open()")
@@ -1053,7 +1030,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
     // Rapid follow-up messages enqueue in exact order and `send_now` jumps to the front.
     let d2 = tokio::time::timeout(
         Duration::from_millis(250),
-        runtime.send(&key, "second".into(), MessageSource::Human),
+        runtime.send(agent.id, "second".into(), MessageSource::Human),
     )
     .await
     .expect("second send must not block")
@@ -1062,7 +1039,7 @@ async fn send_returns_immediately_while_session_open_is_slow() {
 
     let d_now = tokio::time::timeout(
         Duration::from_millis(250),
-        runtime.send_now(&key, "urgent".into(), MessageSource::Human),
+        runtime.send_now(agent.id, "urgent".into(), MessageSource::Human),
     )
     .await
     .expect("send_now must not block")
@@ -1151,11 +1128,11 @@ async fn send_startup_failure_publishes_error_and_withdraws_pending_messages() {
     let key = AgentKey::Id(agent.id);
 
     let d1 = runtime
-        .send(&key, "one".into(), MessageSource::Human)
+        .send(agent.id, "one".into(), MessageSource::Human)
         .await
         .unwrap();
     let d2 = runtime
-        .send(&key, "two".into(), MessageSource::Human)
+        .send(agent.id, "two".into(), MessageSource::Human)
         .await
         .unwrap();
     assert!(!d1.queued);

@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use crossagents_core::{
-    Account, Agent, AgentClaim, AgentId, AgentKey, AgentProfile, AgentStatus, CoreError, Device,
+    Account, Agent, AgentClaim, AgentId, AgentKey, AgentStatus, CoreError, Device,
     DeviceLevel, DeviceOs, EgressRecord, Event, EventKind, HumanItem, MessageId, NameSource, Note,
     NoteScope, PendingNotice, Reminder, Run, RunHistory, RunId, SessionSearchHit,
     SessionSearchQuery, Store, Task, TaskId, Watch, Work, WorkId,
@@ -193,9 +193,6 @@ impl Store for SqliteStore {
     }
     async fn set_agent_archived(&self, id: AgentId, at: Option<DateTime<Utc>>) -> Result<(), CoreError> {
         self.set_agent_archived_impl(id, at).await
-    }
-    async fn update_agent_profile(&self, id: AgentId, profile: &AgentProfile) -> Result<(), CoreError> {
-        self.update_agent_profile_impl(id, profile).await
     }
     async fn update_agent_model(&self, id: AgentId, model: Option<&str>) -> Result<(), CoreError> {
         self.update_agent_model_impl(id, model).await

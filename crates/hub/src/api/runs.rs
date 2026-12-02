@@ -40,7 +40,7 @@ pub(super) async fn create_run(
     let (repo, base_branch) = (planner_agent.home().to_path_buf(), None);
     let attachments = store_uploads(
         &state,
-        &AgentKey::Id(planner),
+        &planner_agent,
         req.attachments.unwrap_or_default(),
     )
     .await?;

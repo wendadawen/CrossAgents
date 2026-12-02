@@ -3,4 +3,4 @@
 /**
  * How account token usage is grouped.
  */
-export type AccountUsageGroup = "day" | "model" | "origin" | "agent" | "role" | "run";
+export type AccountUsageGroup = "day" | "model" | "origin" | "agent" | "run";

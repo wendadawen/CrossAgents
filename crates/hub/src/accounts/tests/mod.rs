@@ -381,17 +381,14 @@ pub(super) async fn worker_on(
         plugin: "qoder".into(),
         driver: None,
         model: None,
-        role: Default::default(),
         home: dir.path().join("worker"),
         cwd: dir.path().join("worker"),
         config: serde_json::json!({ "account": account.id }),
         status,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
-        node: None,
     };
     bus.store().insert_agent(&agent).await.unwrap();
     agent

@@ -193,10 +193,8 @@ pub(super) async fn withdraw_message(
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request("invalid message id"))?;
-    state
-        .runtime
-        .withdraw(&AgentKey::parse(&key), message_id)
-        .await?;
+    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    state.runtime.withdraw(agent.id, message_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -211,9 +209,8 @@ pub(super) async fn send_message(
             AppError::bad_request("text must not be empty").with_reason(QueuedReason::Empty)
         );
     }
-    let key = AgentKey::parse(&key);
     // Archived and refused files are said with their reason, before the message is made.
-    let stored = state.store().get_agent(&key).await?;
+    let stored = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if stored.archived_at.is_some() {
         return Err(AppError::new(
             StatusCode::CONFLICT,
@@ -225,7 +222,7 @@ pub(super) async fn send_message(
         )
         .with_reason(QueuedReason::Archived));
     }
-    let attachments = store_uploads(&state, &key, uploads).await?;
+    let attachments = store_uploads(&state, &stored, uploads).await?;
     let mut envelope = Envelope {
         attachments,
         ..Envelope::new(MessageSource::Human, req.text)
@@ -239,13 +236,13 @@ pub(super) async fn send_message(
     let delivery = if req.now == Some(true) {
         state
             .runtime
-            .send_now_envelope_from(&key, envelope, client_message_id)
+            .send_now_envelope_from(stored.id, envelope, client_message_id)
             .await
             .map_err(AppError::from)?
     } else if req.steer == Some(true) {
         match state
             .runtime
-            .steer_envelope_from(&key, envelope, client_message_id)
+            .steer_envelope_from(stored.id, envelope, client_message_id)
             .await
         {
             Ok(delivery) => delivery,
@@ -272,7 +269,7 @@ pub(super) async fn send_message(
     } else {
         state
             .runtime
-            .send_envelope_from(&key, envelope, client_message_id)
+            .send_envelope_from(stored.id, envelope, client_message_id)
             .await
             .map_err(AppError::from)?
     };
@@ -299,8 +296,7 @@ pub(super) async fn send_now_message(
     let message_id: MessageId = message_id
         .parse()
         .map_err(|_| AppError::bad_request("invalid message id"))?;
-    let key = AgentKey::parse(&key);
-    let stored = state.store().get_agent(&key).await?;
+    let stored = state.store().get_agent(&AgentKey::parse(&key)).await?;
     if stored.archived_at.is_some() {
         return Err(AppError::new(
             StatusCode::CONFLICT,
@@ -311,7 +307,7 @@ pub(super) async fn send_now_message(
     }
     let delivery = state
         .runtime
-        .promote(&key, message_id)
+        .promote(stored.id, message_id)
         .await
         .map_err(|err| match err {
             CoreError::Conflict(why) => {
@@ -327,18 +323,17 @@ pub(super) async fn send_now_message(
 /// without uploads.
 pub(super) async fn store_uploads(
     state: &AppState,
-    key: &AgentKey,
+    agent: &crossagents_core::Agent,
     uploads: Vec<AttachmentUpload>,
 ) -> ApiResult<Vec<Attachment>> {
     if uploads.is_empty() {
         return Ok(Vec::new());
     }
-    let agent = state.store().get_agent(key).await?;
     // Refuse a kind the agent does not take, before storing anything; an
     // ACP agent declares its kinds when its session starts.
     let support = state
         .runtime
-        .attachment_support(&agent)
+        .attachment_support(agent)
         .await?
         .unwrap_or(AttachmentSupport::TEXT_ONLY);
     let driver = state

@@ -1,7 +1,6 @@
 use chrono::Utc;
 use crossagents_core::{
-    Agent, AgentId, AgentStatus, ApprovalPolicy, Role, Run, RunConfig, RunId, RunPolicy,
-    RunStatus,
+    Agent, AgentId, AgentStatus, ApprovalPolicy, Run, RunConfig, RunId, RunPolicy, RunStatus,
 };
 use crossagents_hub::{HubConfig, Paths, start};
 
@@ -15,21 +14,18 @@ async fn conflicting_plans_without_run_query_return_candidates() {
         .unwrap();
     let now = Utc::now();
     let agent = Agent {
-        node: None,
         id: AgentId::new(),
         name: "Cursor".into(),
         name_source: Default::default(),
         plugin: "cursor".into(),
         driver: None,
         model: None,
-        role: Role::Worker,
         home: repo.clone(),
         cwd: repo.clone(),
         config: serde_json::json!({}),
         status: AgentStatus::Stopped,
         created_at: now,
         updated_at: now,
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     };

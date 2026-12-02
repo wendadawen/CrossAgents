@@ -9,9 +9,8 @@ use crossagents_api_types::{
     CreateDeviceResponse, Event, EventKind, HubActivitySummary, HubInfo, ListDirsResponse,
 };
 use crossagents_core::{
-    Agent, AgentId, AgentProfile, AgentStatus, HumanAction, HumanItem, HumanItemKind,
-    HumanItemStatus, NameSource, Role, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus,
-    Store,
+    Agent, AgentId, AgentStatus, HumanAction, HumanItem, HumanItemKind, HumanItemStatus,
+    NameSource, Run, RunConfig, RunId, RunMode, RunPolicy, RunStatus, Store,
 };
 use crossagents_hub::{HubConfig, Paths, RunningHub};
 use crossagents_store_sqlite::SqliteStore;
@@ -76,17 +75,14 @@ fn make_agent(name: &str, status: AgentStatus, archived: bool) -> Agent {
         plugin: "claude".into(),
         driver: None,
         model: None,
-        role: Role::Worker,
         home: PathBuf::from("."),
         cwd: PathBuf::from("."),
         config: serde_json::json!({}),
         status,
         created_at: now,
         updated_at: now,
-        profile: AgentProfile::default(),
         topic: None,
         archived_at: archived.then_some(now),
-        node: None,
     }
 }
 

@@ -19,7 +19,7 @@ use std::time::Duration;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, Driver, DriverSession, OutputStream, PermissionDecision,
-    PermissionPolicy, Role, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
+    PermissionPolicy, SessionEvent, SessionEventKind, SessionSpec, StopReason, TurnOutcome,
 };
 use crossagents_drivers::codex_native::CodexNativeDriver;
 use crossagents_drivers::locate::Cli;
@@ -52,7 +52,6 @@ fn spec(
     config["effort"] = "low".into();
     let spec = SessionSpec {
         agent: Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -62,13 +61,11 @@ fn spec(
             plugin: "codex".into(),
             driver: Some("codex-native".into()),
             model: std::env::var("CROSSAGENTS_SMOKE_MODEL").ok(),
-            role: Role::Worker,
             cwd: cwd.to_path_buf(),
             config,
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         },
         mcp_servers: vec![],
         permission,

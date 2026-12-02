@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::event::{Event, EventKind};
 use crate::human::HumanItem;
 use crate::ids::{AgentId, MessageId, RunId, TaskId};
-use crate::model::{Agent, AgentProfile, AgentStatus, Run, Task};
+use crate::model::{Agent, AgentStatus, Run, Task};
 use crate::note::{Note, NoteScope};
 use crate::notify::{PendingNotice, Reminder, Watch};
 
@@ -139,15 +139,6 @@ pub trait Store: Send + Sync {
     ) -> Result<(), CoreError> {
         let _ = (id, at);
         Err(CoreError::Unsupported("archiving agents".into()))
-    }
-    /// Replaces the agent's profile.
-    async fn update_agent_profile(
-        &self,
-        id: AgentId,
-        profile: &AgentProfile,
-    ) -> Result<(), CoreError> {
-        let _ = (id, profile);
-        Err(CoreError::Unsupported("updating agent profiles".into()))
     }
     /// Replaces the agent's model; `None` leaves it to the agent's own default.
     async fn update_agent_model(&self, id: AgentId, model: Option<&str>) -> Result<(), CoreError> {

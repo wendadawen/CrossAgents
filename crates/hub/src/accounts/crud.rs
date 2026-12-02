@@ -8,7 +8,7 @@ use crossagents_api_types::{
 };
 use crossagents_core::{
     Account, AccountApi, AccountProvider, Agent, AgentId, AgentStatus, CoreError, EventKind,
-    MACHINE_LOGIN_LABEL, Role, RunId, Store, validate_slug,
+    MACHINE_LOGIN_LABEL, RunId, Store, validate_slug,
 };
 
 use super::{Accounts, PREFERRED_READ_WAIT, account_of, capitalize, migrate_map_key, same_path};
@@ -423,12 +423,11 @@ impl Accounts {
 /// The agent behind a vendor session, from the event log.
 pub(super) struct Owner {
     pub(super) name: String,
-    pub(super) role: Role,
     pub(super) run: Option<RunId>,
 }
 
 pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, Owner>, CoreError> {
-    let mut agents: HashMap<AgentId, (String, Role)> = HashMap::new();
+    let mut agents: HashMap<AgentId, String> = HashMap::new();
     let mut runs: HashMap<AgentId, RunId> = HashMap::new();
     let mut sessions: Vec<(String, AgentId, Option<RunId>)> = Vec::new();
     let mut after = 0;
@@ -439,7 +438,7 @@ pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, 
         for event in page {
             match event.kind {
                 EventKind::AgentCreated { agent } => {
-                    agents.insert(agent.id, (agent.name, agent.role));
+                    agents.insert(agent.id, agent.name);
                 }
                 EventKind::RunCreated { run } => {
                     runs.insert(run.planner, run.id);
@@ -461,12 +460,11 @@ pub(super) async fn session_owners(store: &dyn Store) -> Result<HashMap<String, 
     Ok(sessions
         .into_iter()
         .filter_map(|(session_id, agent, _)| {
-            let (name, role) = agents.get(&agent)?.clone();
+            let name = agents.get(&agent)?.clone();
             Some((
                 session_id,
                 Owner {
                     name,
-                    role,
                     run: runs.get(&agent).copied(),
                 },
             ))

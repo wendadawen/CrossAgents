@@ -1150,7 +1150,7 @@ impl DriverSession for AntigravitySession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossagents_core::{Agent, AgentId, AgentStatus, Role};
+    use crossagents_core::{Agent, AgentId, AgentStatus};
     use std::path::Path;
 
     fn spec(cwd: &Path) -> (SessionSpec, mpsc::UnboundedReceiver<SessionEvent>) {
@@ -1158,21 +1158,18 @@ mod tests {
         (
             SessionSpec {
                 agent: Agent {
-                    node: None,
                     id: AgentId::new(),
                     name: "Antigravity".into(),
                     name_source: Default::default(),
                     plugin: "antigravity".into(),
                     driver: None,
                     model: Some("gemini-3.1-pro".into()),
-                    role: Role::Worker,
                     home: cwd.into(),
                     cwd: cwd.into(),
                     config: json!({}),
                     status: AgentStatus::Stopped,
                     created_at: chrono::Utc::now(),
                     updated_at: chrono::Utc::now(),
-                    profile: Default::default(),
                     topic: None,
                     archived_at: None,
                 },

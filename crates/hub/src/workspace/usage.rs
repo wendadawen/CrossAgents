@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{UsageGroup, UsageResponse, UsageRow};
 use crossagents_core::{
-    AgentId, AgentStatus, CoreError, EventKind, Role, RunId, Store, TaskId, TokenUsage,
+    AgentId, AgentStatus, CoreError, EventKind, RunId, Store, TaskId, TokenUsage,
 };
 use std::path::Path;
 
@@ -41,7 +41,6 @@ const PAGE: u32 = 1000;
 #[derive(Default)]
 struct AgentUsage {
     name: String,
-    role: Option<Role>,
     model: Option<String>,
     run: Option<RunId>,
     sessions: u32,
@@ -95,16 +94,6 @@ impl AgentUsage {
     }
 }
 
-fn role_name(role: Option<Role>) -> String {
-    match role {
-        Some(Role::Planner) => "planner",
-        Some(Role::Worker) => "worker",
-        Some(Role::Reviewer) => "reviewer",
-        None => "unknown",
-    }
-    .to_owned()
-}
-
 pub async fn compute(
     store: &dyn Store,
     by: UsageGroup,
@@ -122,7 +111,6 @@ pub async fn compute(
                 EventKind::AgentCreated { agent } => {
                     let usage = agents.entry(agent.id).or_default();
                     usage.name = agent.name;
-                    usage.role = Some(agent.role);
                     usage.model = agent.model;
                 }
                 EventKind::AgentUpdated { agent } => {
@@ -209,7 +197,6 @@ pub async fn compute(
             continue; // never ran
         }
         let key = match by {
-            UsageGroup::Role => role_name(usage.role),
             UsageGroup::Model => usage.model.clone().unwrap_or_else(|| "default".into()),
             UsageGroup::Run => usage
                 .run
@@ -366,9 +353,8 @@ mod tests {
 
     use super::*;
 
-    fn agent(name: &str, role: Role, model: &str) -> Agent {
+    fn agent(name: &str, model: &str) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -378,19 +364,17 @@ mod tests {
             plugin: "mock".into(),
             driver: None,
             model: Some(model.into()),
-            role,
             cwd: ".".into(),
             config: serde_json::Value::Null,
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         }
     }
 
     async fn requests_for_snapshots(snapshots: &[Option<u64>]) -> Option<u64> {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("streaming", Role::Worker, "model");
+        let a = agent("streaming", "model");
         store
             .append_event(EventKind::AgentCreated { agent: a.clone() })
             .await
@@ -440,7 +424,7 @@ mod tests {
     #[tokio::test]
     async fn pending_request_count_does_not_erase_previous_session() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("streaming", Role::Worker, "model");
+        let a = agent("streaming", "model");
         store
             .append_event(EventKind::AgentCreated { agent: a.clone() })
             .await
@@ -518,8 +502,8 @@ mod tests {
     #[tokio::test]
     async fn sums_last_cost_per_session() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        let planner = agent("boss", Role::Planner, "opus");
-        let worker = agent("w1", Role::Worker, "haiku");
+        let planner = agent("boss", "opus");
+        let worker = agent("w1", "haiku");
         let push = |kind| {
             let store = &store;
             async move { store.append_event(kind).await.unwrap() }
@@ -548,14 +532,14 @@ mod tests {
         push(cost(worker.id, 70, 0.03)).await;
 
         let dir = tempfile::tempdir().unwrap();
-        let by_role = compute(&store, UsageGroup::Role, dir.path()).await.unwrap();
-        let planner_row = by_role.rows.iter().find(|r| r.key == "planner").unwrap();
-        let worker_row = by_role.rows.iter().find(|r| r.key == "worker").unwrap();
+        let by_agent = compute(&store, UsageGroup::Agent, dir.path()).await.unwrap();
+        let planner_row = by_agent.rows.iter().find(|r| r.key == "boss").unwrap();
+        let worker_row = by_agent.rows.iter().find(|r| r.key == "w1").unwrap();
         assert!((planner_row.cost_usd - 1.25).abs() < 1e-9);
         assert!((worker_row.cost_usd - 0.05).abs() < 1e-9);
         assert_eq!(worker_row.sessions, 2);
         assert_eq!(planner_row.peak_context, 300);
-        assert!((by_role.total_cost_usd - 1.30).abs() < 1e-9);
+        assert!((by_agent.total_cost_usd - 1.30).abs() < 1e-9);
 
         let by_model = compute(&store, UsageGroup::Model, dir.path())
             .await
@@ -567,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn estimates_only_with_model_prices_and_counts_session_deltas() {
         let store = SqliteStore::open_in_memory().await.unwrap();
-        let a = agent("priced", Role::Worker, "example/model");
+        let a = agent("priced", "example/model");
         store
             .append_event(EventKind::AgentCreated { agent: a.clone() })
             .await

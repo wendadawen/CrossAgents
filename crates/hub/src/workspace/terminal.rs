@@ -131,7 +131,6 @@ impl Terminal {
             exited: screen.exit.is_some(),
             exit_code: screen.exit.flatten(),
             connections: u32::try_from(self.attached.load(Ordering::SeqCst)).unwrap_or(u32::MAX),
-            node: None,
         }
     }
 
@@ -274,7 +273,6 @@ impl SystemHost {
             exited: false,
             exit_code: None,
             connections: 0,
-            node: None,
         }
     }
 }
@@ -366,12 +364,6 @@ impl Terminals {
         req: &CreateTerminalRequest,
         owner: Option<(String, CancellationToken)>,
     ) -> Result<TerminalInfo, CoreError> {
-        // Reserved for cross-node terminals: this hub is the only node yet.
-        if req.node.is_some() {
-            return Err(CoreError::Unsupported(
-                "this hub has no other nodes yet".into(),
-            ));
-        }
         check_size(req.cols, req.rows)?;
         let cwd = Path::new(&req.cwd);
         if !cwd.is_dir() {

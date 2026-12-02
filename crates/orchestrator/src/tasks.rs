@@ -151,11 +151,11 @@ fn task_json(task: &Task) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-struct TaskArg {
-    /// A task key (`auth` or `#auth`) in the caller's run, or a task id.
-    #[serde(alias = "task_id")]
-    task: String,
+fn task_field<'a>(input: &'a Value, field: &str) -> Result<&'a str, CoreError> {
+    input
+        .get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::Conflict(format!("invalid arguments: missing field `{field}`")))
 }
 
 impl Orchestrator {
@@ -165,19 +165,30 @@ impl Orchestrator {
         Ok((run, task))
     }
 
-    /// The id of the task named by `input.task` (or `task_id`).
+    /// The id of the task named by `input.task`.
     pub(crate) async fn task_ref(
         &self,
         caller: &Agent,
         input: &Value,
     ) -> Result<TaskId, CoreError> {
-        Ok(self.task_arg(caller, input).await?.1.id)
+        Ok(self.find_task(caller, task_field(input, "task")?).await?.id)
     }
 
-    /// The task named by `input.task` (or `task_id`), with its run.
+    /// The id of the task named by `input.task_id`.
+    pub(crate) async fn task_id_ref(
+        &self,
+        caller: &Agent,
+        input: &Value,
+    ) -> Result<TaskId, CoreError> {
+        Ok(self
+            .find_task(caller, task_field(input, "task_id")?)
+            .await?
+            .id)
+    }
+
+    /// The task named by `input.task`, with its run.
     async fn task_arg(&self, caller: &Agent, input: &Value) -> Result<(Run, Task), CoreError> {
-        let a: TaskArg = args(input.clone())?;
-        let task = self.find_task(caller, &a.task).await?;
+        let task = self.find_task(caller, task_field(input, "task")?).await?;
         let run = self.store.get_run(task.run_id).await?;
         Ok((run, task))
     }
@@ -303,7 +314,7 @@ impl Orchestrator {
     ) -> Result<Value, CoreError> {
         #[derive(Deserialize)]
         struct A {
-            tasks: Vec<PlannedTask>,
+            tasks: Vec<crate::plan::PlannedTaskInput>,
         }
         let a: A = args(input)?;
         let Some((run, existing)) = self.run_of(caller.id).await? else {
@@ -324,31 +335,13 @@ impl Orchestrator {
         }
         let _guard = self.lock(run.id).await;
         let mut run = self.store.get_run(run.id).await?;
-        let (repeated, new): (Vec<PlannedTask>, Vec<PlannedTask>) = a
+        let (repeated, new): (Vec<_>, Vec<_>) = a
             .tasks
             .into_iter()
             .partition(|t| existing.iter().any(|e| e.key == t.key));
         // Dependencies may name tasks already in the run.
-        let mut check: Vec<PlannedTask> = new.clone();
-        for task in &existing {
-            if !check.iter().any(|t| t.key == task.key) {
-                check.push(PlannedTask {
-                    key: task.key.clone(),
-                    title: task.title.clone(),
-                    spec: TaskSpec {
-                        goal: "existing".into(),
-                        ..task.spec.clone()
-                    },
-                    depends_on: Vec::new(),
-                    assignee: None,
-                    reviewer: None,
-                    fresh: true,
-                    restore: false,
-                    reviewer_fresh: true,
-                });
-            }
-        }
         if !new.is_empty() {
+            let check = plan::validation_set(&new, &existing);
             plan::validate(&check)
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
             // A `next` or `on_reject` that names nothing, itself, or a step the stage gate
@@ -357,10 +350,10 @@ impl Orchestrator {
                 .await
                 .map_err(|p| CoreError::Conflict(format!("invalid tasks:\n{p}")))?;
         }
-        let assignments = self.resolve_assignments(&run, &new).await?;
+        let resolved = self.resolve_plan_inputs(&run, new).await?;
         let now = Utc::now();
         let mut created = Vec::new();
-        for (planned, (worker_template, reviewer_template)) in new.into_iter().zip(assignments) {
+        for planned in resolved {
             let task = Task {
                 id: TaskId::new(),
                 run_id: run.id,
@@ -372,8 +365,8 @@ impl Orchestrator {
                 parent,
                 assignee: None,
                 reviewer: None,
-                worker_template,
-                reviewer_template,
+                worker_template: planned.assignee,
+                reviewer_template: planned.reviewer,
                 worker_fresh: planned.fresh,
                 worker_restore: planned.restore,
                 worker_session: None,

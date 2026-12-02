@@ -422,7 +422,7 @@ impl TaskLedger {
 mod tests {
     use chrono::{Duration, TimeZone};
     use crossagents_core::{
-        Agent, AgentStatus, EVENT_SCHEMA_VERSION, MessageId, Role, TaskStatus, ToolStatus,
+        Agent, AgentStatus, EVENT_SCHEMA_VERSION, MessageId, TaskStatus, ToolStatus,
     };
     use crossagents_store_sqlite::SqliteStore;
 
@@ -444,7 +444,6 @@ mod tests {
 
     fn agent(model: &str) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name_source: crossagents_core::NameSource::Chosen,
             topic: None,
@@ -454,13 +453,11 @@ mod tests {
             plugin: "mock".into(),
             driver: None,
             model: Some(model.into()),
-            role: Role::Worker,
             cwd: ".".into(),
             config: serde_json::Value::Null,
             status: AgentStatus::Stopped,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
         }
     }
 

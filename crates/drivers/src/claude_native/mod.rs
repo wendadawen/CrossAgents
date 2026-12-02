@@ -2337,13 +2337,12 @@ mod interrupt_tests {
 #[cfg(test)]
 mod launch_tests {
     use super::*;
-    use crossagents_core::{Agent, AgentId, AgentStatus, NameSource, Role};
+    use crossagents_core::{Agent, AgentId, AgentStatus, NameSource};
 
     fn spec(config: Value) -> SessionSpec {
         let (events, _rx) = mpsc::unbounded_channel();
         SessionSpec {
             agent: Agent {
-                node: None,
                 id: AgentId::new(),
                 name_source: NameSource::Chosen,
                 topic: None,
@@ -2353,13 +2352,11 @@ mod launch_tests {
                 plugin: "claude".into(),
                 driver: Some("claude-native".into()),
                 model: None,
-                role: Role::Worker,
                 cwd: PathBuf::from("/tmp/ada"),
                 config,
                 status: AgentStatus::Stopped,
                 created_at: chrono::Utc::now(),
                 updated_at: chrono::Utc::now(),
-                profile: Default::default(),
             },
             mcp_servers: vec![],
             permission: PermissionPolicy::Bypass,

@@ -785,7 +785,7 @@ mod tests {
     use async_trait::async_trait;
     use crossagents_core::{
         Agent, AgentStatus, CheckResult, CoreError, Envelope, EventBus, LandMode, MessageSource,
-        Role, RunConfig, RunPolicy, Store,
+        RunConfig, RunPolicy, Store,
     };
     use crossagents_store_sqlite::SqliteStore;
 
@@ -976,8 +976,8 @@ mod tests {
                 build_cache_limit: u64::MAX,
             },
         );
-        let lead = agent("Ada", Role::Planner, &repo);
-        let worker = agent("Rex", Role::Worker, &repo);
+        let lead = agent("Ada", &repo);
+        let worker = agent("Rex", &repo);
         for a in [&lead, &worker] {
             store.insert_agent(a).await.unwrap();
         }
@@ -1028,23 +1028,20 @@ mod tests {
         }
     }
 
-    fn agent(name: &str, role: Role, home: &Path) -> Agent {
+    fn agent(name: &str, home: &Path) -> Agent {
         Agent {
-            node: None,
             id: AgentId::new(),
             name: name.into(),
             name_source: Default::default(),
             plugin: "mock".into(),
             driver: None,
             model: None,
-            role,
             home: home.to_path_buf(),
             cwd: home.to_path_buf(),
             config: serde_json::json!({}),
             status: AgentStatus::Idle,
             created_at: Utc::now(),
             updated_at: Utc::now(),
-            profile: Default::default(),
             topic: None,
             archived_at: None,
         }

@@ -6,7 +6,7 @@ use chrono::{Local, Utc};
 use crossagents_api_types::{AccountUsageGroup, AccountUsageResponse, AccountUsageRow};
 use crossagents_core::{
     Account, AccountProvider, AccountStatus, AgentId, AgentKey, AgentStatus, CoreError, DataSource,
-    EventBus, EventKind, RateLimits, Role, TokenTotals,
+    EventBus, EventKind, RateLimits, TokenTotals,
 };
 
 use super::crud::session_owners;
@@ -498,10 +498,7 @@ impl Accounts {
         let account = self.store().get_account(id).await?;
         self.ensure_usable_proxy(&account, None)?;
         let sessions = self.provider(&account.provider)?.sessions(&account).await?;
-        let owners = if matches!(
-            by,
-            AccountUsageGroup::Agent | AccountUsageGroup::Role | AccountUsageGroup::Run
-        ) {
+        let owners = if matches!(by, AccountUsageGroup::Agent | AccountUsageGroup::Run) {
             session_owners(self.store().as_ref()).await?
         } else {
             HashMap::new()
@@ -527,9 +524,6 @@ impl Accounts {
                 }
                 .into(),
                 AccountUsageGroup::Agent => owner.map_or_else(|| outside(ours), |o| o.name.clone()),
-                AccountUsageGroup::Role => {
-                    owner.map_or_else(|| outside(ours), |o| role_name(o.role))
-                }
                 AccountUsageGroup::Run => owner
                     .and_then(|o| o.run)
                     .map_or_else(|| outside(ours), |r| r.to_string()),
@@ -713,13 +707,4 @@ fn outside(ours: bool) -> String {
     } else {
         "outside CrossAgents".into()
     }
-}
-
-fn role_name(role: Role) -> String {
-    match role {
-        Role::Planner => "planner",
-        Role::Worker => "worker",
-        Role::Reviewer => "reviewer",
-    }
-    .into()
 }

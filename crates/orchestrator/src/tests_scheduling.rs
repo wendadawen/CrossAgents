@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentId, AgentStatus, CoreError, Envelope, EventBus, LandMode, MessageId, MessageSource,
-    Role, Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task, TaskId, TaskReport, TaskSpec,
+    Run, RunConfig, RunId, RunPolicy, RunStatus, Store, Task, TaskId, TaskReport, TaskSpec,
     TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
@@ -224,9 +224,9 @@ impl Fixture {
                 build_cache_limit: u64::MAX,
             },
         );
-        let lead = agent("Ada", Role::Planner, &repo);
-        let rex = agent("Rex", Role::Worker, &repo);
-        let max = agent("Max", Role::Worker, &repo);
+        let lead = agent("Ada", &repo);
+        let rex = agent("Rex", &repo);
+        let max = agent("Max", &repo);
         for a in [&lead, &rex, &max] {
             store.insert_agent(a).await.unwrap();
         }
@@ -336,23 +336,20 @@ impl Fixture {
     }
 }
 
-fn agent(name: &str, role: Role, home: &Path) -> Agent {
+fn agent(name: &str, home: &Path) -> Agent {
     Agent {
-        node: None,
         id: AgentId::new(),
         name: name.into(),
         name_source: Default::default(),
         plugin: "mock".into(),
         driver: None,
         model: None,
-        role,
         home: home.to_path_buf(),
         cwd: home.to_path_buf(),
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     }
@@ -883,16 +880,22 @@ async fn a_run_without_a_team_gets_only_its_default_worker() {
     let mut config = f.run.config.clone();
     config.team = Vec::new();
     // The workspace has Rex and Max, but only the worker comes along.
-    let team = f.orchestrator.gather_team(&config).await.unwrap();
+    let team = f.orchestrator.gather_team(f.lead.id, &config).await.unwrap();
     assert_eq!(team.iter().map(|a| a.id).collect::<Vec<_>>(), [f.rex.id]);
     // A lead standing in as the worker is no teammate: the team stays empty.
     config.worker = f.lead.id;
-    assert!(f.orchestrator.gather_team(&config).await.unwrap().is_empty());
+    assert!(
+        f.orchestrator
+            .gather_team(f.lead.id, &config)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     // A given team is exact, plus the reviewer.
     config.worker = f.rex.id;
     config.team = vec![f.max.id];
     config.reviewer = Some(f.lead.id);
-    let team = f.orchestrator.gather_team(&config).await.unwrap();
+    let team = f.orchestrator.gather_team(f.lead.id, &config).await.unwrap();
     assert_eq!(
         team.iter().map(|a| a.id).collect::<Vec<_>>(),
         [f.rex.id, f.max.id, f.lead.id]

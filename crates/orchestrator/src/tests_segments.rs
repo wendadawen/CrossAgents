@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use crossagents_core::{
     Agent, AgentClaim, AgentId, AgentKey, AgentStatus, ClaimRole, CoreError, Envelope, EventBus,
-    EventKind, LandMode, MessageId, MessageSource, Role, Run, RunConfig, RunId, RunPolicy,
+    EventKind, LandMode, MessageId, MessageSource, Run, RunConfig, RunId, RunPolicy,
     RunStatus, SegmentPlan, SegmentSession, Store, Task, TaskId, TaskSpec, TaskStatus,
 };
 use crossagents_store_sqlite::SqliteStore;
@@ -246,23 +246,20 @@ struct Fixture {
     _home: tempfile::TempDir,
 }
 
-fn agent(name: &str, role: Role, home: &Path) -> Agent {
+fn agent(name: &str, home: &Path) -> Agent {
     Agent {
-        node: None,
         id: AgentId::new(),
         name: name.into(),
         name_source: Default::default(),
         plugin: "mock".into(),
         driver: None,
         model: Some("own-model".into()),
-        role,
         home: home.to_path_buf(),
         cwd: home.to_path_buf(),
         config: json!({}),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
     }
@@ -298,10 +295,10 @@ impl Fixture {
                 build_cache_limit: u64::MAX,
             },
         );
-        let lead = agent("Ada", Role::Planner, &repo);
-        let rex = agent("Rex", Role::Worker, &repo);
-        let max = agent("Max", Role::Worker, &repo);
-        let ivy = agent("Ivy", Role::Reviewer, &repo);
+        let lead = agent("Ada", &repo);
+        let rex = agent("Rex", &repo);
+        let max = agent("Max", &repo);
+        let ivy = agent("Ivy", &repo);
         for a in [&lead, &rex, &max, &ivy] {
             store.insert_agent(a).await.unwrap();
         }
@@ -879,7 +876,7 @@ async fn fresh_false_takes_the_teammates_current_conversation_into_the_task() {
 #[tokio::test]
 async fn a_task_cannot_be_given_to_someone_outside_the_team() {
     let f = Fixture::new().await;
-    let stranger = agent("Zed", Role::Worker, &f.run.repo);
+    let stranger = agent("Zed", &f.run.repo);
     f.store.insert_agent(&stranger).await.unwrap();
 
     let err = f
@@ -936,8 +933,8 @@ async fn task_assign_moves_a_started_task_to_another_teammate_without_cloning() 
 // ---------------------------------------------------------------------------------------
 // The person's pick at approval applies to the segment only
 
-fn approval_plan() -> Vec<crossagents_core::PlannedTask> {
-    let task = |key: &str, assignee: &str| crossagents_core::PlannedTask {
+fn approval_plan(f: &Fixture) -> Vec<crossagents_core::PlannedTask> {
+    let task = |key: &str, assignee: AgentId| crossagents_core::PlannedTask {
         key: key.into(),
         title: format!("task {key}"),
         spec: TaskSpec {
@@ -949,19 +946,19 @@ fn approval_plan() -> Vec<crossagents_core::PlannedTask> {
             ..TaskSpec::default()
         },
         depends_on: Vec::new(),
-        assignee: Some(assignee.into()),
+        assignee: Some(assignee),
         reviewer: None,
         fresh: true,
         restore: false,
         reviewer_fresh: true,
     };
-    vec![task("a", "Rex"), task("b", "Max")]
+    vec![task("a", f.rex.id), task("b", f.max.id)]
 }
 
 async fn awaiting_approval(f: &Fixture) -> Run {
     let mut run = f.store.get_run(f.run.id).await.unwrap();
     run.status = RunStatus::AwaitingApproval;
-    run.plan = approval_plan();
+    run.plan = approval_plan(f);
     f.store.update_run(&run).await.unwrap();
     run
 }
@@ -1061,7 +1058,7 @@ async fn the_pick_of_a_task_does_not_follow_it_to_another_teammate() {
 async fn approving_with_someone_outside_the_team_is_refused_and_nobody_is_created() {
     let f = Fixture::new().await;
     awaiting_approval(&f).await;
-    let stranger = agent("Zed", Role::Worker, &f.run.repo);
+    let stranger = agent("Zed", &f.run.repo);
     f.store.insert_agent(&stranger).await.unwrap();
     let before = f.agents().await;
 

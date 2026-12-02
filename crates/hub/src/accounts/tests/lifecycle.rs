@@ -471,17 +471,14 @@ async fn a_risk_hit_pauses_the_account_and_stops_its_agents() {
         plugin: "qoder".into(),
         driver: None,
         model: None,
-        role: Default::default(),
         home: _dir.path().join("worker"),
         cwd: _dir.path().join("worker"),
         config: serde_json::json!({ "account": account.id }),
         status: AgentStatus::Idle,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        profile: Default::default(),
         topic: None,
         archived_at: None,
-        node: None,
     };
     store.insert_agent(&agent).await.unwrap();
     assert!(accounts.fit(&account.id, None).await.at_risk.is_none());
