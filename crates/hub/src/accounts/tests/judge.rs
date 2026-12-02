@@ -276,35 +276,34 @@ fn scoped_groups_and_top_level_ownership() {
         ),
         Health::Exhausted(_)
     ));
-    for provider in ["claude"] {
-        let group = make("fable", None, 100.0, true);
-        assert!(matches!(
-            judge_for_model_with_top(
-                &[],
-                std::slice::from_ref(&group),
-                Some("claude-fable-4"),
-                None,
-                None,
-                None,
-                None,
-                provider
-            ),
-            Health::Exhausted(_)
-        ));
-        assert_eq!(
-            judge_for_model_with_top(
-                &[],
-                &[group],
-                Some("claude-sonnet-4"),
-                None,
-                None,
-                None,
-                None,
-                provider
-            ),
-            Health::Ok
-        );
-    }
+    let provider = "claude";
+    let group = make("fable", None, 100.0, true);
+    assert!(matches!(
+        judge_for_model_with_top(
+            &[],
+            std::slice::from_ref(&group),
+            Some("claude-fable-4"),
+            None,
+            None,
+            None,
+            None,
+            provider
+        ),
+        Health::Exhausted(_)
+    ));
+    assert_eq!(
+        judge_for_model_with_top(
+            &[],
+            &[group],
+            Some("claude-sonnet-4"),
+            None,
+            None,
+            None,
+            None,
+            provider
+        ),
+        Health::Ok
+    );
 }
 
 #[test]

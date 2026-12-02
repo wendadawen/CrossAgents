@@ -806,7 +806,7 @@ mod tests {
              Proxy-Authorization: {auth_hdr}\r\n\r\n"
         );
         client.write_all(req.as_bytes()).await.unwrap();
-        let mut ok_buf = vec![0u8; 128];
+        let mut ok_buf = [0u8; 128];
         let mut total = 0;
         while find_header_end(&ok_buf[..total]).is_none() {
             let read_n = client.read(&mut ok_buf[total..]).await.unwrap();
@@ -905,7 +905,7 @@ mod tests {
             "CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
         );
         client.write_all(req.as_bytes()).await.unwrap();
-        let mut ok_buf = vec![0u8; 128];
+        let mut ok_buf = [0u8; 128];
         let mut total = 0;
         while find_header_end(&ok_buf[..total]).is_none() {
             total += client.read(&mut ok_buf[total..]).await.unwrap();

@@ -892,7 +892,7 @@ mod path_tests {
         let temp = tempfile::tempdir().unwrap();
         let nvm = temp.path().join("nvm-bin");
         std::fs::create_dir_all(&nvm).unwrap();
-        let joined = path_with_in(Some(Path::new("/home/shims/0.3.60")), None, &[nvm.clone()]);
+        let joined = path_with_in(Some(Path::new("/home/shims/0.3.60")), None, std::slice::from_ref(&nvm));
         let expected =
             std::env::join_paths([Path::new("/home/shims/0.3.60"), nvm.as_path()]).unwrap();
         assert_eq!(joined, expected.to_string_lossy());
@@ -903,7 +903,7 @@ mod path_tests {
         let temp = tempfile::tempdir().unwrap();
         let tool = temp.path().join("tool-bin");
         std::fs::create_dir_all(&tool).unwrap();
-        let joined = path_with_in(None, Some(OsStr::new("/usr/bin:/bin")), &[tool.clone()]);
+        let joined = path_with_in(None, Some(OsStr::new("/usr/bin:/bin")), std::slice::from_ref(&tool));
         let expected =
             std::env::join_paths([Path::new("/usr/bin"), Path::new("/bin"), tool.as_path()])
                 .unwrap();

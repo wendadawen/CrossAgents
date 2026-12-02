@@ -477,7 +477,7 @@ mod tests {
         );
         // Open approval item for run_id (without task_id) + AwaitingApproval run counts as 1, not 2.
         assert_eq!(
-            compute_hub_summary(&[approval], &[run.clone()], &[]).waiting_count,
+            compute_hub_summary(&[approval], std::slice::from_ref(&run), &[]).waiting_count,
             1
         );
         // Task-scoped approval does NOT suppress run-level plan approval.

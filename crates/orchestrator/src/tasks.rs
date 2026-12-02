@@ -2085,6 +2085,14 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, CoreError> {
     Ok(root.join(rel))
 }
 
+/// The lead's reason for waking a session, or a plain line when it gave none.
+fn reason_text(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => r.to_owned(),
+        None => "The lead asks you to carry on with this task.".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crossagents_core::CheckResult;
@@ -2134,13 +2142,5 @@ mod tests {
         assert!(inside(root, "../x").is_err());
         assert!(inside(root, "/etc/passwd").is_err());
         assert_eq!(clip("abcdef".into(), 3).lines().next(), Some("abc"));
-    }
-}
-
-/// The lead's reason for waking a session, or a plain line when it gave none.
-fn reason_text(reason: Option<&str>) -> String {
-    match reason.map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => r.to_owned(),
-        None => "The lead asks you to carry on with this task.".to_owned(),
     }
 }
