@@ -244,7 +244,7 @@ pub trait Store: Send + Sync {
         let mut cursor = after;
         let mut found = Vec::new();
         loop {
-            let page = self.events_after(cursor, limit.max(256)).await?;
+            let page = self.events_since(cursor, limit.max(256)).await?;
             if page.is_empty() {
                 return Ok(found);
             }
