@@ -4,7 +4,7 @@ use super::{Control, Runtime, publish};
 
 impl Runtime {
     /// Takes back a message that is still waiting for its turn.
-    pub async fn withdraw(&self, key: &AgentKey, message_id: MessageId) -> Result<(), CoreError> {
+    pub(crate) async fn withdraw(&self, key: &AgentKey, message_id: MessageId) -> Result<(), CoreError> {
         let agent = self.store().get_agent(key).await?;
         let inbox = {
             let live_map = self.inner.live.lock().await;
@@ -41,7 +41,7 @@ impl Runtime {
         Ok(())
     }
 
-    pub async fn cancel(&self, key: &AgentKey) -> Result<(), CoreError> {
+    pub(crate) async fn cancel(&self, key: &AgentKey) -> Result<(), CoreError> {
         let agent = self.store().get_agent(key).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         match live {
@@ -56,7 +56,7 @@ impl Runtime {
     /// The slash commands and skills the agent's own CLI reports for its live session
     /// (Claude Code's `system/init`). `known` is false when nothing has started, or the
     /// driver does not report them, and `note` says which.
-    pub async fn commands(
+    pub(crate) async fn commands(
         &self,
         key: &AgentKey,
     ) -> Result<crossagents_api_types::AgentCommandsResponse, CoreError> {
@@ -77,7 +77,7 @@ impl Runtime {
     }
 
     /// Summarises the running session's history to free context.
-    pub async fn compact(&self, key: &AgentKey) -> Result<(), CoreError> {
+    pub(crate) async fn compact(&self, key: &AgentKey) -> Result<(), CoreError> {
         let agent = self.store().get_agent(key).await?;
         let live = self.inner.live.lock().await.get(&agent.id).cloned();
         let Some(live) = live else {
@@ -107,7 +107,7 @@ impl Runtime {
     /// `speed` is given, its speed tier (empty: the standard speed; kept in `config.speed`).
     /// A running session switches from its next turn when the driver can; otherwise all apply
     /// when the session next starts.
-    pub async fn set_model(
+    pub(crate) async fn set_model(
         &self,
         key: &AgentKey,
         model: Option<String>,

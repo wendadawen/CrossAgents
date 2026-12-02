@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, Notify};
 
 /// What became of a message handed to an agent.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Delivery {
+pub(crate) struct Delivery {
     pub message_id: MessageId,
     /// It waits for its turn (or, for a steer that could not go in, for the next one).
     pub queued: bool,
@@ -36,11 +36,10 @@ impl Delivery {
 
 /// Why a steer produced no delivery.
 #[derive(Debug)]
-pub enum SteerFailure {
+pub(crate) enum SteerFailure {
     /// The message never reached the CLI: nothing was queued, and the sender decides
     /// whether to send it again.
     Refused {
-        message_id: MessageId,
         reason: QueuedReason,
         error: String,
     },

@@ -26,7 +26,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::api::{ApiResult, AppState};
 use crate::workspace::terminal::{Attached, Terminals};
 
-pub fn router() -> Router<Arc<AppState>> {
+pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/terminals", get(list_terminals).post(create_terminal))
         .route("/v1/terminals/{id}", delete(close_terminal))

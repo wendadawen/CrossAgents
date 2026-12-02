@@ -11,7 +11,7 @@ use crossagents_orchestrator::{FileError, GitError};
 
 use super::AppState;
 
-pub struct AppError(StatusCode, ApiError);
+pub(crate) struct AppError(StatusCode, ApiError);
 
 impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

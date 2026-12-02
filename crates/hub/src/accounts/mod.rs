@@ -21,7 +21,7 @@ use crossagents_core::{
 };
 use tokio::sync::Mutex;
 
-pub use judge::{EXPIRING_WITHIN, Expiring, Fit, Health, LOW_PERCENT, SPARE_PERCENT};
+pub(crate) use judge::{Fit, Health};
 #[cfg(test)]
 pub(crate) use judge::expiring_of;
 

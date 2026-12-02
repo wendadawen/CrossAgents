@@ -351,7 +351,7 @@ impl Accounts {
         visible
     }
 
-    pub async fn models(&self, id: &str) -> Result<Vec<ModelInfo>, CoreError> {
+    pub(crate) async fn models(&self, id: &str) -> Result<Vec<ModelInfo>, CoreError> {
         let account = self.store().get_account(id).await?;
         self.ensure_usable_proxy(&account, None)?;
         let effective = self.with_effective_proxy(&account);
@@ -417,7 +417,8 @@ impl Accounts {
     /// Returns the cached discovered model IDs for `account_id` (falling back to any
     /// manually listed `api.models` before the first live probe finishes). Returns an empty
     /// list when the account is unknown or belongs to another plugin.
-    pub async fn cached_account_models(&self, plugin: &str, account_id: &str) -> Vec<String> {
+    #[cfg(test)]
+    pub(crate) async fn cached_account_models(&self, plugin: &str, account_id: &str) -> Vec<String> {
         let Ok(account) = self.store().get_account(account_id).await else {
             return Vec::new();
         };
@@ -454,7 +455,7 @@ impl Accounts {
 
     /// The model ids `plugin`'s logins report, each once, in the order the first login to
     /// report it lists them. Empty when the plugin has no accounts or none reported yet.
-    pub async fn offered_models(&self, plugin: &str) -> Vec<String> {
+    pub(crate) async fn offered_models(&self, plugin: &str) -> Vec<String> {
         let Ok(provider) = self.provider(plugin).cloned() else {
             return Vec::new();
         };
@@ -504,14 +505,14 @@ impl Accounts {
     /// Per-model reasoning effort levels reported by `plugin`'s cached account model lists.
     /// Non-blocking: reads what `offered_models` already cached; first account to report a
     /// model wins.
-    pub async fn offered_model_efforts(&self, plugin: &str) -> BTreeMap<String, Vec<String>> {
+    pub(crate) async fn offered_model_efforts(&self, plugin: &str) -> BTreeMap<String, Vec<String>> {
         self.collect_offered_model_map(plugin, |r| &r.efforts).await
     }
 
     /// Per-model speed tiers reported by `plugin`'s cached account model lists, read the way
     /// [`Self::offered_model_efforts`] reads efforts: first account to report a model wins.
     /// A model with no tier is not in the map.
-    pub async fn offered_model_speeds(&self, plugin: &str) -> BTreeMap<String, Vec<ModelSpeed>> {
+    pub(crate) async fn offered_model_speeds(&self, plugin: &str) -> BTreeMap<String, Vec<ModelSpeed>> {
         self.collect_offered_model_map(plugin, |r| &r.speeds).await
     }
 
@@ -519,7 +520,7 @@ impl Accounts {
     /// `account.proxy` > Hub `default_proxy` > auto/system), plus fail-closed `ProxyOnly` egress
     /// marker whenever an explicit proxy URL is active (otherwise `AllowDirect` after
     /// [`Self::verify_session_exit`] checked CN-direct rules).
-    pub async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
+    pub(crate) async fn agent_env(&self, agent: &Agent) -> Result<Vec<(String, String)>, CoreError> {
         let agent_proxy = agent
             .config
             .get("proxy")
@@ -601,7 +602,7 @@ impl Accounts {
     }
 
     /// Checks that `agent` may use the account it names.
-    pub async fn check_binding(
+    pub(crate) async fn check_binding(
         &self,
         agent_plugin: &str,
         account_id: &str,

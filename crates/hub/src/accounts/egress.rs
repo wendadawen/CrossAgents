@@ -12,7 +12,7 @@ use super::{Accounts, EgressSettings};
 impl Accounts {
     /// Updates an account's proxy override and/or egress policy, refreshes its live status,
     /// and probes the selected exit in the background so the account's exit row updates.
-    pub async fn update_egress(
+    pub(crate) async fn update_egress(
         &self,
         id: &str,
         proxy: Option<Option<String>>,
@@ -81,7 +81,7 @@ impl Accounts {
     }
 
     /// The latest observation, without assuming an unknown proxy state survived a restart.
-    pub async fn fingerprint(&self, account: &str) -> Option<EgressFingerprint> {
+    pub(crate) async fn fingerprint(&self, account: &str) -> Option<EgressFingerprint> {
         let rows = self.store().list_egress_records(account).await.ok()?;
         let latest = rows.last()?;
         let changed_at = rows
@@ -100,7 +100,7 @@ impl Accounts {
     }
 
     /// Called after account and project environments are merged, before starting a session.
-    pub async fn check_fingerprint(
+    pub(crate) async fn check_fingerprint(
         &self,
         agent: &Agent,
         env: &[(String, String)],
@@ -257,7 +257,7 @@ impl Accounts {
 
     /// Checks real exit IP before opening a session or running self-check, blocking `CN`
     /// direct connections for protected providers (`claude`, `codex`, `antigravity`, etc.).
-    pub async fn verify_session_exit(&self, agent: &Agent) -> Result<(), CoreError> {
+    pub(crate) async fn verify_session_exit(&self, agent: &Agent) -> Result<(), CoreError> {
         let account = match self.account_for(agent).await {
             Some(id) => self.store().get_account(&id).await.ok(),
             None => None,
@@ -309,7 +309,7 @@ impl Accounts {
     }
 
     /// Probes one account's live exit IP, records the observation, and notifies listeners.
-    pub async fn probe_account_exit(
+    pub(crate) async fn probe_account_exit(
         &self,
         id: &str,
         force: bool,
@@ -349,7 +349,7 @@ impl Accounts {
     }
 
     /// Adds the `[accounts]` egress overrides from `config.toml`.
-    pub fn with_egress(
+    pub(crate) fn with_egress(
         mut self,
         default: Option<EgressPolicy>,
         by_provider: BTreeMap<String, EgressPolicy>,

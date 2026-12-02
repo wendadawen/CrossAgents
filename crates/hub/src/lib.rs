@@ -11,10 +11,24 @@ pub mod shadow;
 pub mod transport;
 pub mod workspace;
 
-// Crate-root compatibility re-exports for external callers and integration tests.
-pub use api::{bytes as api_bytes, terminal as api_terminal};
+// Crate-root public facades for external callers and integration tests.
+pub mod api_bytes {
+    pub use crate::api::MAX_RAW_FILE_BYTES;
+}
+pub mod collab {
+    pub use crate::runtime::{TOKEN_ENV, URL_ENV};
+}
+pub mod event_log {
+    use std::path::{Path, PathBuf};
+
+    use chrono::NaiveDate;
+
+    /// The file holding `date`'s events.
+    pub fn file(dir: &Path, date: NaiveDate) -> PathBuf {
+        crate::runtime::event_log::file(dir, date)
+    }
+}
 pub use plugins::shims;
-pub use runtime::{collab, event_log, routing, transcript};
 pub use transport::devices;
 pub use workspace::{media, trace};
 
@@ -32,7 +46,7 @@ use crossagents_orchestrator::{GitWorkspaces, Orchestrator, OrchestratorConfig, 
 use crossagents_store_sqlite::SqliteStore;
 
 use crate::accounts::Accounts;
-use crate::runtime::collab::{AgentTokens, CollabSetup, HubHost};
+use crate::runtime::collab::{CollabSetup, HubHost};
 use crossagents_plugins::antigravity_account::AntigravityAccounts;
 use crossagents_plugins::claude_account::ClaudeAccounts;
 use crossagents_plugins::codebuddy_account::CodebuddyAccounts;
@@ -45,7 +59,7 @@ use tokio_util::sync::CancellationToken;
 pub use api::VERSION;
 use crossagents_plugins::PluginRegistry;
 pub use paths::{DEFAULT_PORT, HOME_ENV, HUB_HOME_ENV, HubConfig, HubFile, Paths};
-pub use runtime::{Runtime, SessionExtras, SessionSetup};
+pub use runtime::{AgentTokens, Runtime};
 
 /// A hub serving in the background of the current process.
 pub struct RunningHub {
@@ -357,7 +371,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         started_at,
         shutdown: shutdown.clone(),
         stop_agents: stop_agents.clone(),
-        mcp_command: setup.mcp_command.clone(),
         url: format!("http://{addr}"),
         installer: Arc::new(plugins::install::Installer::new()),
         refresher,

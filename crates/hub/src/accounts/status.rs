@@ -126,7 +126,7 @@ impl Accounts {
     /// Bounded status read for `/v1/quota`: returns cached status immediately (refreshing
     /// stale entries in the background) and waits at most [`OVERVIEW_PROBE_WAIT`] on a cold
     /// account before handing back a probing placeholder and letting background SSE finish.
-    pub async fn status_for_overview(&self, id: &str) -> Result<AccountStatus, CoreError> {
+    pub(crate) async fn status_for_overview(&self, id: &str) -> Result<AccountStatus, CoreError> {
         if let Some(status) = self.paused_cached_status(id) {
             return Ok(status);
         }
@@ -180,7 +180,7 @@ impl Accounts {
     }
 
     /// Bounded model list read for `/v1/quota` so one hanging CLI never stalls overview loads.
-    pub async fn models_for_overview(
+    pub(crate) async fn models_for_overview(
         &self,
         id: &str,
     ) -> Result<Vec<crossagents_core::ModelInfo>, CoreError> {
@@ -202,7 +202,7 @@ impl Accounts {
     /// newer. The last read is served at once; when it is older than [`STATUS_TTL`] a new one
     /// starts in the background (one per account) and `account.quota_updated` says when it
     /// changed something. Only an account's first read is waited for.
-    pub async fn status(&self, id: &str) -> Result<AccountStatus, CoreError> {
+    pub(crate) async fn status(&self, id: &str) -> Result<AccountStatus, CoreError> {
         // A paused account is never probed again: serve the last read, else a paused stub.
         // Reading it again would be exactly the retry the breaker exists to stop.
         if let Some(status) = self.paused_cached_status(id) {
@@ -240,12 +240,12 @@ impl Accounts {
     /// Whether the account has quota left, from what is already
     /// known: the cached status and what agents reported since. Never waits for a provider;
     /// an account read for the first time is `Unknown` and a read starts in the background.
-    pub async fn health(&self, id: &str, model: Option<&str>) -> Health {
+    pub(crate) async fn health(&self, id: &str, model: Option<&str>) -> Health {
         self.fit(id, model).await.health
     }
 
     /// What routing weighs an account by, from what is already known (see [`Fit`]).
-    pub async fn fit(&self, id: &str, model: Option<&str>) -> Fit {
+    pub(crate) async fn fit(&self, id: &str, model: Option<&str>) -> Fit {
         // A paused account is out of the running, whatever its quota says.
         if let Some(reason) = self.risk_reason(id) {
             return Fit {
@@ -343,7 +343,7 @@ impl Accounts {
 
     /// Like [`Self::fit`], but an account nothing is known about is read once first, so
     /// routing can weigh its quota instead of guessing.
-    pub async fn weigh(&self, id: &str, model: Option<&str>) -> Fit {
+    pub(crate) async fn weigh(&self, id: &str, model: Option<&str>) -> Fit {
         // Never probe a paused account: reading it again is a retry it must not get.
         if let Some(reason) = self.risk_reason(id) {
             return Fit {
@@ -365,7 +365,7 @@ impl Accounts {
     }
 
     /// Marks the account as out of quota now (an agent on it was refused).
-    pub fn mark_reached(&self, id: &str, why: &str) {
+    pub(crate) fn mark_reached(&self, id: &str, why: &str) {
         let mut observed = self.observed.lock().unwrap();
         let mut limits = observed
             .get(id)
@@ -385,7 +385,7 @@ impl Accounts {
     }
 
     /// Why the account is paused for risk, if it is: the note a person reads.
-    pub fn risk_reason(&self, id: &str) -> Option<String> {
+    pub(crate) fn risk_reason(&self, id: &str) -> Option<String> {
         self.risk
             .lock()
             .unwrap()
@@ -395,7 +395,7 @@ impl Accounts {
     }
 
     /// Whether the account paused itself on a risk signal.
-    pub fn is_at_risk(&self, id: &str) -> bool {
+    pub(crate) fn is_at_risk(&self, id: &str) -> bool {
         self.risk
             .lock()
             .unwrap()
@@ -405,7 +405,7 @@ impl Accounts {
 
     /// Why a session on the account is held until a person confirms the exit country
     /// change, if one is pending: the reason the GUI shows.
-    pub fn egress_block(&self, id: &str) -> Option<String> {
+    pub(crate) fn egress_block(&self, id: &str) -> Option<String> {
         self.egress_blocks.lock().unwrap().get(id).cloned()
     }
 
@@ -413,7 +413,7 @@ impl Accounts {
     /// [`crossagents_orchestrator::risk`] says the threshold is crossed. A paused account
     /// stops its agents and is never retried; this returns the reason on the call that
     /// tripped it, `None` otherwise.
-    pub async fn record_risk(
+    pub(crate) async fn record_risk(
         &self,
         id: &str,
         signal: crossagents_orchestrator::risk::Signal,
@@ -421,19 +421,11 @@ impl Accounts {
         record_risk_signal(&self.bus, &self.risk, id, signal).await
     }
 
-    /// Marks the account at risk: it is paused (only a person can re-arm it) and every agent
-    /// bound to it is stopped. Nothing here retries, reconnects or moves the work to another
-    /// account: a session that keeps going only deepens the profile the vendor already
-    /// doubts.
-    pub async fn mark_at_risk(&self, id: &str, why: &str) {
-        pause_and_stop(&self.bus, &self.risk, id, why).await;
-    }
-
     /// A person re-arms the account by hand; nothing else clears a risk pause. The signals
     /// counted so far go with it, and so does the last read: the next one is fresh, so what
     /// the person sees after re-arming is the account as it is now. Returns whether it was
     /// paused.
-    pub async fn clear_risk(&self, id: &str) -> bool {
+    pub(crate) async fn clear_risk(&self, id: &str) -> bool {
         let was = self.risk.lock().unwrap().remove(id).is_some_and(|h| h.is_paused());
         self.statuses.lock().unwrap().remove(id);
         self.refresh_attempts.lock().unwrap().remove(id);
@@ -498,7 +490,7 @@ impl Accounts {
         });
     }
 
-    pub async fn usage(
+    pub(crate) async fn usage(
         &self,
         id: &str,
         by: AccountUsageGroup,

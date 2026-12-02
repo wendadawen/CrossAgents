@@ -13,7 +13,7 @@ const FILES: [&str; 3] = ["CROSSAGENTS.md", "AGENTS.md", "CLAUDE.md"];
 
 /// The rules for `agent`, as a section of its opening instructions, or `None` when there
 /// are none or it reads them itself.
-pub fn for_agent(agent: &Agent) -> Option<String> {
+pub(super) fn for_agent(agent: &Agent) -> Option<String> {
     let (path, name) = find(&agent.cwd)?;
     if reads_itself(agent, name) {
         return None;

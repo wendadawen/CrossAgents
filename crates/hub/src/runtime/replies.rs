@@ -20,7 +20,7 @@ const FORGET: Duration = Duration::from_secs(24 * 3600);
 
 /// An answer to forward: `text`, written by `from`, to `to`, answering `answers`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Forward {
+pub(super) struct Forward {
     pub from: AgentId,
     pub to: AgentId,
     pub answers: MessageId,
@@ -37,7 +37,7 @@ struct Turn {
 }
 
 #[derive(Default)]
-pub struct ReplyTracker {
+pub(super) struct ReplyTracker {
     /// Teammates' messages not started yet: recipient, sender, when delivered.
     asked: HashMap<MessageId, (AgentId, AgentId, Instant)>,
     /// Messages the hub forwarded: their answers are not forwarded again.
@@ -49,17 +49,17 @@ pub struct ReplyTracker {
 
 impl ReplyTracker {
     /// `from` sent `to` a message (through the hub, at `now`).
-    pub fn note_send(&mut self, from: AgentId, to: AgentId, now: Instant) {
+    pub(super) fn note_send(&mut self, from: AgentId, to: AgentId, now: Instant) {
         self.sent.insert((from, to), now);
     }
 
     /// The hub is about to deliver `id` as a forwarded answer.
-    pub fn mark_forwarded(&mut self, id: MessageId) {
+    pub(super) fn mark_forwarded(&mut self, id: MessageId) {
         self.forwarded.insert(id);
     }
 
     /// Follows one event; says what to forward when a turn that answers a teammate ends.
-    pub fn on_event(&mut self, kind: &EventKind, now: Instant) -> Option<Forward> {
+    pub(super) fn on_event(&mut self, kind: &EventKind, now: Instant) -> Option<Forward> {
         match kind {
             EventKind::AgentInput {
                 id,

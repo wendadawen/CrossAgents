@@ -22,7 +22,7 @@ use crate::runtime::Runtime;
 
 const TICK: Duration = Duration::from_secs(1);
 
-pub struct Notices {
+pub(crate) struct Notices {
     pub bus: Arc<EventBus>,
     pub runtime: Arc<Runtime>,
     pub orchestrator: Arc<crossagents_orchestrator::Orchestrator>,
@@ -33,7 +33,7 @@ const CONTINUE_EVERY: u32 = 5;
 
 impl Notices {
     /// Starts the reminder clock and the watch matcher; both end with `shutdown`.
-    pub fn start(self: &Arc<Self>, shutdown: CancellationToken) {
+    pub(crate) fn start(self: &Arc<Self>, shutdown: CancellationToken) {
         let clock = self.clone();
         let stop = shutdown.clone();
         tokio::spawn(async move {

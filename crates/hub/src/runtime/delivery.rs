@@ -29,7 +29,7 @@ impl Runtime {
     /// Follows turns that answer a teammate's message, and forwards the answer when the agent
     /// only wrote it (crate::runtime::replies). Agents on a run's task are left out: they report
     /// through the task tools, and their turn texts are not meant for the lead.
-    pub fn watch_replies(self: &Arc<Self>) {
+    pub(crate) fn watch_replies(self: &Arc<Self>) {
         let this = self.clone();
         let mut events = self.inner.bus.subscribe();
         tokio::spawn(async move {
@@ -107,7 +107,7 @@ impl Runtime {
 
     /// Whether a person waits on the agent: its running turn answers a person's message,
     /// or one is in line. Work is not given to it ahead of them.
-    pub async fn serving_person(&self, id: AgentId) -> bool {
+    pub(crate) async fn serving_person(&self, id: AgentId) -> bool {
         let live = self
             .inner
             .live
@@ -128,7 +128,7 @@ impl Runtime {
     }
 
     /// Whether a turn runs or a message waits.
-    pub async fn is_busy(&self, id: AgentId) -> bool {
+    pub(crate) async fn is_busy(&self, id: AgentId) -> bool {
         let live = self
             .inner
             .live
@@ -148,7 +148,7 @@ impl Runtime {
     /// begun already. The inbox lets the ended turn go before that end is published, so a
     /// running turn here is the next one, started from the line; the turn that ended never
     /// counts.
-    pub async fn has_queued(&self, id: AgentId) -> bool {
+    pub(crate) async fn has_queued(&self, id: AgentId) -> bool {
         let live =
             self.inner.live.lock().await.get(&id).map(|live| {
                 live.inbox.has_waiting() || live.inbox.running.lock().unwrap().is_some()
@@ -162,7 +162,7 @@ impl Runtime {
     /// What the agent's session does with messages now, from the same inbox the hub admits
     /// them into. An agent with no session is idle, or still `starting` while its first
     /// session opens.
-    pub async fn delivery_state(&self, agent: &Agent) -> DeliveryStatus {
+    pub(crate) async fn delivery_state(&self, agent: &Agent) -> DeliveryStatus {
         let inbox = {
             let live_map = self.inner.live.lock().await;
             match live_map
@@ -283,7 +283,7 @@ impl Runtime {
     }
 
     /// Delivers a message, starting the agent if needed.
-    pub async fn send(
+    pub(crate) async fn send(
         &self,
         key: &AgentKey,
         text: String,
@@ -294,7 +294,7 @@ impl Runtime {
     }
 
     /// Delivers a prepared message (its id fixed by the sender, possibly a reply).
-    pub async fn send_envelope(
+    pub(crate) async fn send_envelope(
         &self,
         key: &AgentKey,
         envelope: Envelope,
@@ -305,7 +305,7 @@ impl Runtime {
 
     /// Like [`Self::send_envelope`], with the sender's own id for the message: a repeat of
     /// that id gets the first delivery instead of another turn.
-    pub async fn send_envelope_from(
+    pub(crate) async fn send_envelope_from(
         &self,
         key: &AgentKey,
         envelope: Envelope,
@@ -318,7 +318,7 @@ impl Runtime {
 
     /// Like [`Self::send_envelope`], ahead of everything waiting, interrupting the running
     /// turn.
-    pub async fn send_now_envelope(
+    pub(crate) async fn send_now_envelope(
         &self,
         key: &AgentKey,
         envelope: Envelope,
@@ -329,7 +329,7 @@ impl Runtime {
 
     /// [`Self::send_now_envelope`], with the sender's own id: a repeat gets the first
     /// delivery instead of being put ahead a second time.
-    pub async fn send_now_envelope_from(
+    pub(crate) async fn send_now_envelope_from(
         &self,
         key: &AgentKey,
         envelope: Envelope,
@@ -343,18 +343,9 @@ impl Runtime {
     /// Hands a message to the agent's running turn when its driver can steer, else queues
     /// it for the next one. A steer that cannot go in because the driver has no steer, or
     /// because no turn runs, is queued with that reason; a write that failed is a visible
-    /// refusal and is not queued.
-    pub async fn steer_envelope(
-        &self,
-        key: &AgentKey,
-        envelope: Envelope,
-    ) -> Result<Delivery, SteerFailure> {
-        self.steer_envelope_from(key, envelope, None).await
-    }
-
-    /// [`Self::steer_envelope`], with the sender's own id for the message: a repeat of
-    /// that id gets the first delivery instead of steering again.
-    pub async fn steer_envelope_from(
+    /// refusal and is not queued. With `client_message_id`, a repeat of that id gets the
+    /// first delivery instead of steering again.
+    pub(crate) async fn steer_envelope_from(
         &self,
         key: &AgentKey,
         envelope: Envelope,
@@ -529,7 +520,6 @@ impl Runtime {
                         )
                         .await;
                         Err(SteerFailure::Refused {
-                            message_id,
                             reason: QueuedReason::SteerWriteFailed,
                             error: err.to_string(),
                         })
@@ -593,7 +583,7 @@ impl Runtime {
     /// same topic replaces the previous line and keeps `first_at`. Rows are deleted only
     /// when the turn that carried them ends successfully. An archived agent keeps the row
     /// and is not delivered to.
-    pub async fn notify(
+    pub(crate) async fn notify(
         &self,
         key: &AgentKey,
         topic: &str,
@@ -637,7 +627,8 @@ impl Runtime {
 
     /// Delivers a message ahead of everything waiting and interrupts the running turn, so it
     /// is the next thing the agent reads.
-    pub async fn send_now(
+    #[cfg(test)]
+    pub(crate) async fn send_now(
         &self,
         key: &AgentKey,
         text: String,
@@ -853,7 +844,7 @@ impl Runtime {
     /// running turn, so it is the next thing the agent reads. It keeps its id: nothing is
     /// withdrawn and sent again. A message that already
     /// started, or one nobody knows, is a conflict and leaves the queue as it was.
-    pub async fn promote(
+    pub(crate) async fn promote(
         &self,
         key: &AgentKey,
         message_id: MessageId,

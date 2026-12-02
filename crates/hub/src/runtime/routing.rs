@@ -18,11 +18,11 @@ use crate::runtime::collab::HubHost;
 
 /// A new segment hands the task to another account at this window fullness: what
 /// is left would not finish a turn, so starting there only wastes the switch.
-pub const NEW_WORKER_PERCENT: f64 = 90.0;
+pub(super) const NEW_WORKER_PERCENT: f64 = 90.0;
 
 /// A worker that keeps its conversation (a rework) is kept until 98%: it is building a
 /// prompt cache, and a switch would pay for the whole conversation again.
-pub const REWORK_PERCENT: f64 = 98.0;
+pub(super) const REWORK_PERCENT: f64 = 98.0;
 
 /// Which accounts are worth a new worker, given what it is.
 fn give_at(mode: RouteMode) -> f64 {
@@ -88,7 +88,7 @@ struct Ordered {
 
 /// Which account or teammate a fresh worker should go to, with the accounts weighed and
 /// why.
-pub async fn route(
+pub(super) async fn route(
     host: &HubHost,
     template: AgentId,
     team: &[AgentId],

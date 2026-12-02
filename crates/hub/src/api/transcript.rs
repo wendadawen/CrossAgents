@@ -247,7 +247,8 @@ pub(super) async fn send_message(
         {
             Ok(delivery) => delivery,
             Err(SteerFailure::Refused {
-                reason, error: why, ..
+                reason,
+                error: why,
             }) => {
                 return Err(
                     AppError::new(StatusCode::BAD_GATEWAY, ErrorCode::AgentError, why)

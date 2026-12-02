@@ -21,7 +21,7 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 /// Extra per-session setup supplied by higher layers (collaboration MCP server, role
 /// instructions, ...).
 #[async_trait]
-pub trait SessionSetup: Send + Sync {
+pub(crate) trait SessionSetup: Send + Sync {
     async fn prepare(&self, agent: &Agent) -> Result<SessionExtras, CoreError>;
 
     /// Only the environment of [`Self::prepare`], for taking a running session over
@@ -50,7 +50,7 @@ pub trait SessionSetup: Send + Sync {
 }
 
 #[derive(Default, Clone)]
-pub struct SessionExtras {
+pub(crate) struct SessionExtras {
     pub mcp_servers: Vec<McpServerSpec>,
     pub instructions: Option<String>,
     /// Extra environment for the agent process (e.g. its account's home).
@@ -105,19 +105,11 @@ impl Drop for StartingGuard {
 }
 
 impl Runtime {
-    /// Marks every agent stopped; used at hub start, when no session can be alive.
-    pub async fn reset_statuses(&self) -> Result<(), CoreError> {
-        for agent in self.store().list_agents().await? {
-            set_status(&self.inner.bus, agent.id, AgentStatus::Stopped).await;
-        }
-        Ok(())
-    }
-
     /// Picks up where the previous hub left off, at hub start before anything else runs: takes over the agent processes it left running in
     /// runtime hosts, closes the turns lost with it as `interrupted`, queues again the
     /// messages that never started, and marks every other agent stopped. `since`: the
     /// event seq to look back from (`None`: nothing to pick up but processes).
-    pub async fn recover(self: &Arc<Self>, since: Option<u64>) -> Result<Recovery, CoreError> {
+    pub(crate) async fn recover(self: &Arc<Self>, since: Option<u64>) -> Result<Recovery, CoreError> {
         let discovery = crossagents_drivers::host::discover().await;
         let unfinished = match since {
             Some(since) => self.unfinished(since).await?,
@@ -374,7 +366,7 @@ impl Runtime {
 
     /// The hub is going away: agents running in runtime hosts are left running for the
     /// next hub to take over (their waiting messages with them); the others are stopped.
-    pub async fn leave(&self) {
+    pub(crate) async fn leave(&self) {
         crossagents_drivers::host::leave();
         let lives: Vec<(AgentId, Arc<Live>)> = self.inner.live.lock().await.drain().collect();
         for (id, live) in lives {
@@ -447,7 +439,7 @@ impl Runtime {
     }
 
     /// Starts the agent's session if it is not running. Idempotent.
-    pub async fn start(&self, key: &AgentKey) -> Result<Agent, CoreError> {
+    pub(crate) async fn start(&self, key: &AgentKey) -> Result<Agent, CoreError> {
         let agent = self.store().get_agent(key).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
@@ -758,7 +750,7 @@ impl Runtime {
     /// or a message waits: what was asked of it is not cut off, nor put behind the move.
     /// With `carry` the session resumes right away and failing to is an error (it is not
     /// replaced by a new one); without, it resumes with its next message, as any start does.
-    pub async fn place(&self, key: &AgentKey, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
+    pub(crate) async fn place(&self, key: &AgentKey, dir: &Path, carry: bool) -> Result<Agent, CoreError> {
         let agent = self.store().get_agent(key).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
@@ -792,7 +784,7 @@ impl Runtime {
     /// own conversation, or the task's session rejoined) opens now, and failing to is an
     /// error, never a new session. Begun again while in a segment (a rejoin), it keeps what
     /// the first one recorded to go back to.
-    pub async fn begin_segment(
+    pub(crate) async fn begin_segment(
         &self,
         key: &AgentKey,
         dir: &Path,
@@ -957,7 +949,7 @@ impl Runtime {
     }
 
     /// Stops the agent's session. Stopping a stopped agent is fine.
-    pub async fn stop(&self, key: &AgentKey) -> Result<(), CoreError> {
+    pub(crate) async fn stop(&self, key: &AgentKey) -> Result<(), CoreError> {
         let agent = self.store().get_agent(key).await?;
         let lock = self.agent_lock(agent.id).await;
         let _guard = lock.lock().await;
@@ -985,7 +977,7 @@ impl Runtime {
     /// session id. Busy only while a turn runs: messages waiting in the queue are not left
     /// behind, the queue moves to the new session ([`RuntimeInner::carried`]), ahead of what is sent
     /// after this call. `false` for an agent that runs outside the hub.
-    pub async fn renew(&self, key: &AgentKey) -> Result<bool, CoreError> {
+    pub(crate) async fn renew(&self, key: &AgentKey) -> Result<bool, CoreError> {
         let agent = self.store().get_agent(key).await?;
         // An archived one gets no mark: its next open would start fresh without a handoff,
         // dropping its context on restore.
@@ -1042,7 +1034,7 @@ impl Runtime {
     }
 
     /// Stops every session; used when the hub shuts down.
-    pub async fn stop_all(&self) {
+    pub(crate) async fn stop_all(&self) {
         let ids: Vec<AgentId> = self.inner.live.lock().await.keys().copied().collect();
         for id in ids {
             if let Err(err) = self.stop(&AgentKey::Id(id)).await {

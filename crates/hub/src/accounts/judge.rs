@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 
 /// Whether an account has quota left.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Health {
+pub(crate) enum Health {
     /// Nothing known yet (first read still running): treated as usable.
     Unknown,
     Ok,
@@ -13,11 +13,7 @@ pub enum Health {
 }
 
 impl Health {
-    pub fn usable(&self) -> bool {
-        matches!(self, Self::Unknown | Self::Ok)
-    }
-
-    pub fn reason(&self) -> Option<&str> {
+    pub(crate) fn reason(&self) -> Option<&str> {
         match self {
             Self::Low(why) | Self::Exhausted(why) => Some(why),
             _ => None,
@@ -26,25 +22,25 @@ impl Health {
 }
 
 /// A window this full counts as about to run out.
-pub const LOW_PERCENT: f64 = 90.0;
+const LOW_PERCENT: f64 = 90.0;
 
 /// How much of a window must be left, when it resets within [`EXPIRING_WITHIN`], for its
 /// quota to be worth spending on more work now.
 ///
 /// Half: below that, the quota left is about one turn, not enough to change what the run
 /// plans, so a notice would only add noise. The reference example is 60% left.
-pub const SPARE_PERCENT: f64 = 50.0;
+const SPARE_PERCENT: f64 = 50.0;
 
 /// How soon before its reset a window's leftover quota counts as about to be lost.
 ///
 /// Two hours: long enough for a planner to read a notice and dispatch a task, short enough
 /// that the notice is actionable. The reference example uses "2 hours".
-pub const EXPIRING_WITHIN: chrono::Duration = chrono::Duration::hours(2);
+const EXPIRING_WITHIN: chrono::Duration = chrono::Duration::hours(2);
 
 /// What routing weighs an account by: its health, how full its fullest window is, when its
 /// quota is replaced, and whether an expiry is about to waste a lot of it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Fit {
+pub(crate) struct Fit {
     pub health: Health,
     /// Percent used of the fullest window still running.
     pub fullest: Option<f64>,
@@ -98,7 +94,7 @@ pub(crate) fn expiring_of(windows: &[crossagents_core::RateWindow]) -> Option<Ex
 
 /// A quota window that resets soon with much of it unused: use it or lose it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Expiring {
+pub(crate) struct Expiring {
     pub window: String,
     /// Percent of the window still unused.
     pub remaining_percent: f64,

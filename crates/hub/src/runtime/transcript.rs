@@ -10,7 +10,7 @@ use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
 /// Folds an agent's events, oldest first, into turns.
 #[derive(Debug, Default)]
-pub struct Fold {
+pub(crate) struct Fold {
     pub turns: Vec<TranscriptTurn>,
     pub usage: Option<TranscriptUsage>,
     pub switches: Vec<ModelSwitch>,
@@ -37,7 +37,7 @@ impl Fold {
     /// Only the page is cloned, so a cached fold serves it without being changed. When `slim`
     /// is true, heavy tool `output`/`detail` payloads are left out and `has_detail: Some(true)`
     /// says a client can fetch them lazily. Returns `(turns, total_turns, has_more)`.
-    pub fn page(
+    pub(crate) fn page(
         &self,
         limit: Option<usize>,
         before: Option<MessageId>,
@@ -86,7 +86,7 @@ impl Fold {
     }
 
     /// The full `(output, detail)` of a single tool call by id.
-    pub fn tool_call(
+    pub(crate) fn tool_call(
         &self,
         target_id: &str,
     ) -> Option<(Option<String>, Option<Box<crossagents_core::ToolDetail>>)> {
@@ -106,7 +106,7 @@ impl Fold {
     }
 
     /// Roughly how many bytes the fold holds: what the cache counts against its budget.
-    pub fn approx_bytes(&self) -> usize {
+    pub(crate) fn approx_bytes(&self) -> usize {
         let item = |item: &TranscriptItem| -> usize {
             64 + match item {
                 TranscriptItem::Output { text, .. } => text.len(),
@@ -141,7 +141,7 @@ impl Fold {
             + self.diffs.values().map(String::len).sum::<usize>()
     }
 
-    pub fn push(&mut self, event: &Event) {
+    pub(crate) fn push(&mut self, event: &Event) {
         self.last_seq = self.last_seq.max(event.seq);
         match &event.kind {
             EventKind::AgentInput {
@@ -477,7 +477,7 @@ fn advance_output_at(turn: &mut TranscriptTurn, at: DateTime<Utc>) {
 /// Least recently used folds go once there are more than [`FoldCache::MAX_ENTRIES`] or they
 /// hold more than [`FoldCache::MAX_BYTES`] between them.
 #[derive(Default)]
-pub struct FoldCache {
+pub(crate) struct FoldCache {
     inner: std::sync::Mutex<CacheInner>,
 }
 
@@ -496,18 +496,18 @@ struct CacheEntry {
 /// One agent's fold and the event seq it has read up to (every event of the agent with a seq
 /// up to `scanned` is in `fold`).
 #[derive(Default)]
-pub struct FoldSlot {
+pub(crate) struct FoldSlot {
     pub fold: Fold,
     pub scanned: u64,
 }
 
 impl FoldCache {
-    pub const MAX_ENTRIES: usize = 64;
-    pub const MAX_BYTES: usize = 512 * 1024 * 1024;
+    pub(crate) const MAX_ENTRIES: usize = 64;
+    pub(crate) const MAX_BYTES: usize = 512 * 1024 * 1024;
 
     /// The agent's slot, locked: a second request for the same agent waits for the first and
     /// then reads the fold it left.
-    pub async fn lock(&self, agent: AgentId) -> tokio::sync::OwnedMutexGuard<FoldSlot> {
+    pub(crate) async fn lock(&self, agent: AgentId) -> tokio::sync::OwnedMutexGuard<FoldSlot> {
         let slot = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.tick += 1;
@@ -524,7 +524,7 @@ impl FoldCache {
     }
 
     /// Records how big the agent's fold is now and lets the oldest folds go if over budget.
-    pub fn sized(&self, agent: AgentId, bytes: usize) {
+    pub(crate) fn sized(&self, agent: AgentId, bytes: usize) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = inner.slots.get_mut(&agent) {
             entry.bytes = bytes;
@@ -550,7 +550,7 @@ impl FoldCache {
     }
 
     /// Forgets the agent's fold (its events are no longer what the fold was built from).
-    pub fn forget(&self, agent: AgentId) {
+    pub(crate) fn forget(&self, agent: AgentId) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.slots.remove(&agent);
     }

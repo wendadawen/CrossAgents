@@ -42,7 +42,7 @@ const ENDED_LIMIT: usize = 4_096;
 /// accepted. A new hub tool that changes state is listed here when it is added. Reads
 /// (`task_list`, `workspace_read`, ...), progress reports (`task_progress`), and checks
 /// (`checks_run`, `workspace_run`) that only record what they saw do not count.
-pub fn decides(tool: &str) -> bool {
+pub(crate) fn decides(tool: &str) -> bool {
     matches!(
         tool,
         // Messages and questions to people and teammates.
@@ -183,7 +183,7 @@ struct Lane {
 
 /// The per-agent state behind the rounds. Feed it events in order with [`Rounds::observe`].
 #[derive(Default)]
-pub struct Rounds {
+pub(crate) struct Rounds {
     lanes: HashMap<AgentId, Lane>,
     waiting: HashMap<MessageId, Waiting>,
     carried: HashMap<MessageId, Carry>,
@@ -202,7 +202,7 @@ fn session_start() -> TokenUsage {
 
 impl Rounds {
     /// Feeds one event; returns the `agent.round` it ends, if it ends a turn.
-    pub fn observe(&mut self, kind: &EventKind) -> Option<EventKind> {
+    pub(crate) fn observe(&mut self, kind: &EventKind) -> Option<EventKind> {
         match kind {
             EventKind::AgentInput {
                 id,
@@ -410,14 +410,14 @@ fn growth(start: Option<&TokenUsage>, end: Option<&TokenUsage>) -> Option<TokenU
 /// The event sink that keeps the rounds. It sends each round it ends to the task that
 /// publishes it ([`publish_rounds`]); the bus calls it after the event is stored, so nothing
 /// is held across a publish.
-pub struct RoundSink {
+pub(crate) struct RoundSink {
     rounds: Mutex<Rounds>,
     tx: mpsc::UnboundedSender<EventKind>,
 }
 
 impl RoundSink {
     /// The sink, and the receiver for the rounds it ends.
-    pub fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<EventKind>) {
+    pub(crate) fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<EventKind>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let sink = Self {
             rounds: Mutex::new(Rounds::default()),
@@ -444,7 +444,7 @@ impl EventSink for RoundSink {
 
 /// Publishes the rounds the sink ends, in order, until the bus is gone. Holds the bus weakly:
 /// the bus holds the sink, which holds the sender this task waits on.
-pub fn publish_rounds(bus: Weak<EventBus>, mut rx: mpsc::UnboundedReceiver<EventKind>) {
+pub(crate) fn publish_rounds(bus: Weak<EventBus>, mut rx: mpsc::UnboundedReceiver<EventKind>) {
     tokio::spawn(async move {
         while let Some(kind) = rx.recv().await {
             let Some(bus) = bus.upgrade() else { break };

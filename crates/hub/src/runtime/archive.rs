@@ -9,7 +9,7 @@ use super::{Runtime, publish};
 impl Runtime {
     /// Sends the agent back to its workspace: now when it is idle, else once its turn ends
     /// and nothing waits for it. `true` when it moved now.
-    pub async fn send_home(&self, key: &AgentKey) -> Result<bool, CoreError> {
+    pub(crate) async fn send_home(&self, key: &AgentKey) -> Result<bool, CoreError> {
         let agent = self.store().get_agent(key).await?;
         match self.place(key, agent.home(), false).await {
             Ok(_) => Ok(true),
@@ -46,7 +46,7 @@ impl Runtime {
 
     /// Archives the agent once its turn ends and nothing waits for it: now when it is idle.
     /// `true` when it was archived now.
-    pub async fn archive_after_turn(&self, key: &AgentKey) -> Result<bool, CoreError> {
+    pub(crate) async fn archive_after_turn(&self, key: &AgentKey) -> Result<bool, CoreError> {
         let agent = self.store().get_agent(key).await?;
         if !self.is_busy(agent.id).await {
             self.archive(&AgentKey::Id(agent.id), true).await?;
@@ -73,7 +73,7 @@ impl Runtime {
     }
 
     /// Follows turns ending, to send home (or archive) the agents that were busy when asked.
-    pub fn watch_moves(self: &Arc<Self>) {
+    pub(crate) fn watch_moves(self: &Arc<Self>) {
         let this = self.clone();
         let mut events = self.inner.bus.subscribe();
         tokio::spawn(async move {
@@ -114,7 +114,7 @@ impl Runtime {
 
     /// Renames the agent (people chose the name). It hears its new name with its next message;
     /// its instructions carry it from its next session.
-    pub async fn rename(&self, key: &AgentKey, name: &str) -> Result<Agent, CoreError> {
+    pub(crate) async fn rename(&self, key: &AgentKey, name: &str) -> Result<Agent, CoreError> {
         let name = name.trim();
         validate_agent_name(name)?;
         let mut agent = self.store().get_agent(key).await?;
@@ -145,7 +145,7 @@ impl Runtime {
     }
 
     /// Sets or clears a conversation's title.
-    pub async fn set_topic(
+    pub(crate) async fn set_topic(
         &self,
         key: &AgentKey,
         topic: Option<String>,
@@ -171,7 +171,7 @@ impl Runtime {
 
     /// Archives a conversation (stopping it) or restores it, together with the teammates it
     /// recruited: archived, they are out of the lists and stopped; every transcript stays.
-    pub async fn archive(&self, key: &AgentKey, archived: bool) -> Result<Agent, CoreError> {
+    pub(crate) async fn archive(&self, key: &AgentKey, archived: bool) -> Result<Agent, CoreError> {
         let root = self.store().get_agent(key).await?;
         // Archived or restored now: nothing is left to do once its turn ends.
         self.inner.archiving.lock().await.remove(&root.id);
@@ -264,7 +264,7 @@ impl Runtime {
 
     /// The command that carries the session on in its own CLI, in a terminal
     /// (`GET /v1/agents/{key}/resume-command`, [`crate::runtime::resume`]). Runs nothing.
-    pub async fn resume_command(
+    pub(crate) async fn resume_command(
         &self,
         key: &AgentKey,
     ) -> Result<crossagents_api_types::ResumeCommandResponse, CoreError> {

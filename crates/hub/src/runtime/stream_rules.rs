@@ -12,14 +12,14 @@ use regex::Regex;
 
 /// Turns in which a rule, once sent, is not sent again: a rule sent in turn `t` is held back
 /// through turn `t + DEDUP_TURNS - 1`.
-pub const DEDUP_TURNS: u64 = 20;
+pub(super) const DEDUP_TURNS: u64 = 20;
 
 /// Bytes of the turn's output kept, so a pattern can match text that spans two chunks.
 const WINDOW: usize = 4096;
 
 /// Where a rule applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum On {
+pub(super) enum On {
     /// The agent's text output.
     Output,
     /// A tool call: its name, its arguments.
@@ -39,7 +39,7 @@ impl On {
 
 /// One rule, parsed and with its patterns compiled.
 #[derive(Debug)]
-pub struct Rule {
+pub(super) struct Rule {
     pub id: String,
     pub patterns: Vec<Regex>,
     pub on: On,
@@ -53,7 +53,7 @@ impl Rule {
     }
 
     /// The message that carries the rule into the turn; it says the text is a rule.
-    pub fn message(&self) -> String {
+    pub(super) fn message(&self) -> String {
         format!(
             "CrossAgents rule `{}` (a stream rule; it applies from now on):\n\n{}",
             self.id, self.body
@@ -67,7 +67,7 @@ impl Rule {
 /// Keys: `id`; `match` (a regular expression, repeatable, or a `- ` list under a bare
 /// `match:`); `on` (`output` (default), `tool` or `both`). Quotes around a value are
 /// dropped, nothing else is unescaped. Other keys are ignored.
-pub fn parse(stem: &str, text: &str) -> Result<Rule, String> {
+pub(super) fn parse(stem: &str, text: &str) -> Result<Rule, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
@@ -161,7 +161,7 @@ fn unquote(value: &str) -> String {
 
 /// Where rules come from: project rule files and any additional [`RuleSource`]s passed to
 /// [`load_from`].
-pub trait RuleSource: Send + Sync {
+pub(super) trait RuleSource: Send + Sync {
     /// The source's name, for warnings.
     fn name(&self) -> &str;
 
@@ -171,7 +171,7 @@ pub trait RuleSource: Send + Sync {
 }
 
 /// `.crossagents/rules/*.md` at the repository's root (or in `cwd`, outside a repository).
-pub struct ProjectRuleFiles;
+pub(super) struct ProjectRuleFiles;
 
 impl RuleSource for ProjectRuleFiles {
     fn name(&self) -> &str {
@@ -225,14 +225,14 @@ fn repo_root(cwd: &Path) -> PathBuf {
 }
 
 /// The stream rules for an agent working in `cwd`, from the project's rule files.
-pub fn load(cwd: &Path) -> Vec<Rule> {
+pub(super) fn load(cwd: &Path) -> Vec<Rule> {
     let project = ProjectRuleFiles;
     load_from(&[&project], cwd)
 }
 
 /// The rules of every source, in order. A rule whose id an earlier one already has is
 /// skipped (with a warning).
-pub fn load_from(sources: &[&dyn RuleSource], cwd: &Path) -> Vec<Rule> {
+pub(super) fn load_from(sources: &[&dyn RuleSource], cwd: &Path) -> Vec<Rule> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for source in sources {
@@ -249,14 +249,14 @@ pub fn load_from(sources: &[&dyn RuleSource], cwd: &Path) -> Vec<Rule> {
 
 /// A rule to send now: its id and the message that carries it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Injection {
+pub(super) struct Injection {
     pub rule: String,
     pub text: String,
 }
 
 /// One session's stream rules: what they match, and when each was last sent.
 #[derive(Debug, Default)]
-pub struct StreamRules {
+pub(super) struct StreamRules {
     rules: Vec<Rule>,
     /// Turns started in the session.
     turn: u64,
@@ -270,25 +270,26 @@ pub struct StreamRules {
 }
 
 impl StreamRules {
-    pub fn new(rules: Vec<Rule>) -> Self {
+    pub(super) fn new(rules: Vec<Rule>) -> Self {
         Self {
             rules,
             ..Self::default()
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
 
-    pub fn turn_started(&mut self) {
+    pub(super) fn turn_started(&mut self) {
         self.turn += 1;
         self.window.clear();
         self.sent_now.clear();
     }
 
     /// The turn ended: a compaction between turns is not "inside" the next one.
-    pub fn turn_finished(&mut self) {
+    pub(super) fn turn_finished(&mut self) {
         self.sent_now.clear();
     }
 
@@ -298,12 +299,12 @@ impl StreamRules {
     ///
     /// Told by the hub when its own compaction succeeds, and by the driver when the agent
     /// compacts by itself (`SessionEventKind::Compacted`).
-    pub fn compacted(&mut self) {
+    pub(super) fn compacted(&mut self) {
         self.sent.clear();
     }
 
     /// Output text arrived; returns the rules to send now.
-    pub fn on_output(&mut self, text: &str) -> Vec<Injection> {
+    pub(super) fn on_output(&mut self, text: &str) -> Vec<Injection> {
         self.window.push_str(text);
         if self.window.len() > WINDOW {
             let mut cut = self.window.len() - WINDOW;
@@ -325,7 +326,7 @@ impl StreamRules {
     }
 
     /// A tool call's text (its name, its arguments) arrived; returns the rules to send now.
-    pub fn on_tool(&mut self, text: &str) -> Vec<Injection> {
+    pub(super) fn on_tool(&mut self, text: &str) -> Vec<Injection> {
         let hits: Vec<usize> = self
             .rules
             .iter()

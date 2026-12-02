@@ -21,7 +21,7 @@ use crate::runtime::collab::AgentTokens;
 mod accounts;
 mod agents;
 mod background;
-pub mod bytes;
+mod bytes;
 mod devices;
 mod error;
 mod events;
@@ -31,19 +31,19 @@ mod network;
 mod plugins;
 mod runs;
 mod system;
-pub mod terminal;
+mod terminal;
 mod transcript;
 mod works;
 
 use accounts::stop_idle_agents_without_own_proxy;
 use devices::hub_addr;
-pub use error::AppError;
-pub(crate) use error::ApiResult;
+pub(crate) use error::{ApiResult, AppError};
 pub(crate) use devices::issue_device;
 pub(crate) use system::effective_hub_name;
 pub(crate) use works::resolve_run;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MAX_RAW_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) const EVENT_PAGE: u32 = 4000;
 
@@ -53,48 +53,47 @@ const MESSAGE_BODY_LIMIT: usize =
     crossagents_api_types::MAX_ATTACHMENTS_TOTAL / 3 * 4 + 1024 * 1024;
 
 pub struct AppState {
-    pub devices: crate::transport::devices::Devices,
-    pub bus: Arc<EventBus>,
-    pub runtime: Arc<Runtime>,
-    pub orchestrator: Arc<Orchestrator>,
-    pub accounts: Arc<Accounts>,
-    pub models: Arc<crate::plugins::models::ModelChoice>,
-    pub tokens: Arc<AgentTokens>,
-    pub token: String,
+    pub(crate) devices: crate::transport::devices::Devices,
+    pub(crate) bus: Arc<EventBus>,
+    pub(crate) runtime: Arc<Runtime>,
+    pub(crate) orchestrator: Arc<Orchestrator>,
+    pub(crate) accounts: Arc<Accounts>,
+    pub(crate) models: Arc<crate::plugins::models::ModelChoice>,
+    pub(crate) tokens: Arc<AgentTokens>,
+    pub(crate) token: String,
     /// The read-only token (`<home>/token-read`).
-    pub read_token: String,
-    pub home: PathBuf,
+    pub(crate) read_token: String,
+    pub(crate) home: PathBuf,
     /// The notice of a fresh start (old data moved aside), shown in `/v1/info`.
-    pub fresh_start: Option<String>,
-    pub started_at: DateTime<Utc>,
-    pub shutdown: CancellationToken,
+    pub(crate) fresh_start: Option<String>,
+    pub(crate) started_at: DateTime<Utc>,
+    pub(crate) shutdown: CancellationToken,
     /// Set: stopping the hub stops every agent too. Clear: agents in runtime hosts are
     /// left running for the next hub.
-    pub stop_agents: Arc<std::sync::atomic::AtomicBool>,
-    /// How agents reach the hub's tools: the MCP command and the API base URL.
-    pub mcp_command: Vec<String>,
-    pub url: String,
+    pub(crate) stop_agents: Arc<std::sync::atomic::AtomicBool>,
+    /// The API base URL.
+    pub(crate) url: String,
     /// Runs the description's install and upgrade commands, one job per plugin at a time.
-    pub installer: Arc<crate::plugins::install::Installer>,
+    pub(crate) installer: Arc<crate::plugins::install::Installer>,
     /// Looks for the CLIs again and asks their versions, in the background; one probe per
     /// plugin at a time.
-    pub refresher: Arc<crate::plugins::refresh::Refresher>,
+    pub(crate) refresher: Arc<crate::plugins::refresh::Refresher>,
     /// What each CLI version did when it ran (`<home>/cli-runs.json`).
-    pub cli_runs: Arc<crate::plugins::cli_runs::CliRuns>,
+    pub(crate) cli_runs: Arc<crate::plugins::cli_runs::CliRuns>,
     /// One short session per plugin on request, to see whether its CLI still talks.
-    pub self_check: Arc<crate::plugins::self_check::SelfCheck>,
+    pub(crate) self_check: Arc<crate::plugins::self_check::SelfCheck>,
     /// The person's terminals on this machine.
-    pub terminals: Arc<crate::workspace::terminal::Terminals>,
+    pub(crate) terminals: Arc<crate::workspace::terminal::Terminals>,
     /// The built-in hole-punching entrance.
-    pub link: Arc<crate::transport::link::LinkService>,
+    pub(crate) link: Arc<crate::transport::link::LinkService>,
     /// Unified network defaults, exit probes, and anti-CN direct protection.
-    pub network: Arc<crate::network::NetworkService>,
+    pub(crate) network: Arc<crate::network::NetworkService>,
     /// Free Web Push (VAPID) notifications for Home-Screen mobile PWAs.
-    pub web_push: Arc<crate::transport::web_push::WebPushService>,
+    pub(crate) web_push: Arc<crate::transport::web_push::WebPushService>,
     /// Pure-Rust WebRTC DataChannel P2P gateway (`POST /v1/link/webrtc/offer`).
-    pub webrtc: Arc<crate::transport::webrtc::WebRtcService>,
+    pub(crate) webrtc: Arc<crate::transport::webrtc::WebRtcService>,
     /// Each agent's conversation as last folded: a request reads only the events after it.
-    pub folds: crate::runtime::transcript::FoldCache,
+    pub(crate) folds: crate::runtime::transcript::FoldCache,
 }
 
 impl AppState {
@@ -103,7 +102,7 @@ impl AppState {
     }
 }
 
-pub fn router(state: Arc<AppState>) -> Router {
+pub(crate) fn router(state: Arc<AppState>) -> Router {
     let authed = Router::new()
         .route("/v1/devices", get(devices::list_devices).post(devices::create_device))
         .route("/v1/devices/{id}", delete(devices::revoke_device))

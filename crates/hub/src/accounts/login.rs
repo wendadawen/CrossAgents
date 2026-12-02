@@ -31,7 +31,7 @@ impl LoginProcess {
 impl Accounts {
     /// Starts the provider's login tool for this account and returns the page to open.
     /// The outcome arrives later as `account.login_finished`.
-    pub async fn login(&self, id: &str) -> Result<LoginStarted, CoreError> {
+    pub(crate) async fn login(&self, id: &str) -> Result<LoginStarted, CoreError> {
         let raw_account = self.store().get_account(id).await?;
         if raw_account.api.is_some() {
             return Err(CoreError::Conflict(

@@ -41,14 +41,14 @@ const PROXIES: [&str; 6] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shell {
+pub(super) enum Shell {
     PowerShell,
     Sh,
 }
 
 impl Shell {
     /// PowerShell on Windows (what its terminal opens), `sh` elsewhere.
-    pub fn here() -> Self {
+    pub(super) fn here() -> Self {
         if cfg!(windows) {
             Self::PowerShell
         } else {
@@ -73,7 +73,7 @@ impl Shell {
 
 /// What the hub knows about the session, gathered by `Runtime::resume_command`.
 #[derive(Debug, Clone, Default)]
-pub struct Facts {
+pub(super) struct Facts {
     pub name: String,
     /// `None`: its plugin has no driver here.
     pub kind: Option<DriverKind>,
@@ -99,7 +99,7 @@ pub struct Facts {
     pub session_file: Option<PathBuf>,
 }
 
-pub fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
+pub(super) fn build(f: &Facts, shell: Shell) -> ResumeCommandResponse {
     let mut out = ResumeCommandResponse {
         shell: shell.name().to_owned(),
         cwd: f.cwd.display().to_string(),
@@ -396,7 +396,7 @@ fn is_claude_flavor(kind: Option<DriverKind>) -> bool {
 /// Whether `folder` (a name under `<config>/projects/`) is where the CLI keeps `cwd`'s
 /// sessions. The CLIs spell it differently — Claude Code `C--repo--crossagents-…`, CodeBuddy
 /// `c-Users-me-.crossagents-…` — so only letters and digits are compared, in any case.
-pub fn is_project_dir_of(folder: &str, cwd: &Path) -> bool {
+pub(super) fn is_project_dir_of(folder: &str, cwd: &Path) -> bool {
     let key = |s: &str| -> String {
         s.chars()
             .filter(char::is_ascii_alphanumeric)
@@ -408,7 +408,7 @@ pub fn is_project_dir_of(folder: &str, cwd: &Path) -> bool {
 
 /// `<config>/projects/*/<id>.jsonl`, for a Claude-flavoured CLI whose config directory is
 /// `config`.
-pub fn find_session_file(config: &Path, id: &str) -> Option<PathBuf> {
+pub(super) fn find_session_file(config: &Path, id: &str) -> Option<PathBuf> {
     let file = format!("{id}.jsonl");
     std::fs::read_dir(config.join("projects"))
         .ok()?
@@ -419,7 +419,7 @@ pub fn find_session_file(config: &Path, id: &str) -> Option<PathBuf> {
 
 /// The config directory a Claude-flavoured CLI uses with `env`: the account's, else the one
 /// the hub was started with, else the default under the user's home.
-pub fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<PathBuf> {
+pub(super) fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<PathBuf> {
     let (var, default) = match kind {
         // An account's own directory, never the person's own `~/.claude` / `~/.qoder`.
         DriverKind::ClaudeNative => ("CLAUDE_CONFIG_DIR", None),
@@ -443,7 +443,7 @@ pub fn claude_config_dir(kind: DriverKind, env: &[(String, String)]) -> Option<P
 
 /// The proxy the hub hands a CLI of `kind`: its own when it was started with one (children
 /// inherit it), else the system proxy it passes on (`crossagents_drivers::process::system_proxy_env`).
-pub fn proxy_env(kind: Option<DriverKind>) -> Vec<(String, String)> {
+pub(super) fn proxy_env(kind: Option<DriverKind>) -> Vec<(String, String)> {
     let own: Vec<(String, String)> = PROXIES
         .iter()
         .filter_map(|k| {

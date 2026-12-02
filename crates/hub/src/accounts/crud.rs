@@ -18,7 +18,7 @@ impl Accounts {
     /// its one account, if it is logged in and no account uses that home yet (label
     /// 「本机登录」). Claude, Codex and Qoder are not registered from their CLI's own
     /// directory: their accounts are CrossAgents' own.
-    pub async fn detect_defaults(&self) -> Result<(), CoreError> {
+    pub(crate) async fn detect_defaults(&self) -> Result<(), CoreError> {
         use futures::{StreamExt, stream::FuturesUnordered};
         let mut existing = self.store().list_accounts().await?;
         let mut probes = FuturesUnordered::new();
@@ -74,7 +74,7 @@ impl Accounts {
 
     /// Whether the hub may hold more than one account of `plugin`: `false` for a vendor that
     /// only has the machine's own login, and for a plugin without accounts.
-    pub fn multi_account(&self, plugin: &str) -> bool {
+    pub(crate) fn multi_account(&self, plugin: &str) -> bool {
         self.providers.get(plugin).is_some_and(|p| p.multi_account())
     }
 
@@ -105,7 +105,7 @@ impl Accounts {
     /// that account, whatever the agent names.
     /// `None` for a plugin that has no accounts (a custom ACP agent) or a provider with none
     /// yet.
-    pub async fn account_for(&self, agent: &Agent) -> Option<String> {
+    pub(crate) async fn account_for(&self, agent: &Agent) -> Option<String> {
         if self
             .providers
             .get(&agent.plugin)
@@ -122,7 +122,7 @@ impl Accounts {
     /// The account of `plugin` an agent without one of its own runs on: a logged-in one first
     /// (one that has not been read yet is read now), one that is not paused for risk before
     /// one that is; else the first of them. `None` when the provider has no account.
-    pub async fn preferred_account_id(&self, plugin: &str) -> Option<String> {
+    pub(crate) async fn preferred_account_id(&self, plugin: &str) -> Option<String> {
         if !self.providers.get(plugin)?.multi_account() {
             return self.machine_login_id(plugin).await;
         }
@@ -164,7 +164,7 @@ impl Accounts {
             .map(|a| a.id.clone())
     }
 
-    pub async fn create(&self, req: CreateAccountRequest) -> Result<Account, CoreError> {
+    pub(crate) async fn create(&self, req: CreateAccountRequest) -> Result<Account, CoreError> {
         let _creating = self.creating.lock().await;
         validate_slug(&req.id)?;
         let provider = self.provider(&req.provider)?.clone();
@@ -258,7 +258,7 @@ impl Accounts {
 
     /// Edits an account's display label and/or renames its id atomically, and for a relay
     /// account its endpoint, key and model list. A key that is left out stays as it is.
-    pub async fn update(&self, id: &str, req: UpdateAccountRequest) -> Result<Account, CoreError> {
+    pub(crate) async fn update(&self, id: &str, req: UpdateAccountRequest) -> Result<Account, CoreError> {
         let _creating = self.creating.lock().await;
         let current = self.store().get_account(id).await?;
         let new_id = req
@@ -403,7 +403,7 @@ impl Accounts {
 
     /// Forgets the account. Its files stay on disk, except a relay key, which goes. Nothing of
     /// the person's own directories is touched: no account lives there.
-    pub async fn remove(&self, id: &str) -> Result<(), CoreError> {
+    pub(crate) async fn remove(&self, id: &str) -> Result<(), CoreError> {
         let account = self.store().get_account(id).await.ok();
         self.store().delete_account(id).await?;
         if let Some(account) = account.filter(|a| a.api.is_some()) {

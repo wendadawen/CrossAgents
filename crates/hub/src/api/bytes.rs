@@ -1,5 +1,5 @@
 //! Byte endpoints for workspace files.
-use crate::api::{AppError, AppState, resolve_run};
+use crate::api::{AppError, AppState, MAX_RAW_FILE_BYTES, resolve_run};
 use axum::{
     Router,
     extract::{Path, Query, State},
@@ -12,9 +12,7 @@ use crossagents_orchestrator::files::{FileError, FilesScope, resolve_in_root};
 use serde::Deserialize;
 use std::{io::Read, path::Path as FsPath, sync::Arc};
 
-pub const MAX_RAW_FILE_BYTES: u64 = 64 * 1024 * 1024;
-
-pub fn router() -> Router<Arc<AppState>> {
+pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/agents/{key}/files/raw", get(agent_raw))
         .route("/v1/runs/{key}/files/raw", get(run_raw))

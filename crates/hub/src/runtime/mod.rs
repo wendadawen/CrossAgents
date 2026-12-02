@@ -2,37 +2,38 @@
 //! what happens inside a session into events.
 
 mod archive;
-pub mod collab;
+pub(crate) mod collab;
 mod controls;
 mod delivery;
-pub mod event_log;
+pub(crate) mod event_log;
 mod inbox;
 mod lifecycle;
-pub mod notice_loop;
+pub(crate) mod notice_loop;
 mod notices;
-pub mod replies;
-pub mod resume;
-pub mod rounds;
-pub mod routing;
-pub mod rules;
+mod replies;
+mod resume;
+pub(crate) mod rounds;
+mod routing;
+mod rules;
 mod stream;
-pub mod stream_rules;
-pub mod transcript;
+mod stream_rules;
+pub(crate) mod transcript;
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossagents_core::{
     Agent, AgentId, AgentKey, AgentStatus, AttachmentSupport, Capabilities, CoreError, EventBus,
-    EventKind, MessageId, MessageSource, SessionEvent, StopReason, Store,
+    EventKind, MessageId, SessionEvent, StopReason, Store,
 };
 use crossagents_plugins::PluginRegistry;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc};
 
 /// The agent config key that says its next session starts fresh ([`Runtime::renew`]). Unlike
 /// [`crossagents_core::CONTEXT_LOST`] it is not a warning: starting a round is not a loss.
@@ -42,11 +43,67 @@ use inbox::{ClientLog, Inbox};
 use lifecycle::Live;
 use notices::NoticeState;
 
-pub use inbox::{Delivery, SteerFailure};
-pub use lifecycle::{SessionExtras, SessionSetup};
+pub(crate) use inbox::{Delivery, SteerFailure};
+pub(crate) use lifecycle::{SessionExtras, SessionSetup};
 
-/// A message waiting for an agent outside the hub: id, sender, text.
-pub type Waiting = (MessageId, MessageSource, String);
+pub const URL_ENV: &str = "CROSSAGENTS_URL";
+pub const TOKEN_ENV: &str = "CROSSAGENTS_AGENT_TOKEN";
+
+/// Tokens identifying agents to the `/v1/me` API. One per live session. Kept in a file
+/// when given one: the tools of an agent taken over by the next hub keep their token.
+#[derive(Default)]
+pub struct AgentTokens {
+    by_token: RwLock<HashMap<String, AgentId>>,
+    file: Option<PathBuf>,
+}
+
+impl AgentTokens {
+    /// Tokens kept in `file`, starting with the ones a previous hub left there.
+    pub(crate) fn load(file: PathBuf) -> Self {
+        let by_token = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            by_token: RwLock::new(by_token),
+            file: Some(file),
+        }
+    }
+
+    fn save(&self, map: &HashMap<String, AgentId>) {
+        if let Some(file) = &self.file
+            && let Err(err) =
+                crate::write_private(file, &serde_json::to_string(map).unwrap_or_default())
+        {
+            tracing::warn!(error = %err, "cannot save agent tokens");
+        }
+    }
+
+    /// Issues a fresh token for `agent`, revoking its previous one.
+    pub async fn issue(&self, agent: AgentId) -> String {
+        let token = format!(
+            "ca-agent-{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut map = self.by_token.write().await;
+        map.retain(|_, id| *id != agent);
+        map.insert(token.clone(), agent);
+        self.save(&map);
+        token
+    }
+
+    /// Keeps only the tokens of `agents` (the ones still running).
+    pub(crate) async fn retain(&self, agents: &HashSet<AgentId>) {
+        let mut map = self.by_token.write().await;
+        map.retain(|_, id| agents.contains(id));
+        self.save(&map);
+    }
+
+    pub(crate) async fn agent(&self, token: &str) -> Option<AgentId> {
+        self.by_token.read().await.get(token).copied()
+    }
+}
 
 type LiveMap = Arc<Mutex<HashMap<AgentId, Arc<Live>>>>;
 
@@ -122,19 +179,19 @@ struct Channels {
 
 /// What a hub start found of the previous hub's agents (see [`Runtime::recover`]).
 #[derive(Debug, Default)]
-pub struct Recovery {
+pub(crate) struct Recovery {
     /// Taken over with their processes.
-    pub adopted: Vec<AgentId>,
+    pub(crate) adopted: Vec<AgentId>,
     /// Their running turn was lost and closed as `interrupted`.
-    pub interrupted: Vec<AgentId>,
+    pub(crate) interrupted: Vec<AgentId>,
     /// Messages that had not started and were queued again.
-    pub requeued: usize,
+    pub(crate) requeued: usize,
     /// Runtime hosts nobody claimed, stopped.
-    pub released: usize,
+    pub(crate) released: usize,
 }
 
 impl Runtime {
-    pub fn new(bus: Arc<EventBus>, plugins: PluginRegistry) -> Self {
+    pub(crate) fn new(bus: Arc<EventBus>, plugins: PluginRegistry) -> Self {
         Self {
             inner: Arc::new(RuntimeInner {
                 bus,
@@ -174,7 +231,7 @@ impl Runtime {
     }
 
     /// Returns the driver kind for `agent`.
-    pub async fn driver_kind(&self, agent: &Agent) -> Option<crossagents_core::DriverKind> {
+    pub(crate) async fn driver_kind(&self, agent: &Agent) -> Option<crossagents_core::DriverKind> {
         self.inner
             .plugins
             .driver(&agent.plugin, agent.driver.as_deref())
@@ -183,7 +240,7 @@ impl Runtime {
     }
 
     /// Records what each session's CLI version did (`crate::plugins::cli_runs`).
-    pub fn with_cli_runs(mut self, runs: Arc<crate::plugins::cli_runs::CliRuns>) -> Self {
+    pub(crate) fn with_cli_runs(mut self, runs: Arc<crate::plugins::cli_runs::CliRuns>) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("with_cli_runs must be called before sharing Runtime")
             .cli_runs = Some(runs);
@@ -209,7 +266,7 @@ impl Runtime {
         ))
     }
 
-    pub fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Self {
+    pub(crate) fn with_setup(mut self, setup: Arc<dyn SessionSetup>) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("with_setup must be called before sharing Runtime")
             .setup = Some(setup);
@@ -218,7 +275,7 @@ impl Runtime {
 
     /// How long a batch of notices waits: `quiet` after the latest, and at most `max` after
     /// the earliest. Defaults are 60s and 180s. Zero wakes on the next check.
-    pub fn with_notice_windows(self, quiet: Duration, max: Duration) -> Self {
+    pub(crate) fn with_notice_windows(self, quiet: Duration, max: Duration) -> Self {
         self.inner
             .notice_state
             .quiet_ms
@@ -230,7 +287,7 @@ impl Runtime {
         self
     }
 
-    pub fn plugins(&self) -> &PluginRegistry {
+    pub(crate) fn plugins(&self) -> &PluginRegistry {
         &self.inner.plugins
     }
 
@@ -242,14 +299,14 @@ impl Runtime {
         self.inner.locks.lock().await.entry(id).or_default().clone()
     }
 
-    pub async fn is_live(&self, id: AgentId) -> bool {
+    pub(crate) async fn is_live(&self, id: AgentId) -> bool {
         self.inner.live.lock().await.contains_key(&id)
     }
 
     /// What the agent's driver can do now: a live session's own
     /// declaration of the files it takes (ACP `promptCapabilities`) overrides the
     /// driver's static answer.
-    pub async fn capabilities(&self, agent: &Agent) -> Option<Capabilities> {
+    pub(crate) async fn capabilities(&self, agent: &Agent) -> Option<Capabilities> {
         let resolved = self.resolve_driver(agent).await.ok()?;
         let mut capabilities = resolved.driver.capabilities();
         if let Some(move_cwd) = self
@@ -278,7 +335,7 @@ impl Runtime {
     /// the kinds it does not take instead of passing a reference the agent cannot use.
     /// Starting an agent whose answer is still unknown (an ACP agent) is what a message
     /// with files would do anyway.
-    pub async fn attachment_support(
+    pub(crate) async fn attachment_support(
         &self,
         agent: &Agent,
     ) -> Result<Option<AttachmentSupport>, CoreError> {

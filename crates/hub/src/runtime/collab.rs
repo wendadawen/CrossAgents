@@ -2,7 +2,7 @@
 //! `crossagents mcp` server into every session, and the [`AgentHost`] the orchestrator
 //! uses to manage agents.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -14,71 +14,13 @@ use crossagents_core::{
 use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
 use crossagents_plugins::PluginRegistry;
-use tokio::sync::RwLock;
 
 use crate::runtime::{Runtime, SessionExtras, SessionSetup};
 
-pub const URL_ENV: &str = "CROSSAGENTS_URL";
-pub const TOKEN_ENV: &str = "CROSSAGENTS_AGENT_TOKEN";
-
-/// Tokens identifying agents to the `/v1/me` API. One per live session. Kept in a file
-/// when given one: the tools of an agent taken over by the next hub keep their token.
-#[derive(Default)]
-pub struct AgentTokens {
-    by_token: RwLock<HashMap<String, AgentId>>,
-    file: Option<PathBuf>,
-}
-
-impl AgentTokens {
-    /// Tokens kept in `file`, starting with the ones a previous hub left there.
-    pub fn load(file: PathBuf) -> Self {
-        let by_token = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Self {
-            by_token: RwLock::new(by_token),
-            file: Some(file),
-        }
-    }
-
-    fn save(&self, map: &HashMap<String, AgentId>) {
-        if let Some(file) = &self.file
-            && let Err(err) =
-                crate::write_private(file, &serde_json::to_string(map).unwrap_or_default())
-        {
-            tracing::warn!(error = %err, "cannot save agent tokens");
-        }
-    }
-
-    /// Issues a fresh token for `agent`, revoking its previous one.
-    pub async fn issue(&self, agent: AgentId) -> String {
-        let token = format!(
-            "ca-agent-{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        let mut map = self.by_token.write().await;
-        map.retain(|_, id| *id != agent);
-        map.insert(token.clone(), agent);
-        self.save(&map);
-        token
-    }
-
-    /// Keeps only the tokens of `agents` (the ones still running).
-    pub async fn retain(&self, agents: &std::collections::HashSet<AgentId>) {
-        let mut map = self.by_token.write().await;
-        map.retain(|_, id| agents.contains(id));
-        self.save(&map);
-    }
-
-    pub async fn agent(&self, token: &str) -> Option<AgentId> {
-        self.by_token.read().await.get(token).copied()
-    }
-}
+pub(crate) use super::{AgentTokens, TOKEN_ENV, URL_ENV};
 
 /// Mounts the collaboration MCP server into each agent session.
-pub struct CollabSetup {
+pub(crate) struct CollabSetup {
     pub tokens: Arc<AgentTokens>,
     pub accounts: Arc<crate::accounts::Accounts>,
     /// The plugins the hub knows: their descriptions' CLI floors and the drivers that report
@@ -317,7 +259,7 @@ fn instructions(
 }
 
 /// The hub as seen by the orchestrator.
-pub struct HubHost {
+pub(crate) struct HubHost {
     pub runtime: Arc<Runtime>,
     pub bus: Arc<EventBus>,
     pub accounts: Arc<crate::accounts::Accounts>,

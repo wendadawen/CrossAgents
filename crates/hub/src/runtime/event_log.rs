@@ -28,14 +28,14 @@ const PREFIX: &str = "events-";
 const SUFFIX: &str = ".jsonl";
 
 /// Appends events to today's file. Dropping it (at shutdown) ends the writer thread.
-pub struct EventLog {
+pub(crate) struct EventLog {
     tx: SyncSender<String>,
     dropped: AtomicU64,
 }
 
 impl EventLog {
     /// Starts the writer thread and removes files past [`KEEP_DAYS`].
-    pub fn spawn(dir: PathBuf) -> Arc<Self> {
+    pub(crate) fn spawn(dir: PathBuf) -> Arc<Self> {
         let (tx, rx) = sync_channel(QUEUE);
         let writer_dir = dir.clone();
         let spawned = std::thread::Builder::new()
@@ -49,11 +49,6 @@ impl EventLog {
             tx,
             dropped: AtomicU64::new(0),
         })
-    }
-
-    /// How many events were dropped because the writer could not keep up.
-    pub fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
     }
 }
 
@@ -86,13 +81,13 @@ impl EventSink for EventLog {
 }
 
 /// The file holding `date`'s events.
-pub fn file(dir: &Path, date: NaiveDate) -> PathBuf {
+pub(crate) fn file(dir: &Path, date: NaiveDate) -> PathBuf {
     dir.join(format!("{PREFIX}{}{SUFFIX}", date.format("%Y-%m-%d")))
 }
 
 /// The date in a name of ours, `events-YYYY-MM-DD.jsonl`; `None` for anything else, so a
 /// person's own files in `logs/` are never touched.
-pub fn date_of(name: &str) -> Option<NaiveDate> {
+pub(crate) fn date_of(name: &str) -> Option<NaiveDate> {
     let date = name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
     NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
 }

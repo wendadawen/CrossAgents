@@ -15,7 +15,7 @@ use super::{Runtime, publish};
 impl Runtime {
     /// Wakes agents whose pending batch window has elapsed, or who still have an immediate
     /// notice. Called on the reminder tick and after a restart.
-    pub async fn poll_notice_wakes(&self) -> Result<(), CoreError> {
+    pub(crate) async fn poll_notice_wakes(&self) -> Result<(), CoreError> {
         let _gate = self.inner.notice_state.gate.lock().await;
         let rows = self.store().list_pending_notices(None).await?;
         let mut by_agent: HashMap<AgentId, Vec<PendingNotice>> = HashMap::new();
@@ -394,7 +394,7 @@ impl Runtime {
     }
 
     /// Keeps `note` for the agent's next message (a newer note on the same topic replaces it).
-    pub async fn tell_later(&self, id: AgentId, topic: &str, note: String) {
+    pub(crate) async fn tell_later(&self, id: AgentId, topic: &str, note: String) {
         self.inner
             .notices
             .lock()
