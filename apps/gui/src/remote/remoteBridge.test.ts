@@ -310,3 +310,22 @@ test("401 during background status poll auto-removes host and cancelled dial doe
   await bridge2.remoteClient!.reconnectNow();
   assert.equal(bridge2.remoteClient!.getSnapshot().phase, "connecting");
 });
+
+test("destroy() detaches the browser lifecycle listeners", () => {
+  installMemoryStorage();
+  const added: Array<[string, unknown]> = [];
+  const removed: Array<[string, unknown]> = [];
+  const target = {
+    addEventListener: (type: string, fn: unknown) => void added.push([type, fn]),
+    removeEventListener: (type: string, fn: unknown) => void removed.push([type, fn]),
+  };
+  Object.defineProperty(globalThis, "window", { value: target, configurable: true });
+  try {
+    const bridge = createRemoteBridge("android", { autoConnect: false });
+    assert.equal(added.length > 0, true);
+    bridge.destroy();
+    assert.deepEqual(removed, added);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
