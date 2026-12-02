@@ -46,6 +46,22 @@ async fn persist_and_activate(
     Ok(remote.status())
 }
 
+pub(super) fn reject_self_link_pair(
+    remote_hub_id: Option<&str>,
+    local_hub_id: Option<&str>,
+) -> Result<(), String> {
+    let Some(remote_id) = remote_hub_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let Some(local_id) = local_hub_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    if remote_id.eq_ignore_ascii_case(local_id) {
+        return Err("不能使用配对码配对当前本机，请直接使用「一键连接本机」。".into());
+    }
+    Ok(())
+}
+
 async fn commit_link_pair(
     app: &AppHandle,
     remote: &Remote,
@@ -73,6 +89,11 @@ async fn commit_link_pair(
         .map_err(describe_failure)?;
     drop(_drain_guard);
     drop(child);
+
+    reject_self_link_pair(
+        info.hub_id.as_deref(),
+        crate::local_hub_switch::local_machine_hub_id().as_deref(),
+    )?;
 
     let pairing = Pairing {
         target,

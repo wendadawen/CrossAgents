@@ -158,6 +158,60 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       runningCount: 0,
       agents: [
         makeAgent("a-pro-1", "Pro-Coder", "优化 MacBook Pro 构建链路", "/Users/dev/pro-repo"),
+        makeAgent("a-lead-1", "Team-Lead", "多端统一时间线与架构重构专项任务", "/Users/dev/pro-repo"),
+      ],
+      works: [
+        {
+          id: "w-pro-1",
+          title: "多端统一时间线与架构重构专项任务",
+          repo: "/Users/dev/pro-repo",
+          lead: "a-lead-1",
+          team: ["a-lead-1", "a-pro-1"],
+          created_at: nowIso(),
+          updated_at: nowIso(),
+        },
+      ],
+      runs: [
+        {
+          origin_chat_id: null,
+          work_id: "w-pro-1",
+          continuation: null,
+          id: "r-pro-1",
+          title: "多端统一时间线与架构重构专项任务",
+          request: "完成多端同步引擎与团队顶栏统一优化",
+          planner: "a-lead-1",
+          status: "running",
+          config: {
+            worker: "a-pro-1",
+            reviewer: null,
+            auto_approve: false,
+            max_attempts: 3,
+            team: ["a-lead-1", "a-pro-1"],
+            policy: {
+              continuation: null,
+              plan_approval: "auto",
+              land: "auto",
+              human_ask: "wait",
+              ask_timeout_minutes: 30,
+              spawn: false,
+              max_agents: 2,
+              spawn_models: null,
+              approvals: "auto",
+            },
+          },
+          repo: "/Users/dev/pro-repo",
+          base_branch: "main",
+          branch: "ca/r-pro-1",
+          in_place: false,
+          mode: { kind: "worktree", keep: false },
+          error: null,
+          plan: [],
+          plan_attempts: 0,
+          checks: { state: "idle", results: [] },
+          landing: null,
+          created_at: nowIso(),
+          updated_at: nowIso(),
+        },
       ],
       // Open kind="notice" question must NOT inflate waitingCount.
       questions: [
@@ -276,7 +330,7 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       pid: 4242,
       home: "/Users/dev/.crossagents",
       started_at: nowIso(),
-      features: ["link", "devices", "terminal", "browser"],
+      features: ["git", "work", "apply", "link", "devices", "terminal", "browser"],
       machine: { os: host.os, hostname: host.hostname },
       summary: { waiting_count: host.waitingCount, running_count: host.runningCount },
     };
@@ -296,8 +350,47 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
       return jsonReply(200, infoPayload(host));
     }
     if (method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: host.agents });
-    if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: [] });
-    if (method === "GET" && path === "/v1/works") return jsonReply(200, { works: [] });
+    if (method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
+      const aid = decodeURIComponent(path.split("/")[3]);
+      const ag = host.agents.find((a) => a.id === aid) || host.agents[0];
+      return jsonReply(200, {
+        agent: ag,
+        driver: "claude-native",
+        capabilities: PLUGINS[0].capabilities,
+        delivery: { state: "idle", queued: 0 },
+        entries:
+          aid === "a-pro-1"
+            ? [
+                {
+                  kind: "notice",
+                  id: "n-startup-1",
+                  seq: 11,
+                  at: nowIso(),
+                  level: "warn",
+                  message: "MCP server startup warning: demo-server timed out",
+                },
+              ]
+            : [],
+        usage: null,
+        work_id: aid === "a-lead-1" ? "w-pro-1" : null,
+        team: aid === "a-lead-1" ? ["a-lead-1", "a-pro-1"] : [],
+        last_seq: 11,
+      });
+    }
+    if (method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: host.runs || [] });
+    if (method === "GET" && path === "/v1/works") return jsonReply(200, { works: host.works || [] });
+    if (method === "GET" && path.startsWith("/v1/works/") && path.split("/").length === 4) {
+      const wid = decodeURIComponent(path.split("/")[3]);
+      const work = (host.works || []).find((w) => w.id === wid);
+      if (!work) return jsonReply(404, { error: { code: "not_found", message: "work not found" } });
+      return jsonReply(200, { work, runs: (host.runs || []).filter((r) => r.work_id === wid), history: [] });
+    }
+    if (method === "GET" && path.startsWith("/v1/runs/") && path.split("/").length === 4) {
+      const rid = decodeURIComponent(path.split("/")[3]);
+      const run = (host.runs || []).find((r) => r.id === rid);
+      if (!run) return jsonReply(404, { error: { code: "not_found", message: "run not found" } });
+      return jsonReply(200, { run, tasks: [], handoffs: [] });
+    }
     if (method === "GET" && path === "/v1/questions") return jsonReply(200, { questions: host.questions });
     if (method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });
     if (method === "GET" && path === "/v1/quota") return jsonReply(200, QUOTA);
@@ -365,6 +458,17 @@ export const DESKTOP_TAURI_INIT_SCRIPT = `(() => {
           return buildConnectionState();
         case "connection_reconnect_host":
           return buildConnectionState();
+        case "connection_pair_code": {
+          const raw = String(args.code || "").trim();
+          if (raw.startsWith("ca1-")) {
+            const b64 = raw.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+            const payload = JSON.parse(atob(b64));
+            if (payload && payload.s === "self-secret") {
+              throw new Error("不能使用配对码配对当前本机，请直接使用「一键连接本机」。");
+            }
+          }
+          return buildConnectionState();
+        }
         case "local_hub_status":
           return {
             installed: true,

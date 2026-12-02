@@ -783,3 +783,12 @@ fn upsert_host_state_deduplicates_when_existing_hub_id_was_only_in_runtime_stats
     assert_eq!(remote.status().hosts.len(), 1);
     assert_eq!(remote.status().hosts[0].id, "dev-new");
 }
+
+#[test]
+fn self_link_pair_is_rejected_when_hub_id_matches_local_machine() {
+    use super::commands::reject_self_link_pair;
+    let err = reject_self_link_pair(Some("HUB-SELF-123"), Some(" hub-self-123 ")).unwrap_err();
+    assert!(err.contains("不能使用配对码配对当前本机"), "unexpected error: {err}");
+    assert!(reject_self_link_pair(Some("hub-remote-456"), Some("hub-self-123")).is_ok());
+    assert!(reject_self_link_pair(Some("hub-remote-456"), None).is_ok());
+}

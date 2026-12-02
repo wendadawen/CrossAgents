@@ -391,16 +391,35 @@
 @container app (max-width: 719px) {
   .chatHead {
     padding: 0 var(--space-1) 0 0;
-    gap: var(--space-1);
+    gap: 0;
   }
 
   .chatHead > :global(.ca-only-narrow) {
     display: inline-grid;
+    width: var(--space-6);
   }
 
   .chatHead :global(.v3-ib) {
-    width: var(--hit);
+    width: var(--space-6);
     height: var(--hit);
+  }
+
+  .chatHead :global(.v3-st) {
+    padding: 0 var(--space-1);
+    font-size: var(--text-xs);
+    max-width: 4.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chatHead :global(.ca-ctx) {
+    padding: 0 var(--space-1);
+    min-width: var(--space-6);
+  }
+
+  .chatHead :global(.ca-ctx-text) {
+    display: none;
   }
 
   .chatTitles :global(.ca-work-strip.inline) {

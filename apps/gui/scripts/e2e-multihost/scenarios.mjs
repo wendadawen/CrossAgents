@@ -195,6 +195,81 @@ export async function runDesktopTests(desktopUrl) {
     }
     console.log('[PASS] E2E Test 5 — Zero legacy copy across Home and all 4 canonical Settings pages');
 
+    // -------------------------------------------------------------------------
+    // Test 5b — Startup Warning Timeline Entry, Wide Team Header Zero-Truncation, and Self-Pairing Block
+    // -------------------------------------------------------------------------
+    await page.evaluate(`location.hash = "#/s/a-pro-1"`);
+    await waitUntil(
+      page,
+      'document.body.innerText.includes("MCP server startup warning: demo-server timed out")',
+      "Startup driver warning rendered on session timeline",
+    );
+
+    await page.evaluate(`location.hash = "#/work/w-pro-1"`);
+    await waitUntil(
+      page,
+      'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
+      "Wide team page rendered",
+    );
+    const wideTeamCheck = await page.evaluate(`(() => {
+      const topbar = document.querySelector(".topbar");
+      const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]
+        .find((el) => (el.textContent || "").includes("多端统一时间线与架构重构专项任务"));
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        topbarText: topbar?.innerText || "",
+        titleWidth: titleEl ? Math.round(titleEl.getBoundingClientRect().width) : 0,
+      };
+    })()`);
+    assert.equal(wideTeamCheck.overflow, false, "Wide team page must not overflow horizontally");
+    assert.equal(
+      wideTeamCheck.topbarText.includes("终止团队任务"),
+      false,
+      `终止团队任务 must stay inside ··· menu, not primary topbar: ${wideTeamCheck.topbarText}`,
+    );
+    assert.ok(wideTeamCheck.titleWidth >= 80, `Wide team topbar title crushed: width=${wideTeamCheck.titleWidth}`);
+
+    // Test self-pairing rejection on #/settings/hosts using a valid ca1- invite targeting local host
+    const selfCode = `ca1-${Buffer.from(
+      JSON.stringify({
+        e: "ab".repeat(32),
+        r: "https://relay.example./",
+        a: ["192.168.1.20:1"],
+        s: "self-secret",
+        h: "MacBook-Pro",
+        x: Math.floor(Date.now() / 1000) + 1800,
+      }),
+    ).toString("base64url")}`;
+    await page.evaluate(`location.hash = "#/settings/hosts"`);
+    await waitUntil(
+      page,
+      `[...document.querySelectorAll('button')].some((b) => b.textContent?.includes('配对新主机'))`,
+      "Add host pairing button visible on hosts page",
+    );
+    await page.evaluate(`(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('配对新主机'));
+      btn.click();
+    })()`);
+    await waitUntil(page, '!!document.querySelector(\'textarea[placeholder="ca1-…"]\')', "Pairing modal textarea visible");
+    await page.evaluate(`(() => {
+      const ta = document.querySelector('textarea[placeholder="ca1-…"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, ${JSON.stringify(selfCode)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitUntil(
+      page,
+      '!!document.querySelector(\'button[data-action="pair-code"]:not(:disabled)\')',
+      "Self-pair submit button enabled after valid ca1- preview",
+    );
+    await page.evaluate(`document.querySelector('button[data-action="pair-code"]').click()`);
+    await waitUntil(
+      page,
+      'document.body.innerText.includes("不能使用配对码配对当前本机")',
+      "Self-pairing rejection error rendered clearly",
+    );
+    console.log("[PASS] E2E Test 5b — Startup warning display, wide team header zero-truncation, and self-pairing rejection");
+
     assert.deepEqual(consoleErrors, [], `Unexpected Desktop console errors: ${consoleErrors.join(" | ")}`);
   } finally {
     await page.close();
@@ -207,7 +282,7 @@ export async function runMobileTest(androidUrl) {
     height: 844,
     mobile: true,
     noSandbox,
-    onConsoleError: () => {},
+    onConsoleError: (msg) => console.error("[mobile console.error]", msg),
   });
 
   try {
@@ -255,6 +330,42 @@ export async function runMobileTest(androidUrl) {
       `Mobile model picker menu must be opaque (alpha >= 0.95), got ${menuCheck.bg} (alpha=${menuCheck.alpha})`,
     );
     await saveShot(page, "ca-e2e-06-mobile-picker.png");
+
+    // Verify Narrow 390x844 Team page renders cleanly without topbar title crush or horizontal overflow
+    await page.evaluate(`location.hash = "#/work/w-pro-1"`);
+    await waitUntil(
+      page,
+      'Boolean(document.querySelector(".topbar")?.innerText?.includes("多端统一时间线与架构重构专项任务"))',
+      "Narrow 390px team page rendered",
+    );
+    const narrowTeamCheck = await page.evaluate(`(() => {
+      const topbar = document.querySelector(".topbar");
+      const titleEl = [...(topbar?.querySelectorAll("h1, h2, .ca-chat-titles, .title, button, span") || [])]
+        .find((el) => (el.textContent || "").includes("多端统一时间线与架构重构专项任务"));
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        topbarText: topbar?.innerText || "",
+        topbarWidth: topbar ? Math.round(topbar.getBoundingClientRect().width) : 0,
+        children: [...(topbar?.children || [])].map((c) => c.tagName + "." + c.className + "=" + Math.round(c.getBoundingClientRect().width)),
+        titleWidth: titleEl ? Math.round(titleEl.getBoundingClientRect().width) : 0,
+      };
+    })()`);
+    assert.equal(
+      narrowTeamCheck.overflow,
+      false,
+      `Narrow 390px team page overflowed: scrollW=${narrowTeamCheck.scrollW} > innerW=${narrowTeamCheck.innerW}`,
+    );
+    assert.equal(
+      narrowTeamCheck.topbarText.includes("终止团队任务"),
+      false,
+      `Narrow 390px topbar must not crowd primary bar with 终止团队任务: ${narrowTeamCheck.topbarText}`,
+    );
+    assert.ok(
+      narrowTeamCheck.titleWidth >= 120,
+      `Narrow 390px team title crushed: width=${narrowTeamCheck.titleWidth} (topbar=${narrowTeamCheck.topbarWidth}, children=${JSON.stringify(narrowTeamCheck.children)})`,
+    );
 
     // Trigger full revocation of all hosts -> verify clean return to PairingGate with notice & wiped store
     await page.evaluate(`window.__E2E_MOBILE__.revokeAll()`);

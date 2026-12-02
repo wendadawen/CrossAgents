@@ -561,6 +561,4 @@ html, body { overscroll-behavior: none; }
   .setting-line > .segmented > button { flex: 1 1 0; min-width: 0; padding: var(--space-1) var(--space-2); text-align: center; }
   .segmented button { white-space: normal; line-height: var(--leading-tight); }
   .guide-goals { grid-template-columns: minmax(0, 1fr); }
-
-
-
+}

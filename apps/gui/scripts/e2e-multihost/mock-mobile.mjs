@@ -147,14 +147,165 @@ export const MOBILE_TAURI_INIT_SCRIPT = `(() => {
               pid: 5151,
               home: "/Users/dev/.crossagents",
               started_at: nowIso(),
-              features: ["link", "devices"],
+              features: ["git", "work", "apply", "link", "devices"],
               machine: { os: "macos", hostname: "MacBook-Pro" },
               summary: { waiting_count: 0, running_count: 0 },
             });
           }
-          if (args.method === "GET" && path === "/v1/agents") return jsonReply(200, { agents: [] });
-          if (args.method === "GET" && path === "/v1/runs") return jsonReply(200, { runs: [] });
-          if (args.method === "GET" && path === "/v1/works") return jsonReply(200, { works: [] });
+          if (args.method === "GET" && path === "/v1/agents") {
+            return jsonReply(200, {
+              agents: [
+                {
+                  id: "a-lead-1",
+                  name: "Team-Lead",
+                  name_source: "chosen",
+                  topic: "多端统一时间线与架构重构专项任务",
+                  archived_at: null,
+                  plugin: "claude",
+                  driver: null,
+                  model: "claude-sonnet-4-5",
+                  home: "/Users/dev/pro-repo",
+                  cwd: "/Users/dev/pro-repo",
+                  config: {},
+                  status: "idle",
+                  created_at: nowIso(),
+                  updated_at: nowIso(),
+                },
+              ],
+            });
+          }
+          if (args.method === "GET" && path.startsWith("/v1/agents/") && path.endsWith("/transcript")) {
+            return jsonReply(200, {
+              agent: {
+                id: "a-lead-1",
+                name: "Team-Lead",
+                name_source: "chosen",
+                topic: "多端统一时间线与架构重构专项任务",
+                archived_at: null,
+                plugin: "claude",
+                driver: null,
+                model: "claude-sonnet-4-5",
+                home: "/Users/dev/pro-repo",
+                cwd: "/Users/dev/pro-repo",
+                config: {},
+                status: "idle",
+                created_at: nowIso(),
+                updated_at: nowIso(),
+              },
+              driver: "claude-native",
+              capabilities: PLUGINS[0].capabilities,
+              delivery: { state: "idle", queued: 0 },
+              entries: [],
+              usage: null,
+              work_id: "w-pro-1",
+              team: ["a-lead-1"],
+              last_seq: 1,
+            });
+          }
+          if (args.method === "GET" && path === "/v1/runs") {
+            return jsonReply(200, {
+              runs: [
+                {
+                  origin_chat_id: null,
+                  work_id: "w-pro-1",
+                  continuation: null,
+                  id: "r-pro-1",
+                  title: "多端统一时间线与架构重构专项任务",
+                  request: "完成多端同步引擎与团队顶栏统一优化",
+                  planner: "a-lead-1",
+                  status: "running",
+                  config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
+                  repo: "/Users/dev/pro-repo",
+                  base_branch: "main",
+                  branch: "ca/r-pro-1",
+                  in_place: false,
+                  mode: { kind: "worktree", keep: false },
+                  error: null,
+                  plan: [],
+                  plan_attempts: 0,
+                  checks: { state: "idle", results: [] },
+                  landing: null,
+                  created_at: nowIso(),
+                  updated_at: nowIso(),
+                },
+              ],
+            });
+          }
+          if (args.method === "GET" && path === "/v1/works") {
+            return jsonReply(200, {
+              works: [
+                {
+                  id: "w-pro-1",
+                  title: "多端统一时间线与架构重构专项任务",
+                  repo: "/Users/dev/pro-repo",
+                  lead: "a-lead-1",
+                  team: ["a-lead-1"],
+                  created_at: nowIso(),
+                  updated_at: nowIso(),
+                },
+              ],
+            });
+          }
+          if (args.method === "GET" && path === "/v1/works/w-pro-1") {
+            return jsonReply(200, {
+              work: { id: "w-pro-1", title: "多端统一时间线与架构重构专项任务", repo: "/Users/dev/pro-repo", lead: "a-lead-1", team: ["a-lead-1"], created_at: nowIso(), updated_at: nowIso() },
+              runs: [
+                {
+                  origin_chat_id: null,
+                  work_id: "w-pro-1",
+                  continuation: null,
+                  id: "r-pro-1",
+                  title: "多端统一时间线与架构重构专项任务",
+                  request: "完成多端同步引擎与团队顶栏统一优化",
+                  planner: "a-lead-1",
+                  status: "running",
+                  config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
+                  repo: "/Users/dev/pro-repo",
+                  base_branch: "main",
+                  branch: "ca/r-pro-1",
+                  in_place: false,
+                  mode: { kind: "worktree", keep: false },
+                  error: null,
+                  plan: [],
+                  plan_attempts: 0,
+                  checks: { state: "idle", results: [] },
+                  landing: null,
+                  created_at: nowIso(),
+                  updated_at: nowIso(),
+                },
+              ],
+              history: [],
+            });
+          }
+          if (args.method === "GET" && path === "/v1/runs/r-pro-1") {
+            return jsonReply(200, {
+              run: {
+                origin_chat_id: null,
+                work_id: "w-pro-1",
+                continuation: null,
+                id: "r-pro-1",
+                title: "多端统一时间线与架构重构专项任务",
+                request: "完成多端同步引擎与团队顶栏统一优化",
+                planner: "a-lead-1",
+                status: "running",
+                config: { worker: "a-lead-1", reviewer: null, auto_approve: false, max_attempts: 3, team: ["a-lead-1"], policy: { continuation: null, plan_approval: "auto", land: "auto", human_ask: "wait", ask_timeout_minutes: 30, spawn: false, max_agents: 2, spawn_models: null, approvals: "auto" } },
+                repo: "/Users/dev/pro-repo",
+                base_branch: "main",
+                branch: "ca/r-pro-1",
+                in_place: false,
+                mode: { kind: "worktree", keep: false },
+                error: null,
+                plan: [],
+                plan_attempts: 0,
+                checks: { state: "idle", results: [] },
+                landing: null,
+                created_at: nowIso(),
+                updated_at: nowIso(),
+              },
+              tasks: [],
+              handoffs: [],
+            });
+          }
           if (args.method === "GET" && path === "/v1/questions") return jsonReply(200, { questions: [] });
           if (args.method === "GET" && path === "/v1/plugins") return jsonReply(200, { plugins: PLUGINS });
           if (args.method === "GET" && path === "/v1/quota") return jsonReply(200, QUOTA);
