@@ -30,12 +30,12 @@ use crate::Paths;
 pub(crate) const NAMES: &[&str] = &["cargo"];
 
 /// `<home>/shims/<version>`: where this executable's shims are.
-pub fn dir(paths: &Paths) -> PathBuf {
+pub(crate) fn dir(paths: &Paths) -> PathBuf {
     paths.home.join("shims").join(env!("CARGO_PKG_VERSION"))
 }
 
 /// One shim file in `dir`: `cargo.exe` on Windows, `cargo` elsewhere.
-pub fn file(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn file(dir: &Path, name: &str) -> PathBuf {
     if cfg!(windows) {
         dir.join(format!("{name}.exe"))
     } else {
@@ -161,7 +161,7 @@ fn same_file(left: &Path, right: &Path) -> bool {
 
 /// The shim name `argv[0]` asks for, if any: `C:\…\cargo.exe` and `cargo` are `cargo`, in any
 /// case.
-pub fn invoked_as(argv0: &OsStr) -> Option<&'static str> {
+pub(crate) fn invoked_as(argv0: &OsStr) -> Option<&'static str> {
     let name = Path::new(argv0).file_name()?.to_string_lossy().into_owned();
     let stem = match name.to_lowercase().strip_suffix(".exe") {
         Some(_) => &name[..name.len() - 4],
@@ -188,7 +188,7 @@ const RUST_TOOLS: &[&str] = &[
 
 /// The real `name` on this process's `PATH`, skipping the directory the shim is in; for a
 /// Rust tool that `PATH` does not name, see [`real_in`].
-pub fn real(name: &str, skip: &Path) -> Option<PathBuf> {
+pub(crate) fn real(name: &str, skip: &Path) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     real_in(name, &path, skip)
 }

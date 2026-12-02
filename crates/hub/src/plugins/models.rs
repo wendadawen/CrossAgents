@@ -17,6 +17,7 @@ use crate::accounts::Accounts;
 pub(crate) struct ModelChoice {
     path: PathBuf,
     selections: RwLock<BTreeMap<String, ModelSelection>>,
+    write_lock: std::sync::Mutex<()>,
 }
 
 impl ModelChoice {
@@ -32,15 +33,14 @@ impl ModelChoice {
         Self {
             path,
             selections: RwLock::new(selections),
+            write_lock: std::sync::Mutex::new(()),
         }
     }
 
     /// The selection configured for `plugin` (defaults to [`ModelSelection::All`]).
     #[cfg(test)]
     pub(crate) fn selection(&self, plugin: &str) -> ModelSelection {
-        self.selections
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        crate::read_unpoisoned(&self.selections)
             .get(plugin)
             .cloned()
             .unwrap_or(ModelSelection::All)
@@ -67,21 +67,20 @@ impl ModelChoice {
             }
         };
 
-        let mut selections = self
-            .selections
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut next = selections.clone();
-        next.insert(plugin.to_owned(), normalized);
-        let text =
-            serde_json::to_string_pretty(&next).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let _write = crate::lock_unpoisoned(&self.write_lock);
+        let text = {
+            let selections = crate::read_unpoisoned(&self.selections);
+            let mut next = selections.clone();
+            next.insert(plugin.to_owned(), normalized.clone());
+            serde_json::to_string_pretty(&next).map_err(|e| CoreError::Storage(e.to_string()))?
+        };
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         crate::paths::write_atomic(&self.path, text.as_bytes()).map_err(|e| {
             CoreError::Storage(format!("cannot write {}: {e}", self.path.display()))
         })?;
-        *selections = next;
+        crate::write_unpoisoned(&self.selections).insert(plugin.to_owned(), normalized);
         Ok(())
     }
 
@@ -108,10 +107,7 @@ impl ModelChoice {
         all: &[String],
         manual: &HashSet<String>,
     ) -> ModelSelection {
-        if let Some(explicit) = self
-            .selections
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        if let Some(explicit) = crate::read_unpoisoned(&self.selections)
             .get(plugin)
             .cloned()
         {

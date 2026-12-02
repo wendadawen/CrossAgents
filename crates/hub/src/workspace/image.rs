@@ -65,7 +65,7 @@ impl ImageType {
     }
 
     /// Whether `bytes` start like this format (an SVG is text, so it is read as text).
-    fn matches(self, bytes: &[u8]) -> bool {
+    pub(crate) fn matches(self, bytes: &[u8]) -> bool {
         match self {
             Self::Png => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
             Self::Jpeg => bytes.starts_with(&[0xff, 0xd8, 0xff]),
@@ -77,11 +77,18 @@ impl ImageType {
             Self::Svg => looks_like_svg(bytes),
         }
     }
+
+    /// Detects a raster image format strictly from leading magic bytes.
+    pub(crate) fn sniff_binary(bytes: &[u8]) -> Option<Self> {
+        [Self::Png, Self::Jpeg, Self::Gif, Self::WebP, Self::Bmp]
+            .into_iter()
+            .find(|kind| kind.matches(bytes))
+    }
 }
 
 /// Whether `bytes` read as an SVG document: after an optional byte-order mark, whitespace,
 /// XML declaration, comments and doctype, the first element is `<svg`.
-fn looks_like_svg(bytes: &[u8]) -> bool {
+pub(crate) fn looks_like_svg(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(SNIFF)];
     let text = String::from_utf8_lossy(head).into_owned();
     let mut rest = text.trim_start_matches('\u{feff}').trim_start();

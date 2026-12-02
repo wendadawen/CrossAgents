@@ -81,6 +81,7 @@ pub(crate) struct WebPushService {
     key_pair: ES256KeyPair,
     public_key: String,
     subs: Mutex<Vec<PushSubscriptionRecord>>,
+    write_lock: Mutex<()>,
 }
 
 impl WebPushService {
@@ -112,6 +113,7 @@ impl WebPushService {
             key_pair,
             public_key,
             subs: Mutex::new(subs),
+            write_lock: Mutex::new(()),
         })
     }
 
@@ -123,8 +125,13 @@ impl WebPushService {
         self.home.join("web-push-subscriptions.json")
     }
 
-    fn save_subs(&self, subs: &[PushSubscriptionRecord]) {
-        if let Ok(bytes) = serde_json::to_vec_pretty(subs)
+    async fn save_subs(&self) {
+        let _write = self.write_lock.lock().await;
+        let bytes = {
+            let subs = self.subs.lock().await;
+            serde_json::to_vec_pretty(&*subs)
+        };
+        if let Ok(bytes) = bytes
             && let Err(err) = crate::paths::write_atomic(&self.subs_path(), &bytes)
         {
             tracing::warn!(error = %err, "web_push: cannot persist subscriptions");
@@ -144,46 +151,54 @@ impl WebPushService {
         }
         parse_subscription_keys(&endpoint, &p256dh, &auth)?;
 
-        let mut subs = self.subs.lock().await;
-        if let Some(existing) = subs.iter_mut().find(|s| s.endpoint == endpoint) {
-            existing.p256dh = p256dh;
-            existing.auth = auth;
-            existing.device_id = device_id;
-            existing.created_at = Utc::now();
-        } else {
-            subs.push(PushSubscriptionRecord {
-                endpoint,
-                p256dh,
-                auth,
-                device_id,
-                created_at: Utc::now(),
-            });
-            if subs.len() > MAX_SUBSCRIPTIONS {
-                let overflow = subs.len() - MAX_SUBSCRIPTIONS;
-                subs.drain(0..overflow);
+        let count = {
+            let mut subs = self.subs.lock().await;
+            if let Some(existing) = subs.iter_mut().find(|s| s.endpoint == endpoint) {
+                existing.p256dh = p256dh;
+                existing.auth = auth;
+                existing.device_id = device_id;
+                existing.created_at = Utc::now();
+            } else {
+                subs.push(PushSubscriptionRecord {
+                    endpoint,
+                    p256dh,
+                    auth,
+                    device_id,
+                    created_at: Utc::now(),
+                });
+                if subs.len() > MAX_SUBSCRIPTIONS {
+                    let overflow = subs.len() - MAX_SUBSCRIPTIONS;
+                    subs.drain(0..overflow);
+                }
             }
-        }
-        let count = subs.len();
-        self.save_subs(&subs);
+            subs.len()
+        };
+        self.save_subs().await;
         Ok(count)
     }
 
     pub(crate) async fn unsubscribe(&self, endpoint: &str) -> usize {
-        let mut subs = self.subs.lock().await;
-        let before = subs.len();
-        subs.retain(|s| s.endpoint != endpoint.trim());
-        if subs.len() != before {
-            self.save_subs(&subs);
+        let (changed, count) = {
+            let mut subs = self.subs.lock().await;
+            let before = subs.len();
+            subs.retain(|s| s.endpoint != endpoint.trim());
+            (subs.len() != before, subs.len())
+        };
+        if changed {
+            self.save_subs().await;
         }
-        subs.len()
+        count
     }
 
     pub(crate) async fn remove_device(&self, device_id: &str) {
-        let mut subs = self.subs.lock().await;
-        let before = subs.len();
-        subs.retain(|s| s.device_id.as_deref() != Some(device_id));
-        if subs.len() != before {
-            self.save_subs(&subs);
+        let changed = {
+            let mut subs = self.subs.lock().await;
+            let before = subs.len();
+            subs.retain(|s| s.device_id.as_deref() != Some(device_id));
+            subs.len() != before
+        };
+        if changed {
+            self.save_subs().await;
         }
     }
 
@@ -333,9 +348,15 @@ impl WebPushService {
         }
 
         if !gone_endpoints.is_empty() {
-            let mut subs = self.subs.lock().await;
-            subs.retain(|s| !gone_endpoints.contains(&s.endpoint));
-            self.save_subs(&subs);
+            let changed = {
+                let mut subs = self.subs.lock().await;
+                let before = subs.len();
+                subs.retain(|s| !gone_endpoints.contains(&s.endpoint));
+                subs.len() != before
+            };
+            if changed {
+                self.save_subs().await;
+            }
         }
 
         Ok((sent, failed))

@@ -73,6 +73,7 @@ pub(crate) struct VersionStanding {
 pub(crate) struct CliRuns {
     path: Option<PathBuf>,
     records: RwLock<BTreeMap<String, Record>>,
+    write_lock: std::sync::Mutex<()>,
 }
 
 fn key(plugin: &str, path: &str, version: &str) -> String {
@@ -92,6 +93,7 @@ impl CliRuns {
         Self {
             path: Some(path),
             records: RwLock::new(records),
+            write_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -101,6 +103,7 @@ impl CliRuns {
         Self {
             path: None,
             records: RwLock::new(BTreeMap::new()),
+            write_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -157,42 +160,52 @@ impl CliRuns {
     /// Clears stored `auth_required` self-check outcomes for `plugin` once any account finishes
     /// logging in, so stale auth banners disappear without forcing a manual re-check.
     pub(crate) fn clear_auth_required(&self, plugin: &str) -> bool {
-        let mut records = crate::write_unpoisoned(&self.records);
-        let mut changed = false;
-        for record in records.values_mut() {
-            if record.plugin == plugin
-                && record
-                    .last_self_check
-                    .as_ref()
-                    .is_some_and(|check| check.status == "auth_required")
-            {
-                record.last_self_check = None;
-                changed = true;
+        let changed = {
+            let mut records = crate::write_unpoisoned(&self.records);
+            let mut changed = false;
+            for record in records.values_mut() {
+                if record.plugin == plugin
+                    && record
+                        .last_self_check
+                        .as_ref()
+                        .is_some_and(|check| check.status == "auth_required")
+                {
+                    record.last_self_check = None;
+                    changed = true;
+                }
             }
-        }
+            changed
+        };
         if changed {
-            self.persist(&records);
+            self.persist();
         }
         changed
     }
 
     fn update(&self, plugin: &str, path: &str, version: &str, change: impl FnOnce(&mut Record)) {
-        let mut records = crate::write_unpoisoned(&self.records);
-        let record = records
-            .entry(key(plugin, path, version))
-            .or_insert_with(|| Record {
-                plugin: plugin.to_owned(),
-                path: path.to_owned(),
-                version: version.to_owned(),
-                ..Record::default()
-            });
-        change(record);
-        self.persist(&records);
+        {
+            let mut records = crate::write_unpoisoned(&self.records);
+            let record = records
+                .entry(key(plugin, path, version))
+                .or_insert_with(|| Record {
+                    plugin: plugin.to_owned(),
+                    path: path.to_owned(),
+                    version: version.to_owned(),
+                    ..Record::default()
+                });
+            change(record);
+        }
+        self.persist();
     }
 
-    fn persist(&self, records: &BTreeMap<String, Record>) {
+    fn persist(&self) {
         let Some(file) = &self.path else { return };
-        match serde_json::to_vec_pretty(records) {
+        let _write = crate::lock_unpoisoned(&self.write_lock);
+        let bytes = {
+            let records = crate::read_unpoisoned(&self.records);
+            serde_json::to_vec_pretty(&*records)
+        };
+        match bytes {
             Ok(bytes) => {
                 if let Err(err) = crate::paths::write_atomic(file, &bytes) {
                     tracing::warn!("cannot write {}: {err}", file.display());

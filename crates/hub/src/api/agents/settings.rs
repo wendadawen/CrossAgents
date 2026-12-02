@@ -11,7 +11,7 @@ use crossagents_api_types::{
 use crossagents_core::{Agent, AgentStatus, EventKind, Task};
 
 use super::super::{ApiResult, AppError, AppState};
-use super::{CURSOR_WINDOWS_GUARD_ERROR, resolve_agent_id};
+use super::{CURSOR_WINDOWS_GUARD_ERROR, apply_proxy_config, resolve_agent_id};
 
 /// `POST /v1/agents/{key}/settings`: which of Claude Code's settings the agent loads, and
 /// whether their hooks may run. Persists immediately and stops an idle session asynchronously
@@ -36,21 +36,7 @@ pub(in crate::api) async fn agent_settings(
         );
     };
     if let Some(proxy) = req.proxy {
-        match proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(raw) => {
-                let normalized = crossagents_drivers::process::normalize_proxy_url(raw)
-                    .ok_or_else(|| {
-                        let redacted = crossagents_drivers::process::redact_proxy_url(raw);
-                        AppError::bad_request(format!(
-                            "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
-                        ))
-                    })?;
-                config.insert("proxy".into(), normalized.into());
-            }
-            None => {
-                config.remove("proxy");
-            }
-        }
+        apply_proxy_config(config, proxy.as_deref())?;
     }
     if let Some(permission) = req.permission {
         if cfg!(windows)

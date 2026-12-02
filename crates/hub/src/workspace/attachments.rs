@@ -186,7 +186,7 @@ pub(crate) fn read_range(
     let meta = std::fs::metadata(&confined.abs).ok()?;
     let total_size = meta.len();
     let mut file = std::fs::File::open(&confined.abs).ok()?;
-    let mut head = [0u8; 64];
+    let mut head = [0u8; 4096];
     let head_len = file.read(&mut head).ok()?;
     let mime = sniff_with_path(&confined.abs, &head[..head_len]).to_owned();
 
@@ -250,7 +250,11 @@ pub(crate) fn sniff_with_path(path: &Path, head: &[u8]) -> &'static str {
             "gif" => return "image/gif",
             "webp" => return "image/webp",
             "bmp" => return "image/bmp",
-            "svg" => return "image/svg+xml",
+            "svg" => {
+                if crate::workspace::image::looks_like_svg(head) {
+                    return "image/svg+xml";
+                }
+            }
             "pdf" => return "application/pdf",
             "json" => return "application/json",
             "md" => return "text/markdown",
@@ -296,13 +300,11 @@ pub(crate) fn sniff_with_path(path: &Path, head: &[u8]) -> &'static str {
 
 /// The type of stored bytes, from their first bytes (the store keeps bytes only).
 pub(crate) fn sniff(bytes: &[u8]) -> &'static str {
+    if let Some(img) = crate::workspace::image::ImageType::sniff_binary(bytes) {
+        return img.content_type();
+    }
     match bytes {
-        [0x89, b'P', b'N', b'G', ..] => "image/png",
-        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
-        [b'G', b'I', b'F', b'8', ..] => "image/gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => "audio/wav",
-        [b'B', b'M', ..] => "image/bmp",
         [b'%', b'P', b'D', b'F', ..] => "application/pdf",
         [b'I', b'D', b'3', ..] => "audio/mpeg",
         [0xFF, b, ..] if (b & 0xE0) == 0xE0 => "audio/mpeg",
@@ -563,5 +565,38 @@ mod tests {
                 .0
                 .contains("base64")
         );
+    }
+
+    #[test]
+    fn rejects_svg_polyglots_and_enforces_full_png_gif_magic() {
+        let polyglot = b"<html><svg><script>alert(1)</script></svg></html>";
+        assert_eq!(sniff_with_path(Path::new("evil.svg"), polyglot), "text/plain");
+        assert_eq!(
+            sniff_with_path(
+                Path::new("ok.svg"),
+                b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+            ),
+            "image/svg+xml"
+        );
+
+        let home = tempfile::tempdir().unwrap();
+        let agent = AgentId::new();
+        let stored = store(
+            home.path(),
+            agent,
+            vec![upload("evil.svg", "image/svg+xml", polyglot)],
+        )
+        .unwrap();
+        let read_back = read(home.path(), agent, &stored[0].id).unwrap();
+        assert_eq!(read_back.mime, "text/plain");
+
+        // Truncated 4-byte PNG/GIF prefixes no longer sniff as images without extension.
+        assert_eq!(sniff(&[0x89, b'P', b'N', b'G']), "text/plain");
+        assert_eq!(
+            sniff(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+            "image/png"
+        );
+        assert_eq!(sniff(b"GIF8"), "text/plain");
+        assert_eq!(sniff(b"GIF89a..."), "image/gif");
     }
 }

@@ -15,9 +15,10 @@ use crossagents_orchestrator::workspace::worktree_env;
 use crossagents_orchestrator::{AgentHost, RouteDecision, RouteMode};
 use crossagents_plugins::PluginRegistry;
 
+use crate::collab::{TOKEN_ENV, URL_ENV};
 use crate::runtime::{Runtime, SessionExtras, SessionSetup};
 
-pub(crate) use super::{AgentTokens, TOKEN_ENV, URL_ENV};
+pub(crate) use super::AgentTokens;
 
 /// Mounts the collaboration MCP server into each agent session.
 pub(crate) struct CollabSetup {
@@ -442,8 +443,18 @@ impl AgentHost for HubHost {
     async fn usage_report(&self, run: Option<RunId>) -> Result<serde_json::Value, CoreError> {
         use crossagents_api_types::UsageGroup;
         let store = self.bus.store().as_ref();
-        let by_run = crate::workspace::usage::compute(store, UsageGroup::Run, &self.home).await?;
-        let by_agent = crate::workspace::usage::compute(store, UsageGroup::Agent, &self.home).await?;
+        let mut reports = crate::workspace::usage::compute_for_groups(
+            store,
+            &[UsageGroup::Run, UsageGroup::Agent],
+            &self.home,
+        )
+        .await?;
+        let by_agent = reports
+            .pop()
+            .ok_or_else(|| CoreError::Storage("missing agent usage".into()))?;
+        let by_run = reports
+            .pop()
+            .ok_or_else(|| CoreError::Storage("missing run usage".into()))?;
         let spent = match run {
             Some(run) => {
                 serde_json::to_value(by_run.rows.iter().find(|r| r.key == run.to_string()))

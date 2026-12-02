@@ -15,7 +15,7 @@ use crossagents_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ApiResult, AppError, AppState, VERSION};
+use super::{ApiResult, AppError, AppState};
 
 pub(super) async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
@@ -155,7 +155,7 @@ async fn build_hub_info(state: &AppState) -> HubInfo {
     let (hub_id, hub_name) = effective_hub_identity(&state.home);
     HubInfo {
         hub_id,
-        version: VERSION.into(),
+        version: crate::VERSION.into(),
         commit: option_env!("CROSSAGENTS_COMMIT").map(str::to_owned),
         debug: cfg!(debug_assertions),
         api: API_VERSION.into(),

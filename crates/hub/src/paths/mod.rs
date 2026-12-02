@@ -113,6 +113,8 @@ impl Paths {
 /// renamed over `path`. On Windows the rename replaces an existing file (MoveFileEx with
 /// MOVEFILE_REPLACE_EXISTING); a reader holding the old file open can make it fail for a
 /// moment, so it is retried briefly.
+static ATOMIC_TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -120,8 +122,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name to write"))?
         .to_string_lossy();
-    // The process id keeps two writers from sharing one temporary file.
-    let temporary = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+    let seq = ATOMIC_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // The process id and monotonic counter keep concurrent writers from colliding on one temporary file.
+    let temporary = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
     let result = (|| {
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(bytes)?;

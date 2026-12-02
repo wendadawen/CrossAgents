@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, bail};
 use clap::{Args, ValueEnum};
 use crossagents_api_types::{
     Account, AccountStatus, Agent, CreateAccountRequest, CreateAgentRequest, ListAccountsResponse,
-    ListAgentsResponse, ModelInfo, SendMessageRequest,
+    ListAgentsResponse, ModelInfo, SendMessageRequest, SendMessageResponse,
 };
 
 use super::Context;
@@ -216,7 +216,7 @@ pub async fn run(ctx: &Context, args: SetupArgs) -> Result<()> {
     if args.skip_test || !prompt.confirm(&format!("Send {worker} a test message"))? {
         println!("skipped");
     } else if let Some((_, worker_id)) = agents_by_name.iter().find(|(n, _)| n == &worker) {
-        let resp: serde_json::Value = client
+        let resp: SendMessageResponse = client
             .post(
                 &format!("/v1/agents/{worker_id}/messages"),
                 &SendMessageRequest {

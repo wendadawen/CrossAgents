@@ -50,14 +50,12 @@ use notices::NoticeState;
 pub(crate) use inbox::{Delivery, SteerFailure};
 pub(crate) use lifecycle::{SessionExtras, SessionSetup};
 
-pub const URL_ENV: &str = "CROSSAGENTS_URL";
-pub const TOKEN_ENV: &str = "CROSSAGENTS_AGENT_TOKEN";
-
 /// Tokens identifying agents to the `/v1/me` API. One per live session. Kept in a file
 /// when given one: the tools of an agent taken over by the next hub keep their token.
 #[derive(Default)]
 pub struct AgentTokens {
     by_token: RwLock<HashMap<String, AgentId>>,
+    write_lock: Mutex<()>,
     file: Option<PathBuf>,
 }
 
@@ -70,15 +68,19 @@ impl AgentTokens {
             .unwrap_or_default();
         Self {
             by_token: RwLock::new(by_token),
+            write_lock: Mutex::new(()),
             file: Some(file),
         }
     }
 
-    fn save(&self, map: &HashMap<String, AgentId>) {
-        if let Some(file) = &self.file
-            && let Err(err) =
-                crate::write_private(file, &serde_json::to_string(map).unwrap_or_default())
-        {
+    async fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let _write = self.write_lock.lock().await;
+        let text = {
+            let map = self.by_token.read().await;
+            serde_json::to_string(&*map).unwrap_or_default()
+        };
+        if let Err(err) = crate::write_private(file, &text) {
             tracing::warn!(error = %err, "cannot save agent tokens");
         }
     }
@@ -90,18 +92,22 @@ impl AgentTokens {
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        let mut map = self.by_token.write().await;
-        map.retain(|_, id| *id != agent);
-        map.insert(token.clone(), agent);
-        self.save(&map);
+        {
+            let mut map = self.by_token.write().await;
+            map.retain(|_, id| *id != agent);
+            map.insert(token.clone(), agent);
+        }
+        self.save().await;
         token
     }
 
     /// Keeps only the tokens of `agents` (the ones still running).
     pub(crate) async fn retain(&self, agents: &HashSet<AgentId>) {
-        let mut map = self.by_token.write().await;
-        map.retain(|_, id| agents.contains(id));
-        self.save(&map);
+        {
+            let mut map = self.by_token.write().await;
+            map.retain(|_, id| agents.contains(id));
+        }
+        self.save().await;
     }
 
     pub(crate) async fn agent(&self, token: &str) -> Option<AgentId> {
