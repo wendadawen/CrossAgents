@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   rust:
-    name: Rust Check, Clippy, Hub & Android Tests
+    name: Rust Check, Clippy, Hub & WASM Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -55,13 +55,11 @@ jobs:
           cargo test -p crossagents-hub --lib compute_hub_summary --locked
           cargo test -p crossagents-hub --test hub_purify --test devices --locked
 
-      - name: Android native pool & WASM tests
-        run: |
-          cargo test --manifest-path apps/android/src-tauri/Cargo.toml
-          cargo test --manifest-path apps/android/wasm/Cargo.toml
+      - name: WASM protocol & HTTP/1.1 tests
+        run: cargo test --manifest-path apps/android/wasm/Cargo.toml
 
   tauri-desktop:
-    name: Desktop Tauri Check & Multi-Hub Pool Tests
+    name: Desktop & Android Tauri Check & Pool Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -71,6 +69,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            pkg-config \
+            libglib2.0-dev \
             libwebkit2gtk-4.1-dev \
             libgtk-3-dev \
             libayatana-appindicator3-dev \
@@ -84,13 +84,23 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/gui/src-tauri
+          workspaces: |
+            apps/gui/src-tauri
+            apps/android/src-tauri
+
+      - name: Prepare frontendDist directories for Tauri compile context
+        run: |
+          mkdir -p apps/gui/dist-tauri apps/gui/dist-android
+          touch apps/gui/dist-tauri/index.html apps/gui/dist-android/index.html
 
       - name: Desktop Tauri check
         run: cargo check --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
 
       - name: Desktop Tauri multi-host pool tests
         run: cargo test --manifest-path apps/gui/src-tauri/Cargo.toml --features bundled-hub --locked
+
+      - name: Android native multi-session pool tests
+        run: cargo test --manifest-path apps/android/src-tauri/Cargo.toml
 
   gui:
     name: GUI Typecheck, Unit/Remote Tests, Builds & E2E
