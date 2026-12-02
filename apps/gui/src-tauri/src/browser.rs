@@ -301,7 +301,7 @@ pub async fn browser_screenshot(app: AppHandle, id: u32) -> Result<Value, String
         let bytes = capture_windows(tab).await?;
         #[cfg(target_os = "macos")]
         let bytes = capture_macos(tab).await?;
-        return Ok(serde_json::json!({ "base64": STANDARD.encode(bytes), "mime": "image/png" }));
+        Ok(serde_json::json!({ "base64": STANDARD.encode(bytes), "mime": "image/png" }))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {

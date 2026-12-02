@@ -111,19 +111,19 @@ mod tests {
     #[async_trait]
     impl Store for MemStore {
         async fn insert_agent(&self, _: &Agent) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn get_agent(&self, _: &AgentKey) -> Result<Agent, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn list_agents(&self) -> Result<Vec<Agent>, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn delete_agent(&self, _: AgentId) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn update_agent_status(&self, _: AgentId, _: AgentStatus) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn append_event(&self, kind: EventKind) -> Result<Event, CoreError> {
             tokio::task::yield_now().await;
@@ -146,40 +146,40 @@ mod tests {
             Ok(self.events.lock().unwrap().len() as u64)
         }
         async fn insert_run(&self, _: &Run) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn get_run(&self, _: RunId) -> Result<Run, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn list_runs(&self) -> Result<Vec<Run>, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn update_run(&self, _: &Run) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn insert_task(&self, _: &Task) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn get_task(&self, _: TaskId) -> Result<Task, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn list_tasks(&self, _: RunId) -> Result<Vec<Task>, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn update_task(&self, _: &Task) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn insert_account(&self, _: &crate::Account) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn get_account(&self, _: &str) -> Result<crate::Account, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn list_accounts(&self) -> Result<Vec<crate::Account>, CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
         async fn delete_account(&self, _: &str) -> Result<(), CoreError> {
-            unimplemented!()
+            unreachable!("unused in bus test")
         }
     }
 
@@ -222,15 +222,13 @@ mod tests {
         let mut rx = bus.subscribe();
         let count = 2000usize;
         let reader = tokio::spawn(async move {
-            let mut expected = 1u64;
-            for _ in 0..count {
+            for expected in 1..=(count as u64) {
                 let ev = rx.recv().await.unwrap();
                 assert_eq!(
                     ev.seq, expected,
                     "EventBus broadcast out of order: expected seq {expected}, got {}",
                     ev.seq
                 );
-                expected += 1;
             }
         });
         let mut handles = Vec::with_capacity(count);

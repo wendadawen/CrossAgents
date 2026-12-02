@@ -365,7 +365,7 @@ impl Remote {
     /// in place without creating duplicates. When `activate` is true, also switches
     /// `active_host_id` to `host_id`.
     /// Returns `(updated_pairing, active_changed, route_changed, is_active)`.
-    pub(crate) fn update_direct_host_state(
+    pub(super) fn update_direct_host_state(
         &self,
         host_id: &str,
         raw_url: &str,

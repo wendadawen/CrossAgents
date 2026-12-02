@@ -481,7 +481,7 @@ async fn recover_conflict_and_reissue(
         return Err(active_err());
     }
     let payload = list_resp.json::<ListDevicesPayload>().await.map_err(|_| active_err())?;
-    let colliding = find_colliding_device(&payload.devices, client_name).ok_or_else(&active_err)?;
+    let colliding = find_colliding_device(&payload.devices, client_name).ok_or_else(active_err)?;
     if !should_replace_colliding_device(colliding, client_os(), stale_device_id, time::OffsetDateTime::now_utc()) {
         return Err(active_err());
     }

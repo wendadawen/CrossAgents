@@ -24,6 +24,7 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchCdpBrowser } from "./cdp-browser.mjs";
 import {
+  assertNoLegacyCopy,
   SAMPLE_PYTHON_SOURCE,
   verifyApiVersionMismatchRecovery,
   verifySessionUxAndFloatingViewer,
@@ -439,16 +440,6 @@ async function startGuiProxyServer(hubPort, hubToken, { overrideApiVersion } = {
   };
 }
 
-function assertNoLegacyCopy(text, context) {
-  for (const banned of ["中心", "远端执行节点", "满血", "这一轮", "收起分类", "展开分类", "主机与连接", "当前主机与设备"]) {
-    assert.equal(
-      text.includes(banned),
-      false,
-      `[${context}] Rendered DOM must not contain legacy copy '${banned}'`,
-    );
-  }
-}
-
 async function waitUntil(page, expr, label, timeoutMs = 15_000, consoleErrors = []) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -750,6 +741,7 @@ async function runTest2LiveSseRevocation(hub) {
 /** Test 3 — Real Headless Chrome DOM (Desktop 1280x800 + Mobile 390x844) against REAL Hub */
 async function runTest3RealChromeDom(hub, initialInfo, agent) {
   const uiSrv = await startGuiProxyServer(hub.port, hub.token);
+  try {
   const consoleErrors = [];
   const page = await launchCdpBrowser({
     width: 1280,
@@ -1062,6 +1054,8 @@ async function runTest3RealChromeDom(hub, initialInfo, agent) {
     );
   } finally {
     await phone.close();
+  }
+  } finally {
     await uiSrv.close();
   }
 }

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 
+export function assertNoLegacyCopy(text, context) {
+  for (const banned of ["中心", "远端执行节点", "满血", "这一轮", "收起分类", "展开分类", "主机与连接", "当前主机与设备"]) {
+    assert.equal(text.includes(banned), false, `[${context}] Rendered DOM must not contain legacy copy '${banned}'`);
+  }
+}
+
 export const SAMPLE_PYTHON_SOURCE = [
   "def demo_fold(items):",
   "    total = 0",
@@ -81,8 +87,8 @@ export async function verifySessionUxAndFloatingViewer(page, waitUntil, consoleE
   await page.evaluate(`document.querySelector('button[aria-label="放大"]').click()`);
   await waitUntil(
     page,
-    '!!document.querySelector(\'[role="dialog"][aria-label="文件查看器"]\')',
-    "Floating FileViewer opened",
+    '!!document.querySelector(\'[role="dialog"][aria-label="文件查看器"] button[aria-label="折叠第 1 行"]\')',
+    "Floating FileViewer opened and loaded sample.py with line-1 fold chevron",
     10_000,
     consoleErrors,
   );

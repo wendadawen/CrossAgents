@@ -192,17 +192,17 @@ pub(super) fn normalize_saved(mut saved: Saved) -> Saved {
         if !seen_ids.insert(host.id.clone()) {
             continue;
         }
-        if let Some(hub_id) = host.hub_id.clone() {
-            if !seen_hub_ids.insert(hub_id.clone()) {
-                if host.id == active_wanted
-                    && let Some(pos) = deduped
-                        .iter()
-                        .position(|h: &super::types::SavedHost| h.hub_id.as_deref() == Some(&hub_id))
-                {
-                    deduped[pos] = host;
-                }
-                continue;
+        if let Some(hub_id) = host.hub_id.clone()
+            && !seen_hub_ids.insert(hub_id.clone())
+        {
+            if host.id == active_wanted
+                && let Some(pos) = deduped
+                    .iter()
+                    .position(|h: &super::types::SavedHost| h.hub_id.as_deref() == Some(&hub_id))
+            {
+                deduped[pos] = host;
             }
+            continue;
         }
         deduped.push(host);
     }
