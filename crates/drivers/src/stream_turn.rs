@@ -71,6 +71,7 @@ pub struct TextEmissionTracker {
 }
 
 impl TextEmissionTracker {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }

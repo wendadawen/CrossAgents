@@ -36,6 +36,7 @@ pub const KEY: &str = "allow_hooks";
 
 /// Passed as `--settings` while hooks are off. Top-level settings merge, so naming only
 /// `disableAllHooks` replaces nothing else the agent configured.
+#[cfg(test)]
 pub const DISABLED_SETTINGS: &str = r#"{"disableAllHooks":true}"#;
 
 /// Whether this agent may run hooks. Absent, `null`, or anything that is not `true` means
@@ -45,6 +46,7 @@ pub fn allowed(config: &Value) -> bool {
 }
 
 /// The launch arguments that keep hooks off; empty when they are allowed.
+#[cfg(test)]
 pub fn args(allow: bool) -> Vec<String> {
     if allow {
         Vec::new()

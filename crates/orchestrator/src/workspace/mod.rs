@@ -13,13 +13,17 @@ use async_trait::async_trait;
 use crossagents_core::{CoreError, LandMode};
 
 pub use git::GitWorkspaces;
-pub(crate) use git::{NEVER_ADDED, author_args, without_ai_attribution};
+pub(crate) use git::{NEVER_ADDED, author_args};
+#[cfg(test)]
+pub(crate) use git::without_ai_attribution;
 pub use targets::worktree_env;
 pub(crate) use targets::{
     SHARED_TARGETS, build_cache_size, prune_all_targets, prune_run_targets,
-    remove_run_build_dirs, remove_run_targets_except, remove_target, target_dir, worktree_dirs,
-    worktree_path, worktree_run_env,
+    remove_run_build_dirs, remove_run_targets_except, remove_target, worktree_path,
+    worktree_run_env,
 };
+#[cfg(test)]
+pub(crate) use targets::{target_dir, worktree_dirs};
 
 /// Isolated working copies for a run and its tasks.
 #[async_trait]

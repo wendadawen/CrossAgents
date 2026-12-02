@@ -476,9 +476,10 @@ async fn in_place_git_lead_is_never_misclassified_across_lifecycle() {
         }
     }
 
-    let (home, store, _ws, orchestrator, work, mut run, task, _ann, _bob) =
+    let (home, store, _ws, orchestrator, work, mut run, mut task, _ann, _bob) =
         setup_team_fixture(false).await;
-    store.delete_task(task.id).await.unwrap();
+    task.status = TaskStatus::Cancelled;
+    store.update_task(&task).await.unwrap();
     run.mode = crossagents_core::RunMode::in_place(crossagents_core::WorkspaceVcs::Git);
     run.in_place = false;
     run.branch = String::new();

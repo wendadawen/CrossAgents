@@ -86,16 +86,22 @@ impl Orchestrator {
                 (run, head)
             };
             self.require_run_checks(&run, "run_land").await?;
-            let _guard = self.lock(run.id).await;
-            let mut run = self.store.get_run(run.id).await?;
-            if let Some(outcome) = self.ready_to_land(&mut run).await? {
-                return Ok(json(outcome));
-            }
-            if self.head_of(&run).await? != checked {
-                continue;
-            }
-            let verified = brief::verification(&run);
-            let mut out = json(self.merge_run(run, mode, &caller.name, message).await?);
+            let (verified, outcome, landed_ids) = {
+                let _guard = self.lock(run.id).await;
+                let mut run = self.store.get_run(run.id).await?;
+                if let Some(outcome) = self.ready_to_land(&mut run).await? {
+                    return Ok(json(outcome));
+                }
+                if self.head_of(&run).await? != checked {
+                    continue;
+                }
+                let verified = brief::verification(&run);
+                let (outcome, landed_ids) =
+                    self.merge_run(run, mode, &caller.name, message).await?;
+                (verified, outcome, landed_ids)
+            };
+            self.dismiss_landed_notices(&landed_ids).await?;
+            let mut out = json(outcome);
             out["checks"] = verified.into();
             return Ok(out);
         }
@@ -117,6 +123,21 @@ impl Orchestrator {
     /// the run's worker and landing waits for it. `message` is the
     /// landing commit's, as the lead wrote it to the project's rules; none gets the hub's.
     /// The project's checks are not run: the person lands from the run page regardless.
+    async fn dismiss_landed_notices(&self, landed_ids: &[RunId]) -> Result<(), CoreError> {
+        if landed_ids.is_empty() {
+            return Ok(());
+        }
+        for item in self.store.list_human_items(true).await? {
+            if item.run_id.is_some_and(|id| landed_ids.contains(&id))
+                && item.kind == HumanItemKind::Notice
+                && item.text.contains(AWAITING_LAND)
+            {
+                self.dismiss_human(&item.id).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn land(
         &self,
         id: RunId,
@@ -127,16 +148,7 @@ impl Orchestrator {
         let (outcome, landed_ids) = self.land_locked(id, mode, by, message).await?;
         // The closing note asked the person to land; dismiss outside the run/work locks to
         // preserve `card lock -> run lock` order.
-        if !landed_ids.is_empty() {
-            for item in self.store.list_human_items(true).await? {
-                if item.run_id.is_some_and(|id| landed_ids.contains(&id))
-                    && item.kind == HumanItemKind::Notice
-                    && item.text.contains(AWAITING_LAND)
-                {
-                    self.dismiss_human(&item.id).await?;
-                }
-            }
-        }
+        self.dismiss_landed_notices(&landed_ids).await?;
         // What landed is on the base now: a finished run's checkout goes (cleanup_after_land),
         // out of the run's locks, which the cleanup takes itself.
         if matches!(outcome, LandOutcome::Landed(_)) {
