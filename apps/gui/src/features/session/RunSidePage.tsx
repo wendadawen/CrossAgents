@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
 import type { LandPolicy } from "@bindings/LandPolicy";
@@ -8,52 +8,10 @@ import type { Task } from "@bindings/Task";
 import { ApiError, api, errorText } from "../../api";
 import { patchWorkInCache, upsertAgentInCache, usePlugins } from "../../hub";
 import { failureText, resetBody } from "../../lib/continuation";
-import { openTool } from "../../panes";
 import { applyPermission } from "../../permissionPicks";
-import { isRunActive, stopProjectRun, useStoppingRun } from "../../runTree";
 import { createAgentOn, createTeammate } from "../../teamAgents";
-import { RunNeedsView, RunSideView, StopRunButtonView } from "./RunSidePanel";
+import { RunNeedsView, RunSideView } from "./RunSidePanel";
 import { TeamPanelView } from "./TeamPanel";
-
-/** Explicit 1-click button to cancel an active project run with immediate optimistic feedback. */
-export function StopRunButton({
-  run,
-  compact = false,
-  onStopped,
-  onError,
-}: {
-  run: Run;
-  compact?: boolean;
-  onStopped?: () => void;
-  onError?: (message: string) => void;
-}) {
-  const stopping = useStoppingRun(run.id);
-  const [error, setError] = useState<string>();
-  const active = isRunActive(run.status);
-
-  async function stop() {
-    if (stopping) return;
-    setError(undefined);
-    try {
-      await stopProjectRun(run.id);
-      onStopped?.();
-    } catch (err) {
-      const msg = errorText(err);
-      setError(msg);
-      onError?.(msg);
-    }
-  }
-
-  return (
-    <StopRunButtonView
-      active={active}
-      stopping={stopping}
-      compact={compact}
-      error={error}
-      onStop={() => void stop()}
-    />
-  );
-}
 
 /** Team management panel connected to hub mutations and caches. */
 export function TeamPanel({
@@ -169,8 +127,6 @@ export function RunSide({
   picker?: ReactNode;
   selectedTask?: string;
 }) {
-  const [cancelError, setCancelError] = useState<string>();
-  useEffect(() => setCancelError(undefined), [run.id, run.status]);
   return (
     <RunSideView
       run={run}
@@ -179,8 +135,6 @@ export function RunSide({
       asks={asks}
       picker={picker}
       selectedTask={selectedTask}
-      cancelError={cancelError}
-      stopButton={<StopRunButton run={run} compact onError={setCancelError} />}
       teamPanel={
         <TeamPanel
           workId={run.work_id}
@@ -194,7 +148,6 @@ export function RunSide({
       }
       onContinue={() => resetContinuation(run.id)}
       onSavePolicy={(body) => savePolicy(run.id, body)}
-      onOpenChanges={() => openTool("graph", { run: run.id })}
     />
   );
 }

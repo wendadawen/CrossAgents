@@ -3,6 +3,7 @@ import type { LiveTurn } from "../../liveTurn";
 import type { ToolDetailHook } from "./types";
 
 type SideSlotValue = {
+  hasSide: boolean;
   narrow: boolean;
   open: boolean;
   toggle: () => void;
@@ -11,11 +12,12 @@ type SideSlotValue = {
 };
 
 export const SideSlot = createContext<SideSlotValue>({
+  hasSide: false,
   narrow: false,
   open: false,
   toggle: () => {},
   canShowRail: false,
-  railLabel: "信息栏",
+  railLabel: "团队",
 });
 
 export const useSideSlot = () => useContext(SideSlot);

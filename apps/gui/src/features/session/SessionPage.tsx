@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
+import type { Run } from "@bindings/Run";
 import { CiteContext } from "../../views/SessionMessage";
-import { StopRunButton, TeamPanel } from "./RunSidePage";
+import { TeamPanel } from "./RunSidePage";
 import { SessionBody } from "./SessionBody";
 import { SessionDock } from "./SessionDock";
 import { SessionHeader } from "./SessionHeader";
@@ -19,8 +20,8 @@ import "../../views/sessiontools.css";
  */
 export function SessionPage({
   name,
-  onClose,
-  onClosePane,
+  activeRun,
+  onRunStopped,
   questionId,
   focusMessageId,
   focusSegment,
@@ -32,11 +33,11 @@ export function SessionPage({
   rounds,
 }: {
   name: string;
+  activeRun?: Run;
+  onRunStopped?: () => void;
   questionId?: string;
   focusMessageId?: string;
   focusSegment?: string;
-  onClose?: () => void;
-  onClosePane?: () => void;
   head?: HeaderExtras;
   top?: ReactNode;
   bottom?: ReactNode;
@@ -44,7 +45,7 @@ export function SessionPage({
   sideLabel?: string;
   rounds?: RoundMark[];
 }) {
-  const data = useSessionData(name);
+  const data = useSessionData(name, activeRun, onRunStopped);
   const [cite, setCite] = useState<{ n: number; text: string }>();
 
   const transcript = data.transcript;
@@ -77,7 +78,6 @@ export function SessionPage({
         members={data.members}
         head={head}
         onReload={data.reload}
-        onClose={onClose ?? onClosePane}
       />
     );
   }
@@ -86,8 +86,8 @@ export function SessionPage({
   const runs = data.tree.data ?? [];
   const everyone = data.agents.data ?? [];
   const led = data.ledRuns.data ?? [];
-  const view = deriveSessionViewState({ transcript, runs, led, everyone, head });
-  const { turns, latestErr } = view;
+  const view = deriveSessionViewState({ transcript, runs, led, everyone });
+  const { latestErr } = view;
 
   const citeText = (raw: string) => {
     const quoted = raw
@@ -104,11 +104,12 @@ export function SessionPage({
       <ToolDetailContext.Provider value={data.useToolCallDetail}>
         <SideSlot.Provider
           value={{
+            hasSide: shell.hasSide,
             narrow: !shell.rail,
             open: shell.drawer,
             toggle: shell.toggleDrawer,
             canShowRail: shell.canShowRail,
-            railLabel: side ? sideLabel : "信息栏",
+            railLabel: sideLabel,
           }}
         >
           <section
@@ -119,12 +120,12 @@ export function SessionPage({
           >
             <SessionHeader
               agent={agent}
-              homeDir={data.homeDir}
               capabilities={capabilities}
               usage={usage}
               driver={transcript.driver}
               execution={data.execution.data?.execution}
-              stopRunAction={view.activeLedRun ? <StopRunButton run={view.activeLedRun} compact /> : undefined}
+              runs={runs}
+              cancelTeamRun={data.cancelTeamRun}
               resumeOpen={data.resumeOpen}
               resumeData={data.resumeData}
               resumeError={data.resumeError}
@@ -135,12 +136,10 @@ export function SessionPage({
               onStopAgent={data.actions.stopAgent}
               onOpenGraph={shell.openGraph}
               extras={head}
-              onClose={onClose ?? onClosePane}
             />
             {head?.below}
             <SessionBody
               agent={agent}
-              narrow={shell.narrow}
               led={led}
               execution={data.execution.data?.execution}
               live={view.live}
@@ -171,12 +170,6 @@ export function SessionPage({
               side={side}
               sideLabel={sideLabel}
               onCloseDrawer={shell.closeDrawer}
-              agent={agent}
-              plugins={data.plugins}
-              turns={turns}
-              tasks={view.tasks}
-              led={led}
-              everyone={everyone}
             />
             <SessionDock
               name={agent.id}
@@ -187,17 +180,13 @@ export function SessionPage({
               transcriptError={latestErr?.message}
               transcriptExit={latestErr?.exit}
               everyone={everyone}
-              runs={runs}
               queued={view.queued}
               pendingPlans={view.pendingPlans}
-              liveRuns={view.liveRuns}
               mates={view.mates}
               poisoned={view.poisoned}
               cite={cite}
               questionId={questionId}
               hasSide={Boolean(side)}
-              hasOnClose={Boolean(onClose)}
-              sidebarDocked={shell.sidebarDocked}
               narrow={shell.narrow}
               onPlanDone={data.reload}
               onUnarchive={data.actions.unarchiveAgent}

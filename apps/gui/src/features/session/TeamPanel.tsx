@@ -199,7 +199,7 @@ export function TeamPanelView({
   const pending = picked !== undefined && !error && (permBusy || perms.some((p) => p !== picked));
   const mixed = !pending && new Set(perms).size > 1;
   const permWord = (p: PermissionChoice) => PERMISSION_OPTIONS.find((o) => o.value === p)?.short ?? "";
-  const shown: PermissionChoice = pending ? picked : mixed ? ("mixed" as unknown as PermissionChoice) : (perms[0] ?? null);
+  const shown: PermissionChoice | "mixed" = pending ? picked : mixed ? "mixed" : (perms[0] ?? null);
   const setPermission = (p: PermissionChoice) => {
     setPicked(p);
     setPermBusy(true);
@@ -213,29 +213,6 @@ export function TeamPanelView({
 
   return (
     <div className={styles.inspectorRail}>
-      {members.length > 0 && (
-        <RailSection
-          id="team-permission"
-          title={
-            <span title={permTitle}>
-              队员权限{mixed && <span className="dim"> · 不一致</span>}
-            </span>
-          }
-          aside={mixed ? "不一致" : permWord(shown)}
-          defaultOpen
-        >
-          <div className="ca-work-set-row">
-            <PermissionPicks
-              variant="compact"
-              label="队员权限"
-              value={shown}
-              onChange={setPermission}
-              disabled={permBusy}
-              plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
-            />
-          </div>
-        </RailSection>
-      )}
       <RailSection
         id="team-members"
         title="团队成员"
@@ -243,6 +220,21 @@ export function TeamPanelView({
         defaultOpen
       >
         <div className={styles.teamBody}>
+          {members.length > 0 && (
+            <div className="ca-work-set-row" title={permTitle}>
+              <span>
+                权限{mixed && <span className="dim"> · 不一致</span>}
+              </span>
+              <PermissionPicks
+                variant="compact"
+                label="权限"
+                value={shown}
+                onChange={setPermission}
+                disabled={permBusy}
+                plugin={members.some((a) => a.plugin === "cursor") ? "cursor" : members[0]?.plugin}
+              />
+            </div>
+          )}
           {members.map((a) => (
             <MemberRow
               key={a.id}

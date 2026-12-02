@@ -134,73 +134,6 @@
   border-radius: 0;
 }
 
-/* ---- 设置 → 节点 ---------------------------------------------------------------------- */
-
-.ca-nodes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
-
-.ca-nodes-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
-
-.ca-node-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.ca-node-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ca-todo-agent {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.ca-nodes-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-}
-
-.ca-node-card.offline {
-  opacity: 0.72;
-}
-
-.ca-node-path {
-  font-size: 12px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ca-node-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 /* ---- AdaptiveSheet (Modal on Wide Screens, Bottom Sheet on Narrow Screens) --------- */
 
 .ca-sheet-backdrop {
@@ -345,10 +278,6 @@
     display: inline-grid;
     place-items: center;
   }
-
-  .ca-nodes-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .ca-sheet-backdrop[data-narrow="true"] {
@@ -438,14 +367,6 @@
 button,
 a {
   -webkit-tap-highlight-color: transparent;
-}
-
-.ca-node-card {
-  transition:
-    transform 120ms cubic-bezier(0.32, 0.72, 0, 1),
-    background 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease;
 }
 
 .ca-tool-link:active,

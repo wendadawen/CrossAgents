@@ -179,68 +179,6 @@ export function summarizeProcessSteps(steps: Step[], options?: { durationMs?: nu
   return parts.join(" · ");
 }
 
-/** Normalizes workspace paths for clean display in the right-hand inspector (`C:\Users\me\repo` → `~/repo`). */
-export function formatInspectorPath(rawPath: string): { name: string; parent: string; full: string } {
-  const normalized = rawPath.replace(/\\/g, "/").replace(/\/+/g, "/");
-  const trimmed = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
-  if (/^[A-Za-z]:$/.test(trimmed)) {
-    const drive = `${trimmed}/`;
-    return { name: drive, parent: "", full: drive };
-  }
-  const homeNormalized = trimmed.replace(/^[A-Za-z]:\/Users\/[^/]+|^\/(?:home|Users)\/[^/]+/, "~");
-  if (homeNormalized === "~" || homeNormalized === "/") {
-    return { name: homeNormalized, parent: "", full: homeNormalized };
-  }
-  const parts = homeNormalized.split("/");
-  const name = parts.pop() || homeNormalized;
-  const parent = parts.join("/");
-  return { name, parent, full: homeNormalized };
-}
-
-/** Aggregates per-file diffs across a session's turns for the inspector's 改动 section (newest touched first). */
-export function summarizeSessionChanges(turns: TranscriptTurn[]): {
-  files: { path: string; name: string; added: number; removed: number; turnId: string }[];
-  totalAdded: number;
-  totalRemoved: number;
-} {
-  const byPath = new Map<string, { path: string; name: string; added: number; removed: number; turnId: string; seq: number }>();
-  let totalAdded = 0;
-  let totalRemoved = 0;
-  let seq = 0;
-
-  for (const turn of turns) {
-    if (!turn.diff) continue;
-    totalAdded += turn.diff.added;
-    totalRemoved += turn.diff.removed;
-    for (const f of turn.diff.files) {
-      const normalized = f.path.replace(/\\/g, "/");
-      const name = normalized.split("/").pop() || normalized;
-      const prev = byPath.get(normalized);
-      if (prev) {
-        prev.added += f.added;
-        prev.removed += f.removed;
-        prev.turnId = turn.message_id;
-        prev.seq = ++seq;
-      } else {
-        byPath.set(normalized, {
-          path: f.path,
-          name,
-          added: f.added,
-          removed: f.removed,
-          turnId: turn.message_id,
-          seq: ++seq,
-        });
-      }
-    }
-  }
-
-  const files = [...byPath.values()]
-    .sort((a, b) => b.seq - a.seq)
-    .map(({ path, name, added, removed, turnId }) => ({ path, name, added, removed, turnId }));
-
-  return { files, totalAdded, totalRemoved };
-}
-
 /** Whether a slim-loaded tool call still needs its detail fetched on expansion. */
 export function needsToolDetail(step: ToolCall): boolean {
   const flagged = Boolean(step.has_detail || (step as { truncated?: boolean }).truncated);

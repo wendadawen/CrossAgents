@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useBackHandler } from "../../lib/useBackHandler";
 import { focusSession, openTool, useLayout } from "../../panes";
 import { usePlatform } from "../../platform";
-import { RAIL_ROOM, SIDE_ROOM, useRail } from "../../rail";
-import { useSidebar } from "../../sidebarState";
+import { SIDE_ROOM, useRail } from "../../rail";
 
 /** Pane measurement, rail vs drawer responsiveness, and keyboard/back dismissal for SessionPage. */
 export function useSessionShell(name: string, hasSide: boolean) {
@@ -21,17 +20,16 @@ export function useSessionShell(name: string, hasSide: boolean) {
     ro.current.observe(el);
   }, []);
 
-  const sidebar = useSidebar();
   const platform = usePlatform();
   const narrow = platform.layout === "narrow";
   const floatTools = platform.layout !== "wide";
   const { state: panesState } = useLayout();
   const toolsOpen = panesState.docks.right.open && !floatTools;
-  const rail = !railOff && !toolsOpen && width >= (hasSide ? SIDE_ROOM : RAIL_ROOM);
+  const rail = hasSide && !railOff && !toolsOpen && width >= SIDE_ROOM;
 
   useEffect(() => {
-    if (rail) setDrawer(false);
-  }, [rail]);
+    if (rail || !hasSide) setDrawer(false);
+  }, [rail, hasSide]);
 
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerOpen = !rail && hasSide && drawer;
@@ -55,13 +53,13 @@ export function useSessionShell(name: string, hasSide: boolean) {
     paneRef,
     drawerRef,
     measure,
+    hasSide,
     rail,
     drawer,
     toggleDrawer: () => setDrawer((d) => !d),
     closeDrawer: () => setDrawer(false),
-    canShowRail: railOff && !toolsOpen && width >= (hasSide ? SIDE_ROOM : RAIL_ROOM),
+    canShowRail: hasSide && railOff && !toolsOpen && width >= SIDE_ROOM,
     narrow,
-    sidebarDocked: sidebar.docked,
     focusPane: () => focusSession(name),
     openGraph: () => openTool("graph", { agent: name }),
     focusComposer: () => paneRef.current?.querySelector<HTMLTextAreaElement>(".dock .composer textarea")?.focus(),

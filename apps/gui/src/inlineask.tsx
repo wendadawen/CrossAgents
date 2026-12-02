@@ -52,7 +52,11 @@ function InlineAsk({ item, agent }: { item: HumanItem; agent?: Agent }) {
     try {
       const done = await api.answer(item.id, value);
       // A Work the person just started: go where it happens.
-      if (done.action === "work" && done.run_id) navigate("runs", done.run_id);
+      if (done.action === "work" && done.run_id) {
+        const detail = await api.getRun(done.run_id).catch(() => null);
+        if (detail?.run.work_id) navigate("work", detail.run.work_id, detail.run.id);
+        else if (detail?.run.planner) navigate("s", detail.run.planner);
+      }
       setText("");
     } catch (err) {
       setError(errorText(err));

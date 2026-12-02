@@ -113,12 +113,12 @@ test("团队对话：轮号按同一个 work 的创建时间排；对话标题�
   assert.equal(out[1].route, "#/work/w1/b");
 });
 
-test("work 标题为空时用 Leader 的对话标题；没有 planner 退到 run 页", () => {
+test("work 标题为空时用 Leader 的对话标题；没有 planner 退回列表页", () => {
   const blank = [{ id: "w1", title: "  ", lead: "theo" }];
   const [item] = derive([], [{ run: run({ work_id: "w1", status: "completed" }), tasks: [] }], { works: blank });
   assert.equal(item.conversation.title, "二维码登录");
   const [orphan] = derive([], [{ run: run({ planner: "", status: "completed" }), tasks: [] }]);
-  assert.equal(orphan.conversation.route, "#/runs/r1");
+  assert.equal(orphan.conversation.route, "#/");
 });
 
 test("最久的在前；pending_since 优先；坏时间排在 now 的位置；同一来源只出一次", () => {

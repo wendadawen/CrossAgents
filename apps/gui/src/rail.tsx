@@ -46,9 +46,6 @@ function getRailSnapshot() {
 
 export const useRail = () => useSyncExternalStore(subscribeRail, getRailSnapshot);
 
-/** A conversation at least this wide has room for the rail beside it. */
-export const RAIL_ROOM = 1060;
-
 /**
  * A run's rail carries what the person otherwise has to go looking for — its tasks, who took
  * part, the plan, the policy — so it stays beside the conversation as long as the conversation

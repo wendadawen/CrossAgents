@@ -9,11 +9,11 @@ import type { HubInfo } from "@bindings/HubInfo";
 import type { CrossAgentsBridge } from "./bridge";
 import { Icon } from "./ui/Marks";
 import { buildTag } from "./lib/build";
-import { useMedia } from "./lib/media";
 import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MODES, setTheme, useTheme } from "./lib/theme";
+import { usePlatform } from "./platform";
 import { toggleRail, useRail } from "./rail";
-import { COMPACT, toggleSidebar, useSidebarHidden } from "./sidebarState";
+import { toggleSidebar, useSidebarHidden } from "./sidebarState";
 import { listCovered, requestConvSearch } from "./lib/convSearch";
 
 type Command = Parameters<NonNullable<CrossAgentsBridge["command"]>>[0];
@@ -48,7 +48,7 @@ export function MenuBar() {
   const theme = useTheme();
   const sidebarHidden = useSidebarHidden();
   const rail = useRail();
-  const compact = useMedia(COMPACT);
+  const compact = usePlatform().layout === "narrow";
   const dev = typeof location !== "undefined" && location.protocol.startsWith("http");
 
   useEffect(() => {

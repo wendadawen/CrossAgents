@@ -1,15 +1,16 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { AppWindow, PanelRight } from "lucide-react";
 import type { Agent } from "@bindings/Agent";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
+import type { RunDetail } from "@bindings/RunDetail";
 import type { TranscriptUsage } from "@bindings/TranscriptUsage";
 import { ContextUsageButton } from "../../contextusage";
 import { relationKind } from "../../lib/relations";
+import { runHash } from "../../lib/routes";
 import { useArmed } from "../../parts";
 import { NarrowBackButton } from "../../shell/BackButton";
 import { ErrorBox, Icon } from "../../ui";
-import { ProfileDialog } from "./ProfileDialog";
 import { SessionHeaderTitle } from "./SessionHeaderTitle";
 import { SessionMoreMenu } from "./SessionMoreMenu";
 import { ResumePanel } from "./SessionResume";
@@ -23,12 +24,12 @@ import styles from "./Session.module.css";
  */
 export function SessionHeader({
   agent,
-  homeDir,
   capabilities,
   usage,
   driver,
   execution: x,
-  stopRunAction,
+  runs,
+  cancelTeamRun,
   resumeOpen,
   resumeData,
   resumeError,
@@ -39,15 +40,14 @@ export function SessionHeader({
   onStopAgent,
   onOpenGraph,
   extras,
-  onClose,
 }: {
   agent: Agent;
-  homeDir: string;
   capabilities: Capabilities | null;
   usage: TranscriptUsage | null;
   driver: string | null;
   execution?: Execution;
-  stopRunAction?: ReactNode;
+  runs: RunDetail[];
+  cancelTeamRun?: { stopping: boolean; onPick: () => Promise<unknown> };
   resumeOpen: boolean;
   resumeData?: ResumeCommandResponse | null;
   resumeError?: string;
@@ -58,22 +58,26 @@ export function SessionHeader({
   onStopAgent: () => Promise<unknown>;
   onOpenGraph: () => void;
   extras?: HeaderExtras;
-  onClose?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [profile, setProfile] = useState(false);
   const stop = useArmed();
   const pin = extras?.pin ?? `s:${agent.id}`;
   const { narrow, toggles, items: view } = useViewItems(pin);
   const kind = relationKind(agent);
   const leading = kind ? kind === "lead" : x?.role === "lead";
   const reviewing = kind ? kind === "reviewing" : x?.role === "reviewer";
-  const task = x && !leading && x.task_id && x.task_key ? { id: x.task_id, key: x.task_key, run: x.run_id } : undefined;
+  const taskRun = x ? runs.find((d) => d.run.id === x.run_id)?.run : undefined;
+  const task =
+    x && !leading && x.task_id && x.task_key
+      ? {
+          id: x.task_id,
+          key: x.task_key,
+          href: taskRun ? runHash(taskRun, x.task_id) : undefined,
+        }
+      : undefined;
   const external = agent.plugin === "external";
   const group = !!extras?.title;
-  // When the Run right rail is open side-by-side on desktop (`!narrow`), RunSidePanel already renders StopRunButton at its top.
-  const stopAction = extras?.actions ? (narrow ? extras.actions : null) : stopRunAction;
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -100,7 +104,6 @@ export function SessionHeader({
           reviewing={reviewing}
           onRenameAgent={onRenameAgent}
         />
-        {stopAction && <span className={styles.topbarStop}>{stopAction}</span>}
         <ContextUsageButton agent={agent} usage={usage} variant="topbar" />
         {toggles.map((t) => (
           <button
@@ -128,6 +131,11 @@ export function SessionHeader({
           resume={resumeOpen}
           interrupt={agent.status === "running" && capabilities?.interrupt !== false ? () => run(onCancelTurn) : undefined}
           interruptTask={task ? { key: task.key, onPick: () => void run(onInterruptTask) } : undefined}
+          cancelTeamRun={
+            cancelTeamRun
+              ? { stopping: cancelTeamRun.stopping, onPick: () => void run(cancelTeamRun.onPick) }
+              : undefined
+          }
           extra={extras?.menu}
           stop={
             agent.status !== "stopped"
@@ -140,16 +148,8 @@ export function SessionHeader({
           }
           toggleResume={onToggleResume}
           graph={!external && !group ? onOpenGraph : undefined}
-          profile={!external && !group ? () => setProfile(!profile) : undefined}
-          noResume={group}
         />
-        {onClose && (
-          <button className="v3-ib split-close" onClick={onClose} title="关闭这一栏" aria-label="关闭这一栏">
-            <Icon name="close" size={15} />
-          </button>
-        )}
       </div>
-      {profile && <ProfileDialog agent={agent} dir={homeDir} onClose={() => setProfile(false)} />}
       {resumeOpen && <ResumePanel data={resumeData} error={resumeError} onClose={onToggleResume} />}
       {error && (
         <div className={styles.headerError}>

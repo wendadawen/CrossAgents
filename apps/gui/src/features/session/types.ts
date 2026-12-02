@@ -27,7 +27,6 @@ export type HeaderExtras = {
   loadingTitle?: string;
   state?: { word: string; tone: string; detail?: string };
   pin?: string;
-  actions?: ReactNode;
   menu?: HeaderMenuItem[];
   below?: ReactNode;
   sub?: ReactNode;

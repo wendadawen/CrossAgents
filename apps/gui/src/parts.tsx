@@ -17,7 +17,7 @@ import { taskState, type State } from "./lib/taskState";
 import { displayName, sessionHref } from "./lib/text";
 import { clock, when as ago } from "./lib/time";
 import { duration } from "./lib/workGroups";
-import { openBeside, openTool } from "./panes";
+import { openTool } from "./panes";
 import { DiffStat, FileScopeProvider, Prose } from "./Prose";
 
 /** A state as glyph + word; a moving one breathes. */
@@ -172,14 +172,7 @@ function TaskBody({ task, run, owner, agents }: { task: Task; run: Run; owner?: 
         </TcSection>
       )}
       <div className="tc-actions">
-        {owner && (
-          <>
-            <a href={sessionHref(owner)}>打开 {displayName(owner)}</a>
-            <button className="link" onClick={() => openBeside(owner.name)}>
-              在旁边打开
-            </button>
-          </>
-        )}
+        {owner && <a href={sessionHref(owner)}>打开 {displayName(owner)}</a>}
         <a href={runHash(run, task.id)}>任务详情</a>
         {task.attempts > 1 && <span className="muted">第 {task.attempts} 次尝试</span>}
       </div>

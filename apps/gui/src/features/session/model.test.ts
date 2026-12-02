@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,15 +11,13 @@ import {
   actionCardModel,
   byTime,
   clampRailWidth,
-  formatInspectorPath,
   moderationTurn,
   needsToolDetail,
   selectWorkingTask,
   summarizeProcessSteps,
-  summarizeSessionChanges,
   turnStopNote,
 } from "./model.ts";
-import { awaitsLanding, headWord, linesOf, runWord, summarizeRunDiff, terminalRunNote } from "./runModel.ts";
+import { awaitsLanding, headWord, linesOf, runWord, terminalRunNote } from "./runModel.ts";
 import type { Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -179,16 +177,21 @@ test("runWord, headWord, and awaitsLanding reflect run lifecycle states", () => 
   assert.equal(headWord(cancelled), undefined);
 });
 
-test("linesOf builds task segment links and falls back to planned tasks before start", () => {
+test("linesOf matches assignees strictly by agent.id and builds task segment links", () => {
   const worker = makeAgent({ id: "w-1", name: "alice" });
   const run = makeRun({
     status: "awaiting_approval",
-    plan: [{ key: "p1", title: "Plan step", assignee: "alice", spec: { goal: "Do X" } } as Run["plan"][number]],
+    config: { ...makeRun().config, worker: "" } as Run["config"],
+    plan: [
+      { key: "p1", title: "Plan step", assignee: "w-1", spec: { goal: "Do X" } } as Run["plan"][number],
+      { key: "p2", title: "Name only does not match", assignee: "alice", spec: { goal: "Do Y" } } as Run["plan"][number],
+    ],
   });
   const planLines = linesOf(run, [], [worker]);
-  assert.equal(planLines.length, 1);
+  assert.equal(planLines.length, 2);
   assert.equal(planLines[0].word.word, "等你");
   assert.equal(planLines[0].who?.id, "w-1");
+  assert.equal(planLines[1].who, undefined);
 
   const task = makeTask({ id: "t-9", runs: [{ agent: "w-1" } as unknown as NonNullable<Task["runs"]>[number]] });
   const taskLines = linesOf(run, [task], [worker]);
@@ -268,77 +271,6 @@ test("summarizeProcessSteps builds Cursor-style summaries across reasoning, read
   assert.equal(summarizeProcessSteps([{ type: "permission", kind: "exec", title: "cargo test", decision: "allow" }]), "1 次授权");
 });
 
-test("formatInspectorPath normalizes Windows and Unix home paths cleanly", () => {
-  assert.deepEqual(formatInspectorPath("C:\\Users\\alice\\code\\CrossAgents\\"), {
-    name: "CrossAgents",
-    parent: "~/code",
-    full: "~/code/CrossAgents",
-  });
-  assert.deepEqual(formatInspectorPath("/Users/alice/CrossAgents"), {
-    name: "CrossAgents",
-    parent: "~",
-    full: "~/CrossAgents",
-  });
-  assert.deepEqual(formatInspectorPath("C:\\work\\app"), {
-    name: "app",
-    parent: "C:/work",
-    full: "C:/work/app",
-  });
-});
-
-test("summarizeSessionChanges aggregates per-file diffs with newest turn link first", () => {
-  const turns = [
-    makeTurn({
-      message_id: "t1",
-      sent_at: "2026-12-01T10:00:00Z",
-      diff: {
-        source: "driver",
-        added: 10,
-        removed: 2,
-        files: [
-          { path: "src/a.ts", added: 8, removed: 1 },
-          { path: "src/b.ts", added: 2, removed: 1 },
-        ],
-      },
-    }),
-    makeTurn({
-      message_id: "t2",
-      sent_at: "2026-12-01T10:01:00Z",
-      diff: {
-        source: "driver",
-        added: 5,
-        removed: 0,
-        files: [{ path: "src/a.ts", added: 5, removed: 0 }],
-      },
-    }),
-  ];
-  const summary = summarizeSessionChanges(turns);
-  assert.equal(summary.totalAdded, 15);
-  assert.equal(summary.totalRemoved, 2);
-  assert.deepEqual(summary.files, [
-    { path: "src/a.ts", name: "a.ts", added: 13, removed: 1, turnId: "t2" },
-    { path: "src/b.ts", name: "b.ts", added: 2, removed: 1, turnId: "t1" },
-  ]);
-});
-
-test("summarizeRunDiff reports repo and diff readiness for team runs", () => {
-  const run = makeRun({ in_place: false, nothing_to_land: false, status: "running" });
-  const t1 = makeTask({ id: "t1", status: "merged" });
-  assert.deepEqual(summarizeRunDiff(run, [t1]), {
-    hasRepo: true,
-    hasDiff: true,
-    changedTaskCount: 1,
-    mergedCount: 1,
-  });
-  const inPlace = makeRun({ in_place: true, repo: "/tmp/repo" });
-  assert.deepEqual(summarizeRunDiff(inPlace, []), {
-    hasRepo: true,
-    hasDiff: false,
-    changedTaskCount: 0,
-    mergedCount: 0,
-  });
-});
-
 test("clampRailWidth keeps rail between 220px and 520px and within 55% of pane", () => {
   assert.equal(clampRailWidth(120, 1200), 220);
   assert.equal(clampRailWidth(640, 1200), 520);
@@ -353,13 +285,15 @@ test("terminalRunNote localizes cancelled runs and surfaces failure notes withou
   assert.equal(terminalRunNote(makeRun({ status: "running", note: null })), undefined);
 });
 
-test("session/rail v0.4.1 UX guards: stop disambiguation, ctx-menu fix, presets, and rail controls", () => {
+test("session/rail UX guards: stop in MoreMenu, subtracted rail, merged team permissions, zero profile UI", () => {
   const here = fileURLToPath(new URL(".", import.meta.url));
   const read = (rel: string) => readFileSync(join(here, rel), "utf8");
   const composer = read("../../views/SessionComposer.tsx");
   const moreMenu = read("./SessionMoreMenu.tsx");
+  const header = read("./SessionHeader.tsx");
   const runSide = read("./RunSidePanel.tsx");
   const roundSettings = read("./RoundSettings.tsx");
+  const teamPanel = read("./TeamPanel.tsx");
   const ctx = read("../../contextusage.tsx");
 
   assert.equal(composer.includes('aria-label="停止回复"'), true);
@@ -368,11 +302,22 @@ test("session/rail v0.4.1 UX guards: stop disambiguation, ctx-menu fix, presets,
   assert.equal(moreMenu.includes("重启进程"), true);
   assert.equal(moreMenu.includes("卡死时强停并重置后台进程，同时撤回排队消息"), true);
   assert.equal(moreMenu.includes("more-menu"), true);
-  assert.equal(runSide.includes("终止团队任务"), true);
+  assert.equal(moreMenu.includes("终止团队任务"), true);
+  assert.equal(moreMenu.includes("名片"), false);
+  assert.equal(header.includes("终止团队任务"), false);
+  assert.equal(header.includes("ProfileDialog"), false);
+  assert.equal(runSide.includes("终止团队任务"), false);
+  assert.equal(runSide.includes("改动与文件"), false);
+  assert.equal(runSide.includes("NARROW_TASKS"), false);
   assert.equal(runSide.includes("浏览文件"), false);
   assert.equal(runSide.includes("failedNote"), false);
   assert.equal(roundSettings.includes("PRESETS"), true);
-  assert.equal(roundSettings.includes("自定义规则"), true);
+  assert.equal(roundSettings.includes("自定义规则"), false);
+  assert.equal(teamPanel.includes("team-members"), true);
+  assert.equal(teamPanel.includes("team-permission"), false);
+  assert.equal(teamPanel.includes("as unknown as"), false);
+  assert.equal(existsSync(join(here, "SingleSessionInspector.tsx")), false);
+  assert.equal(existsSync(join(here, "ProfileDialog.tsx")), false);
   assert.equal(ctx.includes("menu pop ctx-menu"), false);
   assert.equal(ctx.includes("menu ctx-menu"), true);
   assert.equal(ctx.includes("<Ring pct={0} neutral />"), true);

@@ -1,6 +1,5 @@
 // Compact typed builders for `preview:mock`.
 import type { Agent } from "@bindings/Agent";
-import type { AgentProfile } from "@bindings/AgentProfile";
 import type { AgentStatus } from "@bindings/AgentStatus";
 import type { Capabilities } from "@bindings/Capabilities";
 import type { Device } from "@bindings/Device";
@@ -53,16 +52,15 @@ export const capabilitiesOf = (plugin: string): Capabilities => CAPS[driverOf(pl
 
 type AgentInit = {
   name: string; plugin: "claude" | "codex" | "codebuddy" | "cursor" | "mock"; model?: string; role: Role;
-  status?: AgentStatus; cwd?: string; home?: string; profile?: Partial<AgentProfile> & { display_name?: string };
+  status?: AgentStatus; cwd?: string; home?: string;
   createdMinutesAgo?: number; topic?: string; recruitedBy?: string; now?: AgentNow | null;
 };
 
 export function agent(init: AgentInit): Agent & AgentRelations {
-  const { display_name, ...restProfile } = init.profile ?? {};
   return {
     ...(init.now !== undefined ? { now: init.now } : {}),
     id: uid(),
-    name: display_name ?? init.name,
+    name: init.name,
     name_source: "chosen",
     topic: init.topic ?? null,
     archived_at: null,
@@ -77,21 +75,21 @@ export function agent(init: AgentInit): Agent & AgentRelations {
     status: init.status ?? "idle",
     created_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
     updated_at: ago(init.createdMinutesAgo ?? 60 * 24 * 3),
-    profile: { avatar: null, color: null, ...restProfile } as AgentProfile,
+    profile: { avatar: null, color: null },
   };
 }
 
 export function team() {
   return {
-    ada: agent({ name: "ada", plugin: "claude", model: "claude-opus-4-1", role: "planner", profile: { display_name: "Ada", color: "indigo" } }),
-    rex: agent({ name: "rex", plugin: "codex", model: "gpt-5-codex", role: "worker", profile: { display_name: "Rex", color: "sky" } }),
-    mia: agent({ name: "mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", profile: { display_name: "Mia", color: "rose" } }),
-    sam: agent({ name: "sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer", profile: { display_name: "Sam", color: "amber" } }),
+    ada: agent({ name: "Ada", plugin: "claude", model: "claude-opus-4-1", role: "planner" }),
+    rex: agent({ name: "Rex", plugin: "codex", model: "gpt-5-codex", role: "worker" }),
+    mia: agent({ name: "Mia", plugin: "claude", model: "claude-sonnet-4-5", role: "worker" }),
+    sam: agent({ name: "Sam", plugin: "claude", model: "claude-opus-4-1", role: "reviewer" }),
   };
 }
 
 export const clone = (of: Agent, suffix: string, status: AgentStatus, cwd: string): Agent =>
-  ({ ...agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40 }), profile: { ...of.profile } });
+  agent({ name: `${of.name}-${suffix}`, plugin: of.plugin as AgentInit["plugin"], model: of.model ?? undefined, role: of.role, status, cwd, createdMinutesAgo: 40 });
 
 export const devices = (): Device[] => [
   { id: "dev-mock", name: "工作站", kind: "client", level: "admin", created_at: ago(60 * 24 * 12), last_seen_at: ago(2), os: "windows" },

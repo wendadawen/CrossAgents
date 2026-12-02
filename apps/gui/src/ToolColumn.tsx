@@ -16,7 +16,6 @@ import { TaskPane } from "./features/tools/TaskPanePage";
 import { FilesPane } from "./FileViewer";
 import { visibleTabs } from "./lib/browserTabs";
 import { shownTab, type Dock, type DockId } from "./lib/docks";
-import { isAgent } from "./lib/text";
 import { clearTarget, setViewer, webOwner } from "./paneStore";
 import { closeBottom, useLayout } from "./panes";
 import { isPaneKind, paneLabel } from "./paneKinds";
@@ -46,7 +45,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
   const shows = useTabShows();
   // A browser tab is only in the toolbar of the conversation it belongs to (lib/browserTabs.ts).
   const agents = useAgents();
-  const viewer = agents.data?.find((a) => follow && isAgent(a, follow))?.id ?? null;
+  const viewer = agents.data?.find((a) => follow && a.id === follow)?.id ?? null;
   useEffect(() => setViewer(viewer), [viewer]);
   const mine = visibleTabs(all.tabs, viewer, (t) => (isWebTab(t) ? webOwner(t) : undefined));
   const shown = { ...all, tabs: mine.filter(shows) };
@@ -82,9 +81,7 @@ export function ToolColumn({ dock, follow, task, run, onClose, onCloseTask }: { 
 
 /** The target if it may show here: an agent opened on purpose wins over the focused conversation. */
 function useSafeTarget(follow: string | undefined, target: Target | null) {
-  const agents = useAgents();
-  const sameAgent = follow && target?.agent && agents.data?.some((a) => isAgent(a, follow) && isAgent(a, target.agent!));
-  return follow && target?.agent !== follow && !sameAgent ? null : target;
+  return follow && target?.agent !== follow ? null : target;
 }
 
 function FollowButton({ kind, follow, target }: { kind: PaneKind; follow?: string; target: Target | null }) {

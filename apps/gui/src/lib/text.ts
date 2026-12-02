@@ -33,11 +33,9 @@ export function hueOf(text: string): (typeof AVATAR_COLORS)[number] {
   return AVATAR_COLORS[h % (AVATAR_COLORS.length - 1)];
 }
 
-/** A stable colour for agents that did not pick one. */
+/** Deterministic avatar colour keyed strictly on `agent.id`. */
 export function colorOf(agent: Agent): string {
-  const picked = agent.profile?.color;
-  if (picked && (AVATAR_COLORS as readonly string[]).includes(picked)) return picked;
-  return hueOf(agent.name);
+  return hueOf(agent.id);
 }
 
 /** What people and teammates call the agent ("Luna"); renamable, separate from its id and model. */
@@ -49,10 +47,6 @@ export function agentName(agents: Agent[] | undefined, id: string | null): strin
   return agents?.find((a) => a.id === id)?.name ?? id.slice(0, 8);
 }
 
-/** Whether `key` (from a link or a pane) names this agent: its id, or its name ignoring case. */
-export const isAgent = (agent: Agent, key: string | null | undefined): boolean =>
-  !!key && (agent.id === key || agent.name.toLowerCase() === key.toLowerCase());
-
-/** A conversation's link, by id so a rename does not break it (a name still opens it). */
+/** A conversation's link, keyed strictly by agent id. */
 export const sessionHref = (agent: Agent | string): string =>
   `#/s/${encodeURIComponent(typeof agent === "string" ? agent : agent.id)}`;

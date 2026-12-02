@@ -24,16 +24,16 @@
 .layoutCollapsed {
   grid-template-columns: minmax(0, var(--content-width));
 }
-.layoutWide {
-  grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
-  justify-content: stretch;
-  align-items: stretch;
-  column-gap: var(--space-4);
-  height: 100%;
-  padding: var(--space-4) var(--space-5);
+
+.subPage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
 }
-.layoutWide.layoutCollapsed {
-  grid-template-columns: minmax(0, 1fr);
+
+.subTabs {
+  align-self: flex-start;
 }
 
 /* ---- 列表 ---- */
@@ -45,9 +45,6 @@
   flex-direction: column;
   gap: var(--space-5);
   min-width: 0;
-}
-.layoutWide .nav {
-  top: var(--space-4);
 }
 .navHead {
   display: flex;

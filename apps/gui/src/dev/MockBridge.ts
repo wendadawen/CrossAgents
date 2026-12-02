@@ -2,7 +2,6 @@
 import { API_VERSION, type HubEvent } from "../hubEvents";
 import type { Account } from "@bindings/Account";
 import type { Agent } from "@bindings/Agent";
-import type { AgentProfile } from "@bindings/AgentProfile";
 import type { AgentSettingsRequest } from "@bindings/AgentSettingsRequest";
 import type { CreateAccountRequest } from "@bindings/CreateAccountRequest";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
@@ -21,7 +20,6 @@ import { applyEvent } from "../session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
 import { capabilitiesOf, contextParts, driverOf, HUB_MACHINE, transcript, uid } from "./fixtures";
-import { mockGit } from "./git.mock";
 import { createMockConnection, type MockConnection } from "./mockConnection";
 import type { MockState } from "./mockState";
 
@@ -127,7 +125,6 @@ export class MockBridge implements CrossAgentsBridge {
     }, 30);
   }
   terminalStop(id: string) { const t = this.terminals.get(id); if (t) t.relayed = false; }
-  async pickFolder() { return "C:/work/new-project"; }
   async openPath() { return { copy: false }; }
   setTheme() {}
 
@@ -263,8 +260,6 @@ export class MockBridge implements CrossAgentsBridge {
         return json(200, s.graphs?.get(id) ?? { base: "main", head: "HEAD", commits: [], truncated: false });
       }
       if ((m = p.match(/^\/v1\/(runs|agents)\/([^/]+)\/commits\/([^/]+)\/diff$/))) return json(200, { base: "", head: m[3], diff: s.commitDiffs?.get(decodeURIComponent(m[3])) ?? "", truncated: false });
-      const git = mockGit(p, url.searchParams, [...s.agents.map((a) => a.cwd), ...s.runs.map((d) => d.run.repo)]);
-      if (git) return json(git.status, git.body);
       if ((m = p.match(FILES_ROUTE)) && m[1] !== "resolve") {
         if (m[1] === "status") return json(200, mockStatus());
         if (m[1] === "search") return json(200, mockSearch(url.searchParams.get("q") ?? "", url.searchParams.get("all") === "true"));
@@ -301,6 +296,14 @@ export class MockBridge implements CrossAgentsBridge {
     if (method === "POST") {
       if ((m = p.match(FILES_ROUTE)) && m[1] === "resolve") return json(200, { entries: mockResolve((body as { paths: string[] }).paths ?? []) });
       if (p === "/v1/hub/name") { this.hubName = ((body as { name?: string })?.name ?? "").trim() || undefined; this.emit({ type: "node.changed", data: { id: "local" } }); return json(200, this.infoBody()); }
+      if (p === "/v1/devices/self/name") {
+        const next = ((body as { name?: string })?.name ?? "").trim();
+        const dev = (s.devices ?? []).find((d) => d.id === "dev-mock") ?? (s.devices ?? [])[0];
+        if (!dev) return notFound("device");
+        if (next) dev.name = next;
+        this.emit({ type: "device.updated", data: { device: { ...dev } } });
+        return json(200, dev);
+      }
       if (p === "/v1/agents") {
         const req = body as CreateAgentRequest;
         const name = req.name || MOCK_NAMES.find((n) => !s.agents.some((a) => a.name.toLowerCase() === n.toLowerCase())) || `Nova ${s.agents.length}`;
@@ -311,7 +314,6 @@ export class MockBridge implements CrossAgentsBridge {
         return json(201, created);
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/messages$/))) return this.send(m[1], body as SendMessageRequest);
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/profile$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.profile = body as AgentProfile; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/name$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.name = (body as { name: string }).name.trim(); a.name_source = "chosen"; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/topic$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.topic = (body as { topic: string | null }).topic; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/model$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as { model: string | null; effort?: string }; a.model = req.model; if (req.effort !== undefined) a.config = { ...((a.config as Record<string, unknown>) ?? {}), ...(req.effort ? { effort: req.effort } : {}) } as Agent["config"]; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }

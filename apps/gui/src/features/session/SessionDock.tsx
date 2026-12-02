@@ -13,12 +13,11 @@ import { lookupQuestion, pending } from "../../lib/questionRoute";
 import { usePlatform } from "../../platform";
 import { QuestionCards, useQuestions } from "../../questions";
 import { replaceNavigate } from "../../router";
-import { NeedsYouStrip, RunStrip } from "../../strips";
 import { Composer, QueuePanel } from "../../views/SessionComposer";
 import { SessionModeration } from "../../views/SessionModeration";
 import styles from "./Session.module.css";
 
-/** Bottom dock of a conversation: pending questions, strips, queue, error/moderation bars, and composer. */
+/** Bottom dock of a conversation: pending questions, queue, error/moderation bars, and composer. */
 export function SessionDock({
   name,
   agent,
@@ -28,17 +27,13 @@ export function SessionDock({
   transcriptError,
   transcriptExit,
   everyone,
-  runs,
   queued,
   pendingPlans,
-  liveRuns,
   mates,
   poisoned,
   cite,
   questionId,
   hasSide,
-  hasOnClose,
-  sidebarDocked,
   narrow,
   onPlanDone,
   onUnarchive,
@@ -52,17 +47,13 @@ export function SessionDock({
   transcriptError?: string | null;
   transcriptExit?: AgentExit;
   everyone: Agent[];
-  runs: RunDetail[];
   queued: TranscriptTurn[];
   pendingPlans: RunDetail[];
-  liveRuns: RunDetail[];
   mates: Agent[];
   poisoned?: TranscriptTurn;
   cite?: { n: number; text: string };
   questionId?: string;
   hasSide: boolean;
-  hasOnClose: boolean;
-  sidebarDocked: boolean;
   narrow: boolean;
   onPlanDone: () => void;
   onUnarchive: () => void;
@@ -117,7 +108,7 @@ export function SessionDock({
 
   return (
     <div className={`dock ${styles.dock}`}>
-      {!hasOnClose && !hasSide && (
+      {!hasSide && (
         <div className="dock-asks" ref={questionArea}>
           <QuestionCards agents={everyone} from={agent.id} />
           {questionLookup === "failed" && <p role="alert" className="question-missing">没能读取待办：{questions.error}</p>}
@@ -127,8 +118,6 @@ export function SessionDock({
           {handledNote && <p role="status" className="question-missing question-handled">这条待办已经处理了。</p>}
         </div>
       )}
-      {!hasOnClose && !sidebarDocked && !narrow && <NeedsYouStrip agents={everyone} tree={runs} />}
-      {!hasSide && <RunStrip runs={liveRuns} agents={everyone} />}
       <QueuePanel agent={agent} agents={everyone} queued={queued} delivery={delivery} compact={narrow} />
       {agent.status === "error" && transcriptError && !isModerationError(transcriptError) && (
         <div className="error-bar" role="alert" title={transcriptError}>

@@ -34,6 +34,6 @@ export function useSpeakerName(agent: Agent): string {
 
 /** Agent avatar connected to work-group membership so solo chats display the vendor mark. */
 export function Avatar({ agent, size = 20, status = false }: { agent: Agent; size?: number; status?: boolean }) {
-  const showVendor = !agent.profile?.avatar && !goesByName(agent, useWorkGroupMembers());
+  const showVendor = !goesByName(agent, useWorkGroupMembers());
   return <BaseAvatar agent={agent} size={size} status={status} showVendor={showVendor} />;
 }

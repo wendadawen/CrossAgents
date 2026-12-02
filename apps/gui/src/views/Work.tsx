@@ -1,10 +1,11 @@
 // A work group: the conversation with its Leader, plus one column for
 // 「这一轮做到哪了」. The header is the Leader's own (SessionView's Header: the Leader's name and
 // model, its context ring, 置顶, ⋯), with the group's name as its title (click to rename), the
-// round's state word only while it is 在做 / 等你 / 失败, and in ⋯ only 看改动 beside the Leader's
-// 中断 / 停止 (no 名片 / 终端恢复 / 提交图: those are the Leader's own, on its session page;
-// the Leader's name under the title opens that page). 设置 lives in the side; delete is only the `/delete` route. Beside the conversation sits the selected round's side
-// (RunSide.tsx); a phone gets the progress under the title, in the header, and it opens the same side.
+// round's state word only while it is 在做 / 等你 / 失败, and in ⋯ 看改动, 终端恢复, 终止团队任务
+// beside the Leader's 中断 / 停止 (the Leader's name under the title opens its session page).
+// 设置 lives in the side; delete is only the `/delete` route. Beside the conversation sits the
+// selected round's side (RunSide.tsx); a phone gets the progress under the title, in the header,
+// and it opens the same side.
 
 import { useEffect, useMemo, useState } from "react";
 import type { Run } from "@bindings/Run";
@@ -22,7 +23,7 @@ import { ErrorBox } from "../ui";
 import { WORK_RENAMED_TOAST, WorkTitleEditor } from "../lib/WorkTitleEditor";
 import { pinKey } from "../lib/pins";
 import { Ending, useRun } from "./Run";
-import { ProgressStrip, RunNeeds, RunSide, StopRunButton, headWord } from "./RunSide";
+import { ProgressStrip, RunNeeds, RunSide, headWord } from "./RunSide";
 import { SessionView, type HeaderMenuItem, type RoundMark } from "./Session";
 import { RoundPicker } from "./WorkRoundPicker";
 import "../work.css";
@@ -161,12 +162,13 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
     <SessionView
       key={work.lead}
       name={work.lead}
+      activeRun={currentRun}
+      onRunStopped={reloadAll}
       head={{
         title,
         loadingTitle: work.title,
         state: word,
         pin: pinKey.work(work.id),
-        actions: currentRun ? <StopRunButton run={currentRun} compact onStopped={reloadAll} onError={setToast} /> : undefined,
         menu,
         below,
         sub: currentRun ? <ProgressStrip run={currentRun} tasks={tasks} agents={agents.data} inline waiting={asks.length > 0} /> : undefined,

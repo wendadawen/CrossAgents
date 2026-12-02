@@ -2,18 +2,16 @@ import { useEffect, useState } from "react";
 import { usePlugins } from "../../hub";
 import { vendorName } from "../../lib/brands";
 import { useQuota } from "../../lib/quotaStore";
-import { hubSubject, useHubPerspective } from "../../lib/usePerspective";
 import { AddAccount } from "./AccountForms";
 import { ServiceAccountCard } from "./ServiceAccountCard";
 
 /**
  * Per-vendor account management (add, edit identity/id, per-account self-check, login, remove),
- * hosted inside 设置 → AI 服务. Quota meters live strictly in QuotaSection (用量).
+ * hosted inside 设置 → AI 服务与用量. Quota meters live strictly in QuotaSection (用量).
  */
 export function VendorAccountsSection({ provider }: { provider: string }) {
   const quota = useQuota();
   const plugins = usePlugins();
-  const perspective = useHubPerspective();
   // Antigravity, Cursor and CodeBuddy have one account, this machine's login: the hub says so.
   const multi = Boolean(plugins.data?.find((p) => p.name === provider)?.multi_account);
   const [adding, setAdding] = useState(false);
@@ -56,7 +54,6 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
         <AddAccount
           provider={provider}
           existingIds={allAccounts.map((a) => a.account.id)}
-          perspective={perspective}
           onDone={() => (setAdding(false), quota.reload())}
         />
       )}
@@ -66,7 +63,6 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
             <ServiceAccountCard
               key={a.account.id}
               quota={a}
-              perspective={perspective}
               multi={multi}
               onChange={quota.reload}
             />
@@ -76,9 +72,9 @@ export function VendorAccountsSection({ provider }: { provider: string }) {
       {quota.data && !accounts.length && !adding && (
         <p
           className="setting-hint"
-          title={multi ? "点右上角「添加账号」" : `先在${hubSubject(perspective)}登录 ${vendorName(provider)} 的 CLI`}
+          title={multi ? "点右上角「添加账号」" : `先在当前主机登录 ${vendorName(provider)} 的 CLI`}
         >
-          {multi ? `暂无 ${vendorName(provider)} 账号` : "未找到本机登录"}
+          {multi ? `暂无 ${vendorName(provider)} 账号` : "未找到主机登录"}
         </p>
       )}
     </section>

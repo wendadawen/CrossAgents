@@ -33,7 +33,6 @@ import type { ProbeNetworkRequest } from "@bindings/ProbeNetworkRequest";
 import type { SaveEgressProxyRequest } from "@bindings/SaveEgressProxyRequest";
 import type { SetAccountEgressRequest } from "@bindings/SetAccountEgressRequest";
 import type { UpdateNetworkRequest } from "@bindings/UpdateNetworkRequest";
-import type { AgentProfile } from "@bindings/AgentProfile";
 import type { ApiError as ApiErrorJson } from "@bindings/ApiError";
 import type { CreateAgentRequest } from "@bindings/CreateAgentRequest";
 import type { CreateRunRequest } from "@bindings/CreateRunRequest";
@@ -342,7 +341,6 @@ export const api = {
   background: () => request<BackgroundResponse>("GET", "/v1/background"),
   /** Cancels an agent's reminder, as `remind_cancel` does. */
   cancelReminder: (id: string) => request<void>("DELETE", `/v1/background/reminders/${enc(id)}`),
-  updateProfile: (key: string, profile: AgentProfile) => request<Agent>("POST", `/v1/agents/${enc(key)}/profile`, profile),
   /** Which Claude settings the agent loads, from its next session. */
   agentSettings: (key: string, req: AgentSettingsRequest) => request<Agent>("POST", `/v1/agents/${enc(key)}/settings`, req),
   /**
@@ -468,9 +466,9 @@ export const api = {
   /** Changes an active device's permission level (`read`, `write`, `admin`); requires `admin`. */
   setDeviceLevel: (id: string, level: DeviceLevel) =>
     request<Device>("POST", `/v1/devices/${enc(id)}/level`, { level }),
-  /** Renames an active device or remote node (`admin`). */
-  renameDevice: (id: string, name: string) =>
-    request<Device>("POST", `/v1/devices/${enc(id)}/name`, { name }),
+  /** Renames this client device itself (`POST /v1/devices/self/name`). */
+  renameSelfDevice: (name: string) =>
+    request<Device>("POST", "/v1/devices/self/name", { name }),
   /** Revokes a device's credential; idempotent, answers the device as it now stands (`admin`). */
   revokeDevice: (id: string) => request<Device>("DELETE", `/v1/devices/${enc(id)}`),
   /** The built-in hole-punching entrance: on or off, its id and relay (docs/ARCHITECTURE.md). */

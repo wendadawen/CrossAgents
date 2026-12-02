@@ -43,12 +43,12 @@ test("dispatchHardwareBack falls through handlers returning false and steps up r
   const off = registerBackHandler(() => false);
   let target: string[] | undefined;
   assert.equal(
-    dispatchHardwareBack(["runs", "r1", "tasks", "t2"], (...parts) => {
+    dispatchHardwareBack(["work", "w1", "r2"], (...parts) => {
       target = parts;
     }),
     true,
   );
-  assert.deepEqual(target, ["runs", "r1"]);
+  assert.deepEqual(target, ["work", "w1"]);
 
   target = undefined;
   assert.equal(

@@ -14,7 +14,6 @@ export function SessionLoading({
   members,
   head,
   onReload,
-  onClose,
 }: {
   name: string;
   error?: string;
@@ -22,10 +21,9 @@ export function SessionLoading({
   members: ReadonlySet<string>;
   head?: HeaderExtras;
   onReload: () => void;
-  onClose?: () => void;
 }) {
   const gone = !!error && /not found|not_found|不存在/i.test(error);
-  const cachedAgent = agents?.find((a) => a.id === name || a.name.toLowerCase() === name.toLowerCase());
+  const cachedAgent = agents?.find((a) => a.id === name);
   const title = gone
     ? "对话不存在"
     : head?.loadingTitle ?? (cachedAgent ? conversationName(cachedAgent, members) : error ? "加载失败" : "加载中…");
@@ -47,11 +45,6 @@ export function SessionLoading({
               <button type="button" className={`ghost ${styles.missingBtn}`} onClick={() => replaceNavigate()}>
                 返回列表
               </button>
-              {onClose && (
-                <button type="button" className={`ghost ${styles.missingBtn}`} onClick={onClose}>
-                  关闭这一栏
-                </button>
-              )}
             </div>
           </div>
         ) : error ? (

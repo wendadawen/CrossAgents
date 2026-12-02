@@ -69,7 +69,7 @@ export function PermissionPicks({
   groupRef,
   radioName = "permission",
 }: {
-  value: PermissionChoice;
+  value: PermissionChoice | "mixed";
   onChange: (choice: PermissionChoice) => void;
   /** The agent (or the plugin a new agent would run on): Cursor on Windows cannot guard. */
   plugin?: string;
@@ -90,11 +90,16 @@ export function PermissionPicks({
       <span className="permission-compact">
         <select
           aria-label={label}
-          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : permissionHint(value))}
+          title={denied ?? (blocked ? CURSOR_GUARD_REFUSED : value === "mixed" ? "队员权限不一致，选择一个可统一应用" : permissionHint(value))}
           value={value ?? ""}
           disabled={off}
           onChange={(e) => onChange(e.target.value === "" ? null : (e.target.value as PermissionPolicy))}
         >
+          {value === "mixed" && (
+            <option value="mixed" disabled>
+              不一致
+            </option>
+          )}
           {PERMISSION_OPTIONS.map((option) => {
             const cursorOff = option.value === "guard" && blocked;
             return (

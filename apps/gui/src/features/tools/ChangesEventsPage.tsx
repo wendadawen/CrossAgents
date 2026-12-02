@@ -7,7 +7,7 @@ import { Avatar, useAgents } from "../../components";
 import { ChangeStat, DiffView } from "../../diffview";
 import { useEventLog } from "../../eventlog";
 import { parseDiff } from "../../lib/diff";
-import { displayName, isAgent } from "../../lib/text";
+import { displayName } from "../../lib/text";
 import { clock, full } from "../../lib/time";
 import { turnsOf } from "../../lib/transcriptFold";
 import type { Target } from "../../paneTypes";
@@ -96,7 +96,7 @@ function TurnDiff({ agent, turn, file }: { agent: string; turn: TranscriptTurn; 
 /** The agent's raw events since the page loaded, newest first, with a filter. */
 export function EventsPane({ agent }: { agent: string }) {
   const agents = useAgents();
-  const who = agents.data?.find((a) => isAgent(a, agent));
+  const who = agents.data?.find((a) => a.id === agent);
   const events = useEventLog(who?.id);
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<number>();

@@ -6,18 +6,6 @@ import { PANE_KINDS } from "./paneKinds.ts";
 import { paneStore } from "./paneStore.ts";
 import type { PaneKind, Target } from "./paneTypes.ts";
 
-/** Opens `name` beside the routed session; without one, just goes to it. */
-export function openBeside(name: string) {
-  if (!/^#\/s\//.test(window.location.hash)) {
-    window.location.hash = `/s/${encodeURIComponent(name)}`;
-    return;
-  }
-  paneStore.setState({ ...paneStore.getState(), beside: name });
-}
-
-export const closeBeside = () => paneStore.setState({ ...paneStore.getState(), beside: null });
-export const setRatio = (ratio: number) => paneStore.setState({ ...paneStore.getState(), ratio: paneStore.clamp(ratio) });
-
 /** A conversation was clicked: the tabs follow it. */
 export function focusSession(name: string) {
   const focus = paneStore.getFocus();
@@ -69,13 +57,6 @@ export const closeBottom = () => {
   paneStore.setDocks({ ...docks, bottom: { ...docks.bottom, open: false } });
 };
 
-const getPanesSnapshot = () => paneStore.getView().state;
 const getLayoutSnapshot = () => paneStore.getView();
 
-export const usePanes = () => useSyncExternalStore(paneStore.subscribe, getPanesSnapshot);
 export const useLayout = () => useSyncExternalStore(paneStore.subscribe, getLayoutSnapshot);
-
-/** Of the open conversations, the one the tool panes follow. */
-export function focusedOf(primary: string, beside: string | null, focus: string | null): string {
-  return focus && (focus === primary || focus === beside) ? focus : primary;
-}

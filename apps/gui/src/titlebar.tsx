@@ -12,7 +12,7 @@ import { useRemoteSnapshot } from "./lib/useRemoteSnapshot";
 import { isMac, shortcut, shortcutPlatform } from "./lib/shortcuts";
 import { MenuBar } from "./menubar";
 import { navigate } from "./router";
-import { hoverSidebar, toggleSidebar, unhoverSidebar, useSidebarHidden } from "./sidebarState";
+import { toggleSidebar, useSidebarHidden } from "./sidebarState";
 import { Dot } from "./ui/Dot";
 import type { Status } from "./ui/Status";
 import styles from "./titlebar.module.css";
@@ -80,7 +80,7 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
     >
       <div className="titlebar-nav">
         {sidebarHidden && hostRailExpand}
-        <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} onMouseEnter={hoverSidebar} onMouseLeave={unhoverSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
+        <button className={`tb-btn ${sidebarHidden ? "" : "on"}`} onClick={toggleSidebar} title={`${sidebarHidden ? "显示" : "隐藏"}侧栏（${shortcut(shortcutPlatform, "Ctrl+B")}）`} aria-label="切换侧栏" aria-pressed={!sidebarHidden}>
           <Icon name="sidebar" size={16} />
         </button>
         <button className="tb-btn" onClick={() => history.back()} disabled={!back} title="后退（Alt+←）" aria-label="后退">
@@ -95,7 +95,7 @@ export function Titlebar({ title, hostRailExpand }: { title?: string; hostRailEx
         <button
           type="button"
           className={`${styles.connPill} ${styles[connPill.tone]}`}
-          onClick={() => navigate("settings", "connection")}
+          onClick={() => navigate("settings", "hosts")}
           title={connPill.title}
           aria-label={`连接状态：${connPill.label}，点击打开连接设置`}
         >

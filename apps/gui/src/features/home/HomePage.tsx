@@ -11,7 +11,6 @@ import { PRESETS } from "../../lib/policy";
 import { useQuota } from "../../lib/quotaStore";
 import { reasoningChoices, reasoningText } from "../../lib/reasoning";
 import type { Choice } from "../../lib/team";
-import { hubSubject, useHubPerspective } from "../../lib/usePerspective";
 import { mentionsFor, useMention } from "../../mention";
 import { sameChoice, useModelChoices } from "../../modelChoices";
 import { sendMessage } from "../../outbox";
@@ -57,7 +56,7 @@ import { useHomePrefs } from "./useHomePrefs";
  * Everything else waits behind the options button.
  */
 export function HomePage() {
-  const { layout, input, can } = usePlatform();
+  const { layout, input } = usePlatform();
   const narrow = layout === "narrow";
   const touch = input === "touch";
 
@@ -70,11 +69,9 @@ export function HomePage() {
   const everyone = (agents.data ?? []).filter((a) => !a.archived_at);
   const list = buildWorkspaceList({ all, agents: everyone });
   const pathState = useHomePath({ list, wsKey, selectWorkspace });
-  const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, applySelectedDir, useManualPath, pickRemoteDir } = pathState;
+  const { folder, setFolder, pathEntry, setPathEntry, dirPickerOpen, setDirPickerOpen, manualPath, setManualPath, useManualPath, pickRemoteDir } = pathState;
   const { current, fallbackScopePath, cwd, wsLabel } = resolveWorkspaceContext({ list, scope, folder });
 
-  const perspective = useHubPerspective();
-  const manualOnly = perspective.remote;
   const prefs = useHomePrefs();
   const { mode, setMode, chatPick, setChatPick, picked, chooseLead, effortPick, setEffort, speedPick, setSpeed, preset, setPreset, teamPick, setTeam, modelOpenSignal, openModelMenu } = prefs;
 
@@ -206,7 +203,8 @@ export function HomePage() {
         }),
       );
       clearDraft();
-      replaceNavigate("runs", run.id);
+      if (run.work_id) replaceNavigate("work", run.work_id, run.id);
+      else replaceNavigate("s", run.planner);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -222,8 +220,7 @@ export function HomePage() {
     }
   }
 
-  const pickFolder = can.pickFolder ? window.crossagents?.pickFolder : undefined;
-  const browseTargetLabel = hubInfo.data?.machine?.hostname || hubSubject(perspective);
+  const browseTargetLabel = hubInfo.data?.machine?.hostname || "主机";
   const browseTargetOs = hubInfo.data?.machine?.os;
   const browseInitialPath = folder ?? current?.path ?? "";
 
@@ -232,9 +229,7 @@ export function HomePage() {
     list,
     folder,
     currentKey: current?.key,
-    manualOnly,
     browseTargetLabel,
-    canPickLocalFolder: !!pickFolder,
     onClearWorkspace: () => {
       setFolder(undefined);
       selectWorkspace("");
@@ -245,11 +240,6 @@ export function HomePage() {
     },
     onOpenDirPicker: () => setDirPickerOpen(true),
     onOpenPathEntry: () => setPathEntry(true),
-    onPickLocalFolder: () => {
-      void pickFolder?.().then((dir) => {
-        if (dir) applySelectedDir(dir);
-      });
-    },
   });
 
   const presetNow = PRESETS.find((p) => p.key === preset) ?? PRESETS[0];

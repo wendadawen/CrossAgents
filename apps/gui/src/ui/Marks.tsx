@@ -12,7 +12,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleUserRound,
-  Columns2,
   Copy,
   Crown,
   ExternalLink,
@@ -70,7 +69,6 @@ const ICONS = {
   chevron: ChevronDown,
   chevronRight: ChevronRight,
   pin: Pin,
-  beside: Columns2,
   panel: PanelRight,
   diff: FileDiff,
   tasks: ListChecks,
@@ -179,7 +177,7 @@ export function Vendor({ plugin, model, title }: { plugin: string; model?: strin
 }
 
 /**
- * The agent's face: its emoji or initials on its colour (or its vendor mark when `showVendor`
+ * Deterministic agent badge keyed strictly on `agent.id` (or its vendor mark when `showVendor`
  * is true for solo chats). With `status`, a small dot at the corner says whether it is working.
  */
 export function Avatar({
@@ -193,23 +191,20 @@ export function Avatar({
   status?: boolean;
   showVendor?: boolean;
 }) {
-  const avatar = agent.profile?.avatar;
-  const text = avatar || Array.from(displayName(agent))[0]?.toUpperCase() || "?";
-  const emoji = !!avatar && /\p{Extended_Pictographic}/u.test(avatar);
+  const text = Array.from(displayName(agent))[0]?.toUpperCase() || "?";
   const tone = agentTone(agent.status);
-  const vendor = !avatar && showVendor;
   const avatarStyle: CSSProperties = {
     width: size,
     height: size,
-    fontSize: Math.round(size * (emoji ? 0.6 : text.length > 1 ? 0.4 : 0.5)),
+    fontSize: Math.round(size * 0.5),
   };
   return (
     <span
-      className={vendor ? "avatar chat-avatar" : `avatar av-${colorOf(agent)} ${emoji ? "emoji" : ""}`}
+      className={showVendor ? "avatar chat-avatar" : `avatar av-${colorOf(agent)}`}
       style={avatarStyle}
       aria-hidden="true"
     >
-      {vendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : text}
+      {showVendor ? <VendorMark plugin={agent.plugin} size={Math.round(size * 0.6)} /> : text}
       {status && tone.color !== "off" && <span className={`presence ${tone.color} ${tone.live ? "live" : ""}`} />}
     </span>
   );

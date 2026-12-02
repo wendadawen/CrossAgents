@@ -4,8 +4,6 @@ import { useRemoteSnapshot } from "../lib/useRemoteSnapshot";
 import { useActivityReport, useUpdateState } from "../lib/updates";
 import { readyText } from "../lib/autoUpdate";
 import { formatApkSize } from "../remote/androidUpdater";
-import { restartHub, useHubControl } from "../lib/hubControl";
-import { staleHubText } from "../features/settings";
 import { useHubInfo } from "../hub";
 import { navigate } from "../router";
 import styles from "./FreshStartBanner.module.css";
@@ -120,21 +118,6 @@ export function UpdateBanner() {
   }
 
   return null;
-}
-
-/** The hub that is running is older than this window: some calls will not be understood. */
-export function HubStaleBanner() {
-  const { status, local, busy } = useHubControl();
-  const text = local ? staleHubText(status) : null;
-  if (!text) return null;
-  return (
-    <Banner
-      tone="error"
-      actions={<Button size="sm" variant="ghost" disabled={busy !== undefined} onClick={() => void restartHub()}>{busy === "restart" ? "重启中…" : "重启换新"}</Button>}
-    >
-      {text}
-    </Banner>
-  );
 }
 
 /** 干净重来：hub 发现老数据，整个挪走了；账号要重新登录。关掉后同一个备份路径不再提示。 */

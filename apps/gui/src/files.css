@@ -304,7 +304,7 @@ button.file-link.code:hover { background: color-mix(in srgb, var(--accent) 18%, 
 .hl-code { color: var(--hl-code); }
 .hl-link { color: var(--link, var(--accent-text)); text-decoration: underline; text-underline-offset: 2px; }
 
-@media (max-width: 759px) {
+@container app (max-width: 719px) {
   .fv-backdrop { padding: 0; }
   .fv { border-radius: 0; height: 100%; }
   .fv-body { grid-template-columns: minmax(0, 1fr); }

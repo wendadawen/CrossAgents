@@ -12,9 +12,9 @@ import type { HeaderExtras, HeaderMenuItem, ViewToggle } from "./types";
 export type { HeaderExtras, HeaderMenuItem, ViewToggle };
 
 /**
- * The view switches: the side (信息栏, or the round beside a team conversation) and the tool
- * column stand beside ⋯ as two icon buttons, lit while open; the terminal and 置顶 stay in ⋯.
- * The side is offered only where it fits (or to fold it away when it shows).
+ * The view switches: the team/round rail toggle (only when the session has a side panel, reachable
+ * as docked rail on wide viewports or drawer on narrow) and the unified right ToolColumn toggle
+ * stand beside ⋯; the terminal and 置顶 stay in ⋯.
  */
 export function useViewItems(pin: string): { narrow: boolean; toggles: ViewToggle[]; items: HeaderMenuItem[] } {
   const { state, peek } = useLayout();
@@ -24,17 +24,18 @@ export function useViewItems(pin: string): { narrow: boolean; toggles: ViewToggl
   const termScope = useTerminalScope();
   const bottomShows = !float && bottom.open && bottom.tabs.some(shows);
   const below = shownTab({ ...bottom, tabs: bottom.tabs.filter(shows) });
-  const { narrow, canShowRail } = useSideSlot();
+  const { hasSide, narrow, open, toggle, canShowRail, railLabel } = useSideSlot();
   const pinned = usePinned().has(pin);
   const toolsOpen = right.open || (float && peek);
   const toggles: ViewToggle[] = [];
-  if (!narrow || canShowRail) {
+  if (hasSide) {
+    const docked = !narrow;
     toggles.push({
       key: "rail",
-      tip: !narrow ? "收起详情" : "详情与改动",
+      tip: docked ? `收起${railLabel}` : railLabel,
       icon: "panel",
-      on: !narrow,
-      onPick: toggleRail,
+      on: docked || open,
+      onPick: docked || canShowRail ? toggleRail : toggle,
     });
   }
   toggles.push({

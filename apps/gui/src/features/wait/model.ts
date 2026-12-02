@@ -115,7 +115,7 @@ export function toWaitItems({ items, runs, agents, works, now }: WaitInput): Wai
     const work = run.work_id ? workById.get(run.work_id) : undefined;
     const lead = byAgent.get(run.planner);
     if (work) return { title: work.title.trim() || conversationTitle(lead, "对话"), route: path("work", work.id) };
-    return { title: conversationTitle(lead, "对话"), route: run.planner ? path("s", run.planner) : path("runs", run.id) };
+    return { title: conversationTitle(lead, "对话"), route: run.planner ? path("s", run.planner) : "#/" };
   };
 
   for (const item of items) {

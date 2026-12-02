@@ -4,6 +4,7 @@ import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { useWorkGroupMembers } from "../../components";
 import { errorHint } from "../../lib/errors";
 import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
+import { runHash } from "../../lib/routes";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { runState } from "../../lib/taskState";
 import { displayName, firstLine } from "../../lib/text";
@@ -111,11 +112,15 @@ const SEGMENT_TONE: Record<SegmentMark["word"]["tone"], { glyph: string; tone: s
 /** Where a teammate took a task: #key · title · the task's state. */
 export function SegmentDivider({ segment }: { segment: SegmentMark }) {
   const look = SEGMENT_TONE[segment.word.tone];
+  const href =
+    segment.work_id || segment.planner
+      ? runHash({ id: segment.run_id, work_id: segment.work_id, planner: segment.planner ?? "" }, segment.id)
+      : undefined;
   return (
     <MarkDivider
       anchor={{ id: segmentAnchor(segment.id), data: { "data-segment": segment.id } }}
       label={`#${segment.key}`}
-      href={`#/runs/${segment.run_id}/tasks/${segment.id}`}
+      href={href}
       title={segment.title}
       state={{ ...look, word: segment.word.word, detail: segment.word.detail }}
       at={segment.at}
@@ -125,12 +130,19 @@ export function SegmentDivider({ segment }: { segment: SegmentMark }) {
 }
 
 /** A Work this conversation proposed: started (a link to its run) or not. */
-export function WorkNote({ work }: { work: WorkDecision }) {
+export function WorkNote({ work, runs }: { work: WorkDecision; runs?: RunDetail[] }) {
   const title = firstLine(work.title);
+  const run = work.run_id ? runs?.find((d) => d.run.id === work.run_id)?.run : undefined;
   return (
     <div className="switch-note" title={`${time(work.at)} · 下一条消息会告诉 agent`}>
       <Icon name="branch" size={13} />
-      {work.run_id ? <a href={`#/runs/${work.run_id}`}>开始了一轮「{title}」</a> : <span>没有开始一轮「{title}」</span>}
+      {run ? (
+        <a href={runHash(run)}>开始了一轮「{title}」</a>
+      ) : work.run_id ? (
+        <span>开始了一轮「{title}」</span>
+      ) : (
+        <span>没有开始一轮「{title}」</span>
+      )}
       <span className="switch-at">{clock(work.at)}</span>
     </div>
   );

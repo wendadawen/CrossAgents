@@ -50,7 +50,7 @@ function oauthRun(status: "running" | "awaiting_approval" | "completed") {
 
 function soloSession(withDiagram = false) {
   const state = emptyHub();
-  const nova = agent({ name: "nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: withDiagram ? "NTC 管线" : "CLI --json 参数排查", profile: { display_name: "Nova", color: "sky" } });
+  const nova = agent({ name: "Nova", plugin: "claude", model: "claude-sonnet-4-5", role: "worker", status: "idle", cwd: NOTES_REPO, topic: withDiagram ? "NTC 管线" : "CLI --json 参数排查" });
   const body = withDiagram
     ? [
         "提示词模板要原样写进文件：",
@@ -81,7 +81,7 @@ function soloSession(withDiagram = false) {
   state.agents.push(nova);
   state.transcripts.set(nova.id, transcript(nova, [t1], withDiagram ? 9_000 : 38_000));
   state.agentCommands = { [nova.id]: { commands: [{ name: "review", description: "检查未提交改动", kind: "command" }], known: true } };
-  return { state, script: [] as Step[], route: `#/s/${nova.name}` };
+  return { state, script: [] as Step[], route: `#/s/${nova.id}` };
 }
 
 function modelSearchScene() {
@@ -126,7 +126,7 @@ export const SCENARIOS: Scenario[] = [
   { key: "session", label: "单人对话", hint: "推理、工具步骤、代码改动与 / 指令", build: () => soloSession(false) },
   { key: "work", label: "团队完成", hint: "任务已合并，准备落地或查看详情", build: () => oauthRun("completed") },
   { key: "review", label: "审批方案", hint: "等待人工审批的多任务计划", build: () => oauthRun("awaiting_approval") },
-  { key: "settings", label: "设置页", hint: "AI 服务、网络、连接、设备与 Hub", build: settingsScene },
+  { key: "settings", label: "设置页", hint: "主机与连接、当前主机与设备、AI 服务与用量、偏好与关于", build: settingsScene },
   { key: "mobile", label: "移动端（对话与待办）", hint: "配合 --mobile 1 查看 390×844 适配", build: listScene },
   { key: "diagram", label: "回复里的图与代码块", hint: "Mermaid 流程图与嵌套代码块", build: () => soloSession(true) },
   { key: "model-search", label: "模型搜索", hint: "模型别名搜索与键盘选择", build: modelSearchScene },

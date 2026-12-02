@@ -9,11 +9,9 @@ import { modelDisplay } from "./lib/modelDisplay";
 import { favoriteKey, toggleFavorite, useModelFavorites } from "./lib/modelFavorites";
 import { emptyReasonMessage, projectSelectableModels } from "./lib/modelPicker";
 import { prettyModel, shortModelLabel, vendorLabel } from "./lib/models";
-import { formatAccountLabel } from "./lib/perspective";
 import { useQuota } from "./lib/quotaStore";
 import { cursorMode, reasoningModels, usesVariantReasoning } from "./lib/reasoning";
 import type { Choice } from "./lib/team";
-import { useHubPerspective } from "./lib/usePerspective";
 import type { MenuItem } from "./menu";
 
 export const sameChoice = (a: Choice | undefined, b: Choice) =>
@@ -26,7 +24,6 @@ export function useModelChoices(
 ) {
   const quota = useQuota();
   const favorites = useModelFavorites();
-  const perspective = useHubPerspective();
   const accounts = quota.data?.accounts ?? [];
   const quotaLoaded = quota.data !== undefined;
 
@@ -39,7 +36,7 @@ export function useModelChoices(
 
   const accountLabel = (id?: string) => {
     const a = accounts.find((x) => x.account.id === id);
-    return a ? formatAccountLabel(a.account.label, a.account.id, perspective) : undefined;
+    return a ? (a.account.label?.trim() || a.account.id) : undefined;
   };
   const nameOf = (c: Choice) =>
     usesVariantReasoning(c.plugin)
@@ -62,7 +59,7 @@ export function useModelChoices(
         logins.length > 1
           ? logins.map((a) => ({
               account: a.account.id,
-              title: `${vendorLabel(p.name)} · ${formatAccountLabel(a.account.label, a.account.id, perspective)}`,
+              title: `${vendorLabel(p.name)} · ${a.account.label?.trim() || a.account.id}`,
             }))
           : [{ account: undefined, title: vendorLabel(p.name) }];
       return groups.flatMap(({ account, title }): MenuItem[] => {

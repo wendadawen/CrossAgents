@@ -285,7 +285,7 @@ export function ConversationStream({
                     if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
                     if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
                     if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
-                    if ("run_id" in x) return <WorkNote key={x.id} work={x} />;
+                    if ("run_id" in x) return <WorkNote key={x.id} work={x} runs={tree} />;
                     return null;
                   })}
                 </Follow.Provider>

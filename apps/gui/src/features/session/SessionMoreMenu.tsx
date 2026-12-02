@@ -51,25 +51,23 @@ export function SessionMoreMenu({
   resume,
   interrupt,
   interruptTask,
+  cancelTeamRun,
   stop,
   toggleResume,
   graph,
-  profile,
-  noResume,
   extra,
 }: {
   view: HeaderMenuItem[];
-  noResume?: boolean;
   busy: boolean;
   stopArmed: boolean;
   resume: boolean;
   interrupt?: () => void;
   interruptTask?: { key: string; onPick: () => void };
+  cancelTeamRun?: { stopping: boolean; onPick: () => void };
   extra?: HeaderMenuItem[];
   stop?: (close: () => void) => void;
   toggleResume: () => void;
   graph?: () => void;
-  profile?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<Placement | null>(null);
@@ -232,7 +230,19 @@ export function SessionMoreMenu({
                 onClick={pick(interruptTask.onPick)}
               />
             )}
-            {(interrupt || interruptTask || stop) && <div className="more-sep" role="separator" />}
+            {cancelTeamRun && (
+              <MoreItem
+                item="cancel-team-run"
+                icon={<Icon name="stop" size={13} />}
+                className="danger"
+                label={cancelTeamRun.stopping ? "正在终止…" : "终止团队任务"}
+                sub="立即终止整个多智能体团队任务（不只是打断当前回复）"
+                tip="立即终止整个多智能体团队任务（不只是打断当前回复）"
+                disabled={busy || cancelTeamRun.stopping}
+                onClick={pick(cancelTeamRun.onPick)}
+              />
+            )}
+            {(interrupt || interruptTask || cancelTeamRun || stop) && <div className="more-sep" role="separator" />}
             {extra?.map((item) => (
               <MoreItem
                 key={item.key}
@@ -244,24 +254,13 @@ export function SessionMoreMenu({
               />
             ))}
             {!!extra?.length && <div className="more-sep" role="separator" />}
-            {!noResume && (
-              <MoreItem
-                icon={<Icon name="terminal" size={13} />}
-                label={resume ? "收起终端恢复" : "终端恢复"}
-                sub="复制终端恢复命令接着聊"
-                tip="复制原生恢复命令，在终端里用同一个 session id 接着聊"
-                onClick={pick(toggleResume)}
-              />
-            )}
-            {profile && (
-              <MoreItem
-                item="profile"
-                icon={<Icon name="account" size={13} />}
-                label="名片"
-                sub="名字、头像和模型"
-                onClick={pick(profile)}
-              />
-            )}
+            <MoreItem
+              icon={<Icon name="terminal" size={13} />}
+              label={resume ? "收起终端恢复" : "终端恢复"}
+              sub="复制终端恢复命令接着聊"
+              tip="复制原生恢复命令，在终端里用同一个 session id 接着聊"
+              onClick={pick(toggleResume)}
+            />
             {graph && (
               <MoreItem
                 icon={<Icon name="branch" size={13} />}

@@ -12,7 +12,6 @@ import { effortOf, prettyModel } from "../../lib/models";
 import { permissionOf, type PermissionChoice } from "../../lib/permission";
 import { relationText } from "../../lib/relations";
 import { sessionStateKey } from "../../lib/sessionChoice";
-import { isAgent } from "../../lib/text";
 import { refusedTasks, unusableOf } from "../../lib/unusable";
 import { applyPermission } from "../../permissionPicks";
 import { renderTaskApprovalRow, type ReasoningChoice, type TeammateOption } from "./TaskRowPicks";
@@ -50,7 +49,7 @@ export function usePlanApproval(run: Run, busy: boolean) {
   const teamIds = run.config.team.length ? run.config.team : [run.config.worker, run.config.reviewer].filter((id): id is string => !!id);
   const teammates = teamIds.map((id) => everyone.find((a) => a.id === id)).filter((a): a is Agent => !!a && a.id !== run.planner && !a.archived_at);
   const planned = (task: PlannedTask) => {
-    const agent = task.assignee ? everyone.find((a) => isAgent(a, task.assignee!)) : undefined;
+    const agent = task.assignee ? everyone.find((a) => a.id === task.assignee) : undefined;
     return agent ? agent.id : "";
   };
   const pickOf = (task: PlannedTask) => picks[task.key] ?? planned(task);

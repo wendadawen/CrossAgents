@@ -16,7 +16,6 @@ import type { Execution, RoundMark } from "./types";
 /** Main body of the conversation pane: lead note, unified timeline stream, outgoing messages, and footer slots. */
 export function SessionBody({
   agent,
-  narrow,
   led,
   execution,
   live,
@@ -40,7 +39,6 @@ export function SessionBody({
   onDismissOutbox,
 }: {
   agent: Agent;
-  narrow: boolean;
   led: RunDetail[];
   execution?: Execution;
   live?: LiveTurn;
@@ -65,7 +63,7 @@ export function SessionBody({
 }) {
   return (
     <>
-      {!narrow && <WorkContext led={led} execution={execution} />}
+      <WorkContext led={led} execution={execution} />
       <LiveInfo.Provider value={live}>
         <ConversationStream
           key={agent.id}

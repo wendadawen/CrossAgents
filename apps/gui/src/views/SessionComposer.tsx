@@ -19,8 +19,8 @@ import * as drafts from "../lib/draft";
 import { t } from "../lib/i18n";
 import { canSteer, composerAction, composerHint, composerPlaceholder } from "../lib/steer";
 import { displayName } from "../lib/text";
-import { useIsTouch } from "../lib/useInputMode";
-import { useIsNarrow } from "../lib/layout";
+import { runHash } from "../lib/routes";
+import { usePlatform } from "../platform";
 import { isImeEvent } from "../lib/ime";
 import { mentionsFor, useMention } from "../mention";
 import { ModelEffortPicks } from "../modelPick";
@@ -109,8 +109,9 @@ export function Composer({
   const plan = plans.find((d) => !deferred.includes(d.run.id));
   const support = capabilities?.attachments ?? null;
   const files = useHeld(setError, support, driver);
-  const touch = useIsTouch();
-  const narrow = useIsNarrow();
+  const platform = usePlatform();
+  const touch = platform.input === "touch";
+  const narrow = platform.layout === "narrow";
 
   useAutoHeight(ref, 240, [draft, plan]);
 
@@ -341,7 +342,7 @@ function PlanDock({ run, onDone, onReply }: { run: Run; onDone: () => void; onRe
           <StateWord state={{ glyph: "○", word: "计划待批准", tone: "warn", bucket: "needs_you", live: false }} />
           <span className="muted small">{run.plan.length} 个任务</span>
           <span className="spacer" />
-          <a className="small" href={`#/runs/${run.id}`}>
+          <a className="small" href={runHash(run)}>
             {run.title}
           </a>
         </header>

@@ -1,6 +1,7 @@
 import type { Agent } from "@bindings/Agent";
 import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
+import { runHash } from "../../lib/routes.ts";
 import { taskWord, type Word } from "../../lib/taskWord.ts";
 import type { Line } from "./types.ts";
 
@@ -59,10 +60,6 @@ function doerOf(task: Task, agents?: Agent[]): Agent | undefined {
   return find(task.worker_template) ?? find(task.assignee);
 }
 
-function matchesAgentRef(agent: Agent, ref: string): boolean {
-  return agent.id === ref || agent.name.toLowerCase() === ref.toLowerCase();
-}
-
 /** Builds the rows shown in RunSide: tasks once created, else planned tasks waiting to start. */
 export function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
   if (tasks.length) {
@@ -74,7 +71,7 @@ export function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
       const href =
         who && task.runs?.some((r) => r.agent === who.id)
           ? `#/s/${encodeURIComponent(who.id)}/segment/${encodeURIComponent(task.id)}`
-          : `#/runs/${run.id}/tasks/${task.id}`;
+          : runHash(run, task.id);
       return { key: task.id, title: task.title, word, who, href, tip };
     });
   }
@@ -86,20 +83,9 @@ export function linesOf(run: Run, tasks: Task[], agents?: Agent[]): Line[] {
     word: waiting
       ? { word: "等你", tone: "you", detail: "计划等你批准" }
       : { word: "排队", tone: "wait", detail: "还没开始" },
-    who: (p.assignee ? agents?.find((a) => matchesAgentRef(a, p.assignee!)) : undefined) ?? fallback,
+    who: (p.assignee ? agents?.find((a) => a.id === p.assignee) : undefined) ?? fallback,
     tip: [p.title, p.spec.goal].filter(Boolean).join("\n"),
   }));
-}
-
-/** Summarizes workspace and diff availability for a team run side panel. */
-export function summarizeRunDiff(run: Run, tasks: Task[]) {
-  const mergedCount = tasks.filter((t) => t.status === "merged").length;
-  const changedTaskCount = tasks.filter(
-    (t) => Boolean(t.report?.diff_stat) || t.status === "merged" || t.status === "reviewing" || t.status === "verifying",
-  ).length;
-  const hasRepo = Boolean(run.repo);
-  const hasDiff = !run.in_place && !run.nothing_to_land && (changedTaskCount > 0 || run.status === "completed" || run.status === "running");
-  return { hasRepo, hasDiff, changedTaskCount, mergedCount };
 }
 
 /** Localized terminal summary shown in the round header/progress area (never inside `等你`). */

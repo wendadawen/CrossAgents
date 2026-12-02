@@ -11,6 +11,8 @@ export type SegmentMark = {
   /** The task's id: the anchor a link to the segment scrolls to. */
   id: string;
   run_id: string;
+  work_id?: string | null;
+  planner?: string;
   key: string;
   title: string;
   role: "worker" | "reviewer";
@@ -19,7 +21,7 @@ export type SegmentMark = {
   word: Word;
 };
 
-type SegmentRun = { run: { id: string }; tasks: readonly Task[] };
+type SegmentRun = { run: { id: string; work_id?: string | null; planner?: string }; tasks: readonly Task[] };
 
 /** The segments of `agent`'s conversation, oldest first, one per task and role. */
 export function segmentsOf(agent: string, runs: readonly SegmentRun[]): SegmentMark[] {
@@ -29,7 +31,19 @@ export function segmentsOf(agent: string, runs: readonly SegmentRun[]): SegmentM
       const mark = (role: SegmentMark["role"], at: string | null | undefined) => {
         if (!at) return;
         const id = `${task.id}:${role}`;
-        if (!out.has(id)) out.set(id, { id: task.id, run_id: run.id, key: task.key, title: task.title, role, at, word: taskWord(task, tasks as Task[]) });
+        if (!out.has(id)) {
+          out.set(id, {
+            id: task.id,
+            run_id: run.id,
+            ...(run.work_id !== undefined ? { work_id: run.work_id } : {}),
+            ...(run.planner !== undefined ? { planner: run.planner } : {}),
+            key: task.key,
+            title: task.title,
+            role,
+            at,
+            word: taskWord(task, tasks as Task[]),
+          });
+        }
       };
       const own = (task.runs ?? []).filter((r) => r.agent === agent);
       if (own.length) mark("worker", own[0].started_at);

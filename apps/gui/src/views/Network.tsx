@@ -13,10 +13,7 @@ import {
   proxyName,
   proxyValueName,
 } from "../lib/network";
-import type { HubPerspective } from "../lib/perspective";
 import { planLabel } from "../lib/quota";
-import { formatAccountLabel } from "../lib/perspective";
-import { useHubPerspective } from "../lib/usePerspective";
 import { useQuota } from "../lib/quotaStore";
 import { ProxyPicker, type ProxyChoice } from "../ui/ProxyPicker";
 import type { ExitProbeInfo } from "@bindings/ExitProbeInfo";
@@ -26,7 +23,6 @@ function proxyChoices(
   follow: ProxyChoice,
   current: string,
   candidates: readonly EgressCandidate[],
-  perspective: HubPerspective,
   showProbe = true,
 ): ProxyChoice[] {
   const known = !current || candidates.some((c) => c.value.toLowerCase() === current.toLowerCase());
@@ -35,7 +31,7 @@ function proxyChoices(
     ...(known ? [] : [{ value: current, name: proxyValueName(current) }]),
     ...candidates.map((c) => ({
       value: c.value,
-      name: proxyName(c, perspective),
+      name: proxyName(c),
       ...(showProbe
         ? {
             region: c.country?.toUpperCase(),
@@ -60,7 +56,6 @@ function ExitPill({ exit }: { exit?: ExitProbeInfo | null }) {
 }
 
 export function NetworkPage() {
-  const perspective = useHubPerspective();
   const quota = useQuota();
   const network = useSharedNetwork();
   const overview = network.data;
@@ -194,7 +189,7 @@ export function NetworkPage() {
   const customProxies = candidates.filter((c) => c.source === "custom");
   const currentDefault = overview?.default_proxy ?? "";
   const accounts = overview?.accounts ?? [];
-  const defaultChoices = proxyChoices({ value: "", name: "自动（跟随系统）" }, currentDefault, candidates, perspective);
+  const defaultChoices = proxyChoices({ value: "", name: "自动（跟随系统）" }, currentDefault, candidates);
   const followDefault: ProxyChoice = { value: "", name: "跟随默认" };
 
   return (
@@ -288,7 +283,7 @@ export function NetworkPage() {
               <span className={`net-region${isChinaCountry(c.country) ? " cn" : ""}${c.country ? "" : " none"}`}>
                 {c.country?.toUpperCase() ?? "—"}
               </span>
-              <span className="network-custom-proxy-text">{proxyName(c, perspective)}</span>
+              <span className="network-custom-proxy-text">{proxyName(c)}</span>
               <span className={`net-choice-ms${c.ip ? "" : " bad"}`}>
                 {c.ip ? (c.latency_ms != null ? `${c.latency_ms}ms` : "") : "不通"}
               </span>
@@ -355,7 +350,7 @@ export function NetworkPage() {
           )}
 
           {accounts.map((acc) => {
-            const displayLabel = formatAccountLabel(acc.label, acc.account_id, perspective);
+            const displayLabel = acc.label?.trim() || acc.account_id;
             const quotaMatch = quota.data?.accounts.find((q) => q.account.id === acc.account_id);
             const email = acc.email ?? quotaMatch?.status.email ?? undefined;
             const plan = planLabel(acc.plan ?? quotaMatch?.status.plan ?? null);
@@ -382,7 +377,7 @@ export function NetworkPage() {
                   <ProxyPicker
                     label={`${displayLabel} 的出口`}
                     value={currentValue}
-                    choices={proxyChoices(followDefault, currentValue, candidates, perspective, false)}
+                    choices={proxyChoices(followDefault, currentValue, candidates, false)}
                     disabled={busy}
                     onChange={(next) => void saveAccountProxy(acc.account_id, next || null)}
                   />

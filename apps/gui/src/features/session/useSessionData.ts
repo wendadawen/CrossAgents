@@ -1,28 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { useRunTree, useRunsLedBy } from "../../runTree";
+import type { Run } from "@bindings/Run";
+import { isRunActive, stopProjectRun, useRunTree, useRunsLedBy, useStoppingRun } from "../../runTree";
 import { view } from "../../activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../components";
-import { useHubData, usePlugins } from "../../hub";
+import { useHubData } from "../../hub";
 import { turnsOf } from "../../lib/transcriptFold";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../outbox";
 import { useQuestions } from "../../questions";
 import { useSession, useToolCallDetail } from "../../session";
-import { homeOf } from "../../workspace";
 import { HISTORY_PAGE } from "./model";
 
 /** Data subscriptions and hub mutation handlers for SessionPage. */
-export function useSessionData(name: string) {
+export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () => void) {
   const { transcript, error, reload, loadEarlier: fetchEarlier } = useSession(name, { page: HISTORY_PAGE });
   const tree = useRunTree();
   const agents = useAgents();
   const members = useWorkGroupMembers();
   const questions = useQuestions();
   const agentId = transcript?.agent.id;
-  const plugins = usePlugins();
   const ledRuns = useRunsLedBy(agentId);
   const outgoing = useOutbox(agentId, turnsOf(transcript));
   const [resumeOpen, setResumeOpen] = useState(false);
+  const runs = tree.data ?? [];
+  const led = ledRuns.data ?? [];
+  const targetRun =
+    (activeRun && isRunActive(activeRun.status) ? activeRun : undefined) ??
+    (agentId
+      ? (runs.find((d) => d.run.planner === agentId && isRunActive(d.run.status))?.run ??
+        led.find((d) => isRunActive(d.run.status))?.run)
+      : undefined);
+  const stoppingRun = useStoppingRun(targetRun?.id);
 
   const execRunIdRef = useRef<string | undefined>(undefined);
   const execution = useHubData(
@@ -65,8 +73,6 @@ export function useSessionData(name: string) {
   useEffect(() => (agentId ? view(agentId) : undefined), [agentId]);
   useEffect(() => setResumeOpen(false), [agentId]);
 
-  const agent = transcript?.agent;
-
   return {
     transcript,
     error,
@@ -80,8 +86,15 @@ export function useSessionData(name: string) {
     execution,
     outgoing,
     useToolCallDetail,
-    homeDir: agent ? homeOf(agent) : "",
-    plugins: plugins.data,
+    cancelTeamRun: targetRun
+      ? {
+          stopping: stoppingRun,
+          onPick: async () => {
+            await stopProjectRun(targetRun.id);
+            onRunStopped?.();
+          },
+        }
+      : undefined,
     resumeOpen,
     toggleResume: () => setResumeOpen((v) => !v),
     resumeData: resume.data,

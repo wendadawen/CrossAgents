@@ -78,7 +78,8 @@ test("navigation replaces transient #/new route and uses semantic stepBack", () 
   const homeTsx = readGui("features/home/HomePage.tsx");
   const backButtonTsx = readGui("shell/BackButton.tsx");
   assert.equal(homeTsx.includes('replaceNavigate("s"'), true);
-  assert.equal(homeTsx.includes('replaceNavigate("runs"'), true);
+  assert.equal(homeTsx.includes('replaceNavigate("work"'), true);
+  assert.equal(homeTsx.includes("pickFolder"), false);
   assert.equal(backButtonTsx.includes("stepBack(route)"), true);
 });
 
@@ -117,17 +118,18 @@ test("unified reasoning selector and non-wrapping composer/device layouts are in
   assert.equal(/background:\s*var\(--surface\)/.test(stylesCss.slice(stylesCss.indexOf(".phase-models-row > select"), stylesCss.indexOf(".phase-models-actions"))), false);
 });
 
-test("network UI uses zero proxy jargon and unified Settings -> network tab", () => {
+test("network UI uses zero proxy jargon and lives inside unified ServicesSettingsPage", () => {
   const banned = ["HTTP代理", "HTTP 代理", "TUN", "出站网络策略", "仅系统代理", "允许直连（无代理）"];
-  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx"]) {
+  for (const rel of ["views/Network.tsx", "views/Settings.tsx", "views/settings/ServicesSettingsPage.tsx", "views/Services.tsx", "views/Quota.tsx", "views/Agents.tsx"]) {
     const src = readGui(rel);
     for (const term of banned) {
       assert.equal(src.includes(term), false, `${rel} must not contain banned proxy jargon: ${term}`);
     }
   }
-  const settingsTsx = readGui("views/Settings.tsx");
+  const servicesSettingsTsx = readGui("views/settings/ServicesSettingsPage.tsx");
   const agentsTsx = readGui("views/Agents.tsx");
-  assert.equal(settingsTsx.includes('"network"'), true);
+  assert.equal(servicesSettingsTsx.includes('key: "proxy"'), true);
+  assert.equal(servicesSettingsTsx.includes('label: "代理"'), true);
   assert.equal(agentsTsx.includes("EgressPicker"), false);
 });
 
@@ -155,20 +157,37 @@ test("link diagnostic note wraps cleanly on mobile and WebRTC dual data plane is
   assert.equal(/\.p2p-diag-note\s*\{[^}]*overflow-wrap:\s*anywhere;/.test(stylesCss), true);
 });
 
-test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, and managed sessions are out of Settings", () => {
+test("Settings consolidates to 4 crisp pages with zero legacy aliases, no DeviceRow rename, and single 720px breakpoint", () => {
   const settingsTsx = readGui("views/Settings.tsx");
   const servicesTsx = readGui("views/Services.tsx");
   const quotaTsx = readGui("views/Quota.tsx");
   const agentsTsx = readGui("views/Agents.tsx");
-  const connectionTsx = readGui("views/Connection.tsx");
+  const devicesTsx = readGui("views/Devices.tsx");
+  const apiTs = readGui("api.ts");
   const networkTsx = readGui("views/Network.tsx");
   const usageTsx = quotaTsx;
 
+  assert.equal(settingsTsx.includes('key: "hosts"'), true);
+  assert.equal(settingsTsx.includes('key: "device"'), true);
   assert.equal(settingsTsx.includes('key: "services"'), true);
-  assert.equal(settingsTsx.includes('label: "AI 服务"'), true);
-  assert.equal(settingsTsx.includes('key: "models"'), false);
-  assert.equal(settingsTsx.includes('key: "agents"'), false);
-  assert.equal(settingsTsx.includes('page === "models" || page === "agents" ? "services" : page'), true);
+  assert.equal(settingsTsx.includes('key: "preferences"'), true);
+  for (const removed of ["models", "agents", "nodes", "connection", "devices", "appearance", "usage", "network", "about", "git", "notes"]) {
+    assert.equal(settingsTsx.includes(`key: "${removed}"`), false, `Settings must not keep legacy key "${removed}"`);
+    assert.equal(settingsTsx.includes(`=== "${removed}"`), false, `Settings must not keep legacy alias "${removed}"`);
+    assert.equal(settingsTsx.includes(`case "${removed}"`), false, `Settings must not keep legacy case "${removed}"`);
+  }
+
+  assert.equal(existsSync(join(srcDir, "views/Connection.tsx")), false);
+  assert.equal(existsSync(join(srcDir, "views/Git.tsx")), false);
+  assert.equal(existsSync(join(srcDir, "views/ProfileEditor.tsx")), false);
+  assert.equal(existsSync(join(srcDir, "features/settings/NotesPage.tsx")), false);
+  assert.equal(existsSync(join(srcDir, "features/settings/HubPage.tsx")), false);
+  assert.equal(existsSync(join(srcDir, "strips.tsx")), false);
+
+  assert.equal(devicesTsx.includes("renameDeviceById"), false);
+  assert.equal(devicesTsx.includes("setHubName"), true);
+  assert.equal(apiTs.includes("renameSelfDevice"), true);
+  assert.equal(apiTs.includes("updateProfile"), false);
 
   assert.equal(servicesTsx.includes("service-tabs"), true);
   assert.equal(servicesTsx.includes("<VendorCliSection"), true);
@@ -184,12 +203,17 @@ test("Settings unifies AI services, Network owns proxy/IP, Usage is read-only, a
   assert.equal(usageTsx.includes("管理账号"), false);
 
   // 外部接入（MCP） is not a settings section any more (the hub's endpoint stays).
-  assert.equal(connectionTsx.includes("ExternalMcpSection"), false);
   assert.equal(agentsTsx.includes("ExternalMcpSection"), false);
   assert.equal(agentsTsx.includes("外部接入"), false);
   assert.equal(agentsTsx.includes("托管会话"), false);
   assert.equal(networkTsx.includes("全部测 IP"), true);
   assert.equal(networkTsx.includes("测 IP"), true);
+
+  // Unified breakpoint: zero conflicting 759px rules remain anywhere in GUI CSS.
+  for (const f of walkFiles(srcDir)) {
+    if (!f.endsWith(".css")) continue;
+    assert.equal(readFileSync(f, "utf8").includes("759px"), false, `${f} must not use conflicting 759px breakpoint`);
+  }
 });
 
 test("AI Services isolates tabs by key, keeps TokenUsage out of ServiceAccountCard, supports editing & self-check, and fixes Network add-proxy UX", () => {
@@ -250,11 +274,10 @@ test("CLI self-check result is one line cut to fit and Network view follows nati
 });
 
 test("Settings proxy label/status, decoupled model selection, and install lifecycle guards", () => {
-  const settingsTsx = readGui("views/Settings.tsx");
-  assert.equal(settingsTsx.includes('label: "代理"'), true);
-  assert.equal(settingsTsx.includes('label: "网络"'), false);
-  assert.equal(settingsTsx.includes("default_exit.via_proxy"), true);
-  assert.equal(settingsTsx.includes('"代理已开"'), false);
+  const servicesSettingsTsx = readGui("views/settings/ServicesSettingsPage.tsx");
+  assert.equal(servicesSettingsTsx.includes('label: "代理"'), true);
+  assert.equal(servicesSettingsTsx.includes('label: "网络"'), false);
+  assert.equal(servicesSettingsTsx.includes('"代理已开"'), false);
 
   const vendorModelsTsx = readGui("views/services/VendorModelsSection.tsx");
   assert.equal(vendorModelsTsx.includes("全部开启"), true);

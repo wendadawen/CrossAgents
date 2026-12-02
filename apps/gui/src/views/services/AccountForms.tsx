@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { api, errorText } from "../../api";
 import { parseModelList, RELAY_VENDORS } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
-import { hubSubject, type HubPerspective } from "../../lib/perspective";
 import { ErrorBox, Field } from "../../ui";
 
 function suggestAccountId(provider: string, label: string, existingIds: readonly string[]): string {
@@ -87,12 +86,10 @@ export function RelayFields({
 export function AddAccount({
   provider,
   existingIds = [],
-  perspective,
   onDone,
 }: {
   provider: string;
   existingIds?: string[];
-  perspective: HubPerspective;
   onDone: () => void;
 }) {
   const relayable = RELAY_VENDORS.includes(provider);
@@ -157,10 +154,7 @@ export function AddAccount({
         </div>
       )}
       <div className="account-form-fields">
-        <Field
-          label="名称"
-          hint={perspective.remote ? `账号存在 ${hubSubject(perspective)} 上` : undefined}
-        >
+        <Field label="名称" hint="账号保存在当前主机上">
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}

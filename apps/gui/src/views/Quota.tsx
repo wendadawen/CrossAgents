@@ -5,10 +5,8 @@ import type { RateWindow } from "@bindings/RateWindow";
 import type { ResetCredit } from "@bindings/ResetCredit";
 import { relayHint } from "../lib/accounts";
 import { vendorName } from "../lib/brands";
-import { formatAccountLabel, type HubPerspective } from "../lib/perspective";
 import { creditText, level, planLabel, resetText, windowLabel, type Level } from "../lib/quota";
 import { prefetchQuota, useQuota } from "../lib/quotaStore";
-import { useHubPerspective } from "../lib/usePerspective";
 import { ErrorBox, VendorMark } from "../ui";
 
 export { prefetchQuota, useQuota };
@@ -25,7 +23,6 @@ function accountHealth({ status, at_risk, egress_block }: AccountQuota): Account
 /** 用量: one card per account — what is left in each limit window and when it resets. */
 export function QuotaSection({ hostName }: { hostName?: string } = {}) {
   const quota = useQuota();
-  const perspective = useHubPerspective();
   const accounts = quota.data?.accounts ?? [];
 
   return (
@@ -37,7 +34,7 @@ export function QuotaSection({ hostName }: { hostName?: string } = {}) {
       )}
       {accounts.length > 0 && (
         <div className="accounts accounts-deck">
-          {accounts.map((a, i) => <AccountRow key={a.account.id} quota={a} perspective={perspective} color={seriesColor(i)} />)}
+          {accounts.map((a, i) => <AccountRow key={a.account.id} quota={a} color={seriesColor(i)} />)}
         </div>
       )}
     </section>
@@ -72,9 +69,9 @@ function QuotaMeter({ window: w, reached, group }: { window: RateWindow; reached
 }
 
 /** One account on 用量: identity and plan, a bar per limit window, extra credits, reset credits, one-line alerts. */
-function AccountRow({ quota, perspective, color }: { quota: AccountQuota; perspective: HubPerspective; color: string }) {
+function AccountRow({ quota, color }: { quota: AccountQuota; color: string }) {
   const { account, status, at_risk: atRisk, egress_block: blocked } = quota;
-  const name = formatAccountLabel(account.label, account.id, perspective);
+  const name = account.label?.trim() || account.id;
   const plan = planLabel(status.plan);
   // A relay has no plan and no quota: its host instead of bars.
   const relay = Boolean(account.api);

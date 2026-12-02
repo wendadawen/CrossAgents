@@ -11,8 +11,6 @@ import { IconButton } from "../ui/IconButton";
 import { MoreMenu, type MoreItem } from "../ui/MoreMenu";
 import { checkIsRecent, lastCheckTip } from "../ui/selfCheck";
 
-export { ProfileEditor } from "./ProfileEditor";
-
 /** Where a CLI came from, as `PluginInfo.cli.source` names it. */
 const CLI_SOURCE: Record<string, string> = {
   config: "配置指定",

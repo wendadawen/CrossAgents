@@ -6,19 +6,19 @@ import type { TaskSpec } from "@bindings/TaskSpec";
 import { Avatar, useAgents } from "../../components";
 import { agentLine, agentModel } from "../../lib/brands";
 import { relationText } from "../../lib/relations";
-import { isAgent, sessionHref } from "../../lib/text";
+import { sessionHref } from "../../lib/text";
 import { List } from "../../ui";
 
 /** The planned tasks, each with the teammate it is assigned to; specs folded away. */
 export function PlanTasks({ run, pick }: { run: Run; pick?: (task: PlannedTask) => ReactNode }) {
   const agents = useAgents();
-  const byName = (name: string | null) => (name ? agents.data?.find((a) => isAgent(a, name)) : undefined);
+  const byId = (id: string | null) => (id ? agents.data?.find((a) => a.id === id) : undefined);
   const fallback = agents.data?.find((a) => a.id === run.config.worker);
   return (
     <div className="tasks">
       {run.plan.map((task, i) => {
-        const worker = byName(task.assignee);
-        const reviewer = byName(task.reviewer);
+        const worker = byId(task.assignee);
+        const reviewer = byId(task.reviewer);
         return (
           <div className="plan-task" key={task.key}>
             <div className="head">

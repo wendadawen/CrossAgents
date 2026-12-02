@@ -4,10 +4,9 @@ import { restoreDocks, type Docks } from "./lib/docks.ts";
 import { FRESH_TABS, isTab } from "./paneKinds.ts";
 import type { TabId, Target, WebEntry, WebTab } from "./paneTypes.ts";
 
-type Panes = { beside: string | null; ratio: number; docks: Docks<TabId>; web: Record<string, WebEntry> };
+type Panes = { docks: Docks<TabId>; web: Record<string, WebEntry> };
 
 const KEY = "crossagents.panes";
-const clamp = (r: number) => Math.min(0.75, Math.max(0.25, r));
 const listeners = new Set<() => void>();
 
 /** The browser tabs a saved layout names, by tab; entries without a page or an owner are dropped. */
@@ -27,13 +26,13 @@ function readWeb(raw: unknown): Record<string, WebEntry> {
 function load(): Panes {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved.ratio === "number") {
-      return { beside: saved.beside ?? null, ratio: clamp(saved.ratio), docks: restoreDocks(saved, isTab, FRESH_TABS), web: readWeb(saved.web) };
+    if (saved && typeof saved === "object") {
+      return { docks: restoreDocks(saved, isTab, FRESH_TABS), web: readWeb(saved.web) };
     }
   } catch {
     // Fall through to the default.
   }
-  return { beside: null, ratio: 0.5, docks: restoreDocks(null, isTab, FRESH_TABS), web: {} };
+  return { docks: restoreDocks(null, isTab, FRESH_TABS), web: {} };
 }
 
 let state: Panes = load();
@@ -111,7 +110,6 @@ export const docksNow = (): Docks<TabId> => state.docks;
 
 /** Internal store controller shared with `paneTabs.ts` and `panes.ts`. */
 export const paneStore = {
-  clamp,
   getState: () => state,
   setState: set,
   setDocks,

@@ -2,13 +2,11 @@
 import { isDetailRoute, isSettingsRoot } from "../lib/routes.ts";
 
 /** The features whose pages a hub may not have. */
-export type PageFeature = "git" | "work";
+export type PageFeature = "work";
 
 export function featureOf(route: readonly string[]): PageFeature | null {
   const section = route[0] === "settings" ? route[1] : route[0];
   switch (section) {
-    case "git":
-      return "git";
     case "work":
       return "work";
     default:

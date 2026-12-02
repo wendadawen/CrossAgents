@@ -1,5 +1,5 @@
 export { SessionPage as SessionView } from "./SessionPage";
-export { RunNeeds, RunSide, StopRunButton, TeamPanel } from "./RunSidePage";
+export { RunNeeds, RunSide, TeamPanel } from "./RunSidePage";
 export { ProgressStrip } from "./RunSidePanel";
 export { headWord, runWord } from "./runModel";
 export { useSideSlot } from "./sessionContext";

@@ -8,10 +8,12 @@
 
 import { useEffect, useState } from "react";
 import type { Agent } from "@bindings/Agent";
+import type { Run } from "@bindings/Run";
 import type { Task } from "@bindings/Task";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { noteTurn, pulseKnown, usePulse, useRateSamples } from "./activity";
 import { api } from "./api";
+import { runHash } from "./lib/routes";
 import { turnsOf } from "./lib/transcriptFold";
 import { StateWord } from "./parts";
 import { checksPassed, progress, taskState } from "./lib/taskState";
@@ -79,6 +81,7 @@ export type LiveTurn = {
   items: TranscriptItem[];
   /** The task this session works on for a run now, and the run's tasks for its progress. */
   task?: Task;
+  run?: Run;
   siblings?: Task[];
 };
 
@@ -86,13 +89,15 @@ export type LiveTurn = {
  * The session header's line: `••• 2m 31s · 运行命令 · #p1 运行中 · 3/5 已合并 · 2/3 检查通过`.
  * A quiet turn says how long in place of nothing else, in warning colour.
  */
-export function TurnLive({ agentId, since, lastOutputAt, items, task, siblings }: LiveTurn) {
+export function TurnLive({ agentId, since, lastOutputAt, items, task, run: activeRun, siblings }: LiveTurn) {
   const now = useNow();
   const at = useSeen(agentId, since, lastOutputAt);
   const rate = useTokenRate(agentId, now);
   const p = liveProgress(items, { since, at, now });
   const run = task && siblings?.length ? progress(siblings) : "";
   const checks = task ? checksPassed(task.report.checks) : "";
+  const taskHref = activeRun && task ? runHash(activeRun, task.id) : undefined;
+  const runHref = activeRun ? runHash(activeRun) : undefined;
   const line = [p.elapsed && `已跑 ${p.elapsed}`, rate, p.activity, task && `#${task.key}`, task?.progress, run, checks, p.quietText].filter(Boolean).join(" · ");
   return (
     <div className={`live-bar ${p.quietText ? "quiet" : ""}`} role="group" aria-label="本轮进度" title={line}>
@@ -108,22 +113,33 @@ export function TurnLive({ agentId, since, lastOutputAt, items, task, siblings }
         </span>
       )}
       <span className="live-what">{p.activity}</span>
-      {task && (
-        <a className="chip live-task" href={`#/runs/${task.run_id}/tasks/${task.id}`} title={task.title}>
-          <code className="bare">#{task.key}</code>
-          <StateWord state={taskState(task, siblings)} />
-        </a>
-      )}
+      {task &&
+        (taskHref ? (
+          <a className="chip live-task" href={taskHref} title={task.title}>
+            <code className="bare">#{task.key}</code>
+            <StateWord state={taskState(task, siblings)} />
+          </a>
+        ) : (
+          <span className="chip live-task" title={task.title}>
+            <code className="bare">#{task.key}</code>
+            <StateWord state={taskState(task, siblings)} />
+          </span>
+        ))}
       {task?.progress && (
         <span className="live-note" title={task.progress}>
           {task.progress}
         </span>
       )}
-      {run && (
-        <a className="live-run" href={`#/runs/${task!.run_id}`} title="这一轮的进度">
-          {run}
-        </a>
-      )}
+      {run &&
+        (runHref ? (
+          <a className="live-run" href={runHref} title="这一轮的进度">
+            {run}
+          </a>
+        ) : (
+          <span className="live-run" title="这一轮的进度">
+            {run}
+          </span>
+        ))}
       {checks && <span className="live-checks">{checks}</span>}
       {p.quietText && <span className="live-quiet">{p.quietText}</span>}
     </div>
@@ -135,11 +151,13 @@ export function TurnLive({ agentId, since, lastOutputAt, items, task, siblings }
  * the output speed, and the task this session works on for a run with that run's counts — the
  * facts the header once repeated in a bar of its own, now said once, where the turn is.
  */
-export function LiveExtras({ agentId, task, siblings }: Pick<LiveTurn, "agentId" | "task" | "siblings">) {
+export function LiveExtras({ agentId, task, run: activeRun, siblings }: Pick<LiveTurn, "agentId" | "task" | "run" | "siblings">) {
   const now = useNow();
   const rate = useTokenRate(agentId, now);
   const run = task && siblings?.length ? progress(siblings) : "";
   const checks = task ? checksPassed(task.report.checks) : "";
+  const taskHref = activeRun && task ? runHash(activeRun, task.id) : undefined;
+  const runHref = activeRun ? runHash(activeRun) : undefined;
   if (!rate && !task) return null;
   return (
     <>
@@ -148,22 +166,33 @@ export function LiveExtras({ agentId, task, siblings }: Pick<LiveTurn, "agentId"
           · {rate}
         </span>
       )}
-      {task && (
-        <a className="chip live-task" href={`#/runs/${task.run_id}/tasks/${task.id}`} title={task.title}>
-          <code className="bare">#{task.key}</code>
-          <StateWord state={taskState(task, siblings)} />
-        </a>
-      )}
+      {task &&
+        (taskHref ? (
+          <a className="chip live-task" href={taskHref} title={task.title}>
+            <code className="bare">#{task.key}</code>
+            <StateWord state={taskState(task, siblings)} />
+          </a>
+        ) : (
+          <span className="chip live-task" title={task.title}>
+            <code className="bare">#{task.key}</code>
+            <StateWord state={taskState(task, siblings)} />
+          </span>
+        ))}
       {task?.progress && (
         <span className="live-note" title={task.progress}>
           {task.progress}
         </span>
       )}
-      {run && (
-        <a className="live-run" href={`#/runs/${task!.run_id}`} title="这一轮的进度">
-          {run}
-        </a>
-      )}
+      {run &&
+        (runHref ? (
+          <a className="live-run" href={runHref} title="这一轮的进度">
+            {run}
+          </a>
+        ) : (
+          <span className="live-run" title="这一轮的进度">
+            {run}
+          </span>
+        ))}
       {checks && <span className="live-checks">{checks}</span>}
     </>
   );

@@ -12,28 +12,22 @@ export function buildWorkspaceMenuItems(input: {
   list: readonly WorkspaceOption[];
   folder?: string;
   currentKey?: string;
-  manualOnly: boolean;
   browseTargetLabel: string;
-  canPickLocalFolder: boolean;
   onClearWorkspace: () => void;
   onSelectWorkspaceKey: (key: string) => void;
   onOpenDirPicker: () => void;
   onOpenPathEntry: () => void;
-  onPickLocalFolder: () => void;
 }): MenuItem[] {
   const {
     mode,
     list,
     folder,
     currentKey,
-    manualOnly,
     browseTargetLabel,
-    canPickLocalFolder,
     onClearWorkspace,
     onSelectWorkspaceKey,
     onOpenDirPicker,
     onOpenPathEntry,
-    onPickLocalFolder,
   } = input;
 
   return [
@@ -62,36 +56,22 @@ export function buildWorkspaceMenuItems(input: {
         onPick: () => onSelectWorkspaceKey(w.key),
       }),
     ),
-    ...(manualOnly
-      ? [
-          {
-            kind: "item",
-            key: "browse",
-            label: `浏览 ${browseTargetLabel} 目录…`,
-            sub: `直接查看并选择 ${browseTargetLabel} 上的文件夹`,
-            icon: <Icon name="folder" size={14} />,
-            onPick: onOpenDirPicker,
-          } satisfies MenuItem,
-          {
-            kind: "item",
-            key: "path",
-            label: `手动输入 ${browseTargetLabel} 路径…`,
-            sub: `这个路径在 ${browseTargetLabel} 上`,
-            icon: <Icon name="folder" size={14} />,
-            onPick: onOpenPathEntry,
-          } satisfies MenuItem,
-        ]
-      : canPickLocalFolder
-        ? [
-            {
-              kind: "item",
-              key: "pick",
-              label: t("home.pickFolder"),
-              icon: <Icon name="folder" size={14} />,
-              onPick: onPickLocalFolder,
-            } satisfies MenuItem,
-          ]
-        : []),
+    {
+      kind: "item",
+      key: "browse",
+      label: `浏览 ${browseTargetLabel} 目录…`,
+      sub: `直接查看并选择 ${browseTargetLabel} 上的文件夹`,
+      icon: <Icon name="folder" size={14} />,
+      onPick: onOpenDirPicker,
+    } satisfies MenuItem,
+    {
+      kind: "item",
+      key: "path",
+      label: `手动输入 ${browseTargetLabel} 路径…`,
+      sub: `这个路径在 ${browseTargetLabel} 上`,
+      icon: <Icon name="folder" size={14} />,
+      onPick: onOpenPathEntry,
+    } satisfies MenuItem,
   ];
 }
 

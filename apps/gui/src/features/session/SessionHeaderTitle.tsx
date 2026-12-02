@@ -22,7 +22,7 @@ export function SessionHeaderTitle({
   driver: string | null;
   narrow: boolean;
   extras?: HeaderExtras;
-  task?: { id: string; key: string; run: string };
+  task?: { id: string; key: string; href?: string };
   reviewing: boolean;
   onRenameAgent: (name: string) => Promise<unknown>;
 }) {
@@ -79,14 +79,24 @@ export function SessionHeaderTitle({
         )}
       </span>
       {task ? (
-        <a
-          className="v3-st act"
-          role="status"
-          href={`#/runs/${task.run}/tasks/${task.id}`}
-          title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}
-        >
-          {reviewing ? "检查" : "在做"} #{task.key}
-        </a>
+        task.href ? (
+          <a
+            className="v3-st act"
+            role="status"
+            href={task.href}
+            title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}
+          >
+            {reviewing ? "检查" : "在做"} #{task.key}
+          </a>
+        ) : (
+          <span
+            className="v3-st act"
+            role="status"
+            title={`正在${reviewing ? "检查" : "做"}任务 #${task.key}，你的消息会排在后面`}
+          >
+            {reviewing ? "检查" : "在做"} #{task.key}
+          </span>
+        )
       ) : (
         state && (
           <span className={`v3-st ${state.tone}`} role="status" title={"detail" in state ? state.detail : undefined}>

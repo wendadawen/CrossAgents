@@ -1,20 +1,20 @@
 {
   "_comment": "UI metrics ceiling. Ratchet: numbers may only go down; when they do, change them here in the same task. newDirs lists only non-zero entries (app/ features/ ui/ styles/ platform/ are otherwise 0). Measure: cd apps/gui && node scripts/ui-metrics.mjs",
   "total": {
-    "legacyCssLines": 5224,
+    "legacyCssLines": 4911,
     "overlayLines": 0,
-    "hardColorsCss": 196,
+    "hardColorsCss": 191,
     "hardColorsTsx": 7,
-    "fontSizePx": 346,
-    "spacingPx": 861,
-    "widthMediaRules": 12,
-    "widthDistinctValues": 13,
+    "fontSizePx": 328,
+    "spacingPx": 808,
+    "widthMediaRules": 7,
+    "widthDistinctValues": 11,
     "width1180OutsideFrame": 0,
-    "duplicateSelectors": 12,
-    "dataImportComponents": 35,
-    "apiCallsOutsidePages": 83,
-    "platformChecks": 32,
-    "inlineStyles": 45
+    "duplicateSelectors": 10,
+    "dataImportComponents": 32,
+    "apiCallsOutsidePages": 70,
+    "platformChecks": 25,
+    "inlineStyles": 43
   },
   "newDirs": {}
 }

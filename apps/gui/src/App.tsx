@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { api } from "./api";
 import { useHubData } from "./hub";
 import { useVersionMismatch, type VersionMismatch } from "./hubEvents";
-import { closeBeside, closeBottom, closeTools, focusSession, focusedOf, openTool, routeTool, setRatio, useLayout, usePanes } from "./panes";
+import { closeBottom, closeTools, openTool, routeTool, useLayout } from "./panes";
 import { shownTab } from "./lib/docks";
 import { TerminalProblem, TerminalScope, toggleTerminal, useTabShows } from "./terminal";
 import { startNew } from "./menubar";
 import { toggleRail } from "./rail";
 import { useSystemNotices } from "./notify";
-import { buildHash, navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
+import { navigate, replaceNavigate, stepBack, useRouteTransition } from "./router";
 import { ConversationListPage } from "./features/conversation-list";
 import { NarrowBackButton } from "./shell/BackButton";
 import { toggleSidebar, useSidebar } from "./sidebarState";
@@ -16,7 +16,6 @@ import { Titlebar, inDesktop } from "./titlebar";
 import { ToolColumn } from "./ToolColumn";
 import { BOTTOM, COLLAPSE, dragBottom, setBottomHeight, useBottomHeight } from "./lib/widths";
 import { HomeView } from "./views/Home";
-import { RunRedirect } from "./views/Run";
 import { SessionView } from "./views/Session";
 import { SettingsView } from "./views/Settings";
 import { WorkView } from "./views/Work";
@@ -26,9 +25,7 @@ import { listCovered, requestConvSearch } from "./lib/convSearch";
 import { usePlatform } from "./platform";
 import { AppHosts } from "./app/AppHosts";
 import { AppShell } from "./app/AppShell";
-import { ConnectionBanner, FreshStartBanner, HubStaleBanner, UpdateBanner } from "./app/BannersPage";
-import { HubDown } from "./features/settings";
-import { startHub, useHubControl } from "./lib/hubControl";
+import { ConnectionBanner, FreshStartBanner, UpdateBanner } from "./app/BannersPage";
 import { needsShellHeader, redirectOf, screenOf, showsDetail } from "./app/routes";
 import {
   AddHostModal,
@@ -39,66 +36,6 @@ import {
   useHostRouteSync,
   useHosts,
 } from "./features/hosts";
-
-/** A split half dragged narrower than this closes on release. */
-const SPLIT_COLLAPSE = 180;
-
-/** The routed session, and a second one beside it when one is open (single pane in mobile shell). */
-function Sessions({ primary, question, messageId, segment, mobileShell }: { primary: string; question?: string; messageId?: string; segment?: string; mobileShell: boolean }) {
-  const { beside, ratio } = usePanes();
-  const { focus } = useLayout();
-  const ref = useRef<HTMLDivElement>(null);
-  const [doomed, setDoomed] = useState<"primary" | "beside" | null>(null);
-  useEffect(() => { if (question || messageId || segment) focusSession(primary); }, [primary, question, messageId, segment]);
-  if (mobileShell || !beside || beside === primary) return <SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} />;
-
-  /** The left half goes: the one beside becomes the routed session. */
-  const closePrimary = () => {
-    const targetHash = "#" + buildHash("s", beside);
-    if (window.location.hash === targetHash) {
-      closeBeside();
-      return;
-    }
-    window.addEventListener("hashchange", () => closeBeside(), { once: true });
-    replaceNavigate("s", beside);
-  };
-
-  const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const box = ref.current?.getBoundingClientRect();
-    if (!box || e.button !== 0) return;
-    e.preventDefault();
-    const start = ratio;
-    let side: typeof doomed = null;
-    document.body.classList.add("col-resizing");
-    const move = (ev: PointerEvent) => {
-      const x = ev.clientX - box.left;
-      side = x < SPLIT_COLLAPSE ? "primary" : box.width - x < SPLIT_COLLAPSE ? "beside" : null;
-      setDoomed(side);
-      setRatio(x / box.width);
-    };
-    const up = () => {
-      document.body.classList.remove("col-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setDoomed(null);
-      if (!side) return;
-      // Closed, not squeezed: the next split opens at the width it had before this drag.
-      setRatio(start);
-      if (side === "primary") closePrimary();
-      else closeBeside();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  return (
-    <div className={`split ${focusedOf(primary, beside, focus) === beside ? "split-focus-beside" : "split-focus-primary"}`} ref={ref} style={{ gridTemplateColumns: `minmax(0, ${ratio}fr) 6px minmax(0, ${1 - ratio}fr)` }}>
-      <div className={`split-session split-primary ${doomed === "primary" ? "doomed" : ""}`}><SessionView key={primary} name={primary} questionId={question} focusMessageId={messageId} focusSegment={segment} onClosePane={closePrimary} /><button className="split-switch" onClick={() => focusSession(beside)}>切换到另一会话</button></div>
-      <div className="divider" onPointerDown={drag} onDoubleClick={() => setRatio(0.5)} title="拖动调整宽度，双击平分；拖到边上关闭那一栏" role="separator" aria-orientation="vertical" />
-      <div className={`split-session split-beside ${doomed === "beside" ? "doomed" : ""}`}><SessionView key={beside} name={beside} onClose={closeBeside} /><button className="split-switch" onClick={() => focusSession(primary)}>切换到另一会话</button></div>
-    </div>
-  );
-}
 
 /** In place of every page while the hub speaks another API version: nothing else is safe to show. */
 function VersionMismatchView({ hub, gui }: VersionMismatch) {
@@ -117,7 +54,7 @@ export function App() {
   useSystemNotices();
   const { route, direction, key: transitionKey } = useRouteTransition();
   const [section, a, b, c] = route;
-  const { state, focus, peek } = useLayout();
+  const { state, peek } = useLayout();
   const { layout } = usePlatform();
   const narrow = layout === "narrow";
   const wide = layout === "wide";
@@ -146,17 +83,12 @@ export function App() {
     if (routeTask) routeTool("task");
   }, [routeTask]);
   const mismatch = useVersionMismatch();
-  // The person stopped the local hub, or it died: say so and offer the way back, instead of
-  // spinning or starting it behind their back. Settings → Hub stays reachable (its logs).
-  const hub = useHubControl();
-  const hubDown = hub.local && hub.status?.running === false && !(route[0] === "settings" && route[1] === "hub");
 
   // Pages the hub does not have, and pages whose request it refused, have no entry points;
   // a link to one lands on the list (app/routes.ts).
-  const git = useFeatureSupport("git");
   const work = useFeatureSupport("work");
   const has = (f: { known: boolean; show: boolean; disabled: boolean }) => !(f.known && (!f.show || f.disabled));
-  const redirect = redirectOf(route, { git: has(git), work: has(work) });
+  const redirect = redirectOf(route, { work: has(work) });
   useEffect(() => {
     if (redirect) replaceNavigate(...redirect);
   }, [redirect?.join("/")]);
@@ -228,17 +160,19 @@ export function App() {
     case "new":
       main = <HomeView />;
       break;
-    // An old `#/runs/<id>` link: it goes to the conversation the run belongs to.
-    case "runs":
-      main = a ? <RunRedirect runId={a} tail={route.slice(2)} /> : <HomeView />;
-      break;
     case "s":
       main = a ? (
-        <Sessions primary={a} question={b === "questions" ? c : undefined} messageId={b === "m" ? c : undefined} segment={b === "segment" ? c : undefined} mobileShell={narrow} />
+        <SessionView
+          key={a}
+          name={a}
+          questionId={b === "questions" ? c : undefined}
+          focusMessageId={b === "m" ? c : undefined}
+          focusSegment={b === "segment" ? c : undefined}
+        />
       ) : (
         <HomeView />
       );
-      if (a) tools = { follow: focusedOf(a, state.beside, focus), onClose: closeTools };
+      if (a) tools = { follow: a, onClose: closeTools };
       break;
     // 一个工作组：主导的对话连续不断，各轮是其中的分隔。
     case "work":
@@ -257,7 +191,7 @@ export function App() {
       else if (a) tools = { follow: workHere?.work.lead, run: workRun, onClose: closeTools };
       break;
     case "settings":
-      main = <SettingsView page={a} rest={route.slice(2)} />;
+      main = <SettingsView page={a} />;
       break;
     default:
       main = <HomeView />;
@@ -287,13 +221,7 @@ export function App() {
         </div>
       )}
       <main className="main">
-        {hubDown ? (
-          <HubDown stopped={hub.status?.manually_stopped === true} busy={hub.busy === "start"} error={hub.error} onStart={() => void startHub()} />
-        ) : mismatch ? (
-          <VersionMismatchView {...mismatch} />
-        ) : (
-          main
-        )}
+        {mismatch ? <VersionMismatchView {...mismatch} /> : main}
       </main>
       {below && tools && (
         <>
@@ -328,7 +256,6 @@ export function App() {
       banners={
         <>
           <ConnectionBanner />
-          <HubStaleBanner />
           <FreshStartBanner />
           <UpdateBanner />
         </>

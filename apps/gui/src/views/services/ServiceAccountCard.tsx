@@ -4,7 +4,6 @@ import type { LoginStarted } from "@bindings/LoginStarted";
 import { api, errorText } from "../../api";
 import { parseModelList, relayHint } from "../../lib/accounts";
 import { vendorName } from "../../lib/brands";
-import { formatAccountLabel, hubSubject, type HubPerspective } from "../../lib/perspective";
 import { planLabel } from "../../lib/quota";
 import { useArmed } from "../../parts";
 import { ErrorBox, Field } from "../../ui";
@@ -36,12 +35,10 @@ function selfCheckBadge(status?: string | null) {
  */
 export function ServiceAccountCard({
   quota,
-  perspective,
   multi,
   onChange,
 }: {
   quota: AccountQuota;
-  perspective: HubPerspective;
   /** The vendor takes several accounts; otherwise this is its one machine login. */
   multi: boolean;
   onChange: () => void;
@@ -63,7 +60,7 @@ export function ServiceAccountCard({
   const rearm = useArmed();
   const [rearming, setRearming] = useState(false);
 
-  const displayName = formatAccountLabel(account.label, account.id, perspective);
+  const displayName = account.label?.trim() || account.id;
   const plan = planLabel(status.plan);
   const isChecking = checking || Boolean(selfCheck?.checking);
   // A read that could not tell (the CLI did not answer, could not run) is not a logout.
@@ -202,7 +199,7 @@ export function ServiceAccountCard({
   // A relay has no login: its key is set in 编辑. The machine login of a one-account vendor
   // is neither renamed nor removed here.
   const canLogin = !relay && !status.logged_in && !atRisk && !login;
-  const loginTip = multi ? "账号已改由 CrossAgents 管理，重新登录一次" : `在${hubSubject(perspective)}登录 ${vendorName(account.provider)}`;
+  const loginTip = multi ? "账号已改由 CrossAgents 管理，重新登录一次" : `在当前主机登录 ${vendorName(account.provider)}`;
   const menu: MoreItem[] = [
     { key: "check", label: isChecking ? "自检中…" : "自检", disabled: !!atRisk || isChecking, onPick: () => void runSelfCheck() },
     ...(multi ? [{ key: "edit", label: "编辑", disabled: editing, onPick: openEdit }] : []),

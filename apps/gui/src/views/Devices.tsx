@@ -61,18 +61,6 @@ export function DevicesPage() {
     }
   }
 
-  async function renameDeviceById(id: string, next: string): Promise<boolean> {
-    setError(undefined);
-    try {
-      await api.renameDevice(id, next);
-      devices.reload();
-      return true;
-    } catch (err) {
-      if (!(err instanceof ApiError && err.status === 403)) setError(errorText(err));
-      return false;
-    }
-  }
-
   async function setDeviceLevel(device: Device, level: DeviceLevel) {
     if (level === device.level) return;
     setError(undefined);
@@ -141,11 +129,7 @@ export function DevicesPage() {
           <div className="setting-line">
             <SettingLabel
               label="暂无已配对设备"
-              hint={
-                window.crossagents?.remoteClient
-                  ? "在目标主机的「主机与连接」页生成配对码后即可配对。"
-                  : "在「主机与连接 → 共享本机」生成配对码后即可配对。"
-              }
+              hint="在下方「共享本机」生成配对码，或在目标主机生成配对码后即可配对。"
             />
           </div>
         </div>
@@ -157,7 +141,6 @@ export function DevicesPage() {
               device={device}
               refused={refused}
               onLevel={setDeviceLevel}
-              onRename={(next) => renameDeviceById(device.id, next)}
               onRevoke={revokeDevice}
               now={now}
               thisWindow={isThisWindow(device, thisDevice)}
@@ -226,7 +209,6 @@ function DeviceRow({
   device,
   refused,
   onLevel,
-  onRename,
   onRevoke,
   now,
   thisWindow,
@@ -234,14 +216,12 @@ function DeviceRow({
   device: Device;
   refused?: string;
   onLevel: (device: Device, level: DeviceLevel) => Promise<void>;
-  onRename: (next: string) => Promise<boolean>;
   onRevoke: (device: Device) => void;
   now: number;
   thisWindow: boolean;
 }) {
   const remove = useArmed();
   const [savingLevel, setSavingLevel] = useState(false);
-  const [editing, setEditing] = useState(false);
   const changeLevel = async (next: DeviceLevel) => {
     setSavingLevel(true);
     try {
@@ -253,28 +233,15 @@ function DeviceRow({
   return (
     <div className="setting-line device-row">
       <div className="device-name">
-        {editing ? (
-          <InlineNameForm
-            initial={device.name}
-            placeholder="设备名称"
-            onSave={async (next) => {
-              const ok = await onRename(next);
-              if (ok) setEditing(false);
-              return ok;
-            }}
-            onCancel={() => setEditing(false)}
-          />
-        ) : (
-          <div className="setting-label">
-            <span title={device.os ? osName(device.os) : OS_UNKNOWN_HINT}>
-              <OsIcon os={device.os} size={15} />
-            </span>
-            {device.name}
-            {thisWindow && <span className="chip small accent">这个窗口</span>}
-            <span className="chip small">{KIND_LABELS[device.kind]}</span>
-            <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
-          </div>
-        )}
+        <div className="setting-label">
+          <span title={device.os ? osName(device.os) : OS_UNKNOWN_HINT}>
+            <OsIcon os={device.os} size={15} />
+          </span>
+          {device.name}
+          {thisWindow && <span className="chip small accent">这个窗口</span>}
+          <span className="chip small">{KIND_LABELS[device.kind]}</span>
+          <span className={`chip small ${device.level === "admin" ? "accent" : ""}`}>{LEVEL_LABELS[device.level]}</span>
+        </div>
         <div className="device-times">
           <span className="setting-hint device-presence" data-online={isOnline(device, now)}>
             <span className={`dot ${isOnline(device, now) ? "ok" : ""}`} />
@@ -288,43 +255,32 @@ function DeviceRow({
           </span>
         </div>
       </div>
-      {!editing && (
-        <div className="row device-actions">
-          <button
-            type="button"
-            className="ghost small"
-            disabled={!!refused}
-            title={refused ?? "修改设备名称"}
-            onClick={() => setEditing(true)}
+      <div className="row device-actions">
+        {device.kind === "client" && (
+          <select
+            className="device-level-select"
+            aria-label={`调整 ${device.name} 权限级别`}
+            value={device.level}
+            disabled={!!refused || savingLevel}
+            title={refused ?? "管理级别可远程管账号、开终端、审批扩展"}
+            onChange={(e) => void changeLevel(e.target.value as DeviceLevel)}
           >
-            改名
-          </button>
-          {device.kind === "client" && (
-            <select
-              className="device-level-select"
-              aria-label={`调整 ${device.name} 权限级别`}
-              value={device.level}
-              disabled={!!refused || savingLevel}
-              title={refused ?? "管理级别可远程管账号、开终端、审批扩展"}
-              onChange={(e) => void changeLevel(e.target.value as DeviceLevel)}
-            >
-              <option value="read">只读（read）</option>
-              <option value="write">读写（write）</option>
-              <option value="admin">管理（admin）</option>
-            </select>
-          )}
-          <button
-            type="button"
-            data-action="revoke"
-            className={`ghost small danger ${remove.armed ? "armed" : ""}`}
-            disabled={!!refused || thisWindow}
-            title={thisWindow ? "当前正在使用的设备" : refused ?? "立即失效该设备凭据"}
-            onClick={() => remove.click(() => onRevoke(device))}
-          >
-            {remove.armed ? "再点一次吊销" : "吊销"}
-          </button>
-        </div>
-      )}
+            <option value="read">只读（read）</option>
+            <option value="write">读写（write）</option>
+            <option value="admin">管理（admin）</option>
+          </select>
+        )}
+        <button
+          type="button"
+          data-action="revoke"
+          className={`ghost small danger ${remove.armed ? "armed" : ""}`}
+          disabled={!!refused || thisWindow}
+          title={thisWindow ? "当前正在使用的设备" : refused ?? "立即失效该设备凭据"}
+          onClick={() => remove.click(() => onRevoke(device))}
+        >
+          {remove.armed ? "再点一次吊销" : "吊销"}
+        </button>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { useHubData } from "../../hub";
 import { runHash } from "../../lib/routes";
 import { paneRows } from "../../lib/taskPane";
 import { stClass } from "../../lib/taskWord";
-import { displayName, isAgent } from "../../lib/text";
+import { displayName } from "../../lib/text";
 import type { Target } from "../../paneTypes";
 import { ErrorBox } from "../../ui";
 import { TaskDetail } from "../../views/Run";
@@ -18,7 +18,7 @@ function Blank({ text }: { text: string }) {
 /** The routed or explicitly selected work, otherwise the execution reported by the hub. */
 export function TaskPane({ follow, target, routeTask }: { follow?: string; target: Target | null; routeTask?: { run: string; task: string } }) {
   const agents = useAgents();
-  const agent = agents.data?.find((a) => follow && isAgent(a, follow));
+  const agent = agents.data?.find((a) => follow && a.id === follow);
   const execution = useHubData(() => agent ? api.agentExecution(agent.id) : Promise.resolve(null), [agent?.id], (e) => ["agent.updated", "agent.status_changed", "task.status_changed", "task.handed_off", "run.status_changed"].includes(e.type));
   const x = execution.data?.execution;
   const run = routeTask?.run ?? target?.run ?? x?.run_id;
@@ -39,7 +39,7 @@ function PaneTasks({ run, tasks }: { run: Run; tasks: Task[] }) {
   return (
     <ul className="ca-work-tasks" aria-label="任务">
       {rows.map((r) => {
-        const who = (r.doer ? agents.data?.find((a) => a.id === r.doer || isAgent(a, r.doer!)) : undefined) ?? fallback;
+        const who = (r.doer ? agents.data?.find((a) => a.id === r.doer) : undefined) ?? fallback;
         const body = (
           <>
             <code>{r.key}</code>

@@ -12,7 +12,6 @@ import type { TerminalFrame } from "@bindings/TerminalFrame";
 import type { TerminalInfo } from "@bindings/TerminalInfo";
 import { api, errorText, getBridge } from "./api";
 import { Icon } from "./ui";
-import { isAgent } from "./lib/text";
 import { useAgents } from "./components";
 import { useHubData } from "./hub";
 import { registerHostScoped } from "./lib/hostScope";
@@ -324,7 +323,7 @@ export function useTabLabel(): (tab: TermTab) => string {
  */
 export function TerminalScope({ follow, run }: { follow?: string; run?: string }) {
   const agents = useAgents();
-  const agent = follow ? agents.data?.find((a) => isAgent(a, follow)) : undefined;
+  const agent = follow ? agents.data?.find((a) => a.id === follow) : undefined;
   const detail = useHubData(() => (run ? api.getRun(run) : Promise.resolve(null)), [run], () => false);
   const repo = run && detail.data?.run.id === run ? detail.data.run.repo : undefined;
   // A round's own directory wins over its Leader's (a work group follows both).

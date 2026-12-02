@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Run } from "@bindings/Run";
 import { api, errorText } from "../api";
 import { useHubData } from "../hub";
@@ -6,42 +6,12 @@ import { firstSentence } from "../lib/text";
 import { full as time, when as ago } from "../lib/time";
 import { Prose } from "../Prose";
 import { RunChanges } from "../review";
-import { replaceNavigate } from "../router";
-import { NarrowBackButton } from "../shell/BackButton";
 import { ErrorBox } from "../ui";
-import { useRun } from "./run/useRun";
 
 export { useRun } from "./run/useRun";
 export { PlanTasks, SpecView } from "./run/PlanTasks";
 export { usePlanApproval } from "./run/usePlanApproval";
 export { TaskDetail } from "./run/TaskDetail";
-
-/**
- * An old `#/runs/<id>[/tasks/<task>|/graph|/delete]` link goes to the conversation the run
- * belongs to: its work group's page on this round. A run with no group (one from before work
- * groups) has no page of its own any more; it opens its Leader's conversation.
- */
-export function RunRedirect({ runId, tail }: { runId: string; tail: string[] }) {
-  const detail = useRun(runId);
-  const run = detail.data?.run;
-  const rest = tail[0] === "tasks" ? tail.slice(1, 2) : tail.slice(0, 1);
-  useEffect(() => {
-    if (!run) return;
-    if (run.work_id) replaceNavigate("work", run.work_id, run.id, ...rest);
-    else replaceNavigate("s", run.planner);
-  }, [run?.id, run?.work_id, run?.planner, rest.join("/")]);
-  return (
-    <>
-      <div className="topbar">
-        <NarrowBackButton />
-        <span className="title">{detail.error ? "加载失败" : "加载中…"}</span>
-      </div>
-      <div className="page">
-        <div className="page-inner">{detail.error && <ErrorBox error={detail.error} />}</div>
-      </div>
-    </>
-  );
-}
 
 /**
  * The end of a run: while the lead wraps up (every task ended), or once it is done. A result
