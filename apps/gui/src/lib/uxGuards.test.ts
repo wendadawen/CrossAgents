@@ -31,10 +31,10 @@ test("Usage view uses unified InfoTip instead of local Info popover", () => {
 
 test("Quota keeps card view only and removes legacy list switcher", () => {
   const quotaTsx = readGui("views/Quota.tsx");
-  const stylesCss = readGui("styles.css");
+  const pagesCss = readGui("styles/pages.css");
   assert.equal(/accounts-list/.test(quotaTsx), false);
   assert.equal(/aria-label="账号视图"/.test(quotaTsx), false);
-  assert.equal(/\.accounts-list\b/.test(stylesCss), false);
+  assert.equal(/\.accounts-list\b/.test(pagesCss), false);
 });
 
 test("Home composer removes verbose remote path placeholder chip copy", () => {
@@ -102,22 +102,26 @@ test("mobile focus guards suppress unwanted keyboard popups on touchscreens", ()
 
 test("unified reasoning selector and non-wrapping composer/device layouts are intact", () => {
   const homeTsx = readGui("features/home/HomeComposer.tsx");
-  const stylesCss = readGui("styles.css");
+  const pagesCss = readGui("styles/pages.css");
   const settingsCss = readGui("views/Settings.module.css");
   const sessionCss = readGui("views/Session.module.css");
   const railCss = readGui("views/Rail.module.css");
   const mainTsx = readGui("main.tsx");
   assert.equal(existsSync(join(srcDir, "phone.css")), false);
   assert.equal(existsSync(join(srcDir, "mobile.css")), false);
+  assert.equal(existsSync(join(srcDir, "styles.css")), false);
+  assert.equal(existsSync(join(srcDir, "shell/shell.css")), false);
   assert.equal(mainTsx.includes("phone.css"), false);
   assert.equal(mainTsx.includes("mobile.css"), false);
+  assert.equal(mainTsx.includes("styles.css"), false);
+  assert.equal(mainTsx.includes("shell.css"), false);
   // Model and reasoning are one chip: the reasoning sits in the model menu's footer.
   assert.equal(homeTsx.includes("footer={effortFooter}"), true);
   assert.equal(/usesVariantReasoning\(activePlugin\?\.name\)\s*&&\s*\(\s*<ReasoningPicks/.test(homeTsx), false);
   assert.equal(/\.device-level-select\)\s*\{[^}]*width:\s*auto;/.test(settingsCss), true);
   assert.equal(/\.composer\s+\.bar\)\s*\{[^}]*flex-wrap:\s*nowrap;/.test(sessionCss), true);
-  assert.equal(stylesCss.includes("@container app (max-width: 719px)"), true);
-  assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(stylesCss), true);
+  assert.equal(pagesCss.includes("@container app (max-width: 719px)"), true);
+  assert.equal(/\.pane\s*>\s*\.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/.test(pagesCss), true);
   assert.equal(/\.home-composer\s+\.bar\)\s*\{[^}]*flex-direction:\s*row;/.test(sessionCss), true);
   assert.equal(/background:\s*var\(--surface\)/.test(railCss.slice(railCss.indexOf(".phase-models-row > select"), railCss.indexOf(".phase-models-actions"))), false);
 });
@@ -299,7 +303,7 @@ test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collaps
   const settingsTsx = readGui("views/Settings.tsx");
   const settingsCss = readGui("views/Settings.module.css");
   const prefsTsx = readGui("views/settings/PreferencesPage.tsx");
-  const shellCss = readGui("shell/shell.css");
+  const appShellCss = readGui("app/AppShell.module.css");
 
   assert.equal(settingsTsx.includes('label: "连接与Hub"'), true);
   assert.equal(settingsTsx.includes('label: "我的连接"'), true);
@@ -308,7 +312,7 @@ test("Settings uses 连接与Hub naming, flush-left natural drag nav (no collaps
     assert.equal(settingsTsx.includes(banned), false, `Settings.tsx must not contain "${banned}"`);
   }
   assert.equal(settingsCss.includes("justify-content: center"), false, "Settings.module.css must keep nav flush-left without centered dead void");
-  assert.equal(shellCss.includes("button.ca-only-narrow"), true, "shell.css must beat button.icon specificity on desktop wide screens");
+  assert.equal(appShellCss.includes("button.ca-only-narrow"), true, "AppShell.module.css must beat button.icon specificity on desktop wide screens");
   assert.equal(prefsTsx.includes("字体大小"), true);
   assert.equal(prefsTsx.includes("FONT_SIZES"), true);
 });
@@ -327,13 +331,13 @@ test("project folders offer direct Cursor-style + new chat button without nested
 test("1-on-1 chat replies omit redundant per-turn avatar and speaker name header", () => {
   const turnRowTsx = readGui("features/session/TurnRow.tsx");
   const sessionCss = readGui("features/session/Session.module.css");
-  const stylesCss = readGui("styles.css");
+  const pagesCss = readGui("styles/pages.css");
 
   assert.equal(turnRowTsx.includes("ca-chat-by"), false);
   assert.equal(turnRowTsx.includes("<Avatar"), false);
   assert.equal(turnRowTsx.includes("useSpeakerName"), false);
   assert.equal(sessionCss.includes(".chatBy"), false);
-  assert.equal(/^\.author\s*\{/m.test(stylesCss), false);
+  assert.equal(/^\.author\s*\{/m.test(pagesCss), false);
 });
 
 test("session prose supports KaTeX math blocks/inline and smooth streaming without layout-thrash scrolling", () => {
@@ -353,12 +357,13 @@ test("session prose supports KaTeX math blocks/inline and smooth streaming witho
 });
 
 test("user message bubble and assistant code blocks use distinct surface tokens", () => {
-  const stylesCss = readGui("styles.css");
+  const pagesCss = readGui("styles/pages.css");
+  const proseCss = readGui("styles/prose.css");
   const tokensCss = readGui("styles/tokens.css");
   assert.equal(tokensCss.includes("--color-user-bubble:"), true);
   assert.equal(tokensCss.includes("--color-code-bg:"), true);
-  assert.equal(/\.bubble\s*\{[^}]*background:\s*var\(--color-user-bubble\)/.test(stylesCss), true);
-  assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(stylesCss), true);
+  assert.equal(/\.bubble\s*\{[^}]*background:\s*var\(--color-user-bubble\)/.test(pagesCss), true);
+  assert.equal(/\.prose pre\s*\{[^}]*background:\s*var\(--color-code-bg\)/.test(proseCss), true);
 });
 
 test("HomeComposer uses Cursor-style 3-tier layout (quiet context bar above, clean card, mode pills below)", () => {
@@ -386,10 +391,10 @@ test("Conversation sidebar uses compact Cursor-style single-line rows with fade 
 
 test("SessionComposer keeps shortcut hints in hover tooltip without jumping bottom hint row", () => {
   const composerTsx = readGui("views/SessionComposer.tsx");
-  const stylesCss = readGui("styles.css");
+  const pagesCss = readGui("styles/pages.css");
 
   assert.equal(composerTsx.includes('className="composer-hint"'), false);
-  assert.equal(/^\.composer-hint\s*\{/m.test(stylesCss), false);
+  assert.equal(/^\.composer-hint\s*\{/m.test(pagesCss), false);
 });
 
 test("File viewer lets users choose which app opens a file (OpenWithMenu + list_open_apps)", () => {
@@ -421,4 +426,31 @@ test("ConversationStream persists and restores scroll position across session sw
   assert.equal(streamTsx.includes("sessionScroll.save"), true);
   assert.equal(streamTsx.includes("sessionScroll.load"), true);
   assert.equal(streamTsx.includes("sessionScroll.resolveTop"), true);
+});
+
+test("WorkView scrolls to [data-round], TaskDetail has no ???? placeholders, and PlanDock allows child-focus shortcuts", () => {
+  const workTsx = readGui("views/Work.tsx");
+  const notesTsx = readGui("features/session/ConversationNotes.tsx");
+  assert.equal(notesTsx.includes('"data-round"'), true);
+  assert.equal(workTsx.includes("[data-round="), true);
+  assert.equal(workTsx.includes("getElementById(`round-${roundId}`)"), false);
+
+  const taskDetailTsx = readGui("views/run/TaskDetail.tsx");
+  assert.equal(taskDetailTsx.includes("<summary>执行结果</summary>"), true);
+
+  for (const f of walkFiles(srcDir)) {
+    if (!/\.(ts|tsx)$/.test(f) || /\.test\.tsx?$/.test(f)) continue;
+    const text = readFileSync(f, "utf8");
+    assert.equal(/\?{4,}/.test(text), false, `${f} must not contain ???? placeholder copy`);
+  }
+
+  const composerTsx = readGui("views/SessionComposer.tsx");
+  assert.equal(composerTsx.includes("e.target !== e.currentTarget"), false);
+  assert.equal(composerTsx.includes("input, textarea, select"), true);
+
+  const homeTsx = readGui("features/home/HomePage.tsx");
+  assert.equal(homeTsx.includes("onFailure"), true);
+  assert.equal(homeTsx.includes("api.deleteAgent"), true);
+
+  assert.equal(existsSync(join(srcDir, "views/useRailResize.ts")), false);
 });

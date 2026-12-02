@@ -15,7 +15,17 @@ export function restoreDraftHeld<T>(
 export async function deliverInitialChat(opts: {
   send: () => Promise<void>;
   onSuccess: () => void;
+  onFailure?: () => Promise<void> | void;
 }): Promise<void> {
-  await opts.send();
+  try {
+    await opts.send();
+  } catch (err) {
+    try {
+      await opts.onFailure?.();
+    } catch {
+      // Preserve the original delivery failure when rollback fails.
+    }
+    throw err;
+  }
   opts.onSuccess();
 }

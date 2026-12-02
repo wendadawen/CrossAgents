@@ -1,7 +1,55 @@
-/* Push / pop of the narrow layout: the page slides over the list and back. Where the three
-   columns sit is not here, it is in styles/frame.css. */
+/* Push / pop of the narrow layout and shell column primitives. Where the three
+   columns sit is in styles/frame.css. */
+
+:global(.ca-main-col) {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:global(.ca-main-col > .main) {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+}
+
+:global(.ca-master) {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:global(.frame.with-drawer .main .topbar) {
+  flex-wrap: nowrap;
+}
+
+:global(.frame.with-drawer .main .topbar .meter) {
+  display: none;
+}
+
+:global(.frame.with-drawer .main .topbar > .chip) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global(button.ca-only-narrow),
+:global(.ca-only-narrow) {
+  display: none;
+}
 
 @container app (max-width: 719px) {
+  :global(button.ca-only-narrow),
+  :global(.ca-only-narrow) {
+    display: inline-flex;
+  }
+
   .push { animation: push var(--duration-base) var(--ease-standard) none; box-shadow: var(--shadow-overlay); }
   .pop { animation: pop var(--duration-base) var(--ease-standard) none; }
   .tab { animation: tab var(--duration-fast) var(--ease-standard) none; }

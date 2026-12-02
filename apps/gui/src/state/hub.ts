@@ -28,6 +28,14 @@ let started = false;
 let transport: ConnectionStatus = "connecting";
 /** Numbers each check, so one for a stream that has since dropped is ignored. */
 let checks = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearRetryTimer() {
+  if (retryTimer !== undefined) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+}
 
 const isHubInfoEvent = (e: HubEvent) => e.type === "node.changed" || e.type === "hub.started";
 const isAgentEvent = (e: HubEvent) => e.type === "agent.created" || e.type === "agent.updated" || e.type === "agent.removed" || e.type === "agent.status_changed";
@@ -78,6 +86,7 @@ function prewarmCoreResources(info: HubInfo) {
  * matches; a hub that speaks another one is refused, never half-used.
  */
 function setTransport(next: ConnectionStatus) {
+  clearRetryTimer();
   hubStore.clearPluginRefresh();
   // Transient reconnect on the same hub keeps stale lists rendered and forces revalidation once up.
   if (next !== "connected") {
@@ -89,10 +98,11 @@ function setTransport(next: ConnectionStatus) {
   const mine = ++checks;
   if (next !== "connected") return hubEventBus.setStatus(next);
   hubEventBus.setStatus("connecting");
-  const check = () =>
-    api.info().then(
+  const check = () => {
+    const checkHostId = hostPark.currentHostId;
+    return api.info().then(
       (info) => {
-        if (mine !== checks) return;
+        if (mine !== checks || hostPark.currentHostId !== checkHostId) return;
         if (info.api === API_VERSION) {
           hubEventBus.setMismatch(undefined);
           refuseRequests(undefined);
@@ -110,12 +120,17 @@ function setTransport(next: ConnectionStatus) {
         hubEventBus.setStatus(`offline: ${reason}`);
       },
       (err) => {
-        if (mine !== checks) return;
+        if (mine !== checks || hostPark.currentHostId !== checkHostId) return;
         // The stream is up but the hub did not answer: try again while it stays up.
         hubEventBus.setStatus(`offline: ${errorText(err)}`);
-        setTimeout(() => mine === checks && transport === "connected" && void check(), 2000);
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          if (mine === checks && transport === "connected" && hostPark.currentHostId === checkHostId) void check();
+        }, 2000);
       },
     );
+  };
   void check();
 }
 
@@ -140,6 +155,7 @@ function parkCurrentHost(hostId: string) {
 }
 
 function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
+  clearRetryTimer();
   const prevHostId = hostPark.currentHostId;
   hostPark.currentHostId = nextHostId;
   const canParkPrev =

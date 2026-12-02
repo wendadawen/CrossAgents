@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { RUN_SIDE_DEFAULT } from "../../views/useRailResize";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { startWindowPointerDrag } from "../../lib/pointerDrag";
 import { clampRailWidth } from "./model";
 
-export const RAIL_WIDTH_DEFAULT = RUN_SIDE_DEFAULT;
+export const RAIL_WIDTH_DEFAULT = 300;
 const STORAGE_KEY = "ca.railWidth";
 const CSS_VAR = "--rail-width";
 
@@ -29,6 +29,9 @@ function writeStoredWidth(v: number | null) {
 /** Manages persistent resizable `--rail-width` on `.pane.with-rail` via left-edge dragging. */
 export function useRailWidth(pane: RefObject<HTMLElement | null>, enabled: boolean) {
   const [width, setWidth] = useState<number | null>(readStoredWidth);
+  const stopDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => stopDragRef.current?.(), []);
 
   useEffect(() => {
     const el = pane.current;
@@ -50,16 +53,14 @@ export function useRailWidth(pane: RefObject<HTMLElement | null>, enabled: boole
     const el = pane.current;
     if (!el || e.button !== 0) return;
     e.preventDefault();
+    stopDragRef.current?.();
     const box = el.getBoundingClientRect();
-    document.body.classList.add("col-resizing");
-    const move = (ev: PointerEvent) => set(clampRailWidth(box.right - ev.clientX, box.width));
-    const up = () => {
-      document.body.classList.remove("col-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    stopDragRef.current = startWindowPointerDrag(
+      (ev) => set(clampRailWidth(box.right - ev.clientX, box.width)),
+      () => {
+        stopDragRef.current = null;
+      },
+    );
   };
 
   const onDoubleClick = () => set(null);

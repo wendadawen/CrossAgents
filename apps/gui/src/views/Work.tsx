@@ -60,7 +60,7 @@ export function WorkView({ workId, roundId, selectedTask, confirmDelete }: { wor
   // one in the route the conversation opens at its end, as a conversation does.
   useEffect(() => {
     if (!roundId) return;
-    const find = () => document.getElementById(`round-${roundId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const find = () => document.querySelector(`[data-round="${CSS.escape(roundId)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
     const frame = requestAnimationFrame(find);
     const later = setTimeout(find, 400);
     return () => {

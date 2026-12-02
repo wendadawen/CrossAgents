@@ -98,57 +98,96 @@ function countEventCallbackResets(src) {
   return { resetCount, resetAllCount };
 }
 
+const ALL_RUST_PROD_DIRS = [
+  "crates/core/src",
+  "crates/api-types/src",
+  "crates/store-sqlite/src",
+  "crates/link/src",
+  "crates/plugins/src",
+  "crates/hub/src",
+  "crates/orchestrator/src",
+  "crates/drivers/src",
+  "crates/cli/src",
+  "crates/mock-agent/src",
+  "apps/gui/src-tauri/src",
+  "apps/android/src-tauri/src",
+  "apps/android/wasm/src",
+];
+
+function countRustProdMatches(root, crateDir, re) {
+  const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let count = 0;
+  for (const f of files) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    count += (prod.match(re) || []).length;
+  }
+  return count;
+}
+
 export function checkRustProdUnwraps(root, ratchet) {
   const failures = [];
   const notes = [];
   const unwrapSummary = {};
-  for (const [crateDir, limit] of Object.entries(ratchet.axis4?.rustProdUnwraps ?? {})) {
-    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
-    let count = 0;
-    for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
-      count += (prod.match(/\.unwrap\(\)/g) || []).length;
-    }
+  const configured = ratchet.axis4?.rustProdUnwraps ?? {};
+  for (const [crateDir, limit] of Object.entries(configured)) {
+    const count = countRustProdMatches(root, crateDir, /\.unwrap\(\)/g);
     unwrapSummary[crateDir] = count;
-    checkScalarRatchet(
-      failures,
-      notes,
-      `Production .unwrap() in ${crateDir}`,
-      count,
-      limit ?? 0,
-    );
+    checkScalarRatchet(failures, notes, `Production .unwrap() in ${crateDir}`, count, limit ?? 0);
+  }
+  for (const extraDir of ["crates/cli/src", "crates/mock-agent/src"]) {
+    if (!(extraDir in configured)) {
+      unwrapSummary[extraDir] = countRustProdMatches(root, extraDir, /\.unwrap\(\)/g);
+    }
   }
   return { failures, notes, unwrapSummary };
+}
+
+export function checkRustProdExpects(root, ratchet = {}) {
+  const failures = [];
+  const notes = [];
+  const expectSummary = {};
+  const configured = ratchet.axis4?.rustProdExpects;
+  const dirs = new Set([...ALL_RUST_PROD_DIRS, ...Object.keys(configured ?? {})]);
+  for (const crateDir of dirs) {
+    const count = countRustProdMatches(root, crateDir, /\.expect\s*\(/g);
+    expectSummary[crateDir] = count;
+    if (configured && crateDir in configured) {
+      checkScalarRatchet(failures, notes, `Production .expect() in ${crateDir}`, count, configured[crateDir] ?? 0);
+    }
+  }
+  return { ok: failures.length === 0, failures, notes, expectSummary };
 }
 
 export function checkAxis4(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
 
-  // 4a. No naked reqwest::Client::new() in hub/drivers
+  // 4a. No naked reqwest::Client::new() in hub/drivers/plugins
   const reqwestSummary = {};
-  for (const crateDir of ["crates/hub/src", "crates/drivers/src"]) {
-    const files = walkFiles(root, crateDir, (p) => p.endsWith(".rs") && !isRustTestFile(p));
-    let count = 0;
-    for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
-      count += (prod.match(/reqwest::Client::new\s*\(/g) || []).length;
-    }
+  for (const crateDir of ["crates/hub/src", "crates/drivers/src", "crates/plugins/src"]) {
+    const count = countRustProdMatches(root, crateDir, /reqwest::Client::new\s*\(/g);
     reqwestSummary[crateDir] = count;
-    checkScalarRatchet(
-      failures,
-      notes,
-      `Naked reqwest::Client::new() in ${crateDir}`,
-      count,
-      ratchet.axis4.nakedReqwestClientNew[crateDir] ?? 0,
-    );
+    if (crateDir in (ratchet.axis4.nakedReqwestClientNew ?? {})) {
+      checkScalarRatchet(
+        failures,
+        notes,
+        `Naked reqwest::Client::new() in ${crateDir}`,
+        count,
+        ratchet.axis4.nakedReqwestClientNew[crateDir] ?? 0,
+      );
+    }
   }
 
-  // 4b. Production .unwrap() ratchet (supports crates/* and apps/* paths in arch-ratchet.json)
+  // 4b. Production .unwrap() & .expect() ratchets (supports crates/* and apps/* paths in arch-ratchet.json)
   const unwraps = checkRustProdUnwraps(root, ratchet);
   failures.push(...unwraps.failures);
   notes.push(...unwraps.notes);
   const unwrapSummary = unwraps.unwrapSummary;
+
+  const expects = checkRustProdExpects(root, ratchet);
+  failures.push(...expects.failures);
+  notes.push(...expects.notes);
+  const expectTotal = Object.values(expects.expectSummary).reduce((a, b) => a + b, 0);
 
   // 4c. No reset() / resetAll() inside event callbacks
   const prodFiles = guiGraph.allTsFiles.filter((f) => !/\.test\.tsx?$/.test(f));
@@ -214,6 +253,6 @@ export function checkAxis4(root, ratchet, guiGraph) {
   return {
     failures,
     notes,
-    summary: `reqwestNew=${JSON.stringify(reqwestSummary)}, unwraps=${JSON.stringify(unwrapSummary)}, eventReset=${totalEventReset}, unstableSyncStores=${unstableSyncStores}`,
+    summary: `reqwestNew=${JSON.stringify(reqwestSummary)}, unwraps=${JSON.stringify(unwrapSummary)}, expectsTotal=${expectTotal}, eventReset=${totalEventReset}, unstableSyncStores=${unstableSyncStores}`,
   };
 }

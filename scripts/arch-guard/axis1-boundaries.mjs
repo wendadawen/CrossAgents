@@ -80,6 +80,45 @@ function checkMultiPlatformBoundaries(root, failures) {
   return violations;
 }
 
+const PUB_DECL_RE = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
+
+export function checkHubPubLeaks(root, ratchet = {}) {
+  const failures = [];
+  const notes = [];
+  const pubSummary = {};
+  const includeModRs = ratchet.axis1?.hubPubLeaksIncludeModRs === true;
+  for (const dom of ["api", "runtime", "accounts", "transport", "workspace", "plugins", "network"]) {
+    const files = walkFiles(
+      root,
+      `crates/hub/src/${dom}`,
+      (p) => p.endsWith(".rs") && (includeModRs || !p.endsWith("/mod.rs")) && !isRustTestFile(p),
+    );
+    let count = 0;
+    for (const f of files) {
+      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+      count += (prod.match(PUB_DECL_RE) || []).length;
+    }
+    pubSummary[dom] = count;
+    checkScalarRatchet(failures, notes, `Hub '${dom}' bare pub leaks`, count, ratchet.axis1?.hubPubLeaks?.[dom] ?? 0);
+  }
+  return { ok: failures.length === 0, failures, notes, pubSummary };
+}
+
+export function checkOrchPubLeaks(root, ratchet = {}) {
+  const failures = [];
+  const notes = [];
+  const files = walkFiles(root, "crates/orchestrator/src", (p) => p.endsWith(".rs") && !isRustTestFile(p));
+  let count = 0;
+  for (const f of files) {
+    const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
+    count += (prod.match(PUB_DECL_RE) || []).length;
+  }
+  if (typeof ratchet.axis1?.orchPubLeaks === "number") {
+    checkScalarRatchet(failures, notes, "Orchestrator bare pub leaks", count, ratchet.axis1.orchPubLeaks);
+  }
+  return { ok: failures.length === 0, failures, notes, count };
+}
+
 export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   const failures = [];
   const notes = [];
@@ -183,19 +222,14 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   // 1d. Multi-Platform Monorepo Layer Boundaries (packages/{protocol,core,ui} + apps/{desktop,mobile,web})
   const multiPlatformViolations = checkMultiPlatformBoundaries(root, failures);
 
-  // 1e. Rust pub(super) Encapsulation check across ALL 7 crates/hub/src/ domain subdirectories
-  const pubDeclRe = /^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\b/gm;
-  const pubSummary = {};
-  for (const dom of ["api", "runtime", "accounts", "transport", "workspace", "plugins", "network"]) {
-    const files = walkFiles(root, `crates/hub/src/${dom}`, (p) => p.endsWith(".rs") && !p.endsWith("/mod.rs") && !isRustTestFile(p));
-    let count = 0;
-    for (const f of files) {
-      const prod = stripComments(rustProdCode(readFileSync(resolve(root, f), "utf8")), { rust: true });
-      count += (prod.match(pubDeclRe) || []).length;
-    }
-    pubSummary[dom] = count;
-    checkScalarRatchet(failures, notes, `Hub '${dom}' bare pub leaks`, count, ratchet.axis1.hubPubLeaks[dom] ?? 0);
-  }
+  // 1e. Rust pub(super) Encapsulation check across ALL 7 crates/hub/src/ domain subdirectories + orchestrator
+  const hubPub = checkHubPubLeaks(root, ratchet);
+  failures.push(...hubPub.failures);
+  notes.push(...hubPub.notes);
+  const pubSummary = hubPub.pubSummary;
+  const orchPub = checkOrchPubLeaks(root, ratchet);
+  failures.push(...orchPub.failures);
+  notes.push(...orchPub.notes);
 
   // 1f. Coupling Budgets: Fan-Out (> 12) and Cross-Feature Fan-In (> 2)
   const maxFanOut = ratchet.axis1.tsMaxFanOut;
@@ -231,6 +265,6 @@ export function checkAxis1(root, ratchet, guiGraph, requireCargo) {
   return {
     failures,
     notes,
-    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, pubLeaks=${JSON.stringify(pubSummary)}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
+    summary: `crates=${graph.size} (${source}), tsCycles=${sccs.length}, multiPlatformViolations=${multiPlatformViolations}, pubLeaks=${JSON.stringify(pubSummary)}, orchPubLeaks=${orchPub.count}, fanOut>${maxFanOut}=${Object.keys(fanOutOver).length}, featFanIn>${maxFeatureFanIn}=${Object.keys(featureFanInOver).length}`,
   };
 }

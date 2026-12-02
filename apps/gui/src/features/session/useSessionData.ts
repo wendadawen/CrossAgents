@@ -104,9 +104,7 @@ export function useSessionData(name: string, activeRun?: Run, onRunStopped?: () 
       cancelTurn: () => api.cancelAgent(agentId!),
       interruptTask: () => api.interruptExecution(agentId!).then(execution.reload),
       stopAgent: () => api.stopAgent(agentId!),
-      unarchiveAgent: () => {
-        void api.archiveAgent(agentId!, false);
-      },
+      unarchiveAgent: () => api.archiveAgent(agentId!, false),
       sendMessageNow: (messageId: string) => api.sendMessageNow(agentId!, messageId),
       withdrawMessage: (messageId: string) => api.withdrawMessage(agentId!, messageId),
       retryOutbox: retryMessage,

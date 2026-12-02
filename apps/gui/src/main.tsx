@@ -16,8 +16,6 @@ import "./styles/menus.css";
 import "./styles/pages.css";
 import "./styles/prose.css";
 import "./styles/v3.css";
-import "./styles.css";
-import "./shell/shell.css";
 
 startPhoneViewport();
 

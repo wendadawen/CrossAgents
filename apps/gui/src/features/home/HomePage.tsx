@@ -172,13 +172,14 @@ export function HomePage() {
         chatWorktree,
       });
       const agent = await api.createAgent(payload);
-      upsertAgentInCache(agent);
       await deliverInitialChat({
         send: () => sendMessage(agent.id, text, { attachments: uploads(), takeBack: true }),
         onSuccess: () => {
+          upsertAgentInCache(agent);
           clearDraft();
           replaceNavigate("s", agent.id);
         },
+        onFailure: () => api.deleteAgent(agent.id),
       });
     } catch (err) {
       setError(errorText(err));

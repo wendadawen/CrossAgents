@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RemoteClientBridge, RemoteClientSnapshot, RemoteRelayDiagItem } from "../../bridge";
 import { SettingLabel } from "../../ui";
 import styles from "./Connection.module.css";
@@ -11,12 +11,21 @@ export type RemoteTunnelDiagnosticsProps = {
 
 export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagnosticsProps) {
   const snap = snapshot ?? client.getSnapshot();
+  const mountedRef = useRef(true);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagItems, setDiagItems] = useState<RemoteRelayDiagItem[] | null>(null);
+  const [diagError, setDiagError] = useState<string>();
   const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNote, setPushNote] = useState<string>();
   const [keepAlive, setKeepAlive] = useState(() => client.getKeepAliveConfig?.());
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setKeepAlive(client.getKeepAliveConfig?.());
@@ -36,7 +45,18 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
   }, [client]);
 
   useEffect(() => {
-    void client.getCurrentPushEndpoint().then(setPushEndpoint);
+    let live = true;
+    void client.getCurrentPushEndpoint().then(
+      (ep) => {
+        if (live) setPushEndpoint(ep);
+      },
+      (err) => {
+        if (live) setPushNote(err instanceof Error ? err.message : String(err));
+      },
+    );
+    return () => {
+      live = false;
+    };
   }, [client]);
 
   const pushSupport = client.getPushSupport();
@@ -51,17 +71,21 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
     try {
       if (pushEndpoint) {
         await client.disableWebPush();
-        setPushEndpoint(null);
-        setPushNote("已关闭本机锁屏推送提醒。");
+        if (mountedRef.current) {
+          setPushEndpoint(null);
+          setPushNote("已关闭本机锁屏推送提醒。");
+        }
       } else {
         const ep = await client.enableWebPush();
-        setPushEndpoint(ep);
-        setPushNote("锁屏推送已开启！有待办审批或完成提醒时会自动推送。");
+        if (mountedRef.current) {
+          setPushEndpoint(ep);
+          setPushNote("锁屏推送已开启！有待办审批或完成提醒时会自动推送。");
+        }
       }
     } catch (err) {
-      setPushNote(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setPushNote(err instanceof Error ? err.message : String(err));
     } finally {
-      setPushBusy(false);
+      if (mountedRef.current) setPushBusy(false);
     }
   }
 
@@ -71,13 +95,15 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
     setPushNote(undefined);
     try {
       const res = await client.sendTestPush(pushEndpoint);
-      setPushNote(
-        res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认主机网络可访问推送服务。",
-      );
+      if (mountedRef.current) {
+        setPushNote(
+          res.sent > 0 ? "测试推送已发出，请留意锁屏/顶部横幅通知。" : "推送未能送达，请确认主机网络可访问推送服务。",
+        );
+      }
     } catch (err) {
-      setPushNote(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setPushNote(err instanceof Error ? err.message : String(err));
     } finally {
-      setPushBusy(false);
+      if (mountedRef.current) setPushBusy(false);
     }
   }
 
@@ -109,10 +135,14 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
                 disabled={diagBusy}
                 onClick={async () => {
                   setDiagBusy(true);
+                  setDiagError(undefined);
                   try {
-                    setDiagItems(await client.runRelayDiagnostics(snap.pairing?.relay));
+                    const items = await client.runRelayDiagnostics(snap.pairing?.relay);
+                    if (mountedRef.current) setDiagItems(items);
+                  } catch (err) {
+                    if (mountedRef.current) setDiagError(err instanceof Error ? err.message : String(err));
                   } finally {
-                    setDiagBusy(false);
+                    if (mountedRef.current) setDiagBusy(false);
                   }
                 }}
               >
@@ -120,6 +150,11 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
               </button>
             </div>
           </div>
+          {diagError && (
+            <div className="error" role="alert">
+              {diagError}
+            </div>
+          )}
           {diagItems && (
             <div className={`pairing-diag-box mono ${styles.diagBox}`}>
               {diagItems.map((item) => (

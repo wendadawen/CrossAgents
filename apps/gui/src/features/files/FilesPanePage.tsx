@@ -5,6 +5,7 @@ import { api, errorText, scopeKey } from "../../api";
 import { useResolved } from "../../state/fileResolve";
 import { changeIndex, outlineOf } from "../../lib/files";
 import { langOf } from "../../lib/highlight";
+import { startWindowPointerDrag } from "../../lib/pointerDrag";
 import { usePlatform } from "../../platform";
 import "./Files.module.css";
 import styles from "./FilesPane.module.css";
@@ -154,7 +155,9 @@ export function FilesPane({ scope }: { scope: FileScope }) {
   const [treeWidth, setTreeWidth] = useState<number | null>(readTreeWidth);
   const [treeCollapsed, setTreeCollapsed] = useState(readTreeCollapsed);
   const box = useRef<HTMLDivElement>(null);
+  const stopDragRef = useRef<(() => void) | null>(null);
   const [source, setSource] = useState<Record<string, boolean>>({});
+  useEffect(() => () => stopDragRef.current?.(), []);
   const [outline, setOutline] = useState(true);
   const notice = useCopyNotice();
   const { can } = usePlatform();
@@ -194,21 +197,19 @@ export function FilesPane({ scope }: { scope: FileScope }) {
     const el = box.current;
     if (!el || e.button !== 0) return;
     e.preventDefault();
+    stopDragRef.current?.();
     const rect = el.getBoundingClientRect();
-    document.body.classList.add("col-resizing");
-    const move = (ev: PointerEvent) => {
-      const max = Math.min(TREE_MAX, Math.max(TREE_MIN, rect.width - 220));
-      const next = Math.min(max, Math.max(TREE_MIN, rect.right - ev.clientX));
-      setTreeWidth(next);
-      writeTreeWidth(next);
-    };
-    const up = () => {
-      document.body.classList.remove("col-resizing");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    stopDragRef.current = startWindowPointerDrag(
+      (ev) => {
+        const max = Math.min(TREE_MAX, Math.max(TREE_MIN, rect.width - 220));
+        const next = Math.min(max, Math.max(TREE_MIN, rect.right - ev.clientX));
+        setTreeWidth(next);
+        writeTreeWidth(next);
+      },
+      () => {
+        stopDragRef.current = null;
+      },
+    );
   };
 
   useEffect(() => {

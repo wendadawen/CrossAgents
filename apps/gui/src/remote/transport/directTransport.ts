@@ -1,4 +1,4 @@
-import type { PairingRecord } from "../types";
+import type { PairingRecord } from "../types.ts";
 import {
   detectClientOs,
   TransportError,
@@ -6,13 +6,79 @@ import {
   type HttpMethod,
   type HttpReply,
   type HubTransport,
-} from "../transportContract";
+} from "../transportContract.ts";
+
+export type SseFrame = {
+  id?: string;
+  data: string;
+};
+
+/**
+ * Incremental SSE parser splitting on `\n\n` frames (handling `\r\n` / `\r` across chunk
+ * boundaries), concatenating multi-line `data:` fields, and tracking `id:` lines.
+ */
+export function createSseParser() {
+  let buffer = "";
+  let pendingCr = false;
+  let lastEventId: string | undefined;
+
+  const parseBlock = (block: string): SseFrame | null => {
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (!line || line.startsWith(":")) continue;
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      const rawVal = colon < 0 ? "" : line.slice(colon + 1);
+      const value = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
+      if (field === "id") {
+        if (!value.includes("\0")) lastEventId = value;
+      } else if (field === "data") {
+        dataLines.push(value);
+      }
+    }
+    if (dataLines.length === 0) return null;
+    return { ...(lastEventId !== undefined ? { id: lastEventId } : {}), data: dataLines.join("\n") };
+  };
+
+  return {
+    push(chunk: string): SseFrame[] {
+      let text = chunk;
+      if (pendingCr) {
+        pendingCr = false;
+        if (text.startsWith("\n")) {
+          text = text.slice(1);
+          buffer += "\n";
+        } else {
+          buffer += "\n";
+        }
+      }
+      if (text.endsWith("\r")) {
+        pendingCr = true;
+        text = text.slice(0, -1);
+      }
+      buffer += text.replace(/\r\n?/g, "\n");
+      const frames: SseFrame[] = [];
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const frame = parseBlock(block);
+        if (frame) frames.push(frame);
+      }
+      return frames;
+    },
+    getLastEventId(): string | undefined {
+      return lastEventId;
+    },
+  };
+}
 
 export class DirectHttpTransport implements HubTransport {
   readonly mode = "direct" as const;
   private baseUrl: string;
   private token: string;
   private closed = false;
+  private lastEventId: string | undefined;
 
   constructor(record: PairingRecord) {
     if (!record.baseUrl) {
@@ -20,6 +86,10 @@ export class DirectHttpTransport implements HubTransport {
     }
     this.baseUrl = record.baseUrl.replace(/\/+$/, "");
     this.token = record.token;
+  }
+
+  getLastEventId(): string | undefined {
+    return this.lastEventId;
   }
 
   async request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply> {
@@ -50,7 +120,8 @@ export class DirectHttpTransport implements HubTransport {
     onError: (err: TransportError) => void,
   ): Promise<EventHandle> {
     const controller = new AbortController();
-    const query = since && since > 0 ? `since=${since}` : "live=true";
+    const resumeId = since && since > 0 ? String(since) : this.lastEventId;
+    const query = resumeId ? `since=${encodeURIComponent(resumeId)}` : "live=true";
 
     (async () => {
       try {
@@ -59,6 +130,7 @@ export class DirectHttpTransport implements HubTransport {
             Authorization: `Bearer ${this.token}`,
             "x-crossagents-client-os": detectClientOs(),
             Accept: "text/event-stream",
+            ...(resumeId ? { "Last-Event-ID": resumeId } : {}),
           },
           signal: controller.signal,
         });
@@ -72,21 +144,22 @@ export class DirectHttpTransport implements HubTransport {
         }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = "";
+        const parser = createSseParser();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let nl = buffer.indexOf("\n");
-          while (nl !== -1) {
-            const line = buffer.slice(0, nl).replace(/\r$/, "");
-            buffer = buffer.slice(nl + 1);
-            if (line.startsWith("data:")) {
-              const payload = line.slice(5).trimStart();
-              if (payload) onEvent(payload);
-            }
-            nl = buffer.indexOf("\n");
+          const frames = parser.push(decoder.decode(value, { stream: true }));
+          const id = parser.getLastEventId();
+          if (id !== undefined) this.lastEventId = id;
+          for (const frame of frames) {
+            onEvent(frame.data);
           }
+        }
+        const tailFrames = parser.push(decoder.decode());
+        const tailId = parser.getLastEventId();
+        if (tailId !== undefined) this.lastEventId = tailId;
+        for (const frame of tailFrames) {
+          onEvent(frame.data);
         }
         if (!controller.signal.aborted) {
           onError(new TransportError("transport", "事件流已断开"));

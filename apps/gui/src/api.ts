@@ -5,10 +5,6 @@
 import type { Account } from "@bindings/Account";
 import type { ChangesResponse } from "@bindings/ChangesResponse";
 import type { CommitGraph } from "@bindings/CommitGraph";
-import type { GitBranchesResponse } from "@bindings/GitBranchesResponse";
-import type { GitCommitResponse } from "@bindings/GitCommitResponse";
-import type { GitGraph } from "@bindings/GitGraph";
-import type { GitStatusResponse } from "@bindings/GitStatusResponse";
 import type { CliInstallAccepted } from "@bindings/CliInstallAccepted";
 import type { AttachmentContent } from "@bindings/AttachmentContent";
 import type { SearchSessionsResponse } from "@bindings/SearchSessionsResponse";
@@ -323,14 +319,6 @@ export const api = {
   /** The same for a commit of the session's checkout. */
   agentCommitDiff: (agent: string, sha: string) =>
     request<ChangesResponse>("GET", `/v1/agents/${enc(agent)}/commits/${enc(sha)}/diff`),
-  /** The Git view of a project directory (an agent's cwd or a run's repo), read-only. */
-  gitBranches: (path: string) => request<GitBranchesResponse>("GET", `/v1/git/branches?path=${enc(path)}`),
-  gitStatus: (path: string) => request<GitStatusResponse>("GET", `/v1/git/status?path=${enc(path)}`),
-  gitGraph: (path: string, limit?: number) =>
-    request<GitGraph>("GET", `/v1/git/graph?path=${enc(path)}${limit ? `&limit=${limit}` : ""}`),
-  gitCommit: (path: string, sha: string) => request<GitCommitResponse>("GET", `/v1/git/commits/${enc(sha)}?path=${enc(path)}`),
-  gitCommitDiff: (path: string, sha: string) =>
-    request<ChangesResponse>("GET", `/v1/git/commits/${enc(sha)}/diff?path=${enc(path)}`),
 
   questions: (all = false) => request<ListQuestionsResponse>("GET", `/v1/questions${all ? "?all=true" : ""}`),
   answer: (id: string, answer: string) => request<HumanItem>("POST", `/v1/questions/${enc(id)}/answer`, { answer }),

@@ -27,3 +27,19 @@ export function advanceStreamLength(
   }
   return Math.min(goal, next);
 }
+
+/**
+ * Advances one smooth-reveal animation frame using synchronous `shownRef` tracking
+ * and a concrete state value (never a deferred React 19 updater callback).
+ */
+export function stepSmoothFrame(
+  target: string,
+  shownRef: { current: number },
+  elapsedMs: number,
+  setShownLen: (next: number) => void,
+): boolean {
+  const next = advanceStreamLength(target, shownRef.current, elapsedMs, true);
+  shownRef.current = next;
+  setShownLen(next);
+  return next < target.length;
+}

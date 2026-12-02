@@ -35,6 +35,17 @@ test("breakpoints 720 and 1180 agree: breakpoints.ts = tokens.css, frame.css, co
   assert.deepEqual(checkBreakpoints(), []);
 });
 
+test("globalCssSelectors stays within optional max ceiling", () => {
+  assert.equal(typeof current.globalCssSelectors, "number");
+  const ceiling = limits.max?.globalCssSelectors;
+  if (typeof ceiling === "number") {
+    assert.ok(
+      current.globalCssSelectors <= ceiling,
+      `globalCssSelectors is ${current.globalCssSelectors}, over max.globalCssSelectors ${ceiling} in scripts/ui-metrics.json`,
+    );
+  }
+});
+
 test("checkBreakpoints catches stray widths and a mismatch with tokens.css", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

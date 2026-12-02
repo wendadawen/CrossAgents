@@ -2,7 +2,6 @@ import type { Agent } from "@bindings/Agent";
 import type { AgentCommandsResponse } from "@bindings/AgentCommandsResponse";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { BackgroundResponse } from "@bindings/BackgroundResponse";
-import type { CommitGraph } from "@bindings/CommitGraph";
 import type { Device } from "@bindings/Device";
 import type { EgressCandidate } from "@bindings/EgressCandidate";
 import type { HumanItem } from "@bindings/HumanItem";
@@ -26,8 +25,6 @@ export type MockState = {
   diffs: Map<string, string>;
   taskDiffs: Map<string, string>;
   runDiffs: Map<string, string>;
-  graphs?: Map<string, CommitGraph>;
-  commitDiffs?: Map<string, string>;
   files: Map<string, { mime: string; data: string }>;
   questions: HumanItem[];
   notes: Note[];
