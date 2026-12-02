@@ -98,6 +98,7 @@ pub fn is_at_least(version: &str, minimum: &str) -> Option<bool> {
 }
 
 /// Whether `version` is in `series` (`"2.1"`); `None` when either cannot be read.
+#[cfg(test)]
 pub fn is_in_series(version: &str, series: &str) -> Option<bool> {
     Some(Version::parse(version)?.in_series(&Version::parse(series)?))
 }

@@ -141,7 +141,9 @@ impl AgentActivity {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Running {
     pub(crate) tool_call_id: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) command: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) since: DateTime<Utc>,
 }
 
@@ -225,6 +227,7 @@ impl RunningCommands {
     }
 
     /// What `agent` is running now, for display.
+    #[cfg(test)]
     pub(crate) fn of(&self, agent: AgentId, now: DateTime<Utc>) -> Vec<Running> {
         self.by_agent
             .get(&agent)

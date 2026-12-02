@@ -200,10 +200,6 @@ impl Accounts {
         self
     }
 
-    pub(crate) fn network(&self) -> &Arc<crate::network::NetworkService> {
-        &self.network
-    }
-
     pub(crate) async fn invalidate_for_network_change(&self) {
         self.statuses
             .lock()

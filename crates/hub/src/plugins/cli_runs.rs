@@ -96,6 +96,7 @@ impl CliRuns {
     }
 
     /// Evidence kept in memory only, for tests and hubs without a home.
+    #[cfg(test)]
     pub(crate) fn in_memory() -> Self {
         Self {
             path: None,
@@ -374,11 +375,6 @@ impl Witness {
         }
         self.fail(message);
         true
-    }
-
-    /// Whether this session already recorded its evidence.
-    pub(crate) fn recorded(&self) -> bool {
-        self.done
     }
 
     fn fail(&mut self, message: &str) {

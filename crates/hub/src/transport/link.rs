@@ -58,6 +58,7 @@ struct Running {
 }
 
 impl LinkService {
+    #[cfg(test)]
     pub(crate) fn new(home: &Path) -> Self {
         Self::with_network(home, Arc::new(crate::network::NetworkService::in_memory()))
     }

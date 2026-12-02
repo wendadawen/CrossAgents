@@ -93,6 +93,7 @@ async fn rerun(dir: &Path, files: &[String], verifier: &dyn Verifier) -> Option<
         }
     }
 }
+#[cfg(test)]
 impl Outcome {
     pub(crate) fn applied(&self) -> bool {
         matches!(self, Outcome::Applied { .. } | Outcome::UpToDate { .. })

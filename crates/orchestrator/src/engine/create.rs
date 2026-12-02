@@ -13,10 +13,6 @@ use crate::brief;
 use super::{COPIED_LEAD_NOTE, NewRun, NotReady, Orchestrator, SessionCandidate, first_line, renew_for_round, short};
 
 impl Orchestrator {
-    pub(crate) async fn create_run(&self, new: NewRun) -> Result<Run, CoreError> {
-        self.create_run_with_choice(new, None, false).await
-    }
-
     pub async fn create_run_with_choice(
         &self,
         new: NewRun,

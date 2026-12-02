@@ -168,6 +168,7 @@ impl Prepared {
     }
 
     /// Whether any command failed or none could be read.
+    #[cfg(test)]
     pub(crate) fn failed(&self) -> bool {
         self.error.is_some() || self.results.iter().any(|o| !o.result.passed)
     }

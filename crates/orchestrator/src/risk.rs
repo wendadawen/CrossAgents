@@ -58,6 +58,7 @@ impl Signal {
     }
 
     /// A 401 or 403 is the login being refused, not a quota problem: do not retry.
+    #[cfg(test)]
     fn from_status(status: u16) -> Option<Self> {
         matches!(status, 401 | 403).then_some(Self::Auth)
     }
@@ -75,6 +76,7 @@ pub fn classify_refusal(text: &str) -> Option<Signal> {
 }
 
 /// An abnormal 401/403, if `status` is one.
+#[cfg(test)]
 pub(crate) fn classify_status(status: u16) -> Option<Signal> {
     Signal::from_status(status)
 }

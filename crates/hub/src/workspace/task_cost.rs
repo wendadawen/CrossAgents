@@ -73,6 +73,7 @@ pub(crate) struct TaskSpend {
     pub started: Option<DateTime<Utc>>,
     pub ended: Option<DateTime<Utc>>,
     /// The last time anything moved on the task.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub last_progress: Option<DateTime<Utc>>,
 }
 
@@ -368,6 +369,7 @@ impl TaskLedger {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn spend(&self, task: TaskId) -> Option<&TaskSpend> {
         self.tasks.get(&task)
     }
@@ -386,6 +388,7 @@ impl TaskLedger {
     }
 
     /// Minutes since anything moved on a task that is being worked on, or `None` if it is not.
+    #[cfg(test)]
     pub(crate) fn idle_minutes(&self, task: TaskId, now: DateTime<Utc>) -> Option<f64> {
         let spend = self.tasks.get(&task)?;
         let working = matches!(

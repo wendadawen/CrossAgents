@@ -383,6 +383,7 @@ pub(crate) fn preset_env(dir: &Path) -> RunEnv {
 
 /// The resources agents and checks hold in a run worktree: the presets', then the project's
 /// over them by name, sorted by name.
+#[cfg(test)]
 pub(crate) fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;
@@ -390,6 +391,7 @@ pub(crate) fn run_resources(dir: &Path) -> Result<Vec<ResolvedResource>, String>
 }
 
 /// `dir`'s `[run] shims`: what it lists; left out, those the presets it turns on carry
+#[cfg(test)]
 pub(crate) fn run_shims(dir: &Path) -> Result<Vec<String>, String> {
     let file = read(dir)?;
     let presets = presets_for(&file, dir)?;

@@ -233,18 +233,6 @@ impl Orchestrator {
         Ok(work)
     }
 
-    /// Shared by the conversation tool and the work group's next-round API.
-    pub(crate) async fn create_work_round(
-        &self,
-        id: crossagents_core::WorkId,
-        request: String,
-        title: Option<String>,
-        from: Option<&str>,
-    ) -> Result<Run, CoreError> {
-        self.create_work_round_checked(id, request, title, from, None)
-            .await
-    }
-
     async fn create_work_round_checked(
         &self,
         id: WorkId,

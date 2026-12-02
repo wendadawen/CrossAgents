@@ -85,6 +85,7 @@ impl ModelChoice {
     }
 
     /// `all` narrowed by the selection for `plugin`, preserving `all`'s order.
+    #[cfg(test)]
     pub(crate) fn filter(&self, plugin: &str, all: Vec<String>) -> Vec<String> {
         match self.selection(plugin) {
             ModelSelection::All => all,

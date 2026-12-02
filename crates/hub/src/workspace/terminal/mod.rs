@@ -329,6 +329,7 @@ impl Terminals {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn list(&self) -> Vec<TerminalInfo> {
         self.list_filtered(None, false)
     }

@@ -153,6 +153,7 @@ pub(crate) fn remove(home: &Path, agent: AgentId) -> std::io::Result<()> {
 }
 
 /// One stored file of `agent`'s; `None` for anything else (bad id, another session's file).
+#[cfg(test)]
 pub(crate) fn read(home: &Path, agent: AgentId, id: &str) -> Option<AttachmentContent> {
     read_range(home, agent, id, None, None)
 }

@@ -81,6 +81,7 @@ impl TextEmissionTracker {
     }
 
     /// Marks text as emitted when `text` is non-empty; returns whether it was non-empty.
+    #[cfg(test)]
     pub fn record(&mut self, text: &str) -> bool {
         if text.is_empty() {
             return false;
@@ -106,6 +107,7 @@ impl TextEmissionTracker {
     }
 
     /// Resets emission state for a new turn.
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.emitted_text = false;
     }

@@ -84,6 +84,7 @@ pub(crate) struct WebPushService {
 }
 
 impl WebPushService {
+    #[cfg(test)]
     pub(crate) fn new(home: &Path) -> Result<Self, String> {
         Self::build(home, None)
     }

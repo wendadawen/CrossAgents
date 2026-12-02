@@ -123,28 +123,6 @@ pub(crate) fn worktree_dirs(root: &Path, cwd: &Path) -> Option<(PathBuf, PathBuf
     ))
 }
 
-/// The repository's git directory, from `worktree`'s `.git` file.
-fn common_dir(worktree: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(worktree.join(".git")).ok()?;
-    let gitdir = worktree.join(text.strip_prefix("gitdir:")?.trim());
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(rel) => gitdir.join(rel.trim()),
-        Err(_) => gitdir.parent()?.parent()?.to_path_buf(),
-    };
-    dunce::canonicalize(common).ok()
-}
-
-/// The main checkout `worktree` is a working copy of (its git directory's parent; a bare
-/// repository is its own).
-pub(crate) fn common_repo(worktree: &Path) -> Option<PathBuf> {
-    let common = common_dir(worktree)?;
-    if common.file_name()? == ".git" {
-        common.parent().map(Path::to_path_buf)
-    } else {
-        Some(common)
-    }
-}
-
 fn is_trash(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n.to_string_lossy().starts_with(".trash-"))

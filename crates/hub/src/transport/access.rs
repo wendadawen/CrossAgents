@@ -20,6 +20,7 @@ pub(crate) enum Grant {
     },
 }
 
+#[cfg(test)]
 impl Grant {
     pub(crate) fn is_person(&self) -> bool {
         matches!(self, Self::Level(_) | Self::Device { .. })

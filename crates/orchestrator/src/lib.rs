@@ -52,7 +52,8 @@ pub mod workspace;
 pub use claims::Execution;
 pub use delete::{DeleteRun, DeletedRun, DeletedRunAgents};
 pub use engine::{
-    Approval, DEFAULT_BUILD_CACHE_LIMIT, NewRun, Orchestrator, OrchestratorConfig, TaskOverride,
+    Approval, DEFAULT_BUILD_CACHE_LIMIT, NewRun, NotReady, Orchestrator, OrchestratorConfig,
+    SessionCandidate, TaskOverride,
 };
 pub use files::{FileError, FilesScope};
 pub use gitview::GitError;

@@ -39,8 +39,10 @@ pub(crate) struct Snapshot {
     /// Which snapshot of the run it is, from 1.
     pub(crate) number: u32,
     /// `refs/crossagents/snapshots/<run>/<n>`, which keeps the commit alive.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) reference: String,
     /// How many changed or new files it holds.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) files: usize,
     /// Changed files left out because they are above [`MAX_FILE`].
     pub(crate) skipped: Vec<String>,
