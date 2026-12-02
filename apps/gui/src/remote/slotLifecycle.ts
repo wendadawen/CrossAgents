@@ -257,7 +257,8 @@ export async function wakeSlot(
   }
 }
 
-export function bindBrowserLifecycle(host: SlotLifecycleHost, onAndroidWake: () => void): void {
+/** Binds page wake/sleep listeners; the returned disposer removes every one of them. */
+export function bindBrowserLifecycle(host: SlotLifecycleHost, onAndroidWake: () => void): () => void {
   let hiddenAt = 0;
   let backgroundPauseTimer: ReturnType<typeof setTimeout> | null = null;
   const onWake = async (forceProbe: boolean) => {
@@ -282,27 +283,40 @@ export function bindBrowserLifecycle(host: SlotLifecycleHost, onAndroidWake: () 
     await Promise.all([...host.slots.values()].map((slot) => wakeSlot(host, slot, forceProbe, sleptMs)));
   };
 
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => { void onWake(false); });
-  }
+  const disposers: Array<() => void> = [];
+  const listen = <T extends EventTarget>(target: T, type: string, handler: (ev: Event) => void) => {
+    target.addEventListener(type, handler);
+    disposers.push(() => target.removeEventListener(type, handler));
+  };
+  if (typeof document !== "undefined") listen(document, "visibilitychange", () => { void onWake(false); });
   if (typeof window !== "undefined") {
-    window.addEventListener("pageshow", () => { void onWake(true); });
-    window.addEventListener("online", () => { void onWake(true); });
+    listen(window, "pageshow", () => { void onWake(true); });
+    listen(window, "online", () => { void onWake(true); });
     if (host.platform === "web") {
       void registerServiceWorker();
-      navigator.serviceWorker?.addEventListener("message", (ev: MessageEvent) => {
-        const msg = ev.data as { type?: string; question_id?: string; agent_id?: string; hash?: string } | undefined;
-        if (msg?.type !== "OPEN_QUESTION") return;
-        window.location.hash = msg.hash
-          ? msg.hash.replace(/^#/, "")
-          : msg.agent_id && msg.question_id
-            ? `/s/${encodeURIComponent(msg.agent_id)}/questions/${encodeURIComponent(msg.question_id)}`
-            : msg.agent_id
-              ? `/s/${encodeURIComponent(msg.agent_id)}`
-              : window.location.hash;
-      });
+      const sw = navigator.serviceWorker;
+      if (sw) {
+        listen(sw, "message", (ev) => {
+          const msg = (ev as MessageEvent).data as { type?: string; question_id?: string; agent_id?: string; hash?: string } | undefined;
+          if (msg?.type !== "OPEN_QUESTION") return;
+          window.location.hash = msg.hash
+            ? msg.hash.replace(/^#/, "")
+            : msg.agent_id && msg.question_id
+              ? `/s/${encodeURIComponent(msg.agent_id)}/questions/${encodeURIComponent(msg.question_id)}`
+              : msg.agent_id
+                ? `/s/${encodeURIComponent(msg.agent_id)}`
+                : window.location.hash;
+        });
+      }
     }
   }
+  return () => {
+    for (const dispose of disposers.splice(0)) dispose();
+    if (backgroundPauseTimer !== null) {
+      globalThis.clearTimeout(backgroundPauseTimer);
+      backgroundPauseTimer = null;
+    }
+  };
 }
 
 function parseHubError(body: string, fallback: string): string {

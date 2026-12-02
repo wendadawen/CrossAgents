@@ -209,8 +209,15 @@ export function CodePreview({
                   const foldedCount = foldEnd !== undefined ? foldEnd - lineNum : 0;
                   return (
                     <tr key={i} data-line={lineNum} className={line === lineNum ? "hit" : ""}>
-                      <td className="ln" onClick={() => onLine(lineNum)}>
-                        {lineNum}
+                      <td className="ln">
+                        <button
+                          type="button"
+                          className={styles.lnBtn}
+                          onClick={() => onLine(lineNum)}
+                          aria-label={`定位到第 ${lineNum} 行`}
+                        >
+                          {lineNum}
+                        </button>
                       </td>
                       <td className={styles.foldCol}>
                         {foldEnd !== undefined && (

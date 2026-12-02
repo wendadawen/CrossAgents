@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { registerHostScoped, scopedStorageKey } from "./hostScope.ts";
 
+/** Favourites belong to one paired host: its model catalogue is the one they refer to. */
 const STORAGE_KEY = "crossagents.modelFavorites";
 const listeners = new Set<() => void>();
 let cacheRaw: string | null | undefined;
@@ -15,13 +17,13 @@ export function toggleFavoriteList(keys: readonly string[], key: string): string
 
 function readRaw(): string | null {
   try {
-    return typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+    return typeof localStorage === "undefined" ? null : localStorage.getItem(scopedStorageKey(STORAGE_KEY));
   } catch {
     return null;
   }
 }
 
-function snapshot(): ReadonlySet<string> {
+export function getModelFavorites(): ReadonlySet<string> {
   const raw = readRaw();
   if (raw === cacheRaw) return cacheSet;
   cacheRaw = raw;
@@ -35,10 +37,10 @@ function snapshot(): ReadonlySet<string> {
 }
 
 export function toggleFavorite(key: string): void {
-  const next = toggleFavoriteList([...snapshot()], key);
+  const next = toggleFavoriteList([...getModelFavorites()], key);
   const serialized = JSON.stringify(next);
   try {
-    localStorage.setItem(STORAGE_KEY, serialized);
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY), serialized);
   } catch {
     // Ignore storage quota / disabled storage.
   }
@@ -47,11 +49,24 @@ export function toggleFavorite(key: string): void {
   for (const fn of listeners) fn();
 }
 
+registerHostScoped({
+  onSwitch: () => {
+    for (const fn of listeners) fn();
+  },
+  onRemoved: (hostId) => {
+    try {
+      localStorage.removeItem(scopedStorageKey(STORAGE_KEY, hostId));
+    } catch {
+      // Ignore storage cleanup errors.
+    }
+  },
+});
+
 function subscribeFavorites(cb: () => void) {
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
 
 export function useModelFavorites(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribeFavorites, snapshot, snapshot);
+  return useSyncExternalStore(subscribeFavorites, getModelFavorites, getModelFavorites);
 }

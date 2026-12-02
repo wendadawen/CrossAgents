@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readInputMode } from "./input.ts";
+import { autoFocusAllowed, readInputMode } from "./input.ts";
 
 test("readInputMode maps (pointer: coarse) to touch", () => {
   assert.equal(readInputMode(() => ({ matches: true })), "touch");
@@ -13,4 +13,12 @@ test("readInputMode maps (pointer: coarse) to touch", () => {
     }),
     "pointer",
   );
+});
+
+test("autoFocusAllowed suppresses autoFocus on touch devices", () => {
+  assert.equal(autoFocusAllowed(true, "pointer"), true);
+  assert.equal(autoFocusAllowed(true, "touch"), false);
+  assert.equal(autoFocusAllowed(false, "pointer"), false);
+  assert.equal(autoFocusAllowed(false, "touch"), false);
+  assert.equal(autoFocusAllowed(), true);
 });

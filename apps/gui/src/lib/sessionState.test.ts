@@ -5,6 +5,7 @@ import type { Event as HubEvent } from "@bindings/Event";
 import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
 import {
+  applyEarlierPage,
   assertValidTranscript,
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
@@ -183,4 +184,18 @@ test("API_VERSION matches v3 across Rust api-types and GUI hubEvents", () => {
   assert.ok(guiMatch, "apps/gui/src/hubEvents.ts must declare API_VERSION");
   assert.equal(rustMatch[1], "v3");
   assert.equal(guiMatch[1], rustMatch[1]);
+});
+
+test("applyEarlierPage prepends older entries only onto the conversation the request started from", () => {
+  const asked = makeTranscript(5, ["m3", "m4", "m5"]);
+  const older = { ...makeTranscript(5, ["m1", "m2"]), has_more: false };
+  const merged = applyEarlierPage(asked, asked, older);
+  assert.equal(merged?.has_more, false);
+  assert.equal(merged?.entries.length, 5);
+
+  const otherAgent = { ...asked, agent: { ...asked.agent, id: "agent-2" } };
+  assert.equal(applyEarlierPage(asked, otherAgent, older), undefined);
+  assert.equal(applyEarlierPage(asked, undefined, older), undefined);
+  const moved = { ...asked, entries: asked.entries.slice(1) };
+  assert.equal(applyEarlierPage(asked, moved, older), undefined);
 });

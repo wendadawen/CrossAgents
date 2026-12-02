@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { QueuedReason } from "@bindings/QueuedReason";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { useDelivery, usePulse } from "../../state/activity";
 import { useSpeakerName } from "../../state/agents";
+import { useClockTick } from "../../lib/clock";
 import { reasonText } from "../../lib/delivery";
 import { QUIET_AFTER, duration, liveActivity, liveNow, quietSeconds } from "../../lib/workLive";
 import { LiveExtras } from "./LiveTurn";
@@ -148,13 +149,9 @@ export function LiveLine({
   items: TranscriptItem[];
 }) {
   const { cwd, info, shown } = useLiveLineContexts();
-  const [now, setNow] = useState(Date.now());
+  const now = useClockTick();
   const pulse = usePulse(agentId);
   const seenAt = quietBaseline({ lastOutputAt, since, pulseAt: pulse?.at });
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   const last = items[items.length - 1];
   const onScreen = last?.type === "tool_call" && shown.id === last.tool_call_id;
   const current = onScreen ? undefined : liveNow(items, cwd);

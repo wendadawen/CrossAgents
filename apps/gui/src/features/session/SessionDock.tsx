@@ -111,6 +111,7 @@ export function SessionDock({
         return;
       }
       done = true;
+      observer.disconnect();
       card.id = `human-item-${questionId}`;
       card.scrollIntoView({ block: "nearest" });
       const input = card.querySelector<HTMLElement>("input, textarea");

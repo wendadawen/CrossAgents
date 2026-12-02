@@ -5,9 +5,8 @@
 // lib/titleTip.ts.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { computePopoverPosition, type PopoverPosition } from "../lib/popoverPosition";
+import { computePopoverPosition, getVisualViewportBox, type PopoverPosition } from "../ui/floating";
 import { restoreTitle, stashTitle, tipText } from "../lib/titleTip";
-import { getVisualViewportBox } from "../ui/floating";
 
 /** How long the pointer rests on an element before its tooltip shows. */
 export const TITLE_TIP_DELAY_MS = 400;
