@@ -366,17 +366,6 @@ impl Witness {
         }
     }
 
-    /// Called with what ended a session that never got going (an open or a turn that
-    /// failed): records a protocol failure when nothing was recorded yet and the message
-    /// says the CLI could not be talked to. Returns whether it recorded one.
-    pub(crate) fn conclude(&mut self, message: &str) -> bool {
-        if self.done || !protocol_failure(message) {
-            return false;
-        }
-        self.fail(message);
-        true
-    }
-
     fn fail(&mut self, message: &str) {
         self.done = true;
         tracing::warn!(

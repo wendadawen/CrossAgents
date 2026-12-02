@@ -36,6 +36,7 @@ impl ModelChoice {
     }
 
     /// The selection configured for `plugin` (defaults to [`ModelSelection::All`]).
+    #[cfg(test)]
     pub(crate) fn selection(&self, plugin: &str) -> ModelSelection {
         self.selections
             .read()
