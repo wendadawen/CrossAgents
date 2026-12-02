@@ -275,14 +275,6 @@ export interface RemoteLinkStatus {
   kind: "p2p" | "relay" | "direct";
   p2pState: "idle" | "connecting" | "active" | "fallback";
   p2pNote?: string;
-  p2pInfo?: {
-    rttMs: number;
-    localType: string;
-    remoteType: string;
-    ipFamily: "IPv6" | "IPv4" | "unknown";
-    hubCandidates: string[];
-    connectedAt: number;
-  };
 }
 
 export interface RemoteClientSnapshot {
@@ -324,8 +316,6 @@ export interface RemoteClientBridge {
   forgetHost(hostId: string): Promise<void>;
   dismissRevokedNotice(): void;
   reconnectNow(): Promise<void>;
-  retryP2p(): Promise<void>;
-  pingP2p(): Promise<number | null>;
   runRelayDiagnostics(preferredRelay?: string | null): Promise<RemoteRelayDiagItem[]>;
   getPushSupport(): RemotePushSupport;
   getCurrentPushEndpoint(): Promise<string | null>;

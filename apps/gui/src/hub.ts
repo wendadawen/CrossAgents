@@ -153,9 +153,11 @@ function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
     hostPark.delete(prevHostId);
   }
   hostPark.prune(validIds);
+  const parked = nextHostId !== "unpaired" ? hostPark.get(nextHostId) : undefined;
   hubStore.clearPluginRefresh();
   hubEventBus.bumpEpoch();
   hubEventBus.resetSeq();
+  if (parked) hubEventBus.setLatestSeq(parked.seq);
   hubEventBus.setMismatch(undefined);
   refuseRequests(undefined);
   clearRefusals();
@@ -168,9 +170,7 @@ function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
     return;
   }
 
-  const parked = hostPark.get(nextHostId);
   if (parked) {
-    hubEventBus.setLatestSeq(parked.seq);
     if (parked.plugins !== undefined) {
       hubStore.plugins.seed(parked.plugins as PluginInfo[]);
       hubStore.plugins.invalidate();
@@ -194,7 +194,6 @@ function switchHostCache(nextHostId: string, validIds?: readonly string[]) {
       if (key === HUB_KEYS.info && (data as HubInfo)?.features) noteHub((data as HubInfo).features);
     }
   }
-  setTransport(transport);
 }
 
 /** Opens the event stream once per page load. */
@@ -224,7 +223,15 @@ export function startEvents() {
         hostPark.prune(validIds);
       }
     };
-    if (bridge.connection) {
+    if (bridge.remoteClient) {
+      let snapUpdates = 0;
+      bridge.remoteClient.onSnapshot((snap) => {
+        snapUpdates++;
+        onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
+      });
+      const snap = bridge.remoteClient.getSnapshot();
+      if (snapUpdates === 0) onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
+    } else if (bridge.connection) {
       let connUpdates = 0;
       bridge.connection.onState((next) => {
         connUpdates++;
@@ -237,15 +244,6 @@ export function startEvents() {
         },
         () => {},
       );
-    }
-    if (bridge.remoteClient) {
-      let snapUpdates = 0;
-      bridge.remoteClient.onSnapshot((snap) => {
-        snapUpdates++;
-        onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
-      });
-      const snap = bridge.remoteClient.getSnapshot();
-      if (snapUpdates === 0) onHostIdentity(hostCacheIdentity(undefined, snap), snap.hosts?.map((h) => h.id));
     }
     // Subscribe before starting the relay so no event is missed.
     bridge.onStatus(setTransport);
@@ -265,9 +263,9 @@ async function webEvents() {
   for (;;) {
     setTransport("connecting");
     try {
-      // Resume from the SSE cursor or the latest snapshot seq so early disconnects never lose events.
-      const seqNow = hubEventBus.getLatestSeq();
-      const resumeFrom = last ?? (seqNow > 0 ? String(seqNow) : undefined);
+      // Resume strictly from the SSE stream's own cursor (`last`), never from HTTP snapshot
+      // responses, so reading another agent's snapshot can never skip events on this stream.
+      const resumeFrom = last;
       const url = resumeFrom ? `/v1/events?since=${encodeURIComponent(resumeFrom)}` : "/v1/events?live=true";
       const response = await fetch(url, {
         headers: resumeFrom ? { "last-event-id": resumeFrom, accept: "text/event-stream" } : { accept: "text/event-stream" },

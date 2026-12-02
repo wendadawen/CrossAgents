@@ -43,15 +43,6 @@ export const inNextUp = (turn: TurnLike) => !started(turn) && !sentByPerson(turn
 /** What 排队 lists: orchestration and teammates' messages that have not started. Never a notice. */
 export const inQueue = (turn: TurnLike) => inNextUp(turn) && !isNotice(turn.from);
 
-
-/**
- * The turns after a message was withdrawn: it is gone from the conversation. One that already
- * started cannot be withdrawn (the hub refuses); if the event comes anyway, the turn stays.
- */
-export function withoutWithdrawn<T extends TurnLike>(turns: T[], messageId: string): T[] {
-  return turns.filter((turn) => turn.message_id !== messageId || started(turn));
-}
-
 /** A question the person answered, as the conversation shows it: the question, then their answer. */
 export type AnsweredQuestion = { question: string; answer: string; defaulted?: string };
 
@@ -93,29 +84,37 @@ export function agentStateWord(status: string): { word: string; tone: "act" | "b
   return undefined;
 }
 
+type EntryLike = { kind: "turn"; message_id: string; seq: number } | { kind: string; id: string; seq: number };
+
+const keyOf = (entry: EntryLike) => (entry.kind === "turn" ? (entry as { message_id: string }).message_id : (entry as { id: string }).id);
+
 /**
- * `turns` with the `earlier` page fetched before them in front (a long conversation is fetched
- * a page at a time, views/Session.tsx). A turn already there is not repeated.
+ * `entries` with the `earlier` page fetched before them in front. Entries already present are
+ * never repeated.
  */
-export function withEarlier<T extends { message_id: string }>(turns: T[], earlier: readonly T[]): T[] {
-  if (!earlier.length) return turns;
-  const have = new Set(turns.map((turn) => turn.message_id));
-  const before = earlier.filter((turn) => !have.has(turn.message_id));
-  return before.length ? [...before, ...turns] : turns;
+export function withEarlier<T extends EntryLike>(entries: T[], earlier: readonly T[]): T[] {
+  if (!earlier.length) return entries;
+  const have = new Set(entries.map(keyOf));
+  const before = earlier.filter((entry) => !have.has(keyOf(entry)));
+  return before.length ? [...before, ...entries] : entries;
 }
 
-type Paged<T> = { turns: T[]; has_more?: boolean; total_turns?: number };
+type Paged<T> = { entries: T[]; has_more?: boolean; total_entries?: number };
 
 /**
- * A reloaded last page (`incoming`), with the earlier turns the conversation already had
- * (`current`) kept in front of it, so a reconnect does not throw away what the person scrolled
- * up to. When the two do not meet (the page starts at a turn `current` does not have), it is
- * the page alone.
+ * A reloaded last page (`incoming`), with the earlier entries the conversation already scrolled
+ * up to (`current`) preserved in front — never dropping already-loaded history on reconnect even
+ * if `incoming` moved forward.
  */
-export function keepEarlier<T extends { message_id: string }, P extends Paged<T>>(current: Paged<T> | undefined, incoming: P): P {
-  const head = incoming.turns[0]?.message_id;
-  if (!current || !head || !incoming.has_more) return incoming;
-  const at = current.turns.findIndex((turn) => turn.message_id === head);
-  if (at <= 0) return incoming;
-  return { ...incoming, turns: [...current.turns.slice(0, at), ...incoming.turns], has_more: current.has_more ?? incoming.has_more };
+export function keepEarlier<T extends EntryLike, P extends Paged<T>>(current: Paged<T> | undefined, incoming: P): P {
+  const firstIncoming = incoming.entries[0];
+  if (!current || !current.entries.length || !firstIncoming) return incoming;
+  const incomingKeys = new Set(incoming.entries.map(keyOf));
+  const older = current.entries.filter((entry) => entry.seq < firstIncoming.seq && !incomingKeys.has(keyOf(entry)));
+  if (!older.length) return incoming;
+  return {
+    ...incoming,
+    entries: [...older, ...incoming.entries],
+    has_more: current.has_more ?? incoming.has_more,
+  };
 }

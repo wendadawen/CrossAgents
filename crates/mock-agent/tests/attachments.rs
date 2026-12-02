@@ -57,7 +57,13 @@ async fn files_travel_with_a_message() {
         transcript["capabilities"]["attachments"],
         json!({ "image": true, "pdf": false, "text": true })
     );
-    let files = transcript["turns"][0]["attachments"].as_array().unwrap();
+    let first_turn = transcript["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "turn")
+        .unwrap();
+    let files = first_turn["attachments"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert_eq!(files[1]["name"], "ui.png");
     let id = files[1]["id"].as_str().unwrap();

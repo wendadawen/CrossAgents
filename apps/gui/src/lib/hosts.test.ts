@@ -105,14 +105,12 @@ test("deriveMultiHostView handles desktop multi-host pools and mobile snapshots 
     linkStatus: {
       kind: "p2p",
       p2pState: "active",
-      p2pInfo: { rttMs: 14, localType: "host", remoteType: "host", ipFamily: "IPv4", hubCandidates: [], connectedAt: 1 },
     },
   };
   const mobileView = deriveMultiHostView({ remote: mobileSnap });
   assert.equal(mobileView.hosts.length, 1);
   assert.equal(mobileView.activeHostId, "dev-office");
   assert.equal(mobileView.activeHost?.name, "办公室 Mac");
-  assert.equal(mobileView.activeHost?.rttMs, 14);
   assert.equal(mobileView.activeHost?.path, "direct");
 
   const unpairedMobile: RemoteClientSnapshot = {

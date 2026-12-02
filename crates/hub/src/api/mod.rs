@@ -90,8 +90,6 @@ pub struct AppState {
     pub(crate) network: Arc<crate::network::NetworkService>,
     /// Free Web Push (VAPID) notifications for Home-Screen mobile PWAs.
     pub(crate) web_push: Arc<crate::transport::web_push::WebPushService>,
-    /// Pure-Rust WebRTC DataChannel P2P gateway (`POST /v1/link/webrtc/offer`).
-    pub(crate) webrtc: Arc<crate::transport::webrtc::WebRtcService>,
     /// Each agent's conversation as last folded: a request reads only the events after it.
     pub(crate) folds: crate::runtime::transcript::FoldCache,
 }
@@ -107,7 +105,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .route("/v1/devices", get(devices::list_devices).post(devices::create_device))
         .route("/v1/devices/{id}", delete(devices::revoke_device))
         .route("/v1/devices/{id}/level", post(devices::set_device_level))
-        .route("/v1/devices/{id}/name", post(devices::rename_device))
+        .route("/v1/devices/self/name", post(devices::rename_self_device))
         .route("/v1/link", get(devices::link_status).post(devices::set_link))
         .route("/v1/link/invites", post(devices::create_link_invite))
         .route("/v1/info", get(system::info))
@@ -276,7 +274,6 @@ pub(crate) fn router(state: Arc<AppState>) -> Router {
         .merge(crate::workspace::browser::router())
         .merge(bytes::router())
         .merge(crate::transport::web_push::router())
-        .merge(crate::transport::webrtc::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             error::require_token,

@@ -43,7 +43,6 @@ pub fn required(method: &Method, pattern: &str) -> Level {
         ("POST", "/v1/devices")
             | ("DELETE", "/v1/devices/{id}")
             | ("POST", "/v1/devices/{id}/level")
-            | ("POST", "/v1/devices/{id}/name")
             | ("POST", "/v1/hub/name")
             // Opens the hub to the outside, and a pairing code is a credential.
             | ("POST", "/v1/link")
@@ -83,16 +82,22 @@ fn is_terminal(pattern: &str) -> bool {
     pattern == "/v1/terminals" || pattern.starts_with("/v1/terminals/")
 }
 
-/// POSTs that only read (or negotiate a read-capable transport without mutating hub state):
-/// `files/resolve` answers which paths name something inside a workspace; `/v1/link/webrtc/offer` opens a P2P DataChannel that still enforces the caller's exact
-/// credential level on every proxied API call.
+/// POSTs that only read without mutating hub state or only update the caller's own identity:
+/// `files/resolve` answers which paths name something inside a workspace; `/v1/devices/self/name`
+/// lets any authenticated client sync its own display name.
 fn reads_only(pattern: &str) -> bool {
-    pattern.ends_with("/files/resolve") || pattern == "/v1/link/webrtc/offer"
+    pattern.ends_with("/files/resolve") || pattern == "/v1/devices/self/name"
 }
 
 /// `None` when `grant` may call the route, else why not (for a 403).
 pub fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> {
     let needed = required(method, pattern);
+    if *method == Method::POST
+        && pattern == "/v1/shutdown"
+        && matches!(grant, Grant::Device { .. })
+    {
+        return Some("device credentials cannot shut down the hub; use the local CLI".into());
+    }
     match grant {
         Grant::Device {
             kind: crossagents_core::DeviceKind::Node,
@@ -125,7 +130,7 @@ mod tests {
             (Method::GET, "/v1/devices", Level::Read),
             (Method::POST, "/v1/devices", Level::Admin),
             (Method::DELETE, "/v1/devices/{id}", Level::Admin),
-            (Method::POST, "/v1/devices/{id}/name", Level::Admin),
+            (Method::POST, "/v1/devices/self/name", Level::Read),
             (Method::POST, "/v1/hub/name", Level::Admin),
             (Method::POST, "/v1/runs", Level::Write),
             (Method::POST, "/v1/agents/{key}/settings", Level::Admin),
@@ -156,6 +161,8 @@ mod tests {
                         assert!(denied.unwrap().contains("node channel (B1)"));
                     }
                 }
+                // Even an Admin paired client cannot stop the Hub process over HTTP.
+                assert!(refusal(&device, &Method::POST, "/v1/shutdown").is_some());
             }
         }
     }
@@ -212,11 +219,6 @@ mod tests {
         );
         assert_eq!(
             required(&Method::GET, "/v1/runs/{key}/files/content"),
-            Level::Read
-        );
-        // Opening a WebRTC DataChannel upgrades transport only; each tunneled call checks auth.
-        assert_eq!(
-            required(&Method::POST, "/v1/link/webrtc/offer"),
             Level::Read
         );
     }

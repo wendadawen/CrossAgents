@@ -44,7 +44,7 @@ pub struct SetDeviceLevelRequest {
     pub level: DeviceLevel,
 }
 
-/// `POST /v1/devices/{id}/name` (admin): rename a device.
+/// `POST /v1/devices/self/name`: a paired client updates its own display name on the hub.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RenameDeviceRequest {
@@ -164,6 +164,9 @@ pub struct HubActivitySummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct HubInfo {
+    /// Stable, globally unique identifier persisted in `<home>/machine.json` for host deduplication
+    /// and self-pairing prevention.
+    pub hub_id: String,
     pub version: String,
     /// The commit the hub was built from (`d5011e4`), when it was built in a git checkout.
     #[serde(default)]

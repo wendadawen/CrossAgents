@@ -173,7 +173,6 @@ function fallbackRemoteHostFromSnapshot(remote: RemoteClientSnapshot, input: Mul
       : linkStatus?.kind === "relay"
         ? "relay"
         : undefined,
-    rttMs: linkStatus?.p2pInfo?.rttMs,
     reason: phase === "offline" || phase === "revoked" || phase === "connecting" ? detail : undefined,
     stopped: phase === "revoked" ? true : undefined,
     waitingCount: 0,

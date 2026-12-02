@@ -2,11 +2,13 @@ import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
 import type { RunDetail } from "@bindings/RunDetail";
 import type { Task } from "@bindings/Task";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { TranscriptTurn } from "@bindings/TranscriptTurn";
 import { isModerationError } from "../../lib/moderation.ts";
 import { taskState } from "../../lib/taskState.ts";
 import { range } from "../../lib/time.ts";
 import { fields, plainText, toolError, toolFailed } from "../../lib/toolcall.ts";
+import { entryAt } from "../../lib/transcriptFold.ts";
 import { failed, type ActionTool, type Step } from "../../lib/workGroups.ts";
 import type { Note, ToolCall } from "./types.ts";
 
@@ -54,16 +56,17 @@ export function handoffsOf(runs: RunDetail[]): Handoff[] {
 }
 
 /**
- * Turns, model switches and handoffs in the order they happened (a switch before the message
- * it applies to; a handoff after the turn that caused it).
+ * Timeline entries and run-level annotations in chronological order (annotations at or before an
+ * entry's timestamp sit ahead of it, while the server-ordered `entries` preserve exact `seq` order).
  */
-export function byTime(turns: TranscriptTurn[], notes: Note[]): (TranscriptTurn | Note)[] {
+export function byTime(entries: readonly TimelineEntry[], notes: Note[]): (TimelineEntry | Note)[] {
   const sorted = notes.slice().sort((a, b) => a.at.localeCompare(b.at));
-  const out: (TranscriptTurn | Note)[] = [];
+  const out: (TimelineEntry | Note)[] = [];
   let i = 0;
-  for (const turn of turns) {
-    while (i < sorted.length && sorted[i].at <= turn.sent_at) out.push(sorted[i++]);
-    out.push(turn);
+  for (const entry of entries) {
+    const at = entryAt(entry);
+    while (i < sorted.length && sorted[i].at <= at) out.push(sorted[i++]);
+    out.push(entry);
   }
   return out.concat(sorted.slice(i));
 }

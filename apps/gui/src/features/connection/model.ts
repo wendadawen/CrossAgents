@@ -69,27 +69,15 @@ export function p2pDiagView(ls: RemoteClientSnapshot["linkStatus"]): {
 } {
   let badge: string | undefined;
   if (ls?.kind === "p2p") {
-    if (ls.p2pInfo) {
-      const parts = [
-        ls.p2pInfo.ipFamily !== "unknown" ? ls.p2pInfo.ipFamily : null,
-        ls.p2pInfo.localType !== "unknown" || ls.p2pInfo.remoteType !== "unknown"
-          ? `${ls.p2pInfo.localType} ↔ ${ls.p2pInfo.remoteType}`
-          : null,
-        ls.p2pInfo.rttMs > 0 ? `${ls.p2pInfo.rttMs}ms` : null,
-      ].filter(Boolean);
-      badge = parts.join(" · ") || "P2P 直连";
-    } else {
-      badge = "P2P 直连";
-    }
+    badge = "P2P 直连";
   } else if (ls?.p2pState === "connecting") {
-    badge = "正在 P2P 直连…";
+    badge = "正在连接…";
   } else if (ls?.kind === "relay") {
-    badge = "已回退中继";
+    badge = "经中继转发";
   }
 
   const toneClass = ls?.kind === "p2p" ? "ok" : ls?.p2pState === "fallback" ? "warn" : "";
-  const note = ls?.kind === "p2p" ? (ls.p2pInfo ? undefined : ls.p2pNote) : ls?.p2pNote;
-  return { badge, toneClass, note };
+  return { badge, toneClass, note: ls?.p2pNote };
 }
 
 export function inviteExpiryState(invite: LinkInvite | undefined, now: Date): { left: string; expired: boolean } {

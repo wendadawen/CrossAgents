@@ -335,7 +335,7 @@ async fn why(client: &Client, name: &str) -> String {
     if let Ok(transcript) = client
         .get::<Transcript>(&format!("/v1/agents/{name}/transcript"))
         .await
-        && let Some(error) = transcript.error
+        && let Some((error, _)) = transcript.latest_error()
     {
         return error.lines().next().unwrap_or_default().to_owned();
     }

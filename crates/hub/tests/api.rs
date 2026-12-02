@@ -1522,12 +1522,13 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         .json()
         .await
         .unwrap();
-    assert_eq!(page1.total_turns, Some(4));
+    assert_eq!(page1.total_entries, Some(4));
     assert_eq!(page1.has_more, Some(true));
-    assert_eq!(page1.turns.len(), 2);
-    assert_eq!(page1.turns[0].message_id, msgs[2]);
-    assert_eq!(page1.turns[1].message_id, msgs[3]);
-    match &page1.turns[1].items[0] {
+    let p1_turns: Vec<_> = page1.turns().collect();
+    assert_eq!(p1_turns.len(), 2);
+    assert_eq!(p1_turns[0].message_id, msgs[2]);
+    assert_eq!(p1_turns[1].message_id, msgs[3]);
+    match &p1_turns[1].items[0] {
         TranscriptItem::ToolCall {
             tool_call_id,
             output,
@@ -1543,11 +1544,11 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         other => panic!("expected slim ToolCall, got {other:?}"),
     }
 
-    // 2. Older page via `before` cursor.
+    // 2. Older page via `before` seq cursor.
     let page2: Transcript = t
         .get(&format!(
             "/v1/agents/{}/transcript?limit=2&before={}&slim=true",
-            agent.id, msgs[2]
+            agent.id, p1_turns[0].seq
         ))
         .send()
         .await
@@ -1555,11 +1556,12 @@ async fn transcript_supports_progressive_pagination_slim_tools_and_gzip() {
         .json()
         .await
         .unwrap();
-    assert_eq!(page2.total_turns, Some(4));
+    assert_eq!(page2.total_entries, Some(4));
     assert_eq!(page2.has_more, Some(false));
-    assert_eq!(page2.turns.len(), 2);
-    assert_eq!(page2.turns[0].message_id, msgs[0]);
-    assert_eq!(page2.turns[1].message_id, msgs[1]);
+    let p2_turns: Vec<_> = page2.turns().collect();
+    assert_eq!(p2_turns.len(), 2);
+    assert_eq!(p2_turns[0].message_id, msgs[0]);
+    assert_eq!(p2_turns[1].message_id, msgs[1]);
 
     // 3. Lazy single-tool detail endpoint.
     let tool_res: ToolCallDetailResponse = t

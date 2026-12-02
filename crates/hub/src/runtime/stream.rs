@@ -240,11 +240,12 @@ pub(super) async fn forward_events(
     mut rules: StreamRules,
     mut witness: Option<crate::plugins::cli_runs::Witness>,
     account: Option<String>,
+    adopted: Option<MessageId>,
 ) {
     let mut out = Coalescer::default();
     let mut tick = tokio::time::interval(FLUSH_INTERVAL);
     let mut events_open = true;
-    let mut running = None;
+    let mut running = adopted;
     let mut turn_agent = bus.store().get_agent(&AgentKey::Id(id)).await.ok();
     let mut turn_error: Option<String> = None;
     loop {
@@ -271,10 +272,7 @@ pub(super) async fn forward_events(
                 None => events_open = false,
             },
             ctl = control.recv() => {
-                // Everything the session emitted before this point is already queued. Not
-                // so for a turn being announced: its prompt is out already, so what waits
-                // here may be its own output, and reading it now would file it under the
-                // turn before.
+                // Everything the session emitted before this point is already queued (except on TurnStarted).
                 if !matches!(ctl, Some(Control::TurnStarted(..))) {
                     while let Ok(event) = events.try_recv() {
                         if let SessionEventKind::ContextWindow { model, size } = &event.kind {
@@ -490,13 +488,12 @@ async fn handle_session_event(
         SessionEventKind::Error { message } => EventKind::AgentError { id, message },
         SessionEventKind::SteerRead { message_id } => EventKind::AgentSteerRead { id, message_id },
         SessionEventKind::PromptViaFile => EventKind::AgentPromptViaFile { id },
-        // The agent compacted its own context: what the rules said is no longer in it, so
-        // they may be sent again.
+        // The agent compacted its own context; rules may be re-sent and the timeline records it.
         SessionEventKind::Compacted => {
             rules.compacted();
-            return false;
+            EventKind::AgentCompacted { id }
         }
-        // Turn boundaries come from the runtime's own control messages.
+        // Turn boundaries come from control messages.
         SessionEventKind::TurnStarted { .. } | SessionEventKind::TurnCompleted { .. } => {
             return false;
         }

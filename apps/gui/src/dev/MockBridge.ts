@@ -16,6 +16,7 @@ import type { CrossAgentsBridge, HubResponse, HubStatus, RemoteClientBridge, Rem
 import { turnStat } from "../lib/diff";
 import { FEATURES, operationOf } from "../lib/features";
 import type { AgentRelations } from "../lib/relations";
+import { turnsOf } from "../lib/transcriptFold";
 import { applyEvent } from "../session";
 import { createMockBrowser, type MockBrowser } from "./browser.mock";
 import { mockContent, mockResolve, mockSearch, mockStatus, mockTree } from "./files.mock";
@@ -240,13 +241,13 @@ export class MockBridge implements CrossAgentsBridge {
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/transcript$/))) {
         const a = this.agent(m[1]);
         if (!a) return notFound("agent");
-        const base: Transcript = s.transcripts.get(a.id) ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: "idle", queued: 0 }, turns: [], usage: null, switches: [], team: [], last_seq: 0 };
+        const base: Transcript = s.transcripts.get(a.id) ?? { agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin), delivery: { state: "idle", queued: 0 }, entries: [], usage: null, team: [], last_seq: 0 };
         const work = (s.works ?? []).find((w) => w.lead === a.id);
         return json(200, { ...base, agent: a, work_id: work?.id, team: work?.team ?? [], last_seq: this.seq });
       }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/turns\/([^/]+)\/diff$/))) {
         const a = this.agent(m[1]); const mid = decodeURIComponent(m[2]);
-        const turn = a && s.transcripts.get(a.id)?.turns.find((t) => t.message_id === mid);
+        const turn = a && turnsOf(s.transcripts.get(a.id)).find((t) => t.message_id === mid);
         const diff = s.diffs.get(mid);
         return turn?.diff && diff ? json(200, { message_id: mid, diff, stat: turn.diff }) : notFound("turn diff");
       }
@@ -317,7 +318,7 @@ export class MockBridge implements CrossAgentsBridge {
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/settings$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); const req = body as AgentSettingsRequest; a.config = { ...((a.config as Record<string, unknown>) ?? {}), setting_sources: req.setting_sources } as Agent["config"]; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/archive$/))) { const a = this.agent(m[1]); if (!a) return notFound("agent"); a.archived_at = (body as { archived: boolean }).archived ? new Date().toISOString() : null; this.emit({ type: "agent.updated", data: { agent: { ...a } } }); return json(200, a); }
       if ((m = p.match(/^\/v1\/agents\/([^/]+)\/compact$/))) return this.compact(m[1]);
-      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/cancel$/))) { const a = this.agent(m[1]); const live = a && s.transcripts.get(a.id)?.turns.find((x) => x.started_at && !x.completed_at); if (!a || !live) return json(409, { error: { code: "conflict", message: "not running" } }); this.emit({ type: "agent.turn_completed", data: { id: a.id, message_id: live.message_id, stop_reason: "cancelled" } }); this.emit({ type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } }); return json(204); }
+      if ((m = p.match(/^\/v1\/agents\/([^/]+)\/cancel$/))) { const a = this.agent(m[1]); const live = a && turnsOf(s.transcripts.get(a.id)).find((x) => x.started_at && !x.completed_at); if (!a || !live) return json(409, { error: { code: "conflict", message: "not running" } }); this.emit({ type: "agent.turn_completed", data: { id: a.id, message_id: live.message_id, stop_reason: "cancelled" } }); this.emit({ type: "agent.status_changed", data: { id: a.id, from: "running", to: "idle" } }); return json(204); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/(approve|reject|cancel)$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); const to = m[2] === "approve" ? "running" : m[2] === "reject" ? "planning" : "cancelled"; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/land$/))) { const d = s.runs.find((x) => x.run.id === m![1]); if (!d) return notFound("run"); d.run.landed = { mode: (body as { mode: LandMode }).mode, by: "person", reference: "7c1e9d2", at: new Date().toISOString() }; this.emit({ type: "run.status_changed", data: { id: d.run.id, from: d.run.status, to: d.run.status, note: null } }); return json(200, d); }
       if ((m = p.match(/^\/v1\/runs\/([^/]+)\/apply$/))) { this.appliedRuns.add(m[1]); return json(200, { outcome: "applied", files: ["src/example.ts"], own_changes: ["src/example.ts"] }); }

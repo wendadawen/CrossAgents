@@ -89,17 +89,45 @@ pub(crate) fn compute_hub_summary(
 #[derive(Default, Serialize, Deserialize)]
 struct MachineConfig {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
     name: String,
+}
+
+fn read_or_init_machine_config(home: &std::path::Path) -> MachineConfig {
+    let path = home.join("machine.json");
+    let mut cfg = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<MachineConfig>(&bytes).ok())
+        .unwrap_or_default();
+    if cfg.id.trim().is_empty() {
+        cfg.id = uuid::Uuid::new_v4().to_string();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&cfg) {
+            let _ = std::fs::write(&path, bytes);
+        }
+    }
+    cfg
+}
+
+/// The hub's stable `hub_id` and configured display name from `<home>/machine.json`
+/// (falling back to OS hostname when `name` is empty).
+pub(crate) fn effective_hub_identity(home: &std::path::Path) -> (String, String) {
+    let cfg = read_or_init_machine_config(home);
+    let custom = cfg.name.trim();
+    let name = if custom.is_empty() {
+        hostname()
+    } else {
+        custom.to_owned()
+    };
+    (cfg.id, name)
 }
 
 /// The hub's configured display name from `<home>/machine.json`, falling back to OS hostname.
 pub(crate) fn effective_hub_name(home: &std::path::Path) -> String {
-    let custom = std::fs::read(home.join("machine.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<MachineConfig>(&bytes).ok())
-        .map(|cfg| cfg.name.trim().to_owned())
-        .filter(|name| !name.is_empty());
-    custom.unwrap_or_else(hostname)
+    effective_hub_identity(home).1
 }
 
 async fn build_hub_info(state: &AppState) -> HubInfo {
@@ -124,7 +152,9 @@ async fn build_hub_info(state: &AppState) -> HubInfo {
             None
         }
     };
+    let (hub_id, hub_name) = effective_hub_identity(&state.home);
     HubInfo {
+        hub_id,
         version: VERSION.into(),
         commit: option_env!("CROSSAGENTS_COMMIT").map(str::to_owned),
         debug: cfg!(debug_assertions),
@@ -135,7 +165,7 @@ async fn build_hub_info(state: &AppState) -> HubInfo {
         features: FEATURES.iter().map(|f| (*f).to_owned()).collect(),
         machine: Some(crossagents_api_types::HubMachine {
             os: crossagents_core::DeviceOs::current(),
-            hostname: effective_hub_name(&state.home),
+            hostname: hub_name,
         }),
         fresh_start: state.fresh_start.clone(),
         summary,
@@ -155,39 +185,29 @@ pub(super) async fn set_hub_name(
         return Err(AppError::bad_request("主机名称不能包含控制字符"));
     }
     let name: String = trimmed.chars().take(64).collect();
+    let mut cfg = read_or_init_machine_config(&state.home);
+    cfg.name = name;
     let path = state.home.join("machine.json");
-    if name.is_empty() {
-        if let Err(err) = std::fs::remove_file(&path)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                err.to_string(),
-            ));
-        }
-    } else {
-        let bytes = serde_json::to_vec_pretty(&MachineConfig { name }).map_err(|e| {
-            AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                e.to_string(),
-            )
-        })?;
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        std::fs::write(&path, bytes).map_err(|e| {
-            AppError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                e.to_string(),
-            )
-        })?;
+    let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| {
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            e.to_string(),
+        )
+    })?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
+    std::fs::write(&path, bytes).map_err(|e| {
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            e.to_string(),
+        )
+    })?;
     let _ = state
         .bus
-        .publish(EventKind::NodeChanged { id: "local".into() })
+        .publish(EventKind::NodeChanged { id: cfg.id })
         .await;
     Ok(Json(build_hub_info(&state).await))
 }

@@ -136,7 +136,7 @@ export function turn(init: { input: string; from?: MessageSource; minutesAgo: nu
   const started = ago(init.minutesAgo);
   const stat = init.diff ? turnStat(init.diff, init.source ?? "driver") : undefined;
   return {
-    turn: { message_id: uid(), input: init.input, from: init.from ?? { kind: "human" }, sent_at: started, started_at: init.queued ? null : started, completed_at: init.queued || init.running ? null : ago(Math.max(0, init.minutesAgo - (init.took ?? 2))), stop_reason: init.queued || init.running ? null : "end_turn", items: init.items, ...(stat ? { diff: stat } : {}) },
+    turn: { seq: 0, message_id: uid(), input: init.input, from: init.from ?? { kind: "human" }, sent_at: started, started_at: init.queued ? null : started, completed_at: init.queued || init.running ? null : ago(Math.max(0, init.minutesAgo - (init.took ?? 2))), stop_reason: init.queued || init.running ? null : "end_turn", items: init.items, ...(stat ? { diff: stat } : {}) },
     diff: init.diff,
   };
 }
@@ -155,15 +155,15 @@ export function contextParts(used: number, size: number) {
 }
 
 export function transcript(a: Agent, turns: { turn: TranscriptTurn }[], used = 38_000): Transcript {
-  const list = turns.map((t) => t.turn);
+  const list = turns.map((t, i) => ({ ...t.turn, seq: t.turn.seq || i + 1 }));
   const waiting = list.filter((t) => !t.started_at && !t.completed_at).length;
   const running = list.some((t) => !!t.started_at && !t.completed_at);
   return {
     agent: a, driver: driverOf(a.plugin), capabilities: capabilitiesOf(a.plugin),
     delivery: { state: a.plugin === "external" ? "held" : running ? "turn" : waiting ? "starting" : "idle", queued: waiting },
-    turns: list, switches: [], team: [],
+    entries: list.map((turn) => ({ kind: "turn" as const, ...turn })), team: [],
     usage: { used, size: 200_000, cost_usd: a.plugin === "claude" ? 0.42 : null, tokens: { input: used * 2, cached_input: used, cache_write_input: 0, requests: null, output: Math.round(used / 4), reasoning_output: Math.round(used / 10), total: used * 2 }, ...(a.plugin === "claude" ? { parts: contextParts(used, 200_000) } : {}) },
-    last_seq: 0,
+    last_seq: list.length,
   };
 }
 

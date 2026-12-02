@@ -2,10 +2,9 @@ import type {
   ActiveLinkKind,
   LinkStatus,
   RelayDiagItem,
-  WebRtcInfo,
 } from "./types.ts";
 
-export type { ActiveLinkKind, LinkStatus, RelayDiagItem, WebRtcInfo };
+export type { ActiveLinkKind, LinkStatus, RelayDiagItem };
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -39,8 +38,6 @@ export interface HubTransport {
   readonly linkStatus?: LinkStatus;
   onLinkStatusChange?(cb: (status: LinkStatus) => void): () => void;
   onClosed?(cb: () => void): () => void;
-  retryP2p?(): Promise<void>;
-  pingP2p?(timeoutMs?: number): Promise<number | null>;
   wakeCheck?(): Promise<"alive" | "dead">;
   request(method: HttpMethod, path: string, body?: unknown): Promise<HttpReply>;
   subscribeEvents(

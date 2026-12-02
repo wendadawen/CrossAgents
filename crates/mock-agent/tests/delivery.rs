@@ -90,7 +90,12 @@ async fn a_message_steers_into_the_running_turn() {
         .json()
         .await
         .unwrap();
-    let turns = transcript["turns"].as_array().unwrap();
+    let turns: Vec<&Value> = transcript["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "turn")
+        .collect();
     assert_eq!(turns.len(), 1, "{transcript:#?}");
     let items = turns[0]["items"].as_array().unwrap();
     let steer = items
@@ -297,7 +302,12 @@ async fn the_same_client_message_id_twice_is_one_message() {
         .await
         .unwrap();
     assert_eq!(
-        transcript["turns"].as_array().unwrap().len(),
+        transcript["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "turn")
+            .count(),
         1,
         "{transcript:#?}"
     );
@@ -346,7 +356,12 @@ async fn a_repeat_after_it_started_is_the_first_message() {
         .await
         .unwrap();
     assert_eq!(
-        transcript["turns"].as_array().unwrap().len(),
+        transcript["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "turn")
+            .count(),
         1,
         "{transcript:#?}"
     );
@@ -404,10 +419,11 @@ async fn send_now_promotes_the_waiting_message_in_place() {
         .json()
         .await
         .unwrap();
-    let promoted = transcript["turns"]
+    let promoted = transcript["entries"]
         .as_array()
         .unwrap()
         .iter()
+        .filter(|e| e["kind"] == "turn")
         .find(|turn| turn["input"] == "THIRD PLUM")
         .unwrap_or_else(|| panic!("no promoted turn in {transcript:#?}"));
     assert_eq!(promoted["message_id"], json!(third_id), "{promoted}");

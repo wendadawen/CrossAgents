@@ -1,7 +1,8 @@
 import type { Agent } from "@bindings/Agent";
-import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunDetail } from "@bindings/RunDetail";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { useWorkGroupMembers } from "../../components";
+import { errorHint } from "../../lib/errors";
 import { DEFAULT_EFFORT_LABEL, effortLabel, prettyModel } from "../../lib/models";
 import { segmentAnchor, type SegmentMark } from "../../lib/segments";
 import { runState } from "../../lib/taskState";
@@ -11,6 +12,7 @@ import { chatTitleOf, goesByName } from "../../lib/workGroup";
 import type { WorkDecision } from "../../lib/workNotes";
 import { Icon } from "../../ui";
 import type { Execution, RoundMark } from "./types";
+import styles from "./Session.module.css";
 
 export type { RoundMark };
 
@@ -134,8 +136,44 @@ export function WorkNote({ work }: { work: WorkDecision }) {
   );
 }
 
+/** First-class non-turn timeline notice (driver startup warnings, continuity notices, errors/exits). */
+export function TimelineNoticeRow({
+  notice,
+}: {
+  notice: Extract<TimelineEntry, { kind: "notice" }>;
+}) {
+  const toneClass =
+    notice.level === "error"
+      ? styles.timelineNoticeErr
+      : notice.level === "warning"
+        ? styles.timelineNoticeWarn
+        : styles.timelineNoticeInfo;
+  const headline = notice.level === "error" ? errorHint(notice.message, notice.exit) : undefined;
+  return (
+    <div
+      className={`${styles.timelineNotice} ${toneClass}`}
+      data-timeline-notice={notice.id}
+      data-notice-level={notice.level}
+      role={notice.level === "error" ? "alert" : "status"}
+      title={time(notice.at)}
+    >
+      <div className={styles.timelineNoticeBody}>
+        {headline && headline !== notice.message ? (
+          <>
+            <strong>{headline}</strong>
+            <span className={styles.timelineNoticeDetail}>{notice.message}</span>
+          </>
+        ) : (
+          <span>{notice.message}</span>
+        )}
+      </div>
+      <span className="switch-at">{clock(notice.at)}</span>
+    </div>
+  );
+}
+
 /** "模型 Haiku → Sonnet · 推理 Default → Low": only what changed. */
-export function SwitchNote({ change }: { change: ModelSwitch }) {
+export function SwitchNote({ change }: { change: Extract<TimelineEntry, { kind: "model_switch" }> }) {
   const model = (m: string | null) => (m ? prettyModel(m) : "默认模型");
   const effort = (e: string | null) => (e ? effortLabel(e) : DEFAULT_EFFORT_LABEL);
   const parts: string[] = [];

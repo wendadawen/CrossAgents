@@ -232,6 +232,7 @@ pub fn summary(kind: &EventKind) -> String {
             format!("{} {}", short(owner), one_line(line))
         }
         EventKind::AgentTurnStarted { id, .. } => short(id),
+        EventKind::AgentCompacted { id } => format!("{} compacted", short(id)),
         EventKind::AgentOutput { id, stream, text } => {
             format!("{} [{}] {}", short(id), enum_name(stream), one_line(text))
         }

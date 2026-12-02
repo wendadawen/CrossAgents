@@ -355,7 +355,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         network.clone(),
     ));
     web_push.clone().watch(bus.clone(), shutdown.clone());
-    let webrtc = Arc::new(transport::webrtc::WebRtcService::new());
     let state = Arc::new(api::AppState {
         devices: Default::default(),
         bus: bus.clone(),
@@ -380,7 +379,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
         link: Arc::new(transport::link::LinkService::with_network(&paths.home, network.clone())),
         network,
         web_push,
-        webrtc: webrtc.clone(),
         folds: Default::default(),
     });
     state
@@ -406,7 +404,6 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
                 .await;
             // Make sure SSE streams end even if serve failed.
             shutdown.cancel();
-            webrtc.stop_all().await;
             link.stop().await;
             let _ = account_start.await;
             terminals.stop_all();

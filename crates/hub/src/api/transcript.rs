@@ -56,34 +56,41 @@ pub(super) struct TranscriptQuery {
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
-    before: Option<MessageId>,
+    before: Option<u64>,
     #[serde(default)]
     slim: Option<bool>,
 }
 
-/// Rebuilds the agent's conversation from its stored events.
-/// Supports optional progressive pagination (`limit`, `before`) and `slim=true` (omits heavy tool
-/// outputs/diffs so mobile clients open huge sessions in <1s and expand tools lazily).
+/// Rebuilds the agent's conversation from its stored events as a unified chronological timeline.
+/// Supports optional progressive pagination (`limit`, `before` seq cursor) and `slim=true`
+/// (omits heavy tool outputs/diffs so clients open huge sessions quickly and expand lazily).
 pub(super) async fn transcript(
     State(state): State<Arc<AppState>>,
     Path(key): Path<String>,
     Query(query): Query<TranscriptQuery>,
 ) -> ApiResult<Json<Transcript>> {
-    let agent = state.store().get_agent(&AgentKey::parse(&key)).await?;
-    let driver_kind = state.runtime.driver_kind(&agent).await;
-    // Clients follow the global stream from `last_seq`. Read the head first: every event
-    // of this agent up to it is then folded in, and later ones arrive on the stream.
-    let head = state.store().latest_event_seq().await?;
-    let slot = fold_agent(&state, agent.id).await?;
+    let initial = state.store().get_agent(&AgentKey::parse(&key)).await?;
+    // Fold first so `slot.scanned` defines a single consistent snapshot ceiling; then read
+    // agent state and delivery consistent with the folded timeline.
+    let slot = fold_agent(&state, initial.id).await?;
     let fold = &slot.fold;
+    let last_seq = slot.scanned.max(fold.last_seq);
     let slim = query.slim.unwrap_or(false);
     let paginated = query.limit.is_some() || query.before.is_some() || slim;
-    let (turns, total_turns, has_more) = if paginated {
-        let (turns, total, more) = fold.page(query.limit, query.before, slim);
-        (turns, Some(total), Some(more))
+    let (entries, total_entries, has_more) = if paginated {
+        let (entries, total, more) = fold.page(query.limit, query.before, slim);
+        (entries, Some(total), Some(more))
     } else {
-        (fold.turns.clone(), None, None)
+        (fold.entries.clone(), None, None)
     };
+    let usage = fold.usage.clone();
+    drop(slot);
+    let agent = state
+        .store()
+        .get_agent(&AgentKey::Id(initial.id))
+        .await
+        .unwrap_or(initial);
+    let driver_kind = state.runtime.driver_kind(&agent).await;
     // The work group the conversation leads, and its team.
     let work = state
         .store()
@@ -94,11 +101,11 @@ pub(super) async fn transcript(
     let team = work.as_ref().map(|w| w.team.clone()).unwrap_or_default();
     let work_id = work.as_ref().map(|w| w.id);
     // The conversation's spend includes its teammates': nothing is spent out of sight.
-    // Skip scanning recruits on `slim=true` progressive mobile requests to keep latency minimal.
+    // Skip scanning recruits on `slim=true` progressive requests to keep latency minimal.
     let conversation_cost_usd = if slim {
-        fold.usage.as_ref().and_then(|u| u.cost_usd)
+        usage.as_ref().and_then(|u| u.cost_usd)
     } else {
-        let mut costs = vec![fold.usage.as_ref().and_then(|u| u.cost_usd)];
+        let mut costs = vec![usage.as_ref().and_then(|u| u.cost_usd)];
         for member in &team {
             let member = fold_agent(&state, *member).await?;
             costs.push(member.fold.usage.as_ref().and_then(|u| u.cost_usd));
@@ -108,28 +115,20 @@ pub(super) async fn transcript(
             .any(Option::is_some)
             .then(|| costs.iter().flatten().sum())
     };
-    let in_error = agent.status == crossagents_core::AgentStatus::Error;
-    let error = in_error.then(|| fold.last_error.clone()).flatten();
-    let exit = in_error.then(|| fold.last_exit.clone()).flatten();
     let capabilities = state.runtime.capabilities(&agent).await;
-    // What the session does with messages, from the hub's inbox: one answer for "busy" and
-    // "next".
     let delivery = state.runtime.delivery_state(&agent).await;
     Ok(Json(Transcript {
         agent,
         driver: driver_kind,
         capabilities,
         delivery,
-        turns,
-        usage: fold.usage.clone(),
-        switches: fold.switches.clone(),
+        entries,
+        usage,
         conversation_cost_usd,
         work_id,
         team,
-        error,
-        exit,
-        last_seq: head.max(fold.last_seq),
-        total_turns,
+        last_seq,
+        total_entries,
         has_more,
     }))
 }
@@ -174,8 +173,7 @@ pub(super) async fn turn_diff(
         )
     };
     let stat = fold
-        .turns
-        .iter()
+        .turns()
         .find(|t| t.message_id == message_id)
         .and_then(|t| t.diff.clone())
         .ok_or_else(not_found)?;
@@ -228,11 +226,16 @@ pub(super) async fn send_message(
         .with_reason(QueuedReason::Archived));
     }
     let attachments = store_uploads(&state, &key, uploads).await?;
-    let envelope = Envelope {
+    let mut envelope = Envelope {
         attachments,
         ..Envelope::new(MessageSource::Human, req.text)
     };
     let client_message_id = req.client_message_id;
+    // Reuse the client-generated id as `message_id` so optimistic outbox rows reconcile
+    // immediately on SSE arrival (even before HTTP response or after `outcome_unknown`).
+    if let Some(cid) = client_message_id {
+        envelope.id = cid;
+    }
     let delivery = if req.now == Some(true) {
         state
             .runtime

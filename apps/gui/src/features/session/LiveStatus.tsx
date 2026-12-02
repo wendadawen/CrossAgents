@@ -213,7 +213,7 @@ export function TurnChanges({ turn, agent }: { turn: TranscriptTurn; agent: Agen
     <button
       type="button"
       className={`v3-link ca-chat-changes ${styles.chatChanges}`}
-      onClick={() => openTool("changes", { agent: agent.name, turn: turn.message_id })}
+      onClick={() => openTool("changes", { agent: agent.id, turn: turn.message_id })}
       title={files.map((f) => f.path).join("\n")}
     >
       查看改动

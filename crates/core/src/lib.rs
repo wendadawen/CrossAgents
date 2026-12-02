@@ -12,6 +12,7 @@ pub mod driver;
 pub use device::{Device, DeviceKind, DeviceLevel, DeviceOs};
 pub mod error;
 pub mod event;
+mod event_meta;
 pub mod exec;
 pub mod handoff;
 pub mod human;

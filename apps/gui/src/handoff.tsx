@@ -10,7 +10,7 @@ import type { HandoffOutcome } from "@bindings/HandoffOutcome";
 import { Avatar } from "./components";
 import { List } from "./ui";
 import { Prose } from "./Prose";
-import { displayName, isAgent } from "./lib/text";
+import { displayName } from "./lib/text";
 import { full as time } from "./lib/time";
 import { clock } from "./lib/time";
 
@@ -51,13 +51,13 @@ export function OutcomeChip({ handoff: h }: { handoff: Handoff }) {
 
 const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 
-/** The teammate a name on a card stands for (worker clones are gone once a task ends). */
-function teammate(agents: Agent[] | undefined, name: string | null): Agent | undefined {
-  return name ? agents?.find((a) => isAgent(a, name)) : undefined;
+/** The teammate an id on a card stands for (worker clones are gone once a task ends). */
+function teammate(agents: Agent[] | undefined, id: string | null | undefined): Agent | undefined {
+  return id ? agents?.find((a) => a.id === id) : undefined;
 }
 
-function Who({ name, agents }: { name: string | null; agents?: Agent[] }) {
-  const agent = teammate(agents, name);
+function Who({ id, name, agents }: { id: string | null | undefined; name: string | null; agents?: Agent[] }) {
+  const agent = teammate(agents, id);
   return (
     <span className="hand-who">
       {agent && <Avatar agent={agent} size={16} />}
@@ -72,9 +72,9 @@ export function HandoffCard({ handoff: h, agents }: { handoff: Handoff; agents?:
   return (
     <div className="tc-body hand-card">
       <div className="hand-route">
-        <Who name={h.from_name} agents={agents} />
+        <Who id={h.from} name={h.from_name} agents={agents} />
         <span className="muted">→</span>
-        <Who name={h.to_name} agents={agents} />
+        <Who id={h.to} name={h.to_name} agents={agents} />
         <span className={`chip ${KIND_TONE[h.kind]}`}>{KIND_LABEL[h.kind]}</span>
         <span className="chip" title={h.fresh ? "在队员身上开新的一段，上下文是干净的" : "接着队员现在的对话做，带着原来的上下文"}>
           {freshLabel(h)}
@@ -141,7 +141,7 @@ export function HandoffChain({ handoffs, agents, open: initial }: { handoffs: Ha
   return (
     <div className="hand-chain">
       <div className="hand-steps">
-        <Who name={handoffs[0].from_name} agents={agents} />
+        <Who id={handoffs[0].from} name={handoffs[0].from_name} agents={agents} />
         {handoffs.map((h) => (
           <span key={h.id} className="hand-step">
             <span className="muted" aria-hidden="true">
@@ -153,7 +153,7 @@ export function HandoffChain({ handoffs, agents, open: initial }: { handoffs: Ha
               aria-expanded={open === h.id}
               title={h.reason ?? KIND_LABEL[h.kind]}
             >
-              {teammate(agents, h.to_name) ? displayName(teammate(agents, h.to_name)!) : h.to_name}
+              {teammate(agents, h.to) ? displayName(teammate(agents, h.to)!) : h.to_name}
               <span className="hand-kind">{KIND_LABEL[h.kind]}</span>
             </button>
           </span>
@@ -188,7 +188,7 @@ export function HandoffLine({ handoff: h, agents }: { handoff: Handoff; agents?:
           <span>交接</span>
         </span>
         <span className="peer-from">
-          <Who name={h.from_name} agents={agents} /> → <Who name={h.to_name} agents={agents} />
+          <Who id={h.from} name={h.from_name} agents={agents} /> → <Who id={h.to} name={h.to_name} agents={agents} />
         </span>
         <span className={`chip ${KIND_TONE[h.kind]}`}>{KIND_LABEL[h.kind]}</span>
         <span className="peer-preview">{h.reason ?? (h.files.length ? h.files.join(" · ") : "")}</span>

@@ -10,7 +10,11 @@ import type { TurnDiffStat } from "./TurnDiffStat";
 /**
  * One message to the session and everything the agent did in answer to it.
  */
-export type TranscriptTurn = { message_id: MessageId, input: string, 
+export type TranscriptTurn = { 
+/**
+ * Sequence number of the `agent.input` event that created this turn.
+ */
+seq: number, message_id: MessageId, input: string, 
 /**
  * Who sent the message; `None` for a person.
  */

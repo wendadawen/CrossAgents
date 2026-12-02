@@ -80,28 +80,27 @@ test("p2pDiagView derives badge, tone, and fallback note", () => {
   const p2pRich: RemoteClientSnapshot["linkStatus"] = {
     kind: "p2p",
     p2pState: "active",
-    p2pInfo: { ipFamily: "IPv4", localType: "srflx", remoteType: "host", rttMs: 18, hubCandidates: [], connectedAt: 0 },
-    p2pNote: "ignored when p2pInfo present",
+    p2pNote: "原生 QUIC P2P 直连",
   };
   assert.deepEqual(p2pDiagView(p2pRich), {
-    badge: "IPv4 · srflx ↔ host · 18ms",
+    badge: "P2P 直连",
     toneClass: "ok",
-    note: undefined,
+    note: "原生 QUIC P2P 直连",
   });
 
   const fallback: RemoteClientSnapshot["linkStatus"] = {
     kind: "relay",
     p2pState: "fallback",
-    p2pNote: "对称 NAT，走中继转发",
+    p2pNote: "原生 QUIC 经中继",
   };
   assert.deepEqual(p2pDiagView(fallback), {
-    badge: "已回退中继",
+    badge: "经中继转发",
     toneClass: "warn",
-    note: "对称 NAT，走中继转发",
+    note: "原生 QUIC 经中继",
   });
 
   assert.deepEqual(p2pDiagView({ kind: "relay", p2pState: "connecting" }), {
-    badge: "正在 P2P 直连…",
+    badge: "正在连接…",
     toneClass: "",
     note: undefined,
   });

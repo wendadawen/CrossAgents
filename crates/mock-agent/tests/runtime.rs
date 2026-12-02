@@ -136,18 +136,22 @@ async fn queued_messages_can_be_withdrawn_or_sent_now() {
         .json()
         .await
         .unwrap();
-    let inputs: Vec<&str> = transcript["turns"]
+    let turns: Vec<&Value> = transcript["entries"]
         .as_array()
         .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "turn")
+        .collect();
+    let inputs: Vec<&str> = turns
         .iter()
         .map(|turn| turn["input"].as_str().unwrap())
         .collect();
     // Taken back before it started: the row stays where it was sent and says so, instead of
     // vanishing on a reload.
     assert_eq!(inputs, ["[slow] first", "second", "third", "urgent"]);
-    assert_eq!(transcript["turns"][1]["withdrawn"], true);
-    assert!(transcript["turns"][1]["started_at"].is_null());
-    assert_eq!(transcript["turns"][3]["from"]["kind"], "human");
+    assert_eq!(turns[1]["withdrawn"], true);
+    assert!(turns[1]["started_at"].is_null());
+    assert_eq!(turns[3]["from"]["kind"], "human");
 }
 
 #[tokio::test]
@@ -259,12 +263,16 @@ async fn a_model_switch_is_noted_and_told_to_the_agent() {
         .json()
         .await
         .unwrap();
-    let switches = transcript["switches"].as_array().unwrap();
+    let entries = transcript["entries"].as_array().unwrap();
+    let switches: Vec<&Value> = entries
+        .iter()
+        .filter(|e| e["kind"] == "model_switch")
+        .collect();
     assert_eq!(switches.len(), 1, "{transcript}");
     assert_eq!(switches[0]["model"], "mock-haiku");
     assert_eq!(switches[0]["from_model"], "mock-opus");
 
-    let turns = transcript["turns"].as_array().unwrap();
+    let turns: Vec<&Value> = entries.iter().filter(|e| e["kind"] == "turn").collect();
     let said = |i: usize| -> String {
         turns[i]["items"]
             .as_array()
@@ -370,7 +378,12 @@ async fn transcript_groups_the_conversation_by_turn() {
     assert_eq!(transcript["agent"]["name"], "dave");
     assert_eq!(transcript["driver"], "acp-generic");
     assert_eq!(transcript["capabilities"]["streaming"], true);
-    let turns = transcript["turns"].as_array().unwrap();
+    let turns: Vec<&Value> = transcript["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "turn")
+        .collect();
     assert_eq!(turns.len(), 1, "{transcript}");
     assert_eq!(turns[0]["message_id"], sent["message_id"]);
     assert_eq!(turns[0]["input"], "first");
@@ -426,7 +439,12 @@ async fn hub_works_out_each_turns_diff() {
         .json()
         .await
         .unwrap();
-    let turns = transcript["turns"].as_array().unwrap();
+    let turns: Vec<&Value> = transcript["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "turn")
+        .collect();
     assert_eq!(turns[0]["diff"]["source"], "hub", "{transcript}");
     assert_eq!(turns[0]["diff"]["files"][0]["path"], "notes.txt");
     assert_eq!(turns[0]["diff"]["added"], 2);

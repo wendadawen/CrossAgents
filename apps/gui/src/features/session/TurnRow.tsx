@@ -54,7 +54,12 @@ export const TurnRow = memo(function TurnRow({
             {(turn.input || !turn.attachments?.length) && <Bubble turn={turn} tree={tree} />}
             <TurnFiles agent={agent.id} files={turn.attachments ?? []} />
           </PersonMessage>
-          {!turn.started_at && <WaitingTurn turn={turn} onSendNow={onSendNow} onWithdraw={onWithdraw} />}
+          {!turn.started_at &&
+            (turn.withdrawn ? (
+              <div className="muted small">已撤回</div>
+            ) : (
+              <WaitingTurn turn={turn} onSendNow={onSendNow} onWithdraw={onWithdraw} />
+            ))}
         </>
       ) : answered ? (
         <AnswerNote answer={answered} at={turn.sent_at} />

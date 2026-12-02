@@ -12,6 +12,7 @@ import type { Task } from "@bindings/Task";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import { noteTurn, pulseKnown, usePulse, useRateSamples } from "./activity";
 import { api } from "./api";
+import { turnsOf } from "./lib/transcriptFold";
 import { StateWord } from "./parts";
 import { checksPassed, progress, taskState } from "./lib/taskState";
 import { formatRate, tokenRate } from "./lib/tokenRate";
@@ -236,7 +237,7 @@ export function usePulseSeeds(agents: Agent[]) {
       // The running turn is among the last ones: a long conversation is not fetched whole for it.
       api.transcript(agent.id, { limit: 20 }).then(
         (t) => {
-          const turn = t.turns.findLast((x) => x.started_at && !x.completed_at);
+          const turn = turnsOf(t).findLast((x) => x.started_at && !x.completed_at);
           if (turn?.started_at) {
             const lastAt = turn.last_output_at ? Date.parse(turn.last_output_at) : undefined;
             noteTurn(agent.id, Date.parse(turn.started_at), turn.items, lastAt);

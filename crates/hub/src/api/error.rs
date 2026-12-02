@@ -32,10 +32,6 @@ impl AppError {
         Self::new(StatusCode::FORBIDDEN, ErrorCode::Forbidden, message)
     }
 
-    pub(crate) fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, message)
-    }
-
     /// The same error, saying why a message was refused.
     pub(super) fn with_reason(self, reason: QueuedReason) -> Self {
         Self(self.0, self.1.with_reason(reason))

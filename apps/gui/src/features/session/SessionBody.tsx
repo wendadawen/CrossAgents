@@ -1,33 +1,29 @@
 import type { ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { HumanItem } from "@bindings/HumanItem";
-import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { LiveTurn } from "../../liveTurn";
-import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
 import { workDecisions } from "../../lib/workNotes";
 import { WorkContext } from "./ConversationNotes";
 import { ConversationStream } from "./ConversationStream";
 import { Sending, type OutgoingSummary } from "./LiveStatus";
-import { NoticeBar } from "./SessionResume";
 import { handoffsOf } from "./model";
 import { LiveInfo } from "./sessionContext";
 import type { Execution, RoundMark } from "./types";
 
-/** Main body of the conversation pane: lead note, notices, stream, outgoing messages, and footer slots. */
+/** Main body of the conversation pane: lead note, unified timeline stream, outgoing messages, and footer slots. */
 export function SessionBody({
   agent,
   narrow,
   led,
   execution,
   live,
-  turns,
+  entries,
   hasMore,
   olderCount,
   fetchEarlier,
-  switches,
   questionItems,
   everyone,
   runs,
@@ -48,11 +44,10 @@ export function SessionBody({
   led: RunDetail[];
   execution?: Execution;
   live?: LiveTurn;
-  turns: TranscriptTurn[];
+  entries: TimelineEntry[];
   hasMore: boolean;
   olderCount: number;
-  fetchEarlier: (all?: boolean) => Promise<TranscriptTurn[]>;
-  switches: ModelSwitch[];
+  fetchEarlier: (all?: boolean) => Promise<TimelineEntry[]>;
   questionItems: HumanItem[];
   everyone: Agent[];
   runs: RunDetail[];
@@ -71,16 +66,14 @@ export function SessionBody({
   return (
     <>
       {!narrow && <WorkContext led={led} execution={execution} />}
-      <NoticeBar agent={agent} />
       <LiveInfo.Provider value={live}>
         <ConversationStream
           key={agent.id}
           agent={agent}
-          turns={turns.filter(inConversation)}
+          entries={entries}
           hasMore={hasMore}
           olderCount={olderCount}
           fetchEarlier={fetchEarlier}
-          switches={switches}
           handoffs={handoffsOf(led)}
           works={workDecisions(questionItems, agent.id)}
           agents={everyone}

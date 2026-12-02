@@ -25,6 +25,7 @@ import type { Note, ToolCall } from "./types.ts";
 
 function makeTurn(partial: Partial<TranscriptTurn> & { message_id: string; sent_at: string }): TranscriptTurn {
   return {
+    seq: 1,
     input: "hi",
     from: null,
     started_at: null,
@@ -100,20 +101,21 @@ function makeAgent(partial: Partial<Agent> = {}): Agent {
   } as Agent;
 }
 
-test("byTime interleaves notes before matching or later turns in timestamp order", () => {
-  const turns = [
-    makeTurn({ message_id: "m1", sent_at: "2026-12-01T10:00:00Z" }),
-    makeTurn({ message_id: "m2", sent_at: "2026-12-01T10:05:00Z" }),
+test("byTime interleaves notes before matching or later timeline entries in timestamp order", () => {
+  const entries = [
+    { kind: "turn" as const, ...makeTurn({ seq: 1, message_id: "m1", sent_at: "2026-12-01T10:00:00Z" }) },
+    { kind: "notice" as const, id: "n1", seq: 2, at: "2026-12-01T10:02:00Z", level: "warning" as const, message: "warn" },
+    { kind: "turn" as const, ...makeTurn({ seq: 3, message_id: "m2", sent_at: "2026-12-01T10:05:00Z" }) },
   ];
   const notes: Note[] = [
-    { at: "2026-12-01T10:06:00Z", model: "m-new", from_model: "m-old", effort: null, from_effort: null },
-    { at: "2026-12-01T10:00:00Z", model: "m-1", from_model: null, effort: null, from_effort: null },
+    { at: "2026-12-01T10:06:00Z", id: "r2", n: 2, title: "Round 2", status: "running", round_id: "r2" },
+    { at: "2026-12-01T10:00:00Z", id: "r0", n: 0, title: "Round 0", status: "completed", round_id: "r0" },
     { at: "2026-12-01T10:03:00Z", id: "r1", n: 1, title: "Round 1", status: "running", round_id: "r1" },
   ];
-  const merged = byTime(turns, notes);
+  const merged = byTime(entries, notes);
   assert.deepEqual(
-    merged.map((x) => ("message_id" in x ? x.message_id : x.at)),
-    ["2026-12-01T10:00:00Z", "m1", "2026-12-01T10:03:00Z", "m2", "2026-12-01T10:06:00Z"],
+    merged.map((x) => ("kind" in x ? (x.kind === "turn" ? x.message_id : x.id) : "round_id" in x ? x.round_id : x.id)),
+    ["r0", "m1", "n1", "r1", "m2", "r2"],
   );
 });
 

@@ -4,6 +4,7 @@ import { view } from "../../activity";
 import { api } from "../../api";
 import { useAgents, useWorkGroupMembers } from "../../components";
 import { useHubData, usePlugins } from "../../hub";
+import { turnsOf } from "../../lib/transcriptFold";
 import { dismiss as dismissMessage, retry as retryMessage, useOutbox } from "../../outbox";
 import { useQuestions } from "../../questions";
 import { useSession, useToolCallDetail } from "../../session";
@@ -20,7 +21,7 @@ export function useSessionData(name: string) {
   const agentId = transcript?.agent.id;
   const plugins = usePlugins();
   const ledRuns = useRunsLedBy(agentId);
-  const outgoing = useOutbox(agentId, transcript?.turns);
+  const outgoing = useOutbox(agentId, turnsOf(transcript));
   const [resumeOpen, setResumeOpen] = useState(false);
 
   const execRunIdRef = useRef<string | undefined>(undefined);

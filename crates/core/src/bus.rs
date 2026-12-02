@@ -71,10 +71,12 @@ impl EventBus {
     pub async fn publish(&self, kind: EventKind) -> Result<Event, CoreError> {
         let event = {
             let _guard = self.publish_lock.lock().await;
-            self.store.append_event(kind).await?
+            let event = self.store.append_event(kind).await?;
+            // Broadcast under the same lock so subscribers strictly observe monotonic seq order;
+            // sinks run after release so re-entrant publishes cannot deadlock.
+            let _ = self.tx.send(event.clone());
+            event
         };
-        // Having no subscribers is fine.
-        let _ = self.tx.send(event.clone());
         for sink in &self.sinks {
             sink.handle(&event).await;
         }
@@ -124,6 +126,7 @@ mod tests {
             unimplemented!()
         }
         async fn append_event(&self, kind: EventKind) -> Result<Event, CoreError> {
+            tokio::task::yield_now().await;
             let mut events = self.events.lock().unwrap();
             let event = Event {
                 seq: events.len() as u64 + 1,
@@ -210,5 +213,40 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap(), first);
         assert_eq!(rx.recv().await.unwrap(), second);
         assert_eq!(sink.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_publish_broadcasts_strictly_in_seq_order() {
+        let store = Arc::new(MemStore::default());
+        let bus = Arc::new(EventBus::new(store));
+        let mut rx = bus.subscribe();
+        let count = 2000usize;
+        let reader = tokio::spawn(async move {
+            let mut expected = 1u64;
+            for _ in 0..count {
+                let ev = rx.recv().await.unwrap();
+                assert_eq!(
+                    ev.seq, expected,
+                    "EventBus broadcast out of order: expected seq {expected}, got {}",
+                    ev.seq
+                );
+                expected += 1;
+            }
+        });
+        let mut handles = Vec::with_capacity(count);
+        for i in 0..count {
+            let bus = Arc::clone(&bus);
+            handles.push(tokio::spawn(async move {
+                bus.publish(EventKind::HubStarted {
+                    version: format!("v{i}"),
+                })
+                .await
+                .unwrap()
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        reader.await.unwrap();
     }
 }

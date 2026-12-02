@@ -205,8 +205,8 @@ function TcSection({ title, tone, children }: { title: string; tone?: "warn" | "
 export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent[]; title: (children: ReactNode) => ReactNode }) {
   const worker = task.assignee ? agents.find((a) => a.id === task.assignee) : undefined;
   const transcript = useHubData(
-    () => (worker ? api.transcript(worker.name) : Promise.resolve(undefined)),
-    [worker?.name],
+    () => (worker ? api.transcript(worker.id) : Promise.resolve(undefined)),
+    [worker?.id],
     (e) => !!worker && (e.type === "agent.turn_diff" || e.type === "agent.turn_completed") && e.data.id === worker.id,
   );
   // The worker is a teammate whose conversation holds its other tasks too: only the turns of
@@ -215,7 +215,9 @@ export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent
   const from = own[0]?.started_at;
   const to = own.length && own[own.length - 1].ended_at ? own[own.length - 1].ended_at! : undefined;
   const inSegment = (sent: string) => (!from || sent >= from) && (!to || sent <= to);
-  const turns = (transcript.data?.turns ?? []).filter((t) => !!t.started_at && inSegment(t.sent_at)).map((turn, i) => ({ turn, n: i + 1 }));
+  const turns = (transcript.data?.entries ?? [])
+    .filter((e): e is Extract<typeof e, { kind: "turn" }> => e.kind === "turn" && !!e.started_at && inSegment(e.sent_at))
+    .map((turn, i) => ({ turn, n: i + 1 }));
   const changed = turns.filter((x) => x.turn.diff);
   const diffStat = task.report.diff_stat;
   if (!changed.length && !diffStat) return null;
@@ -228,7 +230,7 @@ export function TaskChanges({ task, agents, title }: { task: Task; agents: Agent
             ✎ {changed.length} 轮改了 {total.files.length} 个文件 <ChangeStat files={[total]} />
           </div>
           {changed.map(({ turn, n }) => (
-            <button key={turn.message_id} className="tt-row" onClick={() => openTool("changes", { agent: worker.name, turn: turn.message_id })} title="在右侧查看这一轮的改动">
+            <button key={turn.message_id} className="tt-row" onClick={() => openTool("changes", { agent: worker.id, turn: turn.message_id })} title="在右侧查看这一轮的改动">
               <span className="tt-n">第 {n} 轮</span>
               <span className="muted">{clock(turn.completed_at ?? turn.started_at!)}</span>
               <span className="tt-files">{turn.diff!.files.map((f) => f.path.split("/").pop()).join(" · ")}</span>

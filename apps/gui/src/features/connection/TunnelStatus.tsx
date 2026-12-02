@@ -13,7 +13,6 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
   const snap = snapshot ?? client.getSnapshot();
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagItems, setDiagItems] = useState<RemoteRelayDiagItem[] | null>(null);
-  const [p2pBusy, setP2pBusy] = useState(false);
   const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNote, setPushNote] = useState<string>();
@@ -101,26 +100,10 @@ export function RemoteTunnelDiagnostics({ client, snapshot }: RemoteTunnelDiagno
           )}
           <div className="setting-line">
             <SettingLabel
-              label="链路测试与修复"
-              hint="测量公共中继延迟，或尝试升级到 P2P 直连。"
+              label="中继连通性测试"
+              hint="测量公共中继服务器的 HTTPS 与 WebSocket 延迟。"
             />
             <div className="row">
-              {snap.pairing?.mode === "iroh" && isConnected && (
-                <button
-                  type="button"
-                  disabled={p2pBusy || ls?.p2pState === "connecting"}
-                  onClick={async () => {
-                    setP2pBusy(true);
-                    try {
-                      await client.retryP2p();
-                    } finally {
-                      setP2pBusy(false);
-                    }
-                  }}
-                >
-                  {p2pBusy || ls?.p2pState === "connecting" ? "正在 P2P 直连…" : ls?.kind === "p2p" ? "测 RTT" : "尝试 P2P 直连"}
-                </button>
-              )}
               <button
                 type="button"
                 disabled={diagBusy}

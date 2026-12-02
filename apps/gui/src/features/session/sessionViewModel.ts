@@ -4,6 +4,7 @@ import type { Transcript } from "@bindings/Transcript";
 import { inNextUp } from "../../lib/conversation.ts";
 import { planWaitsForPerson } from "../../lib/policy.ts";
 import { segmentsOf } from "../../lib/segments.ts";
+import { latestErrorOf, turnsOf } from "../../lib/transcriptFold.ts";
 import type { LiveTurn } from "../../liveTurn.tsx";
 import { ACTIVE_RUN, isRunActive } from "../../runTree.ts";
 import { homeOf, isChat, wsKey } from "../../workspace.ts";
@@ -24,7 +25,9 @@ export function deriveSessionViewState({
   everyone: Agent[];
   head?: HeaderExtras;
 }) {
-  const { agent, turns } = transcript;
+  const { agent } = transcript;
+  const turns = turnsOf(transcript);
+  const latestErr = latestErrorOf(transcript);
   const teamIds = transcript.team ?? [];
   const pendingPlans = runs.filter(
     (d) => (d.run.planner === agent.id || d.run.origin_chat_id === agent.id) && d.run.status === "awaiting_approval" && planWaitsForPerson(d.run),
@@ -38,7 +41,7 @@ export function deriveSessionViewState({
   );
   const segments = segmentsOf(agent.id, associated);
   const queued = turns.filter(inNextUp);
-  const poisoned = moderationTurn(turns, agent.status, transcript.error ?? undefined);
+  const poisoned = moderationTurn(turns, agent.status, latestErr?.message);
   const recruits = teamIds.flatMap((id) => everyone.filter((a) => a.id === id && !a.archived_at));
   const runningTurn = turns.findLast((turn) => !!turn.started_at && !turn.completed_at);
   const workingTask = selectWorkingTask(tasks);
@@ -67,6 +70,8 @@ export function deriveSessionViewState({
   ];
 
   return {
+    turns,
+    latestErr,
     teamIds,
     pendingPlans,
     liveRuns,

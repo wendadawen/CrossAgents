@@ -40,21 +40,11 @@ export interface InvitePreview {
 
 export type RemotePhase = "unpaired" | "connecting" | "connected" | "offline" | "revoked";
 
-export interface WebRtcInfo {
-  rttMs: number;
-  localType: string;
-  remoteType: string;
-  ipFamily: "IPv6" | "IPv4" | "unknown";
-  hubCandidates: string[];
-  connectedAt: number;
-}
-
 export type ActiveLinkKind = "p2p" | "relay" | "direct";
 
 export interface LinkStatus {
   kind: ActiveLinkKind;
   p2pState: "idle" | "connecting" | "active" | "fallback";
-  p2pInfo?: WebRtcInfo;
   p2pNote?: string;
 }
 

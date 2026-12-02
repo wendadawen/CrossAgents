@@ -2,7 +2,12 @@
 import type { HubActivitySummary } from "./HubActivitySummary";
 import type { HubMachine } from "./HubMachine";
 
-export type HubInfo = { version: string, 
+export type HubInfo = { 
+/**
+ * Stable, globally unique identifier persisted in `<home>/machine.json` for host deduplication
+ * and self-pairing prevention.
+ */
+hub_id: string, version: string, 
 /**
  * The commit the hub was built from (`d5011e4`), when it was built in a git checkout.
  */

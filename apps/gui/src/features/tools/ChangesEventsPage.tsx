@@ -9,6 +9,7 @@ import { useEventLog } from "../../eventlog";
 import { parseDiff } from "../../lib/diff";
 import { displayName, isAgent } from "../../lib/text";
 import { clock, full } from "../../lib/time";
+import { turnsOf } from "../../lib/transcriptFold";
 import type { Target } from "../../paneTypes";
 import { useSession, type TranscriptTurn } from "../../session";
 import { ErrorBox } from "../../ui";
@@ -34,7 +35,7 @@ type Numbered = { turn: TranscriptTurn; n: number };
 export function ChangesPane({ agent, target }: { agent: string; target: Target | null }) {
   const { transcript, error } = useSession(agent);
   const [picked, setPicked] = useState<string>();
-  const numbered: Numbered[] = (transcript?.turns ?? []).filter((t) => !!t.started_at).map((turn, i) => ({ turn, n: i + 1 }));
+  const numbered: Numbered[] = turnsOf(transcript).filter((t) => !!t.started_at).map((turn, i) => ({ turn, n: i + 1 }));
   const changed = numbered.filter((x) => x.turn.diff);
   // A turn opened on purpose, else the one picked here, else the latest.
   useEffect(() => setPicked(undefined), [target?.turn]);

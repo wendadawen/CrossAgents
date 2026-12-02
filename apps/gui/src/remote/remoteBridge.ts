@@ -2,7 +2,7 @@ import type { ConnectionState, CrossAgentsBridge, HubResponse, PairStep, RemoteC
 import type { HostSummary } from "../hostTypes";
 import { getAndroidKeepAliveConfig, requestAndroidIgnoreBatteryOptimizations, setKeepAlivePreference, syncAndroidKeepAlive } from "./androidKeepAlive.ts";
 import { createAndroidUpdatesBridge } from "./androidUpdater.ts";
-import { applySlotInfoBody, captureSnapshotSeq, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
+import { applySlotInfoBody, clearSlotTimers, createSlot, refreshSlotHubStatus, slotToHostSummary, STATUS_REFRESH_EVENTS, teardownSlot, type HubSlot, type SlotSyncCallbacks } from "./hubSlot.ts";
 import { disableWebPush, enableWebPush, forceRefreshPwa, getCurrentPushEndpoint, getPushSupport, sendTestPush } from "./push.ts";
 import { applyRemoteTheme, attachSlotEvents, bindBrowserLifecycle, connectSlot, scheduleSlotReconnect, scheduleSlotStatusRefresh, type SlotLifecycleHost } from "./slotLifecycle.ts";
 import { appendRevokedNotice, buildRemoteConnectionState, buildRemoteSnapshot, isUnauthorizedError, slotStatusString, transitionSlot, type SlotEvent } from "./slotMachine.ts";
@@ -275,7 +275,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     if (slot) {
       slot.record = saved;
       slot.lastSeq = undefined;
-      slot.snapshotSeq = undefined;
       slot.backoffIdx = 0;
     } else {
       slot = createSlot(saved);
@@ -363,8 +362,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
     forgetHost,
     dismissRevokedNotice,
     reconnectNow,
-    async retryP2p() { await getActiveSlot()?.transport?.retryP2p?.(); },
-    async pingP2p() { return (await getActiveSlot()?.transport?.pingP2p?.()) ?? null; },
     runRelayDiagnostics: (preferredRelay) => diagImpl(preferredRelay ?? getActiveSlot()?.record.relay),
     getPushSupport,
     getCurrentPushEndpoint,
@@ -419,7 +416,6 @@ export function createRemoteBridge(platform: "android" | "web", deps: RemoteBrid
           handleSlotRevoked(slot, "设备授权已失效或已被主机吊销");
           throw new Error("设备授权已失效或已被主机吊销");
         }
-        if (method === "GET" && res.status >= 200 && res.status < 300) captureSnapshotSeq(slot, res.body);
         const cleanPath = path.split("?")[0];
         if (res.status >= 200 && res.status < 300 && (cleanPath === "/v1/info" || cleanPath === "/v1/hub/name")) {
           if (applySlotInfoBody(slot, res.body, (patch) => persistSlotRecord(slot, patch), { clearAlias: method === "POST" && cleanPath === "/v1/hub/name" })) {

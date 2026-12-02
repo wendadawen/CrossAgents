@@ -4,33 +4,7 @@ import type { ResumeCommandResponse } from "@bindings/ResumeCommandResponse";
 import { ErrorBox, Icon } from "../../ui";
 import { writeClipboard } from "../../lib/clipboard";
 import { isImeEvent } from "../../lib/ime";
-import { clock } from "../../lib/time";
-import { dismissNotice, useNotices } from "../../notices";
 import styles from "./Session.module.css";
-
-/** What the session lost on the way back (src/notices.ts), kept at the top until dismissed. */
-export function NoticeBar({ agent }: { agent: Agent }) {
-  const notices = useNotices(agent.id);
-  if (!notices.length) return null;
-  return (
-    <div className="notice-bar" role="alert">
-      {notices.map((n) => (
-        <div key={n.id} className="notice-row">
-          <span className="notice-text">{n.message}</span>
-          <span className="notice-at">{clock(n.at)}</span>
-          <button
-            className="ghost icon"
-            onClick={() => dismissNotice(agent.id, n.id)}
-            title="知道了，关掉这条提示"
-            aria-label="关掉这条提示"
-          >
-            <Icon name="close" size={13} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 /** The command that carries this session on in its own CLI, in a terminal, by the same session id. */
 export function ResumePanel({

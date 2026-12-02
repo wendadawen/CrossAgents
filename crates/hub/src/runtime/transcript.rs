@@ -4,85 +4,88 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use crossagents_api_types::{
-    AgentExit, ModelSwitch, TranscriptItem, TranscriptTurn, TranscriptUsage, TurnDiffStat,
+    AgentExit, TimelineEntry, TimelineNoticeLevel, TranscriptItem, TranscriptTurn, TranscriptUsage,
+    TurnDiffStat,
 };
 use crossagents_core::{AgentId, Event, EventKind, MessageId};
 
-/// Folds an agent's events, oldest first, into turns.
+/// Folds an agent's events, oldest first, into a single chronological timeline.
 #[derive(Debug, Default)]
 pub(crate) struct Fold {
-    pub turns: Vec<TranscriptTurn>,
+    pub entries: Vec<TimelineEntry>,
     pub usage: Option<TranscriptUsage>,
-    pub switches: Vec<ModelSwitch>,
     pub last_seq: u64,
     /// Each turn's latest unified diff; the transcript carries only its stat.
     pub diffs: HashMap<MessageId, String>,
-    /// The latest `agent.error`, inside a turn or not.
-    pub last_error: Option<String>,
-    /// How its process ended, while `last_error` is that it did.
-    pub last_exit: Option<AgentExit>,
-    /// `agent.exited` was just folded; the `agent.error` the runtime sends after it says the
-    /// same thing.
-    exit_pending: bool,
+    /// `agent.exited` was just folded; the `agent.error` emitted right after it carries the
+    /// same message and attaches this exit metadata onto the timeline notice.
+    pending_exit: Option<(AgentExit, String)>,
     /// Steers whose read came before their `agent.steered` (the driver reports the read and
     /// the runtime publishes the steer): the item starts out read.
     read_early: HashSet<MessageId>,
-    /// The turn the agent is working on.
+    /// The turn the agent is actively running right now.
     current: Option<MessageId>,
 }
 
 impl Fold {
-    /// A page of `self.turns` for progressive loading: `limit` turns ending before `before`, or
-    /// the latest `limit` turns when `before` is `None` (an unknown `before` is an empty page).
-    /// Only the page is cloned, so a cached fold serves it without being changed. When `slim`
-    /// is true, heavy tool `output`/`detail` payloads are left out and `has_detail: Some(true)`
-    /// says a client can fetch them lazily. Returns `(turns, total_turns, has_more)`.
+    /// Iterates over all turns in chronological order.
+    pub(crate) fn turns(&self) -> impl DoubleEndedIterator<Item = &TranscriptTurn> {
+        self.entries.iter().filter_map(TimelineEntry::as_turn)
+    }
+
+    /// A page of `self.entries` for progressive loading: `limit` entries with `seq < before_seq`,
+    /// or the latest `limit` entries when `before_seq` is `None`.
+    /// Only the page is cloned, so a cached fold serves it without being mutated. When `slim`
+    /// is true, heavy tool `output`/`detail` payloads are omitted and `has_detail: Some(true)`
+    /// says a client can fetch them lazily. Returns `(entries, total_entries, has_more)`.
     pub(crate) fn page(
         &self,
         limit: Option<usize>,
-        before: Option<MessageId>,
+        before_seq: Option<u64>,
         slim: bool,
-    ) -> (Vec<TranscriptTurn>, usize, bool) {
-        let total = self.turns.len();
-        let end = match before {
+    ) -> (Vec<TimelineEntry>, usize, bool) {
+        let total = self.entries.len();
+        let end = match before_seq {
             Some(cursor) => self
-                .turns
+                .entries
                 .iter()
-                .position(|t| t.message_id == cursor)
-                .unwrap_or(0),
+                .position(|entry| entry.seq() >= cursor)
+                .unwrap_or(total),
             None => total,
         };
         let start = match limit {
             Some(n) => end.saturating_sub(n),
             None => 0,
         };
-        let mut turns = self.turns[start..end].to_vec();
+        let mut entries = self.entries[start..end].to_vec();
         if slim {
-            for turn in &mut turns {
-                for item in &mut turn.items {
-                    if let TranscriptItem::ToolCall {
-                        output,
-                        detail,
-                        has_detail,
-                        ..
-                    } = item
-                    {
-                        let had = output.as_ref().is_some_and(|s| !s.is_empty())
-                            || detail.as_ref().is_some_and(|d| {
-                                d.command.is_some()
-                                    || d.output.as_ref().is_some_and(|s| !s.is_empty())
-                                    || d.result.as_ref().is_some_and(|s| !s.is_empty())
-                                    || d.error.as_ref().is_some_and(|s| !s.is_empty())
-                                    || !d.changes.is_empty()
-                            });
-                        *output = None;
-                        *detail = None;
-                        *has_detail = had.then_some(true);
+            for entry in &mut entries {
+                if let TimelineEntry::Turn(turn) = entry {
+                    for item in &mut turn.items {
+                        if let TranscriptItem::ToolCall {
+                            output,
+                            detail,
+                            has_detail,
+                            ..
+                        } = item
+                        {
+                            let had = output.as_ref().is_some_and(|s| !s.is_empty())
+                                || detail.as_ref().is_some_and(|d| {
+                                    d.command.is_some()
+                                        || d.output.as_ref().is_some_and(|s| !s.is_empty())
+                                        || d.result.as_ref().is_some_and(|s| !s.is_empty())
+                                        || d.error.as_ref().is_some_and(|s| !s.is_empty())
+                                        || !d.changes.is_empty()
+                                });
+                            *output = None;
+                            *detail = None;
+                            *has_detail = had.then_some(true);
+                        }
                     }
                 }
             }
         }
-        (turns, total, start > 0)
+        (entries, total, start > 0)
     }
 
     /// The full `(output, detail)` of a single tool call by id.
@@ -90,8 +93,7 @@ impl Fold {
         &self,
         target_id: &str,
     ) -> Option<(Option<String>, Option<Box<crossagents_core::ToolDetail>>)> {
-        self.turns
-            .iter()
+        self.turns()
             .rev()
             .flat_map(|turn| turn.items.iter().rev())
             .find_map(|item| match item {
@@ -134,9 +136,15 @@ impl Fold {
                 TranscriptItem::Permission { title, .. } => title.len(),
             }
         };
-        self.turns
+        self.entries
             .iter()
-            .map(|t| 256 + t.input.len() + t.items.iter().map(item).sum::<usize>())
+            .map(|entry| match entry {
+                TimelineEntry::Turn(t) => {
+                    256 + t.input.len() + t.items.iter().map(item).sum::<usize>()
+                }
+                TimelineEntry::Notice { message, .. } => 128 + message.len(),
+                TimelineEntry::ModelSwitch { .. } => 128,
+            })
             .sum::<usize>()
             + self.diffs.values().map(String::len).sum::<usize>()
     }
@@ -155,25 +163,33 @@ impl Fold {
                 notices,
                 queued_reason,
                 ..
-            } => self.turns.push(TranscriptTurn {
-                message_id: *message_id,
-                input: text.clone(),
-                from: from.clone(),
-                reply_to: *reply_to,
-                thread: *thread,
-                reply_excerpt: reply_excerpt.clone(),
-                sent_at: event.ts,
-                started_at: None,
-                completed_at: None,
-                last_output_at: None,
-                stop_reason: None,
-                items: Vec::new(),
-                diff: None,
-                attachments: attachments.clone(),
-                notices: notices.clone(),
-                queued_reason: *queued_reason,
-                withdrawn: None,
-            }),
+            } => {
+                // Deduplicate identical message_id so retried/replayed input events never create
+                // duplicate turns.
+                if self.turn_mut(*message_id).is_some() {
+                    return;
+                }
+                self.entries.push(TimelineEntry::Turn(Box::new(TranscriptTurn {
+                    seq: event.seq,
+                    message_id: *message_id,
+                    input: text.clone(),
+                    from: from.clone(),
+                    reply_to: *reply_to,
+                    thread: *thread,
+                    reply_excerpt: reply_excerpt.clone(),
+                    sent_at: event.ts,
+                    started_at: None,
+                    completed_at: None,
+                    last_output_at: None,
+                    stop_reason: None,
+                    items: Vec::new(),
+                    diff: None,
+                    attachments: attachments.clone(),
+                    notices: notices.clone(),
+                    queued_reason: *queued_reason,
+                    withdrawn: None,
+                })));
+            }
             EventKind::AgentInputUpdated {
                 message_id, text, ..
             } => {
@@ -189,7 +205,9 @@ impl Fold {
                 from_model,
                 from_effort,
                 ..
-            } => self.switches.push(ModelSwitch {
+            } => self.entries.push(TimelineEntry::ModelSwitch {
+                id: format!("switch-{}", event.seq),
+                seq: event.seq,
                 at: event.ts,
                 model: model.clone(),
                 effort: effort.clone(),
@@ -197,10 +215,6 @@ impl Fold {
                 from_effort: from_effort.clone(),
             }),
             EventKind::AgentInputWithdrawn { message_id, .. } => {
-                // Kept, marked — not deleted: the live view leaves the row where it was
-                // sent and says "已撤回", and a reloaded transcript must say the same
-                //. One that already started
-                // cannot be withdrawn (the hub refuses), so it stays a started turn.
                 if let Some(turn) = self.turn_mut(*message_id)
                     && turn.started_at.is_none()
                 {
@@ -288,17 +302,20 @@ impl Fold {
                 source,
                 ..
             } => {
-                let index = match (*message_id, self.current) {
-                    (Some(id), _) | (None, Some(id)) => {
-                        self.turns.iter().rposition(|t| t.message_id == id)
-                    }
-                    (None, None) => self.turns.iter().rposition(|t| t.started_at.is_some()),
+                let target_id = match (*message_id, self.current) {
+                    (Some(id), _) | (None, Some(id)) => Some(id),
+                    (None, None) => self
+                        .turns()
+                        .rev()
+                        .find(|t| t.started_at.is_some())
+                        .map(|t| t.message_id),
                 };
-                if let Some(index) = index {
-                    let turn = &mut self.turns[index];
+                if let Some(target_id) = target_id
+                    && let Some(turn) = self.turn_mut(target_id)
+                {
                     let stat = TurnDiffStat::from_diff(diff, source.unwrap_or_default());
                     turn.diff = (!stat.files.is_empty()).then_some(stat);
-                    self.diffs.insert(turn.message_id, diff.clone());
+                    self.diffs.insert(target_id, diff.clone());
                 }
             }
             EventKind::AgentPermission {
@@ -307,29 +324,69 @@ impl Fold {
                 decision,
                 ..
             } => {
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::Permission {
+                if let Some(turn) = self.running_turn_mut() {
+                    turn.items.push(TranscriptItem::Permission {
                         kind: kind.clone(),
                         title: title.clone(),
                         decision: *decision,
                     });
-                }
-            }
-            EventKind::AgentWarning { message, .. } => {
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::Warning {
-                        message: message.clone(),
+                } else {
+                    self.entries.push(TimelineEntry::Notice {
+                        id: format!("notice-{}", event.seq),
+                        seq: event.seq,
+                        at: event.ts,
+                        level: TimelineNoticeLevel::Info,
+                        message: format!("{title} ({decision:?})"),
+                        exit: None,
                     });
                 }
             }
-            EventKind::AgentAdopted {
-                message_id: Some(_),
-                ..
-            } => {
-                // Same words as the GUI's live view (apps/gui/src/session.ts).
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::Warning {
+            EventKind::AgentWarning { message, .. } => {
+                if let Some(turn) = self.running_turn_mut() {
+                    turn.items.push(TranscriptItem::Warning {
+                        message: message.clone(),
+                    });
+                } else {
+                    self.entries.push(TimelineEntry::Notice {
+                        id: format!("notice-{}", event.seq),
+                        seq: event.seq,
+                        at: event.ts,
+                        level: TimelineNoticeLevel::Warning,
+                        message: message.clone(),
+                        exit: None,
+                    });
+                }
+            }
+            EventKind::AgentCompacted { .. } => {
+                self.entries.push(TimelineEntry::Notice {
+                    id: format!("notice-{}", event.seq),
+                    seq: event.seq,
+                    at: event.ts,
+                    level: TimelineNoticeLevel::Info,
+                    message: "上下文已压缩".into(),
+                    exit: None,
+                });
+            }
+            EventKind::AgentAdopted { message_id, .. } => {
+                if message_id.is_some()
+                    && let Some(turn) = self.running_turn_mut()
+                {
+                    turn.items.push(TranscriptItem::Warning {
                         message: "hub 已重启，这一轮由新的 hub 接管，继续运行".into(),
+                    });
+                } else {
+                    let message = if message_id.is_some() {
+                        "hub 已重启，这一轮由新的 hub 接管，继续运行"
+                    } else {
+                        "hub 已重启，会话已由新的 hub 接管"
+                    };
+                    self.entries.push(TimelineEntry::Notice {
+                        id: format!("notice-{}", event.seq),
+                        seq: event.seq,
+                        at: event.ts,
+                        level: TimelineNoticeLevel::Info,
+                        message: message.into(),
+                        exit: None,
                     });
                 }
             }
@@ -357,8 +414,8 @@ impl Fold {
                 ..
             } => {
                 let read = self.read_early.remove(message_id);
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::Steer {
+                if let Some(turn) = self.active_turn_mut() {
+                    turn.items.push(TranscriptItem::Steer {
                         message_id: *message_id,
                         text: text.clone(),
                         attachments: attachments.clone(),
@@ -368,37 +425,54 @@ impl Fold {
             }
             EventKind::AgentSteerRead { message_id, .. } => {
                 let found = self
-                    .turns
+                    .entries
                     .iter_mut()
                     .rev()
+                    .filter_map(TimelineEntry::as_turn_mut)
                     .flat_map(|turn| turn.items.iter_mut())
                     .find(|item| {
                         matches!(item, TranscriptItem::Steer { message_id: id, .. } if id == message_id)
                     });
                 match found {
                     Some(TranscriptItem::Steer { read, .. }) => *read = true,
-                    // The events come from different tasks: the read may be published
-                    // before the steer it belongs to.
                     _ => {
                         self.read_early.insert(*message_id);
                     }
                 }
             }
-            EventKind::AgentExited { cause, code, .. } => {
-                self.last_exit = Some(AgentExit {
-                    cause: *cause,
-                    code: *code,
-                });
-                self.exit_pending = true;
+            EventKind::AgentExited {
+                cause,
+                code,
+                message,
+                ..
+            } => {
+                self.pending_exit = Some((
+                    AgentExit {
+                        cause: *cause,
+                        code: *code,
+                    },
+                    message.clone(),
+                ));
             }
             EventKind::AgentError { message, .. } => {
-                self.last_error = Some(message.clone());
-                if !std::mem::take(&mut self.exit_pending) {
-                    self.last_exit = None;
-                }
-                if let Some(items) = self.active_items() {
-                    items.push(TranscriptItem::Error {
+                let exit = self
+                    .pending_exit
+                    .take()
+                    .and_then(|(exit, exit_msg)| (exit_msg == *message).then_some(exit));
+                if exit.is_none()
+                    && let Some(turn) = self.running_turn_mut()
+                {
+                    turn.items.push(TranscriptItem::Error {
                         message: message.clone(),
+                    });
+                } else {
+                    self.entries.push(TimelineEntry::Notice {
+                        id: format!("notice-{}", event.seq),
+                        seq: event.seq,
+                        at: event.ts,
+                        level: TimelineNoticeLevel::Error,
+                        message: message.clone(),
+                        exit,
                     });
                 }
             }
@@ -434,7 +508,7 @@ impl Fold {
         at: DateTime<Utc>,
         apply: impl FnOnce(&mut TranscriptItem),
     ) {
-        for turn in self.turns.iter_mut().rev() {
+        for turn in self.entries.iter_mut().rev().filter_map(TimelineEntry::as_turn_mut) {
             if let Some(item) = turn.items.iter_mut().find(|item| {
                 matches!(item, TranscriptItem::ToolCall { tool_call_id: id, .. } if id == tool_call_id)
             }) {
@@ -446,21 +520,30 @@ impl Fold {
     }
 
     fn turn_mut(&mut self, id: MessageId) -> Option<&mut TranscriptTurn> {
-        self.turns.iter_mut().rev().find(|t| t.message_id == id)
+        self.entries
+            .iter_mut()
+            .rev()
+            .filter_map(TimelineEntry::as_turn_mut)
+            .find(|t| t.message_id == id)
     }
 
-    /// The running turn, else the last turn that started.
+    /// Strictly the currently running turn (`self.current`), never a previously completed turn.
+    fn running_turn_mut(&mut self) -> Option<&mut TranscriptTurn> {
+        let id = self.current?;
+        self.turn_mut(id)
+    }
+
+    /// The running turn, else the last turn that started (only for late output/tool/steer events).
     fn active_turn_mut(&mut self) -> Option<&mut TranscriptTurn> {
-        let index = match self.current {
-            Some(id) => self.turns.iter().rposition(|t| t.message_id == id),
-            None => self.turns.iter().rposition(|t| t.started_at.is_some()),
-        }?;
-        Some(&mut self.turns[index])
-    }
-
-    /// Where output goes: the running turn, else the last turn that started.
-    fn active_items(&mut self) -> Option<&mut Vec<TranscriptItem>> {
-        Some(&mut self.active_turn_mut()?.items)
+        let id = match self.current {
+            Some(id) => id,
+            None => self
+                .turns()
+                .rev()
+                .find(|t| t.started_at.is_some())?
+                .message_id,
+        };
+        self.turn_mut(id)
     }
 }
 
@@ -720,8 +803,9 @@ mod tests {
         }
 
         assert_eq!(fold.last_seq, 17);
-        assert_eq!(fold.turns.len(), 3);
-        let first = &fold.turns[0];
+        let turns: Vec<&TranscriptTurn> = fold.turns().collect();
+        assert_eq!(turns.len(), 3);
+        let first = turns[0];
         assert_eq!(first.stop_reason, Some(StopReason::EndTurn));
         assert_eq!(first.from, Some(MessageSource::Human));
         assert_eq!(
@@ -762,11 +846,11 @@ mod tests {
         assert_eq!((stat.added, stat.removed), (1, 1));
         assert_eq!(stat.source, crossagents_core::DiffSource::Driver);
         assert!(fold.diffs[&m1].contains("+y"));
-        let second = &fold.turns[1];
+        let second = turns[1];
         assert_eq!(second.input, "next");
         assert!(second.started_at.is_none() && second.items.is_empty());
         // Taken back before it started: the row stays, marked, as the live events show it.
-        let third = &fold.turns[2];
+        let third = turns[2];
         assert_eq!(third.input, "never mind");
         assert_eq!(third.withdrawn, Some(true));
         assert!(third.started_at.is_none());
@@ -798,8 +882,9 @@ mod tests {
         fold.push(&ev(1, input(m1, "first", None)));
         fold.push(&ev(2, EventKind::AgentTurnStarted { id, message_id: m1 }));
         fold.push(&ev(3, input(m2, "second", Some(QueuedReason::TurnRunning))));
+        let turns: Vec<&TranscriptTurn> = fold.turns().collect();
         assert_eq!(
-            fold.turns[1].queued_reason,
+            turns[1].queued_reason,
             Some(QueuedReason::TurnRunning),
             "the reason the live event carried is missing from the snapshot"
         );
@@ -808,17 +893,19 @@ mod tests {
             4,
             EventKind::AgentInputWithdrawn { id, message_id: m2 },
         ));
-        assert_eq!(fold.turns.len(), 2, "the withdrawn row must stay");
-        assert_eq!(fold.turns[1].withdrawn, Some(true));
-        assert!(fold.turns[1].started_at.is_none());
+        let turns: Vec<&TranscriptTurn> = fold.turns().collect();
+        assert_eq!(turns.len(), 2, "the withdrawn row must stay");
+        assert_eq!(turns[1].withdrawn, Some(true));
+        assert!(turns[1].started_at.is_none());
 
         // A turn that already started cannot be withdrawn; it stays a started turn.
         fold.push(&ev(
             5,
             EventKind::AgentInputWithdrawn { id, message_id: m1 },
         ));
-        assert_eq!(fold.turns[0].withdrawn, None);
-        assert!(fold.turns[0].started_at.is_some());
+        let turns: Vec<&TranscriptTurn> = fold.turns().collect();
+        assert_eq!(turns[0].withdrawn, None);
+        assert!(turns[0].started_at.is_some());
     }
 
     #[test]
@@ -880,8 +967,9 @@ mod tests {
         for (i, kind) in kinds.into_iter().enumerate() {
             fold.push(&ev(i as u64 + 1, kind));
         }
-        assert_eq!(fold.turns.len(), 1);
-        let items = &fold.turns[0].items;
+        let turns: Vec<&TranscriptTurn> = fold.turns().collect();
+        assert_eq!(turns.len(), 1);
+        let items = &turns[0].items;
         assert_eq!(
             items.as_slice(),
             [
@@ -912,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_how_the_process_ended_until_another_error() {
+    fn keeps_how_the_process_ended_on_the_matching_error_notice() {
         let id = AgentId::new();
         let error = |message: &str| EventKind::AgentError {
             id,
@@ -929,17 +1017,41 @@ mod tests {
             },
         ));
         fold.push(&ev(2, error("claude crashed (exit code 3)")));
-        let exit = fold.last_exit.clone().unwrap();
-        assert_eq!(exit.cause, Some(crossagents_core::ExitCause::Crashed));
-        assert_eq!(exit.code, Some(3));
-
-        // A later error is about something else: the exit no longer explains it.
         fold.push(&ev(3, error("not logged in")));
-        assert!(fold.last_exit.is_none());
+
+        assert_eq!(fold.entries.len(), 2);
+        match &fold.entries[0] {
+            TimelineEntry::Notice {
+                level,
+                message,
+                exit,
+                ..
+            } => {
+                assert_eq!(*level, TimelineNoticeLevel::Error);
+                assert_eq!(message, "claude crashed (exit code 3)");
+                let exit = exit.as_ref().expect("exit attached");
+                assert_eq!(exit.cause, Some(crossagents_core::ExitCause::Crashed));
+                assert_eq!(exit.code, Some(3));
+            }
+            other => panic!("expected error notice, got {other:?}"),
+        }
+        match &fold.entries[1] {
+            TimelineEntry::Notice {
+                level,
+                message,
+                exit,
+                ..
+            } => {
+                assert_eq!(*level, TimelineNoticeLevel::Error);
+                assert_eq!(message, "not logged in");
+                assert!(exit.is_none());
+            }
+            other => panic!("expected second error notice, got {other:?}"),
+        }
     }
 
     #[test]
-    fn slices_turns_and_slims_tool_details() {
+    fn slices_timeline_entries_and_slims_tool_details() {
         let id = AgentId::new();
         let msgs: Vec<MessageId> = (0..5).map(|_| MessageId::new()).collect();
         let build_fold = || {
@@ -1006,9 +1118,11 @@ mod tests {
         assert_eq!(total, 5);
         assert!(has_more);
         assert_eq!(latest.len(), 2);
-        assert_eq!(latest[0].message_id, msgs[3]);
-        assert_eq!(latest[1].message_id, msgs[4]);
-        match &latest[0].items[0] {
+        let latest_0 = latest[0].as_turn().expect("turn 3");
+        let latest_1 = latest[1].as_turn().expect("turn 4");
+        assert_eq!(latest_0.message_id, msgs[3]);
+        assert_eq!(latest_1.message_id, msgs[4]);
+        match &latest_0.items[0] {
             TranscriptItem::ToolCall {
                 output,
                 detail,
@@ -1022,31 +1136,31 @@ mod tests {
             other => panic!("expected ToolCall, got {other:?}"),
         }
         // The fold itself is untouched: a cached fold serves every page.
-        assert_eq!(fold.turns.len(), 5);
+        assert_eq!(fold.entries.len(), 5);
         assert!(matches!(
-            &fold.turns[3].items[0],
+            &fold.entries[3].as_turn().unwrap().items[0],
             TranscriptItem::ToolCall {
                 output: Some(_),
                 ..
             }
         ));
 
-        let (older, total2, has_more2) = fold.page(Some(2), Some(msgs[3]), true);
+        let (older, total2, has_more2) = fold.page(Some(2), Some(latest_0.seq), true);
         assert_eq!(total2, 5);
         assert!(has_more2);
-        assert_eq!(older[0].message_id, msgs[1]);
-        assert_eq!(older[1].message_id, msgs[2]);
+        assert_eq!(older[0].as_turn().unwrap().message_id, msgs[1]);
+        assert_eq!(older[1].as_turn().unwrap().message_id, msgs[2]);
 
-        let (oldest, _, has_more3) = fold.page(Some(5), Some(msgs[1]), false);
+        let (oldest, _, has_more3) = fold.page(Some(5), Some(older[0].seq()), false);
         assert!(!has_more3);
         assert_eq!(oldest.len(), 1);
-        assert_eq!(oldest[0].message_id, msgs[0]);
+        assert_eq!(oldest[0].as_turn().unwrap().message_id, msgs[0]);
 
-        // Everything before a cursor (no limit), and an unknown cursor is an empty page.
-        let (before, _, more) = fold.page(None, Some(msgs[3]), false);
+        // Everything before a cursor (no limit), and a cursor at seq 0 is an empty page.
+        let (before, _, more) = fold.page(None, Some(latest_0.seq), false);
         assert_eq!(before.len(), 3);
         assert!(!more);
-        let (none, _, _) = fold.page(Some(2), Some(MessageId::new()), false);
+        let (none, _, _) = fold.page(Some(2), Some(0), false);
         assert!(none.is_empty());
 
         let (out, det) = fold.tool_call("tc-3").expect("tool call found");
@@ -1216,29 +1330,182 @@ mod tests {
         // Incremental fold step-by-step
         let mut inc = Fold::default();
         inc.push(&events[0]);
-        assert_eq!(inc.turns[0].last_output_at, None);
+        assert_eq!(inc.turns().next().unwrap().last_output_at, None);
         inc.push(&events[1]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(1)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(1)));
         inc.push(&events[2]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(5)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(5)));
         inc.push(&events[3]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(10)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(10)));
         inc.push(&events[4]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(15)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(15)));
         inc.push(&events[5]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(20)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(20)));
         inc.push(&events[6]);
-        assert_eq!(inc.turns[0].last_output_at, Some(t(25)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(25)));
         inc.push(&events[7]);
         // Turn completion should not overwrite the last output timestamp.
-        assert_eq!(inc.turns[0].last_output_at, Some(t(25)));
+        assert_eq!(inc.turns().next().unwrap().last_output_at, Some(t(25)));
 
         // Full refold from scratch produces the exact same result.
         let mut refold = Fold::default();
         for event in &events {
             refold.push(event);
         }
-        assert_eq!(refold.turns, inc.turns);
-        assert_eq!(refold.turns[0].last_output_at, Some(t(25)));
+        assert_eq!(refold.entries, inc.entries);
+        assert_eq!(refold.turns().next().unwrap().last_output_at, Some(t(25)));
+    }
+
+    #[test]
+    fn duplicate_agent_input_is_deduplicated_by_message_id() {
+        let id = AgentId::new();
+        let m1 = MessageId::new();
+        let input_ev = |seq: u64| Event {
+            seq,
+            id: Uuid::now_v7(),
+            ts: Utc::now(),
+            schema: EVENT_SCHEMA_VERSION,
+            kind: EventKind::AgentInput {
+                id,
+                message_id: m1,
+                text: "hello".into(),
+                from: None,
+                reply_to: None,
+                thread: None,
+                reply_excerpt: None,
+                attachments: Vec::new(),
+                notices: Vec::new(),
+                queued: false,
+                queued_reason: None,
+            },
+        };
+        let mut fold = Fold::default();
+        fold.push(&input_ev(1));
+        fold.push(&input_ev(2));
+        assert_eq!(
+            fold.turns().count(),
+            1,
+            "duplicate AgentInput with identical message_id must not create two turns"
+        );
+    }
+
+    #[test]
+    fn pre_turn_and_idle_warnings_become_first_class_timeline_notices() {
+        let id = AgentId::new();
+        let m1 = MessageId::new();
+        let mut fold = Fold::default();
+        // Startup warnings emitted by antigravity-native / cursor-native BEFORE Turn 1.
+        fold.push(&ev(
+            1,
+            EventKind::AgentWarning {
+                id,
+                message: "Antigravity CLI（agy）不支持按单次会话临时挂载 MCP".into(),
+            },
+        ));
+        fold.push(&ev(
+            2,
+            EventKind::AgentWarning {
+                id,
+                message: "headless permissions notice".into(),
+            },
+        ));
+        fold.push(&ev(
+            3,
+            EventKind::AgentInput {
+                id,
+                message_id: m1,
+                text: "hello".into(),
+                from: Some(MessageSource::Human),
+                reply_to: None,
+                thread: None,
+                reply_excerpt: None,
+                attachments: Vec::new(),
+                notices: Vec::new(),
+                queued: false,
+                queued_reason: None,
+            },
+        ));
+        fold.push(&ev(4, EventKind::AgentTurnStarted { id, message_id: m1 }));
+        fold.push(&ev(
+            5,
+            EventKind::AgentWarning {
+                id,
+                message: "in-turn retry".into(),
+            },
+        ));
+        fold.push(&ev(
+            6,
+            EventKind::AgentTurnCompleted {
+                id,
+                message_id: m1,
+                stop_reason: StopReason::EndTurn,
+            },
+        ));
+        // Idle warning after Turn 1 completes must NOT be stuffed into Turn 1.
+        fold.push(&ev(
+            7,
+            EventKind::AgentWarning {
+                id,
+                message: "cannot resume previous session; started a new one".into(),
+            },
+        ));
+        fold.push(&ev(8, EventKind::AgentCompacted { id }));
+        fold.push(&ev(
+            9,
+            EventKind::AgentAdopted {
+                id,
+                message_id: None,
+            },
+        ));
+
+        assert_eq!(fold.entries.len(), 6);
+        assert!(matches!(
+            &fold.entries[0],
+            TimelineEntry::Notice {
+                seq: 1,
+                level: TimelineNoticeLevel::Warning,
+                message,
+                ..
+            } if message.contains("Antigravity CLI")
+        ));
+        assert!(matches!(
+            &fold.entries[1],
+            TimelineEntry::Notice {
+                seq: 2,
+                level: TimelineNoticeLevel::Warning,
+                ..
+            }
+        ));
+        let turn = fold.entries[2].as_turn().expect("Turn 1 at index 2");
+        assert_eq!(turn.items.len(), 1);
+        assert!(matches!(
+            &turn.items[0],
+            TranscriptItem::Warning { message } if message == "in-turn retry"
+        ));
+        assert!(matches!(
+            &fold.entries[3],
+            TimelineEntry::Notice {
+                seq: 7,
+                level: TimelineNoticeLevel::Warning,
+                message,
+                ..
+            } if message.contains("cannot resume")
+        ));
+        assert!(matches!(
+            &fold.entries[4],
+            TimelineEntry::Notice {
+                seq: 8,
+                level: TimelineNoticeLevel::Info,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &fold.entries[5],
+            TimelineEntry::Notice {
+                seq: 9,
+                level: TimelineNoticeLevel::Info,
+                ..
+            }
+        ));
     }
 }

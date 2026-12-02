@@ -179,11 +179,14 @@ pub(super) async fn set_device_level(
     Ok(Json(device))
 }
 
-pub(super) async fn rename_device(
+pub(super) async fn rename_self_device(
     State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
+    Extension(grant): Extension<crate::transport::access::Grant>,
     Json(req): Json<crossagents_api_types::RenameDeviceRequest>,
 ) -> ApiResult<Json<crossagents_core::Device>> {
+    let crate::transport::access::Grant::Device { id, .. } = grant else {
+        return Err(AppError::forbidden("只有已配对客户端凭据可以同步自身名称"));
+    };
     let trimmed = req.name.trim();
     if trimmed.is_empty() {
         return Err(AppError::bad_request("设备名称不能为空"));
@@ -200,7 +203,7 @@ pub(super) async fn rename_device(
         device = %device.name,
         id = %device.id,
         kind = ?device.kind,
-        "device renamed"
+        "client self-renamed"
     );
     if let Err(error) = state
         .bus
@@ -209,7 +212,7 @@ pub(super) async fn rename_device(
         })
         .await
     {
-        tracing::error!(device = %device.name, %error, "failed to publish device renamed event");
+        tracing::error!(device = %device.name, %error, "failed to publish device updated event");
     }
     Ok(Json(device))
 }

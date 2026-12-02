@@ -1086,26 +1086,22 @@ function checkAxis3(root, ratchet, guiGraph) {
   const failures = [];
   const notes = [];
 
-  // 3a. 4-Way API Route & Verb Consistency
-  const routes = JSON.parse(readFileSync(resolve(root, "apps/gui/shared/hub-routes.json"), "utf8"));
-  const webrtcSrc = readFileSync(resolve(root, "crates/hub/src/transport/webrtc.rs"), "utf8");
-  const rpcFnMatch = webrtcSrc.match(/fn validate_rpc_target[\s\S]*?^\}/m);
-  if (!rpcFnMatch) {
-    failures.push("Route parity: cannot locate fn validate_rpc_target in crates/hub/src/transport/webrtc.rs");
-  } else {
-    const rpcBody = rpcFnMatch[0];
-    const supportedMethods = new Set([...rpcBody.matchAll(/Method::(GET|POST|PUT|PATCH|DELETE)/g)].map((m) => m[1]));
-    for (const r of routes) {
-      if (!supportedMethods.has(r.method)) {
-        failures.push(`Route parity: hub-routes.json method '${r.method}' for '${r.path}' is unsupported in webrtc.rs:validate_rpc_target`);
-      }
-      if (!r.path.startsWith("^/v1/")) {
-        failures.push(`Route parity: hub-routes.json path '${r.path}' must start with '^/v1/'`);
-      }
+  // 3a. API Route & Deleted Endpoint Parity
+  const webrtcFiles = ["crates/hub/src/transport/webrtc.rs", "apps/gui/src/remote/webrtc.ts", "apps/gui/src/remote/transport/hybridTransport.ts"];
+  for (const wf of webrtcFiles) {
+    if (existsSync(resolve(root, wf))) {
+      failures.push(`Route parity: deleted WebRTC dual data plane file '${wf}' must not return`);
+    }
+  }
+  const routesPath = resolve(root, "apps/gui/shared/hub-routes.json");
+  const routes = existsSync(routesPath) ? JSON.parse(readFileSync(routesPath, "utf8")) : [];
+  for (const r of routes) {
+    if (!r.path.startsWith("^/v1/")) {
+      failures.push(`Route parity: hub-routes.json path '${r.path}' must start with '^/v1/'`);
     }
   }
 
-  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/, /\/v1\/nodes\b/];
+  const forbiddenRoutes = [/\/v1\/extensions\b/, /\/v1\/avatars\b/, /\/v1\/agents\/[^/]+\/chat\b/, /\/v1\/nodes\b/, /\/v1\/link\/webrtc\b/];
   for (const r of routes) {
     for (const re of forbiddenRoutes) {
       if (re.test(r.path)) {

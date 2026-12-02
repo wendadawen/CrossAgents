@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { AgentExecution } from "@bindings/AgentExecution";
 import type { Handoff } from "@bindings/Handoff";
-import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunStatus } from "@bindings/RunStatus";
 import type { TranscriptItem } from "@bindings/TranscriptItem";
 import type { IconName } from "../../ui/Marks";
@@ -56,7 +55,6 @@ export type ToolDetailState = {
 export type ToolDetailHook = (agentId: string | undefined, step: ToolCall, enabled?: boolean) => ToolDetailState;
 
 export type Note =
-  | ModelSwitch
   | Handoff
   | WorkDecision
   | (RoundMark & { round_id: string })

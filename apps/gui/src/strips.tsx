@@ -8,6 +8,7 @@ import type { AgentExit } from "@bindings/AgentExit";
 import type { RunDetail } from "@bindings/RunDetail";
 import { lastError, lastExit, markSeen, useUnread, useViewing } from "./activity";
 import { api } from "./api";
+import { latestErrorOf } from "./lib/transcriptFold";
 import { Avatar } from "./components";
 import { displayName, sessionHref } from "./lib/text";
 import { errorHint } from "./lib/errors";
@@ -149,7 +150,7 @@ function useErrorReason(agent: Agent | undefined): Reason | undefined {
     if (!id || live) return;
     let on = true;
     api.transcript(id).then(
-      (t) => on && setFetched(t.error ? { message: t.error, exit: t.exit } : undefined),
+      (t) => on && setFetched(latestErrorOf(t)),
       () => {},
     );
     return () => {

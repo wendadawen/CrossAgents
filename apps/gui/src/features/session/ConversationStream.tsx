@@ -1,32 +1,40 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Agent } from "@bindings/Agent";
 import type { Handoff } from "@bindings/Handoff";
-import type { ModelSwitch } from "@bindings/ModelSwitch";
 import type { RunDetail } from "@bindings/RunDetail";
-import type { TranscriptTurn } from "@bindings/TranscriptTurn";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import { HandoffLine } from "../../handoff";
 import { inConversation } from "../../lib/conversation";
 import type { SegmentMark } from "../../lib/segments";
+import { entryAt, entryKey } from "../../lib/transcriptFold";
 import type { WorkDecision } from "../../lib/workNotes";
 import { AgentImageContext, FileScopeProvider, useFileScope } from "../../Prose";
 import { ScrollThumb } from "../../scrollthumb";
 import { TurnMap, type MapEntry } from "../../turnmap";
-import { ConversationEmpty, RoundDivider, SegmentDivider, SwitchNote, WorkNote, type RoundMark } from "./ConversationNotes";
+import {
+  ConversationEmpty,
+  RoundDivider,
+  SegmentDivider,
+  SwitchNote,
+  TimelineNoticeRow,
+  WorkNote,
+  type RoundMark,
+} from "./ConversationNotes";
 import { TurnRow } from "./TurnRow";
 import { HISTORY_PAGE, byTime } from "./model";
 import { CwdContext, Follow } from "./sessionContext";
 
-const findTurn = (element: HTMLElement, id: string) =>
+const findEntry = (element: HTMLElement, id: string) =>
+  element.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`) ??
   element.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`);
 
 /**
- * Scrollable conversation stream with history paging, bottom-follow tracking, jump-to-message /
- * jump-to-segment support, and chronological merging of turns and orchestration notes.
+ * Scrollable conversation stream backed by the unified `TimelineEntry[]` timeline with
+ * history paging, bottom-follow tracking, jump-to-message/segment support, and run annotations.
  */
 export function ConversationStream({
   agent,
-  turns,
-  switches,
+  entries: rawEntries,
   handoffs,
   works = [],
   agents,
@@ -44,11 +52,10 @@ export function ConversationStream({
   children,
 }: {
   agent: Agent;
-  turns: TranscriptTurn[];
+  entries: TimelineEntry[];
   hasMore?: boolean;
   olderCount?: number;
-  fetchEarlier?: (all?: boolean) => Promise<TranscriptTurn[]>;
-  switches: ModelSwitch[];
+  fetchEarlier?: (all?: boolean) => Promise<TimelineEntry[]>;
   handoffs: Handoff[];
   works?: WorkDecision[];
   agents: Agent[];
@@ -64,19 +71,23 @@ export function ConversationStream({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const [firstTurn, setFirstTurn] = useState<string>();
+  const entries = useMemo(
+    () => rawEntries.filter((entry) => entry.kind !== "turn" || inConversation(entry)),
+    [rawEntries],
+  );
+  const [firstId, setFirstId] = useState<string>();
   const pendingScroll = useRef<{ id: string; offset?: number }>(null);
-  const remembered = firstTurn ? turns.findIndex((turn) => turn.message_id === firstTurn) : -1;
-  const first = remembered >= 0 ? remembered : Math.max(0, turns.length - HISTORY_PAGE);
-  const visible = first ? turns.slice(first) : turns;
+  const remembered = firstId ? entries.findIndex((entry) => entryKey(entry) === firstId) : -1;
+  const first = remembered >= 0 ? remembered : Math.max(0, entries.length - HISTORY_PAGE);
+  const visible = first ? entries.slice(first) : entries;
   const follow = useMemo(() => ({ el: ref, stick }), []);
   const outerScope = useFileScope();
   const fileScope = useMemo(() => outerScope ?? { kind: "agent" as const, agent: agent.id }, [outerScope, agent.id]);
+  const turns = useMemo(() => entries.filter((e) => e.kind === "turn"), [entries]);
   const asked = turns.filter((turn) => !turn.from);
-  const key = asked.map((t) => t.message_id).join(",");
-  const entries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [key]);
+  const mapKey = asked.map((t) => t.message_id).join(",");
+  const mapEntries = useMemo<MapEntry[]>(() => asked.map((t) => ({ id: t.message_id, text: t.input })), [mapKey]);
   const notes = [
-    ...switches,
     ...handoffs,
     ...works,
     ...(rounds ?? []).map((round) => ({ ...round, round_id: round.id })),
@@ -93,17 +104,18 @@ export function ConversationStream({
       if (hasMore && fetchEarlier && (askedLoad || fetching !== "failed")) fetchOlder();
       return;
     }
-    const id = turns[first].message_id;
-    const anchor = findTurn(el, id);
+    const id = entryKey(entries[first]);
+    const anchor = findEntry(el, id);
     if (!anchor) return;
     stick.current = false;
     pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
-    setFirstTurn(turns[Math.max(0, first - HISTORY_PAGE)].message_id);
+    setFirstId(entryKey(entries[Math.max(0, first - HISTORY_PAGE)]));
   }
 
   function fetchOlder() {
-    const id = turns[0]?.message_id;
-    if (!id || !fetchEarlier) return;
+    const firstVisible = entries[0];
+    if (!firstVisible || !fetchEarlier) return;
+    const id = entryKey(firstVisible);
     fetchingRef.current = true;
     setFetching("loading");
     stick.current = false;
@@ -111,12 +123,12 @@ export function ConversationStream({
       (older) => {
         fetchingRef.current = false;
         setFetching("idle");
-        const shown = older.find(inConversation);
+        const shown = older.find((e) => e.kind !== "turn" || inConversation(e));
         const el = ref.current;
-        const anchor = el && findTurn(el, id);
+        const anchor = el && findEntry(el, id);
         if (!shown || !el || !anchor) return;
         pendingScroll.current = { id, offset: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top };
-        setFirstTurn(shown.message_id);
+        setFirstId(entryKey(shown));
       },
       () => {
         fetchingRef.current = false;
@@ -129,7 +141,7 @@ export function ConversationStream({
     const el = ref.current;
     if (!el) return;
     stick.current = false;
-    const target = findTurn(el, id);
+    const target = findEntry(el, id);
     if (target) {
       target.scrollIntoView({ block: "start", behavior: "smooth" });
       target.classList.remove("turn-flash");
@@ -137,17 +149,17 @@ export function ConversationStream({
       target.classList.add("turn-flash");
       return;
     }
-    const index = turns.findIndex((turn) => turn.message_id === id);
+    const index = entries.findIndex((entry) => entryKey(entry) === id);
     if (index < 0) return;
     pendingScroll.current = { id };
-    setFirstTurn(turns[Math.max(0, index - 10)].message_id);
+    setFirstId(entryKey(entries[Math.max(0, index - 10)]));
   }
 
   const jumpedRef = useRef<string | undefined>(undefined);
   const askedAllFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!focusMessageId || jumpedRef.current === focusMessageId) return;
-    if (!turns.some((t) => t.message_id === focusMessageId)) {
+    if (!entries.some((e) => e.kind === "turn" && e.message_id === focusMessageId)) {
       if (hasMore && fetchEarlier && askedAllFor.current !== focusMessageId) {
         askedAllFor.current = focusMessageId;
         void fetchEarlier(true).catch(() => {});
@@ -156,7 +168,7 @@ export function ConversationStream({
     }
     jumpedRef.current = focusMessageId;
     jumpTo(focusMessageId);
-  }, [focusMessageId, turns]);
+  }, [focusMessageId, entries]);
 
   const segmentDone = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -172,16 +184,16 @@ export function ConversationStream({
       el.classList.add("turn-flash");
       return;
     }
-    if (hasMore && fetchEarlier && (!turns.length || turns[0].sent_at > mark.at)) {
+    if (hasMore && fetchEarlier && (!entries.length || entryAt(entries[0]) > mark.at)) {
       if (askedAllFor.current !== `segment:${mark.id}`) {
         askedAllFor.current = `segment:${mark.id}`;
         void fetchEarlier(true).catch(() => {});
       }
       return;
     }
-    const index = turns.findIndex((t) => t.sent_at >= mark.at);
-    if (index >= 0 && index < first) setFirstTurn(turns[Math.max(0, index - 1)].message_id);
-  }, [focusSegment, segments, turns, first]);
+    const index = entries.findIndex((e) => entryAt(e) >= mark.at);
+    if (index >= 0 && index < first) setFirstId(entryKey(entries[Math.max(0, index - 1)]));
+  }, [focusSegment, segments, entries, first]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -189,7 +201,7 @@ export function ConversationStream({
     const pending = pendingScroll.current;
     if (pending) {
       pendingScroll.current = null;
-      const target = findTurn(el, pending.id);
+      const target = findEntry(el, pending.id);
       if (!target) return;
       if (pending.offset === undefined) {
         target.scrollIntoView({ block: "start" });
@@ -203,6 +215,10 @@ export function ConversationStream({
       el.scrollTop = el.scrollHeight;
     }
   });
+
+  // Never pile pre-page annotations above `visible[0]` when server pagination (`hasMore`) is active.
+  const floorAt = (first > 0 || hasMore) && visible[0] ? entryAt(visible[0]) : undefined;
+  const shownNotes = floorAt ? notes.filter((note) => note.at >= floorAt) : notes;
 
   return (
     <div className="convo-wrap">
@@ -228,7 +244,7 @@ export function ConversationStream({
                 ? "正在加载更早的消息…"
                 : fetching === "failed"
                   ? "没能加载更早的消息，点这里重试"
-                  : `加载更早的消息（还有 ${first + olderCount} 回合）`}
+                  : `加载更早的消息（还有 ${first + olderCount} 条）`}
             </button>
           )}
           {turns.length === 0 && !top && <ConversationEmpty agent={agent} />}
@@ -236,29 +252,42 @@ export function ConversationStream({
             <AgentImageContext.Provider value={agent.id}>
               <CwdContext.Provider value={agent.cwd}>
                 <Follow.Provider value={follow}>
-                  {byTime(visible, first ? notes.filter((note) => note.at >= visible[0].sent_at) : notes).map((x) =>
-                    "message_id" in x ? (
-                      <TurnRow
-                        key={x.message_id}
-                        turn={x}
-                        agent={agent}
-                        agents={agents}
-                        tree={tree}
-                        onSendNow={onSendNow}
-                        onWithdraw={onWithdraw}
-                      />
-                    ) : "round_id" in x ? (
-                      <RoundDivider key={x.round_id} round={x} />
-                    ) : "segment_id" in x ? (
-                      <SegmentDivider key={x.segment_id} segment={x} />
-                    ) : "task_key" in x ? (
-                      <HandoffLine key={x.id} handoff={x} agents={agents} />
-                    ) : "run_id" in x ? (
-                      <WorkNote key={x.id} work={x} />
-                    ) : (
-                      <SwitchNote key={x.at} change={x} />
-                    ),
-                  )}
+                  {byTime(visible, shownNotes).map((x) => {
+                    if ("kind" in x) {
+                      if (x.kind === "turn") {
+                        return (
+                          <TurnRow
+                            key={x.message_id}
+                            turn={x}
+                            agent={agent}
+                            agents={agents}
+                            tree={tree}
+                            onSendNow={onSendNow}
+                            onWithdraw={onWithdraw}
+                          />
+                        );
+                      }
+                      if (x.kind === "notice") {
+                        return (
+                          <div key={x.id} data-entry={x.id}>
+                            <TimelineNoticeRow notice={x} />
+                          </div>
+                        );
+                      }
+                      if (x.kind === "model_switch") {
+                        return (
+                          <div key={x.id} data-entry={x.id}>
+                            <SwitchNote change={x} />
+                          </div>
+                        );
+                      }
+                    }
+                    if ("round_id" in x) return <RoundDivider key={x.round_id} round={x} />;
+                    if ("segment_id" in x) return <SegmentDivider key={x.segment_id} segment={x} />;
+                    if ("task_key" in x) return <HandoffLine key={x.id} handoff={x} agents={agents} />;
+                    if ("run_id" in x) return <WorkNote key={x.id} work={x} />;
+                    return null;
+                  })}
                 </Follow.Provider>
               </CwdContext.Provider>
             </AgentImageContext.Provider>
@@ -267,7 +296,7 @@ export function ConversationStream({
         </div>
       </div>
       <ScrollThumb scroller={ref} />
-      <TurnMap scroller={ref} entries={entries} onJump={jumpTo} />
+      <TurnMap scroller={ref} entries={mapEntries} onJump={jumpTo} />
     </div>
   );
 }

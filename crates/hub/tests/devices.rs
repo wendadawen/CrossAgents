@@ -804,3 +804,81 @@ async fn self_revocation_is_rejected() {
     assert!(list.devices.iter().any(|d| d.id == admin.device.id));
     t.finish().await;
 }
+
+#[tokio::test]
+async fn self_rename_works_for_read_device_and_rejects_master_token() {
+    let t = TestHub::start().await;
+    let reader = t.add("iphone-old", "client", "read").await;
+
+    let res = t
+        .request(Method::POST, "/v1/devices/self/name", &reader.token)
+        .json(&json!({"name": "我的 iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let updated: crossagents_core::Device = res.json().await.unwrap();
+    assert_eq!(updated.id, reader.device.id);
+    assert_eq!(updated.name, "我的 iPhone");
+
+    let master = t
+        .request(Method::POST, "/v1/devices/self/name", &t.hub.token)
+        .json(&json!({"name": "master"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(master.status(), StatusCode::FORBIDDEN);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn paired_admin_device_cannot_shutdown_hub() {
+    let t = TestHub::start().await;
+    let admin = t.add("remote-admin", "client", "admin").await;
+
+    let res = t
+        .request(Method::POST, "/v1/shutdown", &admin.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    t.finish().await;
+}
+
+#[tokio::test]
+async fn hub_id_is_stable_across_renames() {
+    let t = TestHub::start().await;
+    let info1: crossagents_api_types::HubInfo = t
+        .request(Method::GET, "/v1/info", &t.hub.read_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!info1.hub_id.trim().is_empty());
+
+    let info2: crossagents_api_types::HubInfo = t
+        .request(Method::POST, "/v1/hub/name", &t.hub.token)
+        .json(&json!({"name": "公司 MacBook"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(info2.hub_id, info1.hub_id);
+    assert_eq!(info2.machine.as_ref().unwrap().hostname, "公司 MacBook");
+
+    let info3: crossagents_api_types::HubInfo = t
+        .request(Method::POST, "/v1/hub/name", &t.hub.token)
+        .json(&json!({"name": ""}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(info3.hub_id, info1.hub_id);
+    t.finish().await;
+}

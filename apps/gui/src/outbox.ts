@@ -173,11 +173,17 @@ export function dismiss(key: number) {
 export function useOutbox(agent: string | undefined, turns: TranscriptTurn[] | undefined): Outgoing[] {
   const all = useSyncExternalStore(subscribe, getItemsSnapshot);
   const hostId = getActiveHostScopeId();
-  // A steered message is no turn of its own: it arrives as a `steer` item inside the running one.
+  // Match on `clientId` directly (the hub uses `client_message_id` as `message_id`) as well as
+  // `x.id`, so SSE arrival reconciles immediately without double bubbles or `outcome_unknown` ghosts.
   const arrived = (x: Outgoing) =>
-    !!x.id && !!turns?.some((t) => t.message_id === x.id || t.items.some((i) => i.type === "steer" && i.message_id === x.id));
-  // Once the hub's copy is in, ours goes for good: the transcript's turn is the row from now on,
-  // queued or running, and it says what happened to it (including 已撤回).
+    !!turns?.some(
+      (t) =>
+        t.message_id === x.clientId ||
+        (!!x.id && t.message_id === x.id) ||
+        t.items.some(
+          (i) => i.type === "steer" && (i.message_id === x.clientId || (!!x.id && i.message_id === x.id)),
+        ),
+    );
   useEffect(() => {
     if (all.some((x) => x.hostId === hostId && x.agent === agent && arrived(x))) {
       set((xs) => xs.filter((x) => !(x.hostId === hostId && x.agent === agent && arrived(x))));

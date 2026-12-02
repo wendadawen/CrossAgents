@@ -65,7 +65,8 @@ export function SessionPage({
     ) : undefined;
   const side = sideProp ?? teamSide;
   const sideLabel = sideProp ? sideLabelProp : "团队";
-  const shell = useSessionShell(name, Boolean(side));
+  const canonicalId = transcript?.agent.id ?? name;
+  const shell = useSessionShell(canonicalId, Boolean(side));
 
   if (!transcript) {
     return (
@@ -81,11 +82,12 @@ export function SessionPage({
     );
   }
 
-  const { agent, capabilities, turns, usage } = transcript;
+  const { agent, capabilities, entries, usage } = transcript;
   const runs = data.tree.data ?? [];
   const everyone = data.agents.data ?? [];
   const led = data.ledRuns.data ?? [];
   const view = deriveSessionViewState({ transcript, runs, led, everyone, head });
+  const { turns, latestErr } = view;
 
   const citeText = (raw: string) => {
     const quoted = raw
@@ -142,11 +144,10 @@ export function SessionPage({
               led={led}
               execution={data.execution.data?.execution}
               live={view.live}
-              turns={turns}
+              entries={entries}
               hasMore={!!transcript.has_more}
-              olderCount={Math.max(0, (transcript.total_turns ?? 0) - turns.length)}
+              olderCount={Math.max(0, (transcript.total_entries ?? 0) - entries.length)}
               fetchEarlier={data.fetchEarlier}
-              switches={transcript.switches ?? []}
               questionItems={data.questions.data?.items ?? []}
               everyone={everyone}
               runs={runs}
@@ -178,13 +179,13 @@ export function SessionPage({
               everyone={everyone}
             />
             <SessionDock
-              name={name}
+              name={agent.id}
               agent={agent}
               capabilities={capabilities}
               driver={transcript.driver}
               delivery={transcript.delivery}
-              transcriptError={transcript.error}
-              transcriptExit={transcript.exit}
+              transcriptError={latestErr?.message}
+              transcriptExit={latestErr?.exit}
               everyone={everyone}
               runs={runs}
               queued={view.queued}

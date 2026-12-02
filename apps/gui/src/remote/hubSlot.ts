@@ -40,7 +40,6 @@ export interface HubSlot {
   sseRetryAttempt: number;
   epoch: number;
   lastSeq?: number;
-  snapshotSeq?: number;
   wakeChecking: boolean;
   pausedByBackground: boolean;
   os?: HostOs;
@@ -90,7 +89,6 @@ export function slotToHostSummary(slot: HubSlot): HostSummary {
     ...(slot.os ? { os: slot.os } : {}),
     status: toHostLinkStatus(slot.phase),
     ...(path ? { path } : {}),
-    ...(slot.linkStatus?.p2pInfo?.rttMs !== undefined ? { rttMs: slot.linkStatus.p2pInfo.rttMs } : {}),
     ...(slot.detail ? { reason: slot.detail } : {}),
     ...(slot.phase === "revoked" ? { stopped: true } : {}),
     waitingCount: slot.waitingCount,
@@ -126,24 +124,6 @@ export function createSlot(record: PairingRecord): HubSlot {
     statusRefreshInFlight: false,
     statusRefreshPending: false,
   };
-}
-
-export function captureSnapshotSeq(slot: HubSlot, body: string): void {
-  if (!body.includes('"last_seq"') && !body.includes('"seq"')) return;
-  try {
-    const parsed = JSON.parse(body) as { last_seq?: unknown; seq?: unknown };
-    const candidate =
-      typeof parsed.last_seq === "number"
-        ? parsed.last_seq
-        : typeof parsed.seq === "number"
-          ? parsed.seq
-          : undefined;
-    if (candidate !== undefined && Number.isFinite(candidate) && candidate > (slot.snapshotSeq ?? 0)) {
-      slot.snapshotSeq = candidate;
-    }
-  } catch {
-    // ignore non-JSON payload
-  }
 }
 
 export function clearSlotTimers(slot: HubSlot): void {

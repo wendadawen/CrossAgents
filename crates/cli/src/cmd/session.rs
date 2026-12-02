@@ -70,8 +70,7 @@ async fn diff(ctx: &Context, args: DiffArgs) -> Result<()> {
         .get(&format!("/v1/agents/{}/transcript", args.agent))
         .await?;
     let started: Vec<_> = transcript
-        .turns
-        .iter()
+        .turns()
         .filter(|t| t.started_at.is_some())
         .collect();
     let (number, turn) = match args.turn {

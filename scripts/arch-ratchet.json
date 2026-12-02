@@ -42,7 +42,7 @@
     "rustOversizedFiles": {
       "apps/gui/src-tauri/src/updates.rs": 1059,
       "crates/cli/src/cmd/hub.rs": 679,
-      "crates/core/src/event.rs": 1021,
+      "crates/core/src/event.rs": 828,
       "crates/core/src/exec/mod.rs": 696,
       "crates/core/src/model.rs": 1074,
       "crates/drivers/src/acp/mod.rs": 922,
@@ -58,8 +58,7 @@
       "crates/hub/src/api/agents.rs": 796,
       "crates/hub/src/paths.rs": 686,
       "crates/hub/src/runtime/lifecycle.rs": 1046,
-      "crates/hub/src/runtime/stream.rs": 760,
-      "crates/hub/src/transport/webrtc.rs": 1764,
+      "crates/hub/src/runtime/stream.rs": 757,
       "crates/hub/src/workspace/terminal.rs": 821,
       "crates/link/src/lib.rs": 753,
       "crates/orchestrator/src/apply/mod.rs": 867,
@@ -78,9 +77,7 @@
     },
     "tsMaxLoc": 500,
     "tsOversizedFiles": {
-      "apps/gui/src/api.ts": 543,
-      "apps/gui/src/remote/webrtc.ts": 690,
-      "apps/gui/src/session.ts": 598
+      "apps/gui/src/api.ts": 543
     },
     "tsMaxExports": 12,
     "tsExportsOver12": {
@@ -93,7 +90,7 @@
       "apps/gui/src/features/home/model.ts": 25,
       "apps/gui/src/features/settings/index.ts": 17,
       "apps/gui/src/lib/attachments.ts": 21,
-      "apps/gui/src/lib/conversation.ts": 16,
+      "apps/gui/src/lib/conversation.ts": 15,
       "apps/gui/src/lib/docks.ts": 15,
       "apps/gui/src/lib/features.ts": 24,
       "apps/gui/src/lib/models.ts": 21,
@@ -106,7 +103,7 @@
       "any": 0,
       "tsIgnore": 0,
       "tsExpectError": 0,
-      "asUnknownAs": 6
+      "asUnknownAs": 5
     },
     "tsOrphanFiles": 0
   },

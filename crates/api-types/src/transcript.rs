@@ -7,7 +7,7 @@ use crossagents_core::{
     OutputStream, QueuedReason, StopReason, ToolStatus,
 };
 
-/// A session's conversation, rebuilt from its events and grouped by turn.
+/// A session's conversation, rebuilt from its events as a single chronological timeline.
 /// `GET /v1/agents/{key}/transcript`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -20,17 +20,15 @@ pub struct Transcript {
     /// What the session is doing with messages right now, from the same inbox the hub
     /// admits them into: `state` is `idle`, `starting`, `turn` or `held`, and `queued`
     /// counts the messages that have not started. A client shows "busy" as
-    /// `state != idle` and "next" as `queued`, instead of working either out itself
+    /// `state != idle` and "next" as `queued`, instead of working either out itself.
     #[serde(default)]
     pub delivery: DeliveryStatus,
-    /// Oldest first. A message still waiting for its turn is the last turn, not started.
-    pub turns: Vec<TranscriptTurn>,
+    /// Unified chronological timeline, oldest first, strictly ordered by event `seq`.
+    /// Carries turns, system/driver notices (including pre-turn startup warnings and
+    /// errors/exits), and model switches uniformly so nothing is dropped outside a turn.
+    pub entries: Vec<TimelineEntry>,
     /// Latest context usage the agent reported.
     pub usage: Option<TranscriptUsage>,
-    /// Each switch of model or reasoning effort, oldest first; clients show them between the
-    /// turns by time.
-    #[serde(default)]
-    pub switches: Vec<ModelSwitch>,
     /// What the conversation has spent: this agent and every teammate on its team, as far
     /// as they report cost. `None` when none of them reports any.
     #[serde(default)]
@@ -44,26 +42,106 @@ pub struct Transcript {
     /// The group's team, in order; empty without a group.
     #[serde(default)]
     pub team: Vec<crossagents_core::AgentId>,
-    /// Why the agent is in error (its latest `agent.error`), while it is; also when it failed
-    /// before any turn, e.g. because its CLI could not be started.
-    #[serde(default)]
-    #[ts(optional)]
-    pub error: Option<String>,
-    /// How its process ended, when that is the `error` (its `agent.exited`).
-    #[serde(default)]
-    #[ts(optional)]
-    pub exit: Option<AgentExit>,
     /// The last event folded in; follow `GET /v1/events?agent=…&since=<last_seq>` from here.
     #[ts(type = "number")]
     pub last_seq: u64,
-    /// Total turns in the full conversation (populated when `limit` / `before` / `slim` is used).
+    /// Total timeline entries in the full conversation (populated on paginated queries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub total_turns: Option<usize>,
-    /// True when older turns exist before `turns[0]` (populated on paginated queries).
+    pub total_entries: Option<usize>,
+    /// True when older entries exist before `entries[0]` (populated on paginated queries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub has_more: Option<bool>,
+}
+
+impl Transcript {
+    /// Iterates over the conversation's turns in chronological order.
+    pub fn turns(&self) -> impl Iterator<Item = &TranscriptTurn> {
+        self.entries.iter().filter_map(TimelineEntry::as_turn)
+    }
+
+    /// The newest error notice recorded on this timeline, if any.
+    pub fn latest_error(&self) -> Option<(&str, Option<&AgentExit>)> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            TimelineEntry::Notice {
+                level: TimelineNoticeLevel::Error,
+                message,
+                exit,
+                ..
+            } => Some((message.as_str(), exit.as_ref())),
+            _ => None,
+        })
+    }
+}
+
+/// Severity of a first-class non-turn timeline notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TimelineNoticeLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+/// One first-class entry on a session's chronological timeline, keyed and ordered by event `seq`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum TimelineEntry {
+    Turn(Box<TranscriptTurn>),
+    Notice {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        level: TimelineNoticeLevel,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        exit: Option<AgentExit>,
+    },
+    ModelSwitch {
+        id: String,
+        #[ts(type = "number")]
+        seq: u64,
+        at: DateTime<Utc>,
+        model: Option<String>,
+        effort: Option<String>,
+        from_model: Option<String>,
+        from_effort: Option<String>,
+    },
+}
+
+impl TimelineEntry {
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::Turn(turn) => turn.seq,
+            Self::Notice { seq, .. } | Self::ModelSwitch { seq, .. } => *seq,
+        }
+    }
+
+    pub fn at(&self) -> DateTime<Utc> {
+        match self {
+            Self::Turn(turn) => turn.sent_at,
+            Self::Notice { at, .. } | Self::ModelSwitch { at, .. } => *at,
+        }
+    }
+
+    pub fn as_turn(&self) -> Option<&TranscriptTurn> {
+        match self {
+            Self::Turn(turn) => Some(turn),
+            _ => None,
+        }
+    }
+
+    pub fn as_turn_mut(&mut self) -> Option<&mut TranscriptTurn> {
+        match self {
+            Self::Turn(turn) => Some(turn),
+            _ => None,
+        }
+    }
 }
 
 /// How an agent's process ended (`agent.exited`); either part is missing when the driver
@@ -75,22 +153,14 @@ pub struct AgentExit {
     pub code: Option<i32>,
 }
 
-/// The model or reasoning effort an agent runs on was switched (`agent.model_changed`);
-/// `None` is the plugin's or model's default.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct ModelSwitch {
-    pub at: DateTime<Utc>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub from_model: Option<String>,
-    pub from_effort: Option<String>,
-}
-
 /// One message to the session and everything the agent did in answer to it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TranscriptTurn {
+    /// Sequence number of the `agent.input` event that created this turn.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub seq: u64,
     pub message_id: MessageId,
     pub input: String,
     /// Who sent the message; `None` for a person.

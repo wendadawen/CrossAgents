@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Event as HubEvent } from "@bindings/Event";
+import type { TimelineEntry } from "@bindings/TimelineEntry";
 import type { Transcript } from "@bindings/Transcript";
 import {
   reconcileTranscriptWithBuffer,
   shouldAcceptTranscriptResponse,
   transcriptContainsMessage,
 } from "./sessionState.ts";
+import { applyEvent, applyTranscriptEvent, turnsOf } from "./transcriptFold.ts";
 
 const makeTranscript = (lastSeq: number, messageIds: string[] = []): Transcript =>
   ({
@@ -14,86 +16,128 @@ const makeTranscript = (lastSeq: number, messageIds: string[] = []): Transcript 
     driver: "codex",
     capabilities: null,
     delivery: { state: "idle", queued: 0 },
-    turns: messageIds.map((message_id) => ({
-      message_id,
-      input: "hi",
-      from: null,
-      sent_at: "2026-11-28T00:00:00Z",
-      started_at: null,
-      completed_at: null,
-      stop_reason: null,
-      items: [],
-    })),
+    entries: messageIds.map(
+      (message_id, i): TimelineEntry => ({
+        kind: "turn",
+        seq: i + 1,
+        message_id,
+        input: "hi",
+        from: null,
+        sent_at: "2026-11-28T00:00:00Z",
+        started_at: null,
+        completed_at: null,
+        stop_reason: null,
+        items: [],
+      }),
+    ),
     usage: null,
-    switches: [],
+    team: [],
     last_seq: lastSeq,
   }) as unknown as Transcript;
 
-const inputEvent = (seq: number, messageId: string): HubEvent =>
+const inputEvent = (seq: number, messageId: string, agentId = "agent-1"): HubEvent =>
   ({
     seq,
     id: `ev-${seq}`,
     ts: "2026-11-28T00:00:01Z",
     schema: 1,
     type: "agent.input",
-    data: { id: "agent-1", message_id: messageId, text: "hi", queued: false },
+    data: { id: agentId, message_id: messageId, text: "hi", queued: false },
   }) as unknown as HubEvent;
 
-test("reconcileTranscriptWithBuffer replays in-flight SSE events newer than snapshot", () => {
+test("reconcileTranscriptWithBuffer replays only this agent's newer in-flight SSE events", () => {
   const snapshot = makeTranscript(10, []);
-  const buffered = [inputEvent(9, "m-old"), inputEvent(12, "m-2"), inputEvent(11, "m-1")];
-  const next = reconcileTranscriptWithBuffer(snapshot, buffered, (t, e) => {
-    if (e.type !== "agent.input") return t;
-    return {
-      ...t,
-      turns: [...t.turns, makeTranscript(e.seq, [e.data.message_id]).turns[0]],
-      last_seq: e.seq,
-    };
-  });
+  const noise = Array.from({ length: 600 }, (_, i) => inputEvent(11 + i, `other-${i}`, "agent-other"));
+  const buffered = [inputEvent(9, "m-old"), ...noise, inputEvent(702, "m-2"), inputEvent(701, "m-1")];
+  const next = reconcileTranscriptWithBuffer(snapshot, buffered, applyEvent);
   assert.deepEqual(
-    next.turns.map((x) => x.message_id),
+    turnsOf(next).map((x) => x.message_id),
     ["m-1", "m-2"],
   );
-  assert.equal(next.last_seq, 12);
+  assert.equal(next.last_seq, 702);
 });
 
-test("shouldAcceptTranscriptResponse lets forced reconnect reloads win while blocking stale generations", () => {
+test("shouldAcceptTranscriptResponse enforces strict monotonicity and never rolls back ABCD to AB", () => {
   assert.equal(
     shouldAcceptTranscriptResponse({
       mine: 1,
       applied: 2,
-      force: true,
       current: makeTranscript(20),
       incoming: makeTranscript(25),
     }),
     false,
   );
+  // Regression guard for ABCD -> AB rollback: a stale snapshot (seq 45) MUST be rejected
+  // when live state is already at seq 50.
   assert.equal(
     shouldAcceptTranscriptResponse({
       mine: 3,
       applied: 2,
-      force: true,
-      current: makeTranscript(50),
-      incoming: makeTranscript(45),
+      current: makeTranscript(50, ["A", "B", "C", "D"]),
+      incoming: makeTranscript(45, ["A", "B"]),
     }),
-    true,
+    false,
+  );
+  // Equal seq must never shrink entry count.
+  assert.equal(
+    shouldAcceptTranscriptResponse({
+      mine: 3,
+      applied: 2,
+      current: makeTranscript(50, ["A", "B", "C", "D"]),
+      incoming: makeTranscript(50, ["A", "B"]),
+    }),
+    false,
   );
   assert.equal(
     shouldAcceptTranscriptResponse({
       mine: 3,
       applied: 2,
-      force: false,
-      current: makeTranscript(50),
-      incoming: makeTranscript(45),
+      current: makeTranscript(50, ["A", "B", "C", "D"]),
+      incoming: makeTranscript(55, ["A", "B", "C", "D"]),
     }),
-    false,
+    true,
   );
 });
 
 test("transcriptContainsMessage detects turns and steered messages", () => {
   const t = makeTranscript(5, ["m1"]);
-  t.turns[0].items.push({ type: "steer", message_id: "m-steer", text: "now", read: false });
+  turnsOf(t)[0].items.push({ type: "steer", message_id: "m-steer", text: "now", read: false });
   assert.equal(transcriptContainsMessage(t, "m1"), true);
   assert.equal(transcriptContainsMessage(t, "m-steer"), true);
   assert.equal(transcriptContainsMessage(t, "missing"), false);
+});
+
+test("pre-turn and idle warnings become first-class timeline notices, and duplicate inputs deduplicate", () => {
+  let t = makeTranscript(0, []);
+  t = applyEvent(t, {
+    seq: 1,
+    id: "w1",
+    ts: "2026-12-01T00:00:01Z",
+    schema: 1,
+    type: "agent.warning",
+    data: { id: "agent-1", message: "Antigravity CLI（agy）不支持按单次会话临时挂载 MCP" },
+  } as unknown as HubEvent);
+  assert.equal(t.entries.length, 1);
+  assert.equal(t.entries[0].kind, "notice");
+  if (t.entries[0].kind === "notice") {
+    assert.equal(t.entries[0].level, "warning");
+    assert.match(t.entries[0].message, /Antigravity CLI/);
+  }
+  // Duplicate input with identical message_id does not add a second turn.
+  t = applyEvent(t, inputEvent(2, "A"));
+  t = applyEvent(t, inputEvent(3, "A"));
+  assert.equal(turnsOf(t).length, 1);
+  assert.equal(t.last_seq, 3);
+
+  // Orphan turn_started for unknown turn reports gap instead of silently advancing last_seq.
+  const orphan = applyTranscriptEvent(t, {
+    seq: 4,
+    id: "ts4",
+    ts: "2026-12-01T00:00:04Z",
+    schema: 1,
+    type: "agent.turn_started",
+    data: { id: "agent-1", message_id: "missing-turn" },
+  } as unknown as HubEvent);
+  assert.equal(orphan.gap, true);
+  assert.equal(orphan.transcript.last_seq, 3);
 });

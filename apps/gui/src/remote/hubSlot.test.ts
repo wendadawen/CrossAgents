@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applySlotInfoBody,
-  captureSnapshotSeq,
   createSlot,
   refreshSlotHubStatus,
   refreshSlotPairingMeta,
@@ -56,7 +55,7 @@ class FakeTransport implements HubTransport {
   async close(): Promise<void> {}
 }
 
-test("slotToHostSummary cleans hostname, prefers alias, and maps link path/rtt", () => {
+test("slotToHostSummary cleans hostname, prefers alias, and maps link path", () => {
   const slot = createSlot(makeRecord({ alias: "实验室 Mac" }));
   slot.phase = "connected";
   slot.detail = "";
@@ -66,14 +65,6 @@ test("slotToHostSummary cleans hostname, prefers alias, and maps link path/rtt",
   slot.linkStatus = {
     kind: "p2p",
     p2pState: "active",
-    p2pInfo: {
-      rttMs: 14,
-      localType: "host",
-      remoteType: "srflx",
-      ipFamily: "IPv4",
-      hubCandidates: [],
-      connectedAt: 1000,
-    },
   };
 
   const summary = slotToHostSummary(slot);
@@ -83,7 +74,6 @@ test("slotToHostSummary cleans hostname, prefers alias, and maps link path/rtt",
   assert.equal(summary.os, "macos");
   assert.equal(summary.status, "connected");
   assert.equal(summary.path, "direct");
-  assert.equal(summary.rttMs, 14);
   assert.equal(summary.waitingCount, 2);
   assert.equal(summary.runningCount, 3);
 });
@@ -201,12 +191,8 @@ test("refreshSlotHubStatus and refreshSlotPairingMeta propagate 401 and Transpor
   }
 });
 
-test("captureSnapshotSeq and applySlotInfoBody update seq, summary, hostname, and clearAlias", () => {
+test("applySlotInfoBody updates summary, hostname, and clearAlias without poisoning SSE cursor", () => {
   const slot = createSlot(makeRecord({ alias: "旧别名" }));
-  captureSnapshotSeq(slot, JSON.stringify({ last_seq: 17 }));
-  captureSnapshotSeq(slot, JSON.stringify({ last_seq: 9 }));
-  assert.equal(slot.snapshotSeq, 17);
-
   const patches: Array<Partial<PairingRecord>> = [];
   const changed = applySlotInfoBody(
     slot,

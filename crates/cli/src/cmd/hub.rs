@@ -640,10 +640,10 @@ async fn error_reasons(client: &Client, agents: &[Agent]) -> Vec<Reason> {
         .take(MAX)
     {
         let reason = client
-            .get::<Transcript>(&format!("/v1/agents/{}/transcript", agent.name))
+            .get::<Transcript>(&format!("/v1/agents/{}/transcript", agent.id))
             .await
             .ok()
-            .and_then(|t| t.error)
+            .and_then(|t| t.latest_error().map(|(msg, _)| msg.to_owned()))
             .unwrap_or_else(|| "no reason recorded".to_owned());
         reasons.push(Reason {
             name: agent.name.clone(),

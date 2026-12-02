@@ -51,13 +51,16 @@ registerHooks({
 Object.assign(globalThis, { __BUILD__: { dev: false }, __MOCK__: false });
 
 const { applyEvent, toolCallNeedsDetail } = await import("../session.ts");
+const { turnsOf } = await import("./transcriptFold.ts");
 const { quietBaseline } = await import("../liveTurn.tsx");
 const { noteTurn, pulseKnown } = await import("../activity.ts");
 const { foldRunTreeEvent, runIdFromEvent } = await import("../runTree.ts");
 const { noteKnownSeq } = await import("../hubEvents.ts");
 const { api } = await import("../api.ts");
 
-function makeTranscript(turns: Transcript["turns"] = [], lastSeq = 10): Transcript {
+type Turn = ReturnType<typeof turnsOf>[number];
+
+function makeTranscript(turns: Turn[] = [], lastSeq = 10): Transcript {
   return {
     agent: {
       id: "agent-1",
@@ -81,16 +84,16 @@ function makeTranscript(turns: Transcript["turns"] = [], lastSeq = 10): Transcri
     driver: "codex",
     capabilities: null,
     delivery: { state: "turn", queued: 0 },
-    turns,
+    entries: turns.map((turn, i) => ({ kind: "turn" as const, ...turn, seq: turn.seq || i + 1 })),
     usage: null,
-    switches: [],
     team: [],
     last_seq: lastSeq,
   } as unknown as Transcript;
 }
 
-function makeTurn(messageId: string, overrides: Partial<Transcript["turns"][number]> = {}): Transcript["turns"][number] {
+function makeTurn(messageId: string, overrides: Partial<Turn> = {}): Turn {
   return {
+    seq: 1,
     message_id: messageId,
     input: "hello",
     from: null,
@@ -110,48 +113,49 @@ function makeEvent(seq: number, tsStr: string, type: HubEvent["type"], data: Rec
 test("applyEvent advances turn.last_output_at across turn_started, output, and tool events", () => {
   let t = makeTranscript([makeTurn("m1")], 10);
   t = applyEvent(t, makeEvent(11, "2026-12-01T00:01:00Z", "agent.turn_started", { id: "agent-1", message_id: "m1" }));
-  assert.equal(t.turns[0].started_at, "2026-12-01T00:01:00Z");
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:00Z");
+  assert.equal(turnsOf(t)[0].started_at, "2026-12-01T00:01:00Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:00Z");
 
   t = applyEvent(t, makeEvent(12, "2026-12-01T00:01:15Z", "agent.output", { id: "agent-1", stream: "text", text: "hi" }));
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:15Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:15Z");
 
   t = applyEvent(t, makeEvent(13, "2026-12-01T00:01:30Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-1", title: "ls", kind: "execute", status: "in_progress" }));
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:30Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:30Z");
 
   t = applyEvent(t, makeEvent(14, "2026-12-01T00:01:45Z", "agent.tool_output", { id: "agent-1", tool_call_id: "tc-1", text: "a.txt\n" }));
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:01:45Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:01:45Z");
 
   t = applyEvent(t, makeEvent(15, "2026-12-01T00:02:00Z", "agent.tool_call_updated", { id: "agent-1", tool_call_id: "tc-1", title: null, status: "completed" }));
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:02:00Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:02:00Z");
 
   t = applyEvent(t, makeEvent(16, "2026-12-01T00:02:10Z", "agent.tool_detail", { id: "agent-1", tool_call_id: "tc-1", detail: { exit_code: 0, changes: [] } }));
-  assert.equal(t.turns[0].last_output_at, "2026-12-01T00:02:10Z");
+  assert.equal(turnsOf(t)[0].last_output_at, "2026-12-01T00:02:10Z");
 });
 
 test("out-of-order AgentOutput and AgentToolCall before AgentTurnStarted land on newest uncompleted turn", () => {
   const completed = makeTurn("m0", {
+    seq: 1,
     started_at: "2026-12-01T00:00:01Z",
     completed_at: "2026-12-01T00:00:10Z",
     stop_reason: "end_turn",
   });
-  const pending = makeTurn("m1");
+  const pending = makeTurn("m1", { seq: 2 });
   let t = makeTranscript([completed, pending], 20);
 
   // AgentOutput arrives before AgentTurnStarted on pending turn m1.
   t = applyEvent(t, makeEvent(21, "2026-12-01T00:00:20Z", "agent.output", { id: "agent-1", stream: "text", text: "first reply" }));
-  assert.equal(t.turns[0].items.length, 0);
-  assert.equal(t.turns[1].items.length, 1);
-  assert.deepEqual(t.turns[1].items[0], { type: "output", stream: "text", text: "first reply" });
-  assert.equal(t.turns[1].started_at, "2026-12-01T00:00:20Z");
-  assert.equal(t.turns[1].last_output_at, "2026-12-01T00:00:20Z");
+  assert.equal(turnsOf(t)[0].items.length, 0);
+  assert.equal(turnsOf(t)[1].items.length, 1);
+  assert.deepEqual(turnsOf(t)[1].items[0], { type: "output", stream: "text", text: "first reply" });
+  assert.equal(turnsOf(t)[1].started_at, "2026-12-01T00:00:20Z");
+  assert.equal(turnsOf(t)[1].last_output_at, "2026-12-01T00:00:20Z");
   assert.equal(t.last_seq, 21);
 
   // AgentToolCall also works when only a single unstarted turn exists right after New Chat.
   let fresh = makeTranscript([makeTurn("m-new")], 30);
   fresh = applyEvent(fresh, makeEvent(31, "2026-12-01T00:01:00Z", "agent.tool_call", { id: "agent-1", tool_call_id: "tc-early", title: "Read", kind: "read", status: "in_progress" }));
-  assert.equal(fresh.turns[0].items.length, 1);
-  assert.equal(fresh.turns[0].last_output_at, "2026-12-01T00:01:00Z");
+  assert.equal(turnsOf(fresh)[0].items.length, 1);
+  assert.equal(turnsOf(fresh)[0].last_output_at, "2026-12-01T00:01:00Z");
 });
 
 test("AgentOutput with no turn at all does not swallow output behind an advanced last_seq", () => {
@@ -252,13 +256,13 @@ test("api.transcript defaults to slim=true and limit=30 when pagination is omitt
   try {
     await api.transcript("a1");
     await api.transcript("a1", { limit: 50 });
-    await api.transcript("a1", { before: "m1" });
+    await api.transcript("a1", { before: 42 });
     await api.transcript("a1", { limit: 10, slim: false });
   } finally {
     globalThis.fetch = origFetch;
   }
   assert.equal(urls[0], "/v1/agents/a1/transcript?limit=30&slim=true");
   assert.equal(urls[1], "/v1/agents/a1/transcript?limit=50&slim=true");
-  assert.equal(urls[2], "/v1/agents/a1/transcript?before=m1&slim=true");
+  assert.equal(urls[2], "/v1/agents/a1/transcript?before=42&slim=true");
   assert.equal(urls[3], "/v1/agents/a1/transcript?limit=10");
 });

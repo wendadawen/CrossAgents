@@ -266,6 +266,7 @@ impl Runtime {
             rules,
             witness,
             account,
+            adopted,
         ));
         if adopted.is_none() && inbox.is_idle() {
             set_status(&self.inner.bus, id, AgentStatus::Idle).await;

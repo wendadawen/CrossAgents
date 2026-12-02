@@ -547,7 +547,7 @@ impl Runtime {
         if let Some(message) = resolved.warning {
             publish(
                 &self.inner.bus,
-                EventKind::AgentError {
+                EventKind::AgentWarning {
                     id: agent.id,
                     message,
                 },

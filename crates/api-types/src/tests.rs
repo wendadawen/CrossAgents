@@ -82,6 +82,7 @@ fn export_core_bindings() {
 #[test]
 fn hub_info_lists_its_entries() {
     let info = HubInfo {
+        hub_id: "hub-test-1".into(),
         version: "0.2.6".into(),
         commit: None,
         debug: false,
@@ -101,6 +102,7 @@ fn hub_info_lists_its_entries() {
         }),
     };
     let json = serde_json::to_value(&info).unwrap();
+    assert_eq!(json["hub_id"], "hub-test-1");
     assert_eq!(json["api"], "v2");
     assert_eq!(
         json["machine"],

@@ -104,7 +104,8 @@ export async function attachSlotEvents(
   };
 
   try {
-    const seq = Math.max(slot.lastSeq ?? 0, slot.snapshotSeq ?? 0);
+    // Resume strictly from `slot.lastSeq` (solely advanced by delivered SSE events).
+    const seq = slot.lastSeq ?? 0;
     const handle = await t.subscribeEvents(
       seq > 0 ? seq : undefined,
       (raw) => {
@@ -251,7 +252,6 @@ export async function wakeSlot(
     }
   } else {
     if (!slot.sseHandle) void attachSlotEvents(host, slot, cur, slot.epoch, 0);
-    if (cur.linkStatus && cur.linkStatus.kind !== "p2p") void cur.retryP2p?.();
   }
 }
 

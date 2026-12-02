@@ -61,9 +61,9 @@ export function SessionHeaderTitle({
               ? {
                   role: "link",
                   tabIndex: 0,
-                  onClick: () => navigate("s", agent.name),
+                  onClick: () => navigate("s", agent.id),
                   onKeyDown: (e: ReactKeyboardEvent) => {
-                    if (e.key === "Enter") navigate("s", agent.name);
+                    if (e.key === "Enter") navigate("s", agent.id);
                   },
                 }
               : {})}
