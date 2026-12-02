@@ -106,7 +106,7 @@ async fn learned_failure_refuses_until_a_successful_turn() {
     let bus = EventBus::new(store.clone());
     let agent: Agent = serde_json::from_value(serde_json::json!({
         "id": AgentId::new(), "name": "Hazel", "plugin": "codebuddy", "driver": null,
-        "model": "deepseek-v4.1-flash-sg", "role": "worker", "home": ".", "cwd": ".", "config": {"account": "site"},
+        "model": "deepseek-v4.1-flash-sg", "home": ".", "cwd": ".", "config": {"account": "site"},
         "status": "idle", "created_at": chrono::Utc::now()
     })).unwrap();
     learn_model_result(&bus, Some(&agent), StopReason::Error, Some(INCIDENT)).await;
@@ -190,7 +190,8 @@ async fn a_session_starts_with_the_known_windows_and_the_reported_one_is_filed_b
         PluginRegistry::with_config(&BTreeMap::new()),
     )
     .with_test_driver(driver.clone())
-    .with_setup(Arc::new(KnownSetup));
+    .with_setup(Arc::new(KnownSetup))
+    .unwrap();
     let mut agent = external("wendy");
     agent.plugin = "claude".into();
     agent.model = Some("opus".into());

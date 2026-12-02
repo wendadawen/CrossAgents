@@ -47,7 +47,7 @@ impl Devices {
 
     /// Authenticates, then records the system the request reported when it differs from the
     /// one on file. The cached device follows the write, so an unchanged report never writes.
-    pub async fn authenticate_reporting(
+    pub(crate) async fn authenticate_reporting(
         &self,
         store: &dyn Store,
         token: &str,
@@ -121,7 +121,7 @@ impl Devices {
             return Ok(Some((device, cancel)));
         }
     }
-    pub async fn set_level(
+    pub(crate) async fn set_level(
         &self,
         store: &dyn Store,
         id: &str,
@@ -137,7 +137,7 @@ impl Devices {
         }
         Ok(device)
     }
-    pub async fn rename(
+    pub(crate) async fn rename(
         &self,
         store: &dyn Store,
         id: &str,
@@ -167,7 +167,7 @@ impl Devices {
         });
         Ok(result)
     }
-    pub async fn cancellation(&self, id: &str) -> Option<CancellationToken> {
+    pub(crate) async fn cancellation(&self, id: &str) -> Option<CancellationToken> {
         self.cache
             .lock()
             .await

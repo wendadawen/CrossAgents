@@ -92,7 +92,11 @@ impl Runtime {
         }
         let own_session = !matches!(plan.session, SegmentSession::Keep);
         let last = self.store().last_session_id(agent.id).await?;
-        let config = record.config.as_object_mut().expect("config is an object");
+        let Some(config) = record.config.as_object_mut() else {
+            return Err(CoreError::Storage(
+                "agent config is not a JSON object".into(),
+            ));
+        };
         // What it goes back to: noted once, when the segment first changes something, and
         // added to when a later part of the same segment (a rejoin, another account) does.
         let mut home = config
@@ -138,7 +142,9 @@ impl Runtime {
             }
             config.insert(
                 SEGMENT_HOME.into(),
-                serde_json::to_value(&*home).expect("a plain struct"),
+                serde_json::to_value(&*home).map_err(|e| {
+                    CoreError::Storage(format!("cannot serialize segment home: {e}"))
+                })?,
             );
         }
         match &plan.session {

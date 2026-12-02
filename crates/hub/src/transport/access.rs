@@ -9,7 +9,7 @@ pub use crossagents_core::DeviceLevel as Level;
 
 /// What a presented token turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Grant {
+pub(crate) enum Grant {
     Level(Level),
     /// An agent's session token: it only reaches `/v1/me*`.
     Agent,
@@ -21,7 +21,7 @@ pub enum Grant {
 }
 
 impl Grant {
-    pub fn is_person(&self) -> bool {
+    pub(crate) fn is_person(&self) -> bool {
         matches!(self, Self::Level(_) | Self::Device { .. })
     }
 }
@@ -29,7 +29,7 @@ impl Grant {
 /// The level `method` on the route `pattern` (as the router names it, e.g.
 /// `/v1/accounts/{id}`) requires: reading is read; changing is write, except what touches
 /// credentials or the hub's life, which is admin.
-pub fn required(method: &Method, pattern: &str) -> Level {
+pub(crate) fn required(method: &Method, pattern: &str) -> Level {
     if let Some(level) = push_level(method, pattern) {
         return level;
     }
@@ -99,7 +99,7 @@ fn reads_only(pattern: &str) -> bool {
 }
 
 /// `None` when `grant` may call the route, else why not (for a 403).
-pub fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> {
+pub(crate) fn refusal(grant: &Grant, method: &Method, pattern: &str) -> Option<String> {
     let needed = required(method, pattern);
     if *method == Method::POST
         && pattern == "/v1/shutdown"

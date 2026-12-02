@@ -14,11 +14,11 @@ use tokio::process::Command;
 /// A snapshot (or the diff) taking longer than this is given up.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Diffs are cut at a file boundary past this size.
-pub const DIFF_LIMIT: usize = 1 << 20;
+pub(crate) const DIFF_LIMIT: usize = 1 << 20;
 
 /// A tree id of the repository containing `dir`, with everything as it is on disk now. `None`
 /// when `dir` is not in a git repository or git fails.
-pub async fn take(dir: &Path) -> Option<String> {
+pub(crate) async fn take(dir: &Path) -> Option<String> {
     tokio::time::timeout(TIMEOUT, write_tree(dir))
         .await
         .ok()
@@ -26,7 +26,7 @@ pub async fn take(dir: &Path) -> Option<String> {
 }
 
 /// `git diff` from tree `base` to tree `head`; empty when nothing changed.
-pub async fn diff(dir: &Path, base: &str, head: &str) -> Option<String> {
+pub(crate) async fn diff(dir: &Path, base: &str, head: &str) -> Option<String> {
     if base == head {
         return Some(String::new());
     }

@@ -86,7 +86,7 @@ struct StartingGuard {
 
 impl Drop for StartingGuard {
     fn drop(&mut self) {
-        let mut starting = self.inner.starting.lock().unwrap();
+        let mut starting = crate::lock_unpoisoned(&self.inner.starting);
         if starting.get(&self.id) == Some(&self.token) {
             starting.remove(&self.id);
         }
@@ -101,10 +101,7 @@ impl Runtime {
 
     /// Takes back what waits in `queue`, the way [`Self::withdraw_waiting`] does.
     async fn withdraw_queue(&self, id: AgentId, queue: &Inbox) {
-        let waiting: Vec<MessageId> = queue
-            .waiting
-            .lock()
-            .unwrap()
+        let waiting: Vec<MessageId> = crate::lock_unpoisoned(&queue.waiting)
             .drain(..)
             .map(|(m, _)| m)
             .collect();
@@ -144,7 +141,7 @@ impl Runtime {
     }
 
     fn clear_starting_token(&self, id: AgentId, token: u64) {
-        let mut starting = self.inner.starting.lock().unwrap();
+        let mut starting = crate::lock_unpoisoned(&self.inner.starting);
         if starting.get(&id) == Some(&token) {
             starting.remove(&id);
         }

@@ -103,7 +103,7 @@ async fn next_turn(inbox: &Inbox, notices: &NoticeState) -> Option<(MessageId, P
             Ready((MessageId, Prompt)),
         }
         let step = {
-            let _turn = notices.turn.lock().unwrap();
+            let _turn = crate::lock_unpoisoned(&notices.turn);
             if let Some(message) = inbox.pop_turn() {
                 notices.mark_inflight(message.0);
                 Step::Ready(message)
@@ -172,9 +172,12 @@ pub(super) async fn learn_model_result(
         bus.store()
             .clear_unavailable_model(&agent.plugin, account, model)
             .await
-    } else if reason == StopReason::Error && error.is_some_and(unavailable_model_error) {
+    } else if reason == StopReason::Error
+        && let Some(err) = error
+        && unavailable_model_error(err)
+    {
         bus.store()
-            .record_unavailable_model(&agent.plugin, account, model, error.unwrap())
+            .record_unavailable_model(&agent.plugin, account, model, err)
             .await
     } else {
         return;
@@ -503,11 +506,7 @@ async fn handle_session_event(
             };
             drop(map);
             if let Some(gone) = gone {
-                let waiting: Vec<MessageId> = gone
-                    .inbox
-                    .waiting
-                    .lock()
-                    .unwrap()
+                let waiting: Vec<MessageId> = crate::lock_unpoisoned(&gone.inbox.waiting)
                     .drain(..)
                     .map(|(m, _)| m)
                     .collect();

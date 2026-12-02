@@ -14,14 +14,14 @@ use crossagents_plugins::api_discovery::is_cross_protocol_mismatch;
 
 use crate::accounts::Accounts;
 
-pub struct ModelChoice {
+pub(crate) struct ModelChoice {
     path: PathBuf,
     selections: RwLock<BTreeMap<String, ModelSelection>>,
 }
 
 impl ModelChoice {
     /// Reads `path`; a missing or unreadable file means every model is offered (`All`).
-    pub fn load(path: PathBuf) -> Self {
+    pub(crate) fn load(path: PathBuf) -> Self {
         let selections = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
                 tracing::warn!("ignoring {}: {err}", path.display());
@@ -36,7 +36,7 @@ impl ModelChoice {
     }
 
     /// The selection configured for `plugin` (defaults to [`ModelSelection::All`]).
-    pub fn selection(&self, plugin: &str) -> ModelSelection {
+    pub(crate) fn selection(&self, plugin: &str) -> ModelSelection {
         self.selections
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -47,7 +47,7 @@ impl ModelChoice {
 
     /// Updates which models `plugin` offers. Deduplicates `Selected`, normalizes an empty
     /// `Selected` to `None`, and removes the entry for `All`.
-    pub fn set_selection(
+    pub(crate) fn set_selection(
         &self,
         plugin: &str,
         selection: ModelSelection,
@@ -85,7 +85,7 @@ impl ModelChoice {
     }
 
     /// `all` narrowed by the selection for `plugin`, preserving `all`'s order.
-    pub fn filter(&self, plugin: &str, all: Vec<String>) -> Vec<String> {
+    pub(crate) fn filter(&self, plugin: &str, all: Vec<String>) -> Vec<String> {
         match self.selection(plugin) {
             ModelSelection::All => all,
             ModelSelection::None => Vec::new(),
@@ -100,7 +100,7 @@ impl ModelChoice {
     /// - When no explicit choice is stored yet, cross-protocol mismatched relay models
     ///   (e.g. `gpt-*` under `claude`, or `claude-*` under `codex`) are excluded by default
     ///   unless the user manually listed them in `api.models` (`manual`).
-    pub fn effective_selection(
+    pub(crate) fn effective_selection(
         &self,
         plugin: &str,
         all: &[String],
@@ -134,7 +134,7 @@ impl ModelChoice {
     }
 
     /// `all` narrowed by [`Self::effective_selection`], preserving `all`'s order.
-    pub fn filter_with_defaults(
+    pub(crate) fn filter_with_defaults(
         &self,
         plugin: &str,
         all: Vec<String>,
@@ -153,7 +153,7 @@ impl ModelChoice {
 /// Every model `plugin` can run: what its logins report, unless `config.toml` lists them;
 /// its built-in list until a login has reported. Reads return the account cache at once;
 /// independent background probes publish an account update when more models arrive.
-pub async fn available(
+pub(crate) async fn available(
     registry: &PluginRegistry,
     accounts: &Accounts,
     plugin: &str,

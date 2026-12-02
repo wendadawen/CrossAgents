@@ -30,7 +30,22 @@ pub mod event_log {
 }
 pub use plugins::shims;
 pub use transport::devices;
-pub use workspace::{media, trace};
+pub use workspace::trace;
+
+/// Acquires a `std::sync::Mutex`, recovering the inner value if poisoned.
+pub(crate) fn lock_unpoisoned<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Acquires a `std::sync::RwLock` for reading, recovering the inner value if poisoned.
+pub(crate) fn read_unpoisoned<T>(m: &std::sync::RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    m.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Acquires a `std::sync::RwLock` for writing, recovering the inner value if poisoned.
+pub(crate) fn write_unpoisoned<T>(m: &std::sync::RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    m.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
@@ -217,7 +232,9 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     let runtime = Arc::new(
         Runtime::new(bus.clone(), plugins)
             .with_cli_runs(cli_runs.clone())
+            .map_err(anyhow::Error::msg)?
             .with_setup(setup.clone())
+            .map_err(anyhow::Error::msg)?
             .with_notice_windows(config.notice_batch_quiet, config.notice_batch_max),
     );
     let stopper: Arc<dyn crate::accounts::AgentStopper> = runtime.clone();
@@ -352,10 +369,10 @@ pub async fn start(config: HubConfig) -> Result<RunningHub> {
     crossagents_drivers::launch::set_system_host_observer(terminals.clone());
     terminals.start_reclaiming(shutdown.clone());
     let agent_tokens = tokens.clone();
-    let web_push = Arc::new(transport::web_push::WebPushService::with_network(
-        &paths.home,
-        network.clone(),
-    ));
+    let web_push = Arc::new(
+        transport::web_push::WebPushService::with_network(&paths.home, network.clone())
+            .map_err(anyhow::Error::msg)?,
+    );
     web_push.clone().watch(bus.clone(), shutdown.clone());
     let state = Arc::new(api::AppState {
         devices: Default::default(),

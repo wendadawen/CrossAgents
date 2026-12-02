@@ -199,7 +199,6 @@ async fn exercise(
                 "name": NAME,
                 "plugin": PLUGIN,
                 "model": MODEL,
-                "role": "worker",
                 "cwd": work.display().to_string(),
             }),
         )

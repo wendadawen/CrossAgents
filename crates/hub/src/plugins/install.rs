@@ -18,13 +18,13 @@ use tokio::sync::Mutex;
 
 /// What was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
+pub(crate) enum Action {
     Install,
     Upgrade,
 }
 
 impl Action {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Install => "install",
             Self::Upgrade => "upgrade",
@@ -32,7 +32,7 @@ impl Action {
     }
 
     /// The past participle, for the 409 a person reads: `installed`, `upgraded`.
-    pub fn past(self) -> &'static str {
+    pub(crate) fn past(self) -> &'static str {
         match self {
             Self::Install => "installed",
             Self::Upgrade => "upgraded",
@@ -42,7 +42,7 @@ impl Action {
 
 /// One install or upgrade the API accepted: what to run, and where that came from.
 #[derive(Debug, Clone)]
-pub struct JobSpec {
+pub(crate) struct JobSpec {
     pub plugin: String,
     pub action: Action,
     /// The description's own command, as argv. Nothing else is ever run.
@@ -58,18 +58,18 @@ pub struct JobSpec {
 /// Only in memory, by design: an install runs in a child of this process, so after a restart
 /// nothing is running and `GET /v1/plugins` reports no install in progress.
 #[derive(Default)]
-pub struct Installer {
+pub(crate) struct Installer {
     /// What each plugin's job is doing now.
     running: Mutex<HashMap<String, Action>>,
 }
 
 impl Installer {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// What is running for `plugin` now, or `None`: what `CliInfo.installing` reports.
-    pub async fn installing(&self, plugin: &str) -> Option<Action> {
+    pub(crate) async fn installing(&self, plugin: &str) -> Option<Action> {
         self.running.lock().await.get(plugin).copied()
     }
 
@@ -77,7 +77,7 @@ impl Installer {
     ///
     /// Returns once the job is accepted and `cli.install.started` is written; the work goes
     /// on in the background.
-    pub async fn start(
+    pub(crate) async fn start(
         self: &Arc<Self>,
         bus: Arc<EventBus>,
         driver: Arc<dyn Driver>,

@@ -42,7 +42,7 @@ async fn raw_files() {
     std::fs::write(outside.path().join("secret.js"), "secret").unwrap();
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("中文 空.txt"), [0, 1, 255]).unwrap();
-    let response = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token).json(&json!({"name":"bytes-test", "plugin":"claude", "role":"worker", "cwd":root.path().display().to_string()})).send().await.unwrap();
+    let response = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token).json(&json!({"name":"bytes-test", "plugin":"claude", "cwd":root.path().display().to_string()})).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     let agent: crossagents_api_types::Agent = response.json().await.unwrap();
     let agent_id = agent.id;
@@ -114,7 +114,7 @@ async fn raw_reads_run_and_task_by_key_and_id() {
     let base = format!("http://{}", hub.addr);
     let client = Client::new();
     let created = client.post(format!("{base}/v1/agents")).bearer_auth(&hub.token)
-        .json(&json!({"name":"planner", "plugin":"claude", "role":"worker", "cwd":workspace.path().display().to_string()}))
+        .json(&json!({"name":"planner", "plugin":"claude", "cwd":workspace.path().display().to_string()}))
         .send().await.unwrap();
     assert_eq!(created.status(), StatusCode::CREATED);
     let planner: crossagents_api_types::Agent = created.json().await.unwrap();

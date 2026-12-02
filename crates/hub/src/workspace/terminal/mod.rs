@@ -32,15 +32,15 @@ mod pty;
 use pty::{Piece, check_size, default_shell, pty_size, snapshot_of, spawn, split_cursor_queries};
 
 /// How many running user terminals the hub keeps at once. Finished ones do not count.
-pub const MAX_TERMINALS: usize = 16;
+pub(crate) const MAX_TERMINALS: usize = 16;
 /// How many running managed (`agent` / `system`) terminals the hub keeps at once.
-pub const MAX_MANAGED_TERMINALS: usize = 64;
-pub const MAX_COLS: u16 = 500;
-pub const MAX_ROWS: u16 = 200;
-pub const MAX_INPUT_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_MANAGED_TERMINALS: usize = 64;
+pub(crate) const MAX_COLS: u16 = 500;
+pub(crate) const MAX_ROWS: u16 = 200;
+pub(crate) const MAX_INPUT_BYTES: usize = 64 * 1024;
 /// How long a shell's exit waits for the last of its output.
 const DRAIN: Duration = Duration::from_secs(2);
-pub const DEFAULT_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
+pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -55,7 +55,7 @@ fn not_found(id: &str) -> CoreError {
 
 /// What a connection reads first, and how it stays in step: anything `live` delivers is not in
 /// `snapshot`.
-pub struct Attached {
+pub(crate) struct Attached {
     pub terminal: Arc<Terminal>,
     pub snapshot: TerminalFrame,
     pub live: broadcast::Receiver<TerminalFrame>,
@@ -65,7 +65,7 @@ pub struct Attached {
 }
 
 /// Counts a connection for as long as it lasts.
-pub struct AttachGuard(Arc<Terminal>);
+pub(crate) struct AttachGuard(Arc<Terminal>);
 
 impl Drop for AttachGuard {
     fn drop(&mut self) {
@@ -88,7 +88,7 @@ struct Input {
     last_seq: u32,
 }
 
-pub struct Terminal {
+pub(crate) struct Terminal {
     id: String,
     tier: TerminalTier,
     owner_agent: Option<String>,
@@ -276,7 +276,7 @@ impl SystemHost {
 }
 
 /// The terminals of this hub (this node's interactive `user`/`agent` PTYs and `system` CLI hosts).
-pub struct Terminals {
+pub(crate) struct Terminals {
     map: Mutex<HashMap<String, Arc<Terminal>>>,
     system_hosts: Mutex<HashMap<String, Arc<SystemHost>>>,
     shell: Option<Vec<String>>,
@@ -285,7 +285,7 @@ pub struct Terminals {
 
 impl Terminals {
     /// `shell`: the command to start (`[hub] terminal_shell`), else the system's usual one.
-    pub fn new(shell: Option<Vec<String>>, idle: Duration) -> Arc<Self> {
+    pub(crate) fn new(shell: Option<Vec<String>>, idle: Duration) -> Arc<Self> {
         Arc::new(Self {
             map: Mutex::new(HashMap::new()),
             system_hosts: Mutex::new(HashMap::new()),
@@ -295,7 +295,7 @@ impl Terminals {
     }
 
     /// Reclaims what was left alone, until `shutdown`.
-    pub fn start_reclaiming(self: &Arc<Self>, shutdown: CancellationToken) {
+    pub(crate) fn start_reclaiming(self: &Arc<Self>, shutdown: CancellationToken) {
         let terminals = self.clone();
         let every = (self.idle / 4).clamp(Duration::from_millis(100), Duration::from_secs(60));
         tokio::spawn(async move {
@@ -329,11 +329,11 @@ impl Terminals {
         }
     }
 
-    pub fn list(&self) -> Vec<TerminalInfo> {
+    pub(crate) fn list(&self) -> Vec<TerminalInfo> {
         self.list_filtered(None, false)
     }
 
-    pub fn list_filtered(&self, tier: Option<TerminalTier>, include_system: bool) -> Vec<TerminalInfo> {
+    pub(crate) fn list_filtered(&self, tier: Option<TerminalTier>, include_system: bool) -> Vec<TerminalInfo> {
         let mut all: Vec<_> = lock(&self.map)
             .values()
             .filter(|t| match tier {
@@ -357,7 +357,7 @@ impl Terminals {
     }
 
     /// Starts a shell. Blocking: this may search the `PATH` and start a process.
-    pub fn create(
+    pub(crate) fn create(
         &self,
         req: &CreateTerminalRequest,
         owner: Option<(String, CancellationToken)>,
@@ -413,7 +413,7 @@ impl Terminals {
 
     /// A new connection reads this terminal. It types from now on, unless it already did.
     /// Blocking: a batch being typed holds the input.
-    pub fn attach(&self, id: &str, connection: &str) -> Result<Attached, CoreError> {
+    pub(crate) fn attach(&self, id: &str, connection: &str) -> Result<Attached, CoreError> {
         let terminal = self.get(id)?;
         terminal.attached.fetch_add(1, Ordering::SeqCst);
         let guard = AttachGuard(terminal.clone());
@@ -434,7 +434,7 @@ impl Terminals {
     }
 
     /// The screen anew, for a connection that fell behind.
-    pub fn resnapshot(terminal: &Terminal) -> TerminalFrame {
+    pub(crate) fn resnapshot(terminal: &Terminal) -> TerminalFrame {
         snapshot_of(&mut lock(&terminal.screen).parser)
     }
 
@@ -451,7 +451,7 @@ impl Terminals {
     }
 
     /// "接管输入": `connection` types from now on. Blocking, like `attach`.
-    pub fn takeover(&self, id: &str, connection: &str) -> Result<(), CoreError> {
+    pub(crate) fn takeover(&self, id: &str, connection: &str) -> Result<(), CoreError> {
         let terminal = self.get(id)?;
         self.take_input(&terminal, connection);
         Ok(())
@@ -461,7 +461,7 @@ impl Terminals {
     /// connection that no longer types is refused, and stays untyped for good: the person saw it
     /// was not accepted, and replaying keys later could run something they no longer mean.
     /// Blocking: a shell not reading fills the PTY's buffer.
-    pub fn input(
+    pub(crate) fn input(
         &self,
         id: &str,
         connection: &str,
@@ -497,7 +497,7 @@ impl Terminals {
     }
 
     /// Only the connection that types sets the size: its window is the one being used.
-    pub fn resize(
+    pub(crate) fn resize(
         &self,
         id: &str,
         connection: &str,
@@ -524,7 +524,7 @@ impl Terminals {
     }
 
     /// Ends a terminal and forgets it: the × on its tab.
-    pub fn close(&self, id: &str) -> Result<(), CoreError> {
+    pub(crate) fn close(&self, id: &str) -> Result<(), CoreError> {
         if let Some(terminal) = lock(&self.map).remove(id) {
             terminal.kill();
             return Ok(());
@@ -536,7 +536,7 @@ impl Terminals {
         Err(not_found(id))
     }
 
-    pub fn close_device(&self, id: &str) {
+    pub(crate) fn close_device(&self, id: &str) {
         let mut map = lock(&self.map);
         let ids: Vec<_> = map
             .iter()
@@ -551,7 +551,7 @@ impl Terminals {
     }
 
     /// The hub is stopping: terminals do not outlive it.
-    pub fn stop_all(&self) {
+    pub(crate) fn stop_all(&self) {
         let all: Vec<_> = lock(&self.map).drain().map(|(_, t)| t).collect();
         for terminal in all {
             terminal.kill();

@@ -60,7 +60,7 @@ impl TestHub {
         let cwd = self.home.path().display().to_string();
         let resp = self
             .post("/v1/agents")
-            .json(&json!({ "name": "outside", "plugin": "claude", "role": "worker", "cwd": cwd }))
+            .json(&json!({ "name": "outside", "plugin": "claude", "cwd": cwd }))
             .send()
             .await
             .unwrap();

@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 use crossagents_orchestrator::files::FileError;
 
 /// The most an image may be; larger files are refused with what they are.
-pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Bytes looked at to tell an SVG from anything else named `.svg`.
 const SNIFF: usize = 4096;
 
 /// The image formats the API serves, as the extension names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageType {
+pub(crate) enum ImageType {
     Png,
     Jpeg,
     Gif,
@@ -28,7 +28,7 @@ pub enum ImageType {
 
 impl ImageType {
     /// The format `path`'s extension names; `None` for anything else.
-    pub fn of_path(path: &Path) -> Option<Self> {
+    pub(crate) fn of_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
             "png" => Self::Png,
@@ -42,7 +42,7 @@ impl ImageType {
     }
 
     /// The MIME type the image goes out as (`image/png`, `image/svg+xml`, …).
-    pub fn content_type(self) -> &'static str {
+    pub(crate) fn content_type(self) -> &'static str {
         match self {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
@@ -122,7 +122,7 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 /// Where `input` points, if it is inside the agent's working directory `root` or the system
 /// temp directory: the canonical path, so `..` and symlinks are resolved before the prefix
 /// is judged. A relative path is taken from `root` first, then from the temp directory.
-pub fn locate(root: &Path, input: &str) -> Result<PathBuf, FileError> {
+pub(crate) fn locate(root: &Path, input: &str) -> Result<PathBuf, FileError> {
     let temps = crate::paths::temp_roots();
     let mut roots: Vec<&Path> = vec![root];
     roots.extend(temps.iter().map(PathBuf::as_path));
@@ -138,7 +138,7 @@ pub fn locate(root: &Path, input: &str) -> Result<PathBuf, FileError> {
 /// The format and bytes of the image at `abs`, which `input` named: refused unless the
 /// extension is an image's, the file is at most [`MAX_IMAGE_BYTES`], and its first bytes
 /// are the format's.
-pub async fn load(abs: &Path, input: &str) -> Result<(ImageType, Vec<u8>), FileError> {
+pub(crate) async fn load(abs: &Path, input: &str) -> Result<(ImageType, Vec<u8>), FileError> {
     let kind = ImageType::of_path(abs).ok_or_else(|| {
         FileError::BadRequest(format!(
             "{input} is not an image: images are png, jpg, jpeg, gif, webp, bmp and svg"

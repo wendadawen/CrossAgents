@@ -78,17 +78,17 @@ pub(crate) fn expiring_of(windows: &[crossagents_core::RateWindow]) -> Option<Ex
     let now = Utc::now();
     windows
         .iter()
-        .filter(|w| {
-            w.resets_at
-                .is_some_and(|at| at > now && at - now <= EXPIRING_WITHIN)
-                && 100.0 - w.used_percent >= SPARE_PERCENT
+        .filter_map(|w| {
+            let at = w.resets_at?;
+            (at > now && at - now <= EXPIRING_WITHIN && 100.0 - w.used_percent >= SPARE_PERCENT)
+                .then_some((w, at))
         })
         // Most left first: that is the quota worth planning for.
-        .min_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
-        .map(|w| Expiring {
+        .min_by(|(a, _), (b, _)| a.used_percent.total_cmp(&b.used_percent))
+        .map(|(w, resets_at)| Expiring {
             window: w.name.clone(),
             remaining_percent: 100.0 - w.used_percent,
-            resets_at: w.resets_at.unwrap(),
+            resets_at,
         })
 }
 

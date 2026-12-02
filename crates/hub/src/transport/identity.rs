@@ -7,7 +7,7 @@ use crossagents_core::names::{self, model_words};
 use crossagents_core::{CoreError, NameSource, Store, validate_agent_name};
 
 /// The words of every model the plugins know: no made-up name may contain one.
-pub fn denied_words(plugins: &crossagents_plugins::PluginRegistry) -> Vec<String> {
+pub(crate) fn denied_words(plugins: &crossagents_plugins::PluginRegistry) -> Vec<String> {
     let models: Vec<String> = plugins.defaults().iter().flat_map(|d| d.models()).collect();
     model_words(models.iter().map(String::as_str))
 }
@@ -15,7 +15,7 @@ pub fn denied_words(plugins: &crossagents_plugins::PluginRegistry) -> Vec<String
 /// A free name: `wanted`, or a made-up one when none is wanted. A taken `wanted` gets an
 /// ordinal (`wanted 2`, …) when `ordinal` (an agent recruiting); a person who typed the name
 /// gets a conflict instead, so they choose.
-pub async fn free_name(
+pub(crate) async fn free_name(
     store: &dyn Store,
     wanted: Option<&str>,
     ordinal: bool,

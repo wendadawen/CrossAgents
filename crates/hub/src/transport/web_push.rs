@@ -31,7 +31,7 @@ const VAPID_SUBJECT: &str = "mailto:crossagents-hub@localhost.invalid";
 const MAX_SUBSCRIPTIONS: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PushSubscriptionRecord {
+pub(crate) struct PushSubscriptionRecord {
     pub endpoint: String,
     pub p256dh: String,
     pub auth: String,
@@ -41,41 +41,41 @@ pub struct PushSubscriptionRecord {
 }
 
 #[derive(Debug, Serialize)]
-pub struct VapidKeyResponse {
+pub(crate) struct VapidKeyResponse {
     pub public_key: String,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct SubscribeRequest {
+pub(crate) struct SubscribeRequest {
     pub endpoint: String,
     pub p256dh: String,
     pub auth: String,
 }
 
 #[derive(Debug, Serialize)]
-pub struct SubscribeResponse {
+pub(crate) struct SubscribeResponse {
     pub ok: bool,
     pub count: usize,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct UnsubscribeRequest {
+pub(crate) struct UnsubscribeRequest {
     pub endpoint: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub struct TestPushRequest {
+pub(crate) struct TestPushRequest {
     #[serde(default)]
     pub endpoint: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-pub struct TestPushResponse {
+pub(crate) struct TestPushResponse {
     pub sent: usize,
     pub failed: usize,
 }
 
-pub struct WebPushService {
+pub(crate) struct WebPushService {
     home: PathBuf,
     network: Option<Arc<crate::network::NetworkService>>,
     key_pair: ES256KeyPair,
@@ -84,31 +84,37 @@ pub struct WebPushService {
 }
 
 impl WebPushService {
-    pub fn new(home: &Path) -> Self {
+    pub(crate) fn new(home: &Path) -> Result<Self, String> {
         Self::build(home, None)
     }
 
-    pub fn with_network(home: &Path, network: Arc<crate::network::NetworkService>) -> Self {
+    pub(crate) fn with_network(
+        home: &Path,
+        network: Arc<crate::network::NetworkService>,
+    ) -> Result<Self, String> {
         Self::build(home, Some(network))
     }
 
-    fn build(home: &Path, network: Option<Arc<crate::network::NetworkService>>) -> Self {
-        let (key_pair, public_key) = load_or_create_vapid_key(&home.join("web-push-vapid.key"))
-            .unwrap_or_else(|err| {
+    fn build(home: &Path, network: Option<Arc<crate::network::NetworkService>>) -> Result<Self, String> {
+        let (key_pair, public_key) = match load_or_create_vapid_key(&home.join("web-push-vapid.key"))
+        {
+            Ok(pair) => pair,
+            Err(err) => {
                 tracing::warn!(error = %err, "web_push: falling back to ephemeral VAPID key");
-                generate_vapid_pair()
-            });
+                generate_vapid_pair()?
+            }
+        };
         let subs = load_subscriptions(&home.join("web-push-subscriptions.json"));
-        Self {
+        Ok(Self {
             home: home.to_path_buf(),
             network,
             key_pair,
             public_key,
             subs: Mutex::new(subs),
-        }
+        })
     }
 
-    pub fn public_key(&self) -> &str {
+    pub(crate) fn public_key(&self) -> &str {
         &self.public_key
     }
 
@@ -124,7 +130,7 @@ impl WebPushService {
         }
     }
 
-    pub async fn subscribe(
+    pub(crate) async fn subscribe(
         &self,
         device_id: Option<String>,
         endpoint: String,
@@ -161,7 +167,7 @@ impl WebPushService {
         Ok(count)
     }
 
-    pub async fn unsubscribe(&self, endpoint: &str) -> usize {
+    pub(crate) async fn unsubscribe(&self, endpoint: &str) -> usize {
         let mut subs = self.subs.lock().await;
         let before = subs.len();
         subs.retain(|s| s.endpoint != endpoint.trim());
@@ -171,7 +177,7 @@ impl WebPushService {
         subs.len()
     }
 
-    pub async fn remove_device(&self, device_id: &str) {
+    pub(crate) async fn remove_device(&self, device_id: &str) {
         let mut subs = self.subs.lock().await;
         let before = subs.len();
         subs.retain(|s| s.device_id.as_deref() != Some(device_id));
@@ -182,7 +188,7 @@ impl WebPushService {
 
     /// Starts the background event watcher dispatching redacted iOS lock-screen push reminders
     /// whenever an agent asks a question or requests approval.
-    pub fn watch(self: Arc<Self>, bus: Arc<EventBus>, shutdown: CancellationToken) {
+    pub(crate) fn watch(self: Arc<Self>, bus: Arc<EventBus>, shutdown: CancellationToken) {
         let mut rx = bus.subscribe();
         tokio::spawn(async move {
             loop {
@@ -228,7 +234,7 @@ impl WebPushService {
         });
     }
 
-    pub async fn send_test(&self, endpoint: Option<&str>) -> Result<(usize, usize), String> {
+    pub(crate) async fn send_test(&self, endpoint: Option<&str>) -> Result<(usize, usize), String> {
         let payload = serde_json::json!({
             "title": "CrossAgents",
             "body": "推送通道已就绪：之后有待办审批会第一时间在锁屏提醒你。",
@@ -335,11 +341,10 @@ impl WebPushService {
     }
 }
 
-fn generate_vapid_pair() -> (ES256KeyPair, String) {
+fn generate_vapid_pair() -> Result<(ES256KeyPair, String), String> {
     let key_pair = ES256KeyPair::generate();
-    let public_key = derive_uncompressed_public_key(&key_pair.to_bytes())
-        .expect("freshly generated ES256KeyPair yields valid P-256 secret");
-    (key_pair, public_key)
+    let public_key = derive_uncompressed_public_key(&key_pair.to_bytes())?;
+    Ok((key_pair, public_key))
 }
 
 fn derive_uncompressed_public_key(secret_bytes: &[u8]) -> Result<String, String> {
@@ -359,7 +364,7 @@ fn load_or_create_vapid_key(path: &Path) -> Result<(ES256KeyPair, String), Strin
             return Ok((kp, pub_b64));
         }
     }
-    let (kp, pub_b64) = generate_vapid_pair();
+    let (kp, pub_b64) = generate_vapid_pair()?;
     let encoded = URL_SAFE_NO_PAD.encode(kp.to_bytes());
     crate::paths::write_atomic(path, encoded.as_bytes())
         .map_err(|e| format!("写入 VAPID 密钥失败：{e}"))?;
@@ -403,7 +408,7 @@ fn parse_subscription_keys(
 // ---------------------------------------------------------------------------------------
 // HTTP Routes
 
-pub fn router() -> Router<Arc<AppState>> {
+pub(crate) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/push/vapid-key", get(vapid_key))
         .route(
@@ -464,14 +469,14 @@ mod tests {
     #[tokio::test]
     async fn vapid_key_persists_and_builds_encrypted_request() {
         let dir = tempfile::tempdir().unwrap();
-        let svc1 = WebPushService::new(dir.path());
+        let svc1 = WebPushService::new(dir.path()).unwrap();
         let pub1 = svc1.public_key().to_owned();
         let pub_bytes = URL_SAFE_NO_PAD.decode(&pub1).unwrap();
         assert_eq!(pub_bytes.len(), 65, "uncompressed SEC1 P-256 key is 65 bytes");
         assert_eq!(pub_bytes[0], 0x04);
 
         // Reloading from the same home reuses the persisted VAPID key.
-        let svc2 = WebPushService::new(dir.path());
+        let svc2 = WebPushService::new(dir.path()).unwrap();
         assert_eq!(svc2.public_key(), pub1);
 
         // Construct a valid dummy client subscription and verify AES-128-GCM + VAPID request build.
@@ -525,7 +530,7 @@ mod tests {
         let net_path = dir.path().join("network.json");
         std::fs::write(&net_path, r#"{"default_proxy":"not-a-valid-proxy"}"#).unwrap();
         let network = Arc::new(crate::network::NetworkService::load(net_path, false));
-        let svc = WebPushService::with_network(dir.path(), network);
+        let svc = WebPushService::with_network(dir.path(), network).unwrap();
 
         let client_kp = ES256KeyPair::generate();
         let client_pub = derive_uncompressed_public_key(&client_kp.to_bytes()).unwrap();

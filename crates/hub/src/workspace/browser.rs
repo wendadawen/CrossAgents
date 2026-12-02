@@ -16,7 +16,7 @@ use crossagents_orchestrator::browser::Answer;
 use crate::transport::access::Grant;
 use crate::api::{ApiResult, AppState};
 
-pub fn router() -> Router<Arc<AppState>> {
+pub(crate) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/v1/browser/requests/{id}/claim", post(claim))
         .route("/v1/browser/requests/{id}/result", post(result))

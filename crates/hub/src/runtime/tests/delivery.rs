@@ -453,7 +453,8 @@ async fn send_startup_failure_publishes_error_and_withdraws_pending_messages() {
     )
     .with_setup(Arc::new(FailingSetup {
         release: release.clone(),
-    }));
+    }))
+    .unwrap();
     let mut agent = external("broken");
     agent.plugin = "claude".into();
     store.insert_agent(&agent).await.unwrap();

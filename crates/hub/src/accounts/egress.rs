@@ -36,7 +36,7 @@ impl Accounts {
             account.egress = next_egress;
         }
         self.store().update_account(&account).await?;
-        self.statuses.lock().unwrap().remove(id);
+        crate::lock_unpoisoned(&self.statuses).remove(id);
         self.invalidate_model_reads(id);
         if let Ok(provider) = self.provider(&account.provider).cloned() {
             provider.forget_status(&self.with_effective_proxy(&account));
@@ -55,7 +55,7 @@ impl Accounts {
                 .probe_exit_cached(echo_url.as_deref(), effective_choice.as_deref(), true)
                 .await;
             {
-                let mut states = via_proxy_map.lock().unwrap();
+                let mut states = crate::lock_unpoisoned(&via_proxy_map);
                 states.insert(account_id.clone(), info.via_proxy);
             }
             if info.ip.is_some() {
@@ -94,7 +94,9 @@ impl Accounts {
             ip: latest.egress_ip.clone(),
             asn: latest.asn.clone(),
             country: latest.country.clone(),
-            via_proxy: self.fingerprint_proxy.lock().unwrap().get(account).copied(),
+            via_proxy: crate::lock_unpoisoned(&self.fingerprint_proxy)
+                .get(account)
+                .copied(),
             changed_at,
         })
     }
@@ -139,7 +141,7 @@ impl Accounts {
             && !no_proxy;
         let _guard = self.fingerprint_lock.lock().await;
         {
-            let mut states = self.fingerprint_proxy.lock().unwrap();
+            let mut states = crate::lock_unpoisoned(&self.fingerprint_proxy);
             if proxy.is_none() {
                 states.insert(account.clone(), false);
             } else if certain_proxy {
@@ -184,15 +186,14 @@ impl Accounts {
             .unwrap_or_default();
         let previous_country_record = history.iter().rev().find(|r| r.country.is_some());
         let previous_country = previous_country_record.and_then(|r| r.country.as_deref());
-        let country_changed = record.asn.is_some()
-            && previous_country
-                .zip(record.country.as_deref())
-                .is_some_and(|(a, b)| a != b);
-        if country_changed && self.fingerprint_settings.block_country_change {
+        if self.fingerprint_settings.block_country_change
+            && record.asn.is_some()
+            && let (Some(prev_country), Some(curr_country)) =
+                (previous_country, record.country.as_deref())
+            && prev_country != curr_country
+        {
             let text = format!(
-                "账号 {account} 的出口国家从 {} 变为 {}（IP {}）。确认后重试启动。",
-                previous_country.unwrap(),
-                record.country.as_deref().unwrap(),
+                "账号 {account} 的出口国家从 {prev_country} 变为 {curr_country}（IP {}）。确认后重试启动。",
                 record.egress_ip.as_deref().unwrap_or("unknown")
             );
             let existing = self
@@ -220,10 +221,7 @@ impl Accounts {
                         let _ = self.bus.publish(EventKind::HumanAsked { item }).await;
                     }
                 }
-                self.egress_blocks
-                    .lock()
-                    .unwrap()
-                    .insert(account.clone(), text);
+                crate::lock_unpoisoned(&self.egress_blocks).insert(account.clone(), text);
                 return Err(CoreError::Agent(
                     "出口国家已变化，请先在通知中确认，再重试启动".into(),
                 ));
@@ -231,27 +229,24 @@ impl Accounts {
         }
         let cutoff =
             Utc::now() - chrono::Duration::days(i64::from(self.fingerprint_settings.history_days));
-        let new_ip = record.egress_ip.as_ref().is_some_and(|ip| {
-            !history.iter().any(|r| {
-                r.egress_ip.as_ref() == Some(ip)
+        if let Some(ip) = record.egress_ip.as_deref() {
+            let new_ip = !history.iter().any(|r| {
+                r.egress_ip.as_deref() == Some(ip)
                     && (self.fingerprint_settings.history_days == 0 || r.at >= cutoff)
-            })
-        });
-        if new_ip {
-            let item = fingerprint_item(
-                agent_id,
-                format!(
-                    "账号 {account} 使用了新出口 IP {}。",
-                    record.egress_ip.as_deref().unwrap()
-                ),
-                false,
-            );
-            if self.store().put_human_item(&item).await.is_ok() {
-                let _ = self.bus.publish(EventKind::HumanAsked { item }).await;
+            });
+            if new_ip {
+                let item = fingerprint_item(
+                    agent_id,
+                    format!("账号 {account} 使用了新出口 IP {ip}。"),
+                    false,
+                );
+                if self.store().put_human_item(&item).await.is_ok() {
+                    let _ = self.bus.publish(EventKind::HumanAsked { item }).await;
+                }
             }
         }
         let _ = self.store().insert_egress_record(&record).await;
-        self.egress_blocks.lock().unwrap().remove(account);
+        crate::lock_unpoisoned(&self.egress_blocks).remove(account);
         Ok(())
     }
 
@@ -332,9 +327,7 @@ impl Accounts {
     }
 
     pub(super) async fn record_exit_probe(&self, account_id: &str, info: &ExitProbeInfo) {
-        self.fingerprint_proxy
-            .lock()
-            .unwrap()
+        crate::lock_unpoisoned(&self.fingerprint_proxy)
             .insert(account_id.to_owned(), info.via_proxy);
         if info.ip.is_some() {
             let record = crossagents_core::EgressRecord {

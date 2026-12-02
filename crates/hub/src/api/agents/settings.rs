@@ -29,6 +29,12 @@ pub(in crate::api) async fn agent_settings(
     let hooks_before = agent.config.get("allow_hooks").cloned();
     let permission_before = agent.config.get("permission").cloned();
     let proxy_before = agent.config.get("proxy").cloned();
+    let Some(config) = agent.config.as_object_mut() else {
+        return Err(
+            crossagents_core::CoreError::Storage("agent config is not a JSON object".into())
+                .into(),
+        );
+    };
     if let Some(proxy) = req.proxy {
         match proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => {
@@ -39,10 +45,10 @@ pub(in crate::api) async fn agent_settings(
                             "invalid proxy address {redacted:?} (expected \"direct\", http://host:port or socks5://host:port)"
                         ))
                     })?;
-                agent.config["proxy"] = normalized.into();
+                config.insert("proxy".into(), normalized.into());
             }
             None => {
-                agent.config.as_object_mut().unwrap().remove("proxy");
+                config.remove("proxy");
             }
         }
     }
@@ -55,28 +61,29 @@ pub(in crate::api) async fn agent_settings(
         }
         match permission {
             Some(p) => {
-                agent.config["permission"] = serde_json::to_value(p).expect("permission serializes")
+                let value = serde_json::to_value(p).map_err(|e| {
+                    crossagents_core::CoreError::Storage(format!(
+                        "cannot serialize permission: {e}"
+                    ))
+                })?;
+                config.insert("permission".into(), value);
             }
             None => {
-                agent.config.as_object_mut().unwrap().remove("permission");
+                config.remove("permission");
             }
         }
     }
     // Off is the default, so it is stored as absence: one shape for "never chose".
     if let Some(allow) = req.allow_hooks {
         if allow {
-            agent.config["allow_hooks"] = true.into();
+            config.insert("allow_hooks".into(), true.into());
         } else {
-            agent.config.as_object_mut().unwrap().remove("allow_hooks");
+            config.remove("allow_hooks");
         }
     }
     match req.setting_sources {
         None => {
-            agent
-                .config
-                .as_object_mut()
-                .unwrap()
-                .remove("setting_sources");
+            config.remove("setting_sources");
         }
         Some(sources) => {
             let sources: Vec<&str> = sources
@@ -92,7 +99,7 @@ pub(in crate::api) async fn agent_settings(
                     "unknown setting source {bad:?} (user, project, local)"
                 )));
             }
-            agent.config["setting_sources"] = sources.join(",").into();
+            config.insert("setting_sources".into(), sources.join(",").into());
         }
     }
     state

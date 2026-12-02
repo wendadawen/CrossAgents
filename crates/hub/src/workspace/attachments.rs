@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 /// Why files were refused, for the client to show as it is.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Refused(pub String);
+pub(crate) struct Refused(pub(crate) String);
 
 fn dir(home: &Path, agent: AgentId) -> PathBuf {
     home.join("attachments").join(agent.to_string())
@@ -25,7 +25,7 @@ fn dir(home: &Path, agent: AgentId) -> PathBuf {
 
 /// Checks the files against what the agent takes. Types that messages
 /// do not allow at all are left to [`store`], which says why.
-pub fn check_support(
+pub(crate) fn check_support(
     uploads: &[AttachmentUpload],
     support: AttachmentSupport,
     agent: &str,
@@ -72,7 +72,7 @@ pub fn check_support(
 }
 
 /// Checks `uploads` against the limits and stores them for `agent`.
-pub fn store(
+pub(crate) fn store(
     home: &Path,
     agent: AgentId,
     uploads: Vec<AttachmentUpload>,
@@ -145,7 +145,7 @@ pub fn store(
 }
 
 /// Drops everything stored for `agent` (its session is gone); nothing stored is fine.
-pub fn remove(home: &Path, agent: AgentId) -> std::io::Result<()> {
+pub(crate) fn remove(home: &Path, agent: AgentId) -> std::io::Result<()> {
     match std::fs::remove_dir_all(dir(home, agent)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         done => done,
@@ -153,14 +153,14 @@ pub fn remove(home: &Path, agent: AgentId) -> std::io::Result<()> {
 }
 
 /// One stored file of `agent`'s; `None` for anything else (bad id, another session's file).
-pub fn read(home: &Path, agent: AgentId, id: &str) -> Option<AttachmentContent> {
+pub(crate) fn read(home: &Path, agent: AgentId, id: &str) -> Option<AttachmentContent> {
     read_range(home, agent, id, None, None)
 }
 
 /// Reads either the whole attachment (when `offset` and `limit` are both `None`) or one chunk
 /// starting at `offset` of at most `limit` bytes, so mobile and remote clients can stream large
 /// audio/video attachments without hitting single-request size or timeout caps.
-pub fn read_range(
+pub(crate) fn read_range(
     home: &Path,
     agent: AgentId,
     id: &str,

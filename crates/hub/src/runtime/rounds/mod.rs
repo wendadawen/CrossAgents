@@ -430,11 +430,7 @@ impl RoundSink {
 #[async_trait]
 impl EventSink for RoundSink {
     async fn handle(&self, event: &Event) {
-        let ended = self
-            .rounds
-            .lock()
-            .expect("rounds lock")
-            .observe(&event.kind);
+        let ended = crate::lock_unpoisoned(&self.rounds).observe(&event.kind);
         if let Some(kind) = ended {
             // The receiver ends with the hub; a round then has nowhere to go.
             let _ = self.tx.send(kind);

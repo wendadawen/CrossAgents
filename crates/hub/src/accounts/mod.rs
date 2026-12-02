@@ -195,12 +195,12 @@ impl Accounts {
 
     /// Attaches the hub's [`crate::network::NetworkService`] so account probes, sessions, and
     /// real-IP CN-direct protection share one unified network policy.
-    pub fn with_network(mut self, network: Arc<crate::network::NetworkService>) -> Self {
+    pub(crate) fn with_network(mut self, network: Arc<crate::network::NetworkService>) -> Self {
         self.network = network;
         self
     }
 
-    pub fn network(&self) -> &Arc<crate::network::NetworkService> {
+    pub(crate) fn network(&self) -> &Arc<crate::network::NetworkService> {
         &self.network
     }
 

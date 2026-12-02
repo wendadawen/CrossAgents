@@ -8,7 +8,7 @@ use crossagents_core::{Agent, PermissionDecision, PermissionHandler, PermissionR
 use crossagents_orchestrator::Orchestrator;
 use crossagents_orchestrator::approval::danger;
 
-pub struct Guard {
+pub(crate) struct Guard {
     /// Known once the hub has started: sessions taken over at startup get their guard
     /// before the orchestrator exists.
     pub orchestrator: Arc<OnceLock<Arc<Orchestrator>>>,

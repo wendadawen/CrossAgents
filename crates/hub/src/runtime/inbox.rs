@@ -182,7 +182,7 @@ pub(super) struct Inbox {
 
 impl Inbox {
     pub(super) fn push(&self, message: (MessageId, Prompt), first: bool) {
-        let mut waiting = self.waiting.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
         if first {
             waiting.push_front(message);
         } else {
@@ -196,13 +196,13 @@ impl Inbox {
     /// [`Self::admit`]), with the push, so a concurrent sender cannot slip in between.
     pub(super) fn queue_state(&self) -> (bool, Option<QueuedReason>) {
         // Same lock order as `next` and `is_idle`: waiting, then the turn flags.
-        let waiting = self.waiting.lock().unwrap();
+        let waiting = crate::lock_unpoisoned(&self.waiting);
         let busy = self.busy.load(Ordering::SeqCst);
         if waiting.is_empty() && !busy {
             return (false, None);
         }
-        let running = *self.running.lock().unwrap();
-        let person = self.from_person.lock().unwrap();
+        let running = *crate::lock_unpoisoned(&self.running);
+        let person = crate::lock_unpoisoned(&self.from_person);
         // A person's message that is not the running one is waiting ahead of this send.
         let ahead = person.iter().any(|id| Some(*id) != running);
         let reason = if ahead {
@@ -217,9 +217,9 @@ impl Inbox {
     /// message; `Some(queued)` when it was waiting, `None` when it already started or is
     /// unknown. `queued`: a turn must stop before it runs.
     pub(super) fn promote(&self, id: MessageId) -> Option<bool> {
-        let mut waiting = self.waiting.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
         let index = waiting.iter().position(|(m, _)| *m == id)?;
-        let message = waiting.remove(index).expect("found just above");
+        let message = waiting.remove(index)?;
         let queued = self.busy.load(Ordering::SeqCst);
         waiting.push_front(message);
         drop(waiting);
@@ -229,7 +229,7 @@ impl Inbox {
 
     /// Replaces a waiting message's text; `false` if it is not waiting any more.
     pub(super) fn update(&self, id: MessageId, text: &str) -> bool {
-        let mut waiting = self.waiting.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
         match waiting.iter_mut().find(|(m, _)| *m == id) {
             Some((_, old)) => {
                 text.clone_into(&mut old.text);
@@ -241,25 +241,25 @@ impl Inbox {
 
     /// Takes a waiting message out; `false` if it is not waiting (started or unknown).
     pub(super) fn withdraw(&self, id: MessageId) -> bool {
-        let mut waiting = self.waiting.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
         let Some(index) = waiting.iter().position(|(m, _)| *m == id) else {
             return false;
         };
         waiting.remove(index);
-        self.from_person.lock().unwrap().remove(&id);
+        crate::lock_unpoisoned(&self.from_person).remove(&id);
         true
     }
 
     pub(super) fn finish_turn(&self) {
-        if let Some(id) = self.running.lock().unwrap().take() {
-            self.from_person.lock().unwrap().remove(&id);
+        if let Some(id) = crate::lock_unpoisoned(&self.running).take() {
+            crate::lock_unpoisoned(&self.from_person).remove(&id);
         }
         self.busy.store(false, Ordering::SeqCst);
     }
 
     /// A person's message is being answered or waits in line.
     pub(super) fn serving_person(&self) -> bool {
-        !self.from_person.lock().unwrap().is_empty()
+        !crate::lock_unpoisoned(&self.from_person).is_empty()
     }
 
     /// Why the agent cannot be moved now, if it cannot: what it is doing.
@@ -267,8 +267,8 @@ impl Inbox {
         if self.is_idle() {
             return None;
         }
-        let running = *self.running.lock().unwrap();
-        let person = self.from_person.lock().unwrap();
+        let running = *crate::lock_unpoisoned(&self.running);
+        let person = crate::lock_unpoisoned(&self.from_person);
         Some(match running {
             Some(id) if person.contains(&id) => format!("{name} is answering a person's message"),
             _ if !person.is_empty() => format!("a person's message is waiting for {name}"),
@@ -278,7 +278,7 @@ impl Inbox {
     }
 
     pub(super) fn is_idle(&self) -> bool {
-        let waiting = self.waiting.lock().unwrap();
+        let waiting = crate::lock_unpoisoned(&self.waiting);
         waiting.is_empty() && !self.busy.load(Ordering::SeqCst)
     }
 
@@ -286,7 +286,7 @@ impl Inbox {
     /// answer.
     pub(super) fn delivery(&self) -> DeliveryStatus {
         // Same lock order as `next` and `is_idle`: waiting, then the turn flags.
-        let waiting = self.waiting.lock().unwrap();
+        let waiting = crate::lock_unpoisoned(&self.waiting);
         let queued = waiting.len();
         let state = if self.busy.load(Ordering::SeqCst) {
             DeliveryState::Turn
@@ -306,20 +306,22 @@ impl Inbox {
     }
 
     pub(super) fn is_waiting(&self, id: MessageId) -> bool {
-        self.waiting.lock().unwrap().iter().any(|(m, _)| *m == id)
+        crate::lock_unpoisoned(&self.waiting)
+            .iter()
+            .any(|(m, _)| *m == id)
     }
 
     /// Pops the next message and marks a turn running, under the queue's lock: a closing
     /// [`Self::close_if_idle`] sees the message still queued, or the turn running, never
     /// neither. `None` when closed or nothing is waiting.
     pub(super) fn pop_turn(&self) -> Option<(MessageId, Prompt)> {
-        let mut waiting = self.waiting.lock().unwrap();
+        let mut waiting = crate::lock_unpoisoned(&self.waiting);
         if self.closed.load(Ordering::SeqCst) {
             return None;
         }
         let message = waiting.pop_front()?;
         self.busy.store(true, Ordering::SeqCst);
-        *self.running.lock().unwrap() = Some(message.0);
+        *crate::lock_unpoisoned(&self.running) = Some(message.0);
         Some(message)
     }
 
@@ -327,7 +329,7 @@ impl Inbox {
     /// [`Self::pop_turn`]). What waits stays queued, for the session that takes it over.
     /// `false` when a turn runs: nothing is closed then.
     pub(super) fn close_if_idle(&self) -> bool {
-        let _waiting = self.waiting.lock().unwrap();
+        let _waiting = crate::lock_unpoisoned(&self.waiting);
         if self.busy.load(Ordering::SeqCst) {
             return false;
         }
@@ -350,15 +352,17 @@ impl Inbox {
     }
 
     pub(super) fn has_waiting(&self) -> bool {
-        !self.waiting.lock().unwrap().is_empty()
+        !crate::lock_unpoisoned(&self.waiting).is_empty()
     }
 
     /// Takes over what `other` holds waiting, behind what this queue already holds.
     pub(super) fn take_from(&self, other: &Inbox) {
-        let moved: Vec<(MessageId, Prompt)> = other.waiting.lock().unwrap().drain(..).collect();
-        let people: Vec<MessageId> = other.from_person.lock().unwrap().drain().collect();
-        self.waiting.lock().unwrap().extend(moved);
-        self.from_person.lock().unwrap().extend(people);
+        let moved: Vec<(MessageId, Prompt)> =
+            crate::lock_unpoisoned(&other.waiting).drain(..).collect();
+        let people: Vec<MessageId> =
+            crate::lock_unpoisoned(&other.from_person).drain().collect();
+        crate::lock_unpoisoned(&self.waiting).extend(moved);
+        crate::lock_unpoisoned(&self.from_person).extend(people);
         self.notify.notify_one();
     }
 }

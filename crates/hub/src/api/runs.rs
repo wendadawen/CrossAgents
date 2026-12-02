@@ -323,7 +323,8 @@ pub(super) async fn run_trace(
                     key: task.key.clone(),
                     ..TaskTrace::default()
                 });
-                trace.tasks.last_mut().unwrap()
+                let idx = trace.tasks.len() - 1;
+                &mut trace.tasks[idx]
             }
         };
         entry.title = Some(task.title.clone());
